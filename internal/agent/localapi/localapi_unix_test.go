@@ -224,13 +224,13 @@ func (n *fakeNode) SetAddressRules(_ context.Context, own []netmap.Rule) error {
 	return n.toggleErr
 }
 
-func (n *fakeNode) SetAllowLAN(_ context.Context, on bool) error {
+func (n *fakeNode) SetAllowLocalNetwork(_ context.Context, on bool) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if n.st.Mode == agent.ModeServer {
 		return agent.ErrServerMode
 	}
-	n.st.KillSwitch.AllowLAN = on
+	n.st.KillSwitch.AllowLocalNetwork = on
 	return n.toggleErr
 }
 
@@ -246,7 +246,7 @@ func (n *fakeNode) Connect(context.Context) error {
 	if n.connectErr != nil {
 		return n.connectErr
 	}
-	n.st.Tunnel = agent.TunnelRunning
+	n.st.Connection = agent.ConnectionRunning
 	n.st.DataPlane = &dataplane.Status{MTU: 1328, IPv6: true, Egresses: []router.EgressStatus{{Name: "overlay", MTU: 1328}}}
 	return nil
 }
@@ -254,7 +254,7 @@ func (n *fakeNode) Connect(context.Context) error {
 func (n *fakeNode) Disconnect(context.Context) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	n.st.Tunnel, n.st.DataPlane = agent.TunnelStopped, nil
+	n.st.Connection, n.st.DataPlane = agent.ConnectionStopped, nil
 	return nil
 }
 
@@ -380,7 +380,7 @@ func TestTheCLIControlsTheNode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if st.GetTunnel() != localapiv1.Tunnel_TUNNEL_STOPPED || st.GetMapVersion() != 7 ||
+	if st.GetConnection() != localapiv1.ConnectionState_CONNECTION_STATE_STOPPED || st.GetMapVersion() != 7 ||
 		st.GetSpaceId() != (netmap.SpaceID{0xab, 1}).String() || st.GetHealth().GetLevel() != localapiv1.HealthLevel_HEALTH_LEVEL_DOWN {
 		t.Fatalf("status %v", st)
 	}
@@ -388,11 +388,11 @@ func TestTheCLIControlsTheNode(t *testing.T) {
 	if st.GetAgentVersion() != testVersion {
 		t.Fatalf("agent version %q, want %q", st.GetAgentVersion(), testVersion)
 	}
-	if st, err = c.Connect(ctx); err != nil || st.GetTunnel() != localapiv1.Tunnel_TUNNEL_RUNNING || st.GetDataPlane().GetMtu() != 1328 ||
+	if st, err = c.Connect(ctx); err != nil || st.GetConnection() != localapiv1.ConnectionState_CONNECTION_STATE_RUNNING || st.GetDataPlane().GetMtu() != 1328 ||
 		st.GetAgentVersion() != testVersion {
 		t.Fatalf("connect: %v, %v", st, err)
 	}
-	if st, err = c.Disconnect(ctx); err != nil || st.GetTunnel() != localapiv1.Tunnel_TUNNEL_STOPPED {
+	if st, err = c.Disconnect(ctx); err != nil || st.GetConnection() != localapiv1.ConnectionState_CONNECTION_STATE_STOPPED {
 		t.Fatalf("disconnect: %v, %v", st, err)
 	}
 
@@ -420,7 +420,7 @@ func TestTheCLIControlsTheNode(t *testing.T) {
 	if _, err := c.SetSplitTunnel(ctx, "nope"); !errors.Is(err, ErrUnknownSplitTunnel) {
 		t.Fatalf("got %v, want ErrUnknownSplitTunnel", err)
 	}
-	for _, scope := range []localapiv1.RouteScope{localapiv1.RouteScope_ROUTE_SCOPE_OVERLAY, localapiv1.RouteScope_ROUTE_SCOPE_ALL} {
+	for _, scope := range []localapiv1.RouteScope{localapiv1.RouteScope_ROUTE_SCOPE_LAN, localapiv1.RouteScope_ROUTE_SCOPE_TUNNEL} {
 		if st, err := c.SetRouteScope(ctx, scope); err != nil || st.GetRouteScope() != scope {
 			t.Fatalf("route scope %s: %v, %v", scope, st, err)
 		}
@@ -497,11 +497,11 @@ func TestTheCLIControlsTheNode(t *testing.T) {
 	if st, err := c.SetKillSwitch(ctx, true); err != nil || !st.GetKillSwitch().GetOn() {
 		t.Fatalf("kill switch on: %v, %v", st, err)
 	}
-	st, err = c.SetAllowLAN(ctx, true)
-	if err != nil || !st.GetKillSwitch().GetAllowLan() || !st.GetKillSwitch().GetOn() {
-		t.Fatalf("allow-LAN on: %v, %v", st, err)
+	st, err = c.SetAllowLocalNetwork(ctx, true)
+	if err != nil || !st.GetKillSwitch().GetAllowLocalNetwork() || !st.GetKillSwitch().GetOn() {
+		t.Fatalf("local network on: %v, %v", st, err)
 	}
-	if k, err := c.KillSwitch(ctx); err != nil || !k.GetOn() || !k.GetAllowLan() || !k.GetEnforced() {
+	if k, err := c.KillSwitch(ctx); err != nil || !k.GetOn() || !k.GetAllowLocalNetwork() || !k.GetEnforced() {
 		t.Fatalf("kill switch shown: %v, %v", k, err)
 	}
 	s.node.mu.Lock()
@@ -510,8 +510,8 @@ func TestTheCLIControlsTheNode(t *testing.T) {
 	if _, err := c.SetKillSwitch(ctx, true); !errors.Is(err, ErrServerMode) {
 		t.Fatalf("kill switch on a server: %v, want ErrServerMode", err)
 	}
-	if _, err := c.SetAllowLAN(ctx, true); !errors.Is(err, ErrServerMode) {
-		t.Fatalf("allow-LAN on a server: %v, want ErrServerMode", err)
+	if _, err := c.SetAllowLocalNetwork(ctx, true); !errors.Is(err, ErrServerMode) {
+		t.Fatalf("local network on a server: %v, want ErrServerMode", err)
 	}
 	if _, err := c.KillSwitch(ctx); !errors.Is(err, ErrServerMode) {
 		t.Fatalf("kill switch shown on a server: %v, want ErrServerMode", err)
@@ -565,7 +565,7 @@ func TestTheCLIControlsTheNode(t *testing.T) {
 	s.node.mu.Lock()
 	s.node.toggleErr = &agent.KillSwitchNotEnforcedError{Reason: agent.KillSwitchApplyFailed}
 	s.node.mu.Unlock()
-	for name, set := range map[string]func(context.Context, bool) (*localapiv1.Status, error){"kill switch": c.SetKillSwitch, "allow-LAN": c.SetAllowLAN} {
+	for name, set := range map[string]func(context.Context, bool) (*localapiv1.Status, error){"kill switch": c.SetKillSwitch, "local-network": c.SetAllowLocalNetwork} {
 		if _, err := set(ctx, true); !errors.Is(err, ErrKillSwitchNotEnforced) || !strings.Contains(err.Error(), "apply_failed") {
 			t.Errorf("%s on, not enforced: %v, want ErrKillSwitchNotEnforced with its reason", name, err)
 		}
@@ -1136,12 +1136,12 @@ func TestAMemberJoinsAndWatches(t *testing.T) {
 	}
 
 	until := time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC)
-	s.node.joins(agent.JoinProgress{State: agent.JoinWaiting, Code: "417 702", Until: until})
-	p, err := c.Join(context.Background(), &localapiv1.JoinRequest{Link: "a link", Name: "laptop", Overlay: true})
-	if err != nil || p.GetState() != localapiv1.JoinState_JOIN_STATE_WAITING || p.GetCode() != "417 702" || !p.GetUntil().AsTime().Equal(until) {
+	s.node.joins(agent.JoinProgress{State: agent.JoinWaiting, JoinCode: "417 702", Until: until})
+	p, err := c.Join(context.Background(), &localapiv1.JoinRequest{Link: "a link", Name: "laptop", Lan: true})
+	if err != nil || p.GetState() != localapiv1.JoinState_JOIN_STATE_WAITING || p.GetJoinCode() != "417 702" || !p.GetUntil().AsTime().Equal(until) {
 		t.Fatalf("joining: %v, %v", p, err)
 	}
-	if want := (agent.JoinRequest{Link: "a link", Name: "laptop", Overlay: true}); s.node.asked != want {
+	if want := (agent.JoinRequest{Link: "a link", Name: "laptop", LAN: true}); s.node.asked != want {
 		t.Errorf("the node was asked %+v, want %+v", s.node.asked, want)
 	}
 

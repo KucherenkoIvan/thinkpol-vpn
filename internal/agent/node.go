@@ -100,7 +100,7 @@ func Prepare(cfg Config, logs Logs, plat Platform) (*Node, error) {
 	if err != nil {
 		return nil, err
 	}
-	st.Section, st.leftOut = cfg.Allowed.narrow(st.Section)
+	st.Section, st.rejected = cfg.Allowed.narrow(st.Section)
 	for _, name := range st.Unexpected {
 		logs.Warn("something that isn't the node's is in its directories; it is not used", "entry", name)
 	}
@@ -187,7 +187,7 @@ func (n *Node) record(pick func() bool) {
 // once everything about it was checked; note says what became of the flags.
 func PrepareService(at Config, init *ConfigInit) (mode Mode, note string, err error) {
 	path := at.ConfigPath
-	cfg, err := readOperatorSettings(at)
+	cfg, err := readOwnerSettings(at)
 	var file []byte
 	switch {
 	case init.given() && (cfg.builtin || errors.As(err, new(noConfigError))):
@@ -219,7 +219,7 @@ func PrepareService(at Config, init *ConfigInit) (mode Mode, note string, err er
 }
 
 func knownDevice(cfg Config) bool {
-	cfg, err := readOperatorSettings(cfg)
+	cfg, err := readOwnerSettings(cfg)
 	return err == nil && cfg.Mode == ModeDevice
 }
 
@@ -270,9 +270,9 @@ func (n *Node) SetRouteScope(ctx context.Context, scope routetable.RouteScope) e
 	if n.Mode() == ModeServer {
 		return ErrServerMode
 	}
-	stored := preferencesv1.RouteScope_ROUTE_SCOPE_OVERLAY
-	if scope == routetable.RouteScopeAll {
-		stored = preferencesv1.RouteScope_ROUTE_SCOPE_ALL
+	stored := preferencesv1.RouteScope_ROUTE_SCOPE_LAN
+	if scope == routetable.RouteScopeTunnel {
+		stored = preferencesv1.RouteScope_ROUTE_SCOPE_TUNNEL
 		if !n.report.hasExit() {
 			return ErrNoExit
 		}
@@ -527,7 +527,7 @@ func (n *Node) tell(f func(Event), ev Event) {
 
 // routesAll is whether the TUN takes everything, and not the other nodes' addresses alone.
 func (n *Node) routesAll() bool {
-	return n.Mode() == ModeServer || n.settings().RouteScope != routetable.RouteScopeOverlay
+	return n.Mode() == ModeServer || n.settings().RouteScope != routetable.RouteScopeLAN
 }
 
 func (n *Node) State() State { return n.state }
@@ -575,10 +575,10 @@ func (n *Node) Adapters(reload <-chan os.Signal) ([]app.Adapter, error) {
 }
 
 // asksRouter is whether a p2p link may have the router open a port: not where the
-// kill switch keeps the LAN shut.
+// kill switch keeps the local network shut.
 func (n *Node) asksRouter() bool {
 	s := n.killSwitchSettings()
-	return s.allowLAN || !s.active(true)
+	return s.allowLocalNetwork || !s.active(true)
 }
 
 // openMaps sets the watcher and a device's blobs and p2p links: a server's are its
@@ -609,7 +609,7 @@ func (n *Node) run(ctx context.Context, reg *transport.Registry, maps chan []byt
 		n.remember(!n.conn.stopped())
 	}
 	if !n.routesAll() {
-		n.logs.Info("routes: overlay only: the route table takes the other nodes' overlay addresses alone, and everything else but the links follows the system's routing (another VPN's too); the space's rules, chains and the split tunnel don't apply, names outside the space resolve direct, the kill switch isn't applied, and there is no IPv6 leak guard",
+		n.logs.Info("mode lan: the route table takes the other nodes' overlay addresses alone, and everything else but the links follows the system's routing (another VPN's too); the space's rules, chains and the split tunnel don't apply, names outside the space resolve direct, the kill switch isn't applied, and there is no IPv6 leak guard",
 			"kill_switch", onOff(n.killSwitchSettings().on))
 	}
 	if !n.takeHost(ctx, reg, maps) {
@@ -647,7 +647,7 @@ func (n *Node) run(ctx context.Context, reg *transport.Registry, maps chan []byt
 		rulesRequests: n.rulesRequests,
 
 		killSwitch:         n.enforceKillSwitch,
-		lan:                n.lan,
+		localNetwork:       n.localNetwork,
 		killSwitchRequests: n.killSwitchRequests,
 		dropKillSwitch:     n.dropKillSwitch,
 		leaveHost:          n.leaveHost,
@@ -697,7 +697,7 @@ func (n *Node) takeHost(ctx context.Context, reg *transport.Registry, maps <-cha
 // startKillSwitch narrows a crashed or stopped run's kill switch to the down
 // shape (or removes it, if not meant) before anything connects. A server removes
 // what a device run on the host left: it would refuse the server's traffic but
-// to the entries.
+// to the entry nodes.
 func (n *Node) startKillSwitch(ctx context.Context, reg *transport.Registry) {
 	if n.Mode() == ModeServer {
 		n.removeDeviceKillSwitch()
@@ -707,7 +707,7 @@ func (n *Node) startKillSwitch(ctx context.Context, reg *transport.Registry) {
 	if !n.state.Removed {
 		v.endpoints = dataplane.DialedEndpoints(n.state.Section, reg, false)
 	}
-	v.lan = n.lan(n.state.Section)
+	v.localNetwork = n.localNetwork(n.state.Section)
 	n.enforceKillSwitch(ctx, v)
 }
 
@@ -725,7 +725,7 @@ func (n *Node) removeDeviceKillSwitch() {
 }
 
 func (n *Node) restoreHost() {
-	if n.Mode() != ModeServer && n.conn.state != TunnelStarting {
+	if n.Mode() != ModeServer && n.conn.state != ConnectionStarting {
 		// A device that starts without connecting has nothing holding what a
 		// crash left in the host's routing; connecting takes it over anyway.
 		n.plat.clearNetwork(n.logs.Logger)
@@ -748,7 +748,7 @@ func (n *Node) awaitSection(ctx context.Context, maps <-chan []byte) bool {
 	if n.state.Removed {
 		f.markRemoved(n.state.Map)
 	} else {
-		f.cur, f.section, f.leftOut = n.state.Map, n.state.Section, n.state.leftOut
+		f.cur, f.section, f.rejected = n.state.Map, n.state.Section, n.state.rejected
 		f.check()
 	}
 	publish := func() {
@@ -787,7 +787,7 @@ func (n *Node) awaitSection(ctx context.Context, maps <-chan []byte) bool {
 		case req := <-n.rulesRequests:
 			n.takeWaitingRules(ctx, req, f.mismatch)
 		case req := <-n.requests:
-			err := n.takeWaitingRequest(ctx, req)
+			err := n.takeWaitingJoinRequest(ctx, req)
 			keepKillSwitch(ctx, !n.conn.stopped(), false)
 			publish()
 			if req.quit && err == nil {
@@ -813,8 +813,8 @@ func (n *Node) awaitSection(ctx context.Context, maps <-chan []byte) bool {
 				}
 				continue
 			}
-			n.state.Map, n.state.Section, n.state.leftOut, n.state.Removed = f.cur, f.section, f.leftOut, false
-			if n.Mode() != ModeServer && n.conn.state == TunnelRemoved {
+			n.state.Map, n.state.Section, n.state.rejected, n.state.Removed = f.cur, f.section, f.rejected, false
+			if n.Mode() != ModeServer && n.conn.state == ConnectionRemoved {
 				logRefused(n.logs.Logger, n.conn.resume())
 			}
 			publish()
@@ -826,7 +826,7 @@ func (n *Node) awaitSection(ctx context.Context, maps <-chan []byte) bool {
 	}
 }
 
-func (n *Node) takeWaitingRequest(ctx context.Context, req connectRequest) (err error) {
+func (n *Node) takeWaitingJoinRequest(ctx context.Context, req connectRequest) (err error) {
 	if req.quit {
 		if err := n.dropKillSwitch(ctx); err != nil {
 			return err
@@ -873,7 +873,7 @@ func (n *Node) keepRemovedKillSwitch(ctx context.Context, mismatch, meantUp, due
 		st := n.killSwitchSettings().notApplied()
 		n.report.set(func(p *report) { p.killSwitch = st })
 	default:
-		n.enforceKillSwitch(ctx, killSwitchView{meantUp: meantUp, lan: n.lan(netmap.Section{}), due: due})
+		n.enforceKillSwitch(ctx, killSwitchView{meantUp: meantUp, localNetwork: n.localNetwork(netmap.Section{}), due: due})
 	}
 }
 
@@ -956,12 +956,12 @@ func (n *Node) serverSpaces(sup spaceServer, reg *transport.Registry) *serverSpa
 		iface: n.cfg.Interface, linkOptions: n.cfg.LinkOptions, redialInterval: n.cfg.RedialInterval,
 		transportOptions: n.cfg.TransportOptions,
 		dns:              n.cfg.DNS, dnsUpstreams: n.cfg.DNSUpstreams, egressAllowed: n.cfg.EgressAllowed,
-		exitInterface: n.cfg.EgressInterface != "",
-		retryAfter:    RetryAfter, report: &n.report, requests: n.requests, rulesRequests: n.rulesRequests,
+		egressInterface: n.cfg.EgressInterface != "",
+		retryAfter:      RetryAfter, report: &n.report, requests: n.requests, rulesRequests: n.rulesRequests,
 		seedDir: n.cfg.seedDir(), log: n.logs.Logger,
 		follow: mapFollower{
 			log: n.logs.Logger, keys: n.state.Keys, report: &n.report, cur: n.state.Map, section: n.state.Section,
-			removedMsg: serverRemovedMsg, mode: ModeServer, allowed: n.cfg.Allowed, leftOut: n.state.leftOut,
+			removedMsg: serverRemovedMsg, mode: ModeServer, allowed: n.cfg.Allowed, rejected: n.state.rejected,
 		},
 		events: n.emit,
 	}
@@ -1000,10 +1000,10 @@ type serverSpaces struct {
 	// dnsUpstreams empty is the default public resolvers
 	// (defaultWorkerUpstreams). An upstream the egress refuses, outside
 	// egressAllowed, is not configured.
-	dns           bool
-	dnsUpstreams  []netip.AddrPort
-	egressAllowed []netip.Prefix
-	exitInterface bool // DataPlane.exitInterface
+	dns             bool
+	dnsUpstreams    []netip.AddrPort
+	egressAllowed   []netip.Prefix
+	egressInterface bool // DataPlane.egressInterface
 	// refusedLogged is the last set of upstreams the egress refused, so
 	// they are warned about once per change: apply reruns while
 	// listeners fail.
@@ -1041,7 +1041,7 @@ func (s *serverSpaces) apply() error {
 	config, err := WorkerConfig{
 		Keys: s.follow.keys, Trust: s.trust, Map: s.follow.cur.Bytes(), Allowed: s.follow.allowed, Interface: s.iface,
 		LinkOptions: s.linkOptions, RedialInterval: s.redialInterval, TransportOptions: s.transportOptions,
-		DNS: s.dns, DNSUpstreams: s.workerUpstreams(e), ExitInterface: s.exitInterface,
+		DNS: s.dns, DNSUpstreams: s.workerUpstreams(e), EgressInterface: s.egressInterface,
 	}.Encode()
 	if err != nil {
 		return err
@@ -1057,7 +1057,7 @@ func (s *serverSpaces) apply() error {
 	space := supervisor.Space{
 		ID: id, Config: config, Inbound: inbound.Links, Seeds: seeds,
 		Networks: []netip.Prefix{s.follow.section.Node.IPv4Network, s.follow.section.Node.IPv6Network},
-		Egress:   supervisor.EgressGrant{IPv4: allow, IPv6: allow}, Dials: workerDials(s.follow.section, s.reg, s.exitInterface),
+		Egress:   supervisor.EgressGrant{IPv4: allow, IPv6: allow}, Dials: workerDials(s.follow.section, s.reg, s.egressInterface),
 	}
 	if err := s.sup.SetSpaces([]supervisor.Space{space}); err != nil {
 		return fmt.Errorf("serving space %v: %w", id, err)
@@ -1090,10 +1090,10 @@ func (s *serverSpaces) egressAttrs(e supervisor.EgressInfo) []any {
 
 // workerDials are the endpoints of the section's links, and who outside the space helps
 // p2p links to open: the worker reaches them out of its namespace whatever the egress.
-func workerDials(section netmap.Section, reg *transport.Registry, exitInterface bool) []supervisor.Dial {
+func workerDials(section netmap.Section, reg *transport.Registry, egressInterface bool) []supervisor.Dial {
 	var out []supervisor.Dial
-	for _, e := range dataplane.DialedEndpoints(section, reg, exitInterface) {
-		out = append(out, supervisor.Dial{Address: e.Address, Network: e.Network, ByExitInterface: e.ByExitInterface})
+	for _, e := range dataplane.DialedEndpoints(section, reg, egressInterface) {
+		out = append(out, supervisor.Dial{Address: e.Address, Network: e.Network, ByEgressInterface: e.ByEgressInterface})
 	}
 	outside := outsideOf(section)
 	for _, a := range outside.STUN {
@@ -1127,7 +1127,7 @@ func (s *serverSpaces) run(ctx context.Context, maps <-chan []byte) error {
 	for {
 		s.report.set(func(p *report) {
 			p.version, p.removed, p.retrying = s.follow.cur.Header().Version, s.follow.removed, retry != nil
-			p.mismatch, p.leftOut, p.serving, p.section = s.follow.mismatch, s.follow.notAllowed(), s.servesMap(), s.follow.section
+			p.mismatch, p.rejected, p.serving, p.section = s.follow.mismatch, s.follow.notAllowed(), s.servesMap(), s.follow.section
 		})
 		for _, kind := range told {
 			s.events.emit(kind, s.follow.cur.Header().Version)

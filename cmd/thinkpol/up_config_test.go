@@ -177,9 +177,9 @@ func TestConfigCheckRefusesAContainersServerOnAHost(t *testing.T) {
 func TestConfigCheckTakesWhatConfigInitWrites(t *testing.T) {
 	fakeSupported(t, everyMode)
 	for mode, args := range map[string][]string{
-		"tunnel":  nil,
-		"network": nil,
-		"server":  {"-roles", "ingress,relay,egress", "-transports", "reality,udp", "-isolation", "supervisor"},
+		"tunnel": nil,
+		"lan":    nil,
+		"server": {"-roles", "ingress,relay,egress", "-transports", "reality,udp", "-isolation", "supervisor"},
 	} {
 		t.Run(mode, func(t *testing.T) {
 			state := trusteddirtest.TempDir(t)

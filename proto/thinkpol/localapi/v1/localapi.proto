@@ -7,7 +7,7 @@ syntax = "proto3";
 // addresses are the overlay's, and what failed is named from fixed
 // vocabularies. The exceptions: Diagnose's host parts, root's only, and
 // what a caller hands in or passes on to the admin app, sealed or not:
-// Join's link, HandInMap's map, a WaitingRequest, the member's own
+// Join's link, HandInMap's map, a WaitingJoinRequest, the member's own
 // AddressRules.
 //
 // Who may call what is the service's: the socket's directory admits root
@@ -52,20 +52,20 @@ service LocalService {
   rpc SetConnectOnBoot(SetConnectOnBootRequest) returns (SetConnectOnBootResponse);
   // SetKillSwitch turns the device's kill switch on or off, stored in the
   // device's preferences, in effect at once: while it is on and the
-  // tunnel is down, nothing leaves but traffic to the entries (and the
-  // LAN with allow-LAN). FAILED_PRECONDITION "server_mode" on a server.
+  // tunnel is down, nothing leaves but traffic to the entry nodes (and to
+  // the local network, if that is allowed). FAILED_PRECONDITION "server_mode" on a server.
   rpc SetKillSwitch(SetKillSwitchRequest) returns (SetKillSwitchResponse);
-  // SetAllowLAN sets whether the private subnets the device is on go direct,
+  // SetAllowLocalNetwork sets whether the private subnets the device is on go direct,
   // past the kill switch too (as do link-local and multicast addresses),
   // stored and in effect as SetKillSwitch. FAILED_PRECONDITION "server_mode" on a server.
-  rpc SetAllowLAN(SetAllowLANRequest) returns (SetAllowLANResponse);
-  // SetRouteScope sets what a device takes into the tunnel: everything but
-  // what the rules send direct, or the space's own machines alone (the
-  // desktop app's Tunnel and LAN). Stored in the device's preferences, over
+  rpc SetAllowLocalNetwork(SetAllowLocalNetworkRequest) returns (SetAllowLocalNetworkResponse);
+  // SetRouteScope sets a device's mode, what it takes into the space:
+  // everything but what the rules send direct (tunnel), or what goes to the
+  // space's own nodes alone (lan). Stored in the device's preferences, over
   // config.json's mode, and in effect once it returns; a device that is
   // connected stays so, with a short break, in which the kill switch holds
   // whatever its toggle. INVALID_ARGUMENT "unknown_route_scope";
-  // FAILED_PRECONDITION "no_exit" for ROUTE_SCOPE_ALL where Status.exits is
+  // FAILED_PRECONDITION "no_exit" for ROUTE_SCOPE_TUNNEL where Status.exits is
   // empty, "server_mode" on a server, "start_failed:" and Connect's step when
   // the data plane didn't come back: the choice is kept and the start retried.
   rpc SetRouteScope(SetRouteScopeRequest) returns (SetRouteScopeResponse);
@@ -134,7 +134,7 @@ service LocalService {
   // device joins by a link") and returns at once. The service goes on with
   // it until it is over or StopJoin, whoever watches. The same link again
   // changes nothing, its name and switches included; another one replaces it. INVALID_ARGUMENT "bad_link",
-  // "nothing_asked" (neither the overlay nor the tunnel) or "bad_name";
+  // "nothing_asked" (neither lan nor tunnel) or "bad_name";
   // FAILED_PRECONDITION "already_in_space", "server_mode" or
   // "config_differs" (the machine's config.json lacks the link's transport).
   rpc Join(JoinRequest) returns (JoinResponse);
@@ -143,7 +143,7 @@ service LocalService {
   // FAILED_PRECONDITION "not_joining" without a Join, "server_mode"; a
   // device in a space has joined.
   rpc WatchJoin(WatchJoinRequest) returns (stream WatchJoinResponse);
-  // StopJoin gives the joining up and forgets the link. The request stays
+  // StopJoin gives the joining up and forgets the link. The join request stays
   // on the server until the link ends. Without a Join it does nothing.
   rpc StopJoin(StopJoinRequest) returns (StopJoinResponse);
 }
@@ -170,10 +170,10 @@ message WatchServersResponse {
   // Who waits there, in no order. One that the server's map has decided on, or
   // whose place has ended, is gone from here; after the server restarts so is
   // everyone, until each has asked again.
-  repeated WaitingRequest waiting = 3;
+  repeated WaitingJoinRequest waiting = 3;
 }
 
-message WaitingRequest {
+message WaitingJoinRequest {
   // The id its place has in the map.
   string place = 1;
   // Only the admin app's key opens it (join.OpenRequest).
@@ -185,9 +185,9 @@ message JoinRequest {
   // What the machine's user wants it to be called; empty for the host's
   // name.
   string name = 2;
-  // Reach the space's machines and be reached by them.
-  bool overlay = 3;
-  // Internet traffic through the space.
+  // Mode lan: reach the space's nodes and be reached by them.
+  bool lan = 3;
+  // Mode tunnel: internet traffic through the space.
   bool tunnel = 4;
   // The kill switch, on once the machine has joined; ignored without tunnel.
   bool kill_switch = 5;
@@ -211,7 +211,7 @@ message JoinProgress {
   JoinState state = 1;
   // The six digits to compare with the admin (`417 702`); empty until they
   // are computed.
-  string code = 2;
+  string join_code = 2;
   // When the link ends.
   google.protobuf.Timestamp until = 3;
 }
@@ -220,7 +220,7 @@ enum JoinState {
   JOIN_STATE_UNSPECIFIED = 0;
   // On the way to the link's server; retried until the link ends.
   JOIN_STATE_CONNECTING = 1;
-  // The server keeps the request, and the admin hasn't decided.
+  // The server keeps the join request, and the admin hasn't decided.
   JOIN_STATE_WAITING = 2;
   // Fetching the first map through the tunnel.
   JOIN_STATE_APPROVED = 3;
@@ -290,11 +290,11 @@ message SetKillSwitchResponse {
   Status status = 1;
 }
 
-message SetAllowLANRequest {
+message SetAllowLocalNetworkRequest {
   bool on = 1;
 }
 
-message SetAllowLANResponse {
+message SetAllowLocalNetworkResponse {
   Status status = 1;
 }
 
@@ -727,8 +727,7 @@ message DiagResolver {
   bool node_written = 10;
 }
 
-// A space the node is enrolled in. Names are the controller's: a node
-// knows its spaces by id.
+// A space the node is enrolled in, by id.
 message Space {
   string id = 1;
   bool active = 2;
@@ -743,7 +742,7 @@ message Status {
   // The map has no section for the node: it was removed from the space.
   bool removed = 4;
   // What the node's own side does; reach says whether anything answers.
-  Tunnel tunnel = 5;
+  ConnectionState connection = 5;
   // A start, an Apply or serving the map failed and is retried.
   bool retrying = 6;
   Health health = 7;
@@ -782,16 +781,16 @@ message Status {
   // The running agent's version, as `thinkpol version` prints it: after
   // `thinkpol service update`, the installed binary's.
   string agent_version = 20;
-  // What a device's route table takes into the tunnel: the member's choice,
-  // else config.json's mode, tunnel or network; unspecified on a server.
+  // A device's mode: the member's choice, else config.json's; unspecified on
+  // a server.
   RouteScope route_scope = 21;
   // Which of a device's relays answer, while its data plane is up.
   Reach reach = 22;
   // Why a ready worker's data plane isn't shown: "no_answer" (it gave
   // none in time) or "bad_report" (what it gave can't be read).
   string data_plane_error = 23;
-  // The transports that are programs of their own, as the service started with them.
-  repeated TransportProgram programs = 24;
+  // As the service started with them.
+  repeated TransportPlugin plugins = 24;
   // The active space's name; empty where the map gives none.
   string space_name = 25;
   // What a device's member may pick from (SetExit), the space's own choice
@@ -807,9 +806,9 @@ message Status {
   repeated Relay relays = 29;
 }
 
-// Exit is a way out to the internet.
+// Exit is a way out to the internet: a chain, which ends at an exit node.
 message Exit {
-  // Its chain's name in the space.
+  // The chain's name in the space.
   string name = 1;
 }
 
@@ -857,11 +856,12 @@ enum AddressAction {
   ADDRESS_ACTION_BLOCK = 3;
 }
 
-message TransportProgram {
+// TransportPlugin is a transport that comes as a program of its own.
+message TransportPlugin {
   string transport = 1;
-  // As the program said when it last ran, empty before that.
+  // As the plugin said when it last ran, empty before that.
   string version = 2;
-  // "running", why it doesn't run (a code of Health's programs_down), or "not_running":
+  // "running", why it doesn't run (a code of Health's plugins_down), or "not_running":
   // it is about to start, or the machine has no use for it, being in no space.
   string state = 3;
 }
@@ -880,7 +880,7 @@ message Reach {
 message KillSwitch {
   // The toggles in effect: the member's, else config.json's defaults.
   bool on = 1;
-  bool allow_lan = 2;
+  bool allow_local_network = 2;
   // The rules are meant to be in place now: the toggle is on, or the
   // connection is meant up with the split tunnel "off" or
   // "domestic-direct" (the crash posture).
@@ -888,14 +888,14 @@ message KillSwitch {
   // The host holds what is meant (in place, or rightly not); error says
   // why not: "apply_failed", "remove_failed", "unsupported",
   // "not_applied" (the agent hasn't put it as meant yet: it is starting,
-  // or leaves the host alone while its map makes it a server). A device that
-  // routes the overlay alone keeps the toggle and never applies it: on, not
-  // active, and no error.
+  // or leaves the host alone while its map makes it a server). A device in
+  // mode lan keeps the toggle and never applies it: on, not active, and no
+  // error.
   bool enforced = 4;
   string error = 5;
-  // The subnets allow-LAN sends direct now, on whether the kill switch is or
-  // not: the private ones the device's interfaces are on.
-  repeated string lan_subnets = 6;
+  // The subnets that allow_local_network sends direct now, whether the kill
+  // switch is on or not: the private ones the device's interfaces are on.
+  repeated string local_network_subnets = 6;
 }
 
 // Uplink is a server's way to the internet, for its spaces that allow
@@ -918,16 +918,16 @@ message Uplink {
   string configured_interface = 7;
 }
 
-// RouteScope is what a device's route table takes into the tunnel.
+// RouteScope is a device's mode: what the service takes into the space.
 enum RouteScope {
   ROUTE_SCOPE_UNSPECIFIED = 0; // a server
   // Everything but what the rules send direct (the default).
-  ROUTE_SCOPE_ALL = 1;
-  // The other nodes' overlay addresses alone, beside another VPN that
+  ROUTE_SCOPE_TUNNEL = 1;
+  // What goes to the space's other nodes alone, beside another VPN that
   // keeps everything else: the rules, chains and split tunnel don't
   // apply, names outside the space resolve direct, and there is no kill
   // switch or IPv6 leak guard.
-  ROUTE_SCOPE_OVERLAY = 2;
+  ROUTE_SCOPE_LAN = 2;
 }
 
 enum Mode {
@@ -936,20 +936,20 @@ enum Mode {
   MODE_SERVER = 2;
 }
 
-enum Tunnel {
-  TUNNEL_UNSPECIFIED = 0;
+enum ConnectionState {
+  CONNECTION_STATE_UNSPECIFIED = 0;
   // Down on purpose.
-  TUNNEL_STOPPED = 1;
+  CONNECTION_STATE_STOPPED = 1;
   // Meant to be up, on its way there for the first time.
-  TUNNEL_STARTING = 2;
+  CONNECTION_STATE_STARTING = 2;
   // A device's data plane is up, whether or not a relay answers.
-  TUNNEL_RUNNING = 3;
+  CONNECTION_STATE_RUNNING = 3;
   // A server serves its space.
-  TUNNEL_SERVING = 4;
+  CONNECTION_STATE_SERVING = 4;
   // Meant to be up, but starting it failed; it is tried again.
-  TUNNEL_RETRYING = 5;
+  CONNECTION_STATE_RETRYING = 5;
   // Meant to be up, but the map has no place for the node.
-  TUNNEL_REMOVED = 6;
+  CONNECTION_STATE_REMOVED = 6;
 }
 
 message Health {
@@ -961,15 +961,15 @@ message Health {
   // person (e.g. `DNS set by hand on "Wi-Fi"`), naming no server address,
   // only a network service or link and match domains. Empty otherwise.
   repeated string dns_causes = 3;
-  // What the map asks of the node that its config.json doesn't list, so it
-  // isn't used: a role ("relay"), a "udp listener", a "link to <node> over
+  // What the node rejects of the map, because its config.json doesn't list it:
+  // a role ("relay"), a "udp listener", a "link to <node> over
   // udp". reason is the problem it is under, "role_not_allowed" or
   // "transport_not_allowed".
-  repeated Skip not_allowed = 4;
-  // The transports whose program doesn't run ("transport_program_down"): item is
+  repeated Skip rejected = 4;
+  // The plugins that don't run ("transport_plugin_down"): item is
   // the transport, reason a code: "refused" (others than root could change its
-  // file), "no_start", "exited", "no_answer". The node's log has the rest.
-  repeated Skip programs_down = 5;
+  // program), "no_start", "exited", "no_answer". The node's log has the rest.
+  repeated Skip plugins_down = 5;
 }
 
 enum HealthLevel {
@@ -995,7 +995,7 @@ message DataPlane {
   // One per WireGuard device: "overlay", and a chain's name per chain
   // (TP-030).
   repeated Egress egresses = 7;
-  // What the map held that the node left out, and why.
+  // What the map held that the node can't use, and why.
   repeated Skip skipped = 8;
   // The listeners the device serves.
   uint32 listeners = 9;
@@ -1020,7 +1020,7 @@ message Peer {
   string device = 2;
   // Its overlay addresses.
   repeated string addresses = 3;
-  // The node its packets leave through now (the entry in use, or the
+  // The node its packets leave through now (the entry node in use, or the
   // peer itself); empty before the first packet or without a path.
   string first_hop = 4;
   google.protobuf.Timestamp last_handshake = 5;
@@ -1153,7 +1153,7 @@ message PublicListener {
   uint64 no_space = 4;
   uint64 streams_overloaded = 5;
   // Peer links the transport refused to route.
-  uint32 rejected = 6;
+  uint32 refused = 6;
   // Connections the transport closed past its own bounds (reality's
   // connections being decided or spliced): a flood, or splices pinned
   // open.

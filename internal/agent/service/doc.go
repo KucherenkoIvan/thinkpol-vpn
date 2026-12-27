@@ -201,7 +201,7 @@
 // running agent alone; given config init's flags ([Options].Config), the
 // install first writes the file, once no agent runs by hand and the binary's
 // directory is trusted; one that then fails in a later step (the group, the
-// user) leaves it, as the operator asked for it. Should a server run under a device's
+// user) leaves it, as the node's owner asked for it. Should a server run under a device's
 // definition all the same (its config.json changed since), its agent
 // detaches from the file and removes it (package agent).
 //

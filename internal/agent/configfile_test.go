@@ -222,7 +222,7 @@ func TestEveryConfigKeyHasAFlagAndADefault(t *testing.T) {
 // server's into a container-isolated exit.
 func TestTheNotesSamplesResolve(t *testing.T) {
 	dev := mustResolve(t, deviceSample)
-	if dev.Mode != ModeDevice || dev.Defaults.RouteScope != routetable.RouteScopeAll || !dev.Defaults.KillSwitch || text(dev.DNSUpstreams) != "192.0.2.53:53" || !dev.FailClosedAfterCrash ||
+	if dev.Mode != ModeDevice || dev.Defaults.RouteScope != routetable.RouteScopeTunnel || !dev.Defaults.KillSwitch || text(dev.DNSUpstreams) != "192.0.2.53:53" || !dev.FailClosedAfterCrash ||
 		dev.LinkOptions["reality"].LossRedial != (path.LossRedial{MinWait: 2 * time.Minute, MaxPerHour: 4}) {
 		t.Errorf("device sample: %+v", dev)
 	}
@@ -236,9 +236,9 @@ func TestTheNotesSamplesResolve(t *testing.T) {
 	if err := srv.Validate(); err != nil {
 		t.Errorf("server sample: %v", err)
 	}
-	net := mustResolve(t, `{"mode": "network", "transports": {"udp": {}}}`)
-	if net.Mode != ModeDevice || net.Defaults.RouteScope != routetable.RouteScopeOverlay {
-		t.Errorf("network mode: %+v", net)
+	net := mustResolve(t, `{"mode": "lan", "transports": {"udp": {}}}`)
+	if net.Mode != ModeDevice || net.Defaults.RouteScope != routetable.RouteScopeLAN {
+		t.Errorf("mode lan: %+v", net)
 	}
 	sup := mustResolve(t, `{"mode": "server", "server": {"isolation": "supervisor", "ingress": {}}, "transports": {"udp": {}}}`)
 	if sup.Isolation != supervisor.IsolationSupervisor {
@@ -351,51 +351,51 @@ func TestATransportsTimingsAreItsLinks(t *testing.T) {
 // config.json is read strictly: each refusal names the key's path.
 func TestConfigFileIsStrict(t *testing.T) {
 	for name, tc := range map[string]struct{ file, want string }{
-		"empty":                     {" \n", "empty"},
-		"not an object":             {`["mode"]`, "want a JSON object"},
-		"invalid JSON":              {`{"mode": }`, "invalid JSON at byte"},
-		"a trailing comma":          {`{"mode": "tunnel", "transports": {"udp": {}},}`, "invalid JSON"},
-		"cut short":                 {`{"mode": "tunnel", "transports": {"udp": {}`, "invalid JSON"},
-		"a key of another case":     {`{"Mode": "tunnel", "transports": {"udp": {}}}`, `unknown key "Mode"`},
-		"two upstreams in one":      {`{"mode": "tunnel", "dns": {"upstream": ["192.0.2.53,192.0.2.54"]}, "transports": {"udp": {}}}`, `key "dns.upstream": DNS upstream "192.0.2.53,192.0.2.54"`},
-		"unknown key":               {`{"mode": "tunnel", "modes": 1, "transports": {"udp": {}}}`, `unknown key "modes"`},
-		"unknown nested key":        {`{"mode": "tunnel", "dns": {"upstreams": []}, "transports": {"udp": {}}}`, `unknown key "dns.upstreams"`},
-		"unknown transport":         {`{"mode": "tunnel", "transports": {"tls": {}}}`, `unknown key "transports.tls": this build has p2p, reality, udp`},
-		"unknown redial key":        {`{"mode": "tunnel", "transports": {"reality": {"redial": {"wait": "1m"}}}}`, `unknown key "transports.reality.redial.wait"`},
-		"wakeup limit too long":     {`{"mode": "tunnel", "transports": {"udp": {"wakeup_limit_seconds": 31}}}`, `key "transports.udp.wakeup_limit_seconds": "31": want a whole number from 0 to 30`},
-		"wakeup limit below zero":   {`{"mode": "tunnel", "transports": {"udp": {"wakeup_limit_seconds": -1}}}`, `key "transports.udp.wakeup_limit_seconds": "-1": want a whole number from 0 to 30`},
-		"wakeup limit with a unit":  {`{"mode": "tunnel", "transports": {"udp": {"wakeup_limit_seconds": "8s"}}}`, `key "transports.udp.wakeup_limit_seconds": want `},
-		"idle check too often":      {`{"mode": "tunnel", "transports": {"udp": {"idle_check": {"min": "4s"}}}}`, `key "transports.udp.idle_check.min": "4s": want a duration from 5s to 10m0s`},
-		"idle check too rare":       {`{"mode": "tunnel", "transports": {"udp": {"idle_check": {"max": "11m"}}}}`, `key "transports.udp.idle_check.max": "11m": want a duration from 5s to 10m0s`},
-		"idle check upside down":    {`{"mode": "tunnel", "transports": {"udp": {"idle_check": {"min": "1m"}}}}`, `key "transports.udp.idle_check": min 1m0s is above max 14s`},
-		"duplicate key":             {`{"mode": "tunnel", "mode": "network", "transports": {"udp": {}}}`, `key "mode" given twice`},
-		"duplicate nested key":      {`{"mode": "tunnel", "dns": {"enabled": true, "enabled": false}, "transports": {"udp": {}}}`, `key "dns.enabled" given twice`},
-		"duplicate option":          {`{"mode": "tunnel", "transports": {"reality": {"options": {"coalesce": true, "coalesce": false}}}}`, `key "transports.reality.options.coalesce" given twice`},
-		"duplicate in a list":       {`{"mode": "tunnel", "transports": {"udp": {"options": {"l": [{"a": 1}, {"a": 1, "a": 2}]}}}}`, `key "transports.udp.options.l.a" given twice`},
-		"null":                      {`{"mode": "tunnel", "log_level": null, "transports": {"udp": {}}}`, `key "log_level": null`},
-		"nested null":               {`{"mode": "tunnel", "server": null, "transports": {"udp": {}}}`, `key "server": null`},
-		"null option":               {`{"mode": "tunnel", "transports": {"reality": {"options": {"connect_timeout": null}}}}`, `key "transports.reality.options.connect_timeout": null`},
-		"null in a list":            {`{"mode": "tunnel", "dns": {"upstream": [null]}, "transports": {"udp": {}}}`, `key "dns.upstream": null in a list`},
-		"wrong type: enum":          {`{"mode": 1, "transports": {"udp": {}}}`, `key "mode": want a string, not 1`},
-		"wrong type: bool":          {`{"mode": "tunnel", "dns": {"enabled": "yes"}, "transports": {"udp": {}}}`, `key "dns.enabled": want true or false, not "yes"`},
-		"wrong type: duration":      {`{"mode": "tunnel", "transports": {"reality": {"redial": {"min_wait": 120}}}}`, `key "transports.reality.redial.min_wait": want a string, not 120`},
-		"wrong type: number":        {`{"mode": "tunnel", "transports": {"reality": {"redial": {"max_attempts_h": "4"}}}}`, `key "transports.reality.redial.max_attempts_h": want a whole number`},
-		"wrong type: list":          {`{"mode": "tunnel", "dns": {"upstream": "192.0.2.53"}, "transports": {"udp": {}}}`, `key "dns.upstream": want a list`},
-		"wrong type: section":       {`{"mode": "tunnel", "dns": "on", "transports": {"udp": {}}}`, `key "dns": want a JSON object`},
-		"wrong type: redial":        {`{"mode": "tunnel", "transports": {"reality": {"redial": "on"}}}`, `key "transports.reality.redial": want "off" or an object`},
-		"wrong type: options":       {`{"mode": "tunnel", "transports": {"reality": {"options": []}}}`, `key "transports.reality.options": want an object`},
-		"a server section, tunnel":  {`{"mode": "tunnel", "server": {"relay": {}}, "transports": {"udp": {}}}`, `key "server": a server's section, and the mode is tunnel`},
-		"a server section, network": {`{"mode": "network", "server": {}, "transports": {"udp": {}}}`, `key "server": a server's section`},
-		"a device section, server":  {`{"mode": "server", "device": {}, "server": {"relay": {}}, "transports": {"udp": {}}}`, `key "device": a device's section, and the mode is server`},
-		"no mode":                   {`{"transports": {"udp": {}}}`, `key "mode": required`},
-		"bad mode":                  {`{"mode": "device", "transports": {"udp": {}}}`, `key "mode": "device": want tunnel, network, server`},
-		"out of bounds":             {`{"mode": "tunnel", "transports": {"reality": {"redial": {"min_wait": "5s"}}}}`, `key "transports.reality.redial.min_wait": "5s": want a duration from 10s to 1h0m0s`},
-		"attempts out of bounds":    {`{"mode": "tunnel", "transports": {"reality": {"redial": {"max_attempts_h": 61}}}}`, `key "transports.reality.redial.max_attempts_h": "61": want a whole number from 1 to 60`},
-		"interface":                 {`{"mode": "tunnel", "interface_name": "a/b", "transports": {"udp": {}}}`, `key "interface_name": interface name "a/b"`},
-		"egress interface":          {`{"mode": "server", "server": {"egress": {"interface": "a/b"}}, "transports": {"udp": {}}}`, `key "server.egress.interface": interface name "a/b"`},
-		"prefix":                    {`{"mode": "server", "server": {"egress": {"private_prefixes": ["10.0.0.1"]}}, "transports": {"udp": {}}}`, `key "server.egress.private_prefixes"`},
-		"rule":                      {`{"mode": "tunnel", "device": {"defaults": {"routing_rules": ["anything"]}}, "transports": {"udp": {}}}`, `key "device.defaults.routing_rules"`},
-		"more after the object":     {`{"mode": "tunnel", "transports": {"udp": {}}} {}`, "more after the object"},
+		"empty":                    {" \n", "empty"},
+		"not an object":            {`["mode"]`, "want a JSON object"},
+		"invalid JSON":             {`{"mode": }`, "invalid JSON at byte"},
+		"a trailing comma":         {`{"mode": "tunnel", "transports": {"udp": {}},}`, "invalid JSON"},
+		"cut short":                {`{"mode": "tunnel", "transports": {"udp": {}`, "invalid JSON"},
+		"a key of another case":    {`{"Mode": "tunnel", "transports": {"udp": {}}}`, `unknown key "Mode"`},
+		"two upstreams in one":     {`{"mode": "tunnel", "dns": {"upstream": ["192.0.2.53,192.0.2.54"]}, "transports": {"udp": {}}}`, `key "dns.upstream": DNS upstream "192.0.2.53,192.0.2.54"`},
+		"unknown key":              {`{"mode": "tunnel", "modes": 1, "transports": {"udp": {}}}`, `unknown key "modes"`},
+		"unknown nested key":       {`{"mode": "tunnel", "dns": {"upstreams": []}, "transports": {"udp": {}}}`, `unknown key "dns.upstreams"`},
+		"unknown transport":        {`{"mode": "tunnel", "transports": {"tls": {}}}`, `unknown key "transports.tls": this build has p2p, reality, udp`},
+		"unknown redial key":       {`{"mode": "tunnel", "transports": {"reality": {"redial": {"wait": "1m"}}}}`, `unknown key "transports.reality.redial.wait"`},
+		"wakeup limit too long":    {`{"mode": "tunnel", "transports": {"udp": {"wakeup_limit_seconds": 31}}}`, `key "transports.udp.wakeup_limit_seconds": "31": want a whole number from 0 to 30`},
+		"wakeup limit below zero":  {`{"mode": "tunnel", "transports": {"udp": {"wakeup_limit_seconds": -1}}}`, `key "transports.udp.wakeup_limit_seconds": "-1": want a whole number from 0 to 30`},
+		"wakeup limit with a unit": {`{"mode": "tunnel", "transports": {"udp": {"wakeup_limit_seconds": "8s"}}}`, `key "transports.udp.wakeup_limit_seconds": want `},
+		"idle check too often":     {`{"mode": "tunnel", "transports": {"udp": {"idle_check": {"min": "4s"}}}}`, `key "transports.udp.idle_check.min": "4s": want a duration from 5s to 10m0s`},
+		"idle check too rare":      {`{"mode": "tunnel", "transports": {"udp": {"idle_check": {"max": "11m"}}}}`, `key "transports.udp.idle_check.max": "11m": want a duration from 5s to 10m0s`},
+		"idle check upside down":   {`{"mode": "tunnel", "transports": {"udp": {"idle_check": {"min": "1m"}}}}`, `key "transports.udp.idle_check": min 1m0s is above max 14s`},
+		"duplicate key":            {`{"mode": "tunnel", "mode": "lan", "transports": {"udp": {}}}`, `key "mode" given twice`},
+		"duplicate nested key":     {`{"mode": "tunnel", "dns": {"enabled": true, "enabled": false}, "transports": {"udp": {}}}`, `key "dns.enabled" given twice`},
+		"duplicate option":         {`{"mode": "tunnel", "transports": {"reality": {"options": {"coalesce": true, "coalesce": false}}}}`, `key "transports.reality.options.coalesce" given twice`},
+		"duplicate in a list":      {`{"mode": "tunnel", "transports": {"udp": {"options": {"l": [{"a": 1}, {"a": 1, "a": 2}]}}}}`, `key "transports.udp.options.l.a" given twice`},
+		"null":                     {`{"mode": "tunnel", "log_level": null, "transports": {"udp": {}}}`, `key "log_level": null`},
+		"nested null":              {`{"mode": "tunnel", "server": null, "transports": {"udp": {}}}`, `key "server": null`},
+		"null option":              {`{"mode": "tunnel", "transports": {"reality": {"options": {"connect_timeout": null}}}}`, `key "transports.reality.options.connect_timeout": null`},
+		"null in a list":           {`{"mode": "tunnel", "dns": {"upstream": [null]}, "transports": {"udp": {}}}`, `key "dns.upstream": null in a list`},
+		"wrong type: enum":         {`{"mode": 1, "transports": {"udp": {}}}`, `key "mode": want a string, not 1`},
+		"wrong type: bool":         {`{"mode": "tunnel", "dns": {"enabled": "yes"}, "transports": {"udp": {}}}`, `key "dns.enabled": want true or false, not "yes"`},
+		"wrong type: duration":     {`{"mode": "tunnel", "transports": {"reality": {"redial": {"min_wait": 120}}}}`, `key "transports.reality.redial.min_wait": want a string, not 120`},
+		"wrong type: number":       {`{"mode": "tunnel", "transports": {"reality": {"redial": {"max_attempts_h": "4"}}}}`, `key "transports.reality.redial.max_attempts_h": want a whole number`},
+		"wrong type: list":         {`{"mode": "tunnel", "dns": {"upstream": "192.0.2.53"}, "transports": {"udp": {}}}`, `key "dns.upstream": want a list`},
+		"wrong type: section":      {`{"mode": "tunnel", "dns": "on", "transports": {"udp": {}}}`, `key "dns": want a JSON object`},
+		"wrong type: redial":       {`{"mode": "tunnel", "transports": {"reality": {"redial": "on"}}}`, `key "transports.reality.redial": want "off" or an object`},
+		"wrong type: options":      {`{"mode": "tunnel", "transports": {"reality": {"options": []}}}`, `key "transports.reality.options": want an object`},
+		"a server section, tunnel": {`{"mode": "tunnel", "server": {"relay": {}}, "transports": {"udp": {}}}`, `key "server": a server's section, and the mode is tunnel`},
+		"a server section, lan":    {`{"mode": "lan", "server": {}, "transports": {"udp": {}}}`, `key "server": a server's section`},
+		"a device section, server": {`{"mode": "server", "device": {}, "server": {"relay": {}}, "transports": {"udp": {}}}`, `key "device": a device's section, and the mode is server`},
+		"no mode":                  {`{"transports": {"udp": {}}}`, `key "mode": required`},
+		"bad mode":                 {`{"mode": "network", "transports": {"udp": {}}}`, `key "mode": "network": want tunnel, lan, server`},
+		"out of bounds":            {`{"mode": "tunnel", "transports": {"reality": {"redial": {"min_wait": "5s"}}}}`, `key "transports.reality.redial.min_wait": "5s": want a duration from 10s to 1h0m0s`},
+		"attempts out of bounds":   {`{"mode": "tunnel", "transports": {"reality": {"redial": {"max_attempts_h": 61}}}}`, `key "transports.reality.redial.max_attempts_h": "61": want a whole number from 1 to 60`},
+		"interface":                {`{"mode": "tunnel", "interface_name": "a/b", "transports": {"udp": {}}}`, `key "interface_name": interface name "a/b"`},
+		"egress interface":         {`{"mode": "server", "server": {"egress": {"interface": "a/b"}}, "transports": {"udp": {}}}`, `key "server.egress.interface": interface name "a/b"`},
+		"prefix":                   {`{"mode": "server", "server": {"egress": {"private_prefixes": ["10.0.0.1"]}}, "transports": {"udp": {}}}`, `key "server.egress.private_prefixes"`},
+		"rule":                     {`{"mode": "tunnel", "device": {"defaults": {"routing_rules": ["anything"]}}, "transports": {"udp": {}}}`, `key "device.defaults.routing_rules"`},
+		"more after the object":    {`{"mode": "tunnel", "transports": {"udp": {}}} {}`, "more after the object"},
 	} {
 		_, err := resolve(t, tc.file)
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
@@ -579,18 +579,18 @@ func TestSettingsOfAConfigPath(t *testing.T) {
 		}, ""},
 		"a file refused": {`{"mode": "tunnel"}`, nil, nil, "config.json: key \"transports\": no transport listed"},
 		"-no-config": {"", nil, func(c Config) bool {
-			return c.Mode == ModeDevice && reflect.DeepEqual(c.Defaults, DeviceSettings{RouteScope: routetable.RouteScopeAll}) && c.FailClosedAfterCrash && c.DNS &&
+			return c.Mode == ModeDevice && reflect.DeepEqual(c.Defaults, DeviceSettings{RouteScope: routetable.RouteScopeTunnel}) && c.FailClosedAfterCrash && c.DNS &&
 				c.LogLevel == "info" && len(c.TransportOptions) == 3 && c.LinkOptions["reality"].LossRedial == path.LossRedial{MinWait: 2 * time.Minute, MaxPerHour: 4}
 		}, ""},
-		"-no-config, flags": {"", []string{"-mode", "network", "-transports", "reality", "-log-level", "warn"}, func(c Config) bool {
-			return c.Mode == ModeDevice && c.Defaults.RouteScope == routetable.RouteScopeOverlay && len(c.TransportOptions) == 1 && c.LogLevel == "warn"
+		"-no-config, flags": {"", []string{"-mode", "lan", "-transports", "reality", "-log-level", "warn"}, func(c Config) bool {
+			return c.Mode == ModeDevice && c.Defaults.RouteScope == routetable.RouteScopeLAN && len(c.TransportOptions) == 1 && c.LogLevel == "warn"
 		}, ""},
 		"-no-config, a server": {"", []string{"-mode", "server", "-transports", "udp", "-server.roles", "relay"}, func(c Config) bool {
 			return c.Mode == ModeServer && c.Isolation == supervisor.IsolationContainer && len(c.TransportOptions) == 1
 		}, ""},
 		"-no-config, a server without its transports": {"", []string{"-mode", "server", "-server.roles", "relay"}, nil, "no transport listed"},
 		"-no-config, a server without its roles":      {"", []string{"-mode", "server", "-transports", "udp"}, nil, "a server with no role listed"},
-		"-no-config, a mode of earlier builds":        {"", []string{"-mode", "device"}, nil, `flag -mode: "device": want tunnel, network, server`},
+		"-no-config, a mode of earlier builds":        {"", []string{"-mode", "device"}, nil, `flag -mode: "device": want tunnel, lan, server`},
 		"-no-config, a section of the other mode":     {"", []string{"-server.isolation", "container"}, nil, "a server's section, and the mode is tunnel"},
 	} {
 		var data []byte
@@ -646,15 +646,15 @@ func TestTheActingKeysCarryOver(t *testing.T) {
   "interface_name": "tp9",
   "log_level": "debug",
   "dns": { "enabled": false },
-  "device": { "fail_closed_after_crash": false, "defaults": { "connect_on_boot": true, "split_tunnel": "off", "routing_rules": ["cidr:192.0.2.0/24 -> direct"], "kill_switch": true, "allow_lan": true } },
+  "device": { "fail_closed_after_crash": false, "defaults": { "connect_on_boot": true, "split_tunnel": "off", "routing_rules": ["cidr:192.0.2.0/24 -> direct"], "kill_switch": true, "allow_local_network": true } },
   "transports": { "udp": {} }
 }`)
 	if dev.Interface != "tp9" || dev.LogLevel != "debug" || dev.DNS || dev.FailClosedAfterCrash || !reflect.DeepEqual(dev.Defaults, DeviceSettings{
-		ConnectOnBoot: true, Rules: rules.Local{SplitTunnel: rules.SplitTunnelOff, Rules: parsedRules(t, "cidr:192.0.2.0/24 -> direct")}, KillSwitch: true, AllowLAN: true, RouteScope: routetable.RouteScopeAll}) {
+		ConnectOnBoot: true, Rules: rules.Local{SplitTunnel: rules.SplitTunnelOff, Rules: parsedRules(t, "cidr:192.0.2.0/24 -> direct")}, KillSwitch: true, AllowLocalNetwork: true, RouteScope: routetable.RouteScopeTunnel}) {
 		t.Errorf("device: %+v", dev)
 	}
 	def := mustResolve(t, `{"mode": "tunnel", "transports": {"udp": {}}}`)
-	if def.Interface != "" || def.LogLevel != "info" || !def.DNS || !def.FailClosedAfterCrash || !reflect.DeepEqual(def.Defaults, DeviceSettings{RouteScope: routetable.RouteScopeAll}) {
+	if def.Interface != "" || def.LogLevel != "info" || !def.DNS || !def.FailClosedAfterCrash || !reflect.DeepEqual(def.Defaults, DeviceSettings{RouteScope: routetable.RouteScopeTunnel}) {
 		t.Errorf("device defaults: %+v", def)
 	}
 	srv := mustResolve(t, `{

@@ -22,10 +22,10 @@ import (
 const SectionReader = 3
 
 // readerFor is the lowest reader that understands s: 3 for
-// Endpoint.ByExitInterface.
+// Endpoint.ByEgressInterface.
 func readerFor(s *Section) uint32 {
 	for _, l := range s.Links {
-		if slices.ContainsFunc(l.Endpoints, func(e Endpoint) bool { return e.ByExitInterface }) {
+		if slices.ContainsFunc(l.Endpoints, func(e Endpoint) bool { return e.ByEgressInterface }) {
 			return 3
 		}
 	}
@@ -167,7 +167,7 @@ type Link struct {
 
 type Endpoint struct {
 	Transport string
-	// Address is never a host name: the controller resolves names, so nodes
+	// Address is never a host name: the admin app resolves names, so nodes
 	// never ask DNS at dial time, past the tunnel. The zero value is none, for a
 	// transport that needs none.
 	Address    netip.AddrPort
@@ -185,8 +185,8 @@ type Endpoint struct {
 	Previous *PreviousCredential
 	// FallbackOnly: the device's member may not pick it.
 	FallbackOnly bool
-	// ByExitInterface: a server dials it by its egress interface alone.
-	ByExitInterface bool
+	// ByEgressInterface: a server dials it by its egress interface alone.
+	ByEgressInterface bool
 }
 
 // PreviousCredential is a link's credential before the space's secrets last
@@ -545,8 +545,8 @@ func (s *Section) validateLinks() (map[NodeID]bool, error) {
 			if err := CheckTransport(e.Transport); err != nil {
 				return nil, fmt.Errorf("link to %v: %w", l.Peer, err)
 			}
-			if e.ByExitInterface && n.Kind != NodeServer {
-				return nil, fmt.Errorf("link to %v: only a server has an exit interface", l.Peer)
+			if e.ByEgressInterface && n.Kind != NodeServer {
+				return nil, fmt.Errorf("link to %v: only a server has an egress interface", l.Peer)
 			}
 			if err := checkAddrPort(e.Transport, e.Address); err != nil {
 				return nil, fmt.Errorf("link to %v: %w", l.Peer, err)
@@ -783,7 +783,7 @@ func sectionToProto(s *Section, h *Header) *netmapv1.Section {
 		for _, e := range l.Endpoints {
 			pl.Endpoints = append(pl.Endpoints, &netmapv1.Endpoint{
 				Transport: e.Transport, Address: AddrPortString(e.Address), Credential: e.Credential, Settings: e.Settings, Shaping: e.Shaping, LinkMtu: e.LinkMTU,
-				Previous: previousToProto(e.Previous), FallbackOnly: e.FallbackOnly, ByExitInterface: e.ByExitInterface,
+				Previous: previousToProto(e.Previous), FallbackOnly: e.FallbackOnly, ByEgressInterface: e.ByEgressInterface,
 			})
 		}
 		pb.Links = append(pb.Links, pl)
@@ -956,7 +956,7 @@ func linksFromProto(pbs []*netmapv1.Link) ([]Link, error) {
 			l.Endpoints = append(l.Endpoints, Endpoint{
 				Transport: e.GetTransport(), Address: addr, Credential: e.GetCredential(), Settings: e.GetSettings(), Shaping: e.GetShaping(),
 				LinkMTU: e.GetLinkMtu(), Previous: previousFromProto(e.GetPrevious()),
-				FallbackOnly: e.GetFallbackOnly(), ByExitInterface: e.GetByExitInterface(),
+				FallbackOnly: e.GetFallbackOnly(), ByEgressInterface: e.GetByEgressInterface(),
 			})
 		}
 		links = append(links, l)

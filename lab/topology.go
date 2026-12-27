@@ -29,7 +29,7 @@ type NodeSpec struct {
 	// IPv4 and IPv6, on the first network they share. Without a gateway the
 	// node has no default route.
 	Gateway string
-	// Forward turns on IPv4 and IPv6 forwarding (routers, relays, exits).
+	// Forward turns on IPv4 and IPv6 forwarding (routers, relays, exit nodes).
 	Forward bool
 	// Systemd runs systemd as the node's PID 1, for tests of a service
 	// under it; Node.Restart reboots it. systemd-resolved, systemd-networkd
@@ -103,7 +103,7 @@ const (
 
 // Upstream is Standard with a camouflage target, the real site a
 // disguised entry forwards unrecognized clients to, on a network of its
-// own behind the router: an entry's connection to it crosses the router,
+// own behind the router: an entry node's connection to it crosses the router,
 // where a censor sees it (TP-026's upstream tell), as a client's
 // connection to the entry does.
 func Upstream() Topology {

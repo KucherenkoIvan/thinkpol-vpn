@@ -46,26 +46,26 @@ func TestASectionIsNarrowedToWhatTheConfigAllows(t *testing.T) {
 		name  string
 		allow func(*Allowed)
 		want  func(*netmap.Section)
-		left  []LeftOut
+		left  []Rejected
 	}{
 		{"everything", func(*Allowed) {}, func(*netmap.Section) {}, nil},
 		{"no ingress", func(a *Allowed) { a.Ingress = false }, func(s *netmap.Section) { s.Node.AllowIngress = false },
-			[]LeftOut{{"ingress", ProblemRoleNotAllowed}}},
+			[]Rejected{{"ingress", ProblemRoleNotAllowed}}},
 		{"no relay", func(a *Allowed) { a.Relay = false }, func(s *netmap.Section) { s.Node.AllowRelay, s.Routes = false, nil },
-			[]LeftOut{{"relay", ProblemRoleNotAllowed}}},
+			[]Rejected{{"relay", ProblemRoleNotAllowed}}},
 		{"no egress", func(a *Allowed) { a.Egress = false }, func(s *netmap.Section) { s.Node.AllowEgress = false },
-			[]LeftOut{{"egress", ProblemRoleNotAllowed}}},
+			[]Rejected{{"egress", ProblemRoleNotAllowed}}},
 		{"no udp", func(a *Allowed) { a.Transports = []string{"p2p", "reality"} }, func(s *netmap.Section) {
 			s.Links[0].Endpoints, s.Links[1].Endpoints = []netmap.Endpoint{reality}, []netmap.Endpoint{}
 			s.Node.Listeners = s.Node.Listeners[1:2]
-		}, []LeftOut{{"link to relay-1 over udp", ProblemTransportNotAllowed}, {"link to " + unnamed.String() + " over udp", ProblemTransportNotAllowed},
+		}, []Rejected{{"link to relay-1 over udp", ProblemTransportNotAllowed}, {"link to " + unnamed.String() + " over udp", ProblemTransportNotAllowed},
 			{"udp listener", ProblemTransportNotAllowed}}},
 		{"no reality", func(a *Allowed) { a.Transports = []string{"p2p", "udp"} }, func(s *netmap.Section) {
 			s.Links[0].Endpoints = []netmap.Endpoint{udp}
 			s.Node.Listeners = []netmap.Listener{s.Node.Listeners[0], s.Node.Listeners[2]}
-		}, []LeftOut{{"link to relay-1 over reality", ProblemTransportNotAllowed}, {"reality listener", ProblemTransportNotAllowed}}},
+		}, []Rejected{{"link to relay-1 over reality", ProblemTransportNotAllowed}, {"reality listener", ProblemTransportNotAllowed}}},
 		{"no p2p", func(a *Allowed) { a.Transports = []string{"reality", "udp"} }, func(s *netmap.Section) { s.Inbound = s.Inbound[:1] },
-			[]LeftOut{{"links in over p2p", ProblemTransportNotAllowed}}},
+			[]Rejected{{"links in over p2p", ProblemTransportNotAllowed}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			allowed, given, want := all(), asked(), asked()
@@ -97,7 +97,7 @@ func TestNothingIsLeftOutOfAMapThatAsksForLess(t *testing.T) {
 func TestTheConfigsListsAreWhatIsAllowed(t *testing.T) {
 	for file, want := range map[string]Allowed{
 		`{"mode": "tunnel", "transports": {"udp": {}}}`:                                                     {Transports: []string{"udp"}},
-		`{"mode": "network", "transports": {"udp": {}, "reality": {}}}`:                                     {Transports: []string{"reality", "udp"}},
+		`{"mode": "lan", "transports": {"udp": {}, "reality": {}}}`:                                         {Transports: []string{"reality", "udp"}},
 		`{"mode": "server", "server": {"ingress": {}}, "transports": {"reality": {}}}`:                      {Transports: []string{"reality"}, Ingress: true},
 		`{"mode": "server", "server": {"relay": {}}, "transports": {"reality": {}}}`:                        {Transports: []string{"reality"}, Relay: true},
 		`{"mode": "server", "server": {"egress": {"private_prefixes": []}}, "transports": {"reality": {}}}`: {Transports: []string{"reality"}, Egress: true},
@@ -224,7 +224,7 @@ func TestAServerRunsOnlyWhatItsConfigAllows(t *testing.T) {
 		allowed := Allowed{Transports: []string{memory.Name}, Ingress: true}
 		check := func(n *Node, sup *fakeSupervisor, version uint64, inbound int) {
 			t.Helper()
-			soon(t, func() bool { st := n.Status(); return st.MapVersion == version && st.Tunnel == TunnelServing })
+			soon(t, func() bool { st := n.Status(); return st.MapVersion == version && st.Connection == ConnectionServing })
 			sp, ls, _ := sup.last()
 			if len(sp) != 1 || sp[0].Egress != (supervisor.EgressGrant{}) || len(sp[0].Inbound[memory.Name]) != inbound {
 				t.Errorf("version %d: spaces %+v, want no egress and %d inbound links", version, sp, inbound)
@@ -236,8 +236,8 @@ func TestAServerRunsOnlyWhatItsConfigAllows(t *testing.T) {
 				t.Errorf("version %d: the worker is allowed %+v, %v", version, c.Allowed, err)
 			}
 			st := n.Status()
-			if want := []LeftOut{{"egress", ProblemRoleNotAllowed}, {"udp listener", ProblemTransportNotAllowed}}; !slices.Equal(st.LeftOut, want) {
-				t.Errorf("version %d: left out %v, want %v", version, st.LeftOut, want)
+			if want := []Rejected{{"egress", ProblemRoleNotAllowed}, {"udp listener", ProblemTransportNotAllowed}}; !slices.Equal(st.Rejected, want) {
+				t.Errorf("version %d: left out %v, want %v", version, st.Rejected, want)
 			}
 			if h := st.Health(); h.Level != HealthDegraded || !slices.Equal(h.Problems, []Problem{ProblemRoleNotAllowed, ProblemTransportNotAllowed}) {
 				t.Errorf("version %d: health %+v", version, h)
@@ -245,8 +245,8 @@ func TestAServerRunsOnlyWhatItsConfigAllows(t *testing.T) {
 		}
 
 		n, sup, maps, stop := startServer(t, s, dir, allowed)
-		soon(t, func() bool { return n.Status().Tunnel == TunnelServing })
-		if st := n.Status(); len(st.LeftOut) != 0 || st.Health().Level != HealthOK {
+		soon(t, func() bool { return n.Status().Connection == ConnectionServing })
+		if st := n.Status(); len(st.Rejected) != 0 || st.Health().Level != HealthOK {
 			t.Fatalf("on a map that asks for nothing more: %+v", st)
 		}
 		maps <- s.buildEditing(t, 2, s.a, asksForMore)
@@ -279,7 +279,7 @@ func TestAServerTheMapMakesADeviceRunsNothing(t *testing.T) {
 			var st Status
 			soon(t, func() bool {
 				st = n.Status()
-				return st.ModeMismatch && st.MapVersion == version && st.Tunnel == TunnelRemoved
+				return st.ModeMismatch && st.MapVersion == version && st.Connection == ConnectionRemoved
 			})
 			if h := st.Health(); h.Level != HealthDown || !slices.Equal(h.Problems, []Problem{ProblemModeMismatch}) {
 				t.Errorf("version %d: health %+v", version, h)
@@ -290,7 +290,7 @@ func TestAServerTheMapMakesADeviceRunsNothing(t *testing.T) {
 		}
 		idle(1)
 		maps <- s.build(t, 2)
-		soon(t, func() bool { st := n.Status(); return st.Tunnel == TunnelServing && !st.ModeMismatch })
+		soon(t, func() bool { st := n.Status(); return st.Connection == ConnectionServing && !st.ModeMismatch })
 		maps <- s.buildBoth(t, 3, asDevice)
 		idle(3)
 	})
@@ -304,9 +304,9 @@ func TestADeviceWithNoAllowedTransportHasNoLink(t *testing.T) {
 		_, reg := memoryRegistry(t)
 		startNode(t, reg, s.a, s.verified(t, 1))
 		b := startDevice(t, s, reg, true, deviceOpt{prepare: func(c *Config, _ *Platform) { c.Allowed.Transports = []string{"udp"} }})
-		st := b.tunnel(t, TunnelRunning)
-		if want := []LeftOut{{"link to " + s.a.ID.String() + " over " + memory.Name, ProblemTransportNotAllowed}}; !slices.Equal(st.LeftOut, want) {
-			t.Errorf("left out %v, want %v", st.LeftOut, want)
+		st := b.tunnel(t, ConnectionRunning)
+		if want := []Rejected{{"link to " + s.a.ID.String() + " over " + memory.Name, ProblemTransportNotAllowed}}; !slices.Equal(st.Rejected, want) {
+			t.Errorf("left out %v, want %v", st.Rejected, want)
 		}
 		h := st.Health()
 		if len(neighborsOf(st)) != 0 || h.Level != HealthDown || !slices.Contains(h.Problems, ProblemNoLinkUp) || !slices.Contains(h.Problems, ProblemTransportNotAllowed) {

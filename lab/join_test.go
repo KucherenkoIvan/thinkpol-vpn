@@ -68,7 +68,7 @@ func joinAsMachine(ctx context.Context, link string) error {
 	}
 	wireGuard, mapKey := netmap.GenerateWireGuardKey().Public(), netmap.GenerateNodeKey().Public()
 	fmt.Printf("code: %s\n", join.Code(l.Space, l.Server.Credential, wireGuard, mapKey))
-	sealed, err := join.Request{WireGuardKey: wireGuard, MapKey: mapKey, Host: "laptop", Overlay: true}.Seal(l.Admin)
+	sealed, err := join.Request{WireGuardKey: wireGuard, MapKey: mapKey, Host: "laptop", LAN: true}.Seal(l.Admin)
 	if err != nil {
 		return err
 	}

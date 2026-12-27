@@ -12,7 +12,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/transporttest"
 )
 
-// Shaping as the controller encodes it: entries pad what they send to
+// Shaping as the admin app encodes it: entry nodes pad what they send to
 // devices to buckets, devices pad at random.
 var (
 	bucketShaping = mustMarshal(transport.Shaping{Padding: transporttest.Buckets(128, 256, 512, 1024, 1452)})
@@ -202,7 +202,7 @@ func newFixture(t testing.TB, servers, devices int) *fixture {
 		}
 		if exit >= 0 {
 			s.Peers = append(s.Peers, peer(exit, viaEntries()))
-			s.Chains = []Chain{{Name: "nl", Exit: ids[exit]}}
+			s.Chains = []Chain{{Name: "nl", ExitNode: ids[exit]}}
 			s.Rules = []Rule{
 				{Match{Kind: MatchLocal}, Direct},
 				{Match{Kind: MatchDomainSuffix, Value: "example.ru"}, Direct},

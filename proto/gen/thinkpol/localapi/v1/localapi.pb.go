@@ -11,7 +11,7 @@
 // addresses are the overlay's, and what failed is named from fixed
 // vocabularies. The exceptions: Diagnose's host parts, root's only, and
 // what a caller hands in or passes on to the admin app, sealed or not:
-// Join's link, HandInMap's map, a WaitingRequest, the member's own
+// Join's link, HandInMap's map, a WaitingJoinRequest, the member's own
 // AddressRules.
 //
 // Who may call what is the service's: the socket's directory admits root
@@ -43,7 +43,7 @@ const (
 	JoinState_JOIN_STATE_UNSPECIFIED JoinState = 0
 	// On the way to the link's server; retried until the link ends.
 	JoinState_JOIN_STATE_CONNECTING JoinState = 1
-	// The server keeps the request, and the admin hasn't decided.
+	// The server keeps the join request, and the admin hasn't decided.
 	JoinState_JOIN_STATE_WAITING JoinState = 2
 	// Fetching the first map through the tunnel.
 	JoinState_JOIN_STATE_APPROVED JoinState = 3
@@ -161,31 +161,31 @@ func (AddressAction) EnumDescriptor() ([]byte, []int) {
 	return file_thinkpol_localapi_v1_localapi_proto_rawDescGZIP(), []int{1}
 }
 
-// RouteScope is what a device's route table takes into the tunnel.
+// RouteScope is a device's mode: what the service takes into the space.
 type RouteScope int32
 
 const (
 	RouteScope_ROUTE_SCOPE_UNSPECIFIED RouteScope = 0 // a server
 	// Everything but what the rules send direct (the default).
-	RouteScope_ROUTE_SCOPE_ALL RouteScope = 1
-	// The other nodes' overlay addresses alone, beside another VPN that
+	RouteScope_ROUTE_SCOPE_TUNNEL RouteScope = 1
+	// What goes to the space's other nodes alone, beside another VPN that
 	// keeps everything else: the rules, chains and split tunnel don't
 	// apply, names outside the space resolve direct, and there is no kill
 	// switch or IPv6 leak guard.
-	RouteScope_ROUTE_SCOPE_OVERLAY RouteScope = 2
+	RouteScope_ROUTE_SCOPE_LAN RouteScope = 2
 )
 
 // Enum value maps for RouteScope.
 var (
 	RouteScope_name = map[int32]string{
 		0: "ROUTE_SCOPE_UNSPECIFIED",
-		1: "ROUTE_SCOPE_ALL",
-		2: "ROUTE_SCOPE_OVERLAY",
+		1: "ROUTE_SCOPE_TUNNEL",
+		2: "ROUTE_SCOPE_LAN",
 	}
 	RouteScope_value = map[string]int32{
 		"ROUTE_SCOPE_UNSPECIFIED": 0,
-		"ROUTE_SCOPE_ALL":         1,
-		"ROUTE_SCOPE_OVERLAY":     2,
+		"ROUTE_SCOPE_TUNNEL":      1,
+		"ROUTE_SCOPE_LAN":         2,
 	}
 )
 
@@ -265,70 +265,70 @@ func (Mode) EnumDescriptor() ([]byte, []int) {
 	return file_thinkpol_localapi_v1_localapi_proto_rawDescGZIP(), []int{3}
 }
 
-type Tunnel int32
+type ConnectionState int32
 
 const (
-	Tunnel_TUNNEL_UNSPECIFIED Tunnel = 0
+	ConnectionState_CONNECTION_STATE_UNSPECIFIED ConnectionState = 0
 	// Down on purpose.
-	Tunnel_TUNNEL_STOPPED Tunnel = 1
+	ConnectionState_CONNECTION_STATE_STOPPED ConnectionState = 1
 	// Meant to be up, on its way there for the first time.
-	Tunnel_TUNNEL_STARTING Tunnel = 2
+	ConnectionState_CONNECTION_STATE_STARTING ConnectionState = 2
 	// A device's data plane is up, whether or not a relay answers.
-	Tunnel_TUNNEL_RUNNING Tunnel = 3
+	ConnectionState_CONNECTION_STATE_RUNNING ConnectionState = 3
 	// A server serves its space.
-	Tunnel_TUNNEL_SERVING Tunnel = 4
+	ConnectionState_CONNECTION_STATE_SERVING ConnectionState = 4
 	// Meant to be up, but starting it failed; it is tried again.
-	Tunnel_TUNNEL_RETRYING Tunnel = 5
+	ConnectionState_CONNECTION_STATE_RETRYING ConnectionState = 5
 	// Meant to be up, but the map has no place for the node.
-	Tunnel_TUNNEL_REMOVED Tunnel = 6
+	ConnectionState_CONNECTION_STATE_REMOVED ConnectionState = 6
 )
 
-// Enum value maps for Tunnel.
+// Enum value maps for ConnectionState.
 var (
-	Tunnel_name = map[int32]string{
-		0: "TUNNEL_UNSPECIFIED",
-		1: "TUNNEL_STOPPED",
-		2: "TUNNEL_STARTING",
-		3: "TUNNEL_RUNNING",
-		4: "TUNNEL_SERVING",
-		5: "TUNNEL_RETRYING",
-		6: "TUNNEL_REMOVED",
+	ConnectionState_name = map[int32]string{
+		0: "CONNECTION_STATE_UNSPECIFIED",
+		1: "CONNECTION_STATE_STOPPED",
+		2: "CONNECTION_STATE_STARTING",
+		3: "CONNECTION_STATE_RUNNING",
+		4: "CONNECTION_STATE_SERVING",
+		5: "CONNECTION_STATE_RETRYING",
+		6: "CONNECTION_STATE_REMOVED",
 	}
-	Tunnel_value = map[string]int32{
-		"TUNNEL_UNSPECIFIED": 0,
-		"TUNNEL_STOPPED":     1,
-		"TUNNEL_STARTING":    2,
-		"TUNNEL_RUNNING":     3,
-		"TUNNEL_SERVING":     4,
-		"TUNNEL_RETRYING":    5,
-		"TUNNEL_REMOVED":     6,
+	ConnectionState_value = map[string]int32{
+		"CONNECTION_STATE_UNSPECIFIED": 0,
+		"CONNECTION_STATE_STOPPED":     1,
+		"CONNECTION_STATE_STARTING":    2,
+		"CONNECTION_STATE_RUNNING":     3,
+		"CONNECTION_STATE_SERVING":     4,
+		"CONNECTION_STATE_RETRYING":    5,
+		"CONNECTION_STATE_REMOVED":     6,
 	}
 )
 
-func (x Tunnel) Enum() *Tunnel {
-	p := new(Tunnel)
+func (x ConnectionState) Enum() *ConnectionState {
+	p := new(ConnectionState)
 	*p = x
 	return p
 }
 
-func (x Tunnel) String() string {
+func (x ConnectionState) String() string {
 	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
 }
 
-func (Tunnel) Descriptor() protoreflect.EnumDescriptor {
+func (ConnectionState) Descriptor() protoreflect.EnumDescriptor {
 	return file_thinkpol_localapi_v1_localapi_proto_enumTypes[4].Descriptor()
 }
 
-func (Tunnel) Type() protoreflect.EnumType {
+func (ConnectionState) Type() protoreflect.EnumType {
 	return &file_thinkpol_localapi_v1_localapi_proto_enumTypes[4]
 }
 
-func (x Tunnel) Number() protoreflect.EnumNumber {
+func (x ConnectionState) Number() protoreflect.EnumNumber {
 	return protoreflect.EnumNumber(x)
 }
 
-// Deprecated: Use Tunnel.Descriptor instead.
-func (Tunnel) EnumDescriptor() ([]byte, []int) {
+// Deprecated: Use ConnectionState.Descriptor instead.
+func (ConnectionState) EnumDescriptor() ([]byte, []int) {
 	return file_thinkpol_localapi_v1_localapi_proto_rawDescGZIP(), []int{4}
 }
 
@@ -583,7 +583,7 @@ type WatchServersResponse struct {
 	// Who waits there, in no order. One that the server's map has decided on, or
 	// whose place has ended, is gone from here; after the server restarts so is
 	// everyone, until each has asked again.
-	Waiting       []*WaitingRequest `protobuf:"bytes,3,rep,name=waiting,proto3" json:"waiting,omitempty"`
+	Waiting       []*WaitingJoinRequest `protobuf:"bytes,3,rep,name=waiting,proto3" json:"waiting,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -632,14 +632,14 @@ func (x *WatchServersResponse) GetMapVersion() uint64 {
 	return 0
 }
 
-func (x *WatchServersResponse) GetWaiting() []*WaitingRequest {
+func (x *WatchServersResponse) GetWaiting() []*WaitingJoinRequest {
 	if x != nil {
 		return x.Waiting
 	}
 	return nil
 }
 
-type WaitingRequest struct {
+type WaitingJoinRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The id its place has in the map.
 	Place string `protobuf:"bytes,1,opt,name=place,proto3" json:"place,omitempty"`
@@ -649,20 +649,20 @@ type WaitingRequest struct {
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *WaitingRequest) Reset() {
-	*x = WaitingRequest{}
+func (x *WaitingJoinRequest) Reset() {
+	*x = WaitingJoinRequest{}
 	mi := &file_thinkpol_localapi_v1_localapi_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *WaitingRequest) String() string {
+func (x *WaitingJoinRequest) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*WaitingRequest) ProtoMessage() {}
+func (*WaitingJoinRequest) ProtoMessage() {}
 
-func (x *WaitingRequest) ProtoReflect() protoreflect.Message {
+func (x *WaitingJoinRequest) ProtoReflect() protoreflect.Message {
 	mi := &file_thinkpol_localapi_v1_localapi_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -674,19 +674,19 @@ func (x *WaitingRequest) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use WaitingRequest.ProtoReflect.Descriptor instead.
-func (*WaitingRequest) Descriptor() ([]byte, []int) {
+// Deprecated: Use WaitingJoinRequest.ProtoReflect.Descriptor instead.
+func (*WaitingJoinRequest) Descriptor() ([]byte, []int) {
 	return file_thinkpol_localapi_v1_localapi_proto_rawDescGZIP(), []int{4}
 }
 
-func (x *WaitingRequest) GetPlace() string {
+func (x *WaitingJoinRequest) GetPlace() string {
 	if x != nil {
 		return x.Place
 	}
 	return ""
 }
 
-func (x *WaitingRequest) GetSealed() []byte {
+func (x *WaitingJoinRequest) GetSealed() []byte {
 	if x != nil {
 		return x.Sealed
 	}
@@ -699,9 +699,9 @@ type JoinRequest struct {
 	// What the machine's user wants it to be called; empty for the host's
 	// name.
 	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	// Reach the space's machines and be reached by them.
-	Overlay bool `protobuf:"varint,3,opt,name=overlay,proto3" json:"overlay,omitempty"`
-	// Internet traffic through the space.
+	// Mode lan: reach the space's nodes and be reached by them.
+	Lan bool `protobuf:"varint,3,opt,name=lan,proto3" json:"lan,omitempty"`
+	// Mode tunnel: internet traffic through the space.
 	Tunnel bool `protobuf:"varint,4,opt,name=tunnel,proto3" json:"tunnel,omitempty"`
 	// The kill switch, on once the machine has joined; ignored without tunnel.
 	KillSwitch    bool `protobuf:"varint,5,opt,name=kill_switch,json=killSwitch,proto3" json:"kill_switch,omitempty"`
@@ -753,9 +753,9 @@ func (x *JoinRequest) GetName() string {
 	return ""
 }
 
-func (x *JoinRequest) GetOverlay() bool {
+func (x *JoinRequest) GetLan() bool {
 	if x != nil {
-		return x.Overlay
+		return x.Lan
 	}
 	return false
 }
@@ -975,7 +975,7 @@ type JoinProgress struct {
 	State JoinState              `protobuf:"varint,1,opt,name=state,proto3,enum=thinkpol.localapi.v1.JoinState" json:"state,omitempty"`
 	// The six digits to compare with the admin (`417 702`); empty until they
 	// are computed.
-	Code string `protobuf:"bytes,2,opt,name=code,proto3" json:"code,omitempty"`
+	JoinCode string `protobuf:"bytes,2,opt,name=join_code,json=joinCode,proto3" json:"join_code,omitempty"`
 	// When the link ends.
 	Until         *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=until,proto3" json:"until,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -1019,9 +1019,9 @@ func (x *JoinProgress) GetState() JoinState {
 	return JoinState_JOIN_STATE_UNSPECIFIED
 }
 
-func (x *JoinProgress) GetCode() string {
+func (x *JoinProgress) GetJoinCode() string {
 	if x != nil {
-		return x.Code
+		return x.JoinCode
 	}
 	return ""
 }
@@ -1706,27 +1706,27 @@ func (x *SetKillSwitchResponse) GetStatus() *Status {
 	return nil
 }
 
-type SetAllowLANRequest struct {
+type SetAllowLocalNetworkRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	On            bool                   `protobuf:"varint,1,opt,name=on,proto3" json:"on,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *SetAllowLANRequest) Reset() {
-	*x = SetAllowLANRequest{}
+func (x *SetAllowLocalNetworkRequest) Reset() {
+	*x = SetAllowLocalNetworkRequest{}
 	mi := &file_thinkpol_localapi_v1_localapi_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *SetAllowLANRequest) String() string {
+func (x *SetAllowLocalNetworkRequest) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*SetAllowLANRequest) ProtoMessage() {}
+func (*SetAllowLocalNetworkRequest) ProtoMessage() {}
 
-func (x *SetAllowLANRequest) ProtoReflect() protoreflect.Message {
+func (x *SetAllowLocalNetworkRequest) ProtoReflect() protoreflect.Message {
 	mi := &file_thinkpol_localapi_v1_localapi_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -1738,39 +1738,39 @@ func (x *SetAllowLANRequest) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use SetAllowLANRequest.ProtoReflect.Descriptor instead.
-func (*SetAllowLANRequest) Descriptor() ([]byte, []int) {
+// Deprecated: Use SetAllowLocalNetworkRequest.ProtoReflect.Descriptor instead.
+func (*SetAllowLocalNetworkRequest) Descriptor() ([]byte, []int) {
 	return file_thinkpol_localapi_v1_localapi_proto_rawDescGZIP(), []int{28}
 }
 
-func (x *SetAllowLANRequest) GetOn() bool {
+func (x *SetAllowLocalNetworkRequest) GetOn() bool {
 	if x != nil {
 		return x.On
 	}
 	return false
 }
 
-type SetAllowLANResponse struct {
+type SetAllowLocalNetworkResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Status        *Status                `protobuf:"bytes,1,opt,name=status,proto3" json:"status,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *SetAllowLANResponse) Reset() {
-	*x = SetAllowLANResponse{}
+func (x *SetAllowLocalNetworkResponse) Reset() {
+	*x = SetAllowLocalNetworkResponse{}
 	mi := &file_thinkpol_localapi_v1_localapi_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *SetAllowLANResponse) String() string {
+func (x *SetAllowLocalNetworkResponse) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*SetAllowLANResponse) ProtoMessage() {}
+func (*SetAllowLocalNetworkResponse) ProtoMessage() {}
 
-func (x *SetAllowLANResponse) ProtoReflect() protoreflect.Message {
+func (x *SetAllowLocalNetworkResponse) ProtoReflect() protoreflect.Message {
 	mi := &file_thinkpol_localapi_v1_localapi_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -1782,12 +1782,12 @@ func (x *SetAllowLANResponse) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use SetAllowLANResponse.ProtoReflect.Descriptor instead.
-func (*SetAllowLANResponse) Descriptor() ([]byte, []int) {
+// Deprecated: Use SetAllowLocalNetworkResponse.ProtoReflect.Descriptor instead.
+func (*SetAllowLocalNetworkResponse) Descriptor() ([]byte, []int) {
 	return file_thinkpol_localapi_v1_localapi_proto_rawDescGZIP(), []int{29}
 }
 
-func (x *SetAllowLANResponse) GetStatus() *Status {
+func (x *SetAllowLocalNetworkResponse) GetStatus() *Status {
 	if x != nil {
 		return x.Status
 	}
@@ -4664,8 +4664,7 @@ func (x *DiagResolver) GetNodeWritten() bool {
 	return false
 }
 
-// A space the node is enrolled in. Names are the controller's: a node
-// knows its spaces by id.
+// A space the node is enrolled in, by id.
 type Space struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
@@ -4728,7 +4727,7 @@ type Status struct {
 	// The map has no section for the node: it was removed from the space.
 	Removed bool `protobuf:"varint,4,opt,name=removed,proto3" json:"removed,omitempty"`
 	// What the node's own side does; reach says whether anything answers.
-	Tunnel Tunnel `protobuf:"varint,5,opt,name=tunnel,proto3,enum=thinkpol.localapi.v1.Tunnel" json:"tunnel,omitempty"`
+	Connection ConnectionState `protobuf:"varint,5,opt,name=connection,proto3,enum=thinkpol.localapi.v1.ConnectionState" json:"connection,omitempty"`
 	// A start, an Apply or serving the map failed and is retried.
 	Retrying bool    `protobuf:"varint,6,opt,name=retrying,proto3" json:"retrying,omitempty"`
 	Health   *Health `protobuf:"bytes,7,opt,name=health,proto3" json:"health,omitempty"`
@@ -4767,16 +4766,16 @@ type Status struct {
 	// The running agent's version, as `thinkpol version` prints it: after
 	// `thinkpol service update`, the installed binary's.
 	AgentVersion string `protobuf:"bytes,20,opt,name=agent_version,json=agentVersion,proto3" json:"agent_version,omitempty"`
-	// What a device's route table takes into the tunnel: the member's choice,
-	// else config.json's mode, tunnel or network; unspecified on a server.
+	// A device's mode: the member's choice, else config.json's; unspecified on
+	// a server.
 	RouteScope RouteScope `protobuf:"varint,21,opt,name=route_scope,json=routeScope,proto3,enum=thinkpol.localapi.v1.RouteScope" json:"route_scope,omitempty"`
 	// Which of a device's relays answer, while its data plane is up.
 	Reach *Reach `protobuf:"bytes,22,opt,name=reach,proto3" json:"reach,omitempty"`
 	// Why a ready worker's data plane isn't shown: "no_answer" (it gave
 	// none in time) or "bad_report" (what it gave can't be read).
 	DataPlaneError string `protobuf:"bytes,23,opt,name=data_plane_error,json=dataPlaneError,proto3" json:"data_plane_error,omitempty"`
-	// The transports that are programs of their own, as the service started with them.
-	Programs []*TransportProgram `protobuf:"bytes,24,rep,name=programs,proto3" json:"programs,omitempty"`
+	// As the service started with them.
+	Plugins []*TransportPlugin `protobuf:"bytes,24,rep,name=plugins,proto3" json:"plugins,omitempty"`
 	// The active space's name; empty where the map gives none.
 	SpaceName string `protobuf:"bytes,25,opt,name=space_name,json=spaceName,proto3" json:"space_name,omitempty"`
 	// What a device's member may pick from (SetExit), the space's own choice
@@ -4852,11 +4851,11 @@ func (x *Status) GetRemoved() bool {
 	return false
 }
 
-func (x *Status) GetTunnel() Tunnel {
+func (x *Status) GetConnection() ConnectionState {
 	if x != nil {
-		return x.Tunnel
+		return x.Connection
 	}
-	return Tunnel_TUNNEL_UNSPECIFIED
+	return ConnectionState_CONNECTION_STATE_UNSPECIFIED
 }
 
 func (x *Status) GetRetrying() bool {
@@ -4985,9 +4984,9 @@ func (x *Status) GetDataPlaneError() string {
 	return ""
 }
 
-func (x *Status) GetPrograms() []*TransportProgram {
+func (x *Status) GetPlugins() []*TransportPlugin {
 	if x != nil {
-		return x.Programs
+		return x.Plugins
 	}
 	return nil
 }
@@ -5027,10 +5026,10 @@ func (x *Status) GetRelays() []*Relay {
 	return nil
 }
 
-// Exit is a way out to the internet.
+// Exit is a way out to the internet: a chain, which ends at an exit node.
 type Exit struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Its chain's name in the space.
+	// The chain's name in the space.
 	Name          string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -5309,32 +5308,33 @@ func (x *AddressRule) GetAction() AddressAction {
 	return AddressAction_ADDRESS_ACTION_UNSPECIFIED
 }
 
-type TransportProgram struct {
+// TransportPlugin is a transport that comes as a program of its own.
+type TransportPlugin struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	Transport string                 `protobuf:"bytes,1,opt,name=transport,proto3" json:"transport,omitempty"`
-	// As the program said when it last ran, empty before that.
+	// As the plugin said when it last ran, empty before that.
 	Version string `protobuf:"bytes,2,opt,name=version,proto3" json:"version,omitempty"`
-	// "running", why it doesn't run (a code of Health's programs_down), or "not_running":
+	// "running", why it doesn't run (a code of Health's plugins_down), or "not_running":
 	// it is about to start, or the machine has no use for it, being in no space.
 	State         string `protobuf:"bytes,3,opt,name=state,proto3" json:"state,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *TransportProgram) Reset() {
-	*x = TransportProgram{}
+func (x *TransportPlugin) Reset() {
+	*x = TransportPlugin{}
 	mi := &file_thinkpol_localapi_v1_localapi_proto_msgTypes[78]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *TransportProgram) String() string {
+func (x *TransportPlugin) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*TransportProgram) ProtoMessage() {}
+func (*TransportPlugin) ProtoMessage() {}
 
-func (x *TransportProgram) ProtoReflect() protoreflect.Message {
+func (x *TransportPlugin) ProtoReflect() protoreflect.Message {
 	mi := &file_thinkpol_localapi_v1_localapi_proto_msgTypes[78]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -5346,26 +5346,26 @@ func (x *TransportProgram) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use TransportProgram.ProtoReflect.Descriptor instead.
-func (*TransportProgram) Descriptor() ([]byte, []int) {
+// Deprecated: Use TransportPlugin.ProtoReflect.Descriptor instead.
+func (*TransportPlugin) Descriptor() ([]byte, []int) {
 	return file_thinkpol_localapi_v1_localapi_proto_rawDescGZIP(), []int{78}
 }
 
-func (x *TransportProgram) GetTransport() string {
+func (x *TransportPlugin) GetTransport() string {
 	if x != nil {
 		return x.Transport
 	}
 	return ""
 }
 
-func (x *TransportProgram) GetVersion() string {
+func (x *TransportPlugin) GetVersion() string {
 	if x != nil {
 		return x.Version
 	}
 	return ""
 }
 
-func (x *TransportProgram) GetState() string {
+func (x *TransportPlugin) GetState() string {
 	if x != nil {
 		return x.State
 	}
@@ -5440,8 +5440,8 @@ func (x *Reach) GetVia() string {
 type KillSwitch struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The toggles in effect: the member's, else config.json's defaults.
-	On       bool `protobuf:"varint,1,opt,name=on,proto3" json:"on,omitempty"`
-	AllowLan bool `protobuf:"varint,2,opt,name=allow_lan,json=allowLan,proto3" json:"allow_lan,omitempty"`
+	On                bool `protobuf:"varint,1,opt,name=on,proto3" json:"on,omitempty"`
+	AllowLocalNetwork bool `protobuf:"varint,2,opt,name=allow_local_network,json=allowLocalNetwork,proto3" json:"allow_local_network,omitempty"`
 	// The rules are meant to be in place now: the toggle is on, or the
 	// connection is meant up with the split tunnel "off" or
 	// "domestic-direct" (the crash posture).
@@ -5449,16 +5449,16 @@ type KillSwitch struct {
 	// The host holds what is meant (in place, or rightly not); error says
 	// why not: "apply_failed", "remove_failed", "unsupported",
 	// "not_applied" (the agent hasn't put it as meant yet: it is starting,
-	// or leaves the host alone while its map makes it a server). A device that
-	// routes the overlay alone keeps the toggle and never applies it: on, not
-	// active, and no error.
+	// or leaves the host alone while its map makes it a server). A device in
+	// mode lan keeps the toggle and never applies it: on, not active, and no
+	// error.
 	Enforced bool   `protobuf:"varint,4,opt,name=enforced,proto3" json:"enforced,omitempty"`
 	Error    string `protobuf:"bytes,5,opt,name=error,proto3" json:"error,omitempty"`
-	// The subnets allow-LAN sends direct now, on whether the kill switch is or
-	// not: the private ones the device's interfaces are on.
-	LanSubnets    []string `protobuf:"bytes,6,rep,name=lan_subnets,json=lanSubnets,proto3" json:"lan_subnets,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	// The subnets that allow_local_network sends direct now, whether the kill
+	// switch is on or not: the private ones the device's interfaces are on.
+	LocalNetworkSubnets []string `protobuf:"bytes,6,rep,name=local_network_subnets,json=localNetworkSubnets,proto3" json:"local_network_subnets,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
 }
 
 func (x *KillSwitch) Reset() {
@@ -5498,9 +5498,9 @@ func (x *KillSwitch) GetOn() bool {
 	return false
 }
 
-func (x *KillSwitch) GetAllowLan() bool {
+func (x *KillSwitch) GetAllowLocalNetwork() bool {
 	if x != nil {
-		return x.AllowLan
+		return x.AllowLocalNetwork
 	}
 	return false
 }
@@ -5526,9 +5526,9 @@ func (x *KillSwitch) GetError() string {
 	return ""
 }
 
-func (x *KillSwitch) GetLanSubnets() []string {
+func (x *KillSwitch) GetLocalNetworkSubnets() []string {
 	if x != nil {
-		return x.LanSubnets
+		return x.LocalNetworkSubnets
 	}
 	return nil
 }
@@ -5645,15 +5645,15 @@ type Health struct {
 	// person (e.g. `DNS set by hand on "Wi-Fi"`), naming no server address,
 	// only a network service or link and match domains. Empty otherwise.
 	DnsCauses []string `protobuf:"bytes,3,rep,name=dns_causes,json=dnsCauses,proto3" json:"dns_causes,omitempty"`
-	// What the map asks of the node that its config.json doesn't list, so it
-	// isn't used: a role ("relay"), a "udp listener", a "link to <node> over
+	// What the node rejects of the map, because its config.json doesn't list it:
+	// a role ("relay"), a "udp listener", a "link to <node> over
 	// udp". reason is the problem it is under, "role_not_allowed" or
 	// "transport_not_allowed".
-	NotAllowed []*Skip `protobuf:"bytes,4,rep,name=not_allowed,json=notAllowed,proto3" json:"not_allowed,omitempty"`
-	// The transports whose program doesn't run ("transport_program_down"): item is
+	Rejected []*Skip `protobuf:"bytes,4,rep,name=rejected,proto3" json:"rejected,omitempty"`
+	// The plugins that don't run ("transport_plugin_down"): item is
 	// the transport, reason a code: "refused" (others than root could change its
-	// file), "no_start", "exited", "no_answer". The node's log has the rest.
-	ProgramsDown  []*Skip `protobuf:"bytes,5,rep,name=programs_down,json=programsDown,proto3" json:"programs_down,omitempty"`
+	// program), "no_start", "exited", "no_answer". The node's log has the rest.
+	PluginsDown   []*Skip `protobuf:"bytes,5,rep,name=plugins_down,json=pluginsDown,proto3" json:"plugins_down,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -5709,16 +5709,16 @@ func (x *Health) GetDnsCauses() []string {
 	return nil
 }
 
-func (x *Health) GetNotAllowed() []*Skip {
+func (x *Health) GetRejected() []*Skip {
 	if x != nil {
-		return x.NotAllowed
+		return x.Rejected
 	}
 	return nil
 }
 
-func (x *Health) GetProgramsDown() []*Skip {
+func (x *Health) GetPluginsDown() []*Skip {
 	if x != nil {
-		return x.ProgramsDown
+		return x.PluginsDown
 	}
 	return nil
 }
@@ -5740,7 +5740,7 @@ type DataPlane struct {
 	// One per WireGuard device: "overlay", and a chain's name per chain
 	// (TP-030).
 	Egresses []*Egress `protobuf:"bytes,7,rep,name=egresses,proto3" json:"egresses,omitempty"`
-	// What the map held that the node left out, and why.
+	// What the map held that the node can't use, and why.
 	Skipped []*Skip `protobuf:"bytes,8,rep,name=skipped,proto3" json:"skipped,omitempty"`
 	// The listeners the device serves.
 	Listeners uint32 `protobuf:"varint,9,opt,name=listeners,proto3" json:"listeners,omitempty"`
@@ -5875,7 +5875,7 @@ type Peer struct {
 	Device string `protobuf:"bytes,2,opt,name=device,proto3" json:"device,omitempty"`
 	// Its overlay addresses.
 	Addresses []string `protobuf:"bytes,3,rep,name=addresses,proto3" json:"addresses,omitempty"`
-	// The node its packets leave through now (the entry in use, or the
+	// The node its packets leave through now (the entry node in use, or the
 	// peer itself); empty before the first packet or without a path.
 	FirstHop      string                 `protobuf:"bytes,4,opt,name=first_hop,json=firstHop,proto3" json:"first_hop,omitempty"`
 	LastHandshake *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=last_handshake,json=lastHandshake,proto3" json:"last_handshake,omitempty"`
@@ -6547,7 +6547,7 @@ type PublicListener struct {
 	NoSpace           uint64                 `protobuf:"varint,4,opt,name=no_space,json=noSpace,proto3" json:"no_space,omitempty"`
 	StreamsOverloaded uint64                 `protobuf:"varint,5,opt,name=streams_overloaded,json=streamsOverloaded,proto3" json:"streams_overloaded,omitempty"`
 	// Peer links the transport refused to route.
-	Rejected uint32 `protobuf:"varint,6,opt,name=rejected,proto3" json:"rejected,omitempty"`
+	Refused uint32 `protobuf:"varint,6,opt,name=refused,proto3" json:"refused,omitempty"`
 	// Connections the transport closed past its own bounds (reality's
 	// connections being decided or spliced): a flood, or splices pinned
 	// open.
@@ -6626,9 +6626,9 @@ func (x *PublicListener) GetStreamsOverloaded() uint64 {
 	return 0
 }
 
-func (x *PublicListener) GetRejected() uint32 {
+func (x *PublicListener) GetRefused() uint32 {
 	if x != nil {
-		return x.Rejected
+		return x.Refused
 	}
 	return 0
 }
@@ -6657,19 +6657,19 @@ const file_thinkpol_localapi_v1_localapi_proto_rawDesc = "" +
 	"\x11HandInMapResponse\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\x04R\aversion\"/\n" +
 	"\x13WatchServersRequest\x12\x18\n" +
-	"\aservers\x18\x01 \x03(\tR\aservers\"\x8f\x01\n" +
+	"\aservers\x18\x01 \x03(\tR\aservers\"\x93\x01\n" +
 	"\x14WatchServersResponse\x12\x16\n" +
 	"\x06server\x18\x01 \x01(\tR\x06server\x12\x1f\n" +
 	"\vmap_version\x18\x02 \x01(\x04R\n" +
-	"mapVersion\x12>\n" +
-	"\awaiting\x18\x03 \x03(\v2$.thinkpol.localapi.v1.WaitingRequestR\awaiting\">\n" +
-	"\x0eWaitingRequest\x12\x14\n" +
+	"mapVersion\x12B\n" +
+	"\awaiting\x18\x03 \x03(\v2(.thinkpol.localapi.v1.WaitingJoinRequestR\awaiting\"B\n" +
+	"\x12WaitingJoinRequest\x12\x14\n" +
 	"\x05place\x18\x01 \x01(\tR\x05place\x12\x16\n" +
-	"\x06sealed\x18\x02 \x01(\fR\x06sealed\"\x88\x01\n" +
+	"\x06sealed\x18\x02 \x01(\fR\x06sealed\"\x80\x01\n" +
 	"\vJoinRequest\x12\x12\n" +
 	"\x04link\x18\x01 \x01(\tR\x04link\x12\x12\n" +
-	"\x04name\x18\x02 \x01(\tR\x04name\x12\x18\n" +
-	"\aoverlay\x18\x03 \x01(\bR\aoverlay\x12\x16\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12\x10\n" +
+	"\x03lan\x18\x03 \x01(\bR\x03lan\x12\x16\n" +
 	"\x06tunnel\x18\x04 \x01(\bR\x06tunnel\x12\x1f\n" +
 	"\vkill_switch\x18\x05 \x01(\bR\n" +
 	"killSwitch\"N\n" +
@@ -6679,10 +6679,10 @@ const file_thinkpol_localapi_v1_localapi_proto_rawDesc = "" +
 	"\x11WatchJoinResponse\x12>\n" +
 	"\bprogress\x18\x01 \x01(\v2\".thinkpol.localapi.v1.JoinProgressR\bprogress\"\x11\n" +
 	"\x0fStopJoinRequest\"\x12\n" +
-	"\x10StopJoinResponse\"\x8b\x01\n" +
+	"\x10StopJoinResponse\"\x94\x01\n" +
 	"\fJoinProgress\x125\n" +
-	"\x05state\x18\x01 \x01(\x0e2\x1f.thinkpol.localapi.v1.JoinStateR\x05state\x12\x12\n" +
-	"\x04code\x18\x02 \x01(\tR\x04code\x120\n" +
+	"\x05state\x18\x01 \x01(\x0e2\x1f.thinkpol.localapi.v1.JoinStateR\x05state\x12\x1b\n" +
+	"\tjoin_code\x18\x02 \x01(\tR\bjoinCode\x120\n" +
 	"\x05until\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\x05until\"\x12\n" +
 	"\x10GetStatusRequest\"I\n" +
 	"\x11GetStatusResponse\x124\n" +
@@ -6711,10 +6711,10 @@ const file_thinkpol_localapi_v1_localapi_proto_rawDesc = "" +
 	"\x14SetKillSwitchRequest\x12\x0e\n" +
 	"\x02on\x18\x01 \x01(\bR\x02on\"M\n" +
 	"\x15SetKillSwitchResponse\x124\n" +
-	"\x06status\x18\x01 \x01(\v2\x1c.thinkpol.localapi.v1.StatusR\x06status\"$\n" +
-	"\x12SetAllowLANRequest\x12\x0e\n" +
-	"\x02on\x18\x01 \x01(\bR\x02on\"K\n" +
-	"\x13SetAllowLANResponse\x124\n" +
+	"\x06status\x18\x01 \x01(\v2\x1c.thinkpol.localapi.v1.StatusR\x06status\"-\n" +
+	"\x1bSetAllowLocalNetworkRequest\x12\x0e\n" +
+	"\x02on\x18\x01 \x01(\bR\x02on\"T\n" +
+	"\x1cSetAllowLocalNetworkResponse\x124\n" +
 	"\x06status\x18\x01 \x01(\v2\x1c.thinkpol.localapi.v1.StatusR\x06status\"Y\n" +
 	"\x14SetRouteScopeRequest\x12A\n" +
 	"\vroute_scope\x18\x01 \x01(\x0e2 .thinkpol.localapi.v1.RouteScopeR\n" +
@@ -6964,15 +6964,17 @@ const file_thinkpol_localapi_v1_localapi_proto_rawDesc = "" +
 	" \x01(\bR\vnodeWritten\"/\n" +
 	"\x05Space\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x16\n" +
-	"\x06active\x18\x02 \x01(\bR\x06active\"\xec\n" +
+	"\x06active\x18\x02 \x01(\bR\x06active\"\xfa\n" +
 	"\n" +
 	"\x06Status\x12.\n" +
 	"\x04mode\x18\x01 \x01(\x0e2\x1a.thinkpol.localapi.v1.ModeR\x04mode\x12\x19\n" +
 	"\bspace_id\x18\x02 \x01(\tR\aspaceId\x12\x1f\n" +
 	"\vmap_version\x18\x03 \x01(\x04R\n" +
 	"mapVersion\x12\x18\n" +
-	"\aremoved\x18\x04 \x01(\bR\aremoved\x124\n" +
-	"\x06tunnel\x18\x05 \x01(\x0e2\x1c.thinkpol.localapi.v1.TunnelR\x06tunnel\x12\x1a\n" +
+	"\aremoved\x18\x04 \x01(\bR\aremoved\x12E\n" +
+	"\n" +
+	"connection\x18\x05 \x01(\x0e2%.thinkpol.localapi.v1.ConnectionStateR\n" +
+	"connection\x12\x1a\n" +
 	"\bretrying\x18\x06 \x01(\bR\bretrying\x124\n" +
 	"\x06health\x18\a \x01(\v2\x1c.thinkpol.localapi.v1.HealthR\x06health\x12>\n" +
 	"\n" +
@@ -6994,8 +6996,8 @@ const file_thinkpol_localapi_v1_localapi_proto_rawDesc = "" +
 	"\vroute_scope\x18\x15 \x01(\x0e2 .thinkpol.localapi.v1.RouteScopeR\n" +
 	"routeScope\x121\n" +
 	"\x05reach\x18\x16 \x01(\v2\x1b.thinkpol.localapi.v1.ReachR\x05reach\x12(\n" +
-	"\x10data_plane_error\x18\x17 \x01(\tR\x0edataPlaneError\x12B\n" +
-	"\bprograms\x18\x18 \x03(\v2&.thinkpol.localapi.v1.TransportProgramR\bprograms\x12\x1d\n" +
+	"\x10data_plane_error\x18\x17 \x01(\tR\x0edataPlaneError\x12?\n" +
+	"\aplugins\x18\x18 \x03(\v2%.thinkpol.localapi.v1.TransportPluginR\aplugins\x12\x1d\n" +
 	"\n" +
 	"space_name\x18\x19 \x01(\tR\tspaceName\x120\n" +
 	"\x05exits\x18\x1a \x03(\v2\x1a.thinkpol.localapi.v1.ExitR\x05exits\x12\x12\n" +
@@ -7019,24 +7021,23 @@ const file_thinkpol_localapi_v1_localapi_proto_rawDesc = "" +
 	"\rfallback_only\x18\x02 \x01(\bR\ffallbackOnly\"b\n" +
 	"\vAddressRule\x12\x16\n" +
 	"\x06prefix\x18\x01 \x01(\tR\x06prefix\x12;\n" +
-	"\x06action\x18\x02 \x01(\x0e2#.thinkpol.localapi.v1.AddressActionR\x06action\"`\n" +
-	"\x10TransportProgram\x12\x1c\n" +
+	"\x06action\x18\x02 \x01(\x0e2#.thinkpol.localapi.v1.AddressActionR\x06action\"_\n" +
+	"\x0fTransportPlugin\x12\x1c\n" +
 	"\ttransport\x18\x01 \x01(\tR\ttransport\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\tR\aversion\x12\x14\n" +
 	"\x05state\x18\x03 \x01(\tR\x05state\"N\n" +
 	"\x05Reach\x12\x1b\n" +
 	"\trelays_up\x18\x01 \x01(\rR\brelaysUp\x12\x16\n" +
 	"\x06relays\x18\x02 \x01(\rR\x06relays\x12\x10\n" +
-	"\x03via\x18\x03 \x01(\tR\x03via\"\xa4\x01\n" +
+	"\x03via\x18\x03 \x01(\tR\x03via\"\xca\x01\n" +
 	"\n" +
 	"KillSwitch\x12\x0e\n" +
-	"\x02on\x18\x01 \x01(\bR\x02on\x12\x1b\n" +
-	"\tallow_lan\x18\x02 \x01(\bR\ballowLan\x12\x16\n" +
+	"\x02on\x18\x01 \x01(\bR\x02on\x12.\n" +
+	"\x13allow_local_network\x18\x02 \x01(\bR\x11allowLocalNetwork\x12\x16\n" +
 	"\x06active\x18\x03 \x01(\bR\x06active\x12\x1a\n" +
 	"\benforced\x18\x04 \x01(\bR\benforced\x12\x14\n" +
-	"\x05error\x18\x05 \x01(\tR\x05error\x12\x1f\n" +
-	"\vlan_subnets\x18\x06 \x03(\tR\n" +
-	"lanSubnets\"\xdb\x01\n" +
+	"\x05error\x18\x05 \x01(\tR\x05error\x122\n" +
+	"\x15local_network_subnets\x18\x06 \x03(\tR\x13localNetworkSubnets\"\xdb\x01\n" +
 	"\x06Uplink\x12\x1c\n" +
 	"\tinterface\x18\x01 \x01(\tR\tinterface\x12\x12\n" +
 	"\x04ipv4\x18\x02 \x01(\bR\x04ipv4\x12\x12\n" +
@@ -7044,15 +7045,14 @@ const file_thinkpol_localapi_v1_localapi_proto_rawDesc = "" +
 	"\vforwarding4\x18\x04 \x01(\bR\vforwarding4\x12 \n" +
 	"\vforwarding6\x18\x05 \x01(\bR\vforwarding6\x12\x14\n" +
 	"\x05error\x18\x06 \x01(\tR\x05error\x121\n" +
-	"\x14configured_interface\x18\a \x01(\tR\x13configuredInterface\"\xfa\x01\n" +
+	"\x14configured_interface\x18\a \x01(\tR\x13configuredInterface\"\xf3\x01\n" +
 	"\x06Health\x127\n" +
 	"\x05level\x18\x01 \x01(\x0e2!.thinkpol.localapi.v1.HealthLevelR\x05level\x12\x1a\n" +
 	"\bproblems\x18\x02 \x03(\tR\bproblems\x12\x1d\n" +
 	"\n" +
-	"dns_causes\x18\x03 \x03(\tR\tdnsCauses\x12;\n" +
-	"\vnot_allowed\x18\x04 \x03(\v2\x1a.thinkpol.localapi.v1.SkipR\n" +
-	"notAllowed\x12?\n" +
-	"\rprograms_down\x18\x05 \x03(\v2\x1a.thinkpol.localapi.v1.SkipR\fprogramsDown\"\x9a\x04\n" +
+	"dns_causes\x18\x03 \x03(\tR\tdnsCauses\x126\n" +
+	"\brejected\x18\x04 \x03(\v2\x1a.thinkpol.localapi.v1.SkipR\brejected\x12=\n" +
+	"\fplugins_down\x18\x05 \x03(\v2\x1a.thinkpol.localapi.v1.SkipR\vpluginsDown\"\x9a\x04\n" +
 	"\tDataPlane\x12\x10\n" +
 	"\x03mtu\x18\x01 \x01(\rR\x03mtu\x12\x12\n" +
 	"\x04ipv6\x18\x02 \x01(\bR\x04ipv6\x12\x19\n" +
@@ -7137,14 +7137,14 @@ const file_thinkpol_localapi_v1_localapi_proto_rawDesc = "" +
 	"readySince\x129\n" +
 	"\n" +
 	"restart_at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\trestartAt\x12\x1b\n" +
-	"\tlast_exit\x18\x06 \x01(\tR\blastExit\"\xab\x02\n" +
+	"\tlast_exit\x18\x06 \x01(\tR\blastExit\"\xa9\x02\n" +
 	"\x0ePublicListener\x12\x1c\n" +
 	"\ttransport\x18\x01 \x01(\tR\ttransport\x12\x16\n" +
 	"\x06routed\x18\x02 \x01(\x04R\x06routed\x12(\n" +
 	"\x0funauthenticated\x18\x03 \x01(\x04R\x0funauthenticated\x12\x19\n" +
 	"\bno_space\x18\x04 \x01(\x04R\anoSpace\x12-\n" +
-	"\x12streams_overloaded\x18\x05 \x01(\x04R\x11streamsOverloaded\x12\x1a\n" +
-	"\brejected\x18\x06 \x01(\rR\brejected\x120\n" +
+	"\x12streams_overloaded\x18\x05 \x01(\x04R\x11streamsOverloaded\x12\x18\n" +
+	"\arefused\x18\x06 \x01(\rR\arefused\x120\n" +
 	"\x14streams_bound_closed\x18\a \x01(\x04R\x12streamsBoundClosed\x12!\n" +
 	"\fsocket_drops\x18\b \x01(\x04R\vsocketDrops*\xce\x01\n" +
 	"\tJoinState\x12\x1a\n" +
@@ -7160,24 +7160,24 @@ const file_thinkpol_localapi_v1_localapi_proto_rawDesc = "" +
 	"\x1aADDRESS_ACTION_UNSPECIFIED\x10\x00\x12\x19\n" +
 	"\x15ADDRESS_ACTION_DIRECT\x10\x01\x12\x19\n" +
 	"\x15ADDRESS_ACTION_TUNNEL\x10\x02\x12\x18\n" +
-	"\x14ADDRESS_ACTION_BLOCK\x10\x03*W\n" +
+	"\x14ADDRESS_ACTION_BLOCK\x10\x03*V\n" +
 	"\n" +
 	"RouteScope\x12\x1b\n" +
-	"\x17ROUTE_SCOPE_UNSPECIFIED\x10\x00\x12\x13\n" +
-	"\x0fROUTE_SCOPE_ALL\x10\x01\x12\x17\n" +
-	"\x13ROUTE_SCOPE_OVERLAY\x10\x02*>\n" +
+	"\x17ROUTE_SCOPE_UNSPECIFIED\x10\x00\x12\x16\n" +
+	"\x12ROUTE_SCOPE_TUNNEL\x10\x01\x12\x13\n" +
+	"\x0fROUTE_SCOPE_LAN\x10\x02*>\n" +
 	"\x04Mode\x12\x14\n" +
 	"\x10MODE_UNSPECIFIED\x10\x00\x12\x0f\n" +
 	"\vMODE_DEVICE\x10\x01\x12\x0f\n" +
-	"\vMODE_SERVER\x10\x02*\x9a\x01\n" +
-	"\x06Tunnel\x12\x16\n" +
-	"\x12TUNNEL_UNSPECIFIED\x10\x00\x12\x12\n" +
-	"\x0eTUNNEL_STOPPED\x10\x01\x12\x13\n" +
-	"\x0fTUNNEL_STARTING\x10\x02\x12\x12\n" +
-	"\x0eTUNNEL_RUNNING\x10\x03\x12\x12\n" +
-	"\x0eTUNNEL_SERVING\x10\x04\x12\x13\n" +
-	"\x0fTUNNEL_RETRYING\x10\x05\x12\x12\n" +
-	"\x0eTUNNEL_REMOVED\x10\x06*r\n" +
+	"\vMODE_SERVER\x10\x02*\xe9\x01\n" +
+	"\x0fConnectionState\x12 \n" +
+	"\x1cCONNECTION_STATE_UNSPECIFIED\x10\x00\x12\x1c\n" +
+	"\x18CONNECTION_STATE_STOPPED\x10\x01\x12\x1d\n" +
+	"\x19CONNECTION_STATE_STARTING\x10\x02\x12\x1c\n" +
+	"\x18CONNECTION_STATE_RUNNING\x10\x03\x12\x1c\n" +
+	"\x18CONNECTION_STATE_SERVING\x10\x04\x12\x1d\n" +
+	"\x19CONNECTION_STATE_RETRYING\x10\x05\x12\x1c\n" +
+	"\x18CONNECTION_STATE_REMOVED\x10\x06*r\n" +
 	"\vHealthLevel\x12\x1c\n" +
 	"\x18HEALTH_LEVEL_UNSPECIFIED\x10\x00\x12\x13\n" +
 	"\x0fHEALTH_LEVEL_OK\x10\x01\x12\x19\n" +
@@ -7188,7 +7188,7 @@ const file_thinkpol_localapi_v1_localapi_proto_rawDesc = "" +
 	"\x17LINK_HEALTH_UNSPECIFIED\x10\x00\x12\x17\n" +
 	"\x13LINK_HEALTH_HEALTHY\x10\x01\x12\x18\n" +
 	"\x14LINK_HEALTH_DEGRADED\x10\x02\x12\x14\n" +
-	"\x10LINK_HEALTH_DOWN\x10\x032\x8e\x10\n" +
+	"\x10LINK_HEALTH_DOWN\x10\x032\xa9\x10\n" +
 	"\fLocalService\x12\\\n" +
 	"\tGetStatus\x12&.thinkpol.localapi.v1.GetStatusRequest\x1a'.thinkpol.localapi.v1.GetStatusResponse\x12d\n" +
 	"\vWatchStatus\x12(.thinkpol.localapi.v1.WatchStatusRequest\x1a).thinkpol.localapi.v1.WatchStatusResponse0\x01\x12V\n" +
@@ -7199,8 +7199,8 @@ const file_thinkpol_localapi_v1_localapi_proto_rawDesc = "" +
 	"ListSpaces\x12'.thinkpol.localapi.v1.ListSpacesRequest\x1a(.thinkpol.localapi.v1.ListSpacesResponse\x12k\n" +
 	"\x0eSetSplitTunnel\x12+.thinkpol.localapi.v1.SetSplitTunnelRequest\x1a,.thinkpol.localapi.v1.SetSplitTunnelResponse\x12q\n" +
 	"\x10SetConnectOnBoot\x12-.thinkpol.localapi.v1.SetConnectOnBootRequest\x1a..thinkpol.localapi.v1.SetConnectOnBootResponse\x12h\n" +
-	"\rSetKillSwitch\x12*.thinkpol.localapi.v1.SetKillSwitchRequest\x1a+.thinkpol.localapi.v1.SetKillSwitchResponse\x12b\n" +
-	"\vSetAllowLAN\x12(.thinkpol.localapi.v1.SetAllowLANRequest\x1a).thinkpol.localapi.v1.SetAllowLANResponse\x12h\n" +
+	"\rSetKillSwitch\x12*.thinkpol.localapi.v1.SetKillSwitchRequest\x1a+.thinkpol.localapi.v1.SetKillSwitchResponse\x12}\n" +
+	"\x14SetAllowLocalNetwork\x121.thinkpol.localapi.v1.SetAllowLocalNetworkRequest\x1a2.thinkpol.localapi.v1.SetAllowLocalNetworkResponse\x12h\n" +
 	"\rSetRouteScope\x12*.thinkpol.localapi.v1.SetRouteScopeRequest\x1a+.thinkpol.localapi.v1.SetRouteScopeResponse\x12V\n" +
 	"\aSetExit\x12$.thinkpol.localapi.v1.SetExitRequest\x1a%.thinkpol.localapi.v1.SetExitResponse\x12h\n" +
 	"\rSetTransports\x12*.thinkpol.localapi.v1.SetTransportsRequest\x1a+.thinkpol.localapi.v1.SetTransportsResponse\x12n\n" +
@@ -7230,111 +7230,111 @@ func file_thinkpol_localapi_v1_localapi_proto_rawDescGZIP() []byte {
 var file_thinkpol_localapi_v1_localapi_proto_enumTypes = make([]protoimpl.EnumInfo, 7)
 var file_thinkpol_localapi_v1_localapi_proto_msgTypes = make([]protoimpl.MessageInfo, 93)
 var file_thinkpol_localapi_v1_localapi_proto_goTypes = []any{
-	(JoinState)(0),                   // 0: thinkpol.localapi.v1.JoinState
-	(AddressAction)(0),               // 1: thinkpol.localapi.v1.AddressAction
-	(RouteScope)(0),                  // 2: thinkpol.localapi.v1.RouteScope
-	(Mode)(0),                        // 3: thinkpol.localapi.v1.Mode
-	(Tunnel)(0),                      // 4: thinkpol.localapi.v1.Tunnel
-	(HealthLevel)(0),                 // 5: thinkpol.localapi.v1.HealthLevel
-	(LinkHealth)(0),                  // 6: thinkpol.localapi.v1.LinkHealth
-	(*HandInMapRequest)(nil),         // 7: thinkpol.localapi.v1.HandInMapRequest
-	(*HandInMapResponse)(nil),        // 8: thinkpol.localapi.v1.HandInMapResponse
-	(*WatchServersRequest)(nil),      // 9: thinkpol.localapi.v1.WatchServersRequest
-	(*WatchServersResponse)(nil),     // 10: thinkpol.localapi.v1.WatchServersResponse
-	(*WaitingRequest)(nil),           // 11: thinkpol.localapi.v1.WaitingRequest
-	(*JoinRequest)(nil),              // 12: thinkpol.localapi.v1.JoinRequest
-	(*JoinResponse)(nil),             // 13: thinkpol.localapi.v1.JoinResponse
-	(*WatchJoinRequest)(nil),         // 14: thinkpol.localapi.v1.WatchJoinRequest
-	(*WatchJoinResponse)(nil),        // 15: thinkpol.localapi.v1.WatchJoinResponse
-	(*StopJoinRequest)(nil),          // 16: thinkpol.localapi.v1.StopJoinRequest
-	(*StopJoinResponse)(nil),         // 17: thinkpol.localapi.v1.StopJoinResponse
-	(*JoinProgress)(nil),             // 18: thinkpol.localapi.v1.JoinProgress
-	(*GetStatusRequest)(nil),         // 19: thinkpol.localapi.v1.GetStatusRequest
-	(*GetStatusResponse)(nil),        // 20: thinkpol.localapi.v1.GetStatusResponse
-	(*WatchStatusRequest)(nil),       // 21: thinkpol.localapi.v1.WatchStatusRequest
-	(*WatchStatusResponse)(nil),      // 22: thinkpol.localapi.v1.WatchStatusResponse
-	(*ConnectRequest)(nil),           // 23: thinkpol.localapi.v1.ConnectRequest
-	(*ConnectResponse)(nil),          // 24: thinkpol.localapi.v1.ConnectResponse
-	(*DisconnectRequest)(nil),        // 25: thinkpol.localapi.v1.DisconnectRequest
-	(*DisconnectResponse)(nil),       // 26: thinkpol.localapi.v1.DisconnectResponse
-	(*ListSpacesRequest)(nil),        // 27: thinkpol.localapi.v1.ListSpacesRequest
-	(*ListSpacesResponse)(nil),       // 28: thinkpol.localapi.v1.ListSpacesResponse
-	(*SetSplitTunnelRequest)(nil),    // 29: thinkpol.localapi.v1.SetSplitTunnelRequest
-	(*SetSplitTunnelResponse)(nil),   // 30: thinkpol.localapi.v1.SetSplitTunnelResponse
-	(*SetConnectOnBootRequest)(nil),  // 31: thinkpol.localapi.v1.SetConnectOnBootRequest
-	(*SetConnectOnBootResponse)(nil), // 32: thinkpol.localapi.v1.SetConnectOnBootResponse
-	(*SetKillSwitchRequest)(nil),     // 33: thinkpol.localapi.v1.SetKillSwitchRequest
-	(*SetKillSwitchResponse)(nil),    // 34: thinkpol.localapi.v1.SetKillSwitchResponse
-	(*SetAllowLANRequest)(nil),       // 35: thinkpol.localapi.v1.SetAllowLANRequest
-	(*SetAllowLANResponse)(nil),      // 36: thinkpol.localapi.v1.SetAllowLANResponse
-	(*SetRouteScopeRequest)(nil),     // 37: thinkpol.localapi.v1.SetRouteScopeRequest
-	(*SetRouteScopeResponse)(nil),    // 38: thinkpol.localapi.v1.SetRouteScopeResponse
-	(*SetExitRequest)(nil),           // 39: thinkpol.localapi.v1.SetExitRequest
-	(*SetExitResponse)(nil),          // 40: thinkpol.localapi.v1.SetExitResponse
-	(*SetTransportsRequest)(nil),     // 41: thinkpol.localapi.v1.SetTransportsRequest
-	(*SetTransportsResponse)(nil),    // 42: thinkpol.localapi.v1.SetTransportsResponse
-	(*SetAddressRulesRequest)(nil),   // 43: thinkpol.localapi.v1.SetAddressRulesRequest
-	(*SetAddressRulesResponse)(nil),  // 44: thinkpol.localapi.v1.SetAddressRulesResponse
-	(*QuitRequest)(nil),              // 45: thinkpol.localapi.v1.QuitRequest
-	(*QuitResponse)(nil),             // 46: thinkpol.localapi.v1.QuitResponse
-	(*TailLogsRequest)(nil),          // 47: thinkpol.localapi.v1.TailLogsRequest
-	(*TailLogsResponse)(nil),         // 48: thinkpol.localapi.v1.TailLogsResponse
-	(*DiagnoseRequest)(nil),          // 49: thinkpol.localapi.v1.DiagnoseRequest
-	(*DiagnoseResponse)(nil),         // 50: thinkpol.localapi.v1.DiagnoseResponse
-	(*Diagnostics)(nil),              // 51: thinkpol.localapi.v1.Diagnostics
-	(*DiagLastRun)(nil),              // 52: thinkpol.localapi.v1.DiagLastRun
-	(*DiagDropIns)(nil),              // 53: thinkpol.localapi.v1.DiagDropIns
-	(*DiagInterface)(nil),            // 54: thinkpol.localapi.v1.DiagInterface
-	(*DiagApply)(nil),                // 55: thinkpol.localapi.v1.DiagApply
-	(*DiagApplyStep)(nil),            // 56: thinkpol.localapi.v1.DiagApplyStep
-	(*DiagRoutes)(nil),               // 57: thinkpol.localapi.v1.DiagRoutes
-	(*DiagRoute)(nil),                // 58: thinkpol.localapi.v1.DiagRoute
-	(*DiagRules)(nil),                // 59: thinkpol.localapi.v1.DiagRules
-	(*DiagRule)(nil),                 // 60: thinkpol.localapi.v1.DiagRule
-	(*DiagGuard)(nil),                // 61: thinkpol.localapi.v1.DiagGuard
-	(*DiagKillSwitch)(nil),           // 62: thinkpol.localapi.v1.DiagKillSwitch
-	(*DiagKillSwitchSets)(nil),       // 63: thinkpol.localapi.v1.DiagKillSwitchSets
-	(*DiagKillSwitchSet)(nil),        // 64: thinkpol.localapi.v1.DiagKillSwitchSet
-	(*DiagKillSwitchPf)(nil),         // 65: thinkpol.localapi.v1.DiagKillSwitchPf
-	(*DiagGuardRules)(nil),           // 66: thinkpol.localapi.v1.DiagGuardRules
-	(*DiagGuardRule)(nil),            // 67: thinkpol.localapi.v1.DiagGuardRule
-	(*DiagPrefixes)(nil),             // 68: thinkpol.localapi.v1.DiagPrefixes
-	(*DiagNftables)(nil),             // 69: thinkpol.localapi.v1.DiagNftables
-	(*DiagNftChain)(nil),             // 70: thinkpol.localapi.v1.DiagNftChain
-	(*DiagPf)(nil),                   // 71: thinkpol.localapi.v1.DiagPf
-	(*DiagPfEnabled)(nil),            // 72: thinkpol.localapi.v1.DiagPfEnabled
-	(*DiagPfGuardCheck)(nil),         // 73: thinkpol.localapi.v1.DiagPfGuardCheck
-	(*DiagPfReference)(nil),          // 74: thinkpol.localapi.v1.DiagPfReference
-	(*DiagDns)(nil),                  // 75: thinkpol.localapi.v1.DiagDns
-	(*DiagDnsSource)(nil),            // 76: thinkpol.localapi.v1.DiagDnsSource
-	(*DiagResolver)(nil),             // 77: thinkpol.localapi.v1.DiagResolver
-	(*Space)(nil),                    // 78: thinkpol.localapi.v1.Space
-	(*Status)(nil),                   // 79: thinkpol.localapi.v1.Status
-	(*Exit)(nil),                     // 80: thinkpol.localapi.v1.Exit
-	(*Relay)(nil),                    // 81: thinkpol.localapi.v1.Relay
-	(*TransportChoice)(nil),          // 82: thinkpol.localapi.v1.TransportChoice
-	(*RelayTransport)(nil),           // 83: thinkpol.localapi.v1.RelayTransport
-	(*AddressRule)(nil),              // 84: thinkpol.localapi.v1.AddressRule
-	(*TransportProgram)(nil),         // 85: thinkpol.localapi.v1.TransportProgram
-	(*Reach)(nil),                    // 86: thinkpol.localapi.v1.Reach
-	(*KillSwitch)(nil),               // 87: thinkpol.localapi.v1.KillSwitch
-	(*Uplink)(nil),                   // 88: thinkpol.localapi.v1.Uplink
-	(*Health)(nil),                   // 89: thinkpol.localapi.v1.Health
-	(*DataPlane)(nil),                // 90: thinkpol.localapi.v1.DataPlane
-	(*Peer)(nil),                     // 91: thinkpol.localapi.v1.Peer
-	(*Neighbor)(nil),                 // 92: thinkpol.localapi.v1.Neighbor
-	(*Link)(nil),                     // 93: thinkpol.localapi.v1.Link
-	(*Egress)(nil),                   // 94: thinkpol.localapi.v1.Egress
-	(*Skip)(nil),                     // 95: thinkpol.localapi.v1.Skip
-	(*Worker)(nil),                   // 96: thinkpol.localapi.v1.Worker
-	(*PublicListener)(nil),           // 97: thinkpol.localapi.v1.PublicListener
-	nil,                              // 98: thinkpol.localapi.v1.DataPlane.CountersEntry
-	nil,                              // 99: thinkpol.localapi.v1.Link.DiagEntry
-	(*timestamppb.Timestamp)(nil),    // 100: google.protobuf.Timestamp
-	(*durationpb.Duration)(nil),      // 101: google.protobuf.Duration
+	(JoinState)(0),                       // 0: thinkpol.localapi.v1.JoinState
+	(AddressAction)(0),                   // 1: thinkpol.localapi.v1.AddressAction
+	(RouteScope)(0),                      // 2: thinkpol.localapi.v1.RouteScope
+	(Mode)(0),                            // 3: thinkpol.localapi.v1.Mode
+	(ConnectionState)(0),                 // 4: thinkpol.localapi.v1.ConnectionState
+	(HealthLevel)(0),                     // 5: thinkpol.localapi.v1.HealthLevel
+	(LinkHealth)(0),                      // 6: thinkpol.localapi.v1.LinkHealth
+	(*HandInMapRequest)(nil),             // 7: thinkpol.localapi.v1.HandInMapRequest
+	(*HandInMapResponse)(nil),            // 8: thinkpol.localapi.v1.HandInMapResponse
+	(*WatchServersRequest)(nil),          // 9: thinkpol.localapi.v1.WatchServersRequest
+	(*WatchServersResponse)(nil),         // 10: thinkpol.localapi.v1.WatchServersResponse
+	(*WaitingJoinRequest)(nil),           // 11: thinkpol.localapi.v1.WaitingJoinRequest
+	(*JoinRequest)(nil),                  // 12: thinkpol.localapi.v1.JoinRequest
+	(*JoinResponse)(nil),                 // 13: thinkpol.localapi.v1.JoinResponse
+	(*WatchJoinRequest)(nil),             // 14: thinkpol.localapi.v1.WatchJoinRequest
+	(*WatchJoinResponse)(nil),            // 15: thinkpol.localapi.v1.WatchJoinResponse
+	(*StopJoinRequest)(nil),              // 16: thinkpol.localapi.v1.StopJoinRequest
+	(*StopJoinResponse)(nil),             // 17: thinkpol.localapi.v1.StopJoinResponse
+	(*JoinProgress)(nil),                 // 18: thinkpol.localapi.v1.JoinProgress
+	(*GetStatusRequest)(nil),             // 19: thinkpol.localapi.v1.GetStatusRequest
+	(*GetStatusResponse)(nil),            // 20: thinkpol.localapi.v1.GetStatusResponse
+	(*WatchStatusRequest)(nil),           // 21: thinkpol.localapi.v1.WatchStatusRequest
+	(*WatchStatusResponse)(nil),          // 22: thinkpol.localapi.v1.WatchStatusResponse
+	(*ConnectRequest)(nil),               // 23: thinkpol.localapi.v1.ConnectRequest
+	(*ConnectResponse)(nil),              // 24: thinkpol.localapi.v1.ConnectResponse
+	(*DisconnectRequest)(nil),            // 25: thinkpol.localapi.v1.DisconnectRequest
+	(*DisconnectResponse)(nil),           // 26: thinkpol.localapi.v1.DisconnectResponse
+	(*ListSpacesRequest)(nil),            // 27: thinkpol.localapi.v1.ListSpacesRequest
+	(*ListSpacesResponse)(nil),           // 28: thinkpol.localapi.v1.ListSpacesResponse
+	(*SetSplitTunnelRequest)(nil),        // 29: thinkpol.localapi.v1.SetSplitTunnelRequest
+	(*SetSplitTunnelResponse)(nil),       // 30: thinkpol.localapi.v1.SetSplitTunnelResponse
+	(*SetConnectOnBootRequest)(nil),      // 31: thinkpol.localapi.v1.SetConnectOnBootRequest
+	(*SetConnectOnBootResponse)(nil),     // 32: thinkpol.localapi.v1.SetConnectOnBootResponse
+	(*SetKillSwitchRequest)(nil),         // 33: thinkpol.localapi.v1.SetKillSwitchRequest
+	(*SetKillSwitchResponse)(nil),        // 34: thinkpol.localapi.v1.SetKillSwitchResponse
+	(*SetAllowLocalNetworkRequest)(nil),  // 35: thinkpol.localapi.v1.SetAllowLocalNetworkRequest
+	(*SetAllowLocalNetworkResponse)(nil), // 36: thinkpol.localapi.v1.SetAllowLocalNetworkResponse
+	(*SetRouteScopeRequest)(nil),         // 37: thinkpol.localapi.v1.SetRouteScopeRequest
+	(*SetRouteScopeResponse)(nil),        // 38: thinkpol.localapi.v1.SetRouteScopeResponse
+	(*SetExitRequest)(nil),               // 39: thinkpol.localapi.v1.SetExitRequest
+	(*SetExitResponse)(nil),              // 40: thinkpol.localapi.v1.SetExitResponse
+	(*SetTransportsRequest)(nil),         // 41: thinkpol.localapi.v1.SetTransportsRequest
+	(*SetTransportsResponse)(nil),        // 42: thinkpol.localapi.v1.SetTransportsResponse
+	(*SetAddressRulesRequest)(nil),       // 43: thinkpol.localapi.v1.SetAddressRulesRequest
+	(*SetAddressRulesResponse)(nil),      // 44: thinkpol.localapi.v1.SetAddressRulesResponse
+	(*QuitRequest)(nil),                  // 45: thinkpol.localapi.v1.QuitRequest
+	(*QuitResponse)(nil),                 // 46: thinkpol.localapi.v1.QuitResponse
+	(*TailLogsRequest)(nil),              // 47: thinkpol.localapi.v1.TailLogsRequest
+	(*TailLogsResponse)(nil),             // 48: thinkpol.localapi.v1.TailLogsResponse
+	(*DiagnoseRequest)(nil),              // 49: thinkpol.localapi.v1.DiagnoseRequest
+	(*DiagnoseResponse)(nil),             // 50: thinkpol.localapi.v1.DiagnoseResponse
+	(*Diagnostics)(nil),                  // 51: thinkpol.localapi.v1.Diagnostics
+	(*DiagLastRun)(nil),                  // 52: thinkpol.localapi.v1.DiagLastRun
+	(*DiagDropIns)(nil),                  // 53: thinkpol.localapi.v1.DiagDropIns
+	(*DiagInterface)(nil),                // 54: thinkpol.localapi.v1.DiagInterface
+	(*DiagApply)(nil),                    // 55: thinkpol.localapi.v1.DiagApply
+	(*DiagApplyStep)(nil),                // 56: thinkpol.localapi.v1.DiagApplyStep
+	(*DiagRoutes)(nil),                   // 57: thinkpol.localapi.v1.DiagRoutes
+	(*DiagRoute)(nil),                    // 58: thinkpol.localapi.v1.DiagRoute
+	(*DiagRules)(nil),                    // 59: thinkpol.localapi.v1.DiagRules
+	(*DiagRule)(nil),                     // 60: thinkpol.localapi.v1.DiagRule
+	(*DiagGuard)(nil),                    // 61: thinkpol.localapi.v1.DiagGuard
+	(*DiagKillSwitch)(nil),               // 62: thinkpol.localapi.v1.DiagKillSwitch
+	(*DiagKillSwitchSets)(nil),           // 63: thinkpol.localapi.v1.DiagKillSwitchSets
+	(*DiagKillSwitchSet)(nil),            // 64: thinkpol.localapi.v1.DiagKillSwitchSet
+	(*DiagKillSwitchPf)(nil),             // 65: thinkpol.localapi.v1.DiagKillSwitchPf
+	(*DiagGuardRules)(nil),               // 66: thinkpol.localapi.v1.DiagGuardRules
+	(*DiagGuardRule)(nil),                // 67: thinkpol.localapi.v1.DiagGuardRule
+	(*DiagPrefixes)(nil),                 // 68: thinkpol.localapi.v1.DiagPrefixes
+	(*DiagNftables)(nil),                 // 69: thinkpol.localapi.v1.DiagNftables
+	(*DiagNftChain)(nil),                 // 70: thinkpol.localapi.v1.DiagNftChain
+	(*DiagPf)(nil),                       // 71: thinkpol.localapi.v1.DiagPf
+	(*DiagPfEnabled)(nil),                // 72: thinkpol.localapi.v1.DiagPfEnabled
+	(*DiagPfGuardCheck)(nil),             // 73: thinkpol.localapi.v1.DiagPfGuardCheck
+	(*DiagPfReference)(nil),              // 74: thinkpol.localapi.v1.DiagPfReference
+	(*DiagDns)(nil),                      // 75: thinkpol.localapi.v1.DiagDns
+	(*DiagDnsSource)(nil),                // 76: thinkpol.localapi.v1.DiagDnsSource
+	(*DiagResolver)(nil),                 // 77: thinkpol.localapi.v1.DiagResolver
+	(*Space)(nil),                        // 78: thinkpol.localapi.v1.Space
+	(*Status)(nil),                       // 79: thinkpol.localapi.v1.Status
+	(*Exit)(nil),                         // 80: thinkpol.localapi.v1.Exit
+	(*Relay)(nil),                        // 81: thinkpol.localapi.v1.Relay
+	(*TransportChoice)(nil),              // 82: thinkpol.localapi.v1.TransportChoice
+	(*RelayTransport)(nil),               // 83: thinkpol.localapi.v1.RelayTransport
+	(*AddressRule)(nil),                  // 84: thinkpol.localapi.v1.AddressRule
+	(*TransportPlugin)(nil),              // 85: thinkpol.localapi.v1.TransportPlugin
+	(*Reach)(nil),                        // 86: thinkpol.localapi.v1.Reach
+	(*KillSwitch)(nil),                   // 87: thinkpol.localapi.v1.KillSwitch
+	(*Uplink)(nil),                       // 88: thinkpol.localapi.v1.Uplink
+	(*Health)(nil),                       // 89: thinkpol.localapi.v1.Health
+	(*DataPlane)(nil),                    // 90: thinkpol.localapi.v1.DataPlane
+	(*Peer)(nil),                         // 91: thinkpol.localapi.v1.Peer
+	(*Neighbor)(nil),                     // 92: thinkpol.localapi.v1.Neighbor
+	(*Link)(nil),                         // 93: thinkpol.localapi.v1.Link
+	(*Egress)(nil),                       // 94: thinkpol.localapi.v1.Egress
+	(*Skip)(nil),                         // 95: thinkpol.localapi.v1.Skip
+	(*Worker)(nil),                       // 96: thinkpol.localapi.v1.Worker
+	(*PublicListener)(nil),               // 97: thinkpol.localapi.v1.PublicListener
+	nil,                                  // 98: thinkpol.localapi.v1.DataPlane.CountersEntry
+	nil,                                  // 99: thinkpol.localapi.v1.Link.DiagEntry
+	(*timestamppb.Timestamp)(nil),        // 100: google.protobuf.Timestamp
+	(*durationpb.Duration)(nil),          // 101: google.protobuf.Duration
 }
 var file_thinkpol_localapi_v1_localapi_proto_depIdxs = []int32{
-	11,  // 0: thinkpol.localapi.v1.WatchServersResponse.waiting:type_name -> thinkpol.localapi.v1.WaitingRequest
+	11,  // 0: thinkpol.localapi.v1.WatchServersResponse.waiting:type_name -> thinkpol.localapi.v1.WaitingJoinRequest
 	18,  // 1: thinkpol.localapi.v1.JoinResponse.progress:type_name -> thinkpol.localapi.v1.JoinProgress
 	18,  // 2: thinkpol.localapi.v1.WatchJoinResponse.progress:type_name -> thinkpol.localapi.v1.JoinProgress
 	0,   // 3: thinkpol.localapi.v1.JoinProgress.state:type_name -> thinkpol.localapi.v1.JoinState
@@ -7348,7 +7348,7 @@ var file_thinkpol_localapi_v1_localapi_proto_depIdxs = []int32{
 	79,  // 11: thinkpol.localapi.v1.SetSplitTunnelResponse.status:type_name -> thinkpol.localapi.v1.Status
 	79,  // 12: thinkpol.localapi.v1.SetConnectOnBootResponse.status:type_name -> thinkpol.localapi.v1.Status
 	79,  // 13: thinkpol.localapi.v1.SetKillSwitchResponse.status:type_name -> thinkpol.localapi.v1.Status
-	79,  // 14: thinkpol.localapi.v1.SetAllowLANResponse.status:type_name -> thinkpol.localapi.v1.Status
+	79,  // 14: thinkpol.localapi.v1.SetAllowLocalNetworkResponse.status:type_name -> thinkpol.localapi.v1.Status
 	2,   // 15: thinkpol.localapi.v1.SetRouteScopeRequest.route_scope:type_name -> thinkpol.localapi.v1.RouteScope
 	79,  // 16: thinkpol.localapi.v1.SetRouteScopeResponse.status:type_name -> thinkpol.localapi.v1.Status
 	79,  // 17: thinkpol.localapi.v1.SetExitResponse.status:type_name -> thinkpol.localapi.v1.Status
@@ -7394,7 +7394,7 @@ var file_thinkpol_localapi_v1_localapi_proto_depIdxs = []int32{
 	76,  // 57: thinkpol.localapi.v1.DiagDns.sources:type_name -> thinkpol.localapi.v1.DiagDnsSource
 	77,  // 58: thinkpol.localapi.v1.DiagDnsSource.resolvers:type_name -> thinkpol.localapi.v1.DiagResolver
 	3,   // 59: thinkpol.localapi.v1.Status.mode:type_name -> thinkpol.localapi.v1.Mode
-	4,   // 60: thinkpol.localapi.v1.Status.tunnel:type_name -> thinkpol.localapi.v1.Tunnel
+	4,   // 60: thinkpol.localapi.v1.Status.connection:type_name -> thinkpol.localapi.v1.ConnectionState
 	89,  // 61: thinkpol.localapi.v1.Status.health:type_name -> thinkpol.localapi.v1.Health
 	90,  // 62: thinkpol.localapi.v1.Status.data_plane:type_name -> thinkpol.localapi.v1.DataPlane
 	96,  // 63: thinkpol.localapi.v1.Status.workers:type_name -> thinkpol.localapi.v1.Worker
@@ -7403,7 +7403,7 @@ var file_thinkpol_localapi_v1_localapi_proto_depIdxs = []int32{
 	87,  // 66: thinkpol.localapi.v1.Status.kill_switch:type_name -> thinkpol.localapi.v1.KillSwitch
 	2,   // 67: thinkpol.localapi.v1.Status.route_scope:type_name -> thinkpol.localapi.v1.RouteScope
 	86,  // 68: thinkpol.localapi.v1.Status.reach:type_name -> thinkpol.localapi.v1.Reach
-	85,  // 69: thinkpol.localapi.v1.Status.programs:type_name -> thinkpol.localapi.v1.TransportProgram
+	85,  // 69: thinkpol.localapi.v1.Status.plugins:type_name -> thinkpol.localapi.v1.TransportPlugin
 	80,  // 70: thinkpol.localapi.v1.Status.exits:type_name -> thinkpol.localapi.v1.Exit
 	84,  // 71: thinkpol.localapi.v1.Status.address_rules:type_name -> thinkpol.localapi.v1.AddressRule
 	81,  // 72: thinkpol.localapi.v1.Status.relays:type_name -> thinkpol.localapi.v1.Relay
@@ -7411,8 +7411,8 @@ var file_thinkpol_localapi_v1_localapi_proto_depIdxs = []int32{
 	82,  // 74: thinkpol.localapi.v1.Relay.choice:type_name -> thinkpol.localapi.v1.TransportChoice
 	1,   // 75: thinkpol.localapi.v1.AddressRule.action:type_name -> thinkpol.localapi.v1.AddressAction
 	5,   // 76: thinkpol.localapi.v1.Health.level:type_name -> thinkpol.localapi.v1.HealthLevel
-	95,  // 77: thinkpol.localapi.v1.Health.not_allowed:type_name -> thinkpol.localapi.v1.Skip
-	95,  // 78: thinkpol.localapi.v1.Health.programs_down:type_name -> thinkpol.localapi.v1.Skip
+	95,  // 77: thinkpol.localapi.v1.Health.rejected:type_name -> thinkpol.localapi.v1.Skip
+	95,  // 78: thinkpol.localapi.v1.Health.plugins_down:type_name -> thinkpol.localapi.v1.Skip
 	91,  // 79: thinkpol.localapi.v1.DataPlane.peers:type_name -> thinkpol.localapi.v1.Peer
 	92,  // 80: thinkpol.localapi.v1.DataPlane.neighbors:type_name -> thinkpol.localapi.v1.Neighbor
 	94,  // 81: thinkpol.localapi.v1.DataPlane.egresses:type_name -> thinkpol.localapi.v1.Egress
@@ -7438,7 +7438,7 @@ var file_thinkpol_localapi_v1_localapi_proto_depIdxs = []int32{
 	29,  // 101: thinkpol.localapi.v1.LocalService.SetSplitTunnel:input_type -> thinkpol.localapi.v1.SetSplitTunnelRequest
 	31,  // 102: thinkpol.localapi.v1.LocalService.SetConnectOnBoot:input_type -> thinkpol.localapi.v1.SetConnectOnBootRequest
 	33,  // 103: thinkpol.localapi.v1.LocalService.SetKillSwitch:input_type -> thinkpol.localapi.v1.SetKillSwitchRequest
-	35,  // 104: thinkpol.localapi.v1.LocalService.SetAllowLAN:input_type -> thinkpol.localapi.v1.SetAllowLANRequest
+	35,  // 104: thinkpol.localapi.v1.LocalService.SetAllowLocalNetwork:input_type -> thinkpol.localapi.v1.SetAllowLocalNetworkRequest
 	37,  // 105: thinkpol.localapi.v1.LocalService.SetRouteScope:input_type -> thinkpol.localapi.v1.SetRouteScopeRequest
 	39,  // 106: thinkpol.localapi.v1.LocalService.SetExit:input_type -> thinkpol.localapi.v1.SetExitRequest
 	41,  // 107: thinkpol.localapi.v1.LocalService.SetTransports:input_type -> thinkpol.localapi.v1.SetTransportsRequest
@@ -7459,7 +7459,7 @@ var file_thinkpol_localapi_v1_localapi_proto_depIdxs = []int32{
 	30,  // 122: thinkpol.localapi.v1.LocalService.SetSplitTunnel:output_type -> thinkpol.localapi.v1.SetSplitTunnelResponse
 	32,  // 123: thinkpol.localapi.v1.LocalService.SetConnectOnBoot:output_type -> thinkpol.localapi.v1.SetConnectOnBootResponse
 	34,  // 124: thinkpol.localapi.v1.LocalService.SetKillSwitch:output_type -> thinkpol.localapi.v1.SetKillSwitchResponse
-	36,  // 125: thinkpol.localapi.v1.LocalService.SetAllowLAN:output_type -> thinkpol.localapi.v1.SetAllowLANResponse
+	36,  // 125: thinkpol.localapi.v1.LocalService.SetAllowLocalNetwork:output_type -> thinkpol.localapi.v1.SetAllowLocalNetworkResponse
 	38,  // 126: thinkpol.localapi.v1.LocalService.SetRouteScope:output_type -> thinkpol.localapi.v1.SetRouteScopeResponse
 	40,  // 127: thinkpol.localapi.v1.LocalService.SetExit:output_type -> thinkpol.localapi.v1.SetExitResponse
 	42,  // 128: thinkpol.localapi.v1.LocalService.SetTransports:output_type -> thinkpol.localapi.v1.SetTransportsResponse

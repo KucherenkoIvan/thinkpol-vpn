@@ -581,7 +581,7 @@ func TestNothingIsLeftOfALinkStoppedMidMove(t *testing.T) {
 				l := f.node("A").table.Links[0]
 				all := slices.Clone(l.Endpoints)
 				for i := range all {
-					all[i].ByExitInterface = true
+					all[i].ByEgressInterface = true
 				}
 				f.node("A").Update(path.Table{Links: []path.Link{{Node: l.Node, Endpoints: all}}})
 			}, true},
@@ -595,7 +595,7 @@ func TestNothingIsLeftOfALinkStoppedMidMove(t *testing.T) {
 				l := &f.node("A").table.Links[0]
 				l.Endpoints = slices.Clone(l.Endpoints)
 				for i := range l.Endpoints {
-					l.Endpoints[i].ByExitInterface = true
+					l.Endpoints[i].ByEgressInterface = true
 				}
 				f.pick("A", 0)
 			}, true},

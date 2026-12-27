@@ -6,7 +6,7 @@
 //
 // # Sources
 //
-// Lists are built from files the operator downloads, either v2fly's
+// Lists are built from files the admin downloads, either v2fly's
 // geoip.dat or DB-IP's "IP to Country Lite" CSV (CC BY 4.0); the build
 // prints the attribution the source asks for ([Format.Attribution]). Nothing
 // here touches the network, no third-party data lives in the repository,
@@ -40,7 +40,7 @@
 //
 // [Local] is what routing rules call `local`, fixed in code rather than
 // downloaded: destinations on the physical network, which can't usefully go
-// through an exit and hide nothing from a censor when they don't. It holds
+// through an exit node and hide nothing from a censor when they don't. It holds
 // the LANs (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, fc00::/7),
 // link-local (169.254.0.0/16, fe80::/10), multicast (224.0.0.0/4,
 // ff00::/8) and the limited broadcast 255.255.255.255. It never holds

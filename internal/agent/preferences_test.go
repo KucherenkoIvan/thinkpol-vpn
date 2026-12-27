@@ -18,38 +18,38 @@ import (
 )
 
 // Each choice is the member's, else config.json's device.defaults, else the
-// built-in one, on its own; a member's "off" stands over the operator's "on".
-func TestAChoiceFallsBackToTheOperatorsThenTheBuiltIn(t *testing.T) {
+// built-in one, on its own; a member's "off" stands over the owner's "on".
+func TestAChoiceFallsBackToTheOwnersThenTheBuiltIn(t *testing.T) {
 	const builtIn = `{"mode": "tunnel", "transports": {"udp": {}}}`
-	const operators = `{"mode": "tunnel", "transports": {"udp": {}}, "device": {"defaults": {
-		"connect_on_boot": true, "split_tunnel": "off", "routing_rules": ["cidr:192.0.2.0/24 -> direct"], "kill_switch": true, "allow_lan": true}}}`
+	const owners = `{"mode": "tunnel", "transports": {"udp": {}}, "device": {"defaults": {
+		"connect_on_boot": true, "split_tunnel": "off", "routing_rules": ["cidr:192.0.2.0/24 -> direct"], "kill_switch": true, "allow_local_network": true}}}`
 	own := parsedRules(t, "cidr:192.0.2.0/24 -> direct")
 	for name, tc := range map[string]struct {
 		file   string
 		chosen *preferencesv1.Preferences // nil: no file
 		want   DeviceSettings
 	}{
-		"nothing set":    {builtIn, nil, DeviceSettings{}},
-		"the operator's": {operators, nil, DeviceSettings{ConnectOnBoot: true, Rules: rules.Local{SplitTunnel: rules.SplitTunnelOff, Rules: own}, KillSwitch: true, AllowLAN: true}},
+		"nothing set": {builtIn, nil, DeviceSettings{}},
+		"the owner's": {owners, nil, DeviceSettings{ConnectOnBoot: true, Rules: rules.Local{SplitTunnel: rules.SplitTunnelOff, Rules: own}, KillSwitch: true, AllowLocalNetwork: true}},
 		"the member's over the built-in": {builtIn, &preferencesv1.Preferences{
-			ConnectOnBoot: proto.Bool(true), SplitTunnel: preferencesv1.SplitTunnel_SPLIT_TUNNEL_DOMESTIC_DIRECT.Enum(), KillSwitch: proto.Bool(true), AllowLan: proto.Bool(true),
-		}, DeviceSettings{ConnectOnBoot: true, Rules: rules.Local{SplitTunnel: rules.SplitTunnelDomesticDirect}, KillSwitch: true, AllowLAN: true}},
-		"the member's over the operator's": {operators, &preferencesv1.Preferences{
-			ConnectOnBoot: proto.Bool(false), SplitTunnel: preferencesv1.SplitTunnel_SPLIT_TUNNEL_SPACE.Enum(), KillSwitch: proto.Bool(false), AllowLan: proto.Bool(false),
+			ConnectOnBoot: proto.Bool(true), SplitTunnel: preferencesv1.SplitTunnel_SPLIT_TUNNEL_DOMESTIC_DIRECT.Enum(), KillSwitch: proto.Bool(true), AllowLocalNetwork: proto.Bool(true),
+		}, DeviceSettings{ConnectOnBoot: true, Rules: rules.Local{SplitTunnel: rules.SplitTunnelDomesticDirect}, KillSwitch: true, AllowLocalNetwork: true}},
+		"the member's over the owner's": {owners, &preferencesv1.Preferences{
+			ConnectOnBoot: proto.Bool(false), SplitTunnel: preferencesv1.SplitTunnel_SPLIT_TUNNEL_SPACE.Enum(), KillSwitch: proto.Bool(false), AllowLocalNetwork: proto.Bool(false),
 		}, DeviceSettings{Rules: rules.Local{Rules: own}}},
-		"one of each": {operators, &preferencesv1.Preferences{KillSwitch: proto.Bool(false)},
-			DeviceSettings{ConnectOnBoot: true, Rules: rules.Local{SplitTunnel: rules.SplitTunnelOff, Rules: own}, AllowLAN: true}},
-		"no address rules, over the operator's": {operators, &preferencesv1.Preferences{AddressRules: &preferencesv1.AddressRules{}},
-			DeviceSettings{ConnectOnBoot: true, Rules: rules.Local{SplitTunnel: rules.SplitTunnelOff}, KillSwitch: true, AllowLAN: true}},
-		"the operator's mode": {`{"mode": "network", "transports": {"udp": {}}}`, nil, DeviceSettings{RouteScope: routetable.RouteScopeOverlay}},
-		"the member's mode over the operator's": {`{"mode": "network", "transports": {"udp": {}}}`, &preferencesv1.Preferences{RouteScope: preferencesv1.RouteScope_ROUTE_SCOPE_ALL.Enum()},
-			DeviceSettings{RouteScope: routetable.RouteScopeAll}},
+		"one of each": {owners, &preferencesv1.Preferences{KillSwitch: proto.Bool(false)},
+			DeviceSettings{ConnectOnBoot: true, Rules: rules.Local{SplitTunnel: rules.SplitTunnelOff, Rules: own}, AllowLocalNetwork: true}},
+		"no address rules, over the owner's": {owners, &preferencesv1.Preferences{AddressRules: &preferencesv1.AddressRules{}},
+			DeviceSettings{ConnectOnBoot: true, Rules: rules.Local{SplitTunnel: rules.SplitTunnelOff}, KillSwitch: true, AllowLocalNetwork: true}},
+		"the owner's mode": {`{"mode": "lan", "transports": {"udp": {}}}`, nil, DeviceSettings{RouteScope: routetable.RouteScopeLAN}},
+		"the member's mode over the owner's": {`{"mode": "lan", "transports": {"udp": {}}}`, &preferencesv1.Preferences{RouteScope: preferencesv1.RouteScope_ROUTE_SCOPE_TUNNEL.Enum()},
+			DeviceSettings{RouteScope: routetable.RouteScopeTunnel}},
 		"a split tunnel of a newer binary": {builtIn, &preferencesv1.Preferences{SplitTunnel: preferencesv1.SplitTunnel(99).Enum()},
 			DeviceSettings{Rules: rules.Local{SplitTunnel: rules.SplitTunnelOff}}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if tc.want.RouteScope == "" {
-				tc.want.RouteScope = routetable.RouteScopeAll
+				tc.want.RouteScope = routetable.RouteScopeTunnel
 			}
 			s := newTestSpace(t)
 			c := testConfig(withConfig(t, s.nodeDir(t, s.b, 1), tc.file))
@@ -67,7 +67,7 @@ func TestAChoiceFallsBackToTheOperatorsThenTheBuiltIn(t *testing.T) {
 				t.Errorf("runs with %+v, want %+v", got, tc.want)
 			}
 			st := n.Status()
-			if st.ConnectOnBoot != tc.want.ConnectOnBoot || st.SplitTunnel != tc.want.Rules.SplitTunnel.String() || st.KillSwitch.On != tc.want.KillSwitch || st.KillSwitch.AllowLAN != tc.want.AllowLAN {
+			if st.ConnectOnBoot != tc.want.ConnectOnBoot || st.SplitTunnel != tc.want.Rules.SplitTunnel.String() || st.KillSwitch.On != tc.want.KillSwitch || st.KillSwitch.AllowLocalNetwork != tc.want.AllowLocalNetwork {
 				t.Errorf("status %+v, want %+v", st, tc.want)
 			}
 		})

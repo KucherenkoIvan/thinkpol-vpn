@@ -7,13 +7,13 @@ import (
 )
 
 // tp085 captures the physical interface, unfiltered, while the owner
-// connects over reality (TP-029: the TLS hello to the exit), looks up one
+// connects over reality (TP-029: the TLS hello to the exit node), looks up one
 // direct and one tunnel-bound name (TP-085: which queries show on the
 // wire), browses, and disconnects. It runs with the kill switch OFF: on,
 // it likely refuses the self-test's marker, and the core's restore knows
 // nothing of its pf reference or anchor. The baseline is taken
 // disconnected, so the run disconnects before its restore compares pf.
-// Nothing here names the exit: the owner's notes and the capture say
+// Nothing here names the exit node: the owner's notes and the capture say
 // which server and names were used. Under the presets every name goes
 // through the tunnel (GeoIP never decides a name), so the direct name
 // needs a domain or domain-suffix rule that says direct. It runs with the

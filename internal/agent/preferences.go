@@ -24,15 +24,15 @@ const preferencesLimit = 64 << 10
 // DeviceSettings are a device's choices: config.json's mode and device.defaults,
 // and the member's over them.
 type DeviceSettings struct {
-	// ConnectOnBoot: PRD D5, off unless the operator or the member turns it on.
+	// ConnectOnBoot: PRD D5, off unless the node's owner or the member turns it on.
 	ConnectOnBoot bool
 	// Rules are docs/design/routing.md "Routing rules and DNS".
 	Rules      rules.Local
 	Transports transportChoices
-	// KillSwitch and AllowLAN are docs/design/security.md "Kill switch".
-	KillSwitch, AllowLAN bool
+	// KillSwitch and AllowLocalNetwork are docs/design/security.md "Kill switch".
+	KillSwitch, AllowLocalNetwork bool
 	// RouteScope is what a device takes into the tunnel: everything (mode
-	// tunnel) or the other nodes' overlay addresses alone (mode network), where
+	// tunnel) or the other nodes' overlay addresses alone (mode lan), where
 	// the rules, chains and split tunnel don't apply, the kill switch is kept but
 	// not applied, and there is no IPv6 leak guard.
 	RouteScope routetable.RouteScope
@@ -69,14 +69,14 @@ func (s DeviceSettings) with(p *preferencesv1.Preferences) DeviceSettings {
 	if p.KillSwitch != nil {
 		s.KillSwitch = p.GetKillSwitch()
 	}
-	if p.AllowLan != nil {
-		s.AllowLAN = p.GetAllowLan()
+	if p.AllowLocalNetwork != nil {
+		s.AllowLocalNetwork = p.GetAllowLocalNetwork()
 	}
 	if p.RouteScope != nil {
 		// As above: a value from a newer binary takes everything.
-		s.RouteScope = routetable.RouteScopeAll
-		if p.GetRouteScope() == preferencesv1.RouteScope_ROUTE_SCOPE_OVERLAY {
-			s.RouteScope = routetable.RouteScopeOverlay
+		s.RouteScope = routetable.RouteScopeTunnel
+		if p.GetRouteScope() == preferencesv1.RouteScope_ROUTE_SCOPE_LAN {
+			s.RouteScope = routetable.RouteScopeLAN
 		}
 	}
 	if p.AddressRules != nil {
@@ -180,5 +180,5 @@ var ErrSplitTunnelUnavailable = rules.ErrSplitTunnelUnavailable
 var ErrSplitTunnelNotEnforced = errors.New("agent: split tunnel stored, but not enforced yet")
 
 // ErrSplitTunnelIncomplete is a choice the router enforces, the rest of whose
-// layout (an exit's device, the OS routing table) failed and is retried.
+// layout (an exit node's device, the OS routing table) failed and is retried.
 var ErrSplitTunnelIncomplete = errors.New("agent: split tunnel enforced, but laying out the rest of it failed")

@@ -107,14 +107,14 @@ func programProcesses(t *testing.T, n *lab.Node) []string {
 	return found
 }
 
-// TestContainerTransportProgram links device-a to server-1, a real container
+// TestContainerTransportPlugin links device-a to server-1, a real container
 // (containerLab), over a plugin that `thinkpol plugin add` installed on both, on the lab's
 // bad network, beside device-b's reality: pings and transfers between the devices. With
 // the kill switch on, only the program's user reaches the program's far end, and nobody
 // once thinkpol stopped. In the container the program's user reaches what the server's
 // egress may and none of the private networks. `thinkpol plugin remove` ends the link
 // with thinkpol's next start.
-func TestContainerTransportProgram(t *testing.T) {
+func TestContainerTransportPlugin(t *testing.T) {
 	l := containerLab(t, lab.Upstream().WithConfined(lab.Server1).Only(lab.Router, lab.DeviceA, lab.DeviceB, lab.Server1, lab.Camouflage))
 	router, server, devA, devB := l.Node(lab.Router), l.Node(lab.Server1), l.Node(lab.DeviceA), l.Node(lab.DeviceB)
 	site := lab.StartCamouflage(t, l)[0]
@@ -200,7 +200,7 @@ func TestContainerTransportProgram(t *testing.T) {
 	devA.MustExec(t, "sh", "-c", "echo y | thinkpol plugin remove "+transport)
 	startUp(t, devA)
 	waitStatus(t, devA, tunnelRunning, func(st nodeStatus) error {
-		if len(st.Health.NotAllowed) == 0 || len(st.Health.ProgramsDown) > 0 || linkUp(st) == nil {
+		if len(st.Health.NotAllowed) == 0 || len(st.Health.PluginsDown) > 0 || linkUp(st) == nil {
 			return fmt.Errorf("the link over the removed plugin isn't left out: %+v", st.Health)
 		}
 		return nil
@@ -268,7 +268,7 @@ func TestBadTransportProgramsHurtOnlyThemselves(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		for _, p := range st.Health.ProgramsDown {
+		for _, p := range st.Health.PluginsDown {
 			seen[p.Item] = program.Reason(p.Reason)
 		}
 		if !maps.Equal(seen, ends) {

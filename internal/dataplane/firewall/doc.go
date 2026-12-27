@@ -25,8 +25,8 @@
 // throws, endpoints as whole addresses), link-local unicast and
 // multicast ([routetable.LinkScoped]), the links' marked sockets
 // ([routetable.Mark]) and the direct DNS upstreams. So whether IPv6 goes
-// into the TUN (an exit with NAT66), meets an unreachable route (an
-// overlay without IPv6) or is refused by an exit without IPv6, the
+// into the TUN (an exit node with NAT66), meets an unreachable route (an
+// overlay without IPv6) or is refused by an exit node without IPv6, the
 // device's own IPv6 leaves a physical interface only to direct
 // destinations and entries, on the link, or from the links' own sockets.
 //
@@ -51,7 +51,7 @@
 // and when it is removed (under the route table's owner lock, also by
 // [routetable.Clear] after a crash) is the [routetable.Enforcer]'s. A
 // device that routes the other nodes' overlay addresses alone (mode
-// network, [routetable.RouteScopeOverlay]) has no guard: its
+// network, [routetable.RouteScopeLAN]) has no guard: its
 // IPv6 is meant to go around the tunnel. The agent opens its route table
 // without one and removes a crashed run's at the start.
 //
@@ -271,7 +271,7 @@
 // What each rule is for:
 //
 //   - The table `thinkpol_exempt6` holds Exempt.Direct's IPv6 (the direct
-//     destinations and the entries, as whole addresses like Linux's
+//     destinations and the entry nodes, as whole addresses like Linux's
 //     throws) and link-local unicast and multicast, merged into the
 //     fewest prefixes. The link-scoped ranges are all neighbour discovery
 //     needs: a neighbour solicitation to a global address leaves only if
@@ -561,7 +561,7 @@
 //   - DNS. Windows sends lookups to the resolver of whichever adapter it
 //     likes, and its DNS client may use HTTPS to a resolver on any port, so
 //     the client is held by its identity (the service Dnscache) and every
-//     other program by the ports. No program asks a resolver on the LAN or a
+//     other program by the ports. No program asks a resolver on the local network or a
 //     direct one (RR85), but for thinkpol's own.
 //   - The overlay's networks, which no reject route keeps off the uplink.
 //
@@ -591,16 +591,16 @@
 //
 // [KillSwitch] lets nothing out of any interface but loopback except
 // what [KillSwitchRules] allows, both families, a socket bound to an
-// interface or not: the entries and, with allow-LAN, the LAN (the
-// private subnets the device is on, the agent's to say, and [LANScoped])
+// interface or not: the entry nodes and, where it is allowed, the local network (the
+// private subnets the device is on, the agent's to say, and [LocalNetworkScoped])
 // in Allow;
 // while connected the TUN, the direct destinations (Direct) and, on
 // macOS, DNS to the direct upstreams; on Linux the links' marked
 // sockets; and always DHCP (v4 and v6) and the link's neighbour
 // discovery and MLD. DNS (UDP and TCP ports 53 and 853: plain, over TLS,
 // over QUIC) to NoDNS is refused before Allow is looked at (after the
-// links' marked sockets on Linux): the agent puts the LAN there while
-// down with allow-LAN, on macOS but the entries whose transport is on
+// links' marked sockets on Linux): the agent puts the local network there while
+// down with the local network allowed, on macOS but the entry nodes whose transport is on
 // port 53 or 853 (RESIDUAL-RISKS.md RR62).
 // Everything else is refused (a reset, an ICMP error).
 // What is allowed, and when it is in place, is the agent's choice (the
@@ -679,14 +679,14 @@
 // [ErrKillSwitchInPlace], so the agent reports it and tries again. A forward
 // chain, not postrouting: reject is refused at postrouting, and output
 // already holds what the device sends itself. What it refuses, a
-// published container port reached from the LAN without allow-LAN
+// published container port reached from the local network while that isn't allowed
 // included, is the kill switch working: everything not allowed is
 // refused, whoever routes it. Direct's elements expire [DirectTimeout]
 // after they were put in, and every Apply, a re-apply of what is in place
 // included, puts them in again (flush and add, one transaction): the
 // agent re-applies at every 10 s tick, at most about 15 s apart, so only
 // a dead agent (or a node loop stalled for about 15 s) lets them go,
-// leaving the entries and the LAN. [KillSwitch.SetDirectTimeout] replaces
+// leaving the entry nodes and the local network. [KillSwitch.SetDirectTimeout] replaces
 // DirectTimeout: the agent sets three re-apply periods, DirectTimeout
 // itself unless a lab node shortened the period, and tests run the expiry
 // in seconds with it. A kernel without nf_tables makes it unsupported
@@ -776,7 +776,7 @@
 //	        and Direct but for local addresses ([lists.Local])
 //	block   everything else, forwarded too
 //
-// DNS past the TUN is refused in every shape, to an entry too, so NoDNS and
+// DNS past the TUN is refused in every shape, to an entry node too, so NoDNS and
 // Upstreams have no filter: thinkpol's own passes as the program's. Each
 // filter is there for both directions, so a neighbour's connection to this
 // machine is held as the machine's own are; and as each Apply changes every

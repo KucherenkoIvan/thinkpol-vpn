@@ -101,7 +101,7 @@ func TestSplitRoutesOnAHomeNetwork(t *testing.T) {
 		}
 		dst := netip.MustParsePrefix(strings.Fields(r)[0])
 		// The overlay is never direct, and what the OS routes on its own
-		// interfaces (link-local, multicast, the LAN) gets no route.
+		// interfaces (link-local, multicast, the local network) gets no route.
 		for _, never := range []string{"100.64.0.0/10", "fd12:3456:789a::/48", "169.254.0.0/16", "224.0.0.0/4", "fe80::/10", "ff00::/8", "192.168.1.0/24"} {
 			if n := netip.MustParsePrefix(never); n.Overlaps(dst) && dst.Bits() >= n.Bits() {
 				t.Errorf("%s: a route inside %s", r, never)
@@ -113,16 +113,16 @@ func TestSplitRoutesOnAHomeNetwork(t *testing.T) {
 	}
 }
 
-// With allow-LAN the Mac's own subnet alone is direct: it keeps its on-link
+// With the local network allowed the Mac's own subnet alone is direct: it keeps its on-link
 // route, and any other subnet, private or public, is taken into the TUN.
-func TestSplitRoutesWithAllowLAN(t *testing.T) {
+func TestSplitRoutesWithAllowLocalNetwork(t *testing.T) {
 	w := routetable.Want{TUN: "utun7", Overlay: overlay, Direct: set(t, "192.168.1.0/24"), IPv6: true}
 	cfg := routetable.SplitRoutes(w, home("192.168.64.0/24", "203.0.113.0/24"))
 	darwinValid(t, cfg)
 	into := map[string]bool{}
 	for _, r := range cfg.Routes {
 		if r.Dst.Overlaps(pfx("192.168.1.0/24")) && r.Dst.Bits() >= 24 {
-			t.Errorf("a route over the LAN: %v", r)
+			t.Errorf("a route over the local network: %v", r)
 		}
 		if r.Interface == "utun7" {
 			into[r.Dst.String()] = true
@@ -360,7 +360,7 @@ func TestDirectUpstreamsGetScopedRoutes(t *testing.T) {
 // A p2p link's address gets a route for the physical interface's sockets alone, with
 // each route scope, and nothing at all elsewhere.
 func TestLearnedAddressesGetScopedRoutes(t *testing.T) {
-	for _, scope := range []routetable.RouteScope{routetable.RouteScopeAll, routetable.RouteScopeOverlay} {
+	for _, scope := range []routetable.RouteScope{routetable.RouteScopeTunnel, routetable.RouteScopeLAN} {
 		w := routetable.Want{RouteScope: scope, TUN: "utun7", Overlay: overlay, Nodes: []netip.Addr{netip.MustParseAddr("100.64.0.9")}, IPv6: true}
 		with := w
 		with.Learned = []netip.Addr{netip.MustParseAddr("203.0.113.77"), netip.MustParseAddr("192.168.1.30")}
@@ -401,8 +401,8 @@ func TestEndpointsGetScopedRoutes(t *testing.T) {
 		web6   = "2001:db8::9/128 via fe80::1 dev en0 scope en0"
 		by0    = "198.51.100.7/32 via 192.168.1.1 dev en0 scope en0"
 		by1    = "198.51.100.7/32 via 10.0.0.1 dev en1 scope en1"
-		tunnel = routetable.RouteScopeAll
-		lan    = routetable.RouteScopeOverlay
+		tunnel = routetable.RouteScopeTunnel
+		lan    = routetable.RouteScopeLAN
 	)
 	for _, c := range []struct {
 		name  string

@@ -19,8 +19,8 @@
 //     answers the device itself only: [Config.Clients] are those
 //     addresses, which the node's own processes ask from; a peer's address
 //     never is one of them, whatever its WireGuard device allows it;
-//   - on an exit (a server that allows egress), the same server is the
-//     resolver at the exit: it listens on the exit's overlay addresses,
+//   - on an exit node (a server that allows egress), the same server is the
+//     resolver at the exit node: it listens on the exit node's overlay addresses,
 //     takes queries from the space's overlay networks only, and sends
 //     every name to its own upstream ([Config.Route] nil: every name
 //     direct);
@@ -71,7 +71,7 @@
 // A chain whose exit isn't a peer now blocks too.
 //
 // A [Route] is direct ([RouteDirect]), to a chain's exit ([RouteTunnel],
-// at the exit's overlay addresses) or blocked ([RouteBlock]: SERVFAIL,
+// at the exit node's overlay addresses) or blocked ([RouteBlock]: SERVFAIL,
 // asking no one). A name's rule picks only the upstream: the addresses in
 // the answer are routed by the address rules like any other. A reverse
 // name (PTR) of an address outside the overlay goes where its address's
@@ -86,7 +86,7 @@
 // upstream, so the domestic upstream learns that the target was resolved.
 // That is inherent in forwarding; the target's addresses are still routed
 // by the rules. The alternative, resolving the chain's tunnel-bound tail
-// again through the exit's resolver, was weighed: it hides the target but
+// again through the exit node's resolver, was weighed: it hides the target but
 // takes a second lookup per aliased name and splits one answer between
 // two resolvers. The leak is accepted (RESIDUAL-RISKS.md RR1).
 //
@@ -121,10 +121,10 @@
 // they sit on private or link-local addresses, which the worker's egress
 // refuses, and widening it would open the provider's private network,
 // metadata services included, to every space. An upstream the worker's
-// egress refuses is not asked; on an exit it is named in health
+// egress refuses is not asked; on an exit node it is named in health
 // (`dns_upstream_refused`) and in the log, with a hint (`server.egress.dns_upstream`,
 // or `server.egress.private_prefixes` where allowing it is worth it), while a server
-// whose section allows no egress reports nothing: it is not an exit, and
+// whose section allows no egress reports nothing: it is not an exit node, and
 // no device asks its resolver. With none left, tunnel-bound names fail.
 //
 // A query is forwarded with only the resolver's own EDNS record (a 1232
@@ -161,7 +161,7 @@
 // machine that went down while connected left behind.
 //
 // A [SystemConfig.Supplemental] configuration (a device in
-// network mode, beside another VPN) sends the names under Search alone
+// mode lan, beside another VPN) sends the names under Search alone
 // to the node: macOS gets the node's own service with those match
 // domains, never the default resolver and no other service overridden;
 // Linux gets them as routing-only domains on the TUN in systemd-resolved,

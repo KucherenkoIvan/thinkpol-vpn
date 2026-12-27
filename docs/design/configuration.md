@@ -91,7 +91,7 @@ A server's:
 | `server.ingress` | object | `{}` | absent: forbidden | the role is allowed by being listed; no keys yet |
 | `server.relay` | object | `{}` | absent: forbidden | as above; relaying is explicit, no longer implied |
 | `server.egress` | object | `{}` | absent: forbidden | as above, with the three keys below |
-| `server.egress.interface` | string | `"wg0"` | the default route's | what members' internet traffic and the exit's DNS questions for them leave by, for every space, and the links to other servers that the map sends by it (`by_exit_interface`); the node's other links keep the default route. Missing, down or without an address: members have no internet, and those links are down ([server-agent](server-agent.md)). The agent neither creates nor configures it |
+| `server.egress.interface` | string | `"wg0"` | the default route's | what members' internet traffic and the exit's DNS questions for them leave by, for every space, and the links to other servers that the map sends by it (`by_egress_interface`); the node's other links keep the default route. Missing, down or without an address: members have no internet, and those links are down ([server-agent](server-agent.md)). The agent neither creates nor configures it |
 | `server.egress.private_prefixes` | list of prefixes | `["192.0.2.0/24"]` | none | private ranges the exit may still reach; no zone, no 4-in-6 |
 | `server.egress.dns_upstream` | list of `IP` or `IP:port` | `["192.0.2.53"]` | public resolvers | the exit's resolvers; asked by `server.egress.interface` when that is set, so one on the server's own network then doesn't answer |
 | `transports.reality` | object | `{}` | absent: forbidden | listing it allows `reality` |
@@ -145,7 +145,7 @@ What the member chose on this device: binary protobuf, written whole and atomica
 | `exit` | `thinkpol exit <name>` | the space's choice |
 | `transport_choices` | `thinkpol transport <server> automatic\|off\|<transport>...` | automatic |
 | `kill_switch` | `thinkpol kill-switch on\|off`; `thinkpol quit` turns it off | off (PRD D4) |
-| `allow_lan` | `thinkpol allow-lan on\|off` | off |
+| `allow_local_network` | `thinkpol local-network on\|off` | off |
 | `route_scope` | `thinkpol mode tunnel\|lan`, joining | `config.json`'s `mode`: `tunnel` everything, `network` (the CLI's `lan`) the overlay alone |
 | `address_rules` | `thinkpol address <prefix> direct\|tunnel\|block\|remove` | none |
 
@@ -170,7 +170,7 @@ What the member chose on this device: binary protobuf, written whole and atomica
 | `exit` | as `split-tunnel`, with the same codes. One the space no longer offers gives way to the space's choice until it is back |
 | `transport` | at once: the link in use carries on until the first of the order answers, or closes if its transport isn't in the order. Turning off the last server that is on disconnects |
 | `connect-on-boot` | at the next boot |
-| `kill-switch`, `allow-lan` | at once |
+| `kill-switch`, `local-network` | at once |
 
 **Updating the binary** (`thinkpol service update`) writes none of the four places. Going back to an older one needs any key it doesn't know removed from `config.json`; `preferences.pb` needs nothing.
 

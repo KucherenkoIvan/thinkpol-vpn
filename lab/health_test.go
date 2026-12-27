@@ -65,7 +65,7 @@ func TestHealthWithNoLinkUp(t *testing.T) {
 // device-a's chain ends at server-2, relayed by server-1. server-2 drops
 // every WireGuard handshake initiation that reaches it while its links
 // stay up, so device-a's first hop is up and its exit never answers:
-// `thinkpol status` says exit_no_handshake (TP-195), not no_link_up,
+// `thinkpol status` says exit_node_no_handshake (TP-195), not no_link_up,
 // within exitNoHandshakeBound of the first hop coming up, and health is ok
 // again once the exit answers.
 func TestHealthWithAnExitThatNeverHandshakes(t *testing.T) {
@@ -112,8 +112,8 @@ func TestHealthWithAnExitThatNeverHandshakes(t *testing.T) {
 		}
 		return st.check(checks...)
 	}
-	lab.Eventually(t, exitNoHandshakeBound(), func() error { return status(health("down", "exit_no_handshake")) })
-	t.Logf("exit_no_handshake %v after device-a's first hop was seen up, want within %v", time.Since(firstHopUp).Round(time.Millisecond), exitNoHandshakeBound())
+	lab.Eventually(t, exitNoHandshakeBound(), func() error { return status(health("down", "exit_node_no_handshake")) })
+	t.Logf("exit_node_no_handshake %v after device-a's first hop was seen up, want within %v", time.Since(firstHopUp).Round(time.Millisecond), exitNoHandshakeBound())
 	if err := status(noProblem("no_link_up"), noProblem("neighbor_down")); err != nil {
 		t.Fatalf("the first hop is up: %v", err)
 	}
@@ -128,7 +128,7 @@ func TestHealthWithAnExitThatNeverHandshakes(t *testing.T) {
 }
 
 // exitNoHandshakeBound is how soon after its first hop comes up a device
-// whose exit never answers says exit_no_handshake while it has traffic for
+// whose exit never answers says exit_node_no_handshake while it has traffic for
 // the exit: the health rules' 15 s, three REKEY_TIMEOUTs, counted from the
 // first initiation since the first hop's link came up (RR48; the health
 // row of docs/design/api-overview.md), which comes within one more

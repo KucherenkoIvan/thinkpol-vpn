@@ -7,7 +7,7 @@ import (
 
 // BuildFile writes each list into dir as <name>.geoip. An empty f is guessed from
 // source's name; an empty only builds every list. It never downloads: the source
-// is a file the operator fetched, under its own license, and the returned
+// is a file the admin fetched, under its own license, and the returned
 // format's Attribution goes with the lists.
 func BuildFile(source string, f Format, only []string, dir string) (Format, []List, error) {
 	if f == "" {

@@ -33,7 +33,7 @@ func initFlags(t *testing.T, confined error, args ...string) *ConfigInit {
 func TestInitWritesTheDefaults(t *testing.T) {
 	for name, tc := range map[string]struct{ init, up []string }{
 		"tunnel":            {[]string{"-mode", "tunnel"}, []string{"-mode", "tunnel"}},
-		"network":           {[]string{"-mode", "network"}, []string{"-mode", "network"}},
+		"lan":               {[]string{"-mode", "lan"}, []string{"-mode", "lan"}},
 		"one transport":     {[]string{"-mode", "tunnel", "-transports", "udp"}, []string{"-transports", "udp"}},
 		"server":            {[]string{"-mode", "server", "-roles", "relay", "-transports", "reality"}, []string{"-mode", "server", "-server.roles", "relay", "-transports", "reality"}},
 		"server, all of it": {[]string{"-mode", "server", "-roles", "ingress,relay,egress", "-transports", "reality,udp", "-isolation", "supervisor"}, []string{"-mode", "server", "-server.roles", "ingress,relay,egress", "-transports", "reality,udp", "-server.isolation", "supervisor"}},
@@ -140,14 +140,14 @@ func TestInitRefuses(t *testing.T) {
 		want     string
 	}{
 		"no mode":                     {nil, []string{"-transports", "udp"}, "-mode is required"},
-		"an unknown mode":             {nil, []string{"-mode", "device"}, "want tunnel, network, server"},
+		"an unknown mode":             {nil, []string{"-mode", "device"}, "want tunnel, lan, server"},
 		"a server without roles":      {nil, []string{"-mode", "server", "-transports", "udp"}, "a server needs -roles"},
 		"a server without transports": {nil, []string{"-mode", "server", "-roles", "relay"}, "-transports"},
 		"a server with an empty role": {nil, []string{"-mode", "server", "-roles", "", "-transports", "udp"}, "(in the file or with -roles)"},
 		"an unknown role":             {nil, []string{"-mode", "server", "-roles", "exit", "-transports", "udp"}, `flag -roles: "exit"`},
 		"an unknown isolation":        {nil, []string{"-mode", "server", "-roles", "relay", "-transports", "udp", "-isolation", "jail"}, `flag -isolation: "jail"`},
 		"a device with roles":         {nil, []string{"-mode", "tunnel", "-roles", "relay"}, "a server's section"},
-		"a device with an isolation":  {nil, []string{"-mode", "network", "-isolation", "supervisor"}, "a server's section"},
+		"a device with an isolation":  {nil, []string{"-mode", "lan", "-isolation", "supervisor"}, "a server's section"},
 		"a server on a bare host":     {bareHost, []string{"-mode", "server", "-roles", "relay", "-transports", "udp"}, "needs -isolation supervisor: a host"},
 		"container said, a bare host": {bareHost, []string{"-mode", "server", "-roles", "relay", "-transports", "udp", "-isolation", "container"}, "needs -isolation supervisor: a host"},
 	} {

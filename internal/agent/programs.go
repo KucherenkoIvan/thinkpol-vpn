@@ -25,9 +25,9 @@ const (
 	trialUID = programUIDBase - 1
 )
 
-// ProgramStatus is a transport's program: running, down for a reason, or neither while
+// PluginStatus is a transport's program: running, down for a reason, or neither while
 // nothing has it run.
-type ProgramStatus struct {
+type PluginStatus struct {
 	Transport string
 	Version   string // as the program said last
 	Running   bool
@@ -83,15 +83,15 @@ func runPrograms(ctx context.Context, paths map[string]string, log *slog.Logger,
 
 func (p *report) programsIdle(paths map[string]string) {
 	p.set(func(p *report) {
-		p.programs = map[string]ProgramStatus{}
+		p.programs = map[string]PluginStatus{}
 		for name := range paths {
-			p.programs[name] = ProgramStatus{Transport: name}
+			p.programs[name] = PluginStatus{Transport: name}
 		}
 	})
 }
 
 func (p *report) programRuns(name, version string) {
-	p.set(func(p *report) { p.programs[name] = ProgramStatus{Transport: name, Version: version, Running: true} })
+	p.set(func(p *report) { p.programs[name] = PluginStatus{Transport: name, Version: version, Running: true} })
 }
 
 func (p *report) programEnded(name string, why error) {
@@ -100,12 +100,12 @@ func (p *report) programEnded(name string, why error) {
 		return
 	}
 	p.set(func(p *report) {
-		p.programs[name] = ProgramStatus{Transport: name, Version: p.programs[name].Version, Down: end.Reason}
+		p.programs[name] = PluginStatus{Transport: name, Version: p.programs[name].Version, Down: end.Reason}
 	})
 }
 
-func (p *report) allPrograms() []ProgramStatus {
-	var out []ProgramStatus
+func (p *report) allPlugins() []PluginStatus {
+	var out []PluginStatus
 	for _, name := range slices.Sorted(maps.Keys(p.programs)) {
 		out = append(out, p.programs[name])
 	}

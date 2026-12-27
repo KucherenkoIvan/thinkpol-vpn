@@ -70,10 +70,10 @@ import (
 //	}
 //
 // <exit> is what the members leave by, and the dials that must
-// (Dial.ByExitInterface), <uplink> what the spaces' other dials do: the same
+// (Dial.ByEgressInterface), <uplink> what the spaces' other dials do: the same
 // interface without Options.EgressInterface. With it, the routes that bring each
 // packet to its own are routeExit's, and these accepts hold whatever the routes say.
-// The maxseg rule keeps the segments a site sends within the exit's MTU, which is
+// The maxseg rule keeps the segments a site sends within the exit node's MTU, which is
 // often below the site's own; what a member sends is cut by the ICMP errors the root
 // namespace answers it.
 //
@@ -127,8 +127,8 @@ type slotRule struct {
 type tableState struct {
 	rules []slotRule
 	// uplink and exit are waysOut's; empty: no dials, no egress.
-	// exitInterface is Options.EgressInterface.
-	uplink, exit, exitInterface string
+	// egressInterface is Options.EgressInterface.
+	uplink, exit, egressInterface string
 	// owned are the families whose forwarding the supervisor turned on.
 	owned [2]bool
 	// maxFlows caps each space's flows through the root; 0: no cap.
@@ -143,7 +143,7 @@ type tableState struct {
 // tableState snapshots what the tables need; the caller holds s.mu.
 func (s *Supervisor) tableState() tableState {
 	st := tableState{
-		uplink: s.uplink.Name, exit: s.exit.Name, exitInterface: s.opts.EgressInterface,
+		uplink: s.uplink.Name, exit: s.exit.Name, egressInterface: s.opts.EgressInterface,
 		owned: s.forwarding.owned(), maxFlows: s.maxFlows,
 		egressAllowed: s.opts.EgressAllowed,
 		transit4:      s.opts.TransitIPv4, transit6: s.opts.TransitIPv6,
@@ -200,7 +200,7 @@ func buildIsolation(st tableState) error {
 	r.addSpaceAccept(st)
 	r.addInput(st)
 	r.addMasquerade(st)
-	if st.exitInterface != "" {
+	if st.egressInterface != "" {
 		r.addExitGuard(st)
 	}
 	r.addArp()
@@ -292,7 +292,7 @@ func (r *rules) addForward(st tableState) {
 		}
 	}
 	r.add(r.forward, drop(spaceLink(expr.MetaKeyOIFNAME))...)
-	if st.exitInterface != "" && st.exit != "" {
+	if st.egressInterface != "" && st.exit != "" {
 		r.add(r.forward, all(spaceLink(expr.MetaKeyIIFNAME), linkExact(expr.MetaKeyOIFNAME, st.exit), clampMSS())...)
 	}
 	r.add(r.forward, all(spaceLink(expr.MetaKeyIIFNAME), jump(r.spaceOut))...)
@@ -337,7 +337,7 @@ func addRefusals(add func(*nftables.Chain, ...expr.Any), out, accepting *nftable
 
 // wayOut is the interface d leaves by, of the two waysOut has.
 func (d Dial) wayOut(uplink, exit string) string {
-	if d.ByExitInterface {
+	if d.ByEgressInterface {
 		return exit
 	}
 	return uplink
@@ -404,13 +404,13 @@ func (r *rules) addExitGuard(st tableState) {
 	for _, p := range []netip.Prefix{st.transit4, st.transit6} {
 		r.add(r.forward, drop(all(spaceLinkNot(expr.MetaKeyOIFNAME), daddrIn(p)))...)
 		n := uint32(p.Addr().BitLen() / 8)
-		r.add(output, drop(all(spaceLinkNot(expr.MetaKeyOIFNAME), linkNot(expr.MetaKeyOIFNAME, st.exitInterface), family(p.Addr()), []expr.Any{
+		r.add(output, drop(all(spaceLinkNot(expr.MetaKeyOIFNAME), linkNot(expr.MetaKeyOIFNAME, st.egressInterface), family(p.Addr()), []expr.Any{
 			&expr.Ct{Register: 1, Key: expr.CtKeySRC, Direction: ctDirOriginal},
 			&expr.Bitwise{SourceRegister: 1, DestRegister: 1, Len: n, Mask: prefixMask(p), Xor: make([]byte, n)},
 			&expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: p.Masked().Addr().AsSlice()},
 		}))...)
 	}
-	r.add(r.input, drop(strays(st.exitInterface))...)
+	r.add(r.input, drop(strays(st.egressInterface))...)
 }
 
 // strays are what comes by link for a masqueraded flow conntrack no longer knows, as

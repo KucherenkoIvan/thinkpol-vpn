@@ -10,11 +10,11 @@ import (
 
 // What was put in place is what up takes, and files that don't belong together
 // replace none of it.
-func TestPlaceSpace(t *testing.T) {
+func TestInstallSpace(t *testing.T) {
 	s := newTestSpace(t)
 	from := located(s.nodeDir(t, s.b, 1)).spaceDir()
 	cfg := located(filepath.Join(trusteddirtest.TempDir(t), "thinkpol"))
-	if err := PlaceSpace(cfg, from); err != nil {
+	if err := InstallSpace(cfg, from); err != nil {
 		t.Fatal(err)
 	}
 	if st, err := LoadState(cfg); err != nil || st.Map.Header().Version != 1 {
@@ -23,17 +23,17 @@ func TestPlaceSpace(t *testing.T) {
 
 	stranger := newTestSpace(t)
 	writeFile(t, filepath.Join(from, MapFileName), stranger.build(t, 2), 0o600)
-	if err := PlaceSpace(cfg, from); err == nil {
+	if err := InstallSpace(cfg, from); err == nil {
 		t.Error("another space's map was taken")
 	}
 	writeFile(t, filepath.Join(from, MapFileName), s.buildWithout(t, 2, s.b), 0o600)
-	if err := PlaceSpace(cfg, from); err == nil {
+	if err := InstallSpace(cfg, from); err == nil {
 		t.Error("a map without this node was taken")
 	}
 	if err := os.Remove(filepath.Join(from, MapFileName)); err != nil {
 		t.Fatal(err)
 	}
-	if err := PlaceSpace(cfg, from); err == nil {
+	if err := InstallSpace(cfg, from); err == nil {
 		t.Error("a folder without a map was taken")
 	}
 	if st, err := LoadState(cfg); err != nil || st.Map.Header().Version != 1 {
@@ -41,7 +41,7 @@ func TestPlaceSpace(t *testing.T) {
 	}
 
 	writeFile(t, filepath.Join(from, MapFileName), s.build(t, 3), 0o600)
-	if err := PlaceSpace(cfg, from); err != nil {
+	if err := InstallSpace(cfg, from); err != nil {
 		t.Fatal(err)
 	}
 	if st, err := LoadState(cfg); err != nil || st.Map.Header().Version != 3 {

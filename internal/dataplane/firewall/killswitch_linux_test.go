@@ -332,7 +332,7 @@ func (p *pair) ksHandles(t *testing.T) string {
 
 // With the tunnel down, the kill switch lets out only the entries, the
 // links' marked sockets, DHCP and the link's own ND, both families, bound
-// sockets or not; with allow-LAN the LAN too. Refused TCP gets a reset at
+// sockets or not; where it is allowed, the local network too. Refused TCP gets a reset at
 // once. Connected, the TUN and the direct destinations pass too.
 func TestKillSwitchLetsOutOnlyEntriesWhileDown(t *testing.T) {
 	p := ksPair(t)
@@ -389,9 +389,9 @@ func TestKillSwitchLetsOutOnlyEntriesWhileDown(t *testing.T) {
 	if err := k.Apply(ctx, lan); err != nil {
 		t.Fatal(err)
 	}
-	check("down, allow-LAN", downProbes(true))
-	// DNS to the LAN is refused while down, allow-LAN or not (the OS's
-	// own resolvers forward in the clear); the rest of the LAN passes.
+	check("down, local network allowed", downProbes(true))
+	// DNS to the local network is refused while down, local network allowed or not (the OS's
+	// own resolvers forward in the clear); the rest of the local network passes.
 	for _, port := range []int{53, 853, 8080} {
 		listenTCP(t, p.gw, lan4, port)
 		listenTCP(t, p.gw, lan6, port)
@@ -399,19 +399,19 @@ func TestKillSwitchLetsOutOnlyEntriesWhileDown(t *testing.T) {
 	for _, dst := range []string{lan4, lan6} {
 		for _, port := range []int{53, 853} {
 			if err := dialTCP(t, p.dev, dst, port); !errors.Is(err, syscall.ECONNREFUSED) {
-				t.Errorf("down, allow-LAN: TCP to %s port %d: %v, want refused", dst, port, err)
+				t.Errorf("down, local network allowed: TCP to %s port %d: %v, want refused", dst, port, err)
 			}
 		}
 		if err := dialTCP(t, p.dev, dst, 8080); err != nil {
-			t.Errorf("down, allow-LAN: TCP to %s port 8080: %v, want connected", dst, err)
+			t.Errorf("down, local network allowed: TCP to %s port 8080: %v, want connected", dst, err)
 		}
 		for _, port := range []int{53, 853} { // 853: DNS over QUIC
 			if udpArrives(t, p.dev, "", p.gw, dst, port) {
-				t.Errorf("down, allow-LAN: UDP to %s port %d arrived", dst, port)
+				t.Errorf("down, local network allowed: UDP to %s port %d arrived", dst, port)
 			}
 		}
 		if !udpArrives(t, p.dev, "", p.gw, dst, 5353) {
-			t.Errorf("down, allow-LAN: UDP to %s port 5353 didn't arrive", dst)
+			t.Errorf("down, local network allowed: UDP to %s port 5353 didn't arrive", dst)
 		}
 	}
 
@@ -662,7 +662,7 @@ func clientDial4(t *testing.T, ns, dst string) error {
 // What the device forwards (a container, a VM, a hotspot's client) never
 // meets the output chain: the kill switch's forward chain lets it reach
 // only the entries (their replies coming back) while the tunnel is down,
-// with allow-LAN the LAN but its DNS, and connected the direct
+// where it is allowed, the local network but its DNS, and connected the direct
 // destinations and whatever goes by the TUN (its replies coming in by
 // it) too, both families. A new flow from an allowed source isn't a
 // reply.
@@ -695,7 +695,7 @@ func TestKillSwitchConfinesForwardedTraffic(t *testing.T) {
 	}
 	check("down", map[string]bool{foreign4: false, foreign6: false, domestic6: false, entry4: true, entry6: true})
 	// The refusal goes back to the client by output, where the client's
-	// address is allowed only with allow-LAN: then it is refused at once.
+	// address is allowed only with the local network allowed: then it is refused at once.
 	if err := clientDial4(t, client, foreign4); err == nil {
 		t.Error("down: the client's TCP connect succeeded")
 	}
@@ -706,20 +706,20 @@ func TestKillSwitchConfinesForwardedTraffic(t *testing.T) {
 	}
 	start := time.Now()
 	if err := clientDial4(t, client, foreign4); !errors.Is(err, syscall.ECONNREFUSED) || time.Since(start) > 2*time.Second {
-		t.Errorf("down, allow-LAN: the client's TCP connect: %v after %v, want refused at once", err, time.Since(start))
+		t.Errorf("down, local network allowed: the client's TCP connect: %v after %v, want refused at once", err, time.Since(start))
 	}
-	check("down, allow-LAN", map[string]bool{foreign4: false, foreign6: false, entry4: true})
+	check("down, local network allowed", map[string]bool{foreign4: false, foreign6: false, entry4: true})
 
-	// Forwarded DNS to the LAN is refused while down, as the device's own.
+	// Forwarded DNS to the local network is refused while down, as the device's own.
 	lan.NoDNS = set(t, lanPrefixes()...)
 	if err := k.Apply(ctx, lan); err != nil {
 		t.Fatal(err)
 	}
 	if udpArrives(t, client, "", p.gw, lan4, 53) {
-		t.Error("down, allow-LAN: the client's UDP to lan4 port 53 arrived")
+		t.Error("down, local network allowed: the client's UDP to lan4 port 53 arrived")
 	}
 	if !udpArrives(t, client, "", p.gw, lan4, 5353) {
-		t.Error("down, allow-LAN: the client's UDP to lan4 port 5353 didn't arrive")
+		t.Error("down, local network allowed: the client's UDP to lan4 port 5353 didn't arrive")
 	}
 
 	// Connected: the TUN is a veth to the gateway, which sends foreign's
@@ -788,10 +788,10 @@ func TestKillSwitchAndGuardAreSeparateOwners(t *testing.T) {
 	}
 }
 
-// lanPrefixes is a LAN that holds the rig's private addresses.
+// lanPrefixes is a local network that holds the rig's private addresses.
 func lanPrefixes() []string {
 	out := []string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7"}
-	for _, p := range firewall.LANScoped {
+	for _, p := range firewall.LocalNetworkScoped {
 		out = append(out, p.String())
 	}
 	return out
@@ -888,7 +888,7 @@ func TestKillSwitchPassesFramesBridgedWithinABridge(t *testing.T) {
 // default route) passes nothing bridged within it: a VM's frame bridged
 // from its port to the uplink in the uplink's bridge would leave for the
 // internet, so it is refused while down like anything forwarded, both
-// families, and with allow-LAN its DNS to the LAN too.
+// families, and with the local network allowed its DNS to the local network too.
 func TestKillSwitchRefusesFramesBridgedThroughTheUplink(t *testing.T) {
 	p := ksPair(t)
 	needsBridgeNetfilter(t, p)
@@ -942,7 +942,7 @@ func TestKillSwitchRefusesFramesBridgedThroughTheUplink(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Not entry6: the VM's neighbour discovery with the gateway is
-	// bridged too, and refused without allow-LAN (the forward chain has
+	// bridged too, and refused without the local network allowed (the forward chain has
 	// no ND exemption), so IPv6 to anywhere may fail.
 	for dst, want := range map[string]bool{foreign4: false, foreign6: false, entry4: true} {
 		if got := pingFrom(vm, dst); got != want {
@@ -959,13 +959,13 @@ func TestKillSwitchRefusesFramesBridgedThroughTheUplink(t *testing.T) {
 		t.Fatal(err)
 	}
 	if udpArrives(t, vm, "", p.gw, lan4, 53) {
-		t.Error("down, allow-LAN: the VM's UDP to lan4 port 53 arrived")
+		t.Error("down, local network allowed: the VM's UDP to lan4 port 53 arrived")
 	}
 	if !udpArrives(t, vm, "", p.gw, lan4, 5353) {
-		t.Error("down, allow-LAN: the VM's UDP to lan4 port 5353 didn't arrive")
+		t.Error("down, local network allowed: the VM's UDP to lan4 port 5353 didn't arrive")
 	}
 	if pingFrom(vm, foreign4) {
-		t.Error("down, allow-LAN: the VM's ping to foreign4 answered")
+		t.Error("down, local network allowed: the VM's ping to foreign4 answered")
 	}
 }
 

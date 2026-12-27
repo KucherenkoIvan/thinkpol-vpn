@@ -22,7 +22,7 @@ var tooMuch = regexp.MustCompile(`--privileged|--(pid|ipc|uts|userns|mount|volum
 // very line. What differs: the hub's network namespace, which holds
 // nothing but this node's interface, stands in for the Docker network and
 // its published port, tmpfs for the volumes, and the lab's image, idle, for
-// the operator's.
+// the node owner's.
 func (n *Node) runContainer(ctx context.Context) error {
 	root, err := Root()
 	if err != nil {

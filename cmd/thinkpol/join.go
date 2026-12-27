@@ -16,8 +16,8 @@ import (
 func init() {
 	register(command{
 		path: "join",
-		args: "[-socket path] [-name name] [-overlay=false] [-tunnel=false] [-kill-switch=false] <link> | [-socket path] [-cancel]",
-		summary: "ask to join a space by a link, and show the six digits to compare with whoever sent it; " +
+		args: "[-socket path] [-name name] [-lan=false] [-tunnel=false] [-kill-switch=false] <link> | [-socket path] [-cancel]",
+		summary: "ask to join a space by a link, and show the join code to compare with whoever sent it; " +
 			"the service goes on when this command is closed, and `thinkpol join` alone shows how it goes. " +
 			"The same link with other flags changes nothing: -cancel, and ask for a new one",
 		run: runJoin,
@@ -27,7 +27,7 @@ func init() {
 func runJoin(ctx context.Context, e env, args []string) error {
 	cmd := newAPICommand("join")
 	name := cmd.String("name", "", "ask to be called this in the space, not by the computer's name")
-	overlay := cmd.Bool("overlay", true, "reach the space's machines and be reached by them")
+	lan := cmd.Bool("lan", true, "reach the space's nodes and be reached by them")
 	tunnel := cmd.Bool("tunnel", true, "send the internet traffic through the space")
 	killSwitch := cmd.Bool("kill-switch", true, "with -tunnel: nothing leaves around the tunnel while it is down")
 	stop := cmd.Bool("cancel", false, "stop joining and forget the link")
@@ -54,7 +54,7 @@ func runJoin(ctx context.Context, e env, args []string) error {
 		_, err := fmt.Fprintln(e.stdout, "Not joining any more. To join later, ask for a new link.")
 		return err
 	case link != "":
-		if _, err := c.Join(ctx, &localapiv1.JoinRequest{Link: link, Name: *name, Overlay: *overlay, Tunnel: *tunnel, KillSwitch: *killSwitch}); err != nil {
+		if _, err := c.Join(ctx, &localapiv1.JoinRequest{Link: link, Name: *name, Lan: *lan, Tunnel: *tunnel, KillSwitch: *killSwitch}); err != nil {
 			return printOutcome(ctx, e, c, nil, err)
 		}
 	}
@@ -107,8 +107,8 @@ func joinText(p *localapiv1.JoinProgress) string {
 	case localapiv1.JoinState_JOIN_STATE_CONNECTING:
 		return "Connecting."
 	case localapiv1.JoinState_JOIN_STATE_WAITING:
-		return fmt.Sprintf("Waiting for approval. Your code:\n\n    %s\n\nRead it to whoever sent you the link, by voice.\n"+
-			"You can close this window or restart the computer. The link works until %s.", p.GetCode(), p.GetUntil().AsTime().Local().Format("2 January, 15:04"))
+		return fmt.Sprintf("Waiting for approval. Your join code:\n\n    %s\n\nRead it to whoever sent you the link, by voice.\n"+
+			"You can close this window or restart the computer. The link works until %s.", p.GetJoinCode(), p.GetUntil().AsTime().Local().Format("2 January, 15:04"))
 	case localapiv1.JoinState_JOIN_STATE_APPROVED:
 		return "Approved, connecting."
 	case localapiv1.JoinState_JOIN_STATE_JOINED:

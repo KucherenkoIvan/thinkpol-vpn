@@ -211,7 +211,7 @@ func TestEnforcesInANamespace(t *testing.T) {
 		"8.8.8.8 marked":      "via 192.0.2.1",     // a link's socket
 		"203.0.113.7":         "via 192.0.2.1",     // an endpoint, even unmarked
 		"100.64.0.9":          "tunnel",            // the overlay, by its own route
-		"192.0.2.77":          "tunnel",            // a public LAN: never trusted on-link
+		"192.0.2.77":          "tunnel",            // a public network: never trusted on-link
 		"2001:4860::8888":     "tunnel",            // IPv6 too
 		"2001:db8:5::1":       "via 2001:db8:1::1", // direct IPv6
 		"2001:db8:7::7":       "via 2001:db8:1::1", // an IPv6 endpoint
@@ -413,7 +413,7 @@ func TestHostileLocalNetworkRoutes(t *testing.T) {
 	}
 	ov, _ := ob.Build()
 	want := routetable.Want{TUN: "thinkpol0", Overlay: overlay, Direct: local().Minus(ov), IPv6: true}
-	d.ip(t, "addr", "add", "10.9.0.2/24", "dev", "eth0") // a private LAN: trusted on-link
+	d.ip(t, "addr", "add", "10.9.0.2/24", "dev", "eth0") // a private network: trusted on-link
 	if err := e.Enforce(context.Background(), want); err != nil {
 		t.Fatal(err)
 	}
@@ -436,7 +436,7 @@ func TestHostileLocalNetworkRoutes(t *testing.T) {
 		"100.64.0.9":          "tunnel",  // a classless route into the overlay
 		"100.64.7.7":          "tunnel",  // an address inside the overlay
 		"fd12:3456:789a:1::9": "tunnel",  // an advertised prefix inside the overlay
-		"10.9.0.7":            "on-link", // the private LAN still works
+		"10.9.0.7":            "on-link", // the private network still works
 		"8.8.8.8":             "tunnel",
 		"8.8.8.8 marked":      "via 198.51.100.1",
 	})

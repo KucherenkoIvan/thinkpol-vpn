@@ -49,7 +49,7 @@
 // down, a second one force-quits a hung shutdown.
 //
 // [ConfigFile] (docs/design/configuration.md "config.json") is the
-// operator's settings: one JSON object, root's, 0600, written by
+// node owner's settings: one JSON object, root's, 0600, written by
 // hand, by provisioning or by `thinkpol config init`; the agent writes one only as it joins a space and finds none. Its keys, sections, types,
 // bounds, defaults and flags come from one tagged struct, [FileConfig]:
 // walking its tags lists every key (configKeys), applies the defaults,
@@ -67,7 +67,7 @@
 // (server in tunnel or network, device in server) are each refused, naming
 // the key's path. So is what can't start: no transport listed, a server
 // with no role. A bad value is refused even when a flag overrides it: the
-// file is the operator's, and a mistake in it is never passed over. So is a file that isn't the service's user's
+// file is the node owner's, and a mistake in it is never passed over. So is a file that isn't the service's user's
 // (root's) or that others may read, the message saying what to chmod or
 // chown. Each stops `up` with a [*ConfigError], which the CLI exits with
 // as EX_CONFIG (78), as it does for a bad flag value, and for a device
@@ -85,7 +85,7 @@
 // default shown, so it never replaces a file or, on Unix, where it is linked
 // into place, leaves a part of one. `config check` reads the file and the
 // flags with up's own code, so the two refuse the same. What else reads the settings
-// reads them the same way, with no flag given (readOperatorSettings): rollback's next start, the crash trace's device
+// reads them the same way, with no flag given (readOwnerSettings): rollback's next start, the crash trace's device
 // check, [PrepareService]. The check that a container's server runs in one is the
 // host's: up's supervisor makes it, and config check too ([CheckIsolation]).
 //
@@ -206,16 +206,16 @@
 // runs the supervisor and a worker per space, each running the same data
 // plane with the supervisor's shared listeners as its inbound; it needs
 // Linux, and on macOS and Windows the node refuses to start in it. Windows
-// refuses mode "tunnel" too, naming "network": it has no leak guard yet.
+// refuses mode "tunnel" too, naming "lan": it has no leak guard yet.
 //
 // The mode is the node's own, never its kind in the map (PRD A4: a node
 // starts with ingress and egress off): config.json's "mode", or -mode over
-// it. Its "tunnel" and "network" are device mode, its "server" server
+// it. Its "tunnel" and "lan" are device mode, its "server" server
 // mode; any other value exits EX_CONFIG. A node that starts removed from
 // its space runs in its mode all the same, and a newer map that changes
 // its kind changes nothing of the mode.
 //
-// Device mode runs no server's section (kind server, an entry or an exit
+// Device mode runs no server's section (kind server, an entry node or an exit node
 // alike): it would open the map's public listeners, admit links and relay
 // other nodes' packets. A node in device mode whose map makes it a server (a
 // server whose config.json says a device's mode) is handled
@@ -252,7 +252,7 @@
 // transports and roles, and its narrow cuts every section to them before
 // anything reads it, in the supervisor, in a worker ([WorkerConfig]) and on a
 // device. What it cut is worked out from the config and the map each time,
-// never stored: Status.LeftOut (health problems transport_not_allowed and
+// never stored: Status.Rejected (health problems transport_not_allowed and
 // role_not_allowed) and the log name it.
 //
 // # Taking a new map
@@ -264,7 +264,7 @@
 // than the map it has; otherwise it keeps running on the current one.
 // Device mode, server mode and a node waiting while removed all take maps
 // through the same follower, so what a newer map means can't drift
-// between them. The map is all a node takes: it never asks a controller.
+// between them. The map is all a node takes: it never asks the admin app.
 //
 // A newer map that a peer handed over (package blobs, "Maps") takes the same
 // way: mapWatcher.save checks it against the newest map known and replaces the
@@ -329,7 +329,7 @@
 // The service runs `up -service` ([Config.Service]). Connect-on-boot is the
 // member's toggle in [PreferencesFile], set through the local
 // API ([Node.SetConnectOnBoot]; PRD D5: off unless the member, or the
-// operator's default, turns it on); it takes effect at the next boot. Under the service a device keeps its
+// owner's default, turns it on); it takes effect at the next boot. Under the service a device keeps its
 // connect choice for the boot ([ConnectRecord]: [ConnectRecordFile] next to
 // the host's agent lock, stamped with the boot session): the first start of
 // a boot (no record, or one of an earlier boot) connects if connect-on-boot
@@ -370,7 +370,7 @@
 // router. Failing before the router took it, the router keeps the preset
 // it had: the stored one is shown as not enforced yet
 // ([ProblemSplitTunnelNotEnforced]) and the caller gets
-// [ErrSplitTunnelNotEnforced]. Failing after (an exit's device, or the OS
+// [ErrSplitTunnelNotEnforced]. Failing after (an exit node's device, or the OS
 // routing table, once the router's table changed), the router enforces
 // the new preset with the rest missing: it is shown enforced and
 // incomplete ([ProblemSplitTunnelIncomplete]; a chain's exit without its
@@ -401,21 +401,21 @@
 // while the connection is meant up (connecting, connected, retrying,
 // removed), unless config.json opts out (device.fail_closed_after_crash): the
 // crash posture, so a crash leaves it. Otherwise it is removed, and
-// always on a device whose node routes the overlay alone
-// ([DeviceSettings.RouteScope] [routetable.RouteScopeOverlay]): there it
+// always on a device in mode lan
+// ([DeviceSettings.RouteScope] [routetable.RouteScopeLAN]): there it
 // would refuse everything outside the overlay, which the OS routes (another
 // VPN), so the toggle is only kept. Its rules
 // ([firewall.KillSwitchRules]) are the down shape (the endpoints the
-// device's links can dial, none while removed, and with allow-LAN
-// the LAN (the subnets it sends direct, LAN in [rules.Local], and
-// [firewall.LANScoped]), but DNS to it: NoDNS, the LAN, an entry on it included (on
+// device's links can dial, none while removed, and with the local network allowed
+// the subnets it sends direct ([rules.Local]'s LocalNetwork, and
+// [firewall.LocalNetworkScoped]), but no DNS to them, an entry node there included (on
 // Linux the links' sockets pass by their mark before the refusals; on
-// macOS an entry whose transport is on port 53 or 853 is spared), as
+// macOS an entry node whose transport is on port 53 or 853 is spared), as
 // the OS is back on its own resolvers, a router that forwards lookups in
 // the clear; owner, 2026-11-12) or, while the data plane is up, the connected
 // one: the TUN, and the direct destinations and upstreams the route
 // table exempts (routetable.GuardFor of the last Want) on top, and with
-// allow-LAN the whole LAN, DNS included.
+// the local network allowed all of it, DNS included.
 //
 // When: at start, before connecting and before the resolver configuration a
 // crash left is put back (a crashed or stopped run's rules are narrowed to
@@ -428,7 +428,7 @@
 // lets them expire; a lab node may shorten the tick,
 // [DeviceHost.KillSwitchReapply], and the kill switch's keeper sets the
 // expiry to three ticks, 30 s by default); and when a member changes a
-// toggle ([Node.SetKillSwitch], [Node.SetAllowLAN]), which return once it
+// toggle ([Node.SetKillSwitch], [Node.SetAllowLocalNetwork]), which return once it
 // was acted on, with a [KillSwitchNotEnforcedError] if the kill switch is
 // then not as meant (the toggle stays), or [ErrNotRunning] from a stopped
 // node (stored for its next start). A connect, a disconnect and a split
@@ -475,7 +475,7 @@
 // routetable, "The links' sockets"). On Linux the kill switch and the routes know the socket by
 // the links' mark, on Windows by the program; on macOS the runner first puts a scoped
 // route and the kill switch's rule in place for each address, and leave waits for them.
-// With the kill switch on and allow-LAN off the router isn't asked for a port.
+// With the kill switch on and local network off the router isn't asked for a port.
 //
 // The far end is a server or another device. A device whose map lets a peer in over
 // p2p listens on its overlay addresses for that one question (package blobs), and
@@ -555,7 +555,7 @@
 // else unexpected is reported and not used. On Windows they are in one
 // directory, %ProgramData%\thinkpol, with run\ for the locks and the connect
 // record, and `thinkpol prepare` puts the key, space.pub and the map there
-// ([PlaceSpace]): a file copied by hand would be its user's own, which the
+// ([InstallSpace]): a file copied by hand would be its user's own, which the
 // node refuses.
 //
 // `thinkpol up` reads and watches the map, and a node won't start without a valid

@@ -6,7 +6,7 @@ import (
 )
 
 // localPrefixes are the ranges routing rules call `local`: destinations on
-// the physical network, which can't usefully go through an exit and hide
+// the physical network, which can't usefully go through an exit node and hide
 // nothing from a censor when they don't.
 //
 // Not here: 100.64.0.0/10 (the space's own networks are decided before any

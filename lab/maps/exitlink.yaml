@@ -1,4 +1,4 @@
-# The lab's map of a link by an exit interface (TP-379): as in exitinterface.yaml
+# The lab's map of a link by an egress interface (TP-379): as in egressinterface.yaml
 # device-a reaches the internet through server-1 and then server-2, which dials
 # server-1: reality by its egress interface, else udp by its own uplink. The
 # interface's MTU is 1280, and server-1's address IPv4.
@@ -32,7 +32,7 @@ paths:
 links:
   - between: [server-2, server-1]
     transports: [reality, udp]
-    by_exit_interface: [reality]
+    by_egress_interface: [reality]
 
 rules:
   - default -> chain:out

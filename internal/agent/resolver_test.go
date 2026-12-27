@@ -95,7 +95,7 @@ func TestADevicePointsTheSystemAtItsResolverWhileConnected(t *testing.T) {
 			tuning: func(t *tuning) { t.dnsPort = 5353 },
 		})
 		b4, b6 := overlay(2)
-		b.tunnel(t, TunnelRunning)
+		b.tunnel(t, ConnectionRunning)
 		soon(t, func() bool { n, _ := sys.counts(); return n == 1 })
 		sys.mu.Lock()
 		got := sys.set[0]
@@ -476,14 +476,14 @@ func TestUnprotectedDNSIsReportedAndRetried(t *testing.T) {
 		if got := dns.Causes(err); !slices.Equal(got, pointing) {
 			t.Errorf("Connect's causes %q, want %q", got, pointing)
 		}
-		st := b.tunnel(t, TunnelRunning)
+		st := b.tunnel(t, ConnectionRunning)
 		if !st.DNSUnprotected || !slices.Contains(st.Health().Problems, ProblemDNSUnprotected) {
 			t.Errorf("status %+v, health %+v", st, st.Health())
 		}
 		if !slices.Equal(st.DNSCauses, pointing) {
 			t.Errorf("status causes %q, want %q", st.DNSCauses, pointing)
 		}
-		b.events.are(t, Event{EventTunnelRunning, 1}, Event{EventDNSUnprotected, 1})
+		b.events.are(t, Event{EventConnected, 1}, Event{EventDNSUnprotected, 1})
 		// The retry points it.
 		soon(t, func() bool { n, _ := sys.counts(); return n == 1 })
 		soon(t, func() bool { return !b.node.Status().DNSUnprotected })
@@ -504,7 +504,7 @@ func TestUnprotectedDNSIsReportedAndRetried(t *testing.T) {
 			t.Errorf("a problem the system reports isn't in the status")
 		}
 		b.maps <- s.build(t, 2)
-		b.events.are(t, Event{EventTunnelRunning, 1}, Event{EventDNSUnprotected, 1}, Event{EventDNSUnprotected, 2})
+		b.events.are(t, Event{EventConnected, 1}, Event{EventDNSUnprotected, 1}, Event{EventDNSUnprotected, 2})
 	})
 }
 
@@ -540,7 +540,7 @@ func TestAFailedSetsTypedNilSystemIsNeverCalled(t *testing.T) {
 		if got := dns.Causes(err); !slices.Equal(got, pointing) {
 			t.Errorf("Connect's causes %q, want %q", got, pointing)
 		}
-		st := b.tunnel(t, TunnelRunning)
+		st := b.tunnel(t, ConnectionRunning)
 		if !st.DNSUnprotected || !slices.Equal(st.DNSCauses, pointing) {
 			t.Errorf("status unprotected %v, causes %q, want %q", st.DNSUnprotected, st.DNSCauses, pointing)
 		}
@@ -567,7 +567,7 @@ func TestAFailedFirstReadOfTheSystemsResolversIsPassedOn(t *testing.T) {
 			},
 			tuning: func(t *tuning) { t.dnsPort = 5353 },
 		})
-		b.tunnel(t, TunnelRunning)
+		b.tunnel(t, ConnectionRunning)
 		soon(t, func() bool { n, _ := sys.counts(); return n == 1 })
 		sys.mu.Lock()
 		first := sys.set[0]
@@ -604,7 +604,7 @@ func TestStaleUpstreamsAreDegradedNotUnprotected(t *testing.T) {
 			},
 			tuning: func(t *tuning) { t.dnsPort = 5353 },
 		})
-		b.tunnel(t, TunnelRunning)
+		b.tunnel(t, ConnectionRunning)
 		if err := b.node.Connect(context.Background()); err != nil {
 			t.Fatalf("Connect while protected: %v", err)
 		}
@@ -642,7 +642,7 @@ func TestAnUntaggedProblemIsUnprotected(t *testing.T) {
 			},
 			tuning: func(t *tuning) { t.dnsPort = 5353 },
 		})
-		b.tunnel(t, TunnelRunning)
+		b.tunnel(t, ConnectionRunning)
 		sys.mu.Lock()
 		sys.problem = errors.New("the store is unreadable")
 		sys.mu.Unlock()
@@ -749,7 +749,7 @@ func TestTheDirectUpstreamsReachTheRouteTable(t *testing.T) {
 			},
 			tuning: func(t *tuning) { t.dnsPort = 5353 },
 		})
-		b.tunnel(t, TunnelRunning)
+		b.tunnel(t, ConnectionRunning)
 		soon(t, func() bool {
 			return slices.Equal(table.upstreams(), []netip.AddrPort{netip.MustParseAddrPort("192.0.2.53:53")})
 		})
@@ -782,7 +782,7 @@ func TestAConfiguredUpstreamReachesTheRouteTableWithItsPort(t *testing.T) {
 			},
 			tuning: func(t *tuning) { t.dnsPort = 5353 },
 		})
-		b.tunnel(t, TunnelRunning)
+		b.tunnel(t, ConnectionRunning)
 		soon(t, func() bool { return slices.Equal(table.upstreams(), []netip.AddrPort{up}) })
 	})
 }
@@ -985,7 +985,7 @@ func TestNoDirectUpstreamIsAProblem(t *testing.T) {
 			},
 			tuning: func(t *tuning) { t.dnsPort = 5353 },
 		})
-		b.tunnel(t, TunnelRunning)
+		b.tunnel(t, ConnectionRunning)
 		soon(t, func() bool { n, _ := sys.counts(); return n == 1 })
 		if st := b.node.Status(); !st.DNSNoUpstream || !slices.Contains(st.Health().Problems, ProblemDNSNoUpstream) {
 			t.Fatalf("no upstream: status %+v, health %+v", st, st.Health())
@@ -1016,7 +1016,7 @@ func TestAConfiguredUpstreamIsNoProblem(t *testing.T) {
 			},
 			tuning: func(t *tuning) { t.dnsPort = 5353 },
 		})
-		b.tunnel(t, TunnelRunning)
+		b.tunnel(t, ConnectionRunning)
 		soon(t, func() bool { n, _ := sys.counts(); return n == 1 })
 		if st := b.node.Status(); st.DNSNoUpstream || slices.Contains(st.Health().Problems, ProblemDNSNoUpstream) {
 			t.Fatalf("a configured upstream: health %+v", st.Health())
@@ -1066,7 +1066,7 @@ func TestAFailedFirstReadIsStaleNotNoUpstream(t *testing.T) {
 			},
 			tuning: func(t *tuning) { t.dnsPort = 5353 },
 		})
-		b.tunnel(t, TunnelRunning)
+		b.tunnel(t, ConnectionRunning)
 		soon(t, func() bool { n, _ := sys.counts(); return n == 1 })
 		if st := b.node.Status(); !st.DNSUpstreamsStale || st.DNSNoUpstream ||
 			!slices.Contains(st.Health().Problems, ProblemDNSUpstreamsStale) || slices.Contains(st.Health().Problems, ProblemDNSNoUpstream) {
@@ -1102,7 +1102,7 @@ func TestTheOSNamingNoServerIsNoUpstream(t *testing.T) {
 			},
 			tuning: func(t *tuning) { t.dnsPort = 5353 },
 		})
-		b.tunnel(t, TunnelRunning)
+		b.tunnel(t, ConnectionRunning)
 		soon(t, func() bool { n, _ := sys.counts(); return n == 1 })
 		soon(t, func() bool { return b.node.Status().Health().Level == HealthOK })
 		sys.mu.Lock()

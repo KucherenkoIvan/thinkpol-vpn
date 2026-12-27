@@ -33,7 +33,7 @@ type Node interface {
 	SetTransports(ctx context.Context, relay netmap.NodeID, choice agent.TransportChoice) error
 	SetConnectOnBoot(on bool) error
 	SetKillSwitch(ctx context.Context, on bool) error
-	SetAllowLAN(ctx context.Context, on bool) error
+	SetAllowLocalNetwork(ctx context.Context, on bool) error
 	SetRouteScope(ctx context.Context, scope routetable.RouteScope) error
 	SetAddressRules(ctx context.Context, own []netmap.Rule) error
 	Diagnose(ctx context.Context, host bool) agent.Diagnostics
@@ -267,7 +267,7 @@ func (s *server) ListSpaces(context.Context, *localapiv1.ListSpacesRequest) (*lo
 }
 
 func (s *server) Join(_ context.Context, req *localapiv1.JoinRequest) (*localapiv1.JoinResponse, error) {
-	p, err := s.node.Join(agent.JoinRequest{Link: req.GetLink(), Name: req.GetName(), Overlay: req.GetOverlay(), Tunnel: req.GetTunnel(), KillSwitch: req.GetKillSwitch()})
+	p, err := s.node.Join(agent.JoinRequest{Link: req.GetLink(), Name: req.GetName(), LAN: req.GetLan(), Tunnel: req.GetTunnel(), KillSwitch: req.GetKillSwitch()})
 	if err != nil {
 		return nil, nodeError(err)
 	}
@@ -341,19 +341,19 @@ func (s *server) SetKillSwitch(ctx context.Context, req *localapiv1.SetKillSwitc
 	return &localapiv1.SetKillSwitchResponse{Status: s.status()}, nil
 }
 
-func (s *server) SetAllowLAN(ctx context.Context, req *localapiv1.SetAllowLANRequest) (*localapiv1.SetAllowLANResponse, error) {
-	if err := s.node.SetAllowLAN(ctx, req.GetOn()); err != nil {
+func (s *server) SetAllowLocalNetwork(ctx context.Context, req *localapiv1.SetAllowLocalNetworkRequest) (*localapiv1.SetAllowLocalNetworkResponse, error) {
+	if err := s.node.SetAllowLocalNetwork(ctx, req.GetOn()); err != nil {
 		return nil, nodeError(err)
 	}
-	return &localapiv1.SetAllowLANResponse{Status: s.status()}, nil
+	return &localapiv1.SetAllowLocalNetworkResponse{Status: s.status()}, nil
 }
 
 func (s *server) SetRouteScope(ctx context.Context, req *localapiv1.SetRouteScopeRequest) (*localapiv1.SetRouteScopeResponse, error) {
-	scope := routetable.RouteScopeAll
+	scope := routetable.RouteScopeTunnel
 	switch req.GetRouteScope() {
-	case localapiv1.RouteScope_ROUTE_SCOPE_ALL:
-	case localapiv1.RouteScope_ROUTE_SCOPE_OVERLAY:
-		scope = routetable.RouteScopeOverlay
+	case localapiv1.RouteScope_ROUTE_SCOPE_TUNNEL:
+	case localapiv1.RouteScope_ROUTE_SCOPE_LAN:
+		scope = routetable.RouteScopeLAN
 	default:
 		return nil, ErrUnknownRouteScope
 	}
@@ -406,7 +406,7 @@ func (s *server) WatchServers(req *localapiv1.WatchServersRequest, stream grpc.S
 	err := s.node.WatchServers(ctx, servers, func(id netmap.NodeID, news blobs.ServerNews) error {
 		resp := &localapiv1.WatchServersResponse{Server: id.String(), MapVersion: news.MapVersion}
 		for place, sealed := range news.Waiting {
-			resp.Waiting = append(resp.Waiting, &localapiv1.WaitingRequest{Place: place.String(), Sealed: sealed[:]})
+			resp.Waiting = append(resp.Waiting, &localapiv1.WaitingJoinRequest{Place: place.String(), Sealed: sealed[:]})
 		}
 		return stream.Send(resp)
 	})

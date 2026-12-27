@@ -41,15 +41,15 @@ var exitNodeChanges atomic.Int64
 
 func (n *exitNode) change() error { exitNodeChanges.Add(1); return n.err }
 
-func (n *exitNode) Status() agent.Status                         { return n.st }
-func (n *exitNode) Connect(context.Context) error                { return n.change() }
-func (n *exitNode) Disconnect(context.Context) error             { return n.change() }
-func (n *exitNode) Quit(context.Context) error                   { return n.change() }
-func (n *exitNode) SetSplitTunnel(context.Context, string) error { return n.change() }
-func (n *exitNode) SetExit(context.Context, string) error        { return n.change() }
-func (n *exitNode) SetConnectOnBoot(bool) error                  { return n.change() }
-func (n *exitNode) SetKillSwitch(context.Context, bool) error    { return n.change() }
-func (n *exitNode) SetAllowLAN(context.Context, bool) error      { return n.change() }
+func (n *exitNode) Status() agent.Status                             { return n.st }
+func (n *exitNode) Connect(context.Context) error                    { return n.change() }
+func (n *exitNode) Disconnect(context.Context) error                 { return n.change() }
+func (n *exitNode) Quit(context.Context) error                       { return n.change() }
+func (n *exitNode) SetSplitTunnel(context.Context, string) error     { return n.change() }
+func (n *exitNode) SetExit(context.Context, string) error            { return n.change() }
+func (n *exitNode) SetConnectOnBoot(bool) error                      { return n.change() }
+func (n *exitNode) SetKillSwitch(context.Context, bool) error        { return n.change() }
+func (n *exitNode) SetAllowLocalNetwork(context.Context, bool) error { return n.change() }
 func (n *exitNode) SetRouteScope(context.Context, routetable.RouteScope) error {
 	return n.change()
 }
@@ -137,7 +137,7 @@ func TestEveryCommandExitsBySysexits(t *testing.T) {
 	membershipTimedOut := group(failingMembership{fmt.Errorf("no answer within 3s: %w", context.DeadlineExceeded)})
 	membershipFailed := group(failingMembership{errors.New("dsmemberutil: exit status 1")})
 	const down = "/nonexistent/thinkpol-api/api.sock"
-	const status = `tunnel: +running`
+	const status = `connection: +running`
 	applyFailed := &agent.KillSwitchStatus{On: true, Active: true, Error: agent.KillSwitchApplyFailed}
 	removeFailed := &agent.KillSwitchStatus{Error: agent.KillSwitchRemoveFailed}
 	notEnforced := func(reason agent.KillSwitchError, st *agent.KillSwitchStatus) partial {
@@ -152,7 +152,7 @@ func TestEveryCommandExitsBySysexits(t *testing.T) {
 		{path: []string{"logs"}, rootOnly: true},
 		{path: []string{"diag"}, readsTheHostWhenDown: true},
 		{path: []string{"kill-switch"}},
-		{path: []string{"allow-lan"}},
+		{path: []string{"local-network"}},
 		{path: []string{"connect-on-boot"}},
 		{path: []string{"connect"}, partials: []partial{{err: agent.ErrDNSUnprotected, code: "dns_not_protected"}}},
 		{path: []string{"disconnect"}, partials: []partial{serverMode}},
@@ -167,7 +167,7 @@ func TestEveryCommandExitsBySysexits(t *testing.T) {
 		{path: []string{"join"}, values: []string{"thinkpol://join/x"}, partials: []partial{serverMode, {err: agent.ErrAlreadyInSpace, code: "already_in_space"}, {err: agent.ErrConfigDiffers, code: "config_differs"}}},
 		{path: []string{"kill-switch"}, values: []string{"on"}, partials: []partial{serverMode, notEnforced(agent.KillSwitchApplyFailed, applyFailed)}},
 		{path: []string{"kill-switch"}, values: []string{"off"}, partials: []partial{notEnforced(agent.KillSwitchRemoveFailed, removeFailed)}},
-		{path: []string{"allow-lan"}, values: []string{"off"}, partials: []partial{serverMode, notEnforced(agent.KillSwitchApplyFailed, applyFailed)}},
+		{path: []string{"local-network"}, values: []string{"off"}, partials: []partial{serverMode, notEnforced(agent.KillSwitchApplyFailed, applyFailed)}},
 		{path: []string{"connect-on-boot"}, values: []string{"on"}, partials: []partial{serverMode}},
 		{path: []string{"exit"}},
 		{path: []string{"exit"}, values: []string{"de"}, partials: []partial{{err: fmt.Errorf("%w: laying out failed", agent.ErrSplitTunnelNotEnforced), code: "split_tunnel_not_enforced"}}},

@@ -30,7 +30,7 @@ func runPrepare(_ context.Context, e env, args []string) error {
 		return agent.ErrPrepareNeedsRoot
 	}
 	cfg := agent.DefaultConfig()
-	if err := agent.PlaceSpace(cfg, fs.Arg(0)); err != nil {
+	if err := agent.InstallSpace(cfg, fs.Arg(0)); err != nil {
 		return err
 	}
 	binary, err := agent.PlaceBinary()

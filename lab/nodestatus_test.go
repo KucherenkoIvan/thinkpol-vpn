@@ -107,7 +107,7 @@ type nodeStatus struct {
 	SpaceID    string `json:"space_id"`
 	MapVersion string `json:"map_version"`
 	Removed    bool   `json:"removed"`
-	Tunnel     string `json:"tunnel"`
+	Connection string `json:"connection"`
 	Retrying   bool   `json:"retrying"`
 	Health     struct {
 		Level    string   `json:"level"`
@@ -117,11 +117,11 @@ type nodeStatus struct {
 			Item   string `json:"item"`
 			Reason string `json:"reason"`
 		} `json:"not_allowed"`
-		// ProgramsDown are the transports whose program doesn't run.
-		ProgramsDown []struct {
+		// PluginsDown are the transports whose program doesn't run.
+		PluginsDown []struct {
 			Item   string `json:"item"`
 			Reason string `json:"reason"`
-		} `json:"programs_down"`
+		} `json:"plugins_down"`
 	} `json:"health"`
 	Reach *struct {
 		RelaysUp int    `json:"relays_up"`
@@ -161,7 +161,7 @@ type nodeStatus struct {
 		Error     string `json:"error"`
 	} `json:"uplink"`
 	KillSwitch struct {
-		LANSubnets []netip.Prefix `json:"lan_subnets"`
+		LANSubnets []netip.Prefix `json:"local_network_subnets"`
 	} `json:"kill_switch"`
 	Exits []struct {
 		Name string `json:"name"`
@@ -359,8 +359,8 @@ var (
 
 func tunnel(want string) statusCheck {
 	return func(st nodeStatus) error {
-		if st.Tunnel != want {
-			return fmt.Errorf("tunnel %q, want %q", st.Tunnel, want)
+		if st.Connection != want {
+			return fmt.Errorf("tunnel %q, want %q", st.Connection, want)
 		}
 		return nil
 	}

@@ -12,15 +12,15 @@ func init() {
 	register(command{
 		path: "mode",
 		args: "[-socket path] [tunnel|lan]",
-		summary: "show or set what goes through the space: the internet too (tunnel), or its own machines alone (lan), " +
+		summary: "show or set what goes through the space: the internet too (tunnel), or only what goes to its nodes (lan), " +
 			"where the split tunnel, the address rules and the kill switch don't apply; a connected device stays so, with a short break",
 		run: runMode,
 	})
 }
 
 var modes = map[string]localapiv1.RouteScope{
-	"tunnel": localapiv1.RouteScope_ROUTE_SCOPE_ALL,
-	"lan":    localapiv1.RouteScope_ROUTE_SCOPE_OVERLAY,
+	"tunnel": localapiv1.RouteScope_ROUTE_SCOPE_TUNNEL,
+	"lan":    localapiv1.RouteScope_ROUTE_SCOPE_LAN,
 }
 
 func runMode(ctx context.Context, e env, args []string) error {

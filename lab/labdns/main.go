@@ -1,5 +1,5 @@
 // Command labdns is a lab resolver that stands in for one out in the
-// world (a domestic ISP's, an exit's upstream): it answers every A and
+// world (a domestic ISP's, an exit node's upstream): it answers every A and
 // AAAA question with fixed addresses, so an answer tells which resolver it
 // came from, and prints every question it gets with its source, so a test
 // can tell who asked what. With -server and -query it is instead a client

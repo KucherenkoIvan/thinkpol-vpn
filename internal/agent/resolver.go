@@ -39,7 +39,7 @@ func (r *runner) newResolver() *dns.Server {
 	}
 	if len(upstreams) == 0 {
 		if r.dp.inWorker() {
-			// The egress refuses each one. An exit's are counted and logged by
+			// The egress refuses each one. An exit node's are counted and logged by
 			// workerUpstreams; no device asks a non-exit's resolver, so it says
 			// this at debug.
 			say := r.dp.Log.Warn
@@ -54,7 +54,7 @@ func (r *runner) newResolver() *dns.Server {
 	r.upstreams = slices.Clone(upstreams)
 	o := dns.Options{Upstreams: upstreams, Port: r.dp.tuning.dnsPort, Log: r.dp.Log}
 	if r.follow.section.Node.Kind == netmap.NodeDevice {
-		// Queries to exits leave through the TUN only, never around it.
+		// Queries to exit nodes leave through the TUN only, never around it.
 		o.TunnelControl = dns.BindToInterface(r.tun)
 	}
 	o.Control = r.dp.upstreamControl()
@@ -68,7 +68,7 @@ func (r *runner) newResolver() *dns.Server {
 // from the leak guard. Overlay-only routes leave them to the OS's routing: bound,
 // they would reach nothing another VPN's routes cover.
 func (dp *DataPlane) upstreamControl() func(network, address string, c syscall.RawConn) error {
-	if !dp.exitInterface && (!dp.RouteTable || dp.RouteScope == routetable.RouteScopeOverlay) {
+	if !dp.egressInterface && (!dp.RouteTable || dp.RouteScope == routetable.RouteScopeLAN) {
 		return nil
 	}
 	return routetable.SocketControl()
@@ -99,7 +99,7 @@ func (r *runner) noUpstream() func() bool {
 type dnsGuard struct {
 	mu sync.Mutex
 	// supplemental: the OS gets the node's resolver for the space's names
-	// alone (mode network), so no other name is unprotected, and a failure
+	// alone (mode lan), so no other name is unprotected, and a failure
 	// leaves those alone unresolved. Only the runner's goroutine writes it.
 	supplemental bool
 
@@ -111,7 +111,7 @@ type dnsGuard struct {
 func (g *dnsGuard) scope(s routetable.RouteScope) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	g.supplemental = s == routetable.RouteScopeOverlay
+	g.supplemental = s == routetable.RouteScopeLAN
 }
 
 func (g *dnsGuard) set(on bool, sys dns.System, err error) {
@@ -323,7 +323,7 @@ func (s *serverSpaces) workerUpstreams(e supervisor.EgressInfo) []netip.AddrPort
 		out = append(out, a)
 	}
 	if !s.follow.section.Node.MayEndAChain() {
-		// Forgotten, so a map that makes the node an exit reports from
+		// Forgotten, so a map that makes the node an exit node reports from
 		// scratch.
 		s.refusedLogged = nil
 		s.report.set(func(p *report) { p.dnsUpstreamsRefused = 0 })

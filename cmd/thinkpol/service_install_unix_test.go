@@ -71,7 +71,7 @@ func TestServiceInstallWritesTheMissingConfig(t *testing.T) {
 	}
 	refusedWithoutAFile := func(want string) {
 		t.Helper()
-		err := install("-mode", "network")
+		err := install("-mode", "lan")
 		if err == nil || !strings.Contains(err.Error(), want) || ran != 0 {
 			t.Fatalf("got %v, %d tools run, want %q", err, ran, want)
 		}
@@ -90,7 +90,7 @@ func TestServiceInstallWritesTheMissingConfig(t *testing.T) {
 	if err := os.Chmod(binDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := install("-mode", "network"); err != nil || ran == 0 || !strings.Contains(out.String(), "wrote "+file) {
+	if err := install("-mode", "lan"); err != nil || ran == 0 || !strings.Contains(out.String(), "wrote "+file) {
 		t.Fatalf("no file, init's flags: %v, %d tools run, said\n%s", err, ran, &out)
 	}
 	mustRunCLI(t, "config", "check", "-config", file)

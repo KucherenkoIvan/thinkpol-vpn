@@ -42,8 +42,8 @@ var otherVPNRules = [][]string{
 // VPN's own (stray).
 const sentCounters = "tp296"
 
-// TestOverlayRoutesLeaveTheRestToAnotherVPN runs device-a with routes
-// "overlay" beside a stand-in for another VPN's full tunnel whose rules
+// TestOverlayRoutesLeaveTheRestToAnotherVPN runs device-a in mode
+// lan beside a stand-in for another VPN's full tunnel whose rules
 // come ahead of thinkpol's: only the other nodes' overlay addresses go
 // into the TUN; the other VPN keeps its subnet inside the space's network
 // (the node addresses' neighbours too) and its exit. The links alone leave
@@ -160,13 +160,13 @@ func TestOverlayRoutesLeaveTheRestToAnotherVPN(t *testing.T) {
 	atServer := server.Capture(t, fmt.Sprintf("(tcp or udp) and (src host %s or src host %s or src host %s or src host %s)",
 		dev.IPv4(lab.NetDevices), dev.IPv6(lab.NetDevices), otherVPN4, otherVPN6))
 	srv := startUp(t, server)
-	up := startUp(t, dev, "-mode", "network")
+	up := startUp(t, dev, "-mode", "lan")
 	waitLog(t, srv, workerApplied(v1))
 	st := waitStatus(t, dev, mapApplied(v1), routeTableEnforced, linkUp)
-	if st.RouteScope != "overlay" {
-		t.Errorf("status route_scope %q, want overlay", st.RouteScope)
+	if st.RouteScope != "lan" {
+		t.Errorf("status route_scope %q, want lan", st.RouteScope)
 	}
-	waitLog(t, up, `routes: overlay only`)
+	waitLog(t, up, `mode lan`)
 	ping(t, dev, s4)
 	ping(t, dev, s6)
 	links := atServer.Stop()
@@ -253,7 +253,7 @@ func TestOverlayRoutesLeaveTheRestToAnotherVPN(t *testing.T) {
 	router.MustExec(t, "ip", "link", "set", otherVPN, "down")
 	noPing(t, dev, "-c", "2", "-W", "1", link4.String())
 	stray, inVPN := sent("stray"), sent("links") // mode tunnel's marks go through main
-	up = startUp(t, dev, "-mode", "network")
+	up = startUp(t, dev, "-mode", "lan")
 	waitStatus(t, dev, mapApplied(v1), routeTableEnforced, linkUp)
 	ping(t, dev, s4)
 	if v4, v6 := mainRoutes(); !strings.Contains(v4, b4.String()+" dev thinkpol0") || !strings.Contains(v4, "unreachable "+b4.String()) {

@@ -29,7 +29,7 @@ type diagSnapshot struct {
 	HostParts        bool   `json:"host_parts"`
 	StatusUnreadable string `json:"status_unreadable"`
 	Status           *struct {
-		Tunnel string `json:"tunnel"`
+		Connection string `json:"connection"`
 	} `json:"status"`
 	Tun struct {
 		Unreadable string   `json:"unreadable"`
@@ -454,7 +454,7 @@ func TestDiagShowsWhatTheHostHolds(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &d); err != nil {
 			t.Fatalf("diag's JSON: %v\n%s", err, out)
 		}
-		if d.SchemaVersion != localapi.SchemaVersion || d.Os != "linux" || d.Agent != "running" || d.Status == nil || d.Status.Tunnel != "running" || d.HostParts != !slices.Contains(args, "setpriv") {
+		if d.SchemaVersion != localapi.SchemaVersion || d.Os != "linux" || d.Agent != "running" || d.Status == nil || d.Status.Connection != "running" || d.HostParts != !slices.Contains(args, "setpriv") {
 			t.Fatalf("diag: %+v", d)
 		}
 		return d, out

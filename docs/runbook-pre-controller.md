@@ -336,7 +336,7 @@ spec, name the transports that do:
 links:
   - between: [server-1, server-2]   # server-1 comes first in nodes, so it dials
     transports: [reality, udp]
-    by_exit_interface: [reality]
+    by_egress_interface: [reality]
 ```
 
 server-1 needs `"egress": {"interface": "exit0"}` in its `config.json`, also when
@@ -344,7 +344,7 @@ it is no exit in the map. `reality` then goes by the interface and by nothing
 else; `udp`, not named, takes over by the server's own uplink while the
 interface is gone. Leave `udp` out and the link stops instead. A server without
 the interface in its `config.json` passes such a transport over: `thinkpol
-status -json` has it under `skipped`, "no exit interface to leave by". Update
+status -json` has it under `skipped`, "no egress interface to leave by". Update
 server-1 first: an older version refuses the map and keeps the one it has.
 
 - It hides server-2 from whoever watches server-1's network, who sees only the

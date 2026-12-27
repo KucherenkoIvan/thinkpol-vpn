@@ -173,7 +173,7 @@ func TestChains(t *testing.T) {
 	works(sites[1].v4)
 	works(sites[1].v6)
 	mustResolve(t, devA, "up.de.test", false, foreignA)
-	waitStatusFor(t, devA, exitNoHandshakeBound(), nil, problem("exit_no_handshake"), via(""))
+	waitStatusFor(t, devA, exitNoHandshakeBound(), nil, problem("exit_node_no_handshake"), via(""))
 
 	up[nl] = startUp(t, nl)
 	works(sites[0].v4)

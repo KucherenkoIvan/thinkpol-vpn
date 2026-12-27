@@ -9,10 +9,10 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
-// PlaceSpace copies a node's key, trust file and map from a folder someone
+// InstallSpace copies a node's key, trust file and map from a folder someone
 // handed over to cfg's space directory, made as a node takes it. It checks that
 // they belong together first, so a wrong file replaces no good one.
-func PlaceSpace(cfg Config, from string) error {
+func InstallSpace(cfg Config, from string) error {
 	files := map[string][]byte{}
 	for _, name := range []string{NodeKeyFile, TrustFile, MapFileName} {
 		data, err := os.ReadFile(filepath.Join(from, name))

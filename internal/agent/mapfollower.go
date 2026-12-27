@@ -24,10 +24,10 @@ type mapFollower struct {
 	// removedMsg completes the removal warning with what stopping means here.
 	removedMsg string
 
-	// allowed narrows each section taken, and leftOut is what it cut from
+	// allowed narrows each section taken, and rejected is what it cut from
 	// section.
-	allowed Allowed
-	leftOut []LeftOut
+	allowed  Allowed
+	rejected []Rejected
 
 	// mismatch is set while the section held isn't one mode runs
 	// (modeMismatch): the node runs nothing of the map, as while removed.
@@ -39,7 +39,7 @@ const (
 	modeMismatchMsg = `the map makes this node a server, but it runs in device mode, which runs no server: ` +
 		`it carries nothing and leaves the host's network alone; set "mode": "server" in config.json and restart`
 	serverMismatchMsg = `the map makes this node a device, but it runs in server mode, which runs no device: ` +
-		`it carries nothing; set "mode": "tunnel" or "network" in config.json and restart`
+		`it carries nothing; set "mode": "tunnel" or "lan" in config.json and restart`
 )
 
 // take takes a newer map. removed is only for the map that removes the node, not
@@ -69,7 +69,7 @@ func (f *mapFollower) take(envelope []byte) (taken, removed, back bool) {
 	}
 	back = f.removed
 	f.cur, f.removed = m, false
-	f.section, f.leftOut = f.allowed.narrow(section)
+	f.section, f.rejected = f.allowed.narrow(section)
 	f.check()
 	return true, false, back
 }
@@ -95,11 +95,11 @@ func (f *mapFollower) check() {
 }
 
 // notAllowed is empty while the node runs nothing of the map anyway.
-func (f *mapFollower) notAllowed() []LeftOut {
+func (f *mapFollower) notAllowed() []Rejected {
 	if f.out() {
 		return nil
 	}
-	return f.leftOut
+	return f.rejected
 }
 
 func (f *mapFollower) refused() { f.report.set(func(p *report) { p.mapsRefused++ }) }

@@ -54,7 +54,7 @@ The folder `thinkpol` this makes belongs beside your program.
 What the program writes to standard error goes into thinkpol's log, 1 KiB a line and 20
 lines in 10 seconds at most. If it exits, or leaves a `Describe` unanswered, its links end
 and thinkpol starts it again, after a longer pause each time. Meanwhile `thinkpol status`
-says `transport_program_down` and why.
+says `transport_plugin_down` and why.
 
 ## What the program lives in
 

@@ -19,30 +19,30 @@ func TestTheAgentStateIsTheStatusReadBack(t *testing.T) {
 		want service.AgentState
 	}{
 		"a device starting, its last run crashed": {
-			st:   agent.Status{Mode: agent.ModeDevice, Tunnel: agent.TunnelStarting, LastRunCrashed: true},
-			want: service.AgentState{Version: "v9", Mode: agent.ModeDevice, Tunnel: agent.TunnelStarting, Crashed: true},
+			st:   agent.Status{Mode: agent.ModeDevice, Connection: agent.ConnectionStarting, LastRunCrashed: true},
+			want: service.AgentState{Version: "v9", Mode: agent.ModeDevice, Connection: agent.ConnectionStarting, Crashed: true},
 		},
 		"a device running": {
-			st:   agent.Status{Mode: agent.ModeDevice, Tunnel: agent.TunnelRunning},
-			want: service.AgentState{Version: "v9", Mode: agent.ModeDevice, Tunnel: agent.TunnelRunning},
+			st:   agent.Status{Mode: agent.ModeDevice, Connection: agent.ConnectionRunning},
+			want: service.AgentState{Version: "v9", Mode: agent.ModeDevice, Connection: agent.ConnectionRunning},
 		},
 		"a device stopped": {
-			st:   agent.Status{Mode: agent.ModeDevice, Tunnel: agent.TunnelStopped},
-			want: service.AgentState{Version: "v9", Mode: agent.ModeDevice, Tunnel: agent.TunnelStopped},
+			st:   agent.Status{Mode: agent.ModeDevice, Connection: agent.ConnectionStopped},
+			want: service.AgentState{Version: "v9", Mode: agent.ModeDevice, Connection: agent.ConnectionStopped},
 		},
 		"a device retrying": {
-			st:   agent.Status{Mode: agent.ModeDevice, Tunnel: agent.TunnelRetrying},
-			want: service.AgentState{Version: "v9", Mode: agent.ModeDevice, Tunnel: agent.TunnelRetrying},
+			st:   agent.Status{Mode: agent.ModeDevice, Connection: agent.ConnectionRetrying},
+			want: service.AgentState{Version: "v9", Mode: agent.ModeDevice, Connection: agent.ConnectionRetrying},
 		},
 		"a device removed": {
-			st:   agent.Status{Mode: agent.ModeDevice, Tunnel: agent.TunnelRemoved},
-			want: service.AgentState{Version: "v9", Mode: agent.ModeDevice, Tunnel: agent.TunnelRemoved},
+			st:   agent.Status{Mode: agent.ModeDevice, Connection: agent.ConnectionRemoved},
+			want: service.AgentState{Version: "v9", Mode: agent.ModeDevice, Connection: agent.ConnectionRemoved},
 		},
 		"a server serving, one worker ready": {
-			st: agent.Status{Mode: agent.ModeServer, Tunnel: agent.TunnelServing, Workers: []agent.WorkerStatus{
+			st: agent.Status{Mode: agent.ModeServer, Connection: agent.ConnectionServing, Workers: []agent.WorkerStatus{
 				{Space: a, Ready: true, Starts: 2}, {Space: b, Ready: false, Starts: 3},
 			}},
-			want: service.AgentState{Version: "v9", Mode: agent.ModeServer, Tunnel: agent.TunnelServing,
+			want: service.AgentState{Version: "v9", Mode: agent.ModeServer, Connection: agent.ConnectionServing,
 				ReadySpaces: []string{idString(a)}, WorkerStarts: 5},
 		},
 	} {
