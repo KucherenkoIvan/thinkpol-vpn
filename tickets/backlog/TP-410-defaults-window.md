@@ -1,0 +1,34 @@
+---
+id: TP-410
+title: "The space's defaults in the admin app"
+milestone: M4
+area: admin app
+stream: administration
+repo: thinkpol-admin
+size: M
+depends_on: [TP-409, TP-038]
+refs: [docs/design/configuration.md#defaults-from-the-space]
+owner: ""
+branch: ""
+---
+
+## Goal
+The admin sets an option for the whole space in one place, and for one node where that node needs another value.
+
+## Decisions
+- [The design](../../docs/design/configuration.md#defaults-from-the-space) is the owner's, 2026-12-27.
+- A window *Defaults*, outside the canvas, has one field per option. A node's window has the same options: each shows the space's value until it is changed there, and can go back to it.
+- `spec.yaml` has `defaults:` for the space and the same keys for a node. `tpol-admin map build` works out each node's values, so the file alone builds the same map as the app.
+- The five switches have defaults too. They fill in a node's switches as it is added, in the set-up window as well, and nothing afterwards.
+- What a machine set up over SSH allows follows its switches, not the defaults.
+- Before Publish the list of changes names the nodes a changed default reaches.
+
+## Won't handle
+- Policies and groups of nodes.
+- Saying which members have chosen something else: a node doesn't report its member's choices.
+
+## Done when
+In a test of the app, a default set in the window reaches the maps of the nodes without a value of their own and no other's. A node set back to the space's value follows it again. A changed default for egress leaves every node's switches as they were.
+
+## Log
+- 2026-12-27 created in backlog, the owner approved the design

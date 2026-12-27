@@ -176,17 +176,32 @@ What the member chose on this device: binary protobuf, written whole and atomica
 
 **Nothing of the old layout is read or looked for** (owner, 2026-12-13): not `node.json`, `device.json`, `rules.local`, old key files, or files left in the old places. A node is set up anew.
 
-## Node groups (proposal)
+## Defaults from the space
 
-**Not confirmed by the owner** (TP-035). Groups would be the admin app's alone: settings resolve as space defaults, then the group, then the node, into each node's part of the map, and nodes never see a group (S1).
+Approved by the owner, 2026-12-27; to be built by TP-409 (nodes) and TP-410 (the admin app).
+
+**The admin app holds one value per option for the space,** and a node follows it until the admin gives it a value of its own. The app works out each node's values as it builds the map, so a node's section has only the result: a node doesn't learn what the others got, nor that a value is the space's (S1).
+
+**On the node the first that has a value wins:** what the member chose, `config.json`, the map, the built-in default. The file is about this one machine, so it goes ahead of the space. A changed default reaches every node that has nothing of its own, with the next map.
+
+| Options | From the space |
+|---|---|
+| `kill_switch`, `split_tunnel`, `allow_local_network`, `connect_on_boot`, `dns.upstream` | as above |
+| `link_redial_interval_ms`, a transport's `idle_check` and `wakeup_limit_seconds` | as above. Both ends of a link need them alike, so the space is the better place anyway |
+| exit, transports of a link, rules | in the map already, in the space's order |
+| [the five switches](nodes.md) | filled in when a node is added, and the node's own from then on: a changed default never turns an old node into an exit node |
+| what a machine allows: ingress, relay, egress, transports, `isolation` | never by the map, as a stolen signing key must not widen it. The admin app writes it when it [sets a machine up over SSH](control-plane.md#a-machine-set-up-over-ssh) |
+| what is true for one machine only: names of interfaces, addresses, the log level | no default from the space |
+
+**A default forces nothing.** What a member can't change would be a policy, and those come later. Whoever steals the signing key can change the defaults of members who never chose, as they can change the rules. A device that joined for the tunnel has its kill switch as a stored choice.
+
+**No groups of nodes** ("all phones") for now: a value per node is enough. They would be the admin app's alone, between the space and the node.
 
 ## Open questions
 
 From the orchestrator's review, not decided:
 
-- How to show a setting's effective value and the source it came from.
 - Per-space settings on a node that serves several spaces, and a shared node owner's ceiling over a guest space.
-- Per-link transport settings living in the map.
 - A network-level minimum the admin can require (e.g. the kill switch on) that a member can't turn off.
 - The initial settings an invite carries.
 - Settings per OS user versus per device on a shared computer.
