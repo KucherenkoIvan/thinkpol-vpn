@@ -32,3 +32,8 @@ The decisions have tests without a link, a timer or a goroutine, and tests that 
 ## Log
 - 2026-12-27 created in backlog
 - 2026-12-27 backlog → in-progress — owner: agent-path, branch: tp-403-path-decisions
+- 2026-12-27 the rules stand in `internal/dataplane/path/decide`. Two things differ from before, neither in what a packet does: a link reads its transport's wakeup limit and dial timeout once, when it is made; and a measurement that ends with no hop working no longer logs a faster hop without a name and forgets the fastest one (one line)
+- 2026-12-27 old and new rules gave the same results over 120,000 random runs and 2,000,000 hop choices; a frame costs 127.9–129.2 ns, before 127.0–133.2, with the same one allocation
+- 2026-12-27 "next to no lines" isn't fully met: about 75 more lines of product code without comments, for the state's types and the calls between the two packages
+- 2026-12-27 `TestBothEndsLeaveARelayAtOnce` failed in about one race run of nine on `master` too: it drained in the instant it sent, so a packet that came early left the next step empty and counted as lost. It waits for the packets now; the longest loss is 3.4 s
+- 2026-12-27 reviewed by go-paranoid and Grok: no change of behaviour found; a race in a new test, two reads of the clock where one was, the lint rule that let `decide` read the clock, and doubled tests are fixed
