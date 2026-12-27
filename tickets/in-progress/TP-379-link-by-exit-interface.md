@@ -7,8 +7,7 @@ stream: core
 repo: thinkpol-vpn
 size: M
 depends_on: []
-refs: [S4, docs/design/server-agent.md, docs/design/configuration.md]
-needs_human: null
+refs: [S4, docs/design/security.md#where-the-servers-stand]
 owner: agent-link-interface
 branch: tp-379-link-by-exit-interface
 ---

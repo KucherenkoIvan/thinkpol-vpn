@@ -8,7 +8,6 @@ repo: thinkpol-vpn
 size: L
 depends_on: [TP-377]
 refs: [N4, S4, docs/design/overlay.md#direct-paths-hole-punching]
-needs_human: null
 owner: agent-direct-core
 branch: tp-378-direct-ways
 ---
