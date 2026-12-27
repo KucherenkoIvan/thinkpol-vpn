@@ -14,7 +14,6 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/firewall"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/rules"
-	preferencesv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/preferences/v1"
 )
 
 // KillSwitch is the host's kill switch (an nftables table on Linux, a pf anchor
@@ -245,7 +244,7 @@ func (k *killSwitchKeeper) status(s domain.KillSwitchSettings, active bool) Kill
 func (n *Node) killSwitchSettings() domain.KillSwitchSettings {
 	d := n.settings()
 	return domain.KillSwitchSettings{On: d.KillSwitch, AllowLocalNetwork: d.AllowLocalNetwork, FailClosed: n.cfg.FailClosedAfterCrash,
-		SpaceSplitTunnel: d.Rules.SplitTunnel == rules.SplitTunnelSpace, LinksMarked: linksMarked, ModeLAN: d.Mode == routetable.ModeLAN}
+		SpaceSplitTunnel: d.Rules.SplitTunnel == rules.SplitTunnelSpace, LinksMarked: linksMarked, ModeLAN: d.Mode == domain.ModeLAN}
 }
 
 func (n *Node) killSwitchNotApplied() KillSwitchStatus {
@@ -284,23 +283,20 @@ func (e *KillSwitchNotEnforcedError) Is(target error) bool { return target == Er
 // applied. ErrNotRunning is a stopped node, which takes the stored toggle at its
 // next start.
 func (n *Node) SetKillSwitch(ctx context.Context, on bool) error {
-	return n.setToggle(ctx, func(p *preferencesv1.Preferences) { p.KillSwitch = &on }, "kill switch set", "kill_switch", on)
+	return n.setToggle(ctx, domain.Choices{KillSwitch: &on}, "kill switch set", "kill_switch", on)
 }
 
 // SetAllowLocalNetwork sets whether the local network the device is on goes direct, past the kill
 // switch too, as SetKillSwitch does.
 func (n *Node) SetAllowLocalNetwork(ctx context.Context, on bool) error {
-	return n.setToggle(ctx, func(p *preferencesv1.Preferences) { p.AllowLocalNetwork = &on }, "local network set", "allow_local_network", on)
+	return n.setToggle(ctx, domain.Choices{AllowLocalNetwork: &on}, "local network set", "allow_local_network", on)
 }
 
-func (n *Node) setToggle(ctx context.Context, set func(*preferencesv1.Preferences), msg, key string, on bool) error {
+func (n *Node) setToggle(ctx context.Context, change domain.Choices, msg, key string, on bool) error {
 	if n.closedOff() {
 		return ErrClosedOff
 	}
-	n.settingsMu.Lock()
-	err := n.setPreference(set)
-	n.settingsMu.Unlock()
-	if err != nil {
+	if err := n.state.choices.Change(change); err != nil {
 		return err
 	}
 	s := n.killSwitchSettings()

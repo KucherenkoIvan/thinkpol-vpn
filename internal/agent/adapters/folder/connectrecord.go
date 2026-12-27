@@ -1,4 +1,4 @@
-package agent
+package folder
 
 import (
 	"bytes"
@@ -9,25 +9,23 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/trusteddir"
 )
 
-// HostConnectRecord is ConnectRecordFile in the host lock's directory, stamped
-// with the boot session.
-func HostConnectRecord() ConnectRecord {
-	return fileConnectRecord{dir: HostLockDir(), boot: trusteddir.BootSession}
-}
+const ConnectRecordFile = "connect"
 
-type fileConnectRecord struct {
-	dir  string
-	boot func() (string, error)
+// ConnectRecord is ConnectRecordFile in Dir, the host lock's directory, stamped with the
+// boot session, which Boot says.
+type ConnectRecord struct {
+	Dir  string
+	Boot func() (string, error)
 }
 
 // Load makes nothing: a missing directory or file, or a record of another boot,
 // is none.
-func (r fileConnectRecord) Load() (bool, bool, error) {
-	boot, err := r.boot()
+func (r ConnectRecord) Load() (bool, bool, error) {
+	boot, err := r.Boot()
 	if err != nil {
 		return false, false, err
 	}
-	d, err := trusteddir.Open(r.dir)
+	d, err := trusteddir.Open(r.Dir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return false, false, nil
 	}
@@ -50,12 +48,12 @@ func (r fileConnectRecord) Load() (bool, bool, error) {
 }
 
 // Save's caller holds the host lock or runs the node that does.
-func (r fileConnectRecord) Save(connect bool) error {
-	boot, err := r.boot()
+func (r ConnectRecord) Save(connect bool) error {
+	boot, err := r.Boot()
 	if err != nil {
 		return err
 	}
-	d, err := trusteddir.Make(r.dir)
+	d, err := trusteddir.Make(r.Dir)
 	if err != nil {
 		return err
 	}

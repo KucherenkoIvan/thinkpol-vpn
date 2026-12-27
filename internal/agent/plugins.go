@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/folder"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/program"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/trusteddir"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
@@ -156,7 +157,7 @@ func (p Plugins) lock() (unlock func(), err error) {
 	}
 	dir, err := trusteddir.Make(p.Dir)
 	if err != nil {
-		return nil, refused(err)
+		return nil, folder.Refused(err)
 	}
 	defer func() { _ = dir.Close() }()
 	for path, mode := range map[string]os.FileMode{p.Dir: 0o755, filepath.Dir(p.Dir): 0o711} {
@@ -174,18 +175,18 @@ func (p Plugins) lock() (unlock func(), err error) {
 func (p Plugins) config() ([]byte, error) {
 	data, ok, err := readConfigFile(p.ConfigPath)
 	if err == nil && !ok {
-		err = &ConfigError{noConfigError{p.ConfigPath}}
+		err = &ConfigError{Err: noConfigError{p.ConfigPath}}
 	}
 	return data, err
 }
 
 func (p Plugins) write(config []byte) error {
-	d, err := openTrustedDir(filepath.Dir(p.ConfigPath))
+	d, err := folder.OpenDir(filepath.Dir(p.ConfigPath))
 	if err != nil {
 		return err
 	}
 	defer func() { _ = d.Close() }()
-	return d.write(filepath.Base(p.ConfigPath), config)
+	return d.Write(filepath.Base(p.ConfigPath), config)
 }
 
 // try runs the program until it has said what it is.
@@ -247,7 +248,7 @@ type transportEntries map[string]map[string]json.RawMessage
 // was, laid out as `config init` does. One that a node would refuse is an error.
 func editTransports(config []byte, edit func(transportEntries)) ([]byte, error) {
 	if _, err := jsonObject(config); err != nil {
-		return nil, &ConfigError{err}
+		return nil, &ConfigError{Err: err}
 	}
 	dec := json.NewDecoder(bytes.NewReader(config))
 	_, _ = dec.Token()
@@ -259,7 +260,7 @@ func editTransports(config []byte, edit func(transportEntries)) ([]byte, error) 
 	}
 	entries := transportEntries{}
 	if key != "transports" || json.Unmarshal(value, &entries) != nil || entries == nil {
-		return nil, &ConfigError{fmt.Errorf("key %q: want an object of objects", "transports")}
+		return nil, &ConfigError{Err: fmt.Errorf("key %q: want an object of objects", "transports")}
 	}
 	edit(entries)
 	end := int(dec.InputOffset())
@@ -276,7 +277,7 @@ func editTransports(config []byte, edit func(transportEntries)) ([]byte, error) 
 	}
 	out.WriteByte('\n')
 	if out.Len() > configFileLimit {
-		return nil, &ConfigError{fmt.Errorf("%s would be larger than %d bytes", ConfigFile, configFileLimit)}
+		return nil, &ConfigError{Err: fmt.Errorf("%s would be larger than %d bytes", ConfigFile, configFileLimit)}
 	}
 	_, err := configOf(out.Bytes())
 	return out.Bytes(), err

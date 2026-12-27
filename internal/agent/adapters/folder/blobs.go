@@ -1,4 +1,4 @@
-package agent
+package folder
 
 import (
 	"crypto/sha256"
@@ -12,7 +12,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/worker"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/blobs"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
@@ -31,26 +30,26 @@ const blobIndexFile = "index"
 
 const blobIndexLimit = 64 << 10
 
-// diskBlobs is a device's blobs.Store: the lists its rules use must be there
+// Cache is a device's blobs.Store: the lists its rules use must be there
 // from the moment it starts, before any peer is reachable. What it reads is
 // checked against the map before use, so a file there can't make the node use
 // anything the map doesn't name.
-type diskBlobs struct {
-	dir string // Config.blobDir
-	log *slog.Logger
+type Cache struct {
+	Dir string
+	Log *slog.Logger
 }
 
-func (d diskBlobs) Load(ref netmap.BlobRef) []byte {
-	data, err := readBlob(d.dir, ref)
+func (d Cache) Load(ref netmap.BlobRef) []byte {
+	data, err := readBlob(d.Dir, ref)
 	if err != nil {
-		d.log.Warn("reading a stored blob", "err", err)
+		d.Log.Warn("reading a stored blob", "err", err)
 	}
 	return data
 }
 
 // readBlob returns nil, nil when there is no such file.
 func readBlob(dir string, ref netmap.BlobRef) ([]byte, error) {
-	bd, err := openPrivateDir(dir)
+	bd, err := OpenPrivateDir(dir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
@@ -58,38 +57,38 @@ func readBlob(dir string, ref netmap.BlobRef) ([]byte, error) {
 		return nil, err
 	}
 	defer func() { _ = bd.Close() }()
-	data, _, err := bd.read(blobFileName(ref.SHA256), int64(min(ref.Size, blobs.MaxBlobSize)))
+	data, _, err := bd.Read(blobFileName(ref.SHA256), int64(min(ref.Size, blobs.MaxBlobSize)))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
 	return data, err
 }
 
-func (d diskBlobs) Save(ref netmap.BlobRef, data []byte) error {
-	bd, err := makeTrustedDir(d.dir)
+func (d Cache) Save(ref netmap.BlobRef, data []byte) error {
+	bd, err := MakeDir(d.Dir)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = bd.Close() }()
-	if err := bd.write(blobFileName(ref.SHA256), data); err != nil {
+	if err := bd.Write(blobFileName(ref.SHA256), data); err != nil {
 		return err
 	}
 	index := slices.DeleteFunc(readBlobIndex(bd), func(r netmap.BlobRef) bool {
 		return r.SHA256 == ref.SHA256 || r.Kind == ref.Kind && r.Name == ref.Name && !d.has(bd, r)
 	})
-	return bd.write(blobIndexFile, encodeBlobIndex(append(index, ref)))
+	return bd.Write(blobIndexFile, encodeBlobIndex(append(index, ref)))
 }
 
-func (d diskBlobs) has(bd *trustedDir, ref netmap.BlobRef) bool {
-	_, _, err := bd.read(blobFileName(ref.SHA256), int64(min(ref.Size, blobs.MaxBlobSize)))
+func (d Cache) has(bd *Dir, ref netmap.BlobRef) bool {
+	_, _, err := bd.Read(blobFileName(ref.SHA256), int64(min(ref.Size, blobs.MaxBlobSize)))
 	return err == nil
 }
 
-func (d diskBlobs) Index() []netmap.BlobRef {
-	bd, err := openPrivateDir(d.dir)
+func (d Cache) Index() []netmap.BlobRef {
+	bd, err := OpenPrivateDir(d.Dir)
 	if err != nil {
 		if !errors.Is(err, fs.ErrNotExist) {
-			d.log.Warn("reading the stored blobs' index", "err", err)
+			d.Log.Warn("reading the stored blobs' index", "err", err)
 		}
 		return nil
 	}
@@ -99,8 +98,8 @@ func (d diskBlobs) Index() []netmap.BlobRef {
 
 // readBlobIndex skips lines it can't read: whatever the index names is checked
 // against the map before use anyway.
-func readBlobIndex(bd *trustedDir) []netmap.BlobRef {
-	data, _, err := bd.read(blobIndexFile, blobIndexLimit)
+func readBlobIndex(bd *Dir) []netmap.BlobRef {
+	data, _, err := bd.Read(blobIndexFile, blobIndexLimit)
 	if err != nil {
 		return nil
 	}
@@ -132,8 +131,8 @@ func encodeBlobIndex(refs []netmap.BlobRef) []byte {
 	return []byte(b.String())
 }
 
-func (d diskBlobs) Prune(keep []netmap.BlobRef) error {
-	bd, err := openPrivateDir(d.dir)
+func (d Cache) Prune(keep []netmap.BlobRef) error {
+	bd, err := OpenPrivateDir(d.Dir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
@@ -141,7 +140,7 @@ func (d diskBlobs) Prune(keep []netmap.BlobRef) error {
 		return err
 	}
 	defer func() { _ = bd.Close() }()
-	names, err := bd.names()
+	names, err := bd.Names()
 	if err != nil {
 		return err
 	}
@@ -155,22 +154,23 @@ func (d diskBlobs) Prune(keep []netmap.BlobRef) error {
 		if kept[name] || !ours {
 			continue
 		}
-		if err := bd.remove(name); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		if err := bd.Remove(name); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			errs = append(errs, err)
 		}
 	}
 	if len(keep) > 0 {
-		errs = append(errs, bd.write(blobIndexFile, encodeBlobIndex(keep)))
+		errs = append(errs, bd.Write(blobIndexFile, encodeBlobIndex(keep)))
 	}
 	return errors.Join(errs...)
 }
 
-// seedBlobs reads the blobs of header that whoever provisions a server put in
+// ReadSeeds reads the blobs of header that whoever provisions a server put in
 // its seeds directory. A server keeps no blob it fetched on disk
 // (docs/design/security.md "Node safety"), so these are never written.
-func seedBlobs(dir string, header []netmap.BlobRef, log *slog.Logger) [][]byte {
+func (f Folder) ReadSeeds(header []netmap.BlobRef, log *slog.Logger) [][]byte {
 	var out [][]byte
 	var total uint64
+	dir := f.Seeds()
 	for _, ref := range header {
 		if ref.Size > blobs.MaxBlobSize || total+ref.Size > blobs.ServerMaxHeldSize {
 			continue
@@ -192,16 +192,3 @@ func seedBlobs(dir string, header []netmap.BlobRef, log *slog.Logger) [][]byte {
 	}
 	return out
 }
-
-// seedStore is a worker's blobs.Store: a worker keeps nothing on disk.
-type seedStore struct{ seeds *worker.Seeds }
-
-func (s seedStore) Load(ref netmap.BlobRef) []byte { return s.seeds.Get(ref.SHA256) }
-
-func (s seedStore) Save(netmap.BlobRef, []byte) error { return nil }
-
-// Prune leaves the seeds alone: retainSeeds drops those a new map doesn't name.
-func (s seedStore) Prune([]netmap.BlobRef) error { return nil }
-
-// Index is empty: a server needs no stand-ins, it uses no list itself.
-func (s seedStore) Index() []netmap.BlobRef { return nil }

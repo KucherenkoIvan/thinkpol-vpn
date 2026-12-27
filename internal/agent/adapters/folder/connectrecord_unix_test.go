@@ -1,6 +1,6 @@
 //go:build linux || darwin
 
-package agent
+package folder
 
 import (
 	"errors"
@@ -15,7 +15,7 @@ func bootOf(s string) func() (string, error) { return func() (string, error) { r
 
 func TestTheConnectRecordKeepsTheLastRequestOfItsBoot(t *testing.T) {
 	dir := filepath.Join(trusteddirtest.TempDir(t), "thinkpol")
-	rec := fileConnectRecord{dir: dir, boot: bootOf("boot-1")}
+	rec := ConnectRecord{Dir: dir, Boot: bootOf("boot-1")}
 
 	// None yet, and reading makes nothing.
 	if c, ok, err := rec.Load(); err != nil || ok || c {
@@ -41,7 +41,7 @@ func TestTheConnectRecordKeepsTheLastRequestOfItsBoot(t *testing.T) {
 	}
 
 	// Another boot reads none; its first request replaces the record.
-	next := fileConnectRecord{dir: dir, boot: bootOf("boot-2")}
+	next := ConnectRecord{Dir: dir, Boot: bootOf("boot-2")}
 	if c, ok, err := next.Load(); err != nil || ok || c {
 		t.Fatalf("in the next boot: %v %v %v", c, ok, err)
 	}
@@ -82,16 +82,9 @@ func TestAConnectRecordThatCantBeReadIsAnError(t *testing.T) {
 				t.Fatal(err)
 			}
 			setup(t, dir)
-			if c, ok, err := (fileConnectRecord{dir: dir, boot: boot}).Load(); err == nil || ok || c {
+			if c, ok, err := (ConnectRecord{Dir: dir, Boot: boot}).Load(); err == nil || ok || c {
 				t.Fatalf("got %v %v %v, want an error", c, ok, err)
 			}
 		})
-	}
-}
-
-func TestTheHostConnectRecordIsNextToTheHostLock(t *testing.T) {
-	r, ok := HostConnectRecord().(fileConnectRecord)
-	if !ok || r.dir != filepath.Dir(hostLockPath) || r.boot == nil {
-		t.Fatalf("got %+v", HostConnectRecord())
 	}
 }

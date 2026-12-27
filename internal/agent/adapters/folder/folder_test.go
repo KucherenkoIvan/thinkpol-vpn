@@ -1,0 +1,219 @@
+package folder
+
+import (
+	"bytes"
+	"crypto/ed25519"
+	"encoding/hex"
+	"errors"
+	"io/fs"
+	"log/slog"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+
+	"google.golang.org/protobuf/encoding/protowire"
+	"google.golang.org/protobuf/proto"
+
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/rules"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/trusteddir/trusteddirtest"
+	"github.com/KucherenkoIvan/thinkpol-vpn/keyfile"
+	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
+	preferencesv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/preferences/v1"
+)
+
+func newSpace(t *testing.T) Space {
+	t.Helper()
+	signing, _, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return Space{
+		Keys:  keyfile.NodeKeys{ID: netmap.NodeID{1, 2, 3}, Map: netmap.GenerateNodeKey(), WireGuard: netmap.GenerateWireGuardKey()},
+		Trust: netmap.Trust{SpaceID: netmap.NewSpaceID(), SigningKey: signing, RecoveryKey: signing}, Map: []byte("a map, which nobody here checks"),
+	}
+}
+
+func newFolder(t *testing.T) Folder {
+	t.Helper()
+	return In(filepath.Join(trusteddirtest.TempDir(t), "data"))
+}
+
+func writeFile(t *testing.T, path string, data []byte, perm os.FileMode) {
+	t.Helper()
+	if err := errors.Join(os.MkdirAll(filepath.Dir(path), 0o700), os.WriteFile(path, data, perm), os.Chmod(path, perm)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestWhatWasSavedIsLoaded(t *testing.T) {
+	f, s := newFolder(t), newSpace(t)
+	if err := f.Save(s); err != nil {
+		t.Fatal(err)
+	}
+	LinkMemory{f, slog.New(slog.DiscardHandler)}.Save([]byte("a peer's address"))
+	c, err := f.Load(f.Seeds())
+	if err != nil || !reflect.DeepEqual(c.Space, s) || len(c.Unexpected) != 0 || c.OwnMapUnused {
+		t.Errorf("%+v, %v, want %+v", c, err, s)
+	}
+}
+
+func TestLinkMemory(t *testing.T) {
+	f := newFolder(t)
+	if err := f.Save(newSpace(t)); err != nil {
+		t.Fatal(err)
+	}
+	m := LinkMemory{f, slog.New(slog.DiscardHandler)}
+	if b := m.Load(); b != nil {
+		t.Errorf("%q in no file", b)
+	}
+	m.Save([]byte("first"))
+	m.Save([]byte("second"))
+	if b := m.Load(); string(b) != "second" {
+		t.Errorf("read %q", b)
+	}
+}
+
+func TestAJoinRecordComesBack(t *testing.T) {
+	f, s := newFolder(t), newSpace(t)
+	if _, err := f.JoinRecord(); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("without one: %v", err)
+	}
+	r := domain.JoinRecord{JoinRequest: domain.JoinRequest{Link: "a link", Name: "laptop", LAN: true, KillSwitch: true},
+		JoinKeys: domain.JoinKeys{Map: s.Keys.Map, WireGuard: s.Keys.WireGuard}, Kept: true}
+	if err := f.SaveJoinRecord(r); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := f.JoinRecord(); err != nil || *got != r {
+		t.Errorf("%+v, %v", got, err)
+	}
+	// A key read as nothing would send the join request with a switch the member didn't
+	// turn off, and a private key is never quoted.
+	saved, err := os.ReadFile(f.joinPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, change := range [][2]string{{`"lan"`, `"overlay"`}, {`"map_private_key":"`, `"map_private_key":"00`}} {
+		writeFile(t, f.joinPath(), bytes.Replace(saved, []byte(change[0]), []byte(change[1]), 1), 0o600)
+		if _, err := f.JoinRecord(); err == nil || errors.Is(err, fs.ErrNotExist) || strings.Contains(err.Error(), hex.EncodeToString(s.Keys.Map[:8])) {
+			t.Errorf("%s: %v", change[1], err)
+		}
+	}
+}
+
+func writePreferences(t *testing.T, f Folder, p *preferencesv1.Preferences) *Choices {
+	t.Helper()
+	data, err := proto.Marshal(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(f.Data, PreferencesFile), data, 0o600)
+	return storedChoices(t, f)
+}
+
+func storedChoices(t *testing.T, f Folder) *Choices {
+	t.Helper()
+	c, err := f.Choices()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+// Every choice is there after a restart, beside the ones made before; Exit "" and the zero
+// TransportChoice are none any more.
+func TestChoicesAreKept(t *testing.T) {
+	f := newFolder(t)
+	writeFile(t, filepath.Join(f.Data, "x"), nil, 0o600)
+	entry, other := netmap.NodeID{1}, netmap.NodeID{2}
+	list := []netmap.Rule{}
+	for prefix, action := range map[string]netmap.Action{"192.0.2.0/25": netmap.Direct, "192.0.2.128/25": rules.ToExit, "2001:db8::/32": netmap.Block} {
+		list = append(list, netmap.Rule{Match: netmap.Match{Kind: netmap.MatchCIDR, Prefix: netip.MustParsePrefix(prefix)}, Action: action})
+	}
+	want := domain.Choices{}
+	for i, change := range []func(*domain.Choices){
+		func(c *domain.Choices) { c.ConnectOnBoot = new(true) },
+		func(c *domain.Choices) { c.KillSwitch = new(true) },
+		func(c *domain.Choices) { c.KillSwitch = new(false) },
+		func(c *domain.Choices) { c.AllowLocalNetwork = new(true) },
+		func(c *domain.Choices) { c.Mode = new(domain.ModeLAN) },
+		func(c *domain.Choices) { c.Mode = new(domain.ModeTunnel) },
+		func(c *domain.Choices) { c.SplitTunnel = new(rules.SplitTunnelOff) },
+		func(c *domain.Choices) { c.SplitTunnel = new(rules.SplitTunnelDomesticDirect) },
+		func(c *domain.Choices) { c.SplitTunnel = new(rules.SplitTunnelSpace) },
+		func(c *domain.Choices) { c.Exit = new("nl") },
+		func(c *domain.Choices) { c.AddressRules = &list },
+		func(c *domain.Choices) { c.AddressRules = new([]netmap.Rule(nil)) },
+		func(c *domain.Choices) {
+			c.Transports = domain.TransportChoices{entry: {Off: true}, other: {Order: []string{"udp", "reality"}}}
+		},
+	} {
+		var one domain.Choices
+		change(&one)
+		change(&want)
+		if err := storedChoices(t, f).Change(one); err != nil {
+			t.Fatal(err)
+		}
+		if got := storedChoices(t, f).Get(); !reflect.DeepEqual(got, want) {
+			t.Fatalf("after change %d: %+v, want %+v", i, got, want)
+		}
+	}
+	if err := storedChoices(t, f).Change(domain.Choices{Exit: new(""), Transports: domain.TransportChoices{entry: {}}}); err != nil {
+		t.Fatal(err)
+	}
+	want.Exit = nil
+	delete(want.Transports, entry)
+	if got := storedChoices(t, f).Get(); !reflect.DeepEqual(got, want) {
+		t.Errorf("with two taken back: %+v, want %+v", got, want)
+	}
+}
+
+// What an older binary doesn't know stays in the file it rewrites, a field and a
+// split tunnel both.
+func TestARewriteKeepsWhatANewerBinaryWrote(t *testing.T) {
+	f := newFolder(t)
+	newer := &preferencesv1.Preferences{SplitTunnel: preferencesv1.SplitTunnel(99).Enum()}
+	newer.ProtoReflect().SetUnknown(protowire.AppendString(protowire.AppendTag(nil, 1000, protowire.BytesType), "from later"))
+	if err := writePreferences(t, f, newer).Change(domain.Choices{ConnectOnBoot: new(true)}); err != nil {
+		t.Fatal(err)
+	}
+	newer.ConnectOnBoot = proto.Bool(true)
+	if got := storedChoices(t, f).stored; !proto.Equal(got, newer) {
+		t.Errorf("stored %v, want %v", got, newer)
+	}
+}
+
+// A newer binary's choices, read by this one, let nothing out.
+func TestChoicesOfANewerBinaryLetNothingOut(t *testing.T) {
+	got := writePreferences(t, newFolder(t), &preferencesv1.Preferences{
+		SplitTunnel: preferencesv1.SplitTunnel(99).Enum(), Mode: preferencesv1.RouteScope(99).Enum(),
+		AddressRules: &preferencesv1.AddressRules{Rules: []*preferencesv1.AddressRule{{Prefix: "192.0.2.0/24", Action: preferencesv1.AddressAction(99)}}},
+	}).Get()
+	blocked := []netmap.Rule{{Match: netmap.Match{Kind: netmap.MatchCIDR, Prefix: netip.MustParsePrefix("192.0.2.0/24")}, Action: netmap.Block}}
+	if want := (domain.Choices{SplitTunnel: new(rules.SplitTunnelOff), Mode: new(domain.ModeTunnel), AddressRules: &blocked}); !reflect.DeepEqual(got, want) {
+		t.Errorf("%+v, want %+v", got, want)
+	}
+}
+
+// Choices that can't be read are an error: read as none, they could turn the kill
+// switch off.
+func TestCorruptPreferencesAreRefused(t *testing.T) {
+	for name, data := range map[string][]byte{"cut short": {0x18}, "text": []byte("{\"kill_switch\": true}"), "empty": {}, "too large": make([]byte, preferencesLimit+1)} {
+		f := newFolder(t)
+		if err := f.Save(newSpace(t)); err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(f.Data, PreferencesFile)
+		writeFile(t, path, data, 0o600)
+		_, alone := f.Choices()
+		_, start := f.Load(f.Seeds())
+		for _, err := range []error{alone, start} {
+			if !errors.As(err, new(*ConfigError)) || !strings.Contains(err.Error(), path) {
+				t.Errorf("%s: %v, want a ConfigError naming %s", name, err, path)
+			}
+		}
+	}
+}

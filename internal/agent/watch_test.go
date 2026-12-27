@@ -22,13 +22,9 @@ func TestTheWatcherDeliversChangedMaps(t *testing.T) {
 		dir := trusteddirtest.TempDir(t)
 		path := filepath.Join(dir, MapFileName)
 		writeFile(t, path, []byte("version 1"), 0o600)
-		_, fi, err := readMap(path)
-		if err != nil {
-			t.Fatal(err)
-		}
 		reload := make(chan os.Signal, 1)
 		logs := logring.New(1 << 16)
-		w := &mapWatcher{path: path, interval: 10 * time.Millisecond, reload: reload, log: slog.New(slog.NewTextHandler(logs, nil)), last: fi}
+		w := &mapWatcher{file: seenMap(t, path), interval: 10 * time.Millisecond, reload: reload, log: slog.New(slog.NewTextHandler(logs, nil))}
 		out := make(chan []byte, 1)
 		ctx, cancel := context.WithCancel(context.Background())
 		done := make(chan error, 1)
@@ -75,7 +71,7 @@ func TestTheWatcherDeliversChangedMaps(t *testing.T) {
 		if runtime.GOOS != "windows" {
 			replace([]byte("refused"), 0o666)
 			bubble.Pass(10 * w.interval)
-			if c := strings.Count(logs.String(), "reading the map file"); c != 1 {
+			if c := strings.Count(logs.String(), "0666"); c != 1 {
 				t.Fatalf("%d warnings:\n%s", c, logs.String())
 			}
 		}

@@ -11,6 +11,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 )
 
 // initFlags parses args as init's flags, on a host whose container check
@@ -54,6 +56,10 @@ func TestInitWritesTheDefaults(t *testing.T) {
 				t.Fatal(err)
 			}
 			want.ConfigPath, want.NoConfig = path, false
+			for _, c := range []*Config{&got, &want} {
+				s := domain.Settle(domain.Choices{}, c.Defaults)
+				c.Defaults = domain.Choices{ConnectOnBoot: &s.ConnectOnBoot, Mode: &s.Mode, SplitTunnel: &s.Rules.SplitTunnel, KillSwitch: &s.KillSwitch, AllowLocalNetwork: &s.AllowLocalNetwork}
+			}
 			if !reflect.DeepEqual(got, want) {
 				t.Errorf("up reads %+v, want %+v", got, want)
 			}

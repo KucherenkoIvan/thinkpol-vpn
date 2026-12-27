@@ -139,13 +139,12 @@ func (r *runningServer) served(t *testing.T, version uint64) {
 // runServerSpaces serves s's map at version 1, its section changed by
 // edits first.
 func runServerSpaces(t *testing.T, s *testSpace, sup *fakeSupervisor, edits ...func(*netmap.Section)) *runningServer {
-	return runServerSpacesIn(t, s, sup, "", nil, edits...)
+	return runServerSpacesIn(t, s, sup, nil, edits...)
 }
 
-// runServerSpacesIn is runServerSpaces with seedDir holding the seeds,
-// and the serverSpaces built by tweak (the node's wiring under test)
-// before it runs.
-func runServerSpacesIn(t *testing.T, s *testSpace, sup *fakeSupervisor, seedDir string, tweak func(*serverSpaces), edits ...func(*netmap.Section)) *runningServer {
+// runServerSpacesIn is runServerSpaces with the serverSpaces built by tweak (the
+// node's wiring under test) before it runs.
+func runServerSpacesIn(t *testing.T, s *testSpace, sup *fakeSupervisor, tweak func(*serverSpaces), edits ...func(*netmap.Section)) *runningServer {
 	t.Helper()
 	_, reg := memoryRegistry(t)
 	r := &runningServer{sup: sup, log: logring.New(1 << 20), maps: make(chan []byte, 1), done: make(chan error, 1)}
@@ -155,7 +154,6 @@ func runServerSpacesIn(t *testing.T, s *testSpace, sup *fakeSupervisor, seedDir 
 		log: slog.New(slog.NewTextHandler(r.log, nil)), report: &r.report,
 		keys: s.a, allowed: everything, membership: membershipOf(t, m, s.a, true, everything, edits...), conn: domain.NewConnection(true, false),
 	}
-	ss.seedDir = seedDir
 	if tweak != nil {
 		tweak(ss)
 	}
@@ -203,7 +201,7 @@ func TestAProgramsListenerIsTheWorkers(t *testing.T) {
 		}
 		var section netmap.Section
 		at := netip.MustParseAddrPort("192.0.2.9:7000")
-		runServerSpacesIn(t, s, sup, "", func(ss *serverSpaces) { ss.reg = reg }, func(sec *netmap.Section) {
+		runServerSpacesIn(t, s, sup, func(ss *serverSpaces) { ss.reg = reg }, func(sec *netmap.Section) {
 			sec.Node.Listeners = append(sec.Node.Listeners, netmap.Listener{Transport: "pigeon", Address: at})
 			sec.Links = append(sec.Links, netmap.Link{Endpoints: []netmap.Endpoint{{Transport: "pigeon", Address: at}}})
 			section = *sec
@@ -232,7 +230,7 @@ func TestTheWorkerConfigCarriesTheUpstreamsTheEgressDidNotRefuse(t *testing.T) {
 		s := newTestSpace(t)
 		sup := &fakeSupervisor{}
 		public := netip.MustParseAddrPort("9.9.9.9:53")
-		runServerSpacesIn(t, s, sup, "", func(ss *serverSpaces) {
+		runServerSpacesIn(t, s, sup, func(ss *serverSpaces) {
 			ss.dns = true
 			ss.dnsUpstreams = []netip.AddrPort{netip.MustParseAddrPort("192.168.1.53:53"), public}
 		})
@@ -325,7 +323,7 @@ func TestServerSaysAppliedOnceItsListenersServe(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := newTestSpace(t)
 		sup := &fakeSupervisor{hold: make(chan struct{}), holding: make(chan struct{}, 8)}
-		r := runServerSpacesIn(t, s, sup, "", func(ss *serverSpaces) {
+		r := runServerSpacesIn(t, s, sup, func(ss *serverSpaces) {
 			// As New makes it: the map read from disk.
 			ss.report.isolation, ss.report.version = supervisor.IsolationContainer, 1
 		})
@@ -392,7 +390,7 @@ func TestServerConnectionSaysWhetherItsListenersServe(t *testing.T) {
 		}
 		sup := &fakeSupervisor{failLists: 1}
 		retry := make(chan time.Time)
-		r := runServerSpacesIn(t, s, sup, "", func(ss *serverSpaces) {
+		r := runServerSpacesIn(t, s, sup, func(ss *serverSpaces) {
 			ss.report.isolation = supervisor.IsolationContainer
 			ss.after = func(time.Duration) <-chan time.Time { return retry }
 		}, second)
@@ -498,7 +496,7 @@ func TestTheEgressLineSaysWhatTheTablesEnforce(t *testing.T) {
 		sup := &fakeSupervisor{egressSeq: []supervisor.EgressInfo{
 			{Uplink: "eth0", IPv6: true}, {Uplink: "eth9", IPv4: true},
 		}}
-		r := runServerSpacesIn(t, s, sup, "", func(ss *serverSpaces) { ss.dns = true },
+		r := runServerSpacesIn(t, s, sup, func(ss *serverSpaces) { ss.dns = true },
 			func(sec *netmap.Section) { sec.Node.Egress = true })
 		soon(t, func() bool {
 			return logMatches(r.log.String(), `msg="map applied" .*uplink=eth9 .*egress_ipv4=on .*egress_ipv6=off`)
@@ -523,7 +521,7 @@ func TestAnUplinkFoundBySetSpacesIsNotWarnedAbout(t *testing.T) {
 		sup := &fakeSupervisor{egressSeq: []supervisor.EgressInfo{
 			{Err: supervisor.EgressNoDefaultRoute}, {Uplink: "eth9", IPv4: true},
 		}}
-		r := runServerSpacesIn(t, s, sup, "", func(ss *serverSpaces) { ss.dns = true },
+		r := runServerSpacesIn(t, s, sup, func(ss *serverSpaces) { ss.dns = true },
 			func(sec *netmap.Section) { sec.Node.Egress = true })
 		r.served(t, 1)
 		if !logMatches(r.log.String(), `msg="map applied" .*uplink=eth9 `) {
@@ -540,7 +538,7 @@ func TestServerStopsTheSpaceWhileRemoved(t *testing.T) {
 		s := newTestSpace(t)
 		sup := &fakeSupervisor{}
 		heard := newHeardEvents(t)
-		r := runServerSpacesIn(t, s, sup, "", func(ss *serverSpaces) { ss.events = heard.add })
+		r := runServerSpacesIn(t, s, sup, func(ss *serverSpaces) { ss.events = heard.add })
 		soon(t, func() bool { _, _, n := sup.last(); return n == 1 })
 		r.maps <- s.buildWithout(t, 2, s.a)
 		soon(t, func() bool { _, _, n := sup.last(); return n == 2 })
@@ -560,7 +558,7 @@ func TestRejoiningTheSpaceLogsTheRefusedUpstreamsAgain(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := newTestSpace(t)
 		sup := &fakeSupervisor{}
-		r := runServerSpacesIn(t, s, sup, "", func(ss *serverSpaces) {
+		r := runServerSpacesIn(t, s, sup, func(ss *serverSpaces) {
 			ss.dns = true
 			ss.dnsUpstreams = []netip.AddrPort{netip.MustParseAddrPort("192.168.1.53:53")}
 		}, func(sec *netmap.Section) { sec.Node.Egress = true })
@@ -902,7 +900,7 @@ func TestServerEgressAndDials(t *testing.T) {
 				s := newTestSpace(t)
 				sup := &fakeSupervisor{egress: tc.info}
 				egressInterface := tc.info.Interface != ""
-				r := runServerSpacesIn(t, s, sup, "", func(ss *serverSpaces) { ss.egressInterface = egressInterface }, withLinks, func(sec *netmap.Section) { sec.Node.Egress = tc.egress })
+				r := runServerSpacesIn(t, s, sup, func(ss *serverSpaces) { ss.egressInterface = egressInterface }, withLinks, func(sec *netmap.Section) { sec.Node.Egress = tc.egress })
 				r.served(t, 1)
 				sp, _, _ := sup.last()
 				want := []supervisor.Dial{{Address: other, Network: "udp"}}
@@ -976,7 +974,7 @@ func TestServerWithoutListenersServesUntilRemoved(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := newTestSpace(t)
 		none := func(sec *netmap.Section) { sec.Node.Listeners = nil }
-		r := runServerSpacesIn(t, s, &fakeSupervisor{}, "", func(ss *serverSpaces) { ss.report.isolation = supervisor.IsolationContainer }, none)
+		r := runServerSpacesIn(t, s, &fakeSupervisor{}, func(ss *serverSpaces) { ss.report.isolation = supervisor.IsolationContainer }, none)
 		r.statusReads(t, "no listener listed", Status{Connection: ConnectionServing, MapVersion: 1}, HealthOK)
 		r.maps <- s.buildWithout(t, 2, s.a)
 		r.statusReads(t, "out of its space", Status{Connection: ConnectionRemoved, MapVersion: 2, Removed: true}, HealthDown, ProblemRemoved)

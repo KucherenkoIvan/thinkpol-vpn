@@ -83,10 +83,10 @@ type DataPlane struct {
 	requests   <-chan connectRequest
 	remember   func(connect bool)
 	events     emitter
-	// Rules and Transports are the device's own choice (DeviceSettings);
+	// Rules and Transports are the device's own choice (domain.Settings);
 	// rulesRequests replace them while it runs.
 	Rules         rules.Local
-	Transports    transportChoices
+	Transports    domain.TransportChoices
 	rulesRequests <-chan rulesRequest
 	// dnsUpstreams delivers a later config's changed list, latest-wins (a
 	// worker's; nil without one).
@@ -200,7 +200,7 @@ type connectRequest struct {
 // changed nothing. done must have room for take's error or what enforcing the choice
 // said.
 type rulesRequest struct {
-	take  func() (DeviceSettings, error)
+	take  func() (domain.Settings, error)
 	entry netmap.NodeID
 	done  chan<- error
 }
@@ -474,7 +474,7 @@ func (r *runner) followLocalNetwork() {
 	}
 }
 
-func (r *runner) dialed() netmap.Section { return r.dp.Transports.dialed(r.membership.Section()) }
+func (r *runner) dialed() netmap.Section { return r.dp.Transports.Dialed(r.membership.Section()) }
 
 func (r *runner) followP2P(engine *dataplane.Engine) {
 	r.dp.p2p.follow(r.membership.Map().Header().SpaceID, r.dialed(), r.dp.Registry, engine, r.dp.Blobs)
@@ -581,8 +581,8 @@ func (r *runner) takeRules(ctx context.Context, req rulesRequest) error {
 	s.Rules.LocalNetwork = r.dp.Rules.LocalNetwork
 	r.dp.Rules, r.dp.Transports = s.Rules, s.Transports
 	switch {
-	case s.Mode != r.dp.Mode:
-		err = r.changeMode(ctx, s.Mode)
+	case routetable.Mode(s.Mode) != r.dp.Mode:
+		err = r.changeMode(ctx, routetable.Mode(s.Mode))
 	case r.engine == nil:
 	case req.entry != (netmap.NodeID{}):
 		r.apply(ctx, req.entry) // logged, retried and in the status

@@ -13,10 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"google.golang.org/protobuf/proto"
-
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/folder"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/trusteddir/trusteddirtest"
-	preferencesv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/preferences/v1"
 )
 
 // Every place follows the same rules, on the way there too: a file or directory
@@ -25,11 +24,11 @@ import (
 func TestEveryPlaceIsChecked(t *testing.T) {
 	config := func(c Config) string { return c.ConfigPath }
 	data := func(c Config) string { return c.DataDir }
-	space := func(c Config) string { return c.spaceDir() }
-	preferences := func(c Config) string { return filepath.Join(c.DataDir, PreferencesFile) }
+	space := func(c Config) string { return filepath.Join(c.DataDir, SpaceDir) }
+	preferences := func(c Config) string { return filepath.Join(c.DataDir, folder.PreferencesFile) }
 	blobs := func(c Config) string { return c.blobDir() }
 	inSpace := func(name string) func(Config) string {
-		return func(c Config) string { return filepath.Join(c.spaceDir(), name) }
+		return func(c Config) string { return filepath.Join(space(c), name) }
 	}
 	above := func(place func(Config) string) func(Config) string {
 		return func(c Config) string { return filepath.Dir(place(c)) }
@@ -49,7 +48,7 @@ func TestEveryPlaceIsChecked(t *testing.T) {
 			}
 			s := newTestSpace(t)
 			c := located(withConfig(t, s.nodeDir(t, s.b, 1), deviceSample))
-			writePreferences(t, c, &preferencesv1.Preferences{KillSwitch: proto.Bool(true)})
+			choose(t, c, domain.Choices{KillSwitch: new(true)})
 			if err := os.MkdirAll(c.blobDir(), 0o700); err != nil {
 				t.Fatal(err)
 			}
@@ -103,14 +102,14 @@ func TestEveryPlaceIsChecked(t *testing.T) {
 func TestAServersSeedsAreChecked(t *testing.T) {
 	s := newTestSpace(t)
 	c := serverConfig(s.nodeDir(t, s.a, 1))
-	if err := os.Mkdir(c.seedDir(), 0o700); err != nil {
+	if err := os.Mkdir(c.folder().Seeds(), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := Prepare(c, Logs{}, testPlatform()); err != nil {
 		t.Fatal(err)
 	}
-	chmod(t, c.seedDir(), 0o750)
-	if _, err := Prepare(c, Logs{}, testPlatform()); !errors.As(err, new(*ConfigError)) || !strings.Contains(err.Error(), c.seedDir()) {
+	chmod(t, c.folder().Seeds(), 0o750)
+	if _, err := Prepare(c, Logs{}, testPlatform()); !errors.As(err, new(*ConfigError)) || !strings.Contains(err.Error(), c.folder().Seeds()) {
 		t.Errorf("others can read the seeds: %v", err)
 	}
 }
@@ -161,7 +160,7 @@ func TestTheWatcherNeverBlocksOnAFIFO(t *testing.T) {
 	path := filepath.Join(dir, MapFileName)
 	fifo(t, path)
 	reload := make(chan os.Signal)
-	w := &mapWatcher{path: path, interval: time.Hour, reload: reload, log: slog.New(slog.DiscardHandler)}
+	w := &mapWatcher{file: folder.Folder{Map: path}.MapFile(), interval: time.Hour, reload: reload, log: slog.New(slog.DiscardHandler)}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	out := make(chan []byte, 1)

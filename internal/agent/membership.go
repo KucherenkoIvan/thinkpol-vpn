@@ -8,13 +8,19 @@ import (
 	"github.com/KucherenkoIvan/go-kernel/ddd"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
-// What Status shows of the domain.
+// The domain's, as the local API and the CLI see them.
 type (
 	ConnectionState = domain.ConnectionState
 	Rejected        = domain.Rejected
+	Allowed         = domain.Allowed
+	TransportChoice = domain.TransportChoice
+	JoinRequest     = domain.JoinRequest
+	JoinState       = domain.JoinState
+	JoinProgress    = domain.JoinProgress
 )
 
 const (
@@ -24,6 +30,25 @@ const (
 	ConnectionRemoved  = domain.ConnectionRemoved
 	ConnectionRetrying = domain.ConnectionRetrying
 	ConnectionServing  = domain.ConnectionServing
+
+	JoinConnecting = domain.JoinConnecting
+	JoinWaiting    = domain.JoinWaiting
+	JoinApproved   = domain.JoinApproved
+	JoinJoined     = domain.JoinJoined
+	JoinUsed       = domain.JoinUsed
+	JoinDeclined   = domain.JoinDeclined
+	JoinEnded      = domain.JoinEnded
+)
+
+var (
+	ErrNoExit           = domain.ErrNoExit
+	ErrUnknownExit      = domain.ErrUnknownExit
+	ErrUnknownNode      = domain.ErrUnknownNode
+	ErrUnknownTransport = domain.ErrUnknownTransport
+	ErrFallbackOnly     = domain.ErrFallbackOnly
+	ErrAlreadyInSpace   = domain.ErrAlreadyInSpace
+	ErrBadJoinName      = domain.ErrBadJoinName
+	ErrConfigDiffers    = domain.ErrConfigDiffers
 )
 
 const (
@@ -34,16 +59,28 @@ const (
 )
 
 func newMembership(m *netmap.Map, keys NodeKeys, closedOff bool, allowed Allowed) (*domain.Membership, error) {
-	return domain.NewMembership(m, keys.Map, keys.ID, closedOff, allowed.narrow)
+	return domain.NewMembership(m, keys.Map, keys.ID, closedOff, narrowTo(allowed))
 }
 
-// openSection's ErrNotRecipient means the node was removed from the space.
-func openSection(m *netmap.Map, keys NodeKeys) (netmap.Section, error) {
-	s, err := domain.OpenSection(m, keys.Map, keys.ID)
-	if other := (*domain.OtherNodesSectionError)(nil); errors.As(err, &other) {
-		return s, fmt.Errorf("map version %d: the section for this node's key is node %s's, the key file says %s: %w", m.Header().Version, other.Section, other.Node, err)
+func narrowTo(a Allowed) domain.Narrow {
+	built := buildTransports()
+	return func(s netmap.Section) (netmap.Section, []Rejected) {
+		return a.Narrow(s, func(name string) bool {
+			t, _ := built.Get(name)
+			_, alone := t.(transport.SelfListening)
+			return alone
+		})
 	}
-	return s, err
+}
+
+// openMap's netmap.ErrNotRecipient, which comes with the map, means the node was removed
+// from the space.
+func openMap(envelope []byte, trust netmap.Trust, keys NodeKeys) (*netmap.Map, netmap.Section, error) {
+	m, s, err := domain.OpenMap(envelope, trust, keys.Map, keys.ID)
+	if other := (*domain.OtherNodesSectionError)(nil); errors.As(err, &other) {
+		return m, s, fmt.Errorf("map version %d: the section for this node's key is node %s's, the key file says %s: %w", m.Header().Version, other.Section, other.Node, err)
+	}
+	return m, s, err
 }
 
 // takeMap is whether m took the map; a refused one is counted, one merely not newer

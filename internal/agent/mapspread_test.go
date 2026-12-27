@@ -12,6 +12,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/folder"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/logring"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/worker"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/bubble"
@@ -30,12 +31,18 @@ func newMapWatcher(t *testing.T, s *testSpace, inFile []byte) *mapWatcher {
 	t.Helper()
 	path := filepath.Join(trusteddirtest.TempDir(t), "elsewhere.bin")
 	writeFile(t, path, inFile, 0o600)
-	_, fi, err := readMap(path)
-	if err != nil {
+	return &mapWatcher{file: seenMap(t, path), interval: time.Second, log: slog.New(slog.NewTextHandler(logring.New(1<<16), nil)),
+		keys: s.b, newest: s.verified(t, 2)}
+}
+
+// seenMap is the map file at path, read once as at a start.
+func seenMap(t *testing.T, path string) mapFile {
+	t.Helper()
+	f := folder.Folder{Map: path}.MapFile()
+	if _, err := f.Changed(false); err != nil {
 		t.Fatal(err)
 	}
-	return &mapWatcher{path: path, interval: time.Second, log: slog.New(slog.NewTextHandler(logring.New(1<<16), nil)),
-		last: fi, keys: s.b, newest: s.verified(t, 2)}
+	return f
 }
 
 func TestOnlyANewerMapOfTheSpaceIsSaved(t *testing.T) {
@@ -68,7 +75,7 @@ func TestOnlyANewerMapOfTheSpaceIsSaved(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			w := newMapWatcher(t, s, tc.inFile)
 			err := w.save(tc.offered)
-			got, _, rerr := readMap(w.path) // refuses a file others may read or write
+			got, rerr := w.file.Read() // refuses a file others may read or write
 			if rerr != nil {
 				t.Fatal(rerr)
 			}
@@ -79,7 +86,7 @@ func TestOnlyANewerMapOfTheSpaceIsSaved(t *testing.T) {
 			if (err == nil) != tc.saved || !bytes.Equal(got, want) {
 				t.Errorf("save: %v; the file changed: %v; want it saved: %v", err, !bytes.Equal(got, tc.inFile), tc.saved)
 			}
-			names, err := os.ReadDir(filepath.Dir(w.path))
+			names, err := os.ReadDir(filepath.Dir(w.file.Path()))
 			if err != nil || len(names) != 1 {
 				t.Errorf("the directory holds %v, %v", names, err)
 			}
@@ -128,7 +135,7 @@ func TestTheSupervisorsNodeChecksAWorkersMap(t *testing.T) {
 			if err := n.takeWorkersMap(tc.space, tc.envelope); (err != nil) != tc.ends {
 				t.Errorf("%v, want an error: %v", err, tc.ends)
 			}
-			got, _, err := readMap(w.path)
+			got, err := w.file.Read()
 			if err != nil {
 				t.Fatal(err)
 			}

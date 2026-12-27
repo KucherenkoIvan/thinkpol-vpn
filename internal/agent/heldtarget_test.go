@@ -115,7 +115,7 @@ func TestAHeldTargetIsCheckedAgainOffTheRetryGrid(t *testing.T) {
 			c <- now
 			return c
 		}
-		runServerSpacesIn(t, newTestSpace(t), sup, "", func(s *serverSpaces) { s.retryAfter, s.after = RetryAfter, after })
+		runServerSpacesIn(t, newTestSpace(t), sup, func(s *serverSpaces) { s.retryAfter, s.after = RetryAfter, after })
 		<-done
 
 		mu.Lock()

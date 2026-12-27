@@ -7,10 +7,10 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
-	"path/filepath"
 	"sync"
 	"time"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
@@ -20,15 +20,13 @@ const mapPoll = 5 * time.Second
 // admin app (docs/design/security.md "Rules", rule 2). The file is the only way
 // in: a map a peer handed over is saved there too.
 type mapWatcher struct {
-	path     string
 	interval time.Duration
 	reload   <-chan os.Signal
 	log      *slog.Logger
-	last     os.FileInfo
+	keys     NodeKeys
 
-	keys NodeKeys
-	// fileMu: Windows doesn't replace a file being read.
 	fileMu sync.Mutex
+	file   mapFile
 	// newest is what save checks against: the map the node started with, or a
 	// newer one that was in the file at the latest save.
 	newest *netmap.Map
@@ -60,18 +58,13 @@ func (w *mapWatcher) take(envelope []byte) (*netmap.Map, error) {
 		return nil, fmt.Errorf("%w: %w", errForeignMap, err)
 	}
 	// One without this node is saved: the node follows its removal.
-	if _, err := openSection(m, w.keys); err != nil && !errors.Is(err, netmap.ErrNotRecipient) {
+	if _, err := domain.OpenSection(m, w.keys.Map, w.keys.ID); err != nil && !errors.Is(err, netmap.ErrNotRecipient) {
 		return nil, fmt.Errorf("%w: %w", ErrMapRefused, err)
 	}
-	d, err := openTrustedDir(filepath.Dir(w.path))
-	if err != nil {
+	if err := w.file.Write(envelope); err != nil {
 		return nil, err
 	}
-	defer func() { _ = d.Close() }()
-	if err := d.write(filepath.Base(w.path), envelope); err != nil {
-		return nil, err
-	}
-	w.log.Info("saved a newer map", "version", m.Header().Version, "map", w.path)
+	w.log.Info("saved a newer map", "version", m.Header().Version, "map", w.file.Path())
 	return m, nil
 }
 
@@ -81,7 +74,7 @@ func (w *mapWatcher) save(envelope []byte) error {
 }
 
 func (w *mapWatcher) newestLocked() *netmap.Map {
-	if file, _, err := readMap(w.path); err == nil {
+	if file, err := w.file.Read(); err == nil {
 		if m, err := w.newest.Next(file); err == nil {
 			w.newest = m
 		}
@@ -96,10 +89,10 @@ func (w *mapWatcher) current() *netmap.Map {
 	return w.newestLocked()
 }
 
-func (w *mapWatcher) read() ([]byte, os.FileInfo, error) {
+func (w *mapWatcher) changed(forced bool) ([]byte, error) {
 	w.fileMu.Lock()
 	defer w.fileMu.Unlock()
-	return readMap(w.path)
+	return w.file.Changed(forced)
 }
 
 // run leaves it to the receiver whether the file is a newer map.
@@ -115,34 +108,22 @@ func (w *mapWatcher) run(ctx context.Context, out chan []byte) error {
 		case <-tick.C:
 		case <-w.reload:
 			forced = true
-			w.log.Info("reload requested", "map", w.path)
+			w.log.Info("reload requested", "map", w.file.Path())
 		}
-		if !forced {
-			changed, err := mapChanged(w.last, w.path)
-			if err != nil {
-				// A map being replaced by hand can be missing for a moment.
-				if err.Error() != lastErr {
-					w.log.Warn("checking the map file", "err", err)
-					lastErr = err.Error()
-				}
-				continue
-			}
-			if !changed {
-				continue
-			}
-		}
-		envelope, fi, err := w.read()
+		envelope, err := w.changed(forced)
 		if err != nil {
-			// Said once until it changes: a refused file stays refused
-			// (and stays changed) on every poll.
+			// Said once until it changes: a refused file stays refused on every
+			// poll. One being replaced by hand can be missing for a moment.
 			if err.Error() != lastErr {
 				w.log.Warn("reading the map file", "err", err)
 				lastErr = err.Error()
 			}
 			continue
 		}
+		if envelope == nil {
+			continue
+		}
 		lastErr = ""
-		w.last = fi
 		select {
 		case <-out:
 		default:

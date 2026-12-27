@@ -12,7 +12,7 @@ import (
 // replace none of it.
 func TestInstallSpace(t *testing.T) {
 	s := newTestSpace(t)
-	from := located(s.nodeDir(t, s.b, 1)).spaceDir()
+	from := filepath.Join(located(s.nodeDir(t, s.b, 1)).DataDir, SpaceDir)
 	cfg := located(filepath.Join(trusteddirtest.TempDir(t), "thinkpol"))
 	if err := InstallSpace(cfg, from); err != nil {
 		t.Fatal(err)

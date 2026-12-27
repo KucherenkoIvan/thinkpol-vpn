@@ -51,6 +51,17 @@ func NewMembership(m *netmap.Map, key netmap.NodePrivateKey, node netmap.NodeID,
 	return s, s.take(m)
 }
 
+// OpenMap is a map somebody hands over, checked against the space's keys, and the section
+// for the node in it. Its errors are [OpenSection]'s and netmap.Verify's.
+func OpenMap(envelope []byte, trust netmap.Trust, key netmap.NodePrivateKey, node netmap.NodeID) (*netmap.Map, netmap.Section, error) {
+	m, err := netmap.Verify(envelope, trust)
+	if err != nil {
+		return nil, netmap.Section{}, err
+	}
+	s, err := OpenSection(m, key, node)
+	return m, s, err
+}
+
 // OpenSection is netmap.ErrNotRecipient for a node that isn't in the space.
 func OpenSection(m *netmap.Map, key netmap.NodePrivateKey, node netmap.NodeID) (netmap.Section, error) {
 	s, err := m.Open(key)

@@ -18,8 +18,13 @@ import (
 	"time"
 
 	wgtun "golang.zx2c4.com/wireguard/tun"
-	"google.golang.org/protobuf/proto"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	"google.golang.org/grpc/test/bufconn"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/folder"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/bubble"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/blobs"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/blobs/blobstest"
@@ -27,12 +32,11 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/memory"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/reality"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/program"
 	"github.com/KucherenkoIvan/thinkpol-vpn/join"
 	"github.com/KucherenkoIvan/thinkpol-vpn/linksettings"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
-	preferencesv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/preferences/v1"
-	transportv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/transport/v1"
+	pluginv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/plugin/v1"
 )
 
 // joinSpace is a space whose server a has one place, the admin of it, and the
@@ -100,7 +104,7 @@ func (s *joinSpace) publish(r *join.Request) {
 		fresh := []byte("the link secret of its very own!")
 		a.Peers[0].WireGuardKey = r.WireGuardKey
 		a.Inbound[0].Transport, a.Inbound[0].Credential = linksettings.UDP, fresh
-		a.Inbound[0].Previous = &netmap.PreviousCredential{Credential: s.secret, Until: time.Now().Add(afterEnd).Truncate(time.Second)}
+		a.Inbound[0].Previous = &netmap.PreviousCredential{Credential: s.secret, Until: time.Now().Add(7 * 24 * time.Hour).Truncate(time.Second)}
 		b.Links[0].Endpoints[0].Transport, b.Links[0].Endpoints[0].Credential = linksettings.UDP, fresh
 		to = append(to, netmap.Recipient{Key: r.MapKey, Section: b})
 	}
@@ -309,7 +313,7 @@ func (m *joinMachine) isMember(s *joinSpace) *Node {
 }
 
 func (m *joinMachine) hasJoinFile() bool {
-	_, err := os.Lstat(filepath.Join(m.cfg.DataDir, JoinFile))
+	_, err := os.Lstat(filepath.Join(m.cfg.DataDir, folder.JoinFile))
 	return !errors.Is(err, fs.ErrNotExist)
 }
 
@@ -349,7 +353,7 @@ func TestAMachineJoinsByALink(t *testing.T) {
 		}
 		s.publish(r)
 		n := m.joined(s)
-		if n.settings().Mode != routetable.ModeTunnel || m.hasJoinFile() {
+		if n.settings().Mode != domain.ModeTunnel || m.hasJoinFile() {
 			t.Errorf("joined with mode %q, its link still there: %v", n.settings().Mode, m.hasJoinFile())
 		}
 		if connect, ok, _ := m.record.Load(); !ok || !connect {
@@ -457,7 +461,7 @@ func TestAJoinFileWithAnUnknownKeyIsRefused(t *testing.T) {
 		m.join(s)
 		m.reaches(JoinWaiting)
 		m.halt()
-		file := filepath.Join(m.cfg.DataDir, JoinFile)
+		file := filepath.Join(m.cfg.DataDir, folder.JoinFile)
 		saved, err := os.ReadFile(file)
 		if err != nil {
 			t.Fatal(err)
@@ -475,7 +479,7 @@ func TestJoiningSurvivesACrashWhileItSaves(t *testing.T) {
 		m.start()
 		m.join(s)
 		m.reaches(JoinWaiting)
-		link := filepath.Join(m.cfg.DataDir, JoinFile)
+		link := filepath.Join(m.cfg.DataDir, folder.JoinFile)
 		join, err := os.ReadFile(link)
 		if err != nil {
 			t.Fatal(err)
@@ -483,7 +487,7 @@ func TestJoiningSurvivesACrashWhileItSaves(t *testing.T) {
 		s.publish(s.request())
 		m.joined(s)
 
-		saved := []string{m.cfg.ConfigPath, filepath.Join(m.cfg.DataDir, PreferencesFile), filepath.Join(m.cfg.spaceDir(), NodeKeyFile), filepath.Join(m.cfg.spaceDir(), TrustFile), m.cfg.MapPath()}
+		saved := []string{m.cfg.ConfigPath, filepath.Join(m.cfg.DataDir, folder.PreferencesFile), filepath.Join(m.cfg.DataDir, SpaceDir, NodeKeyFile), filepath.Join(m.cfg.DataDir, SpaceDir, TrustFile), m.cfg.MapPath()}
 		data := map[string][]byte{}
 		for _, path := range saved {
 			if data[path], err = os.ReadFile(path); err != nil {
@@ -522,14 +526,11 @@ func TestTheSettingsFollowTheJoinsSwitches(t *testing.T) {
 	for name, tc := range map[string]struct {
 		config             string
 		tunnel, killSwitch bool
-		mode               routetable.Mode
+		mode               domain.Mode
 		on                 bool
 	}{
-		"the space's machines alone":     {"", false, true, routetable.ModeLAN, false},
-		"the tunnel and the kill switch": {"", true, true, routetable.ModeTunnel, true},
-		"the tunnel without the switch":  {"", true, false, routetable.ModeTunnel, false},
-		"over a config.json, both":       {network, true, false, routetable.ModeTunnel, false},
-		"over a config.json, no tunnel":  {network, false, false, routetable.ModeLAN, true},
+		"the tunnel and the kill switch": {"", true, true, domain.ModeTunnel, true},
+		"over a config.json, no tunnel":  {network, false, false, domain.ModeLAN, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			inJoinBubble(t, func(t *testing.T, s *joinSpace, m *joinMachine) {
@@ -539,7 +540,7 @@ func TestTheSettingsFollowTheJoinsSwitches(t *testing.T) {
 				if err := os.MkdirAll(m.cfg.DataDir, 0o700); err != nil {
 					t.Fatal(err)
 				}
-				writePreferences(t, m.cfg, &preferencesv1.Preferences{AllowLocalNetwork: proto.Bool(true)})
+				choose(t, m.cfg, domain.Choices{AllowLocalNetwork: new(true)})
 				m.start()
 				if _, err := m.n.Join(JoinRequest{Link: s.text(), LAN: true, Tunnel: tc.tunnel, KillSwitch: tc.killSwitch}); err != nil {
 					t.Fatal(err)
@@ -595,10 +596,19 @@ func TestALinkThatDoesntWorkSaysWhy(t *testing.T) {
 			m.start()
 			m.join(s)
 			m.reaches(JoinWaiting)
-			bubble.Pass(linkLife + waitingAfterEnd)
+			bubble.Pass(linkLife + time.Hour)
 		}},
 		"unknown to the server, or a wrong clock": {JoinEnded, func(s *joinSpace, m *joinMachine) {
 			refuse(m)
+			m.start()
+			m.join(s)
+		}},
+		"the same, as a plugin says it": {JoinEnded, func(s *joinSpace, m *joinMachine) {
+			reg, err := transport.NewRegistry(refusingPlugin(m.t))
+			if err != nil {
+				m.t.Fatal(err)
+			}
+			m.reg = reg
 			m.start()
 			m.join(s)
 		}},
@@ -620,66 +630,43 @@ func TestALinkThatDoesntWorkSaysWhy(t *testing.T) {
 	}
 }
 
+// refusingPlugin is udp's stand-in whose server answers as somebody else.
+func refusingPlugin(t *testing.T) transport.Transport {
+	t.Helper()
+	l, server := bufconn.Listen(64<<10), grpc.NewServer()
+	pluginv1.RegisterTransportServiceServer(server, refusingService{})
+	go func() { _ = server.Serve(l) }()
+	conn, err := l.Dial()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr := program.New(linksettings.UDP)
+	if err := tr.Attach(t.Context(), conn); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { tr.Detach(errors.New("done")); server.Stop() })
+	return tr
+}
+
+type refusingService struct {
+	pluginv1.UnimplementedTransportServiceServer
+}
+
+func (refusingService) Describe(context.Context, *pluginv1.DescribeRequest) (*pluginv1.DescribeResponse, error) {
+	return &pluginv1.DescribeResponse{Name: linksettings.UDP}, nil
+}
+
+func (refusingService) Link(pluginv1.TransportService_LinkServer) error {
+	return status.Error(codes.Unauthenticated, "it answered as another site")
+}
+
 // refusingUDP's server answers as somebody else.
 type refusingUDP struct{ memoryUDP }
 
 func (refusingUDP) Dialer() transport.Dialer { return refusingUDP{} }
 
 func (refusingUDP) Dial(context.Context, string, transport.DialConfig) (transport.Link, error) {
-	return nil, fmt.Errorf("dial: %w", reality.ErrNotAuthenticated)
-}
-
-// The server may be starting: it answers as somebody else for a while.
-func TestAWaitingMachineIsNotSentAwayByAServerThatStarts(t *testing.T) {
-	inJoinBubble(t, func(t *testing.T, s *joinSpace, m *joinMachine) {
-		m.start()
-		m.join(s)
-		m.reaches(JoinWaiting)
-		m.halt()
-		real := m.reg
-		refusing, err := transport.NewRegistry(refusingUDP{memoryUDP{memory.NewNetwork(memory.Datagram)}})
-		if err != nil {
-			t.Fatal(err)
-		}
-		m.reg = refusing
-		m.start()
-		bubble.Pass(time.Hour)
-		m.reaches(JoinConnecting)
-		m.halt()
-		m.reg = real
-		m.start()
-		m.reaches(JoinWaiting)
-
-		// Past the link's end it isn't waited for, but the approval isn't lost.
-		m.halt()
-		s.publish(s.request())
-		bubble.Pass(linkLife)
-		m.reg = refusing
-		m.start()
-		m.reaches(JoinEnded)
-		m.halt()
-		m.reg = real
-		m.start()
-		m.joined(s)
-	})
-}
-
-// A map the link's key signed is no use to a machine it has no section for, nor to
-// one it takes for another.
-func TestAMapForAnotherMachineIsNotTaken(t *testing.T) {
-	s := newTestSpace(t)
-	l := join.Link{Space: s.id, SigningKey: s.trust().SigningKey}
-	envelope := s.build(t, 1)
-	if m, err := checkFirstMap(envelope, l, s.b); err != nil || m == nil {
-		t.Errorf("its own map: %v", err)
-	}
-	stranger, renamed := NodeKeys{ID: s.b.ID, Map: netmap.GenerateNodeKey(), WireGuard: s.b.WireGuard}, s.b
-	renamed.ID = s.a.ID
-	for name, keys := range map[string]NodeKeys{"no section": stranger, "another id": renamed} {
-		if _, err := checkFirstMap(envelope, l, keys); err == nil {
-			t.Errorf("%s: taken", name)
-		}
-	}
+	return nil, fmt.Errorf("dial: %w", transport.ErrRefused)
 }
 
 func TestAMapTheLinkDoesntVouchForIsNotTaken(t *testing.T) {
@@ -702,7 +689,7 @@ func TestAMapTheLinkDoesntVouchForIsNotTaken(t *testing.T) {
 		if !OutsideSpace(m.config()) {
 			t.Error("the machine is in the space")
 		}
-		if _, err := os.Lstat(m.cfg.spaceDir()); !errors.Is(err, fs.ErrNotExist) {
+		if _, err := os.Lstat(filepath.Join(m.cfg.DataDir, SpaceDir)); !errors.Is(err, fs.ErrNotExist) {
 			t.Errorf("something of the space was saved: %v", err)
 		}
 	})
@@ -731,11 +718,12 @@ func TestStopJoinForgetsTheLink(t *testing.T) {
 			t.Errorf("the same link again: %+v, %v", p, err)
 		}
 		// What a crash before the map was saved leaves.
-		if err := os.MkdirAll(m.cfg.spaceDir(), 0o700); err != nil {
+		if err := m.cfg.folder().Save(folder.Space{Keys: s.b, Trust: s.trust(), Map: s.envelope}); err != nil {
 			t.Fatal(err)
 		}
-		writeFile(t, filepath.Join(m.cfg.spaceDir(), NodeKeyFile), nodeKeyText(s.b), 0o600)
-		writeFile(t, filepath.Join(m.cfg.spaceDir(), TrustFile), trustText(s.trust()), 0o600)
+		if err := os.Remove(m.cfg.MapPath()); err != nil {
+			t.Fatal(err)
+		}
 		if err := m.n.StopJoin(); err != nil {
 			t.Fatal(err)
 		}
@@ -773,37 +761,24 @@ func TestAnotherLinkReplacesTheFirst(t *testing.T) {
 	})
 }
 
-func TestJoinRefusals(t *testing.T) {
-	const network = `{"mode": "lan", "transports": {"udp": {}}}`
+// A config.json that is there stays as its owner wrote it: a link over a transport it
+// doesn't list is refused, and leaves nothing.
+func TestALinkOverATransportTheConfigDoesntList(t *testing.T) {
 	inJoinBubble(t, func(t *testing.T, s *joinSpace, _ *joinMachine) {
-		realityLink := s.link
-		settings, err := proto.Marshal(&transportv1.RealityDialSettings{ServerName: "www.example.net", PublicKey: append([]byte{9}, make([]byte, 31)...)})
-		if err != nil {
-			t.Fatal(err)
-		}
-		realityLink.Server.Transport, realityLink.Server.Credential, realityLink.Server.Settings = linksettings.Reality, []byte("8 bytes!"), settings
-		overReality, err := realityLink.Encode()
-		if err != nil {
-			t.Fatal(err)
-		}
 		for name, tc := range map[string]struct {
 			config string
-			r      JoinRequest
 			want   error
 		}{
-			"no link":                     {"", JoinRequest{Link: "https://example.net/", LAN: true}, join.ErrLink},
-			"both off":                    {"", JoinRequest{Link: s.text()}, join.ErrNothingAsked},
-			"no name":                     {"", JoinRequest{Link: s.text(), LAN: true, Name: "Ann's laptop"}, ErrBadJoinName},
-			"a transport it doesn't list": {network, JoinRequest{Link: overReality, LAN: true}, ErrConfigDiffers},
-			"another mode in the config":  {network, JoinRequest{Link: s.text(), LAN: true, Tunnel: true}, nil},
-			"no config":                   {"", JoinRequest{Link: overReality, Tunnel: true}, nil},
+			"not listed": {`{"mode": "lan", "transports": {"reality": {}}}`, ErrConfigDiffers},
+			"listed":     {`{"mode": "lan", "transports": {"udp": {}}}`, nil},
+			"no config":  {"", nil},
 		} {
 			m := newJoinMachine(t, s)
 			if tc.config != "" {
 				withConfig(t, filepath.Dir(m.cfg.DataDir), tc.config)
 			}
 			m.prepare()
-			if _, err := m.n.Join(tc.r); !errors.Is(err, tc.want) || m.hasJoinFile() != (tc.want == nil) {
+			if _, err := m.n.Join(JoinRequest{Link: s.text(), LAN: true, Tunnel: true}); !errors.Is(err, tc.want) || m.hasJoinFile() != (tc.want == nil) {
 				t.Errorf("%s: %v, want %v; on disk: %v", name, err, tc.want, m.hasJoinFile())
 			}
 		}

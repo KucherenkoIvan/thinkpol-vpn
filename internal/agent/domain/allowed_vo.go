@@ -1,28 +1,27 @@
-package agent
+package domain
 
 import (
 	"cmp"
 	"slices"
 
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
 // Allowed is what the node's own config.json lists, the most a map can have it
 // use. The zero value allows nothing.
 type Allowed struct {
-	Transports []string `json:"transports"`
-	Ingress    bool     `json:"ingress"`
-	Relay      bool     `json:"relay"`
-	Egress     bool     `json:"egress"`
+	Transports []string
+	Ingress    bool
+	Relay      bool
+	Egress     bool
 }
 
-// narrow is s with only what a allows, and what it rejected of it. Everything that
-// runs a section gets it from here, so nothing further down checks a.
-func (a Allowed) narrow(s netmap.Section) (netmap.Section, []Rejected) {
+// Narrow is s with only what a allows, and what it rejected of it. Everything that
+// runs a section gets it from here, so nothing further down checks a. selfListening
+// says of a transport's name that its links come in without a listener.
+func (a Allowed) Narrow(s netmap.Section, selfListening func(transport string) bool) (netmap.Section, []Rejected) {
 	var out []Rejected
-	leave := func(why domain.Reason, what string) {
+	leave := func(why Reason, what string) {
 		if l := (Rejected{What: what, Why: why}); !slices.Contains(out, l) {
 			out = append(out, l)
 		}
@@ -30,7 +29,7 @@ func (a Allowed) narrow(s netmap.Section) (netmap.Section, []Rejected) {
 	turn := func(name string, asked *bool, allowed bool) {
 		if *asked && !allowed {
 			*asked = false
-			leave(domain.SwitchNotAllowed, name)
+			leave(SwitchNotAllowed, name)
 		}
 	}
 	turn("ingress", &s.Node.Ingress, a.Ingress)
@@ -50,24 +49,22 @@ func (a Allowed) narrow(s netmap.Section) (netmap.Section, []Rejected) {
 			if slices.Contains(a.Transports, e.Transport) {
 				return false
 			}
-			leave(domain.TransportNotAllowed, "link to "+cmp.Or(names[l.Peer], l.Peer.String())+" over "+e.Transport)
+			leave(TransportNotAllowed, "link to "+cmp.Or(names[l.Peer], l.Peer.String())+" over "+e.Transport)
 			return true
 		})
 	}
-	built := buildTransports()
 	s.Inbound = slices.DeleteFunc(slices.Clone(s.Inbound), func(in netmap.InboundLink) bool {
-		t, _ := built.Get(in.Transport)
-		if _, alone := t.(transport.SelfListening); !alone || slices.Contains(a.Transports, in.Transport) {
+		if !selfListening(in.Transport) || slices.Contains(a.Transports, in.Transport) {
 			return false // the others need a listener
 		}
-		leave(domain.TransportNotAllowed, "links in over "+in.Transport)
+		leave(TransportNotAllowed, "links in over "+in.Transport)
 		return true
 	})
 	s.Node.Listeners = slices.DeleteFunc(slices.Clone(s.Node.Listeners), func(l netmap.Listener) bool {
 		if slices.Contains(a.Transports, l.Transport) {
 			return false
 		}
-		leave(domain.TransportNotAllowed, l.Transport+" listener")
+		leave(TransportNotAllowed, l.Transport+" listener")
 		return true
 	})
 	return s, out

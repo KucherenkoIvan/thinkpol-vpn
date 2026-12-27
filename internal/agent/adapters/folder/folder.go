@@ -1,0 +1,245 @@
+// Package folder reads and writes the files that make a machine a node of its space, and
+// nobody else does. Protobuf and the files' texts stay in here.
+//
+// They are in the data directory, beside three other places, each wiped for its own
+// reason (docs/design/configuration.md "Four places"):
+//
+//	<data>/space/   what makes the machine a node of its space (PRD S1):
+//	  node.key        its id and private keys
+//	  space.pub       the space's public keys: what every map is verified against
+//	  map.bin         the latest map: only the node's own section is readable
+//	  p2p.json        how p2p links were last reached, used for a day ([LinkMemory])
+//	  seeds/          a server's lists as provisioned, named as the cache's
+//	<data>/preferences.pb  the member's choices on a device ([Choices])
+//	<data>/join.json       a link this machine joins its space by, until it has
+//	<cache>/blobs/  a device's lists, each in a file named by its SHA-256 (hex) ([Cache])
+//
+// The node owner's config.json is elsewhere, and the data directory has two more that
+// aren't of the space: crash-trace and plugins/ (package agent).
+//
+// `thinkpol up` writes only map.bin (a newer map from a peer; elsewhere if
+// the node's configuration says so), p2p.json, preferences.pb and, on a device, blobs/; the
+// service manager writes crash-trace. A server keeps what it fetches in its workers'
+// memory alone. No pid, lock or log file there or anywhere else on disk (locks are on
+// /run, a tmpfs; macOS has none: /private/var/db). The connect record ([ConnectRecord])
+// is beside the host's lock.
+//
+// Every place and every file must be owned by the node's user (or root) and
+// writable by nobody else, on the way there too, and is never a symlink ([Dir]): whoever
+// could replace space.pub would decide which maps the node takes, and whoever could
+// replace map.bin could put back an older signed map, which the node takes at its
+// next start and runs until a peer hands it the newer one (a running node refuses
+// anything older than what it has, a starting one has only the file). Nobody else may read
+// the files, space/ or blobs/; plugins/ everybody may. A file that breaks this, or doesn't
+// read, is a [ConfigError], never taken for a missing one.
+//
+// A write goes to a new file, which is flushed and renamed: a crash leaves the old file or
+// the new one.
+package folder
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+
+	"github.com/KucherenkoIvan/thinkpol-vpn/keyfile"
+	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
+)
+
+const (
+	SpaceDir    = "space"
+	NodeKeyFile = "node.key"
+	TrustFile   = "space.pub"
+	MapFileName = "map.bin"
+
+	PreferencesFile = "preferences.pb"
+	JoinFile        = "join.json"
+	P2PFile         = "p2p.json"
+	SeedDir         = "seeds"
+)
+
+const keyFileLimit = 4 << 10
+
+// neverOnANode are files a space's admin keeps: a node holding one could sign its
+// space's maps, or connect as any node.
+var neverOnANode = []string{"space.key", "recovery.key", "link-secrets.json"}
+
+// ConfigError is what a node can't run from as it is, until somebody mends it.
+type ConfigError struct{ Err error }
+
+func (e *ConfigError) Error() string { return e.Err.Error() }
+func (e *ConfigError) Unwrap() error { return e.Err }
+
+// Folder locates a node's files.
+type Folder struct {
+	// Data is the data directory, Map the map's file: the node's owner may have it
+	// elsewhere than in space/.
+	Data, Map string
+}
+
+// In is the folder that has every file in the data directory.
+func In(data string) Folder {
+	return Folder{Data: data, Map: filepath.Join(data, SpaceDir, MapFileName)}
+}
+
+func (f Folder) space() string { return filepath.Join(f.Data, SpaceDir) }
+
+// Seeds is where whoever provisions a server puts its lists.
+func (f Folder) Seeds() string { return filepath.Join(f.space(), SeedDir) }
+
+// Space is what makes a machine a node of its space. Map is the envelope, unchecked.
+type Space struct {
+	Keys  keyfile.NodeKeys
+	Trust netmap.Trust
+	Map   []byte
+}
+
+// Contents are what a node starts from.
+type Contents struct {
+	Space
+	MapFile *MapFile
+	Choices *Choices
+	// Unexpected entries of the data directory and space/ are reported, not used.
+	Unexpected []string
+	// OwnMapUnused: the map is elsewhere but space/ holds a map.bin too.
+	OwnMapUnused bool
+}
+
+// Load changes nothing. lists is the directory the node's lists are in, checked here for the
+// node's owner to hear of it: a running node only logs a list it can't read or store.
+// others are the names of what else belongs in the data directory.
+func (f Folder) Load(lists string, others ...string) (Contents, error) {
+	var c Contents
+	data, err := OpenDir(f.Data)
+	if err != nil {
+		return c, fmt.Errorf("data directory: %w", err)
+	}
+	defer func() { _ = data.Close() }()
+	if err := c.checkNames(data, append(others, SpaceDir, PreferencesFile, JoinFile)...); err != nil {
+		return c, err
+	}
+	if c.Choices, err = readChoices(data); err != nil {
+		return c, err
+	}
+	if d, err := OpenPrivateDir(lists); err == nil {
+		_ = d.Close()
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return c, err
+	}
+
+	space, err := OpenPrivateDir(f.space())
+	if err != nil {
+		return c, fmt.Errorf("space directory: %w", err)
+	}
+	defer func() { _ = space.Close() }()
+	if err := c.checkNames(space, NodeKeyFile, TrustFile, MapFileName, P2PFile, SeedDir); err != nil {
+		return c, err
+	}
+	b, _, err := space.Read(NodeKeyFile, keyFileLimit)
+	if err != nil {
+		return c, err
+	}
+	if c.Keys, err = parseNodeKeys(filepath.Join(space.path, NodeKeyFile), b); err != nil {
+		return c, err
+	}
+	if b, _, err = space.Read(TrustFile, keyFileLimit); err != nil {
+		return c, err
+	}
+	if c.Trust, err = parseTrust(filepath.Join(space.path, TrustFile), b); err != nil {
+		return c, err
+	}
+	own := In(f.Data).Map
+	if _, err := os.Lstat(own); err == nil {
+		c.OwnMapUnused = !samePath(own, f.Map)
+	}
+	c.MapFile = f.MapFile()
+	c.Map, err = c.MapFile.Changed(true)
+	return c, err
+}
+
+func (c *Contents) checkNames(d *Dir, known ...string) error {
+	names, err := d.Names()
+	if err != nil {
+		return err
+	}
+	for _, name := range names {
+		path := filepath.Join(d.path, name)
+		switch {
+		case slices.Contains(neverOnANode, name):
+			return &ConfigError{fmt.Errorf("%s: a space's private keys have no place on a node; remove the file and keep it where maps are built", path)}
+		case !slices.Contains(known, name):
+			c.Unexpected = append(c.Unexpected, path)
+		}
+	}
+	return nil
+}
+
+func samePath(a, b string) bool {
+	a, errA := filepath.Abs(a)
+	b, errB := filepath.Abs(b)
+	return errA == nil && errB == nil && a == b
+}
+
+// Save makes the machine a node of s, the map last: until it is there, a start is no
+// node's.
+func (f Folder) Save(s Space) error {
+	for _, file := range []struct {
+		path string
+		data []byte
+	}{
+		{filepath.Join(f.space(), NodeKeyFile), nodeKeyText(s.Keys)}, {filepath.Join(f.space(), TrustFile), trustText(s.Trust)}, {f.Map, s.Map},
+	} {
+		if err := write(file.path, file.data); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// write makes the directory too.
+func write(path string, data []byte) error {
+	d, err := MakeDir(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	defer func() { _ = d.Close() }()
+	return d.Write(filepath.Base(path), data)
+}
+
+// remove is nil where there is no such file.
+func remove(path string) error {
+	d, err := OpenDir(filepath.Dir(path))
+	if err == nil {
+		err = d.Remove(filepath.Base(path))
+		_ = d.Close()
+	}
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	return err
+}
+
+// ReadHanded reads the three files from a directory somebody handed over, which is nobody's
+// to trust yet.
+func ReadHanded(dir string) (Space, error) {
+	var s Space
+	key, err := os.ReadFile(filepath.Join(dir, NodeKeyFile))
+	if err != nil {
+		return s, err
+	}
+	if s.Keys, err = parseNodeKeys(filepath.Join(dir, NodeKeyFile), key); err != nil {
+		return s, err
+	}
+	trust, err := os.ReadFile(filepath.Join(dir, TrustFile))
+	if err != nil {
+		return s, err
+	}
+	if s.Trust, err = parseTrust(filepath.Join(dir, TrustFile), trust); err != nil {
+		return s, err
+	}
+	s.Map, err = os.ReadFile(filepath.Join(dir, MapFileName))
+	return s, err
+}

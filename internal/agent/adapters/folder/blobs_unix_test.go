@@ -1,6 +1,6 @@
 //go:build unix
 
-package agent
+package folder
 
 import (
 	"log/slog"
@@ -14,11 +14,10 @@ import (
 // The blob store follows every place's rules: its files are
 // private, and nothing behind a symlink or in a directory others can
 // write is read or written.
-func TestDiskBlobsAreCheckedAsEveryPlace(t *testing.T) {
-	s := newTestSpace(t)
-	ru, ref := s.withList(t, "ru", "192.0.2.0/24")
-	bd := located(s.nodeDir(t, s.b, 1)).blobDir()
-	d := diskBlobs{dir: bd, log: slog.New(slog.DiscardHandler)}
+func TestTheCacheIsCheckedAsEveryPlace(t *testing.T) {
+	ru, ref := newList(t, "ru", "192.0.2.0/24")
+	bd := filepath.Join(trusteddirtest.TempDir(t), "blobs")
+	d := Cache{Dir: bd, Log: slog.New(slog.DiscardHandler)}
 	if err := d.Save(ref, ru); err != nil {
 		t.Fatal(err)
 	}

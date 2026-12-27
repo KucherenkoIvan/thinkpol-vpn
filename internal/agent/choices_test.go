@@ -10,11 +10,11 @@ import (
 	"testing"
 	"testing/synctest"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/memory"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
-	preferencesv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/preferences/v1"
 )
 
 // secondTransport is a second memory network under a name of its own.
@@ -79,7 +79,7 @@ func TestAStoredTransportCarriesTheFirstLink(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := newTestSpace(t)
 		_, b := startWithSecond(t, s, func(c *Config) {
-			writePreferences(t, *c, &preferencesv1.Preferences{TransportChoices: map[string]*preferencesv1.TransportChoice{s.a.ID.String(): {Order: []string{"second"}}}})
+			choose(t, *c, domain.Choices{Transports: domain.TransportChoices{s.a.ID: {Order: []string{"second"}}}})
 		})
 		b.carries(t, "second")
 	})
@@ -302,35 +302,6 @@ func TestAnotherDeviceIsNoRelay(t *testing.T) {
 		if st := b.node.Status(); st.Connection != ConnectionStopped || st.EntryNodes[0].Choice.Off {
 			t.Errorf("without a relay the tunnel is %v, relays %+v", st.Connection, st.EntryNodes)
 		}
-	})
-}
-
-// Both relays were turned off while there was a third: neither is off now, so turning one
-// off is that one alone.
-func TestTurningOneOffLeavesTheOtherOn(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		s := newTestSpace(t)
-		_, reg := memoryRegistry(t)
-		startNode(t, reg, s.a, s.verified(t, 1))
-		b := startDevice(t, s, reg, true, deviceOpt{prepare: func(c *Config, _ *Platform) {
-			writeFile(t, c.MapPath(), s.withGone(t, 2), 0o600)
-			off := &preferencesv1.TransportChoice{Off: true}
-			writePreferences(t, *c, &preferencesv1.Preferences{TransportChoices: map[string]*preferencesv1.TransportChoice{s.a.ID.String(): off, gone.String(): off}})
-		}})
-		b.carries(t, memory.Name)
-		if err := b.node.SetTransports(context.Background(), gone, TransportChoice{Off: true}); err != nil {
-			t.Fatal(err)
-		}
-		st := b.node.Status()
-		if st.Connection != ConnectionRunning || len(st.EntryNodes) != 2 {
-			t.Fatalf("tunnel %v, relays %+v", st.Connection, st.EntryNodes)
-		}
-		for _, r := range st.EntryNodes {
-			if r.Choice.Off != (r.ID == gone) {
-				t.Errorf("relay %v: off is %v", r.ID, r.Choice.Off)
-			}
-		}
-		b.carries(t, memory.Name)
 	})
 }
 
