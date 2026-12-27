@@ -8,8 +8,8 @@ repo: thinkpol-vpn
 size: L
 depends_on: [TP-395]
 refs: [docs/design/overlay.md#node-agent]
-owner: ""
-branch: ""
+owner: agent-tp-384
+branch: tp-384-membership-and-connection
 ---
 
 ## Goal
@@ -36,3 +36,4 @@ The states and what leads between them stand in one table of the domain's `doc.g
 ## Log
 - 2026-12-27 created in backlog
 - 2026-12-27 rewritten to the plan the owner approved (go-kernel's layout for the agent, step by step)
+- 2026-12-27 backlog → in-progress — owner: agent-tp-384, branch: tp-384-membership-and-connection
