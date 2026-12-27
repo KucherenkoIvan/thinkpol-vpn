@@ -162,7 +162,7 @@ func (f *fixture) route(name string) Route {
 	case name == "blocked.example":
 		return Route{Kind: RouteBlock}
 	}
-	return Route{Kind: RouteTunnel, Via: []netip.Addr{loopback}}
+	return Route{Kind: RouteTunnel, Via: loopback}
 }
 
 func (f *fixture) ask(t *testing.T, network, name string, qtype uint16, edit ...func(*dns.Msg)) *dns.Msg {
@@ -172,7 +172,7 @@ func (f *fixture) ask(t *testing.T, network, name string, qtype uint16, edit ...
 	for _, e := range edit {
 		e(m)
 	}
-	c := &dns.Client{Net: network, Timeout: 5 * time.Second}
+	c := &dns.Client{Net: network, Timeout: 2 * exitTimeout}
 	r, _, err := c.Exchange(m, net.JoinHostPort("127.0.0.1", strconv.Itoa(int(f.port))))
 	if err != nil {
 		t.Fatalf("%s %s: %v", network, name, err)
@@ -322,7 +322,7 @@ func TestFailingUpstreamsAreSkipped(t *testing.T) {
 	f := newFixture(t, Options{Upstreams: []netip.AddrPort{
 		netip.MustParseAddrPort("127.0.0.1:1"), // nothing there
 		broken.addrPort(),
-	}, Timeout: 300 * time.Millisecond})
+	}})
 	if r := f.ask(t, "udp", "direct.example.", dns.TypeA); !slices.Equal(answers(r), []string{"198.51.100.1"}) {
 		t.Errorf("answer %v %v", dns.RcodeToString[r.Rcode], answers(r))
 	}
@@ -453,7 +453,7 @@ func TestReverseNamesFollowTheirAddress(t *testing.T) {
 		if a == netip.MustParseAddr("192.0.2.1") {
 			return Route{Kind: RouteDirect}
 		}
-		return Route{Kind: RouteTunnel, Via: []netip.Addr{loopback}}
+		return Route{Kind: RouteTunnel, Via: loopback}
 	}
 	f.srv.Update(cfg)
 	f.ask(t, "udp", "1.2.0.192.in-addr.arpa.", dns.TypePTR)

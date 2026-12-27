@@ -99,6 +99,19 @@ func TestTheAskedServersAnswerIsAccepted(t *testing.T) {
 	}
 }
 
+func TestALostQueryIsSentAgain(t *testing.T) {
+	var lost atomic.Bool
+	u := startHandUpstream(t, func(pc *net.UDPConn, from netip.AddrPort, q *dns.Msg) {
+		if lost.CompareAndSwap(false, true) {
+			return
+		}
+		send(pc, from, answerA(q, "192.0.2.1"))
+	}, "192.0.2.2")
+	if got := askUpstream(t, u); !slices.Equal(got, []string{"192.0.2.1"}) || u.tcpAsked.Load() != 0 {
+		t.Errorf("answer %v, asked %d times over TCP", got, u.tcpAsked.Load())
+	}
+}
+
 // A spoofer that sees the query answers first, with the right ID and
 // question, from another port: the answer is not taken, and as it never
 // reaches the query's socket it doesn't count as a guess either.

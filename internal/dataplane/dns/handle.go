@@ -120,6 +120,9 @@ func (s *Server) reverseRoute(cfg *Config, req *dns.Msg, p netip.Prefix, full bo
 type upstreamSet struct {
 	servers []netip.AddrPort
 	control func(string, string, syscall.RawConn) error
+	timeout time.Duration // of one server
+	// direct is the list servers is from, nil for an exit node.
+	direct *[]netip.AddrPort
 }
 
 // pickUpstreams returns false for a route that blocks the query.
@@ -127,14 +130,12 @@ func (s *Server) pickUpstreams(route Route) (upstreamSet, bool) {
 	switch route.Kind {
 	case RouteDirect:
 		s.n.direct.Add(1)
-		return upstreamSet{servers: *s.upstreams.Load(), control: s.opts.Control}, true
+		direct := s.upstreams.Load()
+		return upstreamSet{servers: *direct, control: s.opts.Control, timeout: upstreamTimeout, direct: direct}, true
 	case RouteTunnel:
 		s.n.tunnel.Add(1)
-		var servers []netip.AddrPort
-		for _, a := range route.Via {
-			servers = append(servers, netip.AddrPortFrom(a, s.opts.TunnelPort))
-		}
-		return upstreamSet{servers: servers, control: s.opts.TunnelControl}, true
+		servers := []netip.AddrPort{netip.AddrPortFrom(route.Via, s.opts.TunnelPort)}
+		return upstreamSet{servers: servers, control: s.opts.TunnelControl, timeout: exitTimeout}, true
 	}
 	s.n.blocked.Add(1)
 	return upstreamSet{}, false
@@ -171,8 +172,13 @@ func (s *Server) forward(req *dns.Msg, src netip.Addr, name string, route Route,
 	// Only our own EDNS record: none of the client's options (its subnet,
 	// cookies) travel upstream.
 	out.SetEdns0(upstreamUDPSize, do)
-	resp := s.exchange(out, ups.servers, ups.control)
-	if resp == nil || resp.Rcode == dns.RcodeServerFailure {
+	resp := s.askInOrder(out, ups)
+	failed := resp == nil || resp.Rcode == dns.RcodeServerFailure
+	if len(ups.servers) > 0 {
+		// An exit node says SERVFAIL when its own upstreams are silent.
+		s.recent.add(time.Now(), !failed || resp != nil && ups.direct != nil)
+	}
+	if failed {
 		s.n.failed.Add(1)
 		return reply(req, dns.RcodeServerFailure)
 	}
@@ -180,17 +186,22 @@ func (s *Server) forward(req *dns.Msg, src netip.Addr, name string, route Route,
 	return resp
 }
 
-// exchange returns nil if no server answered.
-func (s *Server) exchange(m *dns.Msg, servers []netip.AddrPort, control func(string, string, syscall.RawConn) error) *dns.Msg {
+// askInOrder returns nil if no server answered.
+func (s *Server) askInOrder(m *dns.Msg, ups upstreamSet) *dns.Msg {
 	var last *dns.Msg
-	for _, srv := range servers {
-		r, err := exchangeWith(m, srv, control, s.opts.Timeout)
+	var silent []netip.AddrPort
+	for _, srv := range ups.servers {
+		r, err := s.exchange(m, srv, ups.control, ups.timeout)
 		if err != nil {
+			silent = append(silent, srv)
 			continue
 		}
 		if r.Rcode == dns.RcodeServerFailure || r.Rcode == dns.RcodeRefused {
 			last = r
 			continue
+		}
+		if ups.direct != nil && len(silent) > 0 {
+			s.askLast(ups.direct, silent)
 		}
 		return r
 	}
@@ -199,6 +210,16 @@ func (s *Server) exchange(m *dns.Msg, servers []netip.AddrPort, control func(str
 		last.Rcode = dns.RcodeServerFailure
 	}
 	return last
+}
+
+// askLast moves the silent ones of list behind the others, unless another
+// query or SetUpstreams changed the upstreams meanwhile.
+func (s *Server) askLast(list *[]netip.AddrPort, silent []netip.AddrPort) {
+	order := slices.DeleteFunc(slices.Clone(*list), func(a netip.AddrPort) bool { return slices.Contains(silent, a) })
+	order = append(order, silent...)
+	if s.upstreams.CompareAndSwap(list, &order) && order[0] != (*list)[0] {
+		s.opts.Log.Info("DNS: the first upstream is silent, another one is asked first now", "silent", (*list)[0], "first", order[0])
+	}
 }
 
 func reply(req *dns.Msg, rcode int) *dns.Msg {
@@ -333,10 +354,5 @@ func routeKey(r Route) string {
 	if r.Kind != RouteTunnel {
 		return strconv.Itoa(int(r.Kind))
 	}
-	var b strings.Builder
-	b.WriteString("t")
-	for _, a := range r.Via {
-		b.WriteString(" " + a.String())
-	}
-	return b.String()
+	return "t " + r.Via.String()
 }

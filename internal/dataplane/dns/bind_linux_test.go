@@ -7,7 +7,6 @@ import (
 	"os/exec"
 	"slices"
 	"testing"
-	"time"
 
 	"github.com/miekg/dns"
 )
@@ -30,7 +29,7 @@ func TestTunnelQueriesLeaveThroughTheirInterfaceOnly(t *testing.T) {
 		ifc     string
 		answers bool
 	}{{"lo", true}, {"tpdns0", false}} {
-		f := newFixture(t, Options{TunnelControl: BindToInterface(tc.ifc), Timeout: 500 * time.Millisecond})
+		f := newFixture(t, Options{TunnelControl: BindToInterface(tc.ifc)})
 		r := f.ask(t, "udp", "foreign.example.", dns.TypeA)
 		if got := slices.Equal(answers(r), []string{"203.0.113.1"}); got != tc.answers {
 			t.Errorf("bound to %s: %v %v", tc.ifc, dns.RcodeToString[r.Rcode], answers(r))

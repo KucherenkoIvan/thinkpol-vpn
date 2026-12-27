@@ -208,6 +208,7 @@ type dnsResolver struct {
 }
 
 func (r dnsResolver) Update(c dataplane.ResolverConfig) { r.s.Update(r.config(c)) }
+func (r dnsResolver) Unanswered() bool                  { return r.s.Unanswered() }
 
 func (r dnsResolver) config(c dataplane.ResolverConfig) dns.Config {
 	if r.scope == routetable.ModeLAN {
