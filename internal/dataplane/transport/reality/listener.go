@@ -451,6 +451,8 @@ func (l *listener) realityConfig(sh sealedHello, dial func(ctx context.Context, 
 	}
 }
 
+var errNoTLS13 = errors.New("doesn't speak TLS 1.3")
+
 // verifyTarget completes a TLS 1.3 handshake with the target for each server name.
 // REALITY's own detection stores the same empty result for a target whose certificate
 // doesn't verify as for one that can't be reached, and the target would then be imitated
@@ -468,7 +470,7 @@ func verifyTarget(ctx context.Context, dest string, names map[string]bool, roots
 		// crypto/tls has no typed error for a version mismatch; both its own and
 		// the target's (an alert) say "protocol version".
 		if err != nil && strings.Contains(err.Error(), "protocol version") {
-			return fmt.Errorf("reality: target %s for %q doesn't speak TLS 1.3: %w", dest, name, err)
+			return fmt.Errorf("reality: target %s for %q %w: %w", dest, name, errNoTLS13, err)
 		}
 		if err != nil {
 			return fmt.Errorf("reality: target %s for %q: %w", dest, name, err)

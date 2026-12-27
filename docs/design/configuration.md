@@ -20,7 +20,7 @@ Each is wiped for its own reason, and wiping one never touches another.
 
 | Kind | Files | Linux | macOS | Written by | Wiping it means |
 |---|---|---|---|---|---|
-| Config | `config.json` | `/etc/thinkpol/` | `/private/etc/thinkpol/` | the node's owner: by hand, `config init`, `plugin add` or `remove`, or `service install`; the agent only as it joins a space by a join link and finds none | no start until there is a new one |
+| Config | `config.json` | `/etc/thinkpol/` | `/private/etc/thinkpol/` | the node's owner: by hand, `config init`, `config allow`, `plugin add` or `remove`, or `service install`; the agent only as it joins a space by a join link and finds none | no start until there is a new one |
 | Space | `node.key`, `space.pub`, `map.bin`, `seeds/` on a node that runs closed off, and `p2p.json`: how p2p links were last reached, used for a day, the node's own to write | `/var/lib/thinkpol/space/` | `/private/var/lib/thinkpol/space/` | whoever provisions the node, or the service as it [joins by a link](control-plane.md#a-device-joins-by-a-link) | leaving the space |
 | Preferences | `preferences.pb` | `/var/lib/thinkpol/` | `/private/var/lib/thinkpol/` | the service | every choice back to its default |
 | Cache, none on a node that runs closed off | `blobs/` | `/var/cache/thinkpol/` | `/private/var/db/thinkpol-cache/` | the agent | nothing: fetched again from peers |
@@ -47,6 +47,8 @@ A setting comes from the first of these that has it: a flag on `up`, `config.jso
 **No `config.json` exits 78,** unless the machine is in no space yet: then `up` waits for `thinkpol join <join link>`, and joining writes the file, mode `tunnel`, or `lan` when the tunnel wasn't asked for. A file that is there stays as it is: the mode and the kill switch asked for go into the member's [preferences](#preferencespb), and a link whose transport it doesn't list is refused (`config_differs`). `up -no-config` runs without one on purpose: the flags over the defaults, in mode `tunnel` with every transport; with `-isolation` the transports still have to be given. It is refused beside a file.
 
 **`thinkpol config init -mode tunnel|lan`**, or **`-isolation container|supervisor`** for a node that runs closed off, writes a file with every key that has a default, and never over one. It allows ingress, relay and egress only by `-allow`. With `-isolation` it needs `-transports`, and a bare host takes only `supervisor`. `service install` takes the same flags and passes them on when there is no file. **`thinkpol config check`** exits 78 on what `up` would refuse in the file and the flags; it doesn't check the other places or the rest of the host.
+
+**`thinkpol config allow <list>|none`** makes `ingress`, `relay` and `egress` what is listed of them and leaves the rest of the file as it is; without a list it prints what is allowed, or the mode of a node that has one. Such a node is refused a list.
 
 **`thinkpol plugin add <program>` and `plugin remove <name>`** change one transport's entry and leave the rest of the file as it is ([plugins](transports.md#transport-plugins)). A file that `up` would refuse isn't written: the last transport can't be removed, and a node with isolation `supervisor` gets no plugin.
 

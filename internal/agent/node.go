@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"math/rand/v2"
 	"net/netip"
@@ -160,7 +161,9 @@ func PrepareService(at Config, init *ConfigInit) (closedOff bool, note string, e
 	}
 	if OutsideSpace(cfg) {
 		note = strings.TrimPrefix(note+"\nin no space yet: thinkpol join <join link> joins one", "\n")
-	} else if _, err := LoadState(cfg); err != nil {
+	} else if _, err := LoadState(cfg); AwaitsMap(cfg) && errors.Is(err, fs.ErrNotExist) {
+		note = strings.TrimPrefix(note+"\nno map yet: it waits for the first one", "\n")
+	} else if err != nil {
 		return false, "", err
 	}
 	if file != nil {

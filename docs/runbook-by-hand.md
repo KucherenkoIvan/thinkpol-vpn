@@ -145,9 +145,15 @@ connect-on-boot on|off`, run by a member of the `thinkpol` group without
 root, from the next boot (off by default). Both refuse
 while an agent you started by hand holds the host lock: stop it first. Package `agent/service` has the unit and why it is so.
 
-When systemd captures the agent's stderr, journald stores it on disk;
-keeping the journal volatile is part of provisioning (TP-038), not of this
-runbook.
+When systemd captures the agent's stderr, journald stores it on disk. The admin
+app keeps the journal in memory on a machine it sets up; by hand, put
+`Storage=volatile` and `ForwardToSyslog=no` under `[Journal]` in a file in
+`/etc/systemd/journald.conf.d/` and restart `systemd-journald`, before thinkpol
+first starts.
+
+Without a map yet, a service with its keys waits: put `space/map.bin` there (a new
+file, then renamed) and `systemctl reload thinkpol`. `thinkpol node keys <
+space.pub` makes a node's keys in place.
 
 ## Names and the short command
 

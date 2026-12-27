@@ -46,7 +46,7 @@ type Definition struct {
 	Binary string
 	// CrashTrace is where a device's agent's stderr is appended; "" for a
 	// server, whose stderr is the manager's: nowhere under launchd, the
-	// journal under systemd (RESIDUAL-RISKS.md RR40).
+	// journal under systemd.
 	CrashTrace string
 	// GroupID is Group's, as System.EnsureGroup returned it.
 	GroupID string
@@ -167,7 +167,7 @@ StandardError=journal
 }
 
 // systemdStderr uses append: because truncate: would empty the trace before the
-// agent reads it. A server's stderr stays the journal (RESIDUAL-RISKS.md RR40).
+// agent reads it. A server's stderr stays the journal.
 func systemdStderr(crashTrace string) string {
 	if crashTrace == "" {
 		return ""

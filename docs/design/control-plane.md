@@ -87,13 +87,13 @@ Approved by the owner on 2026-12-27; TP-038 builds it.
 
 - **Through the computer's own `ssh`,** with the admin's keys and settings. The app never sees a key or a password. A machine that only knows a password needs one command first, which the window shows.
 - **It looks before it changes anything:** the system, the rights, the clock, whether the port is free.
-- **The five switches** ([one rank of nodes](nodes.md)) are one list in the same window: ingress, relay, egress, LAN, tunnel (owner, 2026-12-27). None is on beforehand, and `Set up` waits until one is. The address, the port and the site are asked for only with ingress on. The machine's `config.json` allows ingress, relay and egress exactly as picked, so a stolen signing key can't make it an exit. Another one later is picked in the app too, which changes both the machine and the map.
-- **The admin types the site,** and the machine checks from where it stands that the site fits. The app offers no list: the same few sites on many nodes would give them away (RR32).
-- **Set up** installs thinkpol as a system service, never in a container, has the machine make its own keys, keeps the system's journal in memory (RR40), and starts thinkpol with the system.
+- **The five switches** ([one rank of nodes](nodes.md)) are one list in the same window: ingress, relay, egress, LAN, tunnel (owner, 2026-12-27). None is on beforehand, and `Set up` waits until one is. The address, the port and the site are asked for only with ingress on. The machine's `config.json` allows ingress, relay and egress exactly as picked, so a stolen signing key can't make it an exit. Another one later is picked in the app too, which changes both the machine and the map. One turned off leaves the map first, and `config.json` once that map is out and the machine is reached.
+- **The admin types the site,** and the machine checks from where it stands that the site fits. The app offers no list: the same few sites on many nodes would give them away.
+- **Set up** installs thinkpol as a system service, never in a container, has the machine make its own keys, keeps the system's journal in memory, and starts thinkpol with the system.
 - **Every step can run again.** After a connection that broke half way `Go on` continues, and the same button repairs the node later. Keys that are there stay.
 - **The first map goes over SSH,** since the node is nobody's peer yet. The next ones come by themselves.
 - **Until thinkpol comes as a download** (TP-360) the app brings the Linux build along.
-- **Not in the first version:** updating thinkpol on a node, `sudo` with a password, moving a node to another machine with its keys, anything but Linux, a machine without a public address.
+- **Not in the first version:** tunnel (the answers to the admin's `ssh` would go through the space, and the app would lose the machine), updating thinkpol on a node, `sudo` with a password, moving a node to another machine with its keys, anything but Linux, a machine without a public address.
 
 ## Kernel usage
 

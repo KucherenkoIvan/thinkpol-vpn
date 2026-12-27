@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"io"
@@ -10,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"google.golang.org/grpc/grpclog"
@@ -165,4 +167,55 @@ func TestUpRoutesItsLog(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A service with its keys and no map waits, whatever its config.json allows, and starts
+// with the first map once told to reload.
+func TestTheServiceWaitsForItsFirstMap(t *testing.T) {
+	keepUpGlobals(t)
+	state, _ := m0Node(t, "server-1")
+	writeConfigFile(t, state, serverSampleConfig)
+	if err := os.Remove(mapPath(state)); err != nil {
+		t.Fatal(err)
+	}
+	args := at(state, "-api-socket", filepath.Join(state, "api.sock"))
+	if err := runUp(t.Context(), env{stdout: io.Discard, stderr: io.Discard}, args); err == nil {
+		t.Fatal("run by hand it starts without a map")
+	}
+	logged, stderr := io.Pipe()
+	waits := make(chan struct{})
+	go func() {
+		in := bufio.NewScanner(logged)
+		for in.Scan() {
+			if strings.Contains(in.Text(), "waiting for the first one") {
+				waits <- struct{}{}
+			}
+		}
+	}()
+	ended := make(chan error, 1)
+	go func() {
+		ended <- runUp(context.Background(), env{stdout: io.Discard, stderr: stderr}, append(args, "-service"))
+	}()
+	reload := func() {
+		t.Helper()
+		if err := syscall.Kill(os.Getpid(), syscall.SIGHUP); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, again := range []func(){reload, func() {}} { // told to reload with nothing there yet
+		select {
+		case <-waits:
+			again()
+		case err := <-ended:
+			t.Fatalf("it doesn't wait: %v", err)
+		}
+	}
+	if err := os.WriteFile(mapPath(state), []byte("not a map"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	reload()
+	if err := <-ended; !isPrepareError(err) {
+		t.Errorf("with a map there it ended with %v, not by reading it", err)
+	}
+	_ = stderr.Close()
 }
