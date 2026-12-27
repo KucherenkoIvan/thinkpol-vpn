@@ -227,7 +227,7 @@ func (s *Supervisor) updateWorkers(spaces []Space) (before map[*worker]spaceEgre
 		if w, ok := s.workers[sp.ID]; ok {
 			w.inbound = sp.Inbound
 			w.setEgress(sp.Egress, sp.Dials)
-			w.setConfig(sp.Config, sp.Seeds)
+			w.setConfig(sp.Config, sp.Seeds, sp.Networks)
 			continue
 		}
 		slot := 0
@@ -278,7 +278,7 @@ func forwardingWanted(st tableState) [2]bool {
 		if st.uplink == "" {
 			continue
 		}
-		for _, d := range r.dials {
+		for _, d := range slices.Concat(r.dials, r.learned) {
 			if d.Address.Addr().Unmap().Is4() {
 				want[0] = true
 			} else {

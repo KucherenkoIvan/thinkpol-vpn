@@ -38,6 +38,9 @@ import (
 //	      iifname != tp-space* oifname != tp-space* meta nfproto <family> drop }
 //	  chain space_out {
 //	    per slot: iifname tp-spaceN ct state new ct count over <MaxFlowsPerSpace> drop
+//	    per slot and learned address (grants): iifname tp-spaceN oifname <uplink> daddr A
+//	              meta l4proto udp th sport <the worker's> th dport P
+//	              ct original saddr <the slot's transit address> accept
 //	    daddr in EgressAllowed goto space_accept
 //	    daddr in egressBlocked or a transit range drop
 //	    goto space_accept }
@@ -115,6 +118,8 @@ type slotRule struct {
 	// egress are the families granted and carried by the exit.
 	egress [2]bool
 	dials  []Dial
+	// learned are the direct ways' (grants).
+	learned []Dial
 }
 
 type tableState struct {
@@ -145,12 +150,13 @@ func (s *Supervisor) tableState() tableState {
 	for _, w := range s.workers {
 		grant, dials := w.egressRules()
 		st.rules = append(st.rules, slotRule{
-			link:   w.link,
-			src:    [2]netip.Addr{w.transit.space[0].Addr(), w.transit.space[1].Addr()},
-			gw:     [2]netip.Addr{w.transit.root[0].Addr(), w.transit.root[1].Addr()},
-			zone:   slotZone(w.slot),
-			egress: s.effective(grant),
-			dials:  dials,
+			link:    w.link,
+			src:     [2]netip.Addr{w.transit.space[0].Addr(), w.transit.space[1].Addr()},
+			gw:      [2]netip.Addr{w.transit.root[0].Addr(), w.transit.root[1].Addr()},
+			zone:    slotZone(w.slot),
+			egress:  s.effective(grant),
+			dials:   dials,
+			learned: w.learned(),
 		})
 	}
 	return st
@@ -300,6 +306,15 @@ func (r *rules) addSpaceOut(st tableState) {
 		for _, sr := range st.rules {
 			r.add(r.spaceOut, drop(all(linkExact(expr.MetaKeyIIFNAME, sr.link), ctState(expr.CtStateBitNEW),
 				[]expr.Any{&expr.Connlimit{Count: uint32(st.maxFlows), Flags: connlimitOver}}))...)
+		}
+	}
+	for _, sr := range st.rules {
+		if st.uplink == "" {
+			break
+		}
+		for _, d := range sr.learned {
+			r.add(r.spaceOut, all(linkExact(expr.MetaKeyIIFNAME, sr.link), linkExact(expr.MetaKeyOIFNAME, st.uplink),
+				dialMatch(d), ctOriginal(st.unbound, expr.CtKeySRC, sr.src[0]), accept())...)
 		}
 	}
 	addRefusals(r.add, r.spaceOut, r.spaceAccept, st.egressAllowed, slices.Concat(egressBlocked, []netip.Prefix{st.transit4, st.transit6}))
@@ -455,19 +470,26 @@ func antiSpoof(link string, addr netip.Addr) []expr.Any {
 }
 
 // dialMatch is "daddr == d's address; meta l4proto == d's protocol; th dport
-// == d's port".
+// == d's port", and "th sport == d.From" if that is set.
 func dialMatch(d Dial) []expr.Any {
 	a := d.Address.Addr().Unmap()
 	proto := byte(unix.IPPROTO_UDP)
 	if d.Network == "tcp" {
 		proto = unix.IPPROTO_TCP
 	}
-	return append(daddrIn(netip.PrefixFrom(a, a.BitLen())),
+	m := append(daddrIn(netip.PrefixFrom(a, a.BitLen())),
 		&expr.Meta{Key: expr.MetaKeyL4PROTO, Register: 1},
 		&expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: []byte{proto}},
 		&expr.Payload{DestRegister: 1, Base: expr.PayloadBaseTransportHeader, Offset: 2, Len: 2},
 		&expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: binary.BigEndian.AppendUint16(nil, d.Address.Port())},
 	)
+	if d.From != 0 {
+		m = append(m,
+			&expr.Payload{DestRegister: 1, Base: expr.PayloadBaseTransportHeader, Offset: 0, Len: 2},
+			&expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: binary.BigEndian.AppendUint16(nil, d.From)},
+		)
+	}
+	return m
 }
 
 // clampMSS is "meta l4proto tcp; tcp flags & syn != 0; tcp option maxseg size set rt

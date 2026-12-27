@@ -21,7 +21,8 @@ import (
 //
 //	5310  the members' packets, where the mode can tell them from the dials
 //	5311  to a dial's address, protocol and port (as destination port, and as source
-//	      port for the reverse-path lookup of the answers): the main table
+//	      port for the reverse-path lookup of the answers): the main table;
+//	      a learned address's only with the worker's own port at this end
 //	5312  what else keeps the main table's routes, its default one aside
 //	5313  the members' packets, and what is from the interface's own addresses
 //
@@ -62,6 +63,7 @@ func exitRouting(m membersRouting, exit egress.Interface, dials []Dial, ipv6 boo
 		}
 		out, back := r, r
 		out.DstPort, back.SrcPort = d.Address.Port(), d.Address.Port()
+		out.SrcPort, back.DstPort = d.From, d.From
 		add(1, out, back)
 	}
 	add(2, m.main...)
@@ -98,7 +100,7 @@ func (s *Supervisor) routeExit() {
 	var dials []Dial
 	for _, w := range s.workers {
 		_, d := w.egressRules()
-		dials = append(dials, d...)
+		dials = append(append(dials, d...), w.learned()...)
 	}
 	exit, was := s.exit, s.routeErr
 	s.mu.Unlock()

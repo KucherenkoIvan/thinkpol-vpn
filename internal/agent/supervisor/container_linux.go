@@ -59,6 +59,8 @@ import (
 //	    oifname lo accept
 //	    meta oiftype none accept
 //	    ct state new ct count over <MaxFlowsPerSpace> drop
+//	    per learned address (grants): oifname <uplink> daddr A meta l4proto udp
+//	      th sport <the worker's> th dport P accept
 //	    daddr in EgressAllowed goto worker_accept
 //	    daddr in egressBlocked drop
 //	    goto worker_accept }
@@ -302,7 +304,7 @@ type containerState struct {
 	// egress are the families granted and carried; granted those granted,
 	// carried or not.
 	egress, granted [2]bool
-	dials           []Dial
+	dials, learned  []Dial
 	programs        []uint32
 	maxFlows        int
 	egressAllowed   []netip.Prefix
@@ -321,7 +323,7 @@ func (s *Supervisor) containerState() (containerState, error) {
 		}
 		st.uid = w.uid
 		grant, dials := w.egressRules()
-		st.egress, st.dials = s.effective(grant), dials
+		st.egress, st.dials, st.learned = s.effective(grant), dials, w.learned()
 		st.granted = [2]bool{grant.IPv4, grant.IPv6}
 	}
 	return st, nil
@@ -374,6 +376,11 @@ func buildContainerTable(st containerState) error {
 	add(workerOut, all(linkExact(expr.MetaKeyOIFNAME, "lo"), accept())...)
 	add(workerOut, all(toSpace, accept())...)
 	addFlowCap(add, workerOut, st.maxFlows)
+	if st.uplink != "" {
+		for _, d := range st.learned {
+			add(workerOut, all(linkExact(expr.MetaKeyOIFNAME, st.uplink), dialMatch(d), accept())...)
+		}
+	}
 	addRefusals(add, workerOut, workerAccept, st.egressAllowed, egressBlocked)
 	st.addAccepts(add, spaceAccept, workerAccept)
 	if len(st.programs) > 0 {

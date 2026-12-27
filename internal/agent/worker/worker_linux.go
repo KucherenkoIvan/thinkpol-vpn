@@ -59,6 +59,8 @@ func Run(ctx context.Context, space netmap.SpaceID, serve Serve) error {
 	defer shared.update(nil)
 	ch := channels{config: make(chan []byte, 1), listeners: make(chan []SharedListener, 1), counters: make(chan ipc.SharedCounters, 1), reports: make(chan struct{}, 1), programs: make(chan Program, 64)}
 	seeds := NewSeeds()
+	directs := &directs{control: control, waiting: map[uint64]chan string{}}
+	ch.direct = directs.answered
 	go readControl(control, shared, ch, seeds, cancel)
 	go readData(data, shared, cancel)
 
@@ -74,6 +76,7 @@ func Run(ctx context.Context, space netmap.SpaceID, serve Serve) error {
 		ReportAsked:    ch.reports,
 		Report:         func(b []byte) error { return control.Send(ipc.Message{Kind: ipc.KindReport, Payload: b}) },
 		HandMap:        func(envelope []byte) error { return handMap(control, envelope) },
+		AllowDirect:    directs.allow,
 		Programs:       ch.programs,
 		Seeds:          seeds,
 	})
@@ -116,6 +119,7 @@ type channels struct {
 	counters  chan ipc.SharedCounters
 	reports   chan struct{}
 	programs  chan Program
+	direct    func(ipc.Direct)
 }
 
 // latest replaces a pending value the serve loop hasn't taken. Only the
@@ -204,6 +208,13 @@ func deliver(m ipc.Message, control *ipc.Conn, shared *sharedListeners, ch chann
 		latest(ch.counters, c)
 	case ipc.KindProgram:
 		return deliverProgram(m, ch.programs)
+	case ipc.KindDirect:
+		m.CloseFiles()
+		d, err := ipc.DecodeDirect(m)
+		if err != nil {
+			return fmt.Errorf("worker: %w", err)
+		}
+		ch.direct(d)
 	case ipc.KindReport:
 		m.CloseFiles()
 		latest(ch.reports, struct{}{})
