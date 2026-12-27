@@ -52,9 +52,9 @@ func startUpEnv(t *testing.T, n *lab.Node, env string, args ...string) *lab.Proc
 // kind in the map (TP-111).
 func configure(t *testing.T, n *lab.Node, over ...string) {
 	t.Helper()
-	base := `{"mode": "tunnel", "transports": {"reality": {}, "udp": {}}}`
+	base := `{"mode": "tunnel", "transports": {"reality": {}, "udp": {}, "direct": {}}}`
 	if strings.HasPrefix(n.Name, "server-") {
-		base = `{"mode": "server", "server": {"isolation": "supervisor", "ingress": {}, "relay": {}, "egress": {}}, "transports": {"reality": {}, "udp": {}}}`
+		base = `{"mode": "server", "server": {"isolation": "supervisor", "ingress": {}, "relay": {}, "egress": {}}, "transports": {"reality": {}, "udp": {}, "direct": {}}}`
 	}
 	var config map[string]any
 	for _, s := range append([]string{base}, over...) {
