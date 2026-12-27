@@ -165,7 +165,7 @@ func TestParseUpstream(t *testing.T) {
 // worker's egress; with dns_upstream, the configured ones. The uplink
 // here carries neither family, so the static order stands.
 func TestAWorkerResolvesThroughTheDefaultPublicUpstreams(t *testing.T) {
-	s := &serverSpaces{dns: true, maps: usecases.MapCommands{Member: resolving(t, false)}}
+	s := &serverSpaces{dns: true, maps: &usecases.MapCommands{Member: resolving(t, false)}}
 	want := []netip.AddrPort{
 		netip.MustParseAddrPort("9.9.9.9:53"),
 		netip.MustParseAddrPort("1.1.1.1:53"),
@@ -209,7 +209,7 @@ func TestTheDefaultUpstreamsFollowTheUplinkFamily(t *testing.T) {
 		{"no uplink", supervisor.EgressInfo{Err: "no default route"}, static},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			s := &serverSpaces{dns: true, maps: usecases.MapCommands{Member: resolving(t, false)}}
+			s := &serverSpaces{dns: true, maps: &usecases.MapCommands{Member: resolving(t, false)}}
 			if got := s.workerUpstreams(tc.egress); !slices.Equal(got, tc.want) {
 				t.Fatalf("%s: %v, want %v", tc.name, got, tc.want)
 			}
@@ -230,7 +230,7 @@ func exitSpaces(t *testing.T, ups ...netip.AddrPort) (*serverSpaces, *bytes.Buff
 	t.Helper()
 	var buf bytes.Buffer
 	// A server serving its map: its health is the upstreams'.
-	s := &serverSpaces{dns: true, report: &report{isolation: supervisor.IsolationContainer, conn: ConnectionServing}, maps: usecases.MapCommands{Member: resolving(t, true)}, dnsUpstreams: ups}
+	s := &serverSpaces{dns: true, report: &report{isolation: supervisor.IsolationContainer, conn: ConnectionServing}, maps: &usecases.MapCommands{Member: resolving(t, true)}, dnsUpstreams: ups}
 	s.log = slog.New(slog.NewTextHandler(&buf, nil))
 	return s, &buf
 }
@@ -388,7 +388,7 @@ func TestAnUpstreamTheEgressRefusesIsNotAskedAndNamed(t *testing.T) {
 // resolver still gets none of them.
 func TestAServerWithoutEgressReportsNoRefusedUpstreams(t *testing.T) {
 	var buf bytes.Buffer
-	s := &serverSpaces{dns: true, report: &report{isolation: supervisor.IsolationContainer}, maps: usecases.MapCommands{Member: resolving(t, false)},
+	s := &serverSpaces{dns: true, report: &report{isolation: supervisor.IsolationContainer}, maps: &usecases.MapCommands{Member: resolving(t, false)},
 		dnsUpstreams: []netip.AddrPort{netip.MustParseAddrPort("192.168.1.53:53"), netip.MustParseAddrPort("9.9.9.9:53")}}
 	s.log = slog.New(slog.NewTextHandler(&buf, nil))
 	if got := s.workerUpstreams(supervisor.EgressInfo{}); !slices.Equal(got, []netip.AddrPort{netip.MustParseAddrPort("9.9.9.9:53")}) {
@@ -759,7 +759,7 @@ func TestAConfiguredUpstreamReachesTheRouteTableWithItsPort(t *testing.T) {
 		up := netip.MustParseAddrPort("[2001:db8::53]:5353")
 		b := startDevice(t, s, reg, true, deviceOpt{
 			prepare: func(c *Config, p *Platform) {
-				c.DNS, c.DNSUpstreams = true, []netip.AddrPort{up}
+				c.DNS, c.Defaults.DNSUpstreams = true, &[]netip.AddrPort{up}
 				p.NewRouteTable = func(*slog.Logger, routetable.Guard) (RouteEnforcer, error) { return table, nil }
 				p.SetSystemDNS = (&fakeSystem{}).Set
 			},
@@ -988,7 +988,7 @@ func TestAConfiguredUpstreamIsNoProblem(t *testing.T) {
 		b := startDevice(t, s, reg, true, deviceOpt{
 			prepare: func(c *Config, p *Platform) {
 				c.DNS = true
-				c.DNSUpstreams = []netip.AddrPort{netip.MustParseAddrPort("192.0.2.53:53")}
+				c.Defaults.DNSUpstreams = &[]netip.AddrPort{netip.MustParseAddrPort("192.0.2.53:53")}
 				p.SetSystemDNS = sys.Set
 				p.SystemUpstreams = func([]netip.Addr) ([]netip.Addr, error) { return nil, nil }
 			},

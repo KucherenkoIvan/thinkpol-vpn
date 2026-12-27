@@ -242,7 +242,7 @@ func (k *killSwitchKeeper) status(s domain.KillSwitchSettings, active bool) Kill
 }
 
 func (n *Node) killSwitchSettings() domain.KillSwitchSettings {
-	d := n.settings()
+	d := n.Settings()
 	return domain.KillSwitchSettings{On: d.KillSwitch, AllowLocalNetwork: d.AllowLocalNetwork, FailClosed: n.cfg.FailClosedAfterCrash,
 		SpaceSplitTunnel: d.Rules.SplitTunnel == rules.SplitTunnelSpace, LinksMarked: linksMarked, ModeLAN: d.Mode == domain.ModeLAN}
 }

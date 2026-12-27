@@ -2,8 +2,12 @@ package domain_test
 
 import (
 	"errors"
+	"maps"
+	"net/netip"
 	"reflect"
+	"slices"
 	"testing"
+	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/rules"
@@ -38,9 +42,45 @@ func TestAChoiceFallsBackToTheOwnersThenTheBuiltIn(t *testing.T) {
 		"a join, kill switch":   {domain.JoinRequest{Tunnel: true, KillSwitch: true}.Choices(), domain.Choices{}, domain.Settings{Mode: domain.ModeTunnel, KillSwitch: true}},
 		"a join without tunnel": {domain.JoinRequest{LAN: true, KillSwitch: true}.Choices(), domain.Choices{}, domain.Settings{Mode: domain.ModeLAN}},
 	} {
-		if got := domain.Settle(tc.member, tc.owner); !reflect.DeepEqual(got, tc.want) {
+		got := domain.Settle(tc.member, tc.owner, domain.Choices{})
+		got.Links, got.Sources = nil, nil
+		if !reflect.DeepEqual(got, tc.want) {
 			t.Errorf("%s: %+v, want %+v", name, got, tc.want)
 		}
+	}
+}
+
+// The space's default stands where neither the member nor config.json says, and the settings
+// say whose each one is.
+func TestTheSpacesDefaultComesLast(t *testing.T) {
+	upstream, minute := []netip.AddrPort{netip.MustParseAddrPort("192.0.2.53:53")}, &netmap.IdleCheck{Min: time.Minute, Max: time.Minute}
+	var s netmap.Section
+	s.Node.Defaults = netmap.Defaults{KillSwitch: new(true), AllowLocalNetwork: new(true), ConnectOnBoot: new(true), SplitTunnel: netmap.SplitTunnelOff, DNSUpstreams: upstream,
+		RedialInterval: new(time.Second), Links: map[string]netmap.LinkTiming{"udp": {WakeupLimit: new(8 * time.Second), IdleCheck: minute}, "reality": {IdleCheck: minute}}}
+	space := domain.SpaceChoices(s)
+
+	got := domain.Settle(domain.Choices{}, domain.Choices{}, space)
+	if !got.KillSwitch || !got.AllowLocalNetwork || !got.ConnectOnBoot || got.Rules.SplitTunnel != rules.SplitTunnelOff || !slices.Equal(got.DNSUpstreams, upstream) ||
+		got.RedialInterval != time.Second || !reflect.DeepEqual(got.Links, s.Node.Defaults.Links) {
+		t.Errorf("nobody chose: %+v", got)
+	}
+
+	fives := &netmap.IdleCheck{Min: 5 * time.Second, Max: 5 * time.Second}
+	got = domain.Settle(domain.Choices{KillSwitch: new(false), Exit: new("nl")},
+		domain.Choices{KillSwitch: new(true), AllowLocalNetwork: new(false), DNSUpstreams: new([]netip.AddrPort(nil)), Links: map[string]netmap.LinkTiming{"udp": {IdleCheck: fives}}}, space)
+	if got.KillSwitch || got.AllowLocalNetwork || got.DNSUpstreams != nil || got.Links["udp"].IdleCheck != fives || *got.Links["udp"].WakeupLimit != 8*time.Second {
+		t.Errorf("the space's went over the member's or config.json's: %+v", got)
+	}
+	want := map[string]domain.Source{
+		"kill_switch": domain.FromMember, "exit": domain.FromMember, "allow_local_network": domain.FromConfig, "dns.upstream": domain.FromConfig,
+		"connect_on_boot": domain.FromSpace, "split_tunnel": domain.FromSpace, "link_redial_interval_ms": domain.FromSpace, "mode": domain.BuiltIn, "routing_rules": domain.BuiltIn,
+		"transports.udp.idle_check": domain.FromConfig, "transports.udp.wakeup_limit_seconds": domain.FromSpace, "transports.reality.idle_check": domain.FromSpace,
+	}
+	if !maps.Equal(got.Sources, want) {
+		t.Errorf("sources %v, want %v", got.Sources, want)
+	}
+	if s.Node.Defaults.Links["udp"].IdleCheck != minute {
+		t.Error("settling changed the section")
 	}
 }
 

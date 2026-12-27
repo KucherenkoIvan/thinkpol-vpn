@@ -57,11 +57,12 @@ func (n *settingNode) SetConnectOnBoot(on bool) error {
 }
 
 // A setting is `<setting> [value]` (docs/design/api-overview.md,
-// "Verdicts"): with no value the command prints the setting alone, with
+// "Verdicts"): with no value the command prints the setting alone, and whose word it is if the agent says, with
 // one it sets it and prints the status that shows it.
 func TestASettingIsShownWithNoValueAndSetWithOne(t *testing.T) {
 	node := &settingNode{exitNode: exitNode{st: connectedDevice(t).st}}
 	node.st.KillSwitch.Enforced = true
+	node.st.Sources = map[string]domain.Source{"connect_on_boot": domain.FromSpace}
 	socket := serveStatus(t, node)
 	for _, c := range []struct {
 		setting    string
@@ -69,7 +70,7 @@ func TestASettingIsShownWithNoValueAndSetWithOne(t *testing.T) {
 		statusLine string            // the status line's head, which the value follows
 	}{
 		{"kill-switch", map[string]string{"off": "kill-switch: off, local network off\n", "on": "kill-switch: on, local network off (in place)\n"}, `kill switch: +`},
-		{"connect-on-boot", map[string]string{"off": "connect-on-boot: off\n", "on": "connect-on-boot: on\n"}, `connect-on-boot: +`},
+		{"connect-on-boot", map[string]string{"off": "connect-on-boot: off; from the space\n", "on": "connect-on-boot: on; from the space\n"}, `connect-on-boot: +`},
 	} {
 		for _, value := range []string{"off", "on", "off"} {
 			if code, stdout, stderr := runCLI(t, c.setting, "-socket", socket, value); code != exitOK || !regexp.MustCompile(`(?m)^`+c.statusLine+value+`\b`).MatchString(stdout) {

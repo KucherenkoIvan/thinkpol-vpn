@@ -185,7 +185,7 @@ func TestAnOverlayScopeDeviceRoutesTheOtherNodesAlone(t *testing.T) {
 			if k := b.node.Status().KillSwitch; k.On != on || k.Active || k.Error != "" || !k.Enforced {
 				t.Errorf("after %v: %+v", on, k)
 			}
-			if got := domain.Settle(storedChoices(t, b.node.cfg), domain.Choices{}).KillSwitch; got != on {
+			if got := domain.Settle(storedChoices(t, b.node.cfg), domain.Choices{}, domain.Choices{}).KillSwitch; got != on {
 				t.Errorf("stored %v after %v", got, on)
 			}
 		}
@@ -206,14 +206,15 @@ func TestAnOverlayScopeDeviceRoutesTheOtherNodesAlone(t *testing.T) {
 // the route table, but not with the node addresses alone, which leave
 // them to the OS's routing.
 func TestUpstreamSocketsFollowTheMode(t *testing.T) {
-	if (&DataPlane{RouteTable: true, Mode: routetable.ModeTunnel}).upstreamControl() == nil && (runtime.GOOS == "linux" || runtime.GOOS == "darwin") {
+	lan := domain.Settings{Mode: domain.ModeLAN}
+	if (&runner{dp: DataPlane{RouteTable: true}}).upstreamControl() == nil && (runtime.GOOS == "linux" || runtime.GOOS == "darwin") {
 		t.Error("route table, all routes: the upstreams' sockets get no Control")
 	}
-	for name, dp := range map[string]*DataPlane{
-		"mode lan":       {RouteTable: true, Mode: routetable.ModeLAN},
-		"no route table": {Mode: routetable.ModeTunnel},
+	for name, r := range map[string]*runner{
+		"mode lan":       {dp: DataPlane{RouteTable: true}, settings: lan},
+		"no route table": {},
 	} {
-		if dp.upstreamControl() != nil {
+		if r.upstreamControl() != nil {
 			t.Errorf("%s: the upstreams' sockets get a Control", name)
 		}
 	}

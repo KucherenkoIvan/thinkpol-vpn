@@ -3,7 +3,9 @@ package agent
 import (
 	"cmp"
 	"errors"
+	"maps"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -38,7 +40,7 @@ type Status struct {
 	// doesn't, or the reverse; it runs nothing of the map, as while removed.
 	IsolationMismatch bool
 	// Rejected is what the map asks of the node and its config.json doesn't
-	// allow.
+	// allow, and the defaults it has for it that the node can't use.
 	Rejected []Rejected
 	// NoEndpoint: the map gives a node that doesn't run closed off links, and none of them has an endpoint
 	// left to dial.
@@ -128,6 +130,9 @@ type Status struct {
 	ExitNodesUnanswered       int
 	DefaultExitNodeUnanswered bool
 	Plugins                   []PluginStatus
+	// Sources are domain.Settings.Sources, on a node that runs closed off those of its
+	// links' settings.
+	Sources map[string]domain.Source
 }
 
 type EntryNodeStatus struct {
@@ -215,6 +220,7 @@ type report struct {
 	killSwitch        KillSwitchStatus
 	mode              routetable.Mode
 	addressRules      []netmap.Rule
+	sources           map[string]domain.Source
 	// section is the last one the node had, and transports are
 	// domain.Settings.Transports.
 	section    netmap.Section
@@ -250,7 +256,7 @@ func (p *report) Took(s domain.Settings) {
 
 func (p *report) Chose(own domain.Choices, s domain.Settings) {
 	p.set(func(p *report) {
-		p.connectOnBoot, p.mode, p.addressRules = s.ConnectOnBoot, routetable.Mode(s.Mode), nil
+		p.connectOnBoot, p.mode, p.addressRules, p.sources = s.ConnectOnBoot, routetable.Mode(s.Mode), nil, s.Sources
 		if own.AddressRules != nil {
 			p.addressRules = *own.AddressRules
 		}
@@ -320,8 +326,13 @@ func (p *report) statusWith(dp *dataplane.Status) Status {
 	s := Status{Isolation: p.isolation, Space: p.space, MapVersion: p.version, MapsRefused: p.mapsRefused, Removed: p.removed, IsolationMismatch: p.mismatch, Rejected: p.rejected, Plugins: p.allPlugins(), NoEndpoint: p.noEndpoint, Retrying: p.retrying, Listeners: p.listeners, DNSUpstreamsRefused: p.dnsUpstreamsRefused,
 		LastRunCrashed: p.lastRun.Crashed(), LastRunUnreadable: p.lastRun.Unreadable != "", SpaceName: p.section.SpaceName, onlyP2P: onlyP2PPeers(p.transports.Dialed(p.section).Links)}
 	shown, section := p.chosen, p.inUse()
-	s.Connection = p.conn
-	if !p.closedOff() {
+	s.Connection, s.Sources = p.conn, p.sources
+	if p.closedOff() {
+		s.Sources = maps.Clone(p.sources)
+		maps.DeleteFunc(s.Sources, func(key string, _ domain.Source) bool {
+			return key != "link_redial_interval_ms" && !strings.HasPrefix(key, "transports.")
+		})
+	} else {
 		s.ConnectOnBoot, s.EntryNodes = p.connectOnBoot, entryNodes(section, p.transports)
 		s.KillSwitch, s.Mode, s.AddressRules, s.sleepers = p.killSwitch, p.mode, p.addressRules, sleepers(p.section)
 	}
@@ -540,6 +551,8 @@ const (
 	// a switch on, that config.json doesn't list: it isn't used (Rejected).
 	ProblemTransportNotAllowed = Problem(domain.TransportNotAllowed)
 	ProblemSwitchNotAllowed    = Problem(domain.SwitchNotAllowed)
+	// The map has a default for the node that it can't use (Rejected).
+	ProblemDefaultNotUsable = Problem(domain.DefaultNotUsable)
 
 	// A plugin doesn't run (Plugins) and is started again.
 	ProblemTransportPluginDown Problem = "transport_plugin_down"

@@ -214,7 +214,7 @@ func workerDataPlane(base DataPlane, first WorkerConfig, log *slog.Logger, seeds
 	dp.Device, dp.RouteTable = nil, false
 	dp.Keys = first.Keys
 	dp.Interface, dp.Log = first.Interface, log
-	dp.LinkOptions, dp.RedialInterval = first.LinkOptions, first.RedialInterval
+	dp.LossRedial, dp.Defaults = first.LossRedial, first.Defaults
 	bo := base.tuning.blobOptions
 	bo.Store, bo.Log, bo.Limits.MaxHeld = seedStore{seeds}, log, blobs.ServerMaxHeldSize
 	bo.TakeMap = takeMap

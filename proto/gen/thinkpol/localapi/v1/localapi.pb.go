@@ -5614,7 +5614,7 @@ type Health struct {
 	DnsCauses []string `protobuf:"bytes,3,rep,name=dns_causes,json=dnsCauses,proto3" json:"dns_causes,omitempty"`
 	// What the node rejects of the map, because its config.json doesn't list it:
 	// a switch ("relay"), a "udp listener", a "link to <node> over
-	// udp", a default ("transports.udp"); or because no node can use it: a default
+	// udp", a default ("transports.udp"); or because the node can't use it: a default
 	// ("transports.udp.idle_check"). reason is the problem it is under,
 	// "switch_not_allowed", "transport_not_allowed" or "default_not_usable".
 	Rejected []*Skip `protobuf:"bytes,4,rep,name=rejected,proto3" json:"rejected,omitempty"`

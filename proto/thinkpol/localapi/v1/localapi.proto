@@ -968,7 +968,7 @@ message Health {
   repeated string dns_causes = 3;
   // What the node rejects of the map, because its config.json doesn't list it:
   // a switch ("relay"), a "udp listener", a "link to <node> over
-  // udp", a default ("transports.udp"); or because no node can use it: a default
+  // udp", a default ("transports.udp"); or because the node can't use it: a default
   // ("transports.udp.idle_check"). reason is the problem it is under,
   // "switch_not_allowed", "transport_not_allowed" or "default_not_usable".
   repeated Skip rejected = 4;

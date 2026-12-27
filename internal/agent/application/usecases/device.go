@@ -14,9 +14,7 @@ import (
 // member's, for any goroutine; those here are for the one that runs the node.
 type DeviceCommands struct {
 	MapCommands
-	Turns    ports.Turns
-	Choices  ports.Choices
-	Defaults domain.Choices // config.json's
+	Turns ports.Turns
 	// Record is nil where a restart goes by the configuration.
 	Record     ports.ConnectRecord
 	Plane      ports.DataPlane
@@ -24,18 +22,11 @@ type DeviceCommands struct {
 	Host       ports.Host // nil in a server's worker
 	View       ports.View
 
-	// choosing keeps what is checked, stored and shown of the choices in one order.
-	choosing sync.Mutex
 	// recording is held over the record's writes; taken is the connect choice that the
 	// node last took.
 	recording sync.Mutex
 	taken     bool
 	entered   bool
-}
-
-// settings are what the device runs with.
-func (c *DeviceCommands) settings() domain.Settings {
-	return domain.Settle(c.Choices.Get(), c.Defaults)
 }
 
 // Begin starts a device that is meant to be up and has a place in its map. Its error ends
@@ -59,10 +50,19 @@ func (c *DeviceCommands) up() { c.refused(c.Conn.Started()) }
 // TakeMap and Retry leave the kill switch and the status to the loop, which has both follow
 // before it takes anything else.
 func (c *DeviceCommands) TakeMap(ctx context.Context, envelope []byte) {
-	if step, taken := c.Take(envelope); taken {
-		c.enterHost(ctx)
-		_ = c.follow(ctx, step) // logged, retried and in the status
+	before := c.Settings()
+	step, taken := c.Take(envelope)
+	if !taken {
+		return
 	}
+	after := c.Settings()
+	if after.KillSwitch && !before.KillSwitch {
+		_ = c.KillSwitch.Follow(ctx, true) // before anything else that the map changes
+	}
+	c.enterHost(ctx)
+	c.Plane.Use(after)
+	c.Report.Took(after)
+	_ = c.follow(ctx, step) // logged, retried and in the status
 }
 
 func (c *DeviceCommands) Retry(ctx context.Context) {

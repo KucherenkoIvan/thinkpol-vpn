@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -51,20 +52,31 @@ func AllowInConfig(path, list string) (string, error) {
 		if c.Isolation == "" {
 			return "", fmt.Errorf("%s: this node doesn't run closed off, so the map turns none of them on", path)
 		}
-		c.Ingress, c.Relay = granted(c.Ingress, want["ingress"]), granted(c.Relay, want["relay"])
-		c.Egress = granted(c.Egress, want["egress"])
-		if data, err = encodeConfigFile(c); err == nil {
-			_, err = configOf(data)
-		}
-		if err == nil {
-			err = d.Write(filepath.Base(path), data)
-		}
+		// The file's own keys stay as they are, and none is added.
+		file, err := jsonObject(data)
 		if err != nil {
+			return "", err
+		}
+		for _, name := range []string{"ingress", "relay", "egress"} {
+			switch {
+			case !want[name]:
+				delete(file, name)
+			case file[name] == nil:
+				file[name] = json.RawMessage("{}")
+			}
+		}
+		if data, err = json.MarshalIndent(file, "", "  "); err != nil {
+			return "", err
+		}
+		if r, err = resolveConfig(data, nil); err != nil {
+			return "", err
+		}
+		if err := d.Write(filepath.Base(path), append(data, '\n')); err != nil {
 			return "", err
 		}
 	}
 	var allowed []string
-	for name, on := range map[string]bool{"ingress": c.Ingress != nil, "relay": c.Relay != nil, "egress": c.Egress != nil} {
+	for name, on := range map[string]bool{"ingress": r.Ingress != nil, "relay": r.Relay != nil, "egress": r.Egress != nil} {
 		if on {
 			allowed = append(allowed, name)
 		}
@@ -74,15 +86,4 @@ func AllowInConfig(path, list string) (string, error) {
 	}
 	slices.Sort(allowed)
 	return strings.Join(allowed, ","), nil
-}
-
-// granted keeps the options of what was allowed already.
-func granted[T any](was *T, on bool) *T {
-	switch {
-	case !on:
-		return nil
-	case was == nil:
-		return new(T)
-	}
-	return was
 }

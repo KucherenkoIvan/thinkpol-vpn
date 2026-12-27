@@ -90,8 +90,8 @@ func newDeviceOn(t *testing.T, connect, egress bool) *device {
 	}
 	d := &device{t: t, turn: make(chan struct{}, 1), mapFor: mapFor, key: key}
 	d.DeviceCommands = &usecases.DeviceCommands{
-		MapCommands: usecases.MapCommands{Member: member, Report: d, Log: slog.New(slog.DiscardHandler)},
-		Turns:       turns{d}, Choices: store{d}, Record: record{d}, Plane: plane{d}, KillSwitch: killSwitch{d}, Host: d, View: d,
+		MapCommands: usecases.MapCommands{Member: member, Choices: store{d}, Report: d, Log: slog.New(slog.DiscardHandler)},
+		Turns:       turns{d}, Record: record{d}, Plane: plane{d}, KillSwitch: killSwitch{d}, Host: d, View: d,
 	}
 	d.Restore(false)
 	if connect {
@@ -101,8 +101,6 @@ func newDeviceOn(t *testing.T, connect, egress bool) *device {
 	}
 	return d
 }
-
-func (d *device) settings() domain.Settings { return domain.Settle(d.choices, domain.Choices{}) }
 
 type turns struct{ *device }
 
@@ -197,7 +195,7 @@ func (d killSwitch) Follow(ctx context.Context, _ bool) error {
 	if d.follows++; ctx.Err() != nil || d.followErr != nil {
 		return errors.Join(ctx.Err(), d.followErr)
 	}
-	d.held, d.heldOn = d.Conn.State(), d.Conn.Holds(domain.KillSwitchSettings{On: d.settings().KillSwitch})
+	d.held, d.heldOn = d.Conn.State(), d.Conn.Holds(domain.KillSwitchSettings{On: d.Settings().KillSwitch})
 	return nil
 }
 
@@ -290,7 +288,7 @@ func TestAChoiceIsTakenWholeOrNotAtAll(t *testing.T) {
 			d.storeErr = nil
 			leaving, leave := context.WithCancel(t.Context())
 			d.onStore = leave
-			if err := choose(d, leaving); err != nil || !chosen() || d.shownChoice.Rules.SplitTunnel != d.settings().Rules.SplitTunnel {
+			if err := choose(d, leaving); err != nil || !chosen() || d.shownChoice.Rules.SplitTunnel != d.Settings().Rules.SplitTunnel {
 				t.Errorf("taken: %v, chosen %v, shown %+v", err, chosen(), d.shownChoice)
 			}
 		})
@@ -314,7 +312,7 @@ func TestTwoEntryNodesTurnedOffAtOnceDisconnect(t *testing.T) {
 		synctest.Wait()
 		<-d.turn
 		both.Wait()
-		if off := d.settings().Transports; off[first].Off == off[second].Off || d.shown != domain.ConnectionStopped {
+		if off := d.Settings().Transports; off[first].Off == off[second].Off || d.shown != domain.ConnectionStopped {
 			t.Errorf("chosen %+v, connection %s", off, d.shown)
 		}
 	})

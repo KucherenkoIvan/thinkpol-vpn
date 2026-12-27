@@ -9,8 +9,8 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
-// Rejected is a part of the map that the node's config.json doesn't allow. What names
-// no public address.
+// Rejected is a part of the map that the node's config.json doesn't allow, or a default
+// that the node can't use. What names no public address.
 type Rejected struct {
 	What string
 	Why  Reason
@@ -21,6 +21,7 @@ type Reason string
 const (
 	TransportNotAllowed Reason = "transport_not_allowed"
 	SwitchNotAllowed    Reason = "switch_not_allowed"
+	DefaultNotUsable    Reason = "default_not_usable"
 )
 
 // Narrow cuts a section to what the node's config.json allows.
@@ -142,6 +143,13 @@ func (s *Membership) take(m *netmap.Map, section *netmap.Section) {
 	}
 	s.current, s.removed, s.mismatch, s.hostTaken = m, false, mismatch, s.hostTaken || !mismatch
 	s.section, s.rejected = s.narrow(*section)
+	if s.closedOff {
+		var left []string
+		s.section.Node.Defaults, left = s.section.Node.Defaults.WithoutMember()
+		for _, key := range left {
+			s.rejected = append(s.rejected, Rejected{What: key, Why: DefaultNotUsable})
+		}
+	}
 	if len(s.Rejected()) > 0 {
 		s.PushEvent(PartsRejected)
 	}

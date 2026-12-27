@@ -353,8 +353,8 @@ func TestAMachineJoinsByALink(t *testing.T) {
 		}
 		s.publish(r)
 		n := m.joined(s)
-		if n.settings().Mode != domain.ModeTunnel || m.hasJoinFile() {
-			t.Errorf("joined with mode %q, its link still there: %v", n.settings().Mode, m.hasJoinFile())
+		if n.Settings().Mode != domain.ModeTunnel || m.hasJoinFile() {
+			t.Errorf("joined with mode %q, its link still there: %v", n.Settings().Mode, m.hasJoinFile())
 		}
 		if connect, ok, _ := m.record.Load(); !ok || !connect {
 			t.Error("a machine that has just joined starts disconnected")
@@ -551,7 +551,7 @@ func TestTheSettingsFollowTheJoinsSwitches(t *testing.T) {
 					t.Errorf("asked %+v", r)
 				}
 				s.publish(r)
-				if got := m.joined(s).settings(); got.Mode != tc.mode || got.KillSwitch != tc.on || !got.AllowLocalNetwork {
+				if got := m.joined(s).Settings(); got.Mode != tc.mode || got.KillSwitch != tc.on || !got.AllowLocalNetwork {
 					t.Errorf("runs with %+v, want %s, kill switch %v, local-network", got, tc.mode, tc.on)
 				}
 			})

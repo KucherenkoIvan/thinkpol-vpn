@@ -2,7 +2,8 @@ package main
 
 import (
 	"context"
-	"fmt"
+
+	localapiv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/localapi/v1"
 )
 
 func init() {
@@ -22,12 +23,7 @@ func runAllowLocalNetwork(ctx context.Context, e env, args []string) error {
 	}
 	defer func() { _ = c.Close() }()
 	if cmd.NArg() == 0 {
-		k, err := c.KillSwitch(ctx)
-		if err != nil {
-			return err
-		}
-		_, err = fmt.Fprintf(e.stdout, "local-network: %s\n", onOff(k.GetAllowLocalNetwork()))
-		return err
+		return printOption(ctx, e, c, "local-network", "allow_local_network", func(st *localapiv1.Status) string { return onOff(st.GetKillSwitch().GetAllowLocalNetwork()) })
 	}
 	st, err := c.SetAllowLocalNetwork(ctx, cmd.Arg(0) == "on")
 	return printOutcome(ctx, e, c, st, err)

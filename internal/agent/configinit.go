@@ -89,15 +89,27 @@ func (ci *ConfigInit) render() ([]byte, error) {
 	return encodeConfigFile(c)
 }
 
+// encodeConfigFile leaves out what the space may set for the node (docs/design/configuration.md
+// "Defaults from the space"), which init has no flag for: written down, the built-in values
+// would be the owner's word against the space's.
 func encodeConfigFile(c FileConfig) ([]byte, error) {
-	var file any = c
-	if c.Isolation != "" {
-		// These hide the member's keys, which up refuses beside isolation.
-		file = struct {
-			FileConfig
-			Defaults             *MemberDefaults `json:"defaults,omitzero"`
-			FailClosedAfterCrash *bool           `json:"fail_closed_after_crash,omitzero"`
-		}{FileConfig: c}
+	type entry struct {
+		TransportConfig
+		WakeupLimitSeconds *int       `json:"wakeup_limit_seconds,omitzero"`
+		IdleCheck          *IdleCheck `json:"idle_check,omitzero"`
+	}
+	file := struct {
+		FileConfig
+		Defaults             *MemberDefaults  `json:"defaults,omitzero"`
+		LinkRedialIntervalMS *int             `json:"link_redial_interval_ms,omitzero"`
+		FailClosedAfterCrash *bool            `json:"fail_closed_after_crash,omitzero"`
+		Transports           map[string]entry `json:"transports"`
+	}{FileConfig: c, Transports: map[string]entry{}}
+	if c.Isolation == "" { // up refuses a member's key beside isolation
+		file.FailClosedAfterCrash = &c.FailClosedAfterCrash
+	}
+	for name, t := range c.Transports {
+		file.Transports[name] = entry{TransportConfig: *t}
 	}
 	data, err := json.MarshalIndent(file, "", "  ")
 	return append(data, '\n'), err

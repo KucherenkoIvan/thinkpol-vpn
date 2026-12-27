@@ -155,7 +155,7 @@ func runServerSpacesIn(t *testing.T, s *testSpace, sup *fakeSupervisor, tweak fu
 		report: &r.report, keys: s.a, allowed: everything,
 	}
 	ss.log = slog.New(slog.NewTextHandler(r.log, nil))
-	ss.maps = usecases.MapCommands{Member: membershipOf(t, m, s.a, true, everything, edits...), Conn: domain.NewConnection(true, false), Report: ss.report, Log: ss.log}
+	ss.maps = &usecases.MapCommands{Member: membershipOf(t, m, s.a, true, everything, edits...), Conn: domain.NewConnection(true, false), Report: ss.report, Log: ss.log}
 	if tweak != nil {
 		tweak(ss)
 	}
@@ -249,12 +249,11 @@ func TestTheWorkerConfigCarriesTheUpstreamsTheEgressDidNotRefuse(t *testing.T) {
 func TestTheWorkerConfigCarriesTheLinksSettings(t *testing.T) {
 	s := newTestSpace(t)
 	_, reg := memoryRegistry(t)
-	links := map[string]path.LinkOptions{"reality": {
-		Timing:     transport.Timing{WakeupLimit: 8 * time.Second, IdleCheckMin: time.Minute, IdleCheckMax: 2 * time.Minute},
-		LossRedial: path.LossRedial{Off: true, MinWait: 5 * time.Minute, MaxPerHour: 2},
-	}}
+	redial := map[string]path.LossRedial{"reality": {Off: true, MinWait: 5 * time.Minute, MaxPerHour: 2}}
+	defaults := domain.Choices{RedialInterval: new(time.Minute), Links: map[string]netmap.LinkTiming{
+		"reality": {WakeupLimit: new(8 * time.Second), IdleCheck: &netmap.IdleCheck{Min: time.Minute, Max: 2 * time.Minute}}}}
 	cfg := serverConfig(s.nodeDir(t, s.a, 1))
-	cfg.LinkOptions, cfg.RedialInterval = links, time.Minute
+	cfg.LossRedial, cfg.Defaults = redial, defaults
 	cfg.TransportOptions = map[string]json.RawMessage{"reality": json.RawMessage(`{"coalesce":true}`), "udp": json.RawMessage(`{"max_send_mtu":1400}`)}
 	n, err := Prepare(cfg, Logs{}, testPlatform())
 	if err != nil {
@@ -275,16 +274,15 @@ func TestTheWorkerConfigCarriesTheLinksSettings(t *testing.T) {
 	if !reflect.DeepEqual(c.TransportOptions, cfg.TransportOptions) {
 		t.Fatalf("the worker config's transport options %q", c.TransportOptions)
 	}
-	if !reflect.DeepEqual(c.LinkOptions, links) {
-		t.Fatalf("the worker config's link options %+v", c.LinkOptions)
-	}
 	dp := workerDataPlane(DataPlane{}, c, slog.New(slog.DiscardHandler), worker.NewSeeds(), nil, testWays())
-	if !reflect.DeepEqual(dp.LinkOptions, links) {
-		t.Fatalf("the worker's data plane's link options %+v", dp.LinkOptions)
+	dp.membership = n.Member
+	r := &runner{}
+	if err := r.init(dp); err != nil {
+		t.Fatal(err)
 	}
-	r := &runner{dp: dp}
 	got := r.engineConfig(startPorts{}, nil).Path
-	if !reflect.DeepEqual(got.Links, links) || got.RedialInterval != time.Minute {
+	want := map[string]path.LinkOptions{"reality": {WakeupLimit: new(8 * time.Second), IdleCheck: &path.Range{Min: time.Minute, Max: 2 * time.Minute}, LossRedial: redial["reality"]}}
+	if !reflect.DeepEqual(got.Links, want) || got.RedialInterval != time.Minute {
 		t.Fatalf("the engine's link options %+v, redial interval %v", got.Links, got.RedialInterval)
 	}
 }

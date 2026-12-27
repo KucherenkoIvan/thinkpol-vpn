@@ -17,7 +17,7 @@ import (
 // Defaults are what a node runs with where neither its member nor its config.json says
 // (docs/design/configuration.md "Defaults from the space"). Nil, or empty, is none.
 type Defaults struct {
-	// The first five are for a node with a member: one that runs closed off has none.
+	// The first five are for a node with a member (WithoutMember).
 	KillSwitch, AllowLocalNetwork, ConnectOnBoot *bool
 	SplitTunnel                                  string // one of SplitTunnels
 	DNSUpstreams                                 []netip.AddrPort
@@ -76,6 +76,24 @@ func (d Defaults) Usable() (Defaults, []string) {
 		d.Links[name] = l
 	}
 	return d, bad
+}
+
+// WithoutMember is d with only what a node that runs closed off can use, and the keys of
+// the rest that d has.
+func (d Defaults) WithoutMember() (Defaults, []string) {
+	var left []string
+	for _, o := range []struct {
+		key string
+		set bool
+	}{
+		{"kill_switch", d.KillSwitch != nil}, {"split_tunnel", d.SplitTunnel != ""}, {"allow_local_network", d.AllowLocalNetwork != nil},
+		{"connect_on_boot", d.ConnectOnBoot != nil}, {"dns.upstream", len(d.DNSUpstreams) > 0},
+	} {
+		if o.set {
+			left = append(left, o.key)
+		}
+	}
+	return Defaults{RedialInterval: d.RedialInterval, Links: d.Links}, left
 }
 
 func (d Defaults) validate() error {

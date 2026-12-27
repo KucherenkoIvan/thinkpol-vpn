@@ -4,8 +4,10 @@ import (
 	"reflect"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
+	"github.com/KucherenkoIvan/thinkpol-vpn/linksettings"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
@@ -80,6 +82,30 @@ func TestNothingIsLeftOutOfAMapThatAsksForLess(t *testing.T) {
 	asked := netmap.Section{Links: []netmap.Link{{Endpoints: []netmap.Endpoint{{Transport: "udp"}}}}}
 	if _, left := (domain.Allowed{Transports: []string{"udp"}}).Narrow(asked, p2pAlone); left != nil {
 		t.Errorf("rejected %v", left)
+	}
+}
+
+// A default the node can't use costs itself alone, and is named.
+func TestADefaultTheNodeCantUseIsLeftOut(t *testing.T) {
+	limit, tooLong := 8*time.Second, linksettings.MaxWakeupLimit+time.Second
+	var asked netmap.Section
+	asked.Node.Defaults = netmap.Defaults{KillSwitch: new(true), SplitTunnel: "sideways", Links: map[string]netmap.LinkTiming{
+		"udp":     {WakeupLimit: &limit, IdleCheck: &netmap.IdleCheck{Min: 2 * time.Second, Max: time.Second}},
+		"reality": {WakeupLimit: &tooLong},
+		"p2p":     {WakeupLimit: &limit},
+	}}
+	got, left := domain.Allowed{Transports: []string{"reality", "udp"}}.Narrow(asked, p2pAlone)
+	if want := (netmap.Defaults{KillSwitch: new(true), Links: map[string]netmap.LinkTiming{"udp": {WakeupLimit: &limit}, "reality": {}}}); !reflect.DeepEqual(got.Node.Defaults, want) {
+		t.Errorf("got %+v, want %+v", got.Node.Defaults, want)
+	}
+	if want := []domain.Rejected{
+		{What: "split_tunnel", Why: domain.DefaultNotUsable}, {What: "transports.reality.wakeup_limit_seconds", Why: domain.DefaultNotUsable},
+		{What: "transports.udp.idle_check", Why: domain.DefaultNotUsable}, {What: "transports.p2p", Why: domain.TransportNotAllowed},
+	}; !slices.Equal(left, want) {
+		t.Errorf("rejected %v, want %v", left, want)
+	}
+	if len(asked.Node.Defaults.Links) != 3 {
+		t.Error("the section given was changed")
 	}
 }
 

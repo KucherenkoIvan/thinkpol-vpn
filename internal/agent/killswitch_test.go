@@ -149,7 +149,7 @@ func TestTheKillSwitchFollowsItsToggle(t *testing.T) {
 			t.Fatal(err)
 		}
 		inPlace(t, host, "none")
-		if p := domain.Settle(storedChoices(t, b.node.cfg), domain.Choices{KillSwitch: new(true)}); p.KillSwitch || !p.AllowLocalNetwork {
+		if p := domain.Settle(storedChoices(t, b.node.cfg), domain.Choices{KillSwitch: new(true)}, domain.Choices{}); p.KillSwitch || !p.AllowLocalNetwork {
 			t.Errorf("stored %v", p)
 		}
 	})
@@ -664,7 +664,7 @@ func TestAToggleSaysWhetherTheKillSwitchIsEnforced(t *testing.T) {
 		if err := b.node.SetKillSwitch(ctx, true); !errors.Is(err, ports.ErrNotRunning) {
 			t.Fatalf("on with the node stopped: %v, want ErrNotRunning", err)
 		}
-		if p := domain.Settle(storedChoices(t, b.node.cfg), domain.Choices{}); !p.KillSwitch {
+		if p := domain.Settle(storedChoices(t, b.node.cfg), domain.Choices{}, domain.Choices{}); !p.KillSwitch {
 			t.Errorf("the stopped node's toggle isn't stored: %v", p)
 		}
 	})

@@ -109,7 +109,7 @@ func readNextStart(cfg Config) nextStart {
 	if err != nil {
 		return nextStart{err: err}
 	}
-	d := domain.Settle(st.choices.Get(), cfg.Defaults)
+	d := domain.Settle(st.choices.Get(), cfg.Defaults, domain.SpaceChoices(st.Section))
 	switch {
 	case cfg.ClosedOff():
 		return nextStart{closedOff: true}

@@ -200,7 +200,7 @@ func configureTransports(c FileConfig) (map[string]json.RawMessage, error) {
 func (r resolvedConfig) applyTo(cfg *Config) error {
 	cfg.Isolation = supervisor.Isolation(r.Isolation)
 	cfg.Allowed = Allowed{Transports: slices.Sorted(maps.Keys(r.options)), Ingress: r.Ingress != nil, Relay: r.Relay != nil, Egress: r.Egress != nil}
-	upstreams, allowed := r.DNS.Upstream, []string(nil)
+	var upstreams, allowed []string
 	if e := r.Egress; e != nil {
 		allowed, cfg.EgressInterface = e.PrivatePrefixes, e.Interface
 		if cfg.ClosedOff() {
@@ -219,13 +219,9 @@ func (r resolvedConfig) applyTo(cfg *Config) error {
 		return err
 	}
 	cfg.FailClosedAfterCrash = r.FailClosedAfterCrash
-	cfg.RedialInterval = time.Duration(r.LinkRedialIntervalMS) * time.Millisecond
-	cfg.LinkOptions = map[string]path.LinkOptions{}
+	cfg.LossRedial = map[string]path.LossRedial{}
 	for name, t := range r.Transports {
-		cfg.LinkOptions[name] = path.LinkOptions{
-			Timing:     transport.Timing{WakeupLimit: time.Duration(t.WakeupLimitSeconds) * time.Second, IdleCheckMin: t.IdleCheck.Min, IdleCheckMax: t.IdleCheck.Max},
-			LossRedial: path.LossRedial{Off: t.Redial.Off, MinWait: t.Redial.MinWait, MaxPerHour: t.Redial.MaxAttemptsH},
-		}
+		cfg.LossRedial[name] = path.LossRedial{Off: t.Redial.Off, MinWait: t.Redial.MinWait, MaxPerHour: t.Redial.MaxAttemptsH}
 	}
 	cfg.TransportOptions, cfg.Programs = r.options, r.programs()
 	return nil
@@ -239,10 +235,29 @@ func (r resolvedConfig) choices() (domain.Choices, error) {
 		return domain.Choices{}, err
 	}
 	own, err := parseAll(d.RoutingRules, netmap.ParseRule)
+	if err != nil {
+		return domain.Choices{}, err
+	}
+	upstreams, err := parseAll(r.DNS.Upstream, parseUpstream)
+	var links map[string]netmap.LinkTiming
+	for name, t := range r.Transports {
+		key := "transports." + name
+		l := netmap.LinkTiming{WakeupLimit: ifSet(r.set[key+".wakeup_limit_seconds"], time.Duration(t.WakeupLimitSeconds)*time.Second),
+			IdleCheck: ifSet(r.set[key+".idle_check.min"] || r.set[key+".idle_check.max"], netmap.IdleCheck{Min: t.IdleCheck.Min, Max: t.IdleCheck.Max})}
+		if l == (netmap.LinkTiming{}) {
+			continue
+		}
+		if links == nil {
+			links = map[string]netmap.LinkTiming{}
+		}
+		links[name] = l
+	}
 	return domain.Choices{
 		Mode: ifSet(r.set["mode"], domain.Mode(r.Mode)), ConnectOnBoot: ifSet(r.set["defaults.connect_on_boot"], d.ConnectOnBoot),
 		SplitTunnel: ifSet(r.set["defaults.split_tunnel"], split), AddressRules: ifSet(r.set["defaults.routing_rules"], own),
 		KillSwitch: ifSet(r.set["defaults.kill_switch"], d.KillSwitch), AllowLocalNetwork: ifSet(r.set["defaults.allow_local_network"], d.AllowLocalNetwork),
+		DNSUpstreams:   ifSet(r.set["dns.upstream"], upstreams),
+		RedialInterval: ifSet(r.set["link_redial_interval_ms"], time.Duration(r.LinkRedialIntervalMS)*time.Millisecond), Links: links,
 	}, err
 }
 

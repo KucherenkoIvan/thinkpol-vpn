@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"flag"
-	"fmt"
 
 	localapiv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/localapi/v1"
 )
@@ -33,16 +32,14 @@ func runMode(ctx context.Context, e env, args []string) error {
 	}
 	defer func() { _ = c.Close() }()
 	if cmd.NArg() == 0 {
-		mode, err := c.Mode(ctx)
-		if err != nil {
-			return err
-		}
-		for name, m := range modes {
-			if m == mode {
-				_, err = fmt.Fprintf(e.stdout, "mode: %s\n", name)
+		return printOption(ctx, e, c, "mode", "mode", func(st *localapiv1.Status) string {
+			for name, m := range modes {
+				if m == st.GetMode() {
+					return name
+				}
 			}
-		}
-		return err
+			return "unknown"
+		})
 	}
 	st, err := c.SetMode(ctx, modes[cmd.Arg(0)])
 	return printOutcome(ctx, e, c, st, err)

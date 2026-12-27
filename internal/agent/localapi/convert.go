@@ -38,6 +38,12 @@ func statusProto(st agent.Status, version string) *localapiv1.Status {
 		AgentVersion: version, DataPlaneError: string(st.DataPlaneError), Plugins: plugins(st),
 		SpaceName: st.SpaceName,
 	}
+	for key, from := range st.Sources {
+		if out.Sources == nil {
+			out.Sources = map[string]string{}
+		}
+		out.Sources[key] = string(from)
+	}
 	for _, r := range st.AddressRules {
 		out.AddressRules = append(out.AddressRules, &localapiv1.AddressRule{Prefix: r.Match.Prefix.String(), Action: addressActions[r.Action]})
 	}

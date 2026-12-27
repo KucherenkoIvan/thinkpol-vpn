@@ -15,6 +15,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	localapiv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/localapi/v1"
 )
 
@@ -426,6 +427,13 @@ func writeDeviceSettings(line func(string, ...any), st *localapiv1.Status) {
 			line("kill switch:\t%s", KillSwitchText(k))
 		}
 	}
+}
+
+// SourceText says whose word a setting is (Status.sources), "" if the agent doesn't.
+func SourceText(st *localapiv1.Status, key string) string {
+	return map[domain.Source]string{
+		domain.FromMember: "chosen here", domain.FromConfig: "from this machine's config.json", domain.FromSpace: "from the space", domain.BuiltIn: "built in",
+	}[domain.Source(st.GetSources()[key])]
 }
 
 func KillSwitchText(k *localapiv1.KillSwitch) string {

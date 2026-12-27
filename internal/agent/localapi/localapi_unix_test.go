@@ -426,8 +426,8 @@ func TestTheCLIControlsTheNode(t *testing.T) {
 		if st, err := c.SetMode(ctx, mode); err != nil || st.GetMode() != mode {
 			t.Fatalf("mode %s: %v, %v", mode, st, err)
 		}
-		if got, err := c.Mode(ctx); err != nil || got != mode {
-			t.Fatalf("the mode is %s (%v), want %s", got, err, mode)
+		if st, err := c.DeviceStatus(ctx); err != nil || st.GetMode() != mode {
+			t.Fatalf("the mode is %s (%v), want %s", st.GetMode(), err, mode)
 		}
 	}
 	if _, err := c.SetMode(ctx, 99); !errors.Is(err, ErrUnknownMode) {
@@ -491,8 +491,8 @@ func TestTheCLIControlsTheNode(t *testing.T) {
 		if err != nil || st.GetConnectOnBoot() != on {
 			t.Fatalf("connect-on-boot %v: %v, %v", on, st, err)
 		}
-		if got, err := c.ConnectOnBoot(ctx); err != nil || got != on {
-			t.Fatalf("connect-on-boot shown: %v, %v; want %v", got, err, on)
+		if st, err := c.DeviceStatus(ctx); err != nil || st.GetConnectOnBoot() != on {
+			t.Fatalf("connect-on-boot shown: %v, %v; want %v", st, err, on)
 		}
 	}
 	// The kill switch's toggles: set through the API, shown in the status.
@@ -503,7 +503,8 @@ func TestTheCLIControlsTheNode(t *testing.T) {
 	if err != nil || !st.GetKillSwitch().GetAllowLocalNetwork() || !st.GetKillSwitch().GetOn() {
 		t.Fatalf("local network on: %v, %v", st, err)
 	}
-	if k, err := c.KillSwitch(ctx); err != nil || !k.GetOn() || !k.GetAllowLocalNetwork() || !k.GetEnforced() {
+	st, err = c.DeviceStatus(ctx)
+	if k := st.GetKillSwitch(); err != nil || !k.GetOn() || !k.GetAllowLocalNetwork() || !k.GetEnforced() {
 		t.Fatalf("kill switch shown: %v, %v", k, err)
 	}
 	s.node.mu.Lock()
@@ -515,17 +516,14 @@ func TestTheCLIControlsTheNode(t *testing.T) {
 	if _, err := c.SetAllowLocalNetwork(ctx, true); !errors.Is(err, ErrClosedOff) {
 		t.Fatalf("local network on a server: %v, want ErrClosedOff", err)
 	}
-	if _, err := c.KillSwitch(ctx); !errors.Is(err, ErrClosedOff) {
-		t.Fatalf("kill switch shown on a server: %v, want ErrClosedOff", err)
-	}
 	if st, err := c.Status(ctx); err != nil || st.GetKillSwitch() != nil {
 		t.Fatalf("a server's status has a kill switch: %v, %v", st.GetKillSwitch(), err)
 	}
 	if _, err := c.SetConnectOnBoot(ctx, true); !errors.Is(err, ErrClosedOff) {
 		t.Fatalf("connect-on-boot on a server: %v, want ErrClosedOff", err)
 	}
-	if on, err := c.ConnectOnBoot(ctx); !errors.Is(err, ErrClosedOff) || err.Error() != refusalMsg(ErrClosedOff, "") {
-		t.Fatalf("connect-on-boot shown on a server: %v, %v; want ErrClosedOff", on, err)
+	if st, err := c.DeviceStatus(ctx); !errors.Is(err, ErrClosedOff) || err.Error() != refusalMsg(ErrClosedOff, "") {
+		t.Fatalf("a device's status on a server: %v, %v; want ErrClosedOff", st, err)
 	}
 	s.node.mu.Lock()
 	s.node.st.Isolation = ""

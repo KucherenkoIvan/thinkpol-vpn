@@ -107,6 +107,9 @@ func TestAllowInConfigChangesNothingElse(t *testing.T) {
 			t.Errorf("after %q the egress interface is %q", tc.list, now.EgressInterface)
 		}
 	}
+	if now, err := os.ReadFile(cfg.ConfigPath); err != nil || strings.Contains(string(now), "idle_check") {
+		t.Errorf("keys were added: %v\n%s", err, now)
+	}
 	if _, err := AllowInConfig(cfg.ConfigPath, "relay,lan"); err == nil {
 		t.Error("lan was allowed")
 	}
