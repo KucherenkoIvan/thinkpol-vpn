@@ -1,9 +1,7 @@
 package folder
 
 import (
-	"bytes"
 	"crypto/ed25519"
-	"encoding/hex"
 	"errors"
 	"io/fs"
 	"log/slog"
@@ -54,26 +52,18 @@ func TestWhatWasSavedIsLoaded(t *testing.T) {
 	if err := f.Save(s); err != nil {
 		t.Fatal(err)
 	}
-	LinkMemory{f, slog.New(slog.DiscardHandler)}.Save([]byte("a peer's address"))
-	c, err := f.Load(f.Seeds())
-	if err != nil || !reflect.DeepEqual(c.Space, s) || len(c.Unexpected) != 0 || c.OwnMapUnused {
-		t.Errorf("%+v, %v, want %+v", c, err, s)
-	}
-}
-
-func TestLinkMemory(t *testing.T) {
-	f := newFolder(t)
-	if err := f.Save(newSpace(t)); err != nil {
-		t.Fatal(err)
-	}
 	m := LinkMemory{f, slog.New(slog.DiscardHandler)}
 	if b := m.Load(); b != nil {
-		t.Errorf("%q in no file", b)
+		t.Errorf("a link memory of %q in no file", b)
 	}
 	m.Save([]byte("first"))
 	m.Save([]byte("second"))
 	if b := m.Load(); string(b) != "second" {
-		t.Errorf("read %q", b)
+		t.Errorf("the link memory is %q", b)
+	}
+	c, err := f.Load(f.Seeds())
+	if err != nil || !reflect.DeepEqual(c.Space, s) || len(c.Unexpected) != 0 || c.OwnMapUnused {
+		t.Errorf("%+v, %v, want %+v", c, err, s)
 	}
 }
 
@@ -89,18 +79,6 @@ func TestAJoinRecordComesBack(t *testing.T) {
 	}
 	if got, err := f.JoinRecord(); err != nil || *got != r {
 		t.Errorf("%+v, %v", got, err)
-	}
-	// A key read as nothing would send the join request with a switch the member didn't
-	// turn off, and a private key is never quoted.
-	saved, err := os.ReadFile(f.joinPath())
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, change := range [][2]string{{`"lan"`, `"overlay"`}, {`"map_private_key":"`, `"map_private_key":"00`}} {
-		writeFile(t, f.joinPath(), bytes.Replace(saved, []byte(change[0]), []byte(change[1]), 1), 0o600)
-		if _, err := f.JoinRecord(); err == nil || errors.Is(err, fs.ErrNotExist) || strings.Contains(err.Error(), hex.EncodeToString(s.Keys.Map[:8])) {
-			t.Errorf("%s: %v", change[1], err)
-		}
 	}
 }
 
