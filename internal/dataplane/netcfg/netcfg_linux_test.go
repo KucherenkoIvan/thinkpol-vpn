@@ -12,6 +12,7 @@ import (
 	"net/netip"
 	"os"
 	"os/exec"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -1155,6 +1156,34 @@ func TestDefaultRoute(t *testing.T) {
 	want = netcfg.Route{Dst: pfx("::/0"), Gateway: addr("2001:db8::1"), Interface: "eth9", Metric: 1024}
 	if got != want {
 		t.Errorf("IPv6 default route: %v, want %v", got, want)
+	}
+}
+
+// Another VPN's default route is the way out only where there is no other.
+func TestPhysicalDefault(t *testing.T) {
+	n := newTestNS(t)
+	n.dummy(t, "eth9")
+	n.ip(t, "link", "set", "eth9", "up")
+	n.ip(t, "addr", "add", "192.0.2.10/24", "dev", "eth9")
+	n.ip(t, "route", "add", "default", "via", "192.0.2.1", "metric", "100")
+	n.ip(t, "link", "add", "vpn9", "type", "wireguard")
+	n.ip(t, "link", "set", "vpn9", "up")
+	n.ip(t, "route", "add", "default", "dev", "vpn9", "metric", "50")
+	runtime.LockOSThread() // for good: the thread stays in the namespace, and ends with the test
+	if err := netns.Set(n.ns); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"eth9", "vpn9"} {
+		got, index, err := netcfg.PhysicalDefault(netcfg.IPv4)
+		if err != nil || got.Interface != want {
+			t.Fatalf("%v, %v, want %s", got, err, want)
+		}
+		if ifc, err := net.InterfaceByIndex(index); err != nil || ifc.Name != want {
+			t.Errorf("index %d is %v, %v, want %s", index, ifc, err, want)
+		}
+		if want == "eth9" {
+			n.ip(t, "route", "del", "default", "via", "192.0.2.1")
+		}
 	}
 }
 
