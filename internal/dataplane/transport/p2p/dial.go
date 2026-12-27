@@ -21,9 +21,11 @@ const (
 	// noTunnelFor is how long there must have been no tunnel before the other couriers
 	// are asked: most often it is back by then.
 	noTunnelFor = 15 * time.Second
-	tunnelFor   = 6 * time.Second // as long as any transport's dial
-	againFor    = 3 * time.Second
-	dialFor     = 30 * time.Second
+	// nearly over, a dial waits for it to end: the path layer's next may be 6 s away.
+	nearly    = noTunnelFor / 2
+	tunnelFor = 6 * time.Second // as long as any transport's dial
+	againFor  = 3 * time.Second
+	dialFor   = 30 * time.Second
 	// findFor leaves the far end's punchFor time to spare: the answer took a while.
 	findFor = punchFor - 2*time.Second
 )
@@ -85,12 +87,21 @@ func (t *Transport) ways(peer netip.Addr) []way {
 	if _, ok := t.memory.dialed(peer); ok {
 		out = append(out, way{"the last way", t.again})
 	}
-	if t.failures.tunnel(peer, false) < noTunnelFor {
+	left := func() time.Duration { return noTunnelFor - t.failures.tunnel(peer, false) }
+	if left() > nearly {
 		return out
 	}
 	for i, c := range t.o.Others {
 		if c.Ready(peer) {
 			out = append(out, way{fmt.Sprint("courier ", i+1), func(ctx context.Context, peer netip.Addr, cfg transport.DialConfig) (transport.Link, error) {
+				select {
+				case <-time.After(left()):
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				}
+				if t.o.Tunnel.Ready(peer) {
+					return nil, fmt.Errorf("%w a moment ago, and now there is", ErrNoTunnel)
+				}
 				return t.askBy(ctx, c, peer, cfg)
 			}})
 		}

@@ -204,8 +204,8 @@ func TestAnotherCourierIsAskedOnceTheTunnelIsLongGone(t *testing.T) {
 			}
 			bubble.Pass(5 * time.Second)
 		}
-		if time.Since(start) < noTunnelFor || asked != 1 {
-			t.Errorf("open after %v, asked %d times", time.Since(start), asked)
+		if d := time.Since(start); d < noTunnelFor || d > noTunnelFor+5*time.Second || asked != 1 {
+			t.Errorf("open after %v, asked %d times", d, asked)
 		}
 		lb := carries(t, la, l, a.id)
 		_, _ = la.Close(), lb.Close()
@@ -220,6 +220,17 @@ func TestAnotherCourierIsAskedOnceTheTunnelIsLongGone(t *testing.T) {
 		a.far, b.refuse = nil, false
 		if _, err := dial(); !errors.Is(err, ErrNoTunnel) {
 			t.Error("asked just after there was a tunnel:", err)
+		}
+		// A dial that waits for the time to be over leaves the rest to the tunnel once it is back.
+		bubble.Pass(noTunnelFor - nearly)
+		back := time.AfterFunc(time.Second, func() {
+			a.mu.Lock()
+			defer a.mu.Unlock()
+			a.far = b
+		})
+		defer back.Stop()
+		if _, err := dial(); !errors.Is(err, ErrNoTunnel) || asked != 1 {
+			t.Errorf("with the tunnel back: %v, asked %d times", err, asked)
 		}
 	})
 }

@@ -19,7 +19,7 @@ Each area's design is a file of its own under `docs/design/`; this file is the e
 | File | Topic |
 |---|---|
 | [Security](docs/design/security.md) | the threat model, the rules, the IPv6 leak guard, the kill switch, node safety |
-| [Overlay](docs/design/overlay.md) | the data plane, IPv6 addressing, destination routing, direct paths, the node agent |
+| [Overlay](docs/design/overlay.md) | the data plane, IPv6 addressing, destination routing, p2p links, the node agent |
 | [Transports](docs/design/transports.md) | the transport port and traffic shape |
 | [Path liveness](docs/design/path-liveness.md) | how a link is proven alive: liveness on data, idle probes backing off (TP-080; approved by the owner, 2026-11-22) |
 | [Server agent](docs/design/server-agent.md) | the supervisor, one worker per space, egress, container mode |
@@ -56,7 +56,8 @@ Each package's `doc.go` holds its mechanism; this table is the way in.
 | [`dataplane/path`](internal/dataplane/path/doc.go) | destination routing, liveness, failover |
 | [`dataplane/transport`](internal/dataplane/transport/doc.go), [`shaping`](internal/shaping/doc.go) | the transport port, shaping, stream transports |
 | [`dataplane/transport/udp`](internal/dataplane/transport/udp/doc.go) | `udp`: wire format, replay rules, bounds |
-| [`dataplane/transport/p2p`](internal/dataplane/transport/p2p/doc.go) | `p2p`: hole punching, the router's port, bounds |
+| [`dataplane/transport/p2p`](internal/dataplane/transport/p2p/doc.go) | `p2p`: hole punching, the last way that worked, bounds; its ports' adapters are `p2p/stun`, `p2p/udpask` (the space's servers), `p2p/upnp` and `p2p/tunnel` |
+| [`dataplane/meeting`](internal/dataplane/meeting/doc.go) | the notes two nodes leave each other when no server can be reached; `meeting/nostr` is the board |
 | [`dataplane/transport/reality`](internal/dataplane/transport/reality/doc.go) | `reality`: the seal, the splice, frames |
 | [`dataplane/rules`](internal/dataplane/rules/doc.go) | matchers, split tunnels, compilation into prefixes |
 | [`dataplane/routetable`](internal/dataplane/routetable/doc.go), [`dataplane/netcfg`](internal/dataplane/netcfg/doc.go) | route-table mode on Linux and macOS; routes and rules |
