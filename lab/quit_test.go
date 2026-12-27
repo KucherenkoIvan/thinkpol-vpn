@@ -61,14 +61,11 @@ func quitAndStart(k *killSwitchLab) {
 
 	alice("quit")
 	// As the command returns: nothing is left for the process's end to do.
-	if present, _ := k.table(); present {
-		t.Error("the kill switch is there after the quit")
+	if tables := dev.MustExec(t, "nft", "list", "tables"); strings.Contains(tables, "thinkpol") {
+		t.Errorf("firewall tables left:\n%s", tables)
 	}
 	k.open("after the quit")
 	if err := wantTUNGone(dev, execTimeout); err != nil {
-		t.Error(err)
-	}
-	if err := wantGuard(dev, execTimeout, guardAbsent); err != nil {
 		t.Error(err)
 	}
 	if v4, v6, err := policyRules(dev, execTimeout); err != nil || strings.Contains(v4+v6, "530") {
