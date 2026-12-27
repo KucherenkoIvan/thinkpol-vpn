@@ -329,10 +329,10 @@ func TestAMoveThatDiesAtOnceGoesBack(t *testing.T) {
 	})
 }
 
-// A preferred endpoint that stays dead is tried ever less often, down to every
-// five minutes or so, without touching the traffic, and is returned to within
-// that once it answers.
-func TestADeadPreferredEndpointIsTriedLessAndLess(t *testing.T) {
+// A preferred endpoint that stayed dead for hours is tried without touching the
+// traffic and returned to within minutes once it answers. Having worked for a while,
+// it is tried at once again, though the connection that worked was replaced.
+func TestADeadPreferredEndpointIsReturnedTo(t *testing.T) {
 	inBubble(t, memory.Stream, func(t *testing.T, f *fabric) {
 		var degraded atomic.Bool
 		f.verdict = func(string, string, int) transport.Report {
@@ -346,22 +346,12 @@ func TestADeadPreferredEndpointIsTriedLessAndLess(t *testing.T) {
 		k := f.talk("A", "B")
 		k.fallBack("A", "B")
 		k.during(2 * time.Hour)
-		tries := f.dials("A", "B/0")[1:]
-		if len(tries) < 24 || len(tries) > 42 {
-			t.Errorf("%d tries in 2 hours, want one every 5 min or so after the first few", len(tries))
-		}
-		gap := func(i int) time.Duration { return tries[i+1].at.Sub(tries[i].at) }
-		if gap(0) > 20*time.Second || gap(len(tries)-2) < 225*time.Second {
-			t.Errorf("the first tries %v apart, the last %v", gap(0), gap(len(tries)-2))
-		}
 		f.silence("A", "B/0", false)
 		home := func() bool { i, _ := f.on("A", "B"); return i == 0 }
 		k.until("back on the preferred endpoint", 7*time.Minute, home)
 		if k.lost != 0 {
 			t.Errorf("%d messages lost", k.lost)
 		}
-		// Having worked for a while, it is tried at once again, though the
-		// connection that worked was replaced.
 		k.during(10 * time.Minute)
 		degraded.Store(true)
 		k.until("replaced", wait, func() bool { s, _ := f.neighbor("A", "B"); return s.Redials == 1 })

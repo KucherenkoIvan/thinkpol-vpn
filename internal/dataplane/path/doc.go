@@ -2,9 +2,9 @@
 // conn.Bind that gives WireGuard one stable endpoint per peer and picks
 // between the peer's candidate paths underneath, and the relay that moves
 // other nodes' packets along. It opens no socket (a lint rule holds it to
-// that); everything travels over transport links to adjacent nodes. What it decides
-// (when a link is dead, which endpoint is dialed next, which hop a packet takes) is
-// in the package decide, apart from the locks, the timers and the sending.
+// that); everything travels over transport links to adjacent nodes. What it
+// decides (when a link is dead, which endpoint is dialed next, which hop a packet
+// takes) is in the package decide, apart from the locks, timers and sending.
 //
 // # Destination routing
 //
@@ -273,8 +273,8 @@
 //
 // # Switching
 //
-// One loop per dialed neighbor (dial.go; what it decides is
-// decide.Endpoints, by docs/design/link-health.md) holds the link that carries its traffic:
+// One loop per dialed neighbor (dial.go; the decisions are decide.Endpoints and
+// docs/design/link-health.md) holds the link that carries its traffic:
 //
 //   - The link closed, or its transport reports it down ([transport.Link]
 //     Health): the loop dials the next endpoint in the map's order,
