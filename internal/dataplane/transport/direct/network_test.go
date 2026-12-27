@@ -151,6 +151,11 @@ func (c *simConn) ReadBatch() ([]transport.Datagram, error) {
 func (c *simConn) WriteBatch(ds [][]byte, to net.Addr) error {
 	a := addrPort(to)
 	if c.may != nil && !c.may(a) {
+		select {
+		case <-c.closed: // before what was allowed is released
+			return net.ErrClosed
+		default:
+		}
 		c.s.w.t.Errorf("a packet to %v, which wasn't allowed", a)
 	}
 	c.s.w.mu.Lock()
