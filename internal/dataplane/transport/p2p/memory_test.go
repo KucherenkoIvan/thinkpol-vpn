@@ -45,6 +45,9 @@ func apart(t *testing.T) (w *world, a, b *end, l transport.Listener, da, db *dis
 	a.restart(da)
 	b.restart(db)
 	l = pair(t, a, b)
+	if da.b != nil || db.b != nil {
+		t.Errorf("kept with nothing to remember: %s, %s", da.b, db.b)
+	}
 	la, err := a.dial(context.Background())
 	if err != nil {
 		t.Fatal(err)
@@ -202,7 +205,7 @@ func TestAnotherCourierIsAskedOnceTheTunnelIsLongGone(t *testing.T) {
 			if !errors.Is(err, ErrNoTunnel) || time.Since(start) > noTunnelFor {
 				t.Fatalf("after %v: %v", time.Since(start), err)
 			}
-			bubble.Pass(5 * time.Second)
+			bubble.Pass(7 * time.Second) // the second just before the time is over
 		}
 		if d := time.Since(start); d < noTunnelFor || d > noTunnelFor+5*time.Second || asked != 1 {
 			t.Errorf("open after %v, asked %d times", d, asked)

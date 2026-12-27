@@ -55,7 +55,9 @@ func (m *memory) load(store Memory) {
 			of[key] = r
 		}
 	}
-	m.save()
+	if len(m.Dialed)+len(m.Taken) > 0 {
+		m.save()
+	}
 }
 
 // save needs m.mu held, or nobody else to know m.
