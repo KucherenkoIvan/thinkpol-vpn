@@ -114,7 +114,7 @@ func TestTheModeAndAddressesChangeByACallAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The one of the break has no TUN to let out.
-	closed := regexp.MustCompile(`time=(\S+) level=INFO msg="kill switch in place" tunnel=off`).FindStringSubmatch(up.Output()[said:])
+	closed := regexp.MustCompile(`time=(\S+) level=INFO msg="kill switch in place" .*tunnel=off`).FindStringSubmatch(up.Output()[said:])
 	if closed == nil {
 		t.Fatalf("no kill switch for the break:\n%s", up.Output()[said:])
 	}
