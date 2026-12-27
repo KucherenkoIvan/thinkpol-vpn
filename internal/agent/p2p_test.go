@@ -146,34 +146,18 @@ func TestADeviceListensOnlyForP2PLinks(t *testing.T) {
 
 // Two devices behind one router meet in the house, where a server's way never leads.
 func TestADevicesP2PLinkMayStayInTheHouse(t *testing.T) {
-	attached, err := supervisor.AttachedNetworks()
-	if err != nil {
-		t.Fatal(err)
-	}
-	i := slices.IndexFunc(attached, func(p netip.Prefix) bool { return p.Addr().Is4() && !p.Addr().IsLoopback() && p.Bits() <= 29 })
-	if i < 0 {
-		t.Skip("this machine is in no network")
-	}
-	self := attached[i]
-	other := self.Masked().Addr().Next()
-	if other == self.Addr() {
-		other = other.Next()
-	}
-	last := netip.PrefixFrom(self.Addr(), 32).Addr()
-	for self.Contains(last.Next()) {
-		last = last.Next()
-	}
-	at := func(all ...netip.Addr) (out []netip.AddrPort) {
+	at := func(all ...string) (out []netip.AddrPort) {
 		for _, a := range all {
-			out = append(out, netip.AddrPortFrom(a, 5000))
+			out = append(out, netip.AddrPortFrom(netip.MustParseAddr(a), 5000))
 		}
 		return out
 	}
-	learned := at(other, self.Addr(), last)
-	if got, err := deviceP2PLinks(nil, func() bool { return false }).usable(learned); err != nil || !slices.Equal(got, at(other)) {
-		t.Errorf("a device uses %v of %v (%v), want the other machine's alone", got, learned, err)
+	house := []netip.Prefix{netip.MustParsePrefix("192.168.7.130/25"), netip.MustParsePrefix("10.9.0.2/31")}
+	all := at("192.168.7.128", "192.168.7.129", "192.168.7.130", "192.168.7.255", "10.9.0.2", "10.9.0.3")
+	if got, err := supervisor.Learned(all, selfAndBroadcast(house)); err != nil || !slices.Equal(got, at("192.168.7.129", "10.9.0.3")) {
+		t.Errorf("a device uses %v (%v), want the other machines' alone", got, err)
 	}
-	if got, err := workerP2PLinks(nil, nil).usable(learned); err != nil || len(got) > 0 {
-		t.Errorf("a server uses %v (%v)", got, err)
+	if got, err := supervisor.Learned(all, house); err == nil {
+		t.Errorf("a server uses %v", got)
 	}
 }

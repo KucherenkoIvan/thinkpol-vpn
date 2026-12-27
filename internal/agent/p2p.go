@@ -30,9 +30,10 @@ import (
 // registry gets options, and the runner says what the map in use makes of them.
 type p2pLinks struct {
 	options p2p.Options
-	// opened is nil where nothing but the transport itself keeps to what is allowed:
-	// a worker, whose supervisor does, and a device but on macOS (deviceP2PLinks).
+	// opened is nil on a worker, whose supervisor keeps to what is allowed.
 	opened *openedWays
+	// refused are this machine's own addresses that no peer may name.
+	refused func() ([]netip.Prefix, error)
 
 	mu  sync.Mutex
 	cur *p2pPlan // nil: stopped
@@ -50,7 +51,7 @@ type p2pPlan struct {
 var errNoP2P = errors.New("agent: no p2p links here")
 
 func newP2PLinks(log *slog.Logger) *p2pLinks {
-	d := &p2pLinks{options: p2p.Options{Log: log}}
+	d := &p2pLinks{options: p2p.Options{Log: log}, refused: supervisor.AttachedNetworks}
 	d.options.Observers = func() []p2p.Observer {
 		if p := d.plan(); p != nil {
 			return p.observers
@@ -88,6 +89,10 @@ func deviceP2PLinks(log *slog.Logger, askRouter func() bool) *p2pLinks {
 		return o.allow(ctx, from, to, own)
 	}
 	d.opened = o
+	d.refused = func() ([]netip.Prefix, error) {
+		attached, err := supervisor.AttachedNetworks()
+		return selfAndBroadcast(attached), err
+	}
 	return d
 }
 
@@ -186,29 +191,31 @@ func (d *p2pLinks) changed() <-chan struct{} {
 	return d.opened.changed
 }
 
-// own is what no learned address may be in: the space's network, and for a server those
-// it is attached to. Two devices in one house meet in its network, so a device refuses
-// only itself there, and the address that is everybody's.
+// own is what no learned address may be in: the space's network, and what is refused
+// of this machine's.
 func (d *p2pLinks) own() ([]netip.Prefix, error) {
-	own, err := supervisor.AttachedNetworks()
-	if d.opened != nil {
-		own = selfAndBroadcast(own)
-	}
+	own, err := d.refused()
 	if p := d.plan(); err == nil && p != nil {
 		own = append(own, p.section.Node.IPv4Network)
 	}
 	return own, err
 }
 
-// selfAndBroadcast takes each interface's address with its network.
+// selfAndBroadcast is a device's: two in one house meet in its network, so only the
+// device itself is refused there, and the addresses that are everybody's (some systems
+// take the first for one too). attached is each interface's address with its network.
 func selfAndBroadcast(attached []netip.Prefix) (out []netip.Prefix) {
 	for _, p := range attached {
 		if !p.Addr().Is4() {
 			continue
 		}
+		out = append(out, netip.PrefixFrom(p.Addr(), 32))
+		if p.Bits() > 30 {
+			continue
+		}
 		last := p.Addr().As4()
 		binary.BigEndian.PutUint32(last[:], binary.BigEndian.Uint32(last[:])|uint32(1<<(32-p.Bits())-1))
-		out = append(out, netip.PrefixFrom(p.Addr(), 32), netip.PrefixFrom(netip.AddrFrom4(last), 32))
+		out = append(out, netip.PrefixFrom(p.Masked().Addr(), 32), netip.PrefixFrom(netip.AddrFrom4(last), 32))
 	}
 	return out
 }

@@ -1,8 +1,8 @@
 package path_test
 
 import (
+	"context"
 	"testing"
-	"testing/synctest"
 	"time"
 
 	"golang.zx2c4.com/wireguard/conn"
@@ -22,7 +22,19 @@ type pairOnDemand struct {
 	toA, toB conn.Endpoint
 }
 
+// asking is a dialer that asks the far end through the Bind first, as p2p does.
+type asking struct {
+	silenceable
+	ask func()
+}
+
+func (d *asking) Dial(ctx context.Context, endpoint string, cfg transport.DialConfig) (transport.Link, error) {
+	d.ask()
+	return d.silenceable.Dial(ctx, endpoint, cfg)
+}
+
 func newPairOnDemand(t *testing.T, f *fabric) *pairOnDemand {
+	p := &pairOnDemand{fabric: f}
 	f.add("A", "B", "S")
 	f.dial("A", "S")
 	f.dial("B", "S")
@@ -31,11 +43,11 @@ func newPairOnDemand(t *testing.T, f *fabric) *pairOnDemand {
 	secret := f.accept("B", "A", transport.SpaceID{})
 	n := f.node("A")
 	n.table.Links = append(n.table.Links, path.Link{Node: id("B"), OnDemand: true, Endpoints: []path.Endpoint{{
-		Transport: memory.Name, Dialer: silenceable{f: f, from: "A", to: "B"}, Address: "B",
+		Transport: memory.Name, Dialer: &asking{silenceable{f: f, from: "A", to: "B"}, func() { p.a.send(t, p.toB, "asked") }}, Address: "B",
 		Config: transport.DialConfig{Credential: secret},
 	}}})
 	n.Update(n.table)
-	p := &pairOnDemand{fabric: f, a: f.bind("A", peer("B", "B", "S")), b: f.bind("B", peer("A", "A", "S"))}
+	p.a, p.b = f.bind("A", peer("B", "B", "S")), f.bind("B", peer("A", "A", "S"))
 	p.toA, p.toB = p.b.endpoint(t, "A"), p.a.endpoint(t, "B")
 	return p
 }
@@ -68,15 +80,18 @@ func TestALinkOnDemandIsThereWhileThereIsTraffic(t *testing.T) {
 					}
 
 					from.send(t, ep, "hello")
-					synctest.Wait()
-					to.expect(t, "hello") // no time passed: it didn't wait for the link
+					sent := time.Now()
+					to.await(t, "hello")
+					if waited := time.Since(sent); waited > 0 {
+						t.Fatalf("the first message waited %v for the link", waited)
+					}
 					f.until("the link is up", p.linked)
 
 					during(2*quietAfter, func() {
 						if time.Now().Second()%50 == 0 {
 							from.send(t, ep, "more")
-							to.send(t, to.expect(t, "more").ep, "answer")
-							ep = from.expect(t, "answer").ep // as WireGuard does
+							to.send(t, to.await(t, "more").ep, "answer")
+							ep = from.await(t, "answer").ep // as WireGuard does
 						}
 					})
 					if n := len(f.dials("A", "B")); n != round+1 || !p.linked() {
@@ -91,21 +106,37 @@ func TestALinkOnDemandIsThereWhileThereIsTraffic(t *testing.T) {
 	}
 }
 
-// With no way to the far end the dials go on only while there is traffic.
+// The dials go on only while there is traffic, whether no way opens or the link dies.
+// What a dial itself has to say to the far end is none.
 func TestALinkOnDemandThatFailsIsLeftAlone(t *testing.T) {
 	eachSemantics(t, func(t *testing.T, f *fabric) {
 		p := newPairOnDemand(t, f)
-		f.silence("A", "B", true)
-		p.a.send(t, p.toB, "hello")
-		p.b.await(t, "hello")
-		during(quietAfter+time.Minute, func() {})
-		dials := len(f.dials("A", "B"))
-		if dials < 2 {
-			t.Fatalf("%d dials under traffic, want more", dials)
+		left := func(when string) {
+			t.Helper()
+			f.silence("A", "B", true)
+			f.silence("B", "A", true)
+			dials := len(f.dials("A", "B"))
+			during(quietAfter/2, func() { p.a.send(t, p.toB, "hello") })
+			under := len(f.dials("A", "B"))
+			if under < dials+2 {
+				t.Fatalf("%s: %d dials under traffic, want more", when, under-dials)
+			}
+			during(10*time.Minute, func() {})
+			if n := len(f.dials("A", "B")); n > under+1 { // one may have been waiting
+				t.Fatalf("%s: %d dials more with nothing to say", when, n-under)
+			}
 		}
+		left("no way")
+		f.silence("A", "B", false)
+		f.silence("B", "A", false)
+		p.a.send(t, p.toB, "hello")
+		f.until("the link is up", p.linked)
+		f.silence("A", "B", true)
+		f.silence("B", "A", true)
+		dials := len(f.dials("A", "B"))
 		during(10*time.Minute, func() {})
 		if n := len(f.dials("A", "B")); n != dials {
-			t.Fatalf("%d dials more with nothing to say", n-dials)
+			t.Fatalf("a link that died with nothing to say was dialed %d times", n-dials)
 		}
 	})
 }

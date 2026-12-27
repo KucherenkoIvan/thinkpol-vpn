@@ -34,8 +34,3 @@ type question struct {
 	// release gives the question's place among the transfers back early.
 	release func()
 }
-
-func (s *Service) answers(kind [3]byte) bool {
-	_, ok := s.answer[kind]
-	return ok
-}

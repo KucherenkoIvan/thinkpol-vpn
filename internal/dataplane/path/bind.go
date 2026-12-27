@@ -270,7 +270,7 @@ func (b *Bind) deliver(ps *peerState, via NodeID, buf *[]byte, now int64) {
 		ep.lastSeen.Store(now)
 		b.node.peerVia(ps, via, now)
 	}
-	if t != 0 && t != wgCookie && !keepalive(m) {
+	if t == wgData && !keepalive(m) {
 		b.node.sawTraffic(ps.to, now)
 	}
 	select {
@@ -291,14 +291,15 @@ func (b *Bind) Send(bufs [][]byte, ep conn.Endpoint) error {
 	if ps == nil {
 		return fmt.Errorf("%w: %s", ErrUnknownPeer, pe.peer)
 	}
-	cookies, asks := true, false
+	cookies, asks, data := true, false, false
 	for _, m := range bufs {
+		data = data || wgType(m) == wgData && !keepalive(m)
 		if wgType(m) != wgCookie {
 			cookies = false
 			asks = asks || !keepalive(m)
 		}
 	}
-	if asks {
+	if data {
 		n.sawTraffic(pe.peer, n.now())
 	}
 	l := ps.route(n, pe, cookies, asks)

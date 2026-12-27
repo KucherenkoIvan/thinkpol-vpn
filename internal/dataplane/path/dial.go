@@ -109,8 +109,7 @@ func (n *Node) startDial(to Link, before *dialLoop) *dialLoop {
 	return d
 }
 
-// sawTraffic: WireGuard messages with something in them went to peer or came
-// from it.
+// sawTraffic: WireGuard messages with a packet in them went to peer or came from it.
 func (n *Node) sawTraffic(peer NodeID, now int64) {
 	d := (*n.onDemand.Load())[peer]
 	if d == nil {
@@ -194,6 +193,9 @@ func (d *dialLoop) run(before *dialLoop) {
 		case <-d.ctx.Done():
 		case <-time.After(wait):
 		}
+		// The dial itself may have made traffic, by asking the far end through the
+		// tunnel. What is still going on says so at once.
+		d.traffic.Store(0)
 	}
 }
 
