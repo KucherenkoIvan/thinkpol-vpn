@@ -23,20 +23,21 @@ type adminMachine struct {
 	Steps                            []struct{ Name, State, Says string }
 }
 
-// cutSSH runs what ssh asks for, and has the connection break during the command whose
-// number is in /run/cut, on a machine where nothing else counts them.
+// cutSSH runs what ssh asks for. While /run/cut is there, the connection breaks during
+// each command the first time it is asked for.
 const cutSSH = `#!/bin/sh
-n=$(($(cat /run/commands 2>/dev/null || echo 0) + 1))
-echo $n >/run/commands
-if [ "$n" != "$(cat /run/cut 2>/dev/null)" ]; then exec sh -c "$SSH_ORIGINAL_COMMAND"; fi
-sh -c "$SSH_ORIGINAL_COMMAND" &
-sleep "0.$((n % 4))"
+was=/run/cut/$(printf %s "$SSH_ORIGINAL_COMMAND" | sha256sum | cut -c 1-64)
+if [ ! -d /run/cut ] || [ -e "$was" ]; then exec sh -c "$SSH_ORIGINAL_COMMAND"; fi
+touch "$was"
+exec 3<&0
+sh -c "$SSH_ORIGINAL_COMMAND" <&3 &
+sleep "0.$(($(ls /run/cut | wc -l) % 4))"
 kill -9 $PPID
 `
 
 // TestAMachineIsSetUpOverSSH: from the admin's app alone, a bare machine with an SSH
 // server becomes a node that a device reaches the internet through. While it is set up
-// the connection breaks during each of the commands in turn. Then it is set up again,
+// the connection breaks once during each of the commands. Then it is set up again,
 // which changes nothing, and stops relaying. Its addresses, the site's and the
 // internet's are documentation ones: a node refuses private ones, as the lab's are.
 func TestAMachineIsSetUpOverSSH(t *testing.T) {
@@ -128,27 +129,27 @@ func TestAMachineIsSetUpOverSSH(t *testing.T) {
 		res, _ := execResult(machine, execTimeout, "cat", "/var/lib/thinkpol/space/node.key")
 		return res.Stdout
 	}
-	keys, cuts, m := "", 0, adminMachine{}
-	for cut := 1; m.Card != "ready"; cut++ {
-		machine.MustExec(t, "sh", "-c", `echo 0 >/run/commands; echo "$1" >/run/cut`, "sh", fmt.Sprint(cut))
+	cut := map[string]bool{} // the steps
+	cutOff := func(m adminMachine) {
+		t.Logf("%s, %s, %v", m.Card, m.Says, m.Steps)
+		for _, s := range m.Steps {
+			cut[s.Name] = cut[s.Name] || s.State == "bad"
+		}
+	}
+	keys, m := "", adminMachine{}
+	machine.MustExec(t, "mkdir", "/run/cut")
+	for m.Card != "ready" {
 		do("set-up", "")
 		m = see("an end of it", resting)
-		t.Logf("cut off at command %d: %s, %s, %v", cut, m.Card, m.Says, m.Steps)
-		if m.Card != "ready" {
-			cuts++
-		}
+		cutOff(m)
 		if keys != "" && keyFile() != keys {
-			t.Fatalf("cut off at command %d, it has other keys", cut)
+			t.Fatal("cut off, it has other keys")
 		}
 		keys = keyFile()
 		if out := machine.MustExec(t, "ss", "-Hlntup"); strings.Contains(out, "thinkpol") {
 			t.Fatalf("it listens before its first map:\n%s", out)
 		}
 	}
-	if cuts < 8 {
-		t.Errorf("it was cut off %d times only", cuts)
-	}
-	machine.MustExec(t, "rm", "/run/cut")
 
 	id := m.Node
 	named := func(name string) string {
@@ -157,10 +158,17 @@ func TestAMachineIsSetUpOverSSH(t *testing.T) {
 	app.do(t, map[string]string{"do": "pull", "layer": "network", "on": named(lab.DeviceB), "to": id})
 	app.do(t, map[string]string{"do": "exit", "on": named(lab.DeviceB), "to": id})
 	app.do(t, map[string]string{"do": "publish"})
-	if m := see("the node with its map", func(m adminMachine) bool { return resting(m) && m.Card != "ready" }); m.Card != "" && m.Says != "it has no map yet" {
-		t.Fatalf("%+v", m)
+	brought := func(m adminMachine) bool { return resting(m) && m.Card != "ready" && m.Says != "it has no map yet" }
+	for m = see("an end of its first map", brought); m.Card != ""; m = see("an end of it", brought) {
+		cutOff(m)
+		do("set-up", "")
 	}
-	see("the node in the network", func(m adminMachine) bool { return m.Card == "" })
+	for name, was := range cut {
+		if !was {
+			t.Errorf("it was never cut off at %q", name)
+		}
+	}
+	machine.MustExec(t, "rm", "-r", "/run/cut")
 	leavesBy(t, device, bare)
 	out, err := execRead(device, 30*time.Second, "socat", "-u", "TCP:"+internetAddr+":5001,connect-timeout=20", "-")
 	if strings.TrimSpace(out) != bareAddr {
@@ -201,7 +209,7 @@ func TestAMachineIsSetUpOverSSH(t *testing.T) {
 		if grep -rl 'map applied' /var/log /var/tmp /tmp; then exit 1; fi`)
 	noSpaceKeys(t, admin, machine)
 
-	machine.MustExec(t, "sh", "-ec", "rm /etc/ssh/ssh_host_* && ssh-keygen -A && systemctl restart ssh && pkill -f 'sshd: root'")
+	machine.MustExec(t, "sh", "-ec", "rm /etc/ssh/ssh_host_* && ssh-keygen -A && systemctl restart ssh && pkill -f '[s]shd: root'")
 	do("connect", bare)
 	if m := see("another machine there", func(m adminMachine) bool { return m.Stage == "refused" }); m.Says != "its host key has changed" {
 		t.Errorf("%+v", m)
@@ -216,7 +224,8 @@ func changedLines(before, after string) string {
 // noSpaceKeys looks for the admin's private keys in all the files of the machine.
 func noSpaceKeys(t *testing.T, admin, machine *lab.Node) {
 	t.Helper()
-	private := admin.MustExec(t, "sh", "-ec", "cd /tmp/m0/keys && cat space.key recovery.key /tmp/ssh/key")
+	private := admin.MustExec(t, "sh", "-ec", `cd /tmp/m0/keys && cat space.key recovery.key
+		sed 2d /tmp/ssh/key # the second line is the same in every such key`)
 	public := admin.MustExec(t, "sh", "-ec", "cd /tmp/m0/keys && cat *.pub")
 	var secrets []string
 	for _, value := range regexp.MustCompile(`[A-Za-z0-9+/=_-]{40,}`).FindAllString(private, -1) {
