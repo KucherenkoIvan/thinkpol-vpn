@@ -4,6 +4,8 @@
 # interface's MTU is 1280, and server-1's address IPv4.
 # Development tooling; the format is in `tpol-admin map spec`.
 
+space: {ipv4: 100.64.0.0/10} # the tests know the nodes' addresses
+
 nodes:
   - name: server-2
     kind: server

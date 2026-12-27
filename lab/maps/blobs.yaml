@@ -13,6 +13,8 @@
 #   SERVER_1_IPV4=... SERVER_2_IPV4=... RU_LIST=$PWD/lists/ru.geoip \
 #     tpol-admin map build -keys keys -out map.bin lab/maps/blobs.yaml
 
+space: {ipv4: 100.64.0.0/10} # the tests know the nodes' addresses
+
 lists:
   - name: ru
     file: ${RU_LIST}

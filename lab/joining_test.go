@@ -38,8 +38,7 @@ func newHome(t *testing.T, l *lab.Lab, transport string) *m0Space {
 	s.spec = "/tmp/m0/spec.yaml"
 	// Named, and with an exit: a machine asks for the tunnel unless told otherwise.
 	admin.MustExec(t, "sh", "-ec", `{
-		printf 'space:\n  name: home\n'
-		sed 's/^    relay: true$/&\n    egress: true/' /src/lab/maps/`+spec+`
+		sed 's/^space: {/&name: home, /; s/^    relay: true$/&\n    egress: true/' /src/lab/maps/`+spec+`
 		printf 'rules:\n  - default -> chain:out\nchains:\n  - name: out\n    exit: server-1\n'
 	} >`+s.spec)
 	return s

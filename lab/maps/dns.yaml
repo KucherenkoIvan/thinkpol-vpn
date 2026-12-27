@@ -12,6 +12,7 @@
 
 space:
   name: lab
+  ipv4: 100.64.0.0/10 # the tests know the nodes' addresses
 
 nodes:
   - name: server-1

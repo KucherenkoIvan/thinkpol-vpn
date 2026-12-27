@@ -27,7 +27,7 @@ The overlay: the data plane's layers, IPv6 addressing, destination routing, dire
 
 ## IPv6 addressing
 
-- **Overlay:** dual-stack. IPv4 from `100.64.0.0/10`, plus a **random ULA /48 per space** (RFC 4193). Spaces have namespaces of their own, so overlapping IPv4 ranges on a shared node are harmless. Where the overlay's MTU is below IPv6's minimum of 1280, the overlay carries IPv4 only and the status says so.
+- **Overlay:** dual-stack. IPv4 from `100.64.0.0/10`: a /24 that follows from the space's random id, or the network its admin names. IPv6 from a **random ULA /48 per space** (RFC 4193). Spaces have namespaces of their own, so overlapping IPv4 ranges on a shared node are harmless. Where the overlay's MTU is below IPv6's minimum of 1280, the overlay carries IPv4 only and the status says so.
 - **Entries reachable over IPv6** are extra candidate paths. Censors sometimes treat IPv6 differently, which deserves a lab module.
 
 ## P2P links (hole punching)
