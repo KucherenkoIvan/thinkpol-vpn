@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/direct"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
@@ -106,6 +107,8 @@ type Options struct {
 	// handed over, checked against the plan's: once per version, whatever it
 	// returns. Nil: the service takes no maps.
 	TakeMap func(envelope []byte) error
+	// AnswerDirect answers a peer that asks for a direct way. Nil: refused.
+	AnswerDirect func(ctx context.Context, from netmap.NodeID, r direct.Request) (direct.Answer, error)
 }
 
 // Peer is a WireGuard peer, reached at its overlay addresses (tried in order).
@@ -169,6 +172,8 @@ type Service struct {
 	net    Net
 	rate   *limiter
 
+	answerDirect func(ctx context.Context, from netmap.NodeID, r direct.Request) (direct.Answer, error)
+
 	mu   sync.Mutex
 	plan Plan
 	// By overlay address, built with the plan: who may be served (admit, and
@@ -213,10 +218,13 @@ func NewOnNet(o Options, n Net) *Service {
 		panic("blobs: a Net sets both Listen and Dial, or neither")
 	}
 	s := &Service{
-		store:      o.Store,
-		limits:     o.Limits.withDefaults(),
-		log:        o.Log,
-		net:        n,
+		store:  o.Store,
+		limits: o.Limits.withDefaults(),
+		log:    o.Log,
+		net:    n,
+
+		answerDirect: o.AnswerDirect,
+
 		want:       map[[32]byte]netmap.BlobRef{},
 		held:       map[[32]byte]netmap.BlobRef{},
 		data:       map[[32]byte][]byte{},
