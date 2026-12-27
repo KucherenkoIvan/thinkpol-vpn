@@ -500,7 +500,8 @@ func TestAServerRefusesConnect(t *testing.T) {
 			t.Fatalf("got %v, want ErrClosedOff", err)
 		}
 	}
-	// Not running, it reads like a device not running.
+	// Until its server runs it reads like a device not running.
+	n.takeConnectChoice()
 	if st := n.Status(); st.Connection != ConnectionStopped || !st.ClosedOff() {
 		t.Fatalf("connection %v, closed off %v; want %v, closed off", st.Connection, st.ClosedOff(), ConnectionStopped)
 	}

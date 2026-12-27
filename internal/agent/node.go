@@ -137,10 +137,10 @@ func Prepare(cfg Config, logs Logs, plat Platform) (*Node, error) {
 // records the boot's choice under: a start reads the record after a rollback's,
 // or runs before the rollback can take the lock.
 func (n *Node) takeConnectChoice() {
-	defer n.showConnection()
 	if n.closedOff() {
-		return // always meant to be up
+		return // always meant to be up; shown once its server runs
 	}
+	defer n.showConnection()
 	connect, recorded := startConnected(n.cfg, n.settings().ConnectOnBoot, n.plat.ConnectRecord, n.logs)
 	n.conn = domain.NewConnection(connect, n.membership.Out())
 	n.bootChoice = !recorded && keepsConnect(n.cfg)

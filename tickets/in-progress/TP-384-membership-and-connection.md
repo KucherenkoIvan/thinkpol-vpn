@@ -29,6 +29,9 @@ What a node is in a space and how it is connected are rules that can be read in 
 ## Won't handle
 - A member's choices, what the machine's owner allows, and joining: TP-385.
 - One loop instead of two: TP-404.
+- A member's machine that starts on a map asking it to serve, and is then removed: its kill switch follows at once, but the resolver configuration and the routes that a crashed run left stay until a map fits, a quit or a rollback, as before (go-paranoid).
+- The state shown as `removed` covers a mismatch too, as before: another word would change what members see (go-paranoid, Grok).
+- `report.inUse` asks its own copy of removed and mismatch: Status is read beside the loop, which TP-404 rebuilds (go-paranoid).
 
 ## Done when
 The states and what leads between them stand in one table of the domain's `doc.go`, and its tests walk through them without a goroutine. Tests that reached a rule only through a whole node go. A removed and re-added device, a quit, a change of mode and a crash at each step behave as before in the full lab.
