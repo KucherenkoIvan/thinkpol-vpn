@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net"
 	"net/netip"
+	"syscall"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/udp"
@@ -31,16 +32,32 @@ type Observer struct {
 	Config  transport.DialConfig
 }
 
+// Network is where this machine's physical network leaves it: fields are zero
+// where unknown.
+type Network struct {
+	Local   netip.Addr // this machine's own address there
+	Gateway netip.Addr // its router, to be asked to open a port; zero: don't ask
+}
+
 type Options struct {
-	// Listen opens one attempt's socket on the physical network.
+	// Listen opens one attempt's socket on the physical network, IPv4.
 	Listen func(ctx context.Context) (*net.UDPConn, error)
-	// Observers are asked how they see that socket.
+	// Network nil is one nothing is known of. One that differs from the last ends
+	// the wait after failures.
+	Network func() Network
+	// Control, if set, keeps the connections to the router on the physical
+	// network.
+	Control func(network, address string, c syscall.RawConn) error
+	// Observers are asked how they see that socket, which must reach them without
+	// Allow.
 	Observers func() []Observer
 	// Ask brings the request to the far end by the tunnel; peer is its overlay
-	// address.
+	// address. It should fail at once where no way there is open yet.
 	Ask func(ctx context.Context, peer netip.Addr, r Request) (Answer, error)
 	// Allow lets the socket reach these addresses until release is called. It
-	// refuses all or none.
+	// refuses all or none; refused several, direct asks for each alone, and does
+	// with those it gets. It is asked again, for one, when a packet proves the
+	// secret from an address that wasn't on the list.
 	Allow func(ctx context.Context, to []netip.AddrPort) (release func(), err error)
 	Log   *slog.Logger
 }
