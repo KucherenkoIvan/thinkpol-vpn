@@ -168,14 +168,18 @@ func directWayBetweenHomes(t *testing.T, oneProvider bool) {
 		t.Fatalf("no direct way in what device-a sent: %v", packets)
 	}
 	past := fmt.Sprintf("so-bindtodevice=%s", dev.Interface(lab.NetDevices))
-	for _, args := range [][]string{
+	others := [][]string{
 		{"ping", "-c", "2", "-W", "1", "-I", dev.Interface(lab.NetDevices), direct.to.Addr().String()},
 		{"sh", "-c", fmt.Sprintf("echo leak | socat - UDP:%v,%s", direct.to, past)},
 		{"sh", "-c", fmt.Sprintf("echo leak | socat - UDP:%v:53,%s", direct.to.Addr(), past)},
 		{"sh", "-c", fmt.Sprintf("echo leak | socat - TCP:%v,connect-timeout=2,%s", direct.to, past)},
-	} {
-		_, _ = execResult(dev, 10*time.Second, args...)
 	}
+	leak := func() {
+		for _, args := range others {
+			_, _ = execResult(dev, 10*time.Second, args...)
+		}
+	}
+	leak()
 	ping(t, dev, site)
 
 	routerB.MustExec(t, "nft", fmt.Sprintf(`table inet cut { chain forward { type filter hook forward priority -10; ip protocol udp ip saddr != %[1]v ip daddr != %[1]v drop; }; }`, relay4))
@@ -199,9 +203,22 @@ func directWayBetweenHomes(t *testing.T, oneProvider bool) {
 	if err := sent.Complete(); err != nil {
 		t.Fatal(err)
 	}
-	for _, p := range sent.Packets() {
-		if p.Network == lab.NetDevices && p.Dst == direct.to.Addr() && (p.Proto != lab.ProtoUDP || strings.HasPrefix(string(p.Payload), "leak")) {
-			t.Errorf("device-a sent proto %d to the learned address %v, port %d", p.Proto, p.Dst, p.DstPort)
+	leaked := func(packets []lab.Packet) (n int) {
+		for _, p := range packets {
+			if p.Network == lab.NetDevices && p.Dst == direct.to.Addr() && (p.Proto != lab.ProtoUDP || strings.HasPrefix(string(p.Payload), "leak")) {
+				n++
+			}
 		}
+		return n
+	}
+	if n := leaked(sent.Packets()); n > 0 {
+		t.Errorf("device-a sent %d packets of others to the learned address", n)
+	}
+	// Without the kill switch they do get out.
+	dev.MustExec(t, "thinkpol", "kill-switch", "off")
+	open := routerA.Capture(t, fmt.Sprintf("src host %v", dev.IPv4(lab.NetDevices)))
+	leak()
+	if n := leaked(open.Stop()); n < len(others) {
+		t.Errorf("%d packets with the kill switch off: the check sees too little", n)
 	}
 }
