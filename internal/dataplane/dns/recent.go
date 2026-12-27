@@ -8,30 +8,29 @@ import (
 const (
 	recentSlots = 6
 	slotSeconds = 10
-	// One name that nobody can answer, asked again and again by the OS, stays
-	// below it.
-	fewestQuestions = 10
+	// Fewer say too little: the OS asks for one name several times.
+	fewestQueries = 10
 )
 
-// recentQuestions counts the last minute's questions, and those of them that got
+// recentQueries counts the last minute's queries, and those of them that got
 // no answer, in slots of ten seconds.
-type recentQuestions struct {
+type recentQueries struct {
 	mu    sync.Mutex
-	slots [recentSlots]questionSlot
+	slots [recentSlots]querySlot
 }
 
-type questionSlot struct {
+type querySlot struct {
 	n                 int64 // the time in slots
 	asked, unanswered int
 }
 
-func (r *recentQuestions) add(now time.Time, answered bool) {
+func (r *recentQueries) add(now time.Time, answered bool) {
 	n := now.Unix() / slotSeconds
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	s := &r.slots[n%recentSlots]
 	if s.n != n {
-		*s = questionSlot{n: n}
+		*s = querySlot{n: n}
 	}
 	s.asked++
 	if !answered {
@@ -39,7 +38,7 @@ func (r *recentQuestions) add(now time.Time, answered bool) {
 	}
 }
 
-func (r *recentQuestions) mostUnanswered(now time.Time) bool {
+func (r *recentQueries) mostUnanswered(now time.Time) bool {
 	n := now.Unix() / slotSeconds
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -50,5 +49,5 @@ func (r *recentQuestions) mostUnanswered(now time.Time) bool {
 			unanswered += s.unanswered
 		}
 	}
-	return asked >= fewestQuestions && 2*unanswered > asked
+	return asked >= fewestQueries && 2*unanswered > asked
 }

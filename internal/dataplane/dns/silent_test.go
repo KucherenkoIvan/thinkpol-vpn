@@ -218,7 +218,7 @@ func TestADeviceWaitsForItsExitsThirdUpstream(t *testing.T) {
 		// The device hears of its exit's silent upstreams.
 		u.silence(first, second, third)
 		var wg sync.WaitGroup
-		for range 2 * fewestQuestions {
+		for range 2 * fewestQueries {
 			wg.Go(func() { question(device, toAnExit) })
 		}
 		wg.Wait()
@@ -246,10 +246,10 @@ func TestMostNamesUnanswered(t *testing.T) {
 			}
 		}
 		want("nothing asked", false)
-		ask(fewestQuestions)
+		ask(fewestQueries)
 		want("all answered", false)
 		u.silence(first)
-		ask(fewestQuestions)
+		ask(fewestQueries)
 		want("half answered", false)
 		ask(1)
 		want("most unanswered", true)
@@ -259,22 +259,27 @@ func TestMostNamesUnanswered(t *testing.T) {
 
 		bubble.Pass(time.Minute)
 		u.silence(first)
-		ask(fewestQuestions - 1)
+		ask(fewestQueries - 1)
 		want("too few to say", false)
 		ask(1)
 		want("the minute before forgotten", true)
 		bubble.Pass(time.Minute)
 		want("nothing asked for a minute", false)
 
-		// SERVFAIL is how an exit says that nobody answered it.
 		u.silence()
 		u.say(first, dns.RcodeServerFailure)
-		ask(fewestQuestions)
-		want("failures only", true)
+		ask(fewestQueries)
+		want("an upstream's failures", false)
+
 		bubble.Pass(time.Minute)
+		u.say(netip.AddrPortFrom(exitAddr, Port), dns.RcodeServerFailure)
+		for range fewestQueries {
+			question(s, toAnExit)
+		}
+		want("an exit's failures", true)
 
 		s.SetUpstreams(nil)
-		ask(fewestQuestions)
+		ask(fewestQueries)
 		want("no upstream to ask", false)
 	})
 }

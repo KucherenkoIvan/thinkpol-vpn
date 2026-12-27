@@ -9,7 +9,7 @@ import (
 
 type Resolver interface {
 	Update(c ResolverConfig)
-	// Unanswered: most of the questions it sent out in the last minute got no
+	// Unanswered: most of the queries it sent out in the last minute got no
 	// answer.
 	Unanswered() bool
 }

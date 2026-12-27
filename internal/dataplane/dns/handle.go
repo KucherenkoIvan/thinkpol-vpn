@@ -173,12 +173,12 @@ func (s *Server) forward(req *dns.Msg, src netip.Addr, name string, route Route,
 	// cookies) travel upstream.
 	out.SetEdns0(upstreamUDPSize, do)
 	resp := s.askInOrder(out, ups)
-	// An exit says SERVFAIL when its own upstreams are silent.
-	answered := resp != nil && resp.Rcode != dns.RcodeServerFailure
+	failed := resp == nil || resp.Rcode == dns.RcodeServerFailure
 	if len(ups.servers) > 0 {
-		s.recent.add(time.Now(), answered)
+		// An exit says SERVFAIL when its own upstreams are silent.
+		s.recent.add(time.Now(), !failed || resp != nil && ups.direct != nil)
 	}
-	if !answered {
+	if failed {
 		s.n.failed.Add(1)
 		return reply(req, dns.RcodeServerFailure)
 	}
@@ -213,7 +213,7 @@ func (s *Server) askInOrder(m *dns.Msg, ups upstreamSet) *dns.Msg {
 }
 
 // askLast moves the silent ones of list behind the others, unless another
-// question or SetUpstreams changed the upstreams meanwhile.
+// query or SetUpstreams changed the upstreams meanwhile.
 func (s *Server) askLast(list *[]netip.AddrPort, silent []netip.AddrPort) {
 	order := slices.DeleteFunc(slices.Clone(*list), func(a netip.AddrPort) bool { return slices.Contains(silent, a) })
 	order = append(order, silent...)

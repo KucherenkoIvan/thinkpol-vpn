@@ -115,7 +115,7 @@ type Server struct {
 	cache     *cache
 	inflight  chan struct{}
 	n         counters
-	recent    recentQuestions
+	recent    recentQueries
 	exchange  exchangeFunc // exchangeWith, but in tests
 
 	clientsMu sync.Mutex
@@ -166,7 +166,7 @@ func (s *Server) HasUpstreams() bool {
 	return len(*s.upstreams.Load()) > 0
 }
 
-// Unanswered: most of the questions sent to upstreams and exits in the last
+// Unanswered: most of the queries sent to upstreams and exits in the last
 // minute got no answer.
 func (s *Server) Unanswered() bool { return s.recent.mostUnanswered(time.Now()) }
 
