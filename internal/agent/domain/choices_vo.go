@@ -71,6 +71,14 @@ func take[T any](to *T, chosen *T) {
 	}
 }
 
+func PickSplitTunnel(name string) (Choices, error) {
+	v, err := rules.ParseSplitTunnel(name)
+	if err != nil {
+		return Choices{}, ErrUnknownSplitTunnel
+	}
+	return Choices{SplitTunnel: &v}, nil
+}
+
 // PickMode has last, the last section the node had: it may be back in the space with it.
 func PickMode(last netmap.Section, m Mode) (Choices, error) {
 	if m == ModeTunnel && rules.Exit(last.Rules, last.Presets) == "" {

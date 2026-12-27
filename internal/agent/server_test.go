@@ -18,6 +18,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/application/usecases"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/ipc"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/logring"
@@ -151,9 +152,10 @@ func runServerSpacesIn(t *testing.T, s *testSpace, sup *fakeSupervisor, tweak fu
 	m := s.verified(t, 1)
 	ss := &serverSpaces{
 		sup: sup, reg: reg, trust: s.trust(), retryAfter: testRetry,
-		log: slog.New(slog.NewTextHandler(r.log, nil)), report: &r.report,
-		keys: s.a, allowed: everything, membership: membershipOf(t, m, s.a, true, everything, edits...), conn: domain.NewConnection(true, false),
+		report: &r.report, keys: s.a, allowed: everything,
 	}
+	ss.log = slog.New(slog.NewTextHandler(r.log, nil))
+	ss.maps = usecases.MapCommands{Member: membershipOf(t, m, s.a, true, everything, edits...), Conn: domain.NewConnection(true, false), Report: ss.report, Log: ss.log}
 	if tweak != nil {
 		tweak(ss)
 	}

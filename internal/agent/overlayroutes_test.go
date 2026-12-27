@@ -342,7 +342,7 @@ func TestAnOverlayScopeDevicePublishesTheSpacesResolverAlone(t *testing.T) {
 		b.applied(t, 2)
 
 		// With all the routes every name should go through it: another VPN's is told of.
-		if err := b.node.SetMode(context.Background(), routetable.ModeTunnel); err != nil {
+		if err := b.node.SetMode(context.Background(), domain.ModeTunnel); err != nil {
 			t.Fatal(err)
 		}
 		sys.mu.Lock()

@@ -13,6 +13,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/supervisor"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
@@ -216,29 +217,22 @@ func TestWorkerOutputKeepsLinesWhole(t *testing.T) {
 // A device waiting for a map with it takes a split tunnel as it waits: stored
 // and shown, for the data plane that runs once a map has it.
 func TestARemovedDeviceTakesASplitTunnel(t *testing.T) {
-	s := newTestSpace(t)
-	dir := s.nodeDir(t, s.b, 1)
-	writeFile(t, located(dir).MapPath(), s.buildWithout(t, 1, s.b), 0o600)
-	n, err := Prepare(testConfig(dir), Logs{}, testPlatform())
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	maps := make(chan []byte, 1)
-	result := make(chan bool, 1)
-	go func() { result <- n.awaitSection(ctx, maps) }()
-	if err := n.SetSplitTunnel(ctx, "domestic-direct"); err != nil {
-		t.Fatal(err)
-	}
-	wantSplitTunnel(t, n, "domestic-direct")
-	maps <- s.build(t, 2)
-	if !<-result {
-		t.Fatal("gave up")
-	}
-	if p := n.settings().Rules.SplitTunnel.String(); p != "domestic-direct" {
-		t.Fatalf("the data plane starts with %q", p)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		s := newTestSpace(t)
+		_, reg := memoryRegistry(t)
+		b := startDevice(t, s, reg, true, deviceOpt{prepare: func(c *Config, _ *Platform) {
+			writeFile(t, c.MapPath(), s.buildWithout(t, 1, s.b), 0o600)
+		}})
+		b.tunnel(t, ConnectionRemoved)
+		if err := b.node.SetSplitTunnel(t.Context(), "domestic-direct"); err != nil {
+			t.Fatal(err)
+		}
+		wantSplitTunnel(t, b.node, "domestic-direct")
+		b.maps <- s.build(t, 2)
+		if st := b.tunnel(t, ConnectionRunning); st.SplitTunnel != "domestic-direct" || !st.RulesEnforced {
+			t.Fatalf("the data plane runs with %q, enforced %v", st.SplitTunnel, st.RulesEnforced)
+		}
+	})
 }
 
 // A server removed while it was down is a server all the same: it
@@ -261,9 +255,10 @@ func TestARemovedServerRefusesConnect(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		maps := make(chan []byte, 1)
-		result := make(chan bool, 1)
-		go func() { result <- n.awaitSection(ctx, maps) }()
-		if err := n.Connect(ctx); !errors.Is(err, ErrClosedOff) {
+		_, reg := memoryRegistry(t)
+		done := make(chan error, 1)
+		go func() { done <- n.serverSpaces(&fakeSupervisor{}, reg).run(ctx, maps) }()
+		if err := n.Connect(ctx); !errors.Is(err, domain.ErrClosedOff) {
 			t.Fatalf("got %v, want ErrClosedOff", err)
 		}
 		if st := n.Status(); !st.Removed || !st.ClosedOff() {
@@ -271,8 +266,10 @@ func TestARemovedServerRefusesConnect(t *testing.T) {
 		}
 		soon(t, func() bool { return n.Status().Connection == ConnectionRemoved })
 		maps <- s.build(t, 2)
-		if !<-result {
-			t.Fatalf("gave up:\n%s", out.String())
+		soon(t, func() bool { return n.Status().Connection == ConnectionServing })
+		cancel()
+		if err := <-done; err != nil {
+			t.Fatal(err)
 		}
 		if got := out.String(); strings.Count(got, "back in space") != 1 || !strings.Contains(got, "version=2") {
 			t.Fatalf("log:\n%s", got)

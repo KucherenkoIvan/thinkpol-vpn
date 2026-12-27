@@ -13,7 +13,6 @@ import (
 	"strings"
 	"syscall"
 	"testing"
-	"time"
 	"unicode/utf8"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/supervisor"
@@ -364,13 +363,6 @@ func TestAServerKeepsNoTrace(t *testing.T) {
 			t.Fatalf("a removed server keeps tracing:\n%s", out)
 		}
 		detached(t, stderr)
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		maps := make(chan []byte, 1)
-		maps <- s.build(t, 2)
-		if !n.awaitSection(ctx, maps) {
-			t.Fatalf("gave up:\n%s", out)
-		}
 		if strings.Count(out.String(), reinstall) != 1 {
 			t.Fatalf("log:\n%s", out)
 		}

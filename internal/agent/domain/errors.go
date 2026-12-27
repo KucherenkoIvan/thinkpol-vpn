@@ -37,6 +37,9 @@ type RefusedError struct {
 func (e *RefusedError) Error() string { return e.code }
 
 var (
+	// ErrClosedOff: a server always serves its space, and has nothing for a member to choose.
+	ErrClosedOff          = &RefusedError{code: "closed_off"}
+	ErrUnknownSplitTunnel = &RefusedError{code: "unknown_split_tunnel"}
 	// ErrNoExit: the space sends the device's internet traffic nowhere, so there is
 	// nothing to take all of it to.
 	ErrNoExit           = &RefusedError{code: "no_exit"}

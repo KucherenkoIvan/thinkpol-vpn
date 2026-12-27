@@ -11,6 +11,7 @@ import (
 
 	wgtun "golang.zx2c4.com/wireguard/tun"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/application/ports"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/bubble"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/rules"
@@ -94,7 +95,7 @@ func TestQuitLeavesTheHostAsItWas(t *testing.T) {
 				if p := domain.Settle(storedChoices(t, b.node.cfg), domain.Choices{KillSwitch: new(true)}); p.KillSwitch {
 					t.Errorf("the next start's preferences: %v", p)
 				}
-				if err := b.node.Quit(gone); !errors.Is(err, ErrNotRunning) {
+				if err := b.node.Quit(gone); !errors.Is(err, ports.ErrNotRunning) {
 					t.Errorf("a second quit: %v", err)
 				}
 			})
@@ -177,7 +178,7 @@ func TestAQuitDuringAStartThatFailsHoldsForTheNext(t *testing.T) {
 				return nil, errors.New("no TUN")
 			}
 		}})
-		if err := <-quit; !errors.Is(err, ErrNotRunning) {
+		if err := <-quit; !errors.Is(err, ports.ErrNotRunning) {
 			t.Fatalf("the quit: %v", err)
 		}
 		if err := b.ended(t); err == nil || errors.Is(err, ErrQuit) {
@@ -212,7 +213,7 @@ func TestAToggleDuringAQuitPutsNothingBack(t *testing.T) {
 		if err := b.node.Quit(context.Background()); err != nil {
 			t.Fatal(err)
 		}
-		if err := <-toggled; !errors.Is(err, ErrNotRunning) {
+		if err := <-toggled; !errors.Is(err, ports.ErrNotRunning) {
 			t.Errorf("the toggle: %v", err)
 		}
 		if host.rules() != nil {
@@ -253,7 +254,7 @@ func TestQuitWhileJoining(t *testing.T) {
 		}
 		s.publish(s.request())
 		m.reaches(JoinJoined)
-		if err := m.n.Quit(context.Background()); !errors.Is(err, ErrNotRunning) {
+		if err := m.n.Quit(context.Background()); !errors.Is(err, ports.ErrNotRunning) {
 			t.Errorf("once joined: %v", err)
 		}
 		m.joined(s)

@@ -322,7 +322,7 @@ func (s *serverSpaces) workerUpstreams(e supervisor.EgressInfo) []netip.AddrPort
 		}
 		out = append(out, a)
 	}
-	if !s.membership.Section().Node.Egress {
+	if !s.maps.Member.Section().Node.Egress {
 		// Forgotten, so a map that makes the node an exit node reports from
 		// scratch.
 		s.refusedLogged = nil

@@ -534,7 +534,7 @@ func (*Newcomer) SetTransports(context.Context, netmap.NodeID, TransportChoice) 
 func (*Newcomer) SetConnectOnBoot(bool) error                          { return ErrNoSpace }
 func (*Newcomer) SetKillSwitch(context.Context, bool) error            { return ErrNoSpace }
 func (*Newcomer) SetAllowLocalNetwork(context.Context, bool) error     { return ErrNoSpace }
-func (*Newcomer) SetMode(context.Context, routetable.Mode) error       { return ErrNoSpace }
+func (*Newcomer) SetMode(context.Context, domain.Mode) error           { return ErrNoSpace }
 func (*Newcomer) SetAddressRules(context.Context, []netmap.Rule) error { return ErrNoSpace }
 func (*Newcomer) HandInMap([]byte) (uint64, error)                     { return 0, ErrNoSpace }
 
@@ -548,14 +548,14 @@ func (n *Node) Join(JoinRequest) (JoinProgress, error) { return JoinProgress{}, 
 
 func (n *Node) JoinProgress() (JoinProgress, <-chan struct{}, error) {
 	if n.closedOff() {
-		return JoinProgress{}, nil, ErrClosedOff
+		return JoinProgress{}, nil, domain.ErrClosedOff
 	}
 	return JoinProgress{State: JoinJoined}, nil, nil
 }
 
 func (n *Node) StopJoin() error {
 	if n.closedOff() {
-		return ErrClosedOff
+		return domain.ErrClosedOff
 	}
 	return ErrAlreadyInSpace
 }
