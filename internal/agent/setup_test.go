@@ -48,8 +48,8 @@ func TestAMachineBecomesANodeBeforeItsFirstMap(t *testing.T) {
 	}
 
 	writeFile(t, cfg.MapPath(), s.build(t, 1), 0o600)
-	if st, err := LoadState(cfg); err != nil || st.Removed || AwaitsMap(cfg) {
-		t.Errorf("with its map: removed %v, awaits it %v, %v", st.Removed, AwaitsMap(cfg), err)
+	if st, err := LoadState(cfg); err != nil || st.Section.Node.ID != s.a.ID || AwaitsMap(cfg) {
+		t.Errorf("with its map: the section of %v, awaits it %v, %v", st.Section.Node.ID, AwaitsMap(cfg), err)
 	}
 }
 
