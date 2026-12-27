@@ -186,3 +186,23 @@ func TestAFarEndOnTheMapBeforeThatIsSilentIsReached(t *testing.T) {
 		}
 	})
 }
+
+// A pick while the link is moving off its previous credential doesn't close it.
+func TestAPickKeepsALinkOnItsPreviousCredential(t *testing.T) {
+	eachDialer(t, func(t *testing.T, f *fabric, from, to string) {
+		m := newTwoMaps(f, from, to, "old", time.Now().Add(10*time.Minute), true)
+		f.waitUp(from, to)
+		before, _ := f.neighbor(from, to)
+		k := f.talk(from, to)
+		k.during(time.Until(m.until) - time.Minute)
+		at, _ := f.on(from, to)
+		dials := m.dials(at)
+		k.until("moving to the current credential", 30*time.Second, func() bool { return m.dials(at) > dials })
+		k.lost = 0
+		f.pick(from, 0)
+		k.during(2 * time.Second)
+		if s, _ := f.neighbor(from, to); k.lost != 0 || !s.UpSince.Equal(before.UpSince) {
+			t.Errorf("%d messages lost, up since %v (was %v)", k.lost, s.UpSince, before.UpSince)
+		}
+	})
+}

@@ -33,7 +33,11 @@ func (s *testSpace) withSecond(t *testing.T, version uint64, fallback bool) []by
 
 // startWithSecond runs a and b with both transports, a on a map that has them.
 func startWithSecond(t *testing.T, s *testSpace, prepare func(*Config)) (a *runningNode, b *deviceNode) {
-	reg, err := transport.NewRegistry(memory.NewNetwork(memory.Datagram), secondTransport{memory.NewNetwork(memory.Datagram)})
+	return startWithBoth(t, s, memory.NewNetwork(memory.Datagram), prepare)
+}
+
+func startWithBoth(t *testing.T, s *testSpace, first transport.Transport, prepare func(*Config)) (a *runningNode, b *deviceNode) {
+	reg, err := transport.NewRegistry(first, secondTransport{memory.NewNetwork(memory.Datagram)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,6 +150,55 @@ func TestAPickedTransportGoesFirst(t *testing.T) {
 		}
 		b.carries(t, "second")
 	})
+}
+
+// refusing is a transport whose dials fail while refused is set.
+type refusing struct {
+	transport.Transport
+	refused *atomic.Bool
+	dials   chan struct{} // refused ones
+}
+
+func (r refusing) Dialer() transport.Dialer { return refusingDialer{r.Transport.Dialer(), r} }
+
+type refusingDialer struct {
+	transport.Dialer
+	r refusing
+}
+
+func (d refusingDialer) Dial(ctx context.Context, address string, cfg transport.DialConfig) (transport.Link, error) {
+	if d.r.refused.Load() {
+		d.r.dials <- struct{}{}
+		return nil, errors.New("refused")
+	}
+	return d.Dialer.Dial(ctx, address, cfg)
+}
+
+// A member whose link fell back picks the transport that is first already: it is
+// tried at once, however long it was to be left alone. So does going back to the
+// space's order.
+func TestAPickOfTheFirstTransportIsTriedAtOnce(t *testing.T) {
+	for _, picked := range []string{memory.Name, ""} {
+		t.Run("picked "+picked, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				first := refusing{memory.NewNetwork(memory.Datagram), new(atomic.Bool), make(chan struct{}, 100)}
+				first.refused.Store(true)
+				s := newTestSpace(t)
+				_, b := startWithBoth(t, s, first, func(*Config) {})
+				b.carries(t, "second")
+				// After the tenth failure it is left alone for minutes.
+				for range 10 {
+					<-first.dials
+				}
+				synctest.Wait()
+				first.refused.Store(false)
+				if err := b.node.SetTransport(context.Background(), s.a.ID, picked); err != nil {
+					t.Fatal(err)
+				}
+				b.carries(t, memory.Name)
+			})
+		})
+	}
 }
 
 // withExits offers b the exits; its chains are nl through a, and de and us through

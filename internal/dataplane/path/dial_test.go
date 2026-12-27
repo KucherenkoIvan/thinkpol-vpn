@@ -586,6 +586,23 @@ func TestNothingIsLeftOfALinkStoppedMidMove(t *testing.T) {
 				f.node("A").Update(path.Table{Links: []path.Link{{Node: l.Node, Endpoints: all}}})
 			}, true},
 			{"node closed", func(f *fabric) { _ = f.node("A").Close() }, false},
+			{"picks, then dropped from the map", func(f *fabric) {
+				f.pick("A", 1)
+				f.pick("A", 0)
+				f.node("A").Update(path.Table{})
+			}, false},
+			{"a pick, with another way out", func(f *fabric) {
+				l := &f.node("A").table.Links[0]
+				l.Endpoints = slices.Clone(l.Endpoints)
+				for i := range l.Endpoints {
+					l.Endpoints[i].ByExitInterface = true
+				}
+				f.pick("A", 0)
+			}, true},
+			{"a pick, then node closed", func(f *fabric) {
+				f.pick("A", 0)
+				_ = f.node("A").Close()
+			}, false},
 		} {
 			t.Run(phase.name+", "+stop.name, func(t *testing.T) {
 				t.Parallel()
@@ -790,5 +807,143 @@ func TestTheRedialIntervalHoldsNothingElseBack(t *testing.T) {
 		}
 		degraded.Store(true)
 		f.until("replaced", func() bool { s, _ := f.neighbor("A", "B"); return s.Redials == 1 && s.Up })
+	})
+}
+
+// pick is a member putting an endpoint first; the one that already is, too.
+func (f *fabric) pick(from string, endpoint int) {
+	n := f.node(from)
+	eps := slices.Clone(n.table.Links[0].Endpoints)
+	picked := eps[endpoint]
+	n.table.Links[0].Endpoints = slices.Insert(slices.Delete(eps, endpoint, endpoint+1), 0, picked)
+	n.TryPreferred(n.table.Links[0].Node)
+	n.Update(n.table)
+}
+
+// coolDown keeps the dead preferred endpoint failing until it is left alone for
+// minutes, and returns just after a try of it failed.
+func (k *talk) coolDown(from, to string) {
+	k.f.t.Helper()
+	k.during(20 * time.Minute)
+	tries := len(k.f.dials(from, to+"/0"))
+	k.until("one more try failed", 10*time.Minute, func() bool {
+		_, n := k.f.on(from, to)
+		return len(k.f.dials(from, to+"/0")) > tries && n == 1
+	})
+	k.lost, k.gap = 0, 0
+}
+
+// A picked endpoint that was left alone for minutes carries the link within a
+// second, though it was first already, and nothing is lost on the way. A new map
+// with the same endpoints doesn't try it.
+func TestAPickIsTriedAtOnce(t *testing.T) {
+	eachDialer(t, func(t *testing.T, f *fabric, from, to string) {
+		f.dialEndpoints(from, to, "one", "other")
+		k := f.talk(from, to)
+		k.fallBack(from, to)
+		before, _ := f.neighbor(from, to)
+		k.coolDown(from, to)
+		f.silence(from, to+"/0", false)
+		f.node(from).Update(f.node(from).table)
+		k.during(10 * time.Second)
+		if i, n := f.on(from, to); i != 1 || n != 1 {
+			t.Fatalf("on endpoint %d with %d links after the same map, want 1 on the fallback", i, n)
+		}
+		f.pick(from, 0)
+		if took := k.until("on the picked endpoint", wait, func() bool { i, _ := f.on(from, to); return i == 0 }); took > time.Second {
+			t.Errorf("moved %v after the pick, want within a second", took)
+		}
+		k.during(time.Minute)
+		s, _ := f.neighbor(from, to)
+		if i, n := f.on(from, to); i != 0 || n != 1 || k.lost != 0 || !s.UpSince.Equal(before.UpSince) {
+			t.Errorf("on endpoint %d with %d links, %d messages lost, up since %v (was %v)", i, n, k.lost, s.UpSince, before.UpSince)
+		}
+	})
+}
+
+// While the picked endpoint doesn't answer, the link in use stays, and the picked
+// one is tried again as any preferred one.
+func TestAPickThatDoesntAnswerKeepsTheLink(t *testing.T) {
+	eachDialer(t, func(t *testing.T, f *fabric, from, to string) {
+		f.dialEndpoints(from, to, "one", "other")
+		k := f.talk(from, to)
+		k.fallBack(from, to)
+		before, _ := f.neighbor(from, to)
+		k.coolDown(from, to)
+		tries := len(f.dials(from, to+"/0"))
+		f.pick(from, 0)
+		k.during(time.Minute)
+		s, _ := f.neighbor(from, to)
+		if i, _ := f.on(from, to); i != 1 || k.lost != 0 || !s.UpSince.Equal(before.UpSince) || len(f.dials(from, to+"/1")) != 1 {
+			t.Errorf("on endpoint %d, %d messages lost, up since %v (was %v), %d dials of the fallback; want it to carry on",
+				i, k.lost, s.UpSince, before.UpSince, len(f.dials(from, to+"/1")))
+		}
+		if n := len(f.dials(from, to+"/0")) - tries; n < 2 || n > 6 {
+			t.Errorf("%d tries of the picked endpoint in the minute after, want a few", n)
+		}
+	})
+}
+
+// A pick that changes the order moves the link the same way, or leaves it where it
+// was while the picked endpoint is dead; the link's place in the list follows.
+func TestAPickOfAnotherEndpointMovesTheLink(t *testing.T) {
+	eachDialer(t, func(t *testing.T, f *fabric, from, to string) {
+		f.dialEndpoints(from, to, "one", "other")
+		k := f.talk(from, to)
+		k.during(time.Second)
+		f.silence(from, to+"/1", true)
+		f.pick(from, 1)
+		k.during(time.Minute)
+		if i, _ := f.on(from, to); i != 1 || k.lost != 0 || len(f.dials(from, to+"/0")) != 1 {
+			t.Errorf("on endpoint %d, %d messages lost, %d dials of the link in use; want it to carry on, second now", i, k.lost, len(f.dials(from, to+"/0")))
+		}
+		f.silence(from, to+"/1", false)
+		f.pick(from, 0)
+		k.until("on the picked endpoint", time.Second, func() bool { i, _ := f.on(from, to); return i == 0 })
+		k.during(time.Minute)
+		if _, n := f.on(from, to); n != 1 || k.lost != 0 {
+			t.Errorf("%d links, %d messages lost", n, k.lost)
+		}
+	})
+}
+
+// A pick for one machine leaves the link to another alone, a move under way too, and
+// its waits.
+func TestAPickLeavesTheOtherLinksAlone(t *testing.T) {
+	inBubble(t, memory.Stream, func(t *testing.T, f *fabric) {
+		f.add("A", "B", "C")
+		f.dialEndpoints("A", "B", "one", "other")
+		f.dialEndpoints("A", "C", "one", "other")
+		k := f.talk("A", "C")
+		k.fallBack("A", "C")
+		k.coolDown("A", "C")
+		f.silence("A", "C/0", false)
+		tries := len(f.dials("A", "C/0"))
+		f.pick("A", 0)
+		k.during(10 * time.Second)
+		if i, _ := f.on("A", "C"); i != 1 || len(f.dials("A", "C/0")) != tries {
+			t.Errorf("on endpoint %d after %d tries, want the pick to try none", i, len(f.dials("A", "C/0"))-tries)
+		}
+		k.until("back on the preferred endpoint", 7*time.Minute, func() bool { i, _ := f.on("A", "C"); return i == 0 })
+		f.pick("A", 0)
+		k.during(time.Second)
+		if _, n := f.on("A", "C"); n != 2 || k.lost != 0 {
+			t.Errorf("%d links, %d messages lost, want both open until the overlap ends", n, k.lost)
+		}
+	})
+}
+
+// A pick doesn't wait for the RedialInterval.
+func TestAPickDoesntWaitForTheRedialInterval(t *testing.T) {
+	inBubble(t, memory.Stream, func(t *testing.T, f *fabric) {
+		f.opts.RedialInterval = time.Hour
+		f.add("A", "B")
+		f.dialEndpoints("A", "B", "one", "other")
+		k := f.talk("A", "B")
+		k.fallBack("A", "B")
+		f.silence("A", "B/0", false)
+		k.during(time.Minute)
+		f.pick("A", 0)
+		k.until("on the picked endpoint", time.Second, func() bool { i, _ := f.on("A", "B"); return i == 0 })
 	})
 }
