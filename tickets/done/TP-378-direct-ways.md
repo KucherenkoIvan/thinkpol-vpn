@@ -7,7 +7,7 @@ stream: core
 repo: thinkpol-vpn
 size: L
 depends_on: [TP-377]
-refs: [N4, S4, docs/design/overlay.md#direct-paths-hole-punching]
+refs: [N4, S4, docs/design/overlay.md#p2p-links-hole-punching]
 owner: agent-direct-core
 branch: tp-378-direct-ways
 ---
