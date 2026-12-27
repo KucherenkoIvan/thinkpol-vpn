@@ -245,14 +245,15 @@ func (d *dialLoop) carry(l *link, first time.Duration) int {
 			l.close("its transport reports it "+h.String(), nil)
 			continue
 		}
+		now := d.node.now()
 		if !l.until.IsZero() && time.Until(l.until) <= previousEndsEarly {
 			old := l
 			if l = d.move(old, at, "its previous credential ends"); l == old && d.ctx.Err() == nil {
 				l.close("its previous credential ended", nil)
 			}
-		} else if i, ok := d.choice.Preferred(at, d.node.now()); ok {
+		} else if i, ok := d.choice.Preferred(at, now); ok {
 			l = d.move(l, i, "back to a preferred endpoint")
-		} else if h.Health == transport.Degraded && d.choice.Replace(d.node.opts.Links[l.transport].LossRedial, d.node.now()) {
+		} else if h.Health == transport.Degraded && d.choice.Replace(d.node.opts.Links[l.transport].LossRedial, now) {
 			d.redials.Add(1)
 			l = d.move(l, at, "the old connection was "+h.String())
 		}

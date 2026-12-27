@@ -93,7 +93,6 @@ func TestHopHysteresis(t *testing.T) {
 	if returns == 0 || leaves == 0 {
 		t.Fatalf("%d returns and %d departures: the run tested nothing", returns, leaves)
 	}
-	t.Logf("%d returns to the primary, %d departures", returns, leaves)
 }
 
 func TestFastest(t *testing.T) {
