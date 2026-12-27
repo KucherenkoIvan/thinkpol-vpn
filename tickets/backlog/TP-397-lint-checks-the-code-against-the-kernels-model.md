@@ -18,13 +18,14 @@ branch: ""
 ## Decisions
 - The owner, 2026-12-27: the classifier is the bar for the agent's new layout, and becomes a tool of go-kernel's that prints what it can't classify and what breaks a rule, for use in lint.
 - It lives in go-kernel as `archcheck`, a module of its own, so nobody who uses the kernel gets its dependencies.
+- It is a checker and nothing else: no drawing, and nothing that only a drawing needs, such as code excerpts, summaries or labels (the owner, 2026-12-27).
 - Every rule names the sentence of go-kernel's docs it comes from. A rule without one goes.
 - One line for each finding: file, line, rule, what. Findings end it with an error.
 - A repository lists its exceptions in one file, each with a reason: packages held only to the rules on ports and adapters (the packet path, the code that starts processes), and single findings accepted. An exception nothing needs any more is a finding too.
 - The agent's packages stand in that file until their step of the clean-up is merged (TP-384 to TP-386); each step takes its own out.
 
 ## Won't handle
-- Drawing the boards: that tool stays where it is and uses this module.
+- Drawing the boards: that tool stays where it is.
 - Rust, and the admin app's page.
 
 ## Done when
