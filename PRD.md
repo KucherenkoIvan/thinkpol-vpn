@@ -175,7 +175,7 @@ Milestones as in [Release plan](#release-plan). Priority: **must** for the MVP, 
 
 | Area | Requirement |
 |---|---|
-| **Independence** | With the controller off, existing nodes and devices keep working indefinitely on the last map. No third-party servers anywhere in the data path (no public STUN, no vendor relays). |
+| **Independence** | With the controller off, existing nodes and devices keep working indefinitely on the last map. No third-party servers anywhere in the data path (no vendor relays), and nothing that stops working without one. Public STUN is off by default; a space may turn it on as a second way to open direct paths, beside its own servers (owner, 2026-12-27). |
 | **Performance** | Through a two-hop chain on 1 vCPU VPS nodes: video calls without noticeable degradation, 1080p streaming, ≥ 50 Mbit/s throughput. Overhead beyond network RTT ≤ 10 ms per hop. Targets to validate in the lab. |
 | **Failover** | A blocked or dead entry in use is detected and replaced within 15 s; no flapping (hysteresis). An idle one is noticed within 30 s (RR95) (owner, 2026-12-23). |
 | **Isolation** | On a shared node, no packet, route, DNS answer or telemetry record of one space is visible to another. One space's load can't starve another past its fair share. |
