@@ -26,7 +26,7 @@ func (s *testSpace) withExit() {
 }
 
 // breakHost keeps what the kill switch held each time the routes went away or
-// came back, which is while the host has none.
+// came back, which is while the host has none, and each time a test has it look.
 type breakHost struct {
 	memKillSwitches
 	seenMu sync.Mutex
@@ -92,11 +92,13 @@ func (b *breakTable) Close() error {
 func TestAConnectedDeviceChangesItsMode(t *testing.T) {
 	for name, tc := range map[string]struct {
 		on     bool
+		local  bool // the local network allowed
 		split  rules.SplitTunnel
 		space  []netmap.Rule // in place of the presets, for the way out
 		tunnel string        // the kill switch in place in mode tunnel
 	}{
 		"kill switch on":  {on: true, tunnel: "connected"},
+		"local network":   {on: true, local: true, tunnel: "connected"},
 		"kill switch off": {tunnel: "none"},
 		"crash posture":   {split: rules.SplitTunnelOff, tunnel: "connected"},
 		"no presets":      {space: []netmap.Rule{{Match: netmap.Match{Kind: netmap.MatchDefault}, Action: netmap.ToChain("nl")}}, tunnel: "none"},
@@ -111,7 +113,13 @@ func TestAConnectedDeviceChangesItsMode(t *testing.T) {
 				_, reg := memoryRegistry(t)
 				startNode(t, reg, s.a, s.verified(t, 1))
 				host := &breakHost{}
-				b := startDevice(t, s, reg, true, host.opt(nil), withSplitTunnel(tc.split), deviceOpt{node: func(n *Node) { n.preferences.KillSwitch = &tc.on }})
+				b := startDevice(t, s, reg, true, host.opt(nil), withSplitTunnel(tc.split), deviceOpt{
+					prepare: func(_ *Config, p *Platform) {
+						p.Subnets = func() []netip.Prefix { return []netip.Prefix{netip.MustParsePrefix("192.168.1.0/24")} }
+					},
+					node:   func(n *Node) { n.preferences.KillSwitch, n.preferences.AllowLocalNetwork = &tc.on, &tc.local },
+					tuning: func(tu *tuning) { tu.tableFault = func() error { host.see(); return nil } },
+				})
 				b.tunnel(t, ConnectionRunning)
 				inPlace(t, &host.memKillSwitches, tc.tunnel)
 				host.taken()
@@ -142,7 +150,7 @@ func TestAConnectedDeviceChangesItsMode(t *testing.T) {
 						t.Fatalf("%s: the routes went and came %d times", mode, len(seen))
 					}
 					for _, r := range seen {
-						if r == nil || r.TUN != "" || !r.Allow.Contains(s.listen.Addr()) || len(r.Allow.Ranges()) != 1 {
+						if r == nil || r.TUN != "" || !r.Allow.Contains(s.listen.Addr()) || !tc.local && len(r.Allow.Ranges()) != 1 {
 							t.Errorf("%s: with the routes away the kill switch holds %+v, want the link's entry let out alone", mode, r)
 						}
 					}

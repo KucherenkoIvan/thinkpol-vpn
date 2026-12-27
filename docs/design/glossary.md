@@ -90,4 +90,8 @@ A new business word enters this page in the commit that brings it into the code.
 | **Agent** | the code of the service |
 | **Supervisor**, **worker** | on a node that runs closed off: the part that owns the machine's network, and one confined process per space |
 | **Engine** | one running data plane |
+| **Membership** | what the newest map makes of a node |
+| **Out**, **mismatch** | *out*: the node runs nothing of the map, because it is removed or because of a *mismatch*: the map asks for what the node doesn't do as it runs |
+| **Meant up** | the connection is up, or comes up by itself as soon as it can |
+| **Crash posture** | with the kill switch off, nothing leaves after a crash of a node that was meant up, unless its split tunnel is the space's |
 | **Board** | one place where notes are left, in package `meeting`: a Nostr relay so far |

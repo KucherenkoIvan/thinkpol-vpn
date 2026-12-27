@@ -8,8 +8,8 @@ repo: thinkpol-vpn
 size: L
 depends_on: [TP-395]
 refs: [docs/design/overlay.md#node-agent]
-owner: ""
-branch: ""
+owner: agent-tp-384
+branch: tp-384-membership-and-connection
 ---
 
 ## Goal
@@ -29,6 +29,9 @@ What a node is in a space and how it is connected are rules that can be read in 
 ## Won't handle
 - A member's choices, what the machine's owner allows, and joining: TP-385.
 - One loop instead of two: TP-404.
+- A member's machine that starts on a map asking it to serve, and is then removed: its kill switch follows at once, but the resolver configuration and the routes that a crashed run left stay until a map fits, a quit or a rollback, as before (go-paranoid).
+- The state shown as `removed` covers a mismatch too, as before: another word would change what members see (go-paranoid, Grok).
+- `report.inUse` asks its own copy of removed and mismatch: Status is read beside the loop, which TP-404 rebuilds (go-paranoid).
 
 ## Done when
 The states and what leads between them stand in one table of the domain's `doc.go`, and its tests walk through them without a goroutine. Tests that reached a rule only through a whole node go. A removed and re-added device, a quit, a change of mode and a crash at each step behave as before in the full lab.
@@ -36,3 +39,6 @@ The states and what leads between them stand in one table of the domain's `doc.g
 ## Log
 - 2026-12-27 created in backlog
 - 2026-12-27 rewritten to the plan the owner approved (go-kernel's layout for the agent, step by step)
+- 2026-12-27 backlog → in-progress — owner: agent-tp-384, branch: tp-384-membership-and-connection
+- 2026-12-28 in-progress → review — lint, unit tests and the full lab pass. `-race` passes on the agent's packages but for `TestAKilledUpdatesChildHoldsTheLock` (`internal/agent/service`), which races with itself on `master` too. Not checked: a real macOS or Windows machine. Changed on purpose: a device that waits removed and then gets a map asking it to serve keeps enforcing its kill switch, as a running one did. Docs corrected: DESIGN.md, overlay.md, glossary.md, api-overview.md and the docs of `agent` and `localapi`. The change adds lines in all, though the agent's own files shrink.
+- 2026-12-28 review → done — merged into `master` after go-paranoid's and Grok's reviews and the author's full lab run on this tree

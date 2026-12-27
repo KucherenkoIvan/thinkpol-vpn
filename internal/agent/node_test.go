@@ -214,60 +214,6 @@ func TestWorkerOutputKeepsLinesWhole(t *testing.T) {
 	}
 }
 
-// A node whose map, valid, has no section for it (it was removed while it
-// was down) starts idle and runs once a map includes it again.
-func TestARemovedNodeWaitsForAMapWithIt(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		s := newTestSpace(t)
-		dir := s.nodeDir(t, s.b, 1)
-		writeFile(t, located(dir).MapPath(), s.buildWithout(t, 1, s.b), 0o600)
-		var out bytes.Buffer
-		logs, err := NewLogs("info", &out)
-		if err != nil {
-			t.Fatal(err)
-		}
-		n, err := Prepare(testConfig(dir), logs, testPlatform())
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !n.State().Removed || n.closedOff() {
-			t.Fatalf("removed %v, closed off %v", n.State().Removed, n.closedOff())
-		}
-
-		maps := make(chan []byte, 1)
-		result := make(chan bool, 1)
-		go func() { result <- n.awaitSection(context.Background(), maps) }()
-		maps <- s.buildWithout(t, 1, s.b) // not newer
-		maps <- s.buildWithout(t, 2, s.b) // newer, still without it
-		maps <- s.build(t, 2)             // not newer than what it took
-		maps <- s.build(t, 3)
-		select {
-		case ok := <-result:
-			if !ok {
-				t.Fatal("gave up")
-			}
-		case <-time.After(5 * time.Second):
-			t.Fatalf("still waiting:\n%s", out.String())
-		}
-		if st := n.State(); st.Removed || st.Map.Header().Version != 3 || st.Section.Node.ID != s.b.ID || n.closedOff() {
-			t.Fatalf("removed %v, version %d, section of %v, closed off %v", st.Removed, st.Map.Header().Version, st.Section.Node.ID, n.closedOff())
-		}
-		// One back-in-space line, with the map's version.
-		if got := out.String(); !strings.Contains(got, "removed from space") ||
-			strings.Count(got, "back in space") != 1 || !strings.Contains(got, "version=3") {
-			t.Fatalf("log:\n%s", got)
-		}
-
-		// Stopping while waiting is a clean stop.
-		n.state.Removed = true
-		ctx, cancel := context.WithCancel(context.Background())
-		cancel()
-		if n.awaitSection(ctx, maps) {
-			t.Fatal("went on after the stop")
-		}
-	})
-}
-
 // A device waiting for a map with it takes a split tunnel as it waits: stored
 // and shown, for the data plane that runs once a map has it.
 func TestARemovedDeviceTakesASplitTunnel(t *testing.T) {

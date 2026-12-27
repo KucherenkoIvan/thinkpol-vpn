@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"slices"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
@@ -17,18 +18,11 @@ type Allowed struct {
 	Egress     bool     `json:"egress"`
 }
 
-// Rejected is something the map asks of the node that its config.json doesn't
-// allow. What names no public address.
-type Rejected struct {
-	What string
-	Why  Problem
-}
-
 // narrow is s with only what a allows, and what it rejected of it. Everything that
 // runs a section gets it from here, so nothing further down checks a.
 func (a Allowed) narrow(s netmap.Section) (netmap.Section, []Rejected) {
 	var out []Rejected
-	leave := func(why Problem, what string) {
+	leave := func(why domain.Reason, what string) {
 		if l := (Rejected{What: what, Why: why}); !slices.Contains(out, l) {
 			out = append(out, l)
 		}
@@ -36,7 +30,7 @@ func (a Allowed) narrow(s netmap.Section) (netmap.Section, []Rejected) {
 	turn := func(name string, asked *bool, allowed bool) {
 		if *asked && !allowed {
 			*asked = false
-			leave(ProblemSwitchNotAllowed, name)
+			leave(domain.SwitchNotAllowed, name)
 		}
 	}
 	turn("ingress", &s.Node.Ingress, a.Ingress)
@@ -56,7 +50,7 @@ func (a Allowed) narrow(s netmap.Section) (netmap.Section, []Rejected) {
 			if slices.Contains(a.Transports, e.Transport) {
 				return false
 			}
-			leave(ProblemTransportNotAllowed, "link to "+cmp.Or(names[l.Peer], l.Peer.String())+" over "+e.Transport)
+			leave(domain.TransportNotAllowed, "link to "+cmp.Or(names[l.Peer], l.Peer.String())+" over "+e.Transport)
 			return true
 		})
 	}
@@ -66,25 +60,15 @@ func (a Allowed) narrow(s netmap.Section) (netmap.Section, []Rejected) {
 		if _, alone := t.(transport.SelfListening); !alone || slices.Contains(a.Transports, in.Transport) {
 			return false // the others need a listener
 		}
-		leave(ProblemTransportNotAllowed, "links in over "+in.Transport)
+		leave(domain.TransportNotAllowed, "links in over "+in.Transport)
 		return true
 	})
 	s.Node.Listeners = slices.DeleteFunc(slices.Clone(s.Node.Listeners), func(l netmap.Listener) bool {
 		if slices.Contains(a.Transports, l.Transport) {
 			return false
 		}
-		leave(ProblemTransportNotAllowed, l.Transport+" listener")
+		leave(domain.TransportNotAllowed, l.Transport+" listener")
 		return true
 	})
 	return s, out
-}
-
-// isolationMismatch: s is not for a node that runs closed off, or doesn't, as this one
-// (PRD A4). Ask before narrow cuts what config.json doesn't allow: a map that asks a
-// member's machine to serve is a mistake to say, not one to run the rest of.
-func isolationMismatch(closedOff bool, s netmap.Section) bool {
-	if closedOff {
-		return s.Node.LANOrTunnel()
-	}
-	return s.Node.Relay || s.Node.Egress || len(s.Node.Listeners) > 0
 }

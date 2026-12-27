@@ -1,0 +1,153 @@
+package domain
+
+import (
+	"errors"
+	"fmt"
+
+	"github.com/KucherenkoIvan/go-kernel/ddd"
+
+	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
+)
+
+// Rejected is a part of the map that the node's config.json doesn't allow. What names
+// no public address.
+type Rejected struct {
+	What string
+	Why  Reason
+}
+
+type Reason string
+
+const (
+	TransportNotAllowed Reason = "transport_not_allowed"
+	SwitchNotAllowed    Reason = "switch_not_allowed"
+)
+
+// Narrow cuts a section to what the node's config.json allows.
+type Narrow func(netmap.Section) (netmap.Section, []Rejected)
+
+// Membership is what the newest map of a space makes of one node. Every node takes its
+// maps through one, so what a map means is the same however it runs.
+type Membership struct {
+	ddd.EventRecorder[Event]
+	node      netmap.NodeID
+	key       netmap.NodePrivateKey
+	closedOff bool
+	narrow    Narrow
+
+	current  *netmap.Map
+	section  netmap.Section
+	rejected []Rejected
+	removed  bool
+	mismatch bool
+	// hostTaken: some map so far had the node touch its machine's network.
+	hostTaken bool
+}
+
+// NewMembership begins with m, verified. A map without a section for the node is no
+// error: Removed says it.
+func NewMembership(m *netmap.Map, key netmap.NodePrivateKey, node netmap.NodeID, closedOff bool, narrow Narrow) (*Membership, error) {
+	s := &Membership{node: node, key: key, closedOff: closedOff, narrow: narrow}
+	return s, s.take(m)
+}
+
+// OpenSection is netmap.ErrNotRecipient for a node that isn't in the space.
+func OpenSection(m *netmap.Map, key netmap.NodePrivateKey, node netmap.NodeID) (netmap.Section, error) {
+	s, err := m.Open(key)
+	if err != nil {
+		return netmap.Section{}, fmt.Errorf("map version %d: %w", m.Header().Version, err)
+	}
+	if s.Node.ID != node {
+		return netmap.Section{}, &OtherNodesSectionError{Section: s.Node.ID.String(), Node: node.String()}
+	}
+	return s, nil
+}
+
+// Fits is whether a node that runs closed off, or doesn't, does what s asks of it
+// (PRD A4). Ask before narrowing: a map that asks a member's machine to serve is a
+// mistake to say, not one to run the rest of.
+func Fits(closedOff bool, s netmap.Section) bool {
+	if closedOff {
+		return !s.Node.LANOrTunnel()
+	}
+	return !s.Node.Relay && !s.Node.Egress && len(s.Node.Listeners) == 0
+}
+
+// TakeMap takes a newer map of the space. Its error leaves the current one:
+// netmap.ErrNotNewer for one merely not newer.
+func (s *Membership) TakeMap(envelope []byte) error {
+	m, err := s.current.Next(envelope)
+	if err != nil {
+		return err
+	}
+	return s.take(m)
+}
+
+func (s *Membership) take(m *netmap.Map) error {
+	section, err := OpenSection(m, s.key, s.node)
+	if errors.Is(err, netmap.ErrNotRecipient) {
+		// Taken all the same, so no older map that has the node can come back. It
+		// keeps its last section.
+		s.current, s.mismatch, s.hostTaken = m, false, true
+		if !s.removed {
+			s.removed = true
+			s.PushEvent(RemovedFromSpace)
+		}
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if s.removed {
+		s.PushEvent(BackInSpace)
+	}
+	mismatch := !Fits(s.closedOff, section)
+	switch {
+	case mismatch && !s.mismatch:
+		s.PushEvent(MismatchBegan)
+	case !mismatch && s.mismatch:
+		s.PushEvent(MismatchEnded)
+	}
+	s.current, s.removed, s.mismatch, s.hostTaken = m, false, mismatch, s.hostTaken || !mismatch
+	s.section, s.rejected = s.narrow(section)
+	if len(s.Rejected()) > 0 {
+		s.PushEvent(PartsRejected)
+	}
+	return nil
+}
+
+func (s *Membership) Map() *netmap.Map { return s.current }
+
+func (s *Membership) ClosedOff() bool { return s.closedOff }
+
+// Section is the last one the node had, narrowed.
+func (s *Membership) Section() netmap.Section { return s.section }
+
+// InUse is the section while the node runs it, else empty.
+func (s *Membership) InUse() netmap.Section {
+	if s.Out() {
+		return netmap.Section{}
+	}
+	return s.section
+}
+
+func (s *Membership) Removed() bool { return s.removed }
+
+// Mismatch: the section isn't one this node runs (Fits).
+func (s *Membership) Mismatch() bool { return s.mismatch }
+
+// Out is whether the node runs nothing of the map.
+func (s *Membership) Out() bool { return s.removed || s.mismatch }
+
+// Rejected is empty while the node runs nothing of the map anyway.
+func (s *Membership) Rejected() []Rejected {
+	if s.Out() {
+		return nil
+	}
+	return s.rejected
+}
+
+// KeepsHostAsFound is whether the node leaves its machine's network as it found it, a crashed
+// run's kill switch included: a member's machine started on a map that asks it to
+// serve, until another map says otherwise.
+func (s *Membership) KeepsHostAsFound() bool { return !s.closedOff && !s.hostTaken }

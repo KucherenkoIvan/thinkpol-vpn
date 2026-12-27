@@ -9,11 +9,11 @@ import (
 	"slices"
 	"time"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/firewall"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/rules"
-	"github.com/KucherenkoIvan/thinkpol-vpn/lists"
 	preferencesv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/preferences/v1"
 )
 
@@ -49,8 +49,8 @@ const (
 	// Retried.
 	KillSwitchRemoveFailed KillSwitchError = "remove_failed"
 	KillSwitchUnsupported  KillSwitchError = "unsupported"
-	// The node hasn't put it as meant yet: it hasn't started, or waits as a
-	// section that needs a closed off node on one that isn't, leaving the host as it is.
+	// The node hasn't put it as meant yet: it hasn't started, or leaves the host as it
+	// is (domain.Membership.KeepsHostAsFound).
 	KillSwitchNotApplied KillSwitchError = "not_applied"
 )
 
@@ -86,76 +86,30 @@ func (k *killSwitchKeeper) warnLeftInPlace() {
 	}
 }
 
-type killSwitchSettings struct {
-	on, allowLocalNetwork, failClosed bool
-	splitTunnel                       rules.SplitTunnel
-	mode                              routetable.Mode
-	// marked: the links' sockets pass the kill switch by their mark (Linux),
-	// before its DNS refusals; without it (macOS) DNS to an entry node that serves
-	// its transport on a DNS port must be let through.
-	marked bool
-}
-
 const linksMarked = runtime.GOOS == "linux"
 
+// killSwitchView is what the kill switch follows besides the connection and what was
+// chosen.
 type killSwitchView struct {
-	// meantUp: the connection is meant up (connecting, connected,
-	// retrying, removed): a crash now must fail closed.
-	meantUp bool
-	// connected is the route table's exemptions while the data plane is
-	// up, nil while it is down; tun is its TUN.
+	// connected is the route table's exemptions, nil without them; tun is its TUN.
 	connected *routetable.Exempt
 	tun       string
 	endpoints []dataplane.DialedEndpoint
-	// learned are for connected only.
-	learned []firewall.LearnedWay
+	learned   []firewall.LearnedWay
 	// localNetwork is Node.localNetwork, empty without the local network allowed.
 	localNetwork []netip.Prefix
 	// due: put it as meant now, not waiting for the re-apply period.
 	due bool
-	// changing: the data plane is about to go down and come back with another
-	// mode. Whatever the settings, nothing leaves until it did.
-	changing bool
 }
 
-// active: with the toggle off, a device whose split tunnel isn't the space's still
-// fails closed after a crash (PRD D4, "Crash posture").
-func (s killSwitchSettings) active(meantUp bool) bool {
-	return s.mode != routetable.ModeLAN && (s.on || s.failClosed && meantUp && s.splitTunnel != rules.SplitTunnelSpace)
-}
-
-// rules are the kill switch's rules for v. Down, DNS to the local network is refused even
-// with the local network allowed: the OS is back on its own resolvers, a home router that
-// forwards lookups in the clear. An entry node on the local network that is also its resolver
-// gets none either: on Linux the links' sockets pass by their mark, before the
-// refusals; on macOS (no mark) only an entry node whose transport is on port 53 or 853
-// is spared, or its link couldn't come up.
-func (s killSwitchSettings) rules(v killSwitchView) firewall.KillSwitchRules {
-	var eb, db, ab lists.Builder
-	for _, e := range v.endpoints {
-		a, port := e.Address.Addr(), e.Address.Port()
-		_ = eb.AddPrefix(netip.PrefixFrom(a, a.BitLen()))
-		if !s.marked && (port == 53 || port == 853) {
-			_ = db.AddPrefix(netip.PrefixFrom(a, a.BitLen()))
-		}
+func (v killSwitchView) rules(c *domain.Connection, s domain.KillSwitchSettings) firewall.KillSwitchRules {
+	entries := make([]netip.AddrPort, len(v.endpoints))
+	for i, e := range v.endpoints {
+		entries[i] = e.Address
 	}
-	ents, _ := eb.Build()
-	r := firewall.KillSwitchRules{Mark: routetable.Mark, Allow: ents}
-	if s.allowLocalNetwork {
-		var lb lists.Builder
-		for _, p := range slices.Concat(v.localNetwork, firewall.LocalNetworkScoped) {
-			_ = lb.AddPrefix(p)
-		}
-		lan, _ := lb.Build()
-		ab.AddSet(ents)
-		ab.AddSet(lan)
-		r.Allow, _ = ab.Build()
-		if v.connected == nil {
-			onDNSPorts, _ := db.Build()
-			r.NoDNS = lan.Minus(onDNSPorts)
-		}
-	}
-	if v.connected != nil {
+	l := c.MayLeave(s, v.connected != nil, entries, slices.Concat(v.localNetwork, firewall.LocalNetworkScoped))
+	r := firewall.KillSwitchRules{Mark: routetable.Mark, Allow: l.Allow, NoDNS: l.NoDNS}
+	if l.Tunnel {
 		r.TUN, r.Direct, r.Upstreams, r.Learned = v.tun, v.connected.Direct, slices.Clone(v.connected.Upstreams), v.learned
 	}
 	return r
@@ -274,8 +228,8 @@ func (k *killSwitchKeeper) fail(err error) {
 	k.failed = err
 }
 
-func (k *killSwitchKeeper) status(s killSwitchSettings, active bool) KillSwitchStatus {
-	st := KillSwitchStatus{On: s.on, AllowLocalNetwork: s.allowLocalNetwork, Active: active, Enforced: k.failed == nil}
+func (k *killSwitchKeeper) status(s domain.KillSwitchSettings, active bool) KillSwitchStatus {
+	st := KillSwitchStatus{On: s.On, AllowLocalNetwork: s.AllowLocalNetwork, Active: active, Enforced: k.failed == nil}
 	switch {
 	case k.failed == nil:
 	case errors.Is(k.failed, firewall.ErrKillSwitchUnsupported):
@@ -288,23 +242,27 @@ func (k *killSwitchKeeper) status(s killSwitchSettings, active bool) KillSwitchS
 	return st
 }
 
-func (s killSwitchSettings) notApplied() KillSwitchStatus {
-	return KillSwitchStatus{On: s.on, AllowLocalNetwork: s.allowLocalNetwork, Error: KillSwitchNotApplied}
+func (n *Node) killSwitchSettings() domain.KillSwitchSettings {
+	d := n.settings()
+	return domain.KillSwitchSettings{On: d.KillSwitch, AllowLocalNetwork: d.AllowLocalNetwork, FailClosed: n.cfg.FailClosedAfterCrash,
+		SpaceSplitTunnel: d.Rules.SplitTunnel == rules.SplitTunnelSpace, LinksMarked: linksMarked, ModeLAN: d.Mode == routetable.ModeLAN}
 }
 
-func (n *Node) killSwitchSettings() killSwitchSettings {
-	d := n.settings()
-	return killSwitchSettings{on: d.KillSwitch, allowLocalNetwork: d.AllowLocalNetwork, failClosed: n.cfg.FailClosedAfterCrash, splitTunnel: d.Rules.SplitTunnel,
-		marked: linksMarked, mode: d.Mode}
+func (n *Node) killSwitchNotApplied() KillSwitchStatus {
+	s := n.killSwitchSettings()
+	return KillSwitchStatus{On: s.On, AllowLocalNetwork: s.AllowLocalNetwork, Error: KillSwitchNotApplied}
 }
 
 // enforceKillSwitch is called only by the goroutine that runs a device.
 func (n *Node) enforceKillSwitch(ctx context.Context, v killSwitchView) {
-	s := n.killSwitchSettings()
-	active := v.changing || s.active(v.meantUp)
-	n.ks.keep(ctx, active, s.rules(v), v.due)
-	st := n.ks.status(s, active)
-	st.LocalNetwork = v.localNetwork
+	st := n.killSwitchNotApplied()
+	if !n.membership.KeepsHostAsFound() {
+		s := n.killSwitchSettings()
+		holds := n.conn.Holds(s)
+		n.ks.keep(ctx, holds, v.rules(n.conn, s), v.due)
+		st = n.ks.status(s, holds)
+		st.LocalNetwork = v.localNetwork
+	}
 	n.report.set(func(p *report) { p.killSwitch = st })
 }
 
@@ -346,7 +304,7 @@ func (n *Node) setToggle(ctx context.Context, set func(*preferencesv1.Preference
 		return err
 	}
 	s := n.killSwitchSettings()
-	n.report.set(func(p *report) { p.killSwitch.On, p.killSwitch.AllowLocalNetwork = s.on, s.allowLocalNetwork })
+	n.report.set(func(p *report) { p.killSwitch.On, p.killSwitch.AllowLocalNetwork = s.On, s.AllowLocalNetwork })
 	n.logs.Info(msg, key, onOff(on))
 	done := make(chan struct{})
 	select {

@@ -181,7 +181,7 @@ func TestTransportsSocketsPerMode(t *testing.T) {
 			w := newRunningNode()
 			defer w.stop()
 			var asks markAsks
-			base := w.dataPlane(reg, NodeKeys{}, nil)
+			base := w.dataPlane(t, reg, NodeKeys{}, nil)
 			base.Namespace.Transports = asks.transports(reg)
 			sess := newFakeSession(s.id)
 			wc, err := WorkerConfig{Keys: s.a, Trust: s.trust(), Map: s.build(t, 1),

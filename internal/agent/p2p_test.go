@@ -356,8 +356,10 @@ func TestADeviceListensOnlyForP2PLinks(t *testing.T) {
 		_, reg := memoryRegistry(t)
 		tn := blobstest.New()
 		b := newRunningNode()
-		dp := b.dataPlane(reg, s.b, s.verified(t, 1))
-		dp.Allowed.Transports = append(slices.Clone(dp.Allowed.Transports), p2p.Name)
+		dp := b.dataPlane(t, reg, s.b, s.verified(t, 1))
+		allowed := everything
+		allowed.Transports = []string{memory.Name, p2p.Name}
+		dp.membership = membershipOf(t, s.verified(t, 1), s.b, false, allowed)
 		dp.Blobs = blobService(tn, nil, dp.Log)
 		b.run(t, dp)
 		b.applied(t, 1)

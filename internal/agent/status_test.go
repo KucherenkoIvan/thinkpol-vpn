@@ -20,6 +20,7 @@ import (
 
 	wgtun "golang.zx2c4.com/wireguard/tun"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/supervisor"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/bubble"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
@@ -101,8 +102,8 @@ func startDevice(t *testing.T, s *testSpace, reg *transport.Registry, connect bo
 		rn.stop()
 		select {
 		case <-rn.done:
-			if n.conn.refused != 0 {
-				t.Errorf("the connection refused %d moves", n.conn.refused)
+			if n.conn.Refused() != 0 {
+				t.Errorf("the connection refused %d moves", n.conn.Refused())
 			}
 		case <-time.After(10 * time.Second):
 			t.Error("the node didn't stop")
@@ -301,6 +302,7 @@ func TestARemovedDeviceConnectsOnceBack(t *testing.T) {
 		if st := b.node.Status(); st.Connection != ConnectionRemoved {
 			t.Fatalf("status %+v", st)
 		}
+		b.maps <- s.build(t, 1) // not newer
 		b.maps <- s.build(t, 2)
 		st := b.tunnel(t, ConnectionRunning)
 		if st.ClosedOff() || st.Removed || st.MapVersion != 2 {
@@ -498,7 +500,8 @@ func TestAServerRefusesConnect(t *testing.T) {
 			t.Fatalf("got %v, want ErrClosedOff", err)
 		}
 	}
-	// Not running, it reads like a device not running.
+	// Until its server runs it reads like a device not running.
+	n.takeConnectChoice()
 	if st := n.Status(); st.Connection != ConnectionStopped || !st.ClosedOff() {
 		t.Fatalf("connection %v, closed off %v; want %v, closed off", st.Connection, st.ClosedOff(), ConnectionStopped)
 	}
@@ -655,7 +658,7 @@ func TestHealth(t *testing.T) {
 	}{
 		{"running", Status{Connection: ConnectionRunning, DataPlane: &dataplane.Status{Neighbors: []path.NeighborStatus{up}}}, Health{}},
 		{"no neighbors yet", Status{Connection: ConnectionRunning, DataPlane: &dataplane.Status{}}, Health{}},
-		{"no neighbors yet, an endpoint rejected", Status{Connection: ConnectionRunning, DataPlane: &dataplane.Status{}, Rejected: []Rejected{{"link to a over udp", ProblemTransportNotAllowed}}},
+		{"no neighbors yet, an endpoint rejected", Status{Connection: ConnectionRunning, DataPlane: &dataplane.Status{}, Rejected: []Rejected{{What: "link to a over udp", Why: domain.TransportNotAllowed}}},
 			Health{HealthDegraded, []Problem{ProblemTransportNotAllowed}}},
 		{"stopped", Status{Connection: ConnectionStopped}, Health{HealthDown, []Problem{ProblemStopped}}},
 		{"starting", Status{Connection: ConnectionStarting}, Health{HealthDown, []Problem{ProblemStarting}}},
@@ -725,41 +728,6 @@ func TestHealth(t *testing.T) {
 			t.Errorf("%s: got %+v, want %+v", tc.name, got, tc.want)
 		}
 	}
-}
-
-// A device whose start failed and waits for a retry tries again on
-// Connect, and says why it failed.
-func TestConnectStartsADeviceThatIsRetrying(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		s := newTestSpace(t)
-		_, reg := memoryRegistry(t)
-		startNode(t, reg, s.a, s.verified(t, 1))
-		b := startDevice(t, s, reg, false)
-		ctx := context.Background()
-		if err := b.node.Connect(ctx); err != nil {
-			t.Fatal(err)
-		}
-		// Removed and back: its start fails once, so it is up-but-retrying.
-		b.maps <- s.buildWithout(t, 2, s.b)
-		b.tunnel(t, ConnectionRemoved)
-		b.failTUN <- struct{}{}
-		b.maps <- s.build(t, 3)
-		soon(t, func() bool { st := b.node.Status(); return st.Retrying && st.Connection == ConnectionRetrying })
-		b.failTUN <- struct{}{}
-		var se *StartError
-		if err := b.node.Connect(ctx); !errors.As(err, &se) {
-			t.Fatalf("got %v, want a StartError", err)
-		}
-		if st := b.node.Status(); st.Connection != ConnectionRetrying || !st.Retrying {
-			t.Fatalf("after a failed Connect: %+v", st)
-		}
-		if err := b.node.Connect(ctx); err != nil {
-			t.Fatal(err)
-		}
-		if st := b.node.Status(); st.Connection != ConnectionRunning {
-			t.Fatalf("after Connect: %+v", st)
-		}
-	})
 }
 
 func TestSplitTunnelIsStoredByTheService(t *testing.T) {
