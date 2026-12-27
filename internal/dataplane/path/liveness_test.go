@@ -14,6 +14,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path/decide"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 )
 
@@ -135,7 +136,7 @@ func TestSeqWrapsWithoutProbes(t *testing.T) {
 			t.Fatalf("%d probes under two-way traffic across the wrap", n)
 		}
 		la.lmu.Lock()
-		latest := la.lv.latest
+		latest := la.lv.Latest
 		la.lmu.Unlock()
 		if latest > 1000 {
 			t.Fatalf("seq at %d: never wrapped", latest)
@@ -161,32 +162,6 @@ func (s *firstSeqs) Read(p []byte) (int, error) {
 		s.mu.Unlock()
 	}
 	return len(p), nil
-}
-
-// The answer rule, in serial arithmetic: newer than any ack before, or
-// covering the latest frame; an ack ahead of it or 2³¹ behind is ignored.
-func TestAnAckAnswersWhenNewerOrCoveringTheLatestFrame(t *testing.T) {
-	for _, tc := range []struct {
-		name            string
-		latest, highAck uint32
-		acks            []uint32
-		want            []bool
-	}{
-		{"newer, then stale", 5, 3, []uint32{4, 4}, []bool{true, false}},
-		{"covers the latest, again", 5, 5, []uint32{5, 5}, []bool{true, true}},
-		{"ahead of the latest", 5, 3, []uint32{6}, []bool{false}},
-		{"2³¹ behind", 5, 3, []uint32{5 + 1<<31}, []bool{false}},
-		{"older than the newest ack", 5, 4, []uint32{3}, []bool{false}},
-		{"across the wrap", 2, math.MaxUint32 - 1, []uint32{math.MaxUint32, 0, 1, 2}, []bool{true, true, true, true}},
-		{"behind across the wrap", 1, 0, []uint32{math.MaxUint32}, []bool{false}},
-	} {
-		l := &link{lv: liveness{latest: tc.latest, highAck: tc.highAck}}
-		for i, ack := range tc.acks {
-			if got := l.ackAnswerLocked(ack); got != tc.want[i] {
-				t.Errorf("%s: ack %d (latest %d): answer %v, want %v", tc.name, ack, tc.latest, got, tc.want[i])
-			}
-		}
-	}
 }
 
 // A new link at one end that lands on the far end's open link (a udp
@@ -227,50 +202,39 @@ func TestAReattachedFarEndIsAckedAfresh(t *testing.T) {
 	}
 }
 
-// A link dead under two-way traffic, whichever direction broke, is
-// closed at both ends S + R + T after their last answer: 2.0 s with the
-// shortest draws, 4.5 s with the longest.
+// A link dead under two-way traffic, whichever direction broke, is closed at both
+// ends S + R + T after their last answer: 4.5 s with the longest draws.
 func TestALinkDeadUnderTrafficClosesWithinTheBusyBound(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		tune func(*Options)
-		want time.Duration
-	}{
-		{"shortest", nil, 2 * time.Second},
-		{"longest", slowest, 4500 * time.Millisecond},
-	} {
-		for _, lost := range []string{"A to B", "B to A"} {
-			t.Run(tc.name+", "+lost+" lost", func(t *testing.T) {
-				t.Parallel()
-				inBubble(t, func(t *testing.T) {
-					h := newHarness(t, tc.tune)
-					la, lb, ab, ba := h.link("udp", transport.Shaping{})
-					traffic := func() {
-						data(la)
-						data(lb)
+	for _, lost := range []string{"A to B", "B to A"} {
+		t.Run(lost+" lost", func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				h := newHarness(t, slowest)
+				la, lb, ab, ba := h.link("udp", transport.Shaping{})
+				traffic := func() {
+					data(la)
+					data(lb)
+				}
+				h.run(3*time.Second, traffic)
+				if lost == "B to A" {
+					lose(ba)
+				} else {
+					lose(ab)
+				}
+				var atA, atB time.Duration
+				h.until("both ends closed", 10*time.Second, func() bool { return la.closed() && lb.closed() }, func() {
+					traffic()
+					if atA == 0 && la.closed() {
+						atA = h.sinceAnswer(la)
 					}
-					h.run(3*time.Second, traffic)
-					if lost == "B to A" {
-						lose(ba)
-					} else {
-						lose(ab)
+					if atB == 0 && lb.closed() {
+						atB = h.sinceAnswer(lb)
 					}
-					var atA, atB time.Duration
-					h.until("both ends closed", 10*time.Second, func() bool { return la.closed() && lb.closed() }, func() {
-						traffic()
-						if atA == 0 && la.closed() {
-							atA = time.Duration(la.node.now() - la.lastAnswer.Load())
-						}
-						if atB == 0 && lb.closed() {
-							atB = time.Duration(lb.node.now() - lb.lastAnswer.Load())
-						}
-					})
-					tol := 3 * h.step
-					near(t, "A closed", atA, tc.want, tol)
-					near(t, "B closed", atB, tc.want, tol)
 				})
+				near(t, "A closed", atA, 4500*time.Millisecond, 3*h.step)
+				near(t, "B closed", atB, 4500*time.Millisecond, 3*h.step)
 			})
-		}
+		})
 	}
 }
 
@@ -368,7 +332,7 @@ func TestALinkWhoseWriterIsHeldClosesWithinTheBusyBound(t *testing.T) {
 							each = func() { data(la) }
 						}
 						got := h.closedAfterAnswer(la, 40*time.Second, each)
-						near(t, "A closed", got, held.quiet+tc.want+closeGrace, 4*h.step)
+						near(t, "A closed", got, held.quiet+tc.want+decide.CloseGrace, 4*h.step)
 						blocked := log.writeBlocked(t, h.b.id)
 						near(t, "A's write had been held", blocked, tc.want, time.Duration(held.after+5)*h.step)
 					})
@@ -558,79 +522,6 @@ func TestAReceiveOnlyEndClosesOnTheNoticeOrByTheIdleRule(t *testing.T) {
 	}
 }
 
-// A sparse sender, a frame every X s each answered at once until the link
-// goes deaf, is found X s plus 2.0–4.5 s after its last answer. On reality,
-// whose idle wait (8 s at least) is longer than every X here: on udp an X
-// past 5 s can meet an idle probe first, which finds the link sooner.
-func TestASparseSenderFindsADeadLinkAfterItsNextFrame(t *testing.T) {
-	for _, x := range []time.Duration{2 * time.Second, 5 * time.Second, 7 * time.Second} {
-		for _, tc := range []struct {
-			name string
-			tune func(*Options)
-			want time.Duration
-		}{
-			{"shortest", nil, 2 * time.Second},
-			{"longest", slowest, 4500 * time.Millisecond},
-		} {
-			t.Run(fmt.Sprintf("X %v, %s", x, tc.name), func(t *testing.T) {
-				t.Parallel()
-				inBubble(t, func(t *testing.T) {
-					h := newHarness(t, tc.tune)
-					la, lb, ab, ba := h.link("reality", transport.Shaping{})
-					var next time.Duration
-					var seen uint64
-					poll := func() {
-						if h.elapsed() >= next && !la.closed() {
-							data(la)
-							next = h.elapsed() + x
-						}
-						if n := h.b.counters.unknownPeer.Load(); n != seen && !lb.closed() {
-							seen = n
-							data(lb) // the response
-						}
-					}
-					h.run(3*x, poll)
-					before := probes(ab, 0)
-					h.run(2*x, poll)
-					if n := probes(ab, 0) - before; n != 0 {
-						t.Errorf("%d probes while every frame was answered", n)
-					}
-					lose(ab, ba)
-					got := h.closedAfterAnswer(la, 3*x+10*time.Second, poll)
-					near(t, "A closed", got, x+tc.want, 4*h.step)
-				})
-			})
-		}
-	}
-}
-
-// A SYN sent 0.4 s after an answer, with S at 1.5 s, and its retries 1 s
-// and then 2 s apart: only the second retry opens a burst, so the link is
-// found 7.9 s after the answer (the design's ≤ 8.0 s).
-func TestASYNSoonAfterAnAnswerOpensABurstOnItsSecondRetry(t *testing.T) {
-	inBubble(t, func(t *testing.T) {
-		h := newHarness(t, slowest)
-		la, lb, ab, ba := h.link("udp", transport.Shaping{})
-		h.run(time.Second, func() { data(la); data(lb) })
-		h.run(2*time.Second, nil) // both quiet: the next frame opens a burst
-		data(la)
-		synctest.Wait() // B's frame answers it
-		data(lb)
-		h.run(h.step, nil)
-		lose(ab, ba)
-		answer := la.lastAnswer.Load()
-		sends := []time.Duration{400 * time.Millisecond, 1400 * time.Millisecond, 3400 * time.Millisecond}
-		got := h.closedAfterAnswer(la, 15*time.Second, func() {
-			since := time.Duration(la.node.now() - answer)
-			if len(sends) > 0 && since >= sends[0] {
-				data(la)
-				sends = sends[1:]
-			}
-		})
-		near(t, "A closed", got, 7900*time.Millisecond, 3*h.step)
-	})
-}
-
 // Idle links probe after a wait drawn per transport: one exchange per
 // draw, every interval within the transport's range, and spread: fewer
 // than half of 30 consecutive pairs of intervals within 1 s of each other.
@@ -694,37 +585,6 @@ func TestIdleLinksProbeAtIntervalsDrawnPerTransport(t *testing.T) {
 	}
 }
 
-// A dead idle link is found I + T after its last answer: 26 s on reality,
-// 16 s on udp, with the longest draws.
-func TestADeadIdleLinkClosesWithinTheIdleBound(t *testing.T) {
-	for _, tc := range []struct {
-		transport string
-		want      time.Duration
-	}{{"reality", 26 * time.Second}, {"udp", 16 * time.Second}} {
-		t.Run(tc.transport, func(t *testing.T) {
-			t.Parallel()
-			inBubble(t, func(t *testing.T) {
-				h := newHarness(t, slowest)
-				h.step = 50 * time.Millisecond
-				la, lb, ab, ba := h.link(tc.transport, transport.Shaping{})
-				lose(ab, ba)
-				var atB time.Duration
-				got := h.closedAfterAnswer(la, 40*time.Second, func() {
-					if atB == 0 && lb.closed() {
-						atB = time.Duration(lb.node.now() - lb.lastAnswer.Load())
-					}
-				})
-				near(t, "A closed", got, tc.want, 3*h.step)
-				h.until("B closed", 5*time.Second, lb.closed, nil)
-				if atB == 0 {
-					atB = time.Duration(lb.node.now() - lb.lastAnswer.Load())
-				}
-				near(t, "B closed", atB, tc.want, 3*h.step)
-			})
-		})
-	}
-}
-
 // When a busy link and its idle sibling to the same neighbor die
 // together, the busy link's second probe goes to the sibling too, which is
 // found S + R + 1.5·T after the busy link's last answer (5.5 s), not after
@@ -754,50 +614,14 @@ func TestASecondProbeFindsADeadSibling(t *testing.T) {
 	})
 }
 
-// A shaped link (D = 2 s: both ends' MaxDelay of 1 s) stays up while each
-// direction holds frames back 1 s, and dies max(4.5 s, 3.5 s + D) = 5.5 s
-// after its last answer at either end (the accepting end learns D from its
-// link).
-func TestAShapedLinkWaitsForItsDelay(t *testing.T) {
+// D is both ends' delay at either end: the accepting one learns it from its link.
+func TestAShapedLinksDelay(t *testing.T) {
 	inBubble(t, func(t *testing.T) {
-		h := newHarness(t, slowest)
-		h.step = 50 * time.Millisecond
 		s := transport.Shaping{BatchWindow: 500 * time.Millisecond, Jitter: 500 * time.Millisecond}
-		la, lb, ab, ba := h.link("udp", s)
-		if la.delay != int64(2*time.Second) || lb.delay != int64(2*time.Second) {
-			t.Fatalf("D %v at A, %v at B; want 2s", time.Duration(la.delay), time.Duration(lb.delay))
+		la, lb, _, _ := newHarness(t, nil).link("udp", s)
+		if la.lv.Delay != 2*time.Second || lb.lv.Delay != 2*time.Second {
+			t.Errorf("D %v at A, %v at B; want 2s", la.lv.Delay, lb.lv.Delay)
 		}
-		for _, w := range []*wire{ab, ba} {
-			w.mu.Lock()
-			w.delay = time.Second
-			w.mu.Unlock()
-		}
-		traffic := func() {
-			if !la.closed() {
-				data(la)
-			}
-			if !lb.closed() {
-				data(lb)
-			}
-		}
-		h.run(30*time.Second, traffic)
-		if la.closed() || lb.closed() {
-			t.Fatal("the shaped link closed while its frames came 1 s late")
-		}
-		lose(ab, ba)
-		var atB time.Duration
-		got := h.closedAfterAnswer(la, 20*time.Second, func() {
-			traffic()
-			if atB == 0 && lb.closed() {
-				atB = time.Duration(lb.node.now() - lb.lastAnswer.Load())
-			}
-		})
-		near(t, "A closed", got, 5500*time.Millisecond, 4*h.step)
-		h.until("B closed", 5*time.Second, lb.closed, nil)
-		if atB == 0 {
-			atB = time.Duration(lb.node.now() - lb.lastAnswer.Load())
-		}
-		near(t, "B closed", atB, 5500*time.Millisecond, 4*h.step)
 	})
 }
 
@@ -824,25 +648,6 @@ func TestALinkNeverAnswered(t *testing.T) {
 				t.Fatalf("frame %d has seq %d, want %d", i, seq, 41+i)
 			}
 		}
-	})
-}
-
-// One lost probe costs a new link 2 s, not the link.
-func TestALostFirstProbeIsSentAgain(t *testing.T) {
-	inBubble(t, func(t *testing.T) {
-		h := newHarness(t, nil)
-		x, y, ab, ba := h.pipe()
-		lose(ab, ba)
-		la := h.a.addLink(transport.Identity{Node: h.b.id}, x, true, "udp", 0, transport.Shaping{})
-		lb := h.b.addLink(transport.Identity{Node: h.a.id}, y, false, "udp", -1, transport.Shaping{})
-		h.run(time.Second, nil)
-		for _, w := range []*wire{ab, ba} {
-			w.mu.Lock()
-			w.lost = false
-			w.mu.Unlock()
-		}
-		took := h.until("up at both ends", 5*time.Second, func() bool { return la.up() && lb.up() }, nil)
-		near(t, "up", took, time.Second, 2*h.step)
 	})
 }
 
@@ -911,9 +716,10 @@ func TestEachLinkDrawsApart(t *testing.T) {
 			x, _, _, _ := h.pipe()
 			ls = append(ls, n.addLink(transport.Identity{Node: NodeID{9}}, x, true, "udp", 0, transport.Shaping{}))
 		}
+		synctest.Wait() // both wrote their first probe
 		a, b := &ls[0].lv, &ls[1].lv
-		if a.highAck == b.highAck || a.spacing == b.spacing && a.idleAt-ls[0].created == b.idleAt-ls[1].created {
-			t.Fatalf("two links drew alike: seqs from %d and %d, S %v and %v", a.highAck, b.highAck, time.Duration(a.spacing), time.Duration(b.spacing))
+		if a.Latest == b.Latest || a.Spacing == b.Spacing {
+			t.Fatalf("two links drew alike: seqs at %d and %d, S %v and %v", a.Latest, b.Latest, time.Duration(a.Spacing), time.Duration(b.Spacing))
 		}
 	})
 	t.Run("a failing Rand", func(t *testing.T) {

@@ -56,7 +56,7 @@ Each package's `doc.go` holds its mechanism; this table is the way in.
 | [`dataplane/tun`](internal/dataplane/tun/doc.go) | the overlay interface |
 | [`dataplane/router`](internal/dataplane/router/doc.go) | classifying packets by destination; local reflection on macOS |
 | [`dataplane/wg`](internal/dataplane/wg/doc.go) | the WireGuard devices, one per egress |
-| [`dataplane/path`](internal/dataplane/path/doc.go) | destination routing, liveness, failover |
+| [`dataplane/path`](internal/dataplane/path/doc.go) | destination routing, liveness, failover; [`decide`](internal/dataplane/path/decide/liveness.go) has the rules |
 | [`dataplane/transport`](internal/dataplane/transport/doc.go), [`shaping`](internal/shaping/doc.go) | the transport port, shaping, stream transports |
 | [`dataplane/transport/udp`](internal/dataplane/transport/udp/doc.go) | `udp`: wire format, replay rules, bounds |
 | [`dataplane/transport/p2p`](internal/dataplane/transport/p2p/doc.go) | `p2p`: hole punching, the last way that worked, bounds; its ports' adapters are `p2p/stun`, `p2p/udpask` (the space's servers), `p2p/upnp` and `p2p/tunnel` |

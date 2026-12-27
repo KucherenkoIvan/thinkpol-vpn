@@ -324,7 +324,7 @@ func TestBatchedFramesAreStampedInOrder(t *testing.T) {
 	batching(t, u, func(l *link, settle func()) {
 		u.each = func(n int, _ []byte) error {
 			l.lmu.Lock()
-			l.lv.recv = uint32(100 + n)
+			l.lv.Recv = uint32(100 + n)
 			l.lmu.Unlock()
 			if n == 4 {
 				l.sendControl(probeFrame(9))

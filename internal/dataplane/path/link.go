@@ -19,6 +19,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path/decide"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 )
 
@@ -223,11 +224,8 @@ type link struct {
 	upSince    atomic.Int64
 	rtt        atomic.Int64 // smoothed probe round trip
 
-	delay int64 // D: both ends' shaping delay
-	idle  Range // I's range, the transport's
-
 	lmu    sync.Mutex
-	lv     liveness
+	lv     decide.Liveness
 	rand   io.Reader // the link's draws (linkRand)
 	asking asking
 	timer  *time.Timer
@@ -281,15 +279,18 @@ func (n *Node) addLink(peer transport.Identity, tl transport.Link, dialed bool, 
 		done:  make(chan struct{}), upCh: make(chan struct{}), created: now,
 		probes:    make(map[uint64]int64),
 		localPort: portOf(tl.LocalAddr()),
-		// The far end's shaping isn't known here: it is taken to be this
-		// end's, as the map sets both ends of a link.
-		delay: int64(2 * s.MaxDelay()),
-		idle:  idle,
-		rand:  n.linkRand(),
+		rand:      n.linkRand(),
 	}
 	l.endpoint.Store(int32(endpoint)) //nolint:gosec // a map's list is short
 	l.pace.rate.max = true
-	l.initLiveness(now)
+	l.initLiveness(now, decide.Timing{
+		Burst: decide.Range(n.opts.Burst), Response: decide.Range(n.opts.Response), Idle: decide.Range(idle),
+		ControlHold: n.opts.ControlHold,
+		// The far end's shaping isn't known here: it is taken to be this
+		// end's, as the map sets both ends of a link.
+		Delay:       2 * s.MaxDelay(),
+		WakeupLimit: n.wakeupLimit(transportName), DialTimeout: n.dialTimeout(transportName),
+	})
 	l.remote = addrString(tl.RemoteAddr())
 	l.remoteID = remoteTag(l.remote)
 	// Found and joined under one lock, so pruning can't drop the neighbor in
@@ -317,11 +318,10 @@ func (n *Node) addLink(peer transport.Identity, tl transport.Link, dialed bool, 
 
 func (l *link) up() bool { return l.upSince.Load() != 0 && !l.closed() }
 
-// doubted: suspect, or dead and closing.
 func (l *link) doubted() bool {
 	l.lmu.Lock()
 	defer l.lmu.Unlock()
-	return l.lv.suspectSince != 0 || l.lv.closeAt != 0
+	return l.lv.Doubted()
 }
 
 // No network address: like Status, logs may leave the device. The local port
@@ -637,7 +637,7 @@ type stamp struct {
 // Only the writer stamps.
 func (l *link) stampLocked(f []byte) stamp {
 	lv := &l.lv
-	lv.latest++
+	lv.Latest++
 	off, expects := probeSeq, f[0] == kindProbe && !closeNotice(f)
 	switch f[0] {
 	case kindPacket:
@@ -645,8 +645,8 @@ func (l *link) stampLocked(f []byte) stamp {
 	case kindJoin:
 		off = packetSeq
 	}
-	binary.BigEndian.PutUint32(f[off:], lv.latest)
-	binary.BigEndian.PutUint32(f[off+4:], lv.recv)
+	binary.BigEndian.PutUint32(f[off:], lv.Latest)
+	binary.BigEndian.PutUint32(f[off+4:], lv.Recv)
 	if livenessFrame(f) {
 		version := l.node.version.Load()
 		if l.nb.place {
@@ -654,20 +654,20 @@ func (l *link) stampLocked(f []byte) stamp {
 		}
 		binary.BigEndian.PutUint64(f[probeVersion:], version)
 	}
-	return stamp{seq: lv.latest, expects: expects}
+	return stamp{seq: lv.Latest, expects: expects}
 }
 
 // A refused frame, the newest stamped, never happened.
 func (l *link) settleLocked(s stamp, w int64, err error) {
 	if err != nil {
-		if l.lv.latest == s.seq {
-			l.lv.latest--
+		if l.lv.Latest == s.seq {
+			l.lv.Latest--
 		}
 		return
 	}
 	l.pace.timeLocked(s.seq, w, s.expects, int64(l.node.opts.Response.Max))
 	if s.expects {
-		l.wroteLocked(w)
+		l.lv.Wrote(w)
 		l.armLocked(w)
 	}
 }

@@ -468,6 +468,7 @@ func TestBothEndsLeaveARelayAtOnce(t *testing.T) {
 		during(20*time.Second, func() {
 			_ = a.Send([][]byte{wgMsg("from A")}, toB)
 			_ = b.Send([][]byte{wgMsg("from B")}, toA)
+			synctest.Wait() // else a packet counts in this step or the next
 			ra, okA := a.drain()
 			rb, okB := b.drain()
 			if okA {

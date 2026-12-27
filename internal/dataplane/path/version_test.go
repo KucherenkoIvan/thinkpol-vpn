@@ -57,7 +57,7 @@ func TestABusyLinkTellsANewVersionInOneProbe(t *testing.T) {
 					h := newHarness(t, tune)
 					la, lb, ab, ba := h.link("udp", transport.Shaping{})
 					both := func() { data(la); data(lb) }
-					idle := la.idle
+					idle := la.lv.Idle
 					h.run(time.Second, both)
 					left := tc.lose
 					ab.mu.Lock()
@@ -102,7 +102,7 @@ func TestAnIdleLinkTellsANewVersionWithoutAnExtraMessage(t *testing.T) {
 			o.Rand = newSeededRand(seed)
 		})
 		la, _, ab, ba := h.link("reality", transport.Shaping{})
-		idle := la.idle
+		idle := la.lv.Idle
 		from := h.elapsed()
 		for v := range uint64(10) {
 			h.run(5*time.Second, nil)

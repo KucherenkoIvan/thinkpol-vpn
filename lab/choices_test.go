@@ -106,7 +106,8 @@ nft add rule inet choices cut ip saddr %[1]s %[2]s sport %[3]s drop`, addr(serve
 	dev.MustExec(t, "thinkpol", "exit", "-auto")
 	leavesAt(serverNL)
 
-	// sent is what the router saw go to server-nl since the last call.
+	// sent is what the router saw go to server-nl since the last call, but for
+	// ICMP: the kernel's answer when the server's packets meet a closed port.
 	sent := func() (udpDials, tcp, all int) {
 		t.Helper()
 		out := router.MustExec(t, "sh", "-ec", fmt.Sprintf(`nft list table inet seen 2>/dev/null || true
@@ -116,7 +117,7 @@ table inet seen {
 	set dials { type inet_service; flags dynamic; size 1024; }
 	chain seen {
 		type filter hook forward priority -1;
-		ip daddr %[1]s counter
+		ip daddr %[1]s meta l4proto != icmp counter
 		ip daddr %[1]s tcp dport 443 counter
 		ip daddr %[1]s udp dport 4500 add @dials { udp sport }
 	}

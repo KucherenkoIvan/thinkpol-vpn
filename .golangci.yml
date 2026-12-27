@@ -33,6 +33,8 @@ linters:
           msg: the path layer is the Bind; WireGuard never gets a socket
         - pattern: '^(syscall|unix|windows)\.'
           msg: the path layer opens no socket
+        - pattern: '^time\.(Now|Since|Until|After|AfterFunc|NewTimer|NewTicker)$'
+          msg: a decision is told the time
         - pattern: '^time\.(Sleep|Tick)$'
           msg: a test waits for what happened (a channel, an event) or in a bubble (internal/bubble), not for time to pass
         - pattern: '^(eventually|waitFor|waitUntil)$'
@@ -72,6 +74,19 @@ linters:
               desc: the engine's interface is its own InterfaceConfigurator port; the agent adapts netcfg to it
             - pkg: github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/tun
               desc: the agent creates the TUN; the engine takes golang.zx2c4.com/wireguard/tun's Device
+        # the path layer's decisions take what they need as arguments: nothing here
+        # dials, logs or locks
+        path-decisions-only-decide:
+          list-mode: strict
+          files:
+            - "**/internal/dataplane/path/decide/*.go"
+            - "!$test"
+          allow:
+            - encoding/binary
+            - math$
+            - math/bits
+            - slices
+            - time
         # p2p and the meeting place own their ports too; the agent
         # binds what reaches the outside to them
         p2p-without-adapters:
@@ -188,6 +203,9 @@ linters:
       - path-except: internal/dataplane/path/
         linters: [forbidigo]
         text: the path layer
+      - path-except: internal/dataplane/path/decide/
+        linters: [forbidigo]
+        text: a decision is told
       - path-except: (_test\.go$|^internal/.+test/)
         linters: [forbidigo]
         text: a test waits for
