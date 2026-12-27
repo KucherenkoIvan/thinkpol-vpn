@@ -174,8 +174,11 @@
 // blackhole routes, the kernel's clones, local and broadcast entries and
 // ICMP redirects' host routes are left out of Routes. [DefaultInterface]
 // asks the kernel for the default route's interface on each call
-// (RTM_GET), for sockets bound to it. [PhysicalDefault], on every OS, passes over
-// another VPN's.
+// (RTM_GET), for sockets bound to it. [PhysicalRoute], on every OS, is the best
+// route to one address by an interface that isn't another VPN's: not a
+// point-to-point one, and not one that holds a /1. Of theirs it takes the default
+// route alone, where there is no other way. [Survey.Physical] is the same choice,
+// for the scoped routes of the sockets bound to it.
 //
 // # Windows
 //

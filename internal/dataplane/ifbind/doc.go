@@ -12,7 +12,7 @@
 // VpnService protects sockets).
 //
 // [Control] asks for the interface as each socket opens, with the
-// socket's family, so a binding can follow an interface that changes: a
+// address it goes to, so a binding can follow an interface that changes: a
 // link redialed after the network changed binds to the new physical
 // interface. [ByName] is Control for one fixed interface.
 //

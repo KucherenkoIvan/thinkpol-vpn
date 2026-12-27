@@ -98,7 +98,7 @@
 // overlay addresses alone ([Want.Nodes], from the map, following its
 // updates), never the space's whole network: another VPN's subnet inside
 // it (a mesh VPN's /16 inside 100.64.0.0/10) keeps its traffic. The
-// overlay's networks, the direct set, the endpoints and the upstreams
+// overlay's networks, the direct set and the upstreams
 // lay nothing out, and the TUN's own addresses are host routes (the
 // agent's overlay adapter), so the overlay configurator routes no
 // network into it either.
@@ -135,11 +135,16 @@
 //     beside ours and takes the lower metric, route and interface added
 //     up; ours is the lowest there is, so only one as low is counted ahead.
 //
-// The links' and the upstreams' sockets then get no [SocketControl] and
-// the Enforcer no [Guard] (the agent's choice): they follow the OS's
-// routing like everything else outside the overlay, IPv6 included.
+// The upstreams' sockets then get no [SocketControl] and the Enforcer no
+// [Guard] (the agent's choice): they follow the OS's routing like everything
+// else outside the overlay, IPv6 included. The links' are bound to the physical
+// network (below).
 //
 // # The links' sockets
+//
+// The agent binds a device's links to the interface [netcfg.PhysicalRoute] picks,
+// another VPN's only where there is no other way; on Linux with [RouteScopeOverlay]
+// alone, where no rule looks at the mark.
 //
 // The transports' sockets carry the mark on Linux ([SocketControl]:
 // SO_MARK, which needs CAP_NET_ADMIN, set by the transport adapter through
@@ -153,16 +158,18 @@
 // throw should narrow to the transport's flow (protocol and port rules)
 // when such transports come.
 //
-// On macOS [SocketControl] binds the links' and the direct DNS upstream's
-// sockets to the interface of their family's default route
-// (IP_BOUND_IF/IPV6_BOUND_IF through package ifbind), looked up as each
-// socket opens, so a link redialed after the network changed follows it.
-// A socket with no default route for its family fails to open. Bound
+// On macOS [SocketControl] binds the direct DNS upstream's sockets to the
+// interface of their family's default route (IP_BOUND_IF/IPV6_BOUND_IF
+// through package ifbind), looked up as each socket opens, as the links' is, so a link redialed after the network changed
+// follows it. A socket with no default route for its family fails to open. Bound
 // sockets never route into the utun, but reach only destinations whose
 // own route is on that interface (an on-link subnet, the layout's
 // endpoint and direct routes): the primary interface has no scoped
 // default route, and the kernel answers EHOSTUNREACH for the rest. That
-// is why the direct DNS upstreams get scoped routes (below).
+// is why the direct DNS upstreams get scoped routes (below), and the endpoints
+// where no unscoped one takes the link out by its interface: with
+// [RouteScopeOverlay], and for an endpoint reached by another interface than the
+// default route's.
 //
 // On Windows [SocketControl] does the same with IP_UNICAST_IF and
 // IPV6_UNICAST_IF. A bound socket there looks up the routes of its interface
@@ -279,7 +286,7 @@
 // destination and, if scoped, its interface.
 //
 // The addresses that direct ways learned ([Want.Learned]) get the same, with either
-// route scope.
+// route scope, by the interface their sockets are bound to ([netcfg.Survey.Physical]).
 //
 // The same upstreams, with their ports, are what the leak guard exempts
 // for DNS ([Exempt.Upstreams], [GuardFor]), for a guard on an OS without

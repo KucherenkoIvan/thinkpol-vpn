@@ -221,7 +221,7 @@ There is no captive-portal pause (owner, 2026-11-12): behind a portal the member
 
 | Surface | Behaviour |
 |---|---|
-| `config.json` `mode` `"network"` (it replaced `routes` `"overlay"`, TP-310) | the device's route table takes the other nodes' overlay addresses alone, and everything else follows the OS's routing, another VPN's included ([routing](routing.md#overlay-only-routes)). The member's `thinkpol mode` goes over it (TP-371) |
+| `config.json` `mode` `"network"` (it replaced `routes` `"overlay"`, TP-310) | the device's route table takes the other nodes' overlay addresses alone, the links leave by the physical network, and everything else follows the OS's routing, another VPN's included ([routing](routing.md#overlay-only-routes)). The member's `thinkpol mode` goes over it (TP-371) |
 | `status`, `Status.route_scope` | `ROUTE_SCOPE_ALL` (mode `tunnel`) or `ROUTE_SCOPE_OVERLAY` (`network`; JSON `route_scope`; unspecified on a server). The text view adds `routes: overlay only (the other nodes' addresses; everything else follows the system's routing and resolves direct; the kill switch isn't applied and there is no IPv6 guard)`, and the split tunnel line says `(doesn't apply: this device routes the overlay alone)`; the split tunnel's (`split_tunnel_*`) and the exits' (`exit_no_handshake`) problems aren't raised |
 | `thinkpol kill-switch`, `Status.kill_switch` | the toggle is stored and shown as in `tunnel` mode, and not applied: `on` true, `active` false, no error and no health problem |
 | log | the start says once that the routes are overlay only and what doesn't apply |
