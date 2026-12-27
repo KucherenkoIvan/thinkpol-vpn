@@ -287,6 +287,11 @@
 //     when the link on it closes. It is then left alone for 2 s, doubled
 //     per failure in a row up to 5 minutes; carrying for 5 minutes ends
 //     the row.
+//   - With [Options.RedialInterval] an endpoint is dialed at most once in that
+//     time, counted from the start of its last dial, whatever became of it,
+//     also with nothing carrying: once every endpoint had its dial, there is
+//     no link to the neighbor until the first one's time is over. Only
+//     replacing a degraded link, or one whose credential ends, doesn't wait.
 //
 // The map may give an endpoint a previous credential with an end
 // ([Endpoint.PreviousUntil]), for a far end still on the map before. A dial

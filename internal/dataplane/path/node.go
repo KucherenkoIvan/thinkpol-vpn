@@ -60,6 +60,10 @@ type Options struct {
 	FollowFor time.Duration
 	// Between dials of one adjacent node (defaults 250 ms and 5 s).
 	RedialMin, RedialMax time.Duration
+	// RedialInterval is the least time between two dials of one endpoint, whether
+	// the first failed or its link died later (default 0). A quarter at random is
+	// added. Replacing a degraded link has [LossRedial]'s limits instead.
+	RedialInterval time.Duration
 	// OnLinks is called each time a link comes up or closes, or a neighbor's
 	// traffic moves to another link, on the goroutine that saw it: it must
 	// neither block nor call into the node.
@@ -149,6 +153,7 @@ func (o Options) withDefaults() (Options, error) {
 	def(&o.HoldDown, defaultHoldDown)
 	def(&o.RedialMin, 250*time.Millisecond)
 	def(&o.RedialMax, max(5*time.Second, o.RedialMin))
+	def(&o.RedialInterval, 0)
 	if o.HopLimit == 0 {
 		o.HopLimit = DefaultHopLimit
 	}
