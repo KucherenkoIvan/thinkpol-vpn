@@ -16,7 +16,7 @@ import (
 func (c *DeviceCommands) Restore(byHand bool) (first bool) {
 	connect := byHand
 	if c.Record != nil {
-		onBoot := c.Settings().ConnectOnBoot
+		onBoot := c.settings().ConnectOnBoot
 		last, recorded, err := c.Record.Load()
 		switch {
 		case err != nil:
@@ -37,8 +37,8 @@ func (c *DeviceCommands) Restore(byHand bool) (first bool) {
 // Connect returns once the data plane is up, or why it failed to start. A device removed
 // from its space comes up once a map includes it again.
 func (c *DeviceCommands) Connect(ctx context.Context) error {
-	if c.Member.ClosedOff() {
-		return domain.ErrClosedOff
+	if err := c.Member.Asked(); err != nil {
+		return err
 	}
 	done, err := c.Turns.Take(ctx, func(ctx context.Context) error {
 		c.record(func() bool { c.taken = true; return true })
@@ -75,8 +75,8 @@ func (c *DeviceCommands) connect(ctx context.Context) error {
 // ports.ErrNotRunning) starts disconnected next time. A caller whose ctx ends first
 // while the node still runs puts the node's own choice back in the record.
 func (c *DeviceCommands) Disconnect(ctx context.Context) error {
-	if c.Member.ClosedOff() {
-		return domain.ErrClosedOff
+	if err := c.Member.Asked(); err != nil {
+		return err
 	}
 	done, err := c.takeDown(ctx, func(ctx context.Context) error {
 		err := c.disconnect(ctx)

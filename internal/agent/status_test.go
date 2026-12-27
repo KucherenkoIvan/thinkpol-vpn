@@ -1454,6 +1454,17 @@ func TestANodeAskedToServeWithoutIsolationRunsNothing(t *testing.T) {
 		if dp := b.status().DataPlane; dp == nil || len(dp.Neighbors) != 1 || dp.Neighbors[0].Up {
 			t.Fatalf("the device's links: %+v", dp)
 		}
+		if err := a.node.SetKillSwitch(t.Context(), true); !errors.Is(err, ErrKillSwitchNotEnforced) {
+			t.Errorf("the kill switch chosen: %v", err)
+		}
+		if err := a.node.Disconnect(t.Context()); err != nil {
+			t.Error(err)
+		}
+		a.stop()
+		if err := <-a.done; err != nil {
+			t.Error(err)
+		}
+		a.done <- nil // for the cleanup
 		if n := host.n.Load(); n != 0 || a.tuns.Load() != 0 {
 			t.Fatalf("the host was touched %d times, %d TUNs", n, a.tuns.Load())
 		}

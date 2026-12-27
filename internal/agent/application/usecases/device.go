@@ -31,8 +31,8 @@ type DeviceCommands struct {
 	taken     bool
 }
 
-// Settings are what the device runs with.
-func (c *DeviceCommands) Settings() domain.Settings {
+// settings are what the device runs with.
+func (c *DeviceCommands) settings() domain.Settings {
 	return domain.Settle(c.Choices.Get(), c.Defaults)
 }
 

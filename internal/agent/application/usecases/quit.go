@@ -14,8 +14,8 @@ import (
 // the machine blocked. A node that ends meanwhile for another reason
 // (ports.ErrNotRunning) comes back disconnected, the kill switch off.
 func (c *DeviceCommands) Quit(ctx context.Context) error {
-	if c.Member.ClosedOff() {
-		return domain.ErrClosedOff
+	if err := c.Member.Asked(); err != nil {
+		return err
 	}
 	if _, err := c.store(func() (domain.Choices, error) { return domain.Choices{KillSwitch: new(false)}, nil }); err != nil {
 		return err

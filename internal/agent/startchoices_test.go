@@ -27,7 +27,7 @@ func TestAStartRunsWithTheMembersChoicesOverTheConfigs(t *testing.T) {
 	}
 	want := domain.Settings{Mode: domain.ModeTunnel, ConnectOnBoot: true, AllowLocalNetwork: true,
 		Rules: rules.Local{SplitTunnel: rules.SplitTunnelOff, Rules: parsedRules(t, "cidr:192.0.2.0/24 -> direct")}}
-	if got := n.Settings(); !reflect.DeepEqual(got, want) {
+	if got := n.settings(); !reflect.DeepEqual(got, want) {
 		t.Errorf("runs with %+v, want %+v", got, want)
 	}
 	if st := n.Status(); !st.ConnectOnBoot || st.SplitTunnel != "off" || st.KillSwitch.On || !st.KillSwitch.AllowLocalNetwork {

@@ -107,7 +107,7 @@ func Prepare(cfg Config, logs Logs, plat Platform) (*Node, error) {
 	if keepsConnect(cfg) {
 		n.Record = plat.ConnectRecord
 	}
-	chosen := n.Settings()
+	chosen := n.settings()
 	n.report = report{isolation: cfg.Isolation, space: st.Trust.SpaceID}
 	n.report.show(n.Member, n.Conn)
 	n.report.conn = ConnectionStopped // nothing runs yet
@@ -186,6 +186,9 @@ var (
 	ErrSplitTunnelIncomplete = errors.New("agent: split tunnel enforced, but laying out the rest of it failed")
 )
 
+// settings are what the device runs with.
+func (n *Node) settings() domain.Settings { return domain.Settle(n.Choices.Get(), n.Defaults) }
+
 func (n *Node) closedOff() bool { return n.cfg.ClosedOff() }
 
 // KeepLastRun keeps and logs what TakeCrashTrace found. Call it before the node
@@ -247,7 +250,7 @@ func (n *Node) tell(f func(Event), ev Event) {
 
 // routesAll is whether the TUN takes everything, and not the other nodes' addresses alone.
 func (n *Node) routesAll() bool {
-	return n.closedOff() || n.Settings().Mode != domain.ModeLAN
+	return n.closedOff() || n.settings().Mode != domain.ModeLAN
 }
 
 func (n *Node) State() State { return n.state }
@@ -356,7 +359,7 @@ func (n *Node) run(ctx context.Context, reg *transport.Registry, maps chan []byt
 }
 
 func (n *Node) dataPlane(reg *transport.Registry, maps <-chan []byte, users *programUsers) DataPlane {
-	chosen := n.Settings()
+	chosen := n.settings()
 	return DataPlane{
 		Keys:           n.state.Keys,
 		Maps:           maps,

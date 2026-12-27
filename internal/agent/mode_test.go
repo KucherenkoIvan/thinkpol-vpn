@@ -218,7 +218,7 @@ func TestAModeChosenWhileDownIsTheNextStarts(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if n.Settings().Mode != domain.ModeLAN || n.Status().Mode != routetable.ModeLAN {
+		if n.settings().Mode != domain.ModeLAN || n.Status().Mode != routetable.ModeLAN {
 			t.Errorf("after a restart: %+v", n.Status())
 		}
 
@@ -245,7 +245,7 @@ func TestEverythingNeedsAWayOut(t *testing.T) {
 		if err := n.SetMode(t.Context(), domain.ModeTunnel); !errors.Is(err, ErrNoExit) {
 			t.Errorf("got %v, want ErrNoExit", err)
 		}
-		if n.Settings().Mode != domain.ModeLAN {
+		if n.settings().Mode != domain.ModeLAN {
 			t.Error("the refused mode is chosen")
 		}
 		a, err := Prepare(serverConfig(s.nodeDir(t, s.a, 1)), Logs{}, testPlatform())
@@ -302,7 +302,7 @@ func TestAMemberSendsAddressesTheirOwnWay(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := n.Settings().Rules.Rules; !slices.Equal(got, own) || !slices.Equal(n.Status().AddressRules, own) {
+		if got := n.settings().Rules.Rules; !slices.Equal(got, own) || !slices.Equal(n.Status().AddressRules, own) {
 			t.Errorf("after a restart: %v", got)
 		}
 		if err := b.node.SetAddressRules(t.Context(), nil); err != nil {

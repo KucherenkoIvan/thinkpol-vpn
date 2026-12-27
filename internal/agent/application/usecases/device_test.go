@@ -81,6 +81,8 @@ func newDevice(t *testing.T, connect bool) *device {
 	return d
 }
 
+func (d *device) settings() domain.Settings { return domain.Settle(d.choices, domain.Choices{}) }
+
 type turns struct{ *device }
 
 func (d turns) Take(ctx context.Context, do func(context.Context) error) (<-chan error, error) {
@@ -168,7 +170,7 @@ func (d plane) Stop() {
 type killSwitch struct{ *device }
 
 func (d killSwitch) Follow(context.Context, bool) error {
-	d.held, d.heldOn = d.Conn.State(), d.Conn.Holds(domain.KillSwitchSettings{On: d.Settings().KillSwitch})
+	d.held, d.heldOn = d.Conn.State(), d.Conn.Holds(domain.KillSwitchSettings{On: d.settings().KillSwitch})
 	return nil
 }
 
@@ -253,7 +255,7 @@ func TestAChoiceIsTakenWholeOrNotAtAll(t *testing.T) {
 			d.storeErr = nil
 			leaving, leave := context.WithCancel(t.Context())
 			d.onStore = leave
-			if err := choose(d, leaving); err != nil || !chosen() || d.shownChoice.Rules.SplitTunnel != d.Settings().Rules.SplitTunnel {
+			if err := choose(d, leaving); err != nil || !chosen() || d.shownChoice.Rules.SplitTunnel != d.settings().Rules.SplitTunnel {
 				t.Errorf("taken: %v, chosen %v, shown %+v", err, chosen(), d.shownChoice)
 			}
 		})
@@ -277,7 +279,7 @@ func TestTwoEntryNodesTurnedOffAtOnceDisconnect(t *testing.T) {
 		synctest.Wait()
 		<-d.turn
 		both.Wait()
-		if off := d.Settings().Transports; off[first].Off == off[second].Off || d.shown != domain.ConnectionStopped {
+		if off := d.settings().Transports; off[first].Off == off[second].Off || d.shown != domain.ConnectionStopped {
 			t.Errorf("chosen %+v, connection %s", off, d.shown)
 		}
 	})

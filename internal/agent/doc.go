@@ -268,7 +268,7 @@
 // once it is up, or with the step it failed at (a [*StartError]). -connect=false
 // starts a device stopped, which then needs the
 // local API to connect. A server serves its spaces whenever it runs and
-// refuses both ([ErrClosedOff]). It serves if at least one of the
+// refuses both ([domain.ErrClosedOff]). It serves if at least one of the
 // map's listeners does (or it lists none), any other failed being
 // retried ([Status.Retrying], health degraded). A listener serves once the worker of
 // each space it may be routed to is routed to and knows it, or after the
@@ -294,7 +294,7 @@
 // member's toggle in preferences.pb, set through the local
 // API ([Node.SetConnectOnBoot]; PRD D5: off unless the member, or the
 // owner's default, turns it on); it takes effect at the next boot. Under the service a device keeps its
-// connect choice for the boot ([ConnectRecord]: [ConnectRecordFile] next to
+// connect choice for the boot ([ports.ConnectRecord]: [ConnectRecordFile] next to
 // the host's agent lock, stamped with the boot session): the first start of
 // a boot (no record, or one of an earlier boot) connects if connect-on-boot
 // is on and records that; each Connect and Disconnect is recorded before it
@@ -313,19 +313,13 @@
 // logged and connect-on-boot decides.
 //
 // A split tunnel or an exit chosen through the local API
-// ([Node.SetSplitTunnel], [Node.SetExit]) is taken by the goroutine that runs
-// the data plane: it stores the choice in preferences.pb, hands it to the
-// engine ([dataplane.Engine.SetRules]) at once, and only then has Status show
-// it. An entry node's transports ([Node.SetTransports]) go the same way, but as an Apply
+// ([Node.SetSplitTunnel], [Node.SetExit]) takes its turn in the node's loop (package
+// usecases) and goes to the engine at once ([dataplane.Engine.SetRules]). An entry
+// node's transports ([Node.SetTransports]) go there as an Apply
 // of the section without what the member ruled out (domain.TransportChoices), whose
-// failure is retried as a map's is and not returned. Turning off the last entry node
-// that is on is a Disconnect instead. With no data plane running
-// (the node waits for a section, or stopped) it is stored and shown, and
-// the next start takes it (a stopped node says [ErrNotRunning], as a kill
-// switch toggle does): every start takes the stored preset as
-// [dataplane.EngineConfig.Rules]. A request the node never took (its
-// caller gave up first) changes nothing, and a store that fails leaves
-// the old preset everywhere. Status says the preset is enforced
+// failure is retried as a map's is and not returned. With no data plane running a choice
+// is stored and shown, and the next start takes it as
+// [dataplane.EngineConfig.Rules]. Status says the preset is enforced
 // (RulesEnforced) only while the engine's router enforces that preset
 // ([dataplane.RuleStatus.SplitTunnel]); while the data plane switches, it
 // shows the new preset as soon as the router enforces it, as the OS
@@ -342,11 +336,9 @@
 // [ErrSplitTunnelIncomplete]. Either way the data plane retries with its next
 // Apply, which lays out the preset the engine kept.
 //
-// The member's rules for addresses ([Node.SetAddressRules]) go the same way. So
-// does the mode ([Node.SetMode]: what `up` takes from config.json's
-// mode, over which the member chooses), but a data plane that is up goes down
-// and comes back for it, as nothing of it is built to change mode, with the kill switch
-// put in place first.
+// The member's rules for addresses ([Node.SetAddressRules]) go the same way. For another
+// mode ([Node.SetMode]) a data plane that is up goes down and comes back, as nothing of it
+// is built to change mode, with the kill switch put in place first.
 //
 // # The kill switch
 //
@@ -372,7 +364,7 @@
 // expiry to three ticks, 30 s by default); and when a member changes a
 // toggle ([Node.SetKillSwitch], [Node.SetAllowLocalNetwork]), which return once it
 // was acted on, with a [KillSwitchNotEnforcedError] if the kill switch is
-// then not as meant (the toggle stays), or [ErrNotRunning] from a stopped
+// then not as meant (the toggle stays), or [ports.ErrNotRunning] from a stopped
 // node (stored for its next start). A connect, a disconnect and a split
 // tunnel ([Node.Connect], [Node.Disconnect], [Node.SetSplitTunnel]) also
 // return only once the kill switch followed them, so the Status a caller
@@ -548,7 +540,7 @@
 //   - On a server, the supervisor's nftables tables and the forwarding it
 //     turned on, recorded in /run/thinkpol (package supervisor).
 //
-//archcheck:ports-only until its use cases move out with TP-404
+//archcheck:ports-only until joining, the status and what serves a space move out of it too
 //archcheck:ignore logic-imports-adapter until TP-386 its ports speak the supervisor's and the firewall's types
 //archcheck:ignore port-bound-outside-root until TP-386 it makes the transports and what p2p needs itself
 //archcheck:ignore logic-reaches-host until plugins, config.json and the crash trace get adapters with TP-406; starting a worker is all system calls

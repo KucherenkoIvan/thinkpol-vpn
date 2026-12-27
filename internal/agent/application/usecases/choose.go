@@ -42,7 +42,7 @@ func (c *DeviceCommands) SetMode(ctx context.Context, mode domain.Mode) error {
 // Disconnect, and stores nothing.
 func (c *DeviceCommands) SetTransports(ctx context.Context, entry netmap.NodeID, choice domain.TransportChoice) error {
 	err := c.choose(ctx, func() (domain.Choices, error) {
-		picked, last, err := c.Settings().Transports.PickTransports(c.Member.InUse(), entry, choice)
+		picked, last, err := c.settings().Transports.PickTransports(c.Member.InUse(), entry, choice)
 		if err == nil && last {
 			err = errLastEntry
 		}
@@ -74,8 +74,8 @@ func (c *DeviceCommands) SetAllowLocalNetwork(ctx context.Context, on bool) erro
 // SetConnectOnBoot takes effect at the next boot: a start later in the same boot, and the
 // running node, are left as they are. So it takes no turn.
 func (c *DeviceCommands) SetConnectOnBoot(on bool) error {
-	if c.Member.ClosedOff() {
-		return domain.ErrClosedOff
+	if err := c.Member.Asked(); err != nil {
+		return err
 	}
 	_, err := c.store(func() (domain.Choices, error) { return domain.Choices{ConnectOnBoot: &on}, nil }, "connect_on_boot", on)
 	return err
@@ -97,11 +97,11 @@ func ignoreUnavailable(err error) error {
 // switch's Follow (on macOS several pfctl runs of up to the firewall's timeout each).
 func (c *DeviceCommands) choose(ctx context.Context, pick func() (domain.Choices, error),
 	follow func(ctx context.Context, before, after domain.Settings) error, said ...any) error {
-	if c.Member.ClosedOff() {
-		return domain.ErrClosedOff
+	if err := c.Member.Asked(); err != nil {
+		return err
 	}
 	done, err := c.Turns.Take(ctx, func(ctx context.Context) error {
-		before := c.Settings()
+		before := c.settings()
 		after, err := c.store(pick, said...)
 		if err != nil {
 			return err
@@ -123,7 +123,7 @@ func (c *DeviceCommands) choose(ctx context.Context, pick func() (domain.Choices
 	}
 	c.choosing.Lock()
 	defer c.choosing.Unlock()
-	c.Report.Took(c.Settings())
+	c.Report.Took(c.settings())
 	return fmt.Errorf("%w: the choice is stored for its next start", err)
 }
 
@@ -141,7 +141,7 @@ func (c *DeviceCommands) store(pick func() (domain.Choices, error), said ...any)
 	if len(said) > 0 {
 		c.Log.Info("the device's choice set", said...)
 	}
-	s := c.Settings()
+	s := c.settings()
 	c.Report.Chose(c.Choices.Get(), s)
 	return s, nil
 }
