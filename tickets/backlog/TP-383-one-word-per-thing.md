@@ -18,7 +18,7 @@ Members and admins meet one word for one thing in the command, `config.json`, th
 ## Decisions
 All the owner's, 2026-12-27:
 - **Mode** is what the service takes into the space: `tunnel` or `lan`, everywhere. `network` goes from `config.json` and `-mode`, `overlay` from the API's names.
-- **Overlay** is the space's WireGuard network, never a mode. A join request's switches are `tunnel` and `lan`.
+- **Overlay** is the space's WireGuard network, never a mode. A join request's switches are `tunnel` and `lan`. So are a node's in the space's file: `overlay: false` becomes `lan: false`.
 - **Local network** is the network around the machine: `allow-lan` becomes `local-network`, `allow_lan` becomes `allow_local_network`.
 - **Node** is a machine that is part of a space, in the apps and the command's output too; **machine** is any computer.
 - **Exit** is what a member picks, a chain. The node at its end is the **exit node**, the one a node connects to first the **entry node**.

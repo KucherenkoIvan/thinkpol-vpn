@@ -8,6 +8,7 @@ repo: thinkpol-vpn
 size: L
 depends_on: [TP-378]
 refs: [N4, docs/design/overlay.md#p2p-links-hole-punching]
+needs_human: macos
 owner: agent-device-ways
 branch: tp-381-device-to-device
 ---
