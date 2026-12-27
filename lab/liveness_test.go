@@ -65,6 +65,7 @@ const idleIntervals = 3
 type livenessLink struct {
 	transport           string
 	l                   *lab.Lab
+	space               *m0Space
 	dev, server, router *lab.Node
 	devUp, serverUp     *lab.Process
 	target              netip.Addr // server-1's overlay IPv4 address
@@ -98,6 +99,7 @@ func upLink(t *testing.T, transport, clean string, capture int, env ...string) *
 	}
 	k := &livenessLink{transport: transport, l: l, dev: l.Node(lab.DeviceA), server: l.Node(lab.Server1), router: l.Node(lab.Router)}
 	space := newM0Space(t, k.router, k.server)
+	k.space = space
 	if transport == "reality" {
 		camouflage := lab.StartCamouflage(t, l)
 		space.spec = "/src/lab/maps/reality.yaml"
