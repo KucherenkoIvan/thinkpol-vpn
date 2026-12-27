@@ -142,30 +142,30 @@ func testDirectWays(t *testing.T, mode supervisor.Isolation) {
 	}
 	// What a later map has a link dial by the exit interface goes by that alone, and
 	// isn't granted again, nor what is asked for with it.
-	granted := append([]string{"direct=" + learned.String()}, sends...)
+	public := netip.AddrPortFrom(internet4, probePort+1)
+	granted := []string{"direct=" + public.String(), public.String() + "#public"}
 	configure(granted...)
-	arrive(at, "granted again", "direct", 1)
-	space.Dials = []supervisor.Dial{{Address: learned, Network: "udp", ByExitInterface: true}}
+	arrive(at, "the worker at a public address", "public", 1)
+	space.Dials = []supervisor.Dial{{Address: public, Network: "udp", ByExitInterface: true}}
 	configure(granted...)
-	arrive(exit, "the dial by the interface", "direct", 1)
-	count = at.count(tagged("direct"))
-	arrive(exit, "the dial by the interface", "direct", 5)
-	if n := at.count(tagged("direct")); n != count {
+	arrive(exit, "the dial by the interface", "public", 1)
+	count = at.count(tagged("public"))
+	arrive(exit, "the dial by the interface", "public", 5)
+	if n := at.count(tagged("public")); n != count {
 		t.Errorf("%d packets to a dial by the interface left by the uplink", n-count)
 	}
-	public := netip.AddrPortFrom(internet4, probePort+1).String()
-	configure("direct=" + public + "," + learned.String())
-	awaitLine(fmt.Sprintf("direct %s,%s granted=false", public, learned))
+	configure(fmt.Sprintf("direct=%v,%v", learned, public))
+	awaitLine(fmt.Sprintf("direct %v,%v granted=false", learned, public))
 	space.Dials = nil
 
 	if mode == supervisor.IsolationSupervisor { // in the container it has no route then
-		configure("direct="+public, public+"#public")
+		configure(granted...)
 		arrive(at, "the worker at a public address", "public", 1)
-		before = dropped(t, chain)
+		count, before = exit.count(tagged("public")), dropped(t, chain)
 		ip(t, "route", "del", internet4.String()+"/32")
 		awaitDrops(t, chain, before, 5)
-		if n := exit.count(tagged("public")); n > 0 {
-			t.Errorf("%d packets to a learned address left by the exit interface", n)
+		if n := exit.count(tagged("public")); n != count {
+			t.Errorf("%d packets to a learned address left by the exit interface", n-count)
 		}
 	}
 
