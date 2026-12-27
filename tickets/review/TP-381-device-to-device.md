@@ -26,6 +26,8 @@ Two devices behind different routers, with different providers, open a direct wa
 ## Won't handle
 - Two networks whose routers both pick a new port for every address, with none that opens one when asked: the servers carry the traffic.
 - Devices as relays or exits for each other.
+- A packet that crosses the notice by which a quiet link ends is lost and sent again.
+- Windows' firewall and the macOS application firewall may refuse the question a device is asked: list that device first, so that it dials, or allow thinkpol there ([windows.md](../../docs/design/windows.md#inbound-the-windows-firewall)).
 
 ## Done when
 In the lab, two devices behind home routers of two providers talk directly, and through the server again when the way is blocked; two behind one router talk inside the house. A member whose space is LAN only gets the same. With the kill switch on nothing but thinkpol's own packets leaves on the way. Two devices with nothing to say send each other nothing.
@@ -33,3 +35,4 @@ In the lab, two devices behind home routers of two providers talk directly, and 
 ## Log
 - 2026-12-27 created in backlog
 - 2026-12-27 backlog → in-progress, owner: agent-device-ways, branch: tp-381-device-to-device
+- 2026-12-27 in-progress → review. The device listed first dials; the other's traffic wakes it through the server, with no message of its own. A link ends after 3 minutes without traffic, the dialing end closing it. The map says which peers may sleep (`Peer.Sleeps`) rather than which are devices. Reviewed by two: a dial's own question kept a failing link awake, fixed; a device refuses the first address of its networks too; RR105 says the bound of each end. A closed link to another device is left out of the status. In the lab: two homes, one house, and LAN mode, each silent for 45 s once the link ended. Not checked: real Mac, Windows and phone, and their firewalls.
