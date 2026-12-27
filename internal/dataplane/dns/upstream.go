@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net"
 	"net/netip"
+	"os"
 	"strings"
 	"syscall"
 	"time"
@@ -14,6 +15,8 @@ import (
 // errNotAnAnswer: someone may be guessing at the query to answer it first, so
 // it is asked again over TCP.
 var errNotAnAnswer = errors.New("dns: a datagram from the upstream that doesn't answer the query")
+
+type exchangeFunc func(m *dns.Msg, srv netip.AddrPort, control func(string, string, syscall.RawConn) error, timeout time.Duration) (*dns.Msg, error)
 
 // Each try has an ID of its own.
 func exchangeWith(m *dns.Msg, srv netip.AddrPort, control func(string, string, syscall.RawConn) error, timeout time.Duration) (*dns.Msg, error) {
@@ -33,7 +36,8 @@ func exchangeWith(m *dns.Msg, srv netip.AddrPort, control func(string, string, s
 
 // A connected socket only receives what comes from srv's address and port (the
 // kernel drops the rest), and its source port is the kernel's pick, fresh for
-// each query; the source check below says the same thing again.
+// each query; the source check below says the same thing again. Halfway through
+// timeout the query is sent once more: it or its answer may have been lost.
 func exchangeUDP(q *dns.Msg, srv netip.AddrPort, control func(string, string, syscall.RawConn) error, timeout time.Duration) (*dns.Msg, error) {
 	out, err := q.Pack()
 	if err != nil {
@@ -49,12 +53,17 @@ func exchangeUDP(q *dns.Msg, srv netip.AddrPort, control func(string, string, sy
 	if !ok {
 		return nil, errors.New("dns: not a UDP socket")
 	}
-	if err := c.SetDeadline(time.Now().Add(timeout)); err != nil {
+	send := func() error {
+		if err := c.SetDeadline(time.Now().Add(timeout / 2)); err != nil {
+			return err
+		}
+		_, err := c.Write(out)
+		return err
+	}
+	if err := send(); err != nil {
 		return nil, err
 	}
-	if _, err := c.Write(out); err != nil {
-		return nil, err
-	}
+	again := false
 	// One byte more than we asked the server to keep to: a bigger
 	// datagram doesn't fit and is no answer.
 	buf := make([]byte, upstreamUDPSize+1)
@@ -67,6 +76,12 @@ func exchangeUDP(q *dns.Msg, srv netip.AddrPort, control func(string, string, sy
 			// Windows: a datagram bigger than buf. The socket is connected, so it
 			// came from srv.
 			return nil, errNotAnAnswer
+		}
+		if errors.Is(err, os.ErrDeadlineExceeded) && !again {
+			again = true
+			if err = send(); err == nil {
+				continue
+			}
 		}
 		if err != nil {
 			return nil, err
