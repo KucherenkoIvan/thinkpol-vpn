@@ -544,13 +544,10 @@ func TestHandshakesOnAnIdleLinkSpendNoCut(t *testing.T) {
 			queueHandshake(l, i)
 			want = append(want, []what{hsWhat(i)})
 		}
+		// The writer queues the packets itself, so it finds all three.
+		u.each = at(map[int]func(){11: func() { queueData(l, 1, 2, 3) }, 12: func() { queueHandshake(l, 21) }, 15: func() { queueHandshake(l, 22) }})
 		settle()
-		wantUnits(t, u, want...)
-		u.units, u.calls = nil, 0
-		u.each = at(map[int]func(){1: func() { queueHandshake(l, 21) }, 4: func() { queueHandshake(l, 22) }})
-		queueData(l, 1, 2, 3)
-		settle()
-		wantUnits(t, u, []what{dataWhat(1)}, []what{hsWhat(21)}, []what{dataWhat(2)}, []what{hsWhat(22)}, []what{dataWhat(3)})
+		wantUnits(t, u, append(want, []what{dataWhat(1)}, []what{hsWhat(21)}, []what{dataWhat(2)}, []what{hsWhat(22)}, []what{dataWhat(3)})...)
 	})
 }
 
