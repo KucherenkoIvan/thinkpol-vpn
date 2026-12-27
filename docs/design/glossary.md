@@ -12,7 +12,7 @@ A new business word enters this page in the commit that brings it into the code.
 | **Machine** | any computer, phone or rented server, in a space or not | |
 | **Node** | a machine that is part of a space, whatever its role | |
 | **Ingress**, **relay**, **egress** | what a node may do for others: let nodes in, pass on their traffic, let it out to the internet | |
-| **Kind** | *device* (a member uses the space from it) or *server* (it only works for others). Whether the kind stays beside what a node may do is open | mode |
+| **Kind** | *device* (a member uses the space from it) or *server* (it only works for others). Goes with TP-395: [five switches](nodes.md) say it all (owner, 2026-12-27) | mode |
 | **Admin** | runs a space and holds its signing key | operator, administrator |
 | **Member** | uses a space from their nodes | user |
 | **Node's owner** | whose machine it is; may lend it to a space | operator |

@@ -24,6 +24,6 @@ VPS provider APIs (every node is a fresh Linux box you rent yourself), automatic
 
 After the MVP, considered and set aside (owner, 2026-10-18):
 
-- **A member's device as an exit** (a home connection as the way out, e.g. for domestic services that refuse foreign addresses). Forwarding needs a worker, so only on Linux, and the node's own configuration should be able to limit it to domestic destinations: an exit inside a censoring country exposes its owner (PRD risks).
+- **A member's device as an exit** (a home connection as the way out, e.g. for domestic services that refuse foreign addresses). Forwarding needs a worker, so only on Linux (step 4 of [one rank of nodes](nodes.md#steps)), and the node's own configuration should be able to limit it to domestic destinations: an exit inside a censoring country exposes its owner (PRD risks).
 - **A device that offers its home network** (Tailscale's subnet routers). Home devices trust their LAN and a seized member device keeps valid credentials, so not a route into the LAN: a Linux node that offers named services (host and port), allowed in its own configuration, with the gateway, link-local, multicast and the node itself always refused, use narrowed per member by the map, and each connection logged.
 - Both are capabilities the node's owner allows locally and the space's map can only narrow.

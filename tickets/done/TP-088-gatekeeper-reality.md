@@ -34,3 +34,4 @@ The `reality` transport's pre-authentication parsing runs in the gatekeeper, not
 - 2026-10-15 created in backlog (TP-064 findings)
 - 2026-11-07 milestone → later (owner's MVP cut: follows TP-063)
 - 2026-11-12 notes: the target check and detection in a sandboxed helper (TP-201 review round 1)
+- 2026-12-27 later → done, not built on its own: TP-063 takes it in

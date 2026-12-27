@@ -30,7 +30,7 @@ And with them: the state of the connection isn't called a tunnel (`ConnectionSta
 
 ## Won't handle
 - `Link` and `Peer` in the code: renamed where a file is touched anyway.
-- `mode: server` in `config.json`, and the status' `relays`: whether device and server stay two kinds is open, and decides both.
+- `kind` in the space's file, `mode: server` in `config.json`, and the status' `relays`: they go with TP-395, right after this.
 
 ## Done when
 The command, `config.json`, API, status, docs, the desktop app and the admin app use the glossary's words, and the old ones are refused as any unknown key is.
@@ -42,3 +42,4 @@ The command, `config.json`, API, status, docs, the desktop app and the admin app
 ## Log
 - 2026-12-27 created in backlog
 - 2026-12-27 the owner answered the glossary draft: node everywhere, entry and exit node, join request, join code, rejected; the glossary is in docs/design, the words for device and server wait
+- 2026-12-27 the owner approved one rank of nodes: the words for device and server are TP-395's
