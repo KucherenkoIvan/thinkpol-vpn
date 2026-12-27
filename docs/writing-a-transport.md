@@ -154,7 +154,8 @@ thinkpol up
 
 `plugin add` copies your program to where only root can change it, starts the copy once,
 for its name and version, and names it in `config.json`. The copy is one file: what your
-program needs beside itself has to be in it (Python: `zipapp`) or installed for everybody.
+program needs beside itself has to be in it (Python: `zipapp`) or installed for everybody. Neither it nor
+its interpreter may have file capabilities (`setcap`).
 `-name` gives the transport another name than your program does, and `-options file` your
 options, a JSON object that the program gets as it is.
 

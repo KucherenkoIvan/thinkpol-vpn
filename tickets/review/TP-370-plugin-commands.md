@@ -37,3 +37,4 @@ In the lab a machine gets a plugin, runs a link over it, and loses it again, eac
 ## Log
 - 2026-12-26 created and approved (owner)
 - 2026-12-26 backlog → in-progress — owner: agent-tp-370, branch: tp-370-plugin-commands (cut from tp-369-transport-programs)
+- 2026-12-27 in-progress → review: lint, unit tests and the lab test of the three commands pass. The lab found that add and remove refused a config whose last key is `transports`: fixed. By hand in a lab node: add as root, its trial's user, Ctrl-C at remove's question
