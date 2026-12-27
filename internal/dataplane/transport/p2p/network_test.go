@@ -3,12 +3,15 @@ package p2p
 import (
 	"bytes"
 	"context"
+	cryptorand "crypto/rand"
 	"fmt"
 	"math/rand/v2"
 	"net"
 	"net/netip"
 	"slices"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -16,7 +19,6 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/bubble"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/transporttest"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/udp"
 )
 
 // world is networks behind NATs, in memory, for a synctest bubble.
@@ -51,8 +53,11 @@ type nat struct {
 	used        map[uint16]time.Time
 	ports       map[natKey]uint16
 	in          map[uint16]netip.AddrPort
-	sent        map[natKey]bool // outside port and destination
+	sent        map[natKey]time.Time // when last, by outside port and destination
 }
+
+// natForgets is how long after a packet out its answers are let in.
+const natForgets = 30 * time.Second
 
 type natKey struct {
 	from netip.AddrPort
@@ -70,7 +75,7 @@ func (w *world) segment(up *nat) *segment {
 
 // behind is a new network behind a NAT with the outside address addr in s.
 func (s *segment) behind(addr string) *segment {
-	n := &nat{outside: s, addr: netip.MustParseAddr(addr), ports: map[natKey]uint16{}, in: map[uint16]netip.AddrPort{}, sent: map[natKey]bool{}, used: map[uint16]time.Time{}}
+	n := &nat{outside: s, addr: netip.MustParseAddr(addr), ports: map[natKey]uint16{}, in: map[uint16]netip.AddrPort{}, sent: map[natKey]time.Time{}, used: map[uint16]time.Time{}}
 	n.inside = s.w.segment(n)
 	s.nats[n.addr] = n
 	return n.inside
@@ -84,7 +89,7 @@ func (s *segment) route(from, to netip.AddrPort, d []byte) {
 	}
 	if n := s.nats[to.Addr()]; n != nil {
 		inner, ok := n.in[to.Port()]
-		if ok && (n.letsAllIn || n.sent[natKey{to, from}]) {
+		if ok && (n.letsAllIn || time.Since(n.sent[natKey{to, from}]) < natForgets) {
 			n.inside.route(from, inner, d)
 		}
 		return
@@ -112,7 +117,7 @@ func (n *nat) translate(from, to netip.AddrPort) netip.AddrPort {
 	}
 	n.used[p] = time.Now()
 	out := netip.AddrPortFrom(n.addr, p)
-	n.sent[natKey{out, to}] = true
+	n.sent[natKey{out, to}] = time.Now()
 	return out
 }
 
@@ -127,11 +132,18 @@ type simConn struct {
 
 func (s *segment) listen(ip string, may func(netip.AddrPort) bool) *simConn {
 	s.w.mu.Lock()
+	s.w.port++
+	port := s.w.port
+	s.w.mu.Unlock()
+	return s.listenAt(ip, port, may)
+}
+
+func (s *segment) listenAt(ip string, port uint16, may func(netip.AddrPort) bool) *simConn {
+	s.w.mu.Lock()
 	defer s.w.mu.Unlock()
 	s.w.open++
-	s.w.port++
 	c := &simConn{
-		s: s, may: may, addr: netip.AddrPortFrom(netip.MustParseAddr(ip), s.w.port),
+		s: s, may: may, addr: netip.AddrPortFrom(netip.MustParseAddr(ip), port),
 		queue: make(chan transport.Datagram, 1024), closed: make(chan struct{}),
 	}
 	s.hosts[c.addr] = c
@@ -190,24 +202,50 @@ func (c *simConn) Close() error {
 	return nil
 }
 
-// server answers how it sees a socket; its links are udp's.
+// server says how it sees who asks.
 type server struct {
-	at    netip.AddrPort
-	table *transport.PeerTable
+	*simConn
+	asked atomic.Int32
 }
 
 func newServer(t *testing.T, internet *segment) *server {
-	c := internet.listen("192.0.2.1", nil)
-	sv := &server{at: c.addr, table: transport.NewPeerTable()}
-	l, err := udp.New(udp.Options{}).ListenForwarded(c, transport.Admission{Peers: sv.table})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = l.Close() })
+	sv := &server{simConn: internet.listen("192.0.2.1", nil)}
+	t.Cleanup(func() { _ = sv.Close() })
+	go func() {
+		for {
+			ds, err := sv.ReadBatch()
+			if err != nil {
+				return
+			}
+			for _, d := range ds {
+				sv.asked.Add(1)
+				_ = sv.WriteBatch([][]byte{append(d.B, addrPort(d.From).String()...)}, d.From)
+			}
+		}
+	}()
 	return sv
 }
 
-// end is one machine.
+// question is an Observer at a server.
+type question struct {
+	at netip.AddrPort
+	id string
+}
+
+func ask(sv *server) Observer { return question{sv.addr, cryptorand.Text()} }
+
+func (q question) At() netip.AddrPort { return q.at }
+func (q question) Question() []byte   { return []byte(q.id) }
+
+func (q question) Answer(d []byte) (netip.AddrPort, bool) {
+	s, ok := strings.CutPrefix(string(d), q.id)
+	if !ok {
+		return netip.AddrPort{}, false
+	}
+	return netip.MustParseAddrPort(s), true
+}
+
+// end is one node.
 type end struct {
 	*Transport
 	w     *world
@@ -215,7 +253,6 @@ type end struct {
 	peers *transport.PeerTable
 
 	mu      sync.Mutex
-	server  *server
 	allowed map[netip.AddrPort]int
 	grants  int // not released
 	refuse  bool
@@ -223,63 +260,77 @@ type end struct {
 	slow    time.Duration // Allow
 	conns   []*simConn
 	network Network
-	far     *end // whom Ask reaches; nil: no tunnel
+	far     *end // whom the tunnel reaches; nil: no tunnel
 	asked   int
 }
 
+// tunnel is an end's courier.
+type tunnel struct{ *end }
+
+func (e tunnel) Ready(netip.Addr) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.far != nil
+}
+
+func (e tunnel) Ask(ctx context.Context, _ netip.Addr, r Request) (Answer, error) {
+	e.mu.Lock()
+	far := e.far
+	e.asked++
+	e.mu.Unlock()
+	return far.Answer(ctx, e.id, r)
+}
+
 func newEnd(t *testing.T, s *segment, ip string, sv *server) *end {
-	e := &end{w: s.w, id: transporttest.RandomIdentity(), peers: transport.NewPeerTable(), server: sv, allowed: map[netip.AddrPort]int{}}
+	e := &end{w: s.w, id: transporttest.RandomIdentity(), peers: transport.NewPeerTable(), allowed: map[netip.AddrPort]int{}}
 	e.network.Local = netip.MustParseAddr(ip)
-	var observers []Observer
+	observers := func() [][]Observer { return nil }
 	if sv != nil {
-		p := transporttest.SymmetricPeer()
-		links, _ := sv.table.Snapshot()
-		sv.table.Set(append(links[:len(links):len(links)], p.PeerLink))
-		synctest.Wait()
-		observers = []Observer{{Address: sv.at.String(), Config: transport.DialConfig{Credential: p.Credential}}}
+		observers = func() [][]Observer { return [][]Observer{{ask(sv)}} }
 	}
 	e.Transport = New(Options{
-		Observers: func() []Observer { return observers },
+		Listen: func(_ context.Context, port uint16) (transport.BatchConn, error) {
+			var c *simConn
+			if port == 0 {
+				c = s.listen(ip, e.may)
+			} else {
+				c = s.listenAt(ip, port, e.may)
+			}
+			e.mu.Lock()
+			e.conns = append(e.conns, c)
+			e.mu.Unlock()
+			return c, nil
+		},
+		Observers: observers,
 		Network: func() Network {
 			e.mu.Lock()
 			defer e.mu.Unlock()
 			return e.network
 		},
-		Allow: e.allow,
-		Ask: func(ctx context.Context, _ netip.Addr, r Request) (Answer, error) {
-			e.mu.Lock()
-			far := e.far
-			e.asked++
-			e.mu.Unlock()
-			if far == nil {
-				return Answer{}, ErrNoTunnel
-			}
-			return far.Answer(ctx, e.id, r)
-		},
+		Allow:  e.allow,
+		Tunnel: tunnel{e},
 	})
-	e.open = func(context.Context) (transport.BatchConn, error) {
-		c := s.listen(ip, e.may)
-		e.mu.Lock()
-		e.conns = append(e.conns, c)
-		e.mu.Unlock()
-		return c, nil
-	}
 	return e
 }
 
 // opensAPort has the router of e's network open e's port.
 func (e *end) opensAPort(lan *segment, sv *server) {
-	e.mapPort = func(_ context.Context, s *socket, _ Network) netip.AddrPort {
+	e.o.Router = routerFunc(func(port uint16) netip.AddrPort {
 		e.w.mu.Lock()
 		defer e.w.mu.Unlock()
-		return lan.up.translate(addrPort(s.LocalAddr()), sv.at)
-	}
+		return lan.up.translate(netip.AddrPortFrom(e.network.Local, port), sv.addr)
+	})
 }
 
 func (e *end) may(to netip.AddrPort) bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	return e.allowed[to] > 0 || e.server != nil && to == e.server.at
+	for _, g := range e.o.Observers() {
+		if slices.ContainsFunc(g, func(o Observer) bool { return o.At() == to }) {
+			return true
+		}
+	}
+	return e.allowed[to] > 0
 }
 
 func (e *end) allow(_ context.Context, from uint16, to []netip.AddrPort) (func(), error) {
@@ -305,6 +356,19 @@ func (e *end) allow(_ context.Context, from uint16, to []netip.AddrPort) (func()
 		e.grants--
 	}), nil
 }
+
+// courierFunc is always ready.
+type courierFunc func(ctx context.Context, r Request) (Answer, error)
+
+func (f courierFunc) Ready(netip.Addr) bool { return true }
+
+func (f courierFunc) Ask(ctx context.Context, _ netip.Addr, r Request) (Answer, error) {
+	return f(ctx, r)
+}
+
+type routerFunc func(port uint16) netip.AddrPort
+
+func (f routerFunc) Open(_, _ context.Context, _ Network, port uint16) netip.AddrPort { return f(port) }
 
 // nothingLeft: no socket but the servers', no grant.
 func (w *world) nothingLeft(servers int, ends ...*end) {

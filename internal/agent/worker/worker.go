@@ -43,6 +43,8 @@ type Session struct {
 	// peer, until release. It fails if all are refused; what is sent to one of several
 	// that is refused goes nowhere.
 	AllowP2P func(ctx context.Context, from uint16, to []netip.AddrPort) (release func(), err error)
+	// Kept holds what the space's last process saved, once the first config is delivered.
+	Kept *Kept
 	// Programs delivers each start and end of a transport's program.
 	Programs <-chan Program
 	// Seeds holds each blob before the config whose map names it is delivered.
@@ -56,6 +58,22 @@ type Program struct {
 	Conn      net.Conn
 	Why       string
 }
+
+// Kept is what a worker keeps for the space's next process, in the supervisor's care.
+type Kept struct {
+	save func(b []byte)
+
+	mu sync.Mutex
+	b  []byte
+}
+
+func (k *Kept) Load() []byte {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return k.b
+}
+
+func (k *Kept) Save(b []byte) { k.save(b) }
 
 // Seeds hold blob seeds by the SHA-256 of their content; the data plane
 // checks them against its map before use.

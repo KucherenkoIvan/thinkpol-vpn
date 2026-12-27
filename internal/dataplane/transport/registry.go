@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"slices"
+	"time"
 )
 
 type ListenConfig struct {
@@ -64,11 +65,21 @@ type SendMTULimiter interface {
 	MaxSendMTU() int
 }
 
+// SlowDialer is a Dialer whose dials may take longer than other transports' do.
+type SlowDialer interface {
+	DialTimeout() time.Duration
+}
+
 // SelfRouted is a transport whose connections aren't the machine's to route: what
 // carries them has a way around the tunnel of its own, so routes and firewall open its
 // endpoints to nobody.
 type SelfRouted interface {
 	SelfRouted()
+}
+
+// SelfListening is a transport whose links come in without a listener in the map.
+type SelfListening interface {
+	SelfListening()
 }
 
 type Registry struct {

@@ -3,6 +3,7 @@
 package worker
 
 import (
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"os"
@@ -46,6 +47,9 @@ func sandbox(init ipc.Init) error {
 	}
 	// The hostname is cosmetic; don't fail if withheld.
 	_ = unix.Sethostname([]byte("worker"))
+	// Read once for the process's life: the new root has no certificates, and those of
+	// public relays (package nostr) are checked.
+	_, _ = x509.SystemCertPool()
 	if err := pivotToMinimalRoot(); err != nil {
 		return err
 	}

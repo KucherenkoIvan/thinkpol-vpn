@@ -132,7 +132,6 @@ type RelayStatus struct {
 	Transports []RelayTransport
 	// Choice is the member's as far as it is in force.
 	Choice TransportChoice
-	on     bool // TransportChoice.on
 }
 
 type RelayTransport struct {
@@ -415,7 +414,7 @@ func relays(s netmap.Section, choices transportChoices) []RelayStatus {
 	choices = choices.inForce(s)
 	var out []RelayStatus
 	for _, l := range s.Links {
-		r := RelayStatus{ID: l.Peer, Name: cmp.Or(names[l.Peer], l.Peer.String()), Choice: choices[l.Peer], on: choices[l.Peer].on(l)}
+		r := RelayStatus{ID: l.Peer, Name: cmp.Or(names[l.Peer], l.Peer.String()), Choice: choices[l.Peer]}
 		for _, e := range l.Endpoints {
 			t := RelayTransport{Name: e.Transport, FallbackOnly: e.FallbackOnly}
 			if !slices.Contains(r.Transports, t) {

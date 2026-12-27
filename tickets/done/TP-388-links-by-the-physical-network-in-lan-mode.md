@@ -9,7 +9,6 @@ size: M
 depends_on: [TP-378]
 refs: [D3, docs/design/routing.md#overlay-only-routes]
 owner: agent-lan-links
-needs_human: macos
 branch: tp-388-links-by-physical-network
 ---
 
@@ -40,3 +39,4 @@ In the lab, a device in LAN mode beside another VPN's full tunnel reaches the sp
 - 2026-12-27 backlog → in-progress, owner: agent-lan-links, branch: tp-388-links-by-physical-network
 - 2026-12-27 in-progress → review. Built with one way to pick the interface, `netcfg.PhysicalRoute`, by the link's destination, so a server on another attached network stays reachable. macOS and Windows use it in Tunnel mode too, where a VPN that has the default route used to take the links; Linux in Tunnel mode keeps the mark alone, with which a link moves to another network without a redial. An IPv6 link never takes another VPN's default route on a network with IPv4 (macOS has IPv6 default routes of its own that lead nowhere). A Mac asking to join holds one scoped route to the server meanwhile. In the lab links moved to another network in 10 to 15 s. Not checked: a real Mac or Windows device; strict reverse-path filtering, which is from the kernel's documented behaviour.
 - 2026-12-27 merged; stays in review until it ran on a Mac beside another VPN
+- 2026-12-27 on a Mac beside another VPN: the links leave by the Wi-Fi; done

@@ -19,6 +19,7 @@ const (
 
 	homeRouterA = "home-router-a" // device-a's
 	homeRouterB = "home-router-b" // server-2's
+	elsewhere   = "elsewhere"     // where device-a moves: another router, of the same provider
 )
 
 // TestAP2PLinkBetweenHomes: device-a and server-2 (lab/maps/p2p.yaml) are each
@@ -50,6 +51,7 @@ func homes(t *testing.T, oneProvider bool) *lab.Lab {
 		Nodes: []lab.NodeSpec{
 			{Name: providerA, Networks: []string{lab.NetServers, providerA}, Forward: true},
 			{Name: homeRouterA, Networks: []string{providerA, lab.NetDevices}, Gateway: providerA, Forward: true},
+			{Name: elsewhere, Networks: []string{providerA, lab.NetDevices}, Gateway: providerA, Forward: true},
 			{Name: lab.DeviceA, Networks: []string{lab.NetDevices}, Gateway: homeRouterA},
 			{Name: lab.Server2, Networks: []string{netHome}, Gateway: homeRouterB, Forward: true},
 			{Name: lab.Server1, Networks: []string{lab.NetServers}, Forward: true},
@@ -62,7 +64,7 @@ func homes(t *testing.T, oneProvider bool) *lab.Lab {
 		topo = topo.WithNetworks(lab.Network{Name: providerB}).With(lab.NodeSpec{Name: providerB, Networks: []string{lab.NetServers, providerB}, Forward: true})
 	}
 	l := lab.Start(t, topo.With(lab.NodeSpec{Name: homeRouterB, Networks: []string{behindB, netHome}, Gateway: behindB, Forward: true}))
-	for router, outside := range map[string]string{providerA: lab.NetServers, behindB: lab.NetServers, homeRouterA: providerA, homeRouterB: behindB} {
+	for router, outside := range map[string]string{providerA: lab.NetServers, behindB: lab.NetServers, homeRouterA: providerA, elsewhere: providerA, homeRouterB: behindB} {
 		n := l.Node(router)
 		n.MustExec(t, "nft", fmt.Sprintf(`table inet nat {
 			chain out { type nat hook postrouting priority 100; oifname %[1]s masquerade; }

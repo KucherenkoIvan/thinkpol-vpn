@@ -523,14 +523,15 @@ func (r *runner) followP2P(engine *dataplane.Engine) {
 	r.dp.p2p.follow(r.follow.cur.Header().SpaceID, r.dialed(), r.dp.Registry, engine, r.dp.Blobs)
 }
 
-// openP2PLinks puts in place what a Mac's p2p links may send to, and takes away
-// what they gave back.
+// openP2PLinks puts in place what a Mac's p2p links may send to, those outside the
+// space included, and takes away what they gave back.
 func (r *runner) openP2PLinks(ctx context.Context) {
 	if r.dp.p2p.changed() == nil {
 		return
 	}
 	ways, placed := r.dp.p2p.opened.now()
 	defer placed()
+	ways = append(r.dp.p2p.outsideWays(), ways...)
 	r.learned = ways
 	if r.routes != nil {
 		var addrs []netip.Addr

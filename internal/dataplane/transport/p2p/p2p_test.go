@@ -18,17 +18,15 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/linksettings"
 )
 
-const dialTimeout = 6 * time.Second // the path layer's
-
 var peerSettings = linksettings.P2PSettings(netip.MustParseAddr("10.0.0.2"))
 
 func (e *end) dial(ctx context.Context) (transport.Link, error) {
-	ctx, cancel := context.WithTimeout(ctx, dialTimeout)
+	ctx, cancel := context.WithTimeout(ctx, e.DialTimeout()) // the path layer's
 	defer cancel()
 	return e.Dial(ctx, "", transport.DialConfig{Credential: make([]byte, 32), Settings: peerSettings})
 }
 
-// pair is a device and the machine it dials, which has a link for it.
+// pair is a device and the node it dials, which has a link for it.
 func pair(t *testing.T, a, b *end) transport.Listener {
 	a.far = b
 	b.peers.Set([]transport.PeerLink{{Peer: a.id, Verifier: make([]byte, 32)}})
@@ -177,7 +175,10 @@ func TestTheWayIsOneThatBothKeepOpen(t *testing.T) {
 				t.Fatal(err)
 			}
 			lb := carries(t, la, l, a.id)
-			bubble.Sleep(time.Minute)
+			asks, answers := repeat(la, "a check"), repeat(lb, "its answer")
+			bubble.Pass(time.Minute)
+			asks()
+			answers()
 			defer time.AfterFunc(5*time.Second, func() { _ = lb.Close() }).Stop()
 			defer repeat(la, "a minute later")()
 			for buf := make([]byte, transport.MaxPacketSize); ; {
@@ -197,13 +198,22 @@ func TestTheWayIsOneThatBothKeepOpen(t *testing.T) {
 	t.Run("the other one where that can't be reached", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			w, a, b, l := operator(t)
+			_ = l.Close()
+			a.restart(&disk{})
+			b.restart(&disk{})
+			l = pair(t, a, b)
 			a.refused = netip.MustParseAddr("100.64.0.2")
-			la, err := a.dial(context.Background())
-			if err != nil {
-				t.Fatal(err)
+			for range 2 { // the second time by the last way
+				la, err := a.dial(context.Background())
+				if err != nil {
+					t.Fatal(err)
+				}
+				_ = carries(t, la, l, a.id).Close()
+				_ = la.Close()
+				synctest.Wait()
+				a.far = nil
 			}
-			_ = carries(t, la, l, a.id).Close()
-			_ = la.Close()
+			_ = l.Close()
 			w.nothingLeft(1, a, b)
 		})
 	})
@@ -235,7 +245,7 @@ func TestNoWayOpens(t *testing.T) {
 				if _, err := a.dial(context.Background()); err == nil {
 					t.Fatal("a way opened")
 				}
-				if took := time.Since(start); took > dialTimeout {
+				if took := time.Since(start); took > tunnelFor {
 					t.Errorf("it took %v", took)
 				}
 				w.nothingLeft(1+len(openOf(b)), a)
@@ -257,7 +267,7 @@ func openOf(e *end) (open []*simConn) {
 	return open
 }
 
-// home is two machines behind strict NATs, and a server.
+// home is two nodes behind strict NATs, and a server.
 func home(t *testing.T) (w *world, a, b *end, l transport.Listener) {
 	w, internet := newWorld(t)
 	sv := newServer(t, internet)
@@ -334,13 +344,13 @@ func TestASecondRequestReplacesTheFirst(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		lb := carries(t, second, l, a.id)
 		buf := make([]byte, transport.MaxPacketSize)
 		for {
 			if _, err := old.ReadPacket(buf); errors.Is(err, net.ErrClosed) {
 				break
 			}
 		}
-		lb := carries(t, second, l, a.id)
 		_ = old.Close() // must not touch the second
 		defer repeat(second, "still here")()
 		for {
@@ -504,7 +514,7 @@ func TestACopyOfAPacketIsNoWayToFloodAnybody(t *testing.T) {
 		victim := internet.listen("203.0.113.66", nil)
 		defer func() { _ = victim.Close() }()
 		var packet []byte
-		a.o.Ask = func(_ context.Context, _ netip.Addr, r Request) (Answer, error) {
+		a.o.Tunnel = courierFunc(func(_ context.Context, r Request) (Answer, error) {
 			packet = a.udp.Unasked(r.Secret[:])
 			go func() {
 				for range 5000 {
@@ -513,7 +523,7 @@ func TestACopyOfAPacketIsNoWayToFloodAnybody(t *testing.T) {
 				}
 			}()
 			return Answer{}, nil
-		}
+		})
 		if _, err := a.dial(context.Background()); err == nil {
 			t.Fatal("a way opened")
 		}
@@ -558,10 +568,10 @@ func TestAnAttemptEndsWithItsReason(t *testing.T) {
 				synctest.Test(t, func(t *testing.T) {
 					w, a, b, l := home(t)
 					b.slow = 2 * time.Second
-					open := b.open
-					b.open = func(ctx context.Context) (transport.BatchConn, error) {
+					open := b.o.Listen
+					b.o.Listen = func(ctx context.Context, port uint16) (transport.BatchConn, error) {
 						bubble.Sleep(20 * time.Millisecond)
-						return open(ctx)
+						return open(ctx, port)
 					}
 					go func() {
 						_, _ = b.Answer(context.Background(), a.id, Request{Addrs: []netip.AddrPort{netip.MustParseAddrPort("203.0.113.1:5000")}})

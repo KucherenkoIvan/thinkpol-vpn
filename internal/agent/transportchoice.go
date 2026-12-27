@@ -16,23 +16,15 @@ type TransportChoice struct {
 
 type transportChoices map[netmap.NodeID]TransportChoice
 
-// on: a link by l can open by itself, which one over p2p can't: its ends tell each
-// other their addresses over another.
-func (c TransportChoice) on(l netmap.Link) bool {
-	return !c.Off && slices.ContainsFunc(l.Endpoints, func(e netmap.Endpoint) bool {
-		return !isP2P(e) && (len(c.Order) == 0 || slices.Contains(c.Order, e.Transport))
-	})
-}
-
 // inForce are the choices for the relays of s, less what would leave nothing to dial:
-// an order none of whose transports s has, and all of them when no relay is on.
+// an order none of whose transports s has, and Off when that is every relay.
 func (c transportChoices) inForce(s netmap.Section) transportChoices {
 	out, on := transportChoices{}, false
 	for _, l := range s.Links {
 		choice := c[l.Peer]
 		choice.Order = slices.DeleteFunc(slices.Clone(choice.Order), func(name string) bool { return len(regular(l, name)) == 0 })
 		out[l.Peer] = choice
-		on = on || choice.on(l)
+		on = on || !choice.Off && len(l.Endpoints) > 0
 	}
 	if !on {
 		return nil

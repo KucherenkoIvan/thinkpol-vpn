@@ -29,6 +29,7 @@ All the owner's, 2026-12-27; they replace "the picked one goes first and the oth
 - Switching to a list without the transport in use closes the link at once, instead of when the new one answers.
 - The admin's side, links between two devices, and old stored picks: there is no compatibility.
 - An order without `udp` also stops asking that server for the device's public address, so a `p2p` link to another one may not open. Its traffic then goes through the servers.
+- A server reached over `p2p` alone counts as on. With every other one off, its link opens by the last way or a meeting place (TP-380); in a space that names no Nostr relays, and a day after its last link, it doesn't open until another server is on. The status says that no link is up.
 - Two servers turned off within the same moment, when they are the last two: both are stored, and both then count as automatic.
 
 ## Done when

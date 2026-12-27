@@ -4,10 +4,15 @@ package supervisor
 
 import (
 	"errors"
+	"fmt"
 	"net/netip"
 	"slices"
 
+	"github.com/vishvananda/netlink"
+	"golang.org/x/sys/unix"
+
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/ipc"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/learned"
 )
 
 // takeP2P passes a worker's request on to serveP2P.
@@ -27,7 +32,7 @@ func (sn *session) takeP2P(m ipc.Message) error {
 // serveP2P is a goroutine of its own, since SetSpaces holds setMu while it waits
 // for workers to stop. What the process holds goes with it.
 func (sn *session) serveP2P() {
-	g := NewGrants(sn.sup.opts.now())
+	g := learned.NewGrants(sn.sup.opts.now())
 	sn.w.setGrants(nil, g)
 	defer func() {
 		if sn.w.setGrants(g, nil) {
@@ -61,8 +66,8 @@ func (sn *session) serveP2P() {
 	}
 }
 
-func (sn *session) grant(g *Grants, d ipc.P2P) error {
-	own, err := AttachedNetworks()
+func (sn *session) grant(g *learned.Grants, d ipc.P2P) error {
+	own, err := learned.Attached()
 	if err != nil {
 		return err
 	}
@@ -80,6 +85,9 @@ func (sn *session) grant(g *Grants, d ipc.P2P) error {
 	if err = sn.wired.followEgress(sn.sup.currentSpaceEgress(sn.w)); err == nil {
 		err = sn.sup.followGrants(sn.w)
 	}
+	if err == nil && sn.wired != nil {
+		err = flushEarly(d)
+	}
 	if err != nil {
 		sn.w.dropGrant(g, d.ID)
 		sn.w.signal(sn.w.egressChanged)
@@ -87,28 +95,54 @@ func (sn *session) grant(g *Grants, d ipc.P2P) error {
 	return err
 }
 
+// flushEarly deletes the conntrack entries of what came from d's addresses before the
+// worker sent anything, as after a restart. The root took it for its own, and would
+// have the worker's packets leave from another port, which the far end doesn't know.
+func flushEarly(d ipc.P2P) error {
+	for _, to := range d.To {
+		f := &netlink.ConntrackFilter{}
+		if err := errors.Join(
+			f.AddProtocol(unix.IPPROTO_UDP),
+			f.AddIP(netlink.ConntrackOrigSrcIP, to.Addr().Unmap().AsSlice()),
+			f.AddPort(netlink.ConntrackOrigSrcPort, to.Port()),
+			f.AddPort(netlink.ConntrackOrigDstPort, d.From),
+		); err != nil {
+			return err
+		}
+		if _, err := netlink.ConntrackDeleteFilters(netlink.ConntrackTable, unix.AF_INET, f); err != nil {
+			return fmt.Errorf("conntrack: flush what came from %v: %w", to, err)
+		}
+	}
+	return nil
+}
+
 // setGrants replaces was, unless a later process's are there already; true if was held
 // something.
-func (w *worker) setGrants(was, g *Grants) bool {
+func (w *worker) setGrants(was, g *learned.Grants) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if g != nil || w.grants == was {
 		w.grants = g
 	}
-	return was != nil && len(was.open) > 0
+	return len(was.Ways()) > 0
 }
 
-func (w *worker) dropGrant(g *Grants, id uint64) bool {
+func (w *worker) dropGrant(g *learned.Grants, id uint64) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return g.Drop(id)
 }
 
 // learned leaves out what a later map has a link dial by the exit interface.
-func (w *worker) learned() []Dial {
+func (w *worker) learned() (out []Dial) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	return slices.DeleteFunc(w.grants.Dials(), func(d Dial) bool { return w.dialsByExit(d.Address) })
+	for _, l := range w.grants.Ways() {
+		if !w.dialsByExit(l.To) {
+			out = append(out, Dial{Address: l.To, Network: "udp", From: l.From})
+		}
+	}
+	return out
 }
 
 // dialsByExit: a p2p link there would show the other end this machine's own address.

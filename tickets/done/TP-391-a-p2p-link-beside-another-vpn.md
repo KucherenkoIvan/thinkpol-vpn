@@ -9,7 +9,6 @@ size: S
 depends_on: [TP-389]
 refs: [N4, docs/design/overlay.md#p2p-links-hole-punching]
 owner: orchestrator
-needs_human: macos
 branch: tp-391-p2p-beside-another-vpn
 ---
 
@@ -34,3 +33,4 @@ Review, go-paranoid and Grok. Fixed: a Mac may need longer than a second to let 
 ## Log
 - 2026-12-27 created in in-progress; owner: orchestrator, branch: tp-391-p2p-beside-another-vpn
 - 2026-12-27 merged to master; to review/ for a Mac beside another VPN
+- 2026-12-27 on a Mac beside another VPN the link home held for as long as it was watched, idle and under load, at 6 ms; done
