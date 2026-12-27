@@ -2,11 +2,159 @@ package usecases_test
 
 import (
 	"context"
+	"crypto/ed25519"
+	"errors"
+	"log/slog"
+	"net/netip"
 	"testing"
 	"testing/synctest"
+	"time"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/application/ports"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/application/usecases"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/bubble"
+	"github.com/KucherenkoIvan/thinkpol-vpn/join"
+	"github.com/KucherenkoIvan/thinkpol-vpn/linksettings"
+	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
+
+// newcomer is a machine joining by a link that lasts an hour.
+type newcomer struct {
+	*usecases.JoinCommands
+	answers chan join.Answer // the server's
+	// mapComes lets the first map come, whoever still waits for it.
+	mapComes chan struct{}
+	saved    domain.JoinRecord
+	node     bool
+}
+
+func newNewcomer(t *testing.T) *newcomer {
+	t.Helper()
+	n := &newcomer{answers: make(chan join.Answer), mapComes: make(chan struct{})}
+	n.JoinCommands = &usecases.JoinCommands{Joins: joins{n}, Server: server{n}, Log: slog.New(slog.DiscardHandler)}
+	signing, _, _ := ed25519.GenerateKey(nil)
+	link, err := join.Link{
+		Server: netmap.Endpoint{Transport: linksettings.UDP, Address: netip.MustParseAddrPort("192.0.2.1:443"), Credential: []byte("the secret of the place, in a link")},
+		Space:  netmap.NewSpaceID(), SigningKey: signing, Admin: netmap.GenerateNodeKey().Public(), Until: time.Now().Add(time.Hour),
+	}.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := n.Resume(nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := n.Join(domain.JoinRequest{Link: link, LAN: true}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, stop := context.WithCancel(t.Context())
+	t.Cleanup(stop)
+	go n.Run(ctx)
+	return n
+}
+
+func (n *newcomer) state() domain.JoinState {
+	synctest.Wait()
+	p, _, _ := n.JoinProgress()
+	return p.State
+}
+
+type joins struct{ *newcomer }
+
+func (n joins) Save(j *domain.Joining) error { n.saved = j.Record(); return nil }
+func (joins) StopJoin() error                { return nil }
+func (joins) Transports() []string           { return nil }
+
+func (n joins) MakeNode(*domain.Joining, netmap.NodeID, *netmap.Map) error {
+	n.node = true
+	return nil
+}
+
+type server struct{ *newcomer }
+
+func (n server) Ask(ctx context.Context, _ join.Link, _ domain.JoinRecord, news chan<- ports.JoinNews) error {
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case a := <-n.answers:
+			news <- ports.JoinNews{Answer: &a}
+		}
+	}
+}
+
+func (server) Code(join.Link, domain.JoinRecord) string { return "code" }
+
+func (n server) FirstMap(context.Context, join.Link, domain.JoinRecord, join.Approval) (*netmap.Map, error) {
+	<-n.mapComes
+	return nil, nil
+}
+
+// A request that the server has is waited for a little past the link's end, and a restart
+// knows of it.
+func TestAKeptJoinRequestOutlivesItsLink(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n := newNewcomer(t)
+		n.answers <- join.Answer{Outcome: join.Kept}
+		if n.state() != domain.JoinWaiting || !n.saved.Kept {
+			t.Fatalf("%s, saved as kept: %v", n.state(), n.saved.Kept)
+		}
+		if bubble.Pass(time.Hour + 9*time.Minute); n.state() != domain.JoinWaiting {
+			t.Errorf("9 minutes after the link's end: %s", n.state())
+		}
+		if bubble.Pass(2 * time.Minute); n.state() != domain.JoinEnded || n.saved.Kept {
+			t.Errorf("11 minutes after it: %s, saved as kept: %v", n.state(), n.saved.Kept)
+		}
+	})
+}
+
+// A member who turns back while the first map is on its way stays out of the space, and
+// has quit only once nothing goes on.
+func TestTurningBackAsTheFirstMapComes(t *testing.T) {
+	for name, back := range map[string]func(*newcomer) error{
+		"stops joining": (*newcomer).StopJoin,
+		"quits":         func(n *newcomer) error { return n.Quit(context.Background()) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				n := newNewcomer(t)
+				n.answers <- join.Answer{Outcome: join.Approved, Approval: &join.Approval{}}
+				if n.state() != domain.JoinApproved {
+					t.Fatal(n.state())
+				}
+				done := make(chan error, 1)
+				go func() { done <- back(n) }()
+				if synctest.Wait(); name == "quits" && len(done) > 0 {
+					t.Error("told that it has quit while it still joins")
+				}
+				close(n.mapComes)
+				if err := <-done; err != nil {
+					t.Error(err)
+				}
+				if synctest.Wait(); n.node {
+					t.Error("the machine is a node")
+				}
+			})
+		})
+	}
+}
+
+func TestOnceJoinedThereIsNoTurningBack(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n := newNewcomer(t)
+		close(n.mapComes)
+		n.answers <- join.Answer{Outcome: join.Approved, Approval: &join.Approval{}}
+		if n.state() != domain.JoinJoined || !n.node {
+			t.Fatalf("%s, a node: %v", n.state(), n.node)
+		}
+		if err := n.StopJoin(); !errors.Is(err, domain.ErrAlreadyInSpace) {
+			t.Errorf("stopped: %v", err)
+		}
+		if err := n.Quit(t.Context()); !errors.Is(err, ports.ErrNotRunning) {
+			t.Errorf("quit: %v", err)
+		}
+	})
+}
 
 // A service that the system stops as the member quits has quit: it stays down.
 func TestQuitAsTheSystemStopsIt(t *testing.T) {

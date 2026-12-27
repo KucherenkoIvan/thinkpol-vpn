@@ -195,12 +195,7 @@ func TestAProgramsListenerIsTheWorkers(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := newTestSpace(t)
 		sup := &fakeSupervisor{}
-		_, memory := memoryRegistry(t)
-		shared, _ := memory.Get(memory.Names()[0])
-		reg, err := transport.NewRegistry(shared, program.New("pigeon"))
-		if err != nil {
-			t.Fatal(err)
-		}
+		shared, reg := memoryRegistry(t, program.New("pigeon"))
 		var section netmap.Section
 		at := netip.MustParseAddrPort("192.0.2.9:7000")
 		runServerSpacesIn(t, s, sup, func(ss *serverSpaces) { ss.reg = reg }, func(sec *netmap.Section) {

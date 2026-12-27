@@ -15,6 +15,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/bubble"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/rules"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/program"
 )
 
 // ended is how the node's adapter ended.
@@ -46,6 +47,10 @@ func TestQuitLeavesTheHostAsItWas(t *testing.T) {
 	}{
 		"connected":    {in: connect},
 		"disconnected": {in: func(*testing.T, *testSpace, *deviceNode, *memKillSwitches) {}},
+		"with a program that doesn't start": {[]deviceOpt{{prepare: func(c *Config, _ *Platform) { c.Programs = map[string]string{"pigeon": "/nonexistent"} }}},
+			func(t *testing.T, _ *testSpace, d *deviceNode, _ *memKillSwitches) {
+				soon(t, func() bool { return !programsEnded(d.node) })
+			}},
 		// Its kill switch is in place while the connection is meant up, whatever
 		// the toggle, and here can't be renewed.
 		"split tunnel off, applying fails": {[]deviceOpt{withSplitTunnel(rules.SplitTunnelOff)}, func(t *testing.T, s *testSpace, d *deviceNode, host *memKillSwitches) {
@@ -66,7 +71,7 @@ func TestQuitLeavesTheHostAsItWas(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				s := newTestSpace(t)
-				_, reg := memoryRegistry(t)
+				_, reg := memoryRegistry(t, program.New("pigeon"))
 				startNode(t, reg, s.a, s.verified(t, 1))
 				host, record := &memKillSwitches{}, &memConnectRecord{}
 				b := startDevice(t, s, reg, false, append(tc.opts, withKillSwitch(host, nil), deviceOpt{prepare: func(c *Config, p *Platform) { c.Service, p.ConnectRecord = true, record }})...)
@@ -89,6 +94,9 @@ func TestQuitLeavesTheHostAsItWas(t *testing.T) {
 				if host.rules() != nil || b.node.Status().Connection == ConnectionRunning {
 					t.Errorf("left: kill switch %+v, tunnel %v", host.rules(), b.node.Status().Connection)
 				}
+				if !programsEnded(b.node) {
+					t.Errorf("its programs go on: %+v", b.node.Status().Plugins)
+				}
 				if up, ok, _ := record.Load(); up || !ok {
 					t.Error("the next start connects")
 				}
@@ -101,6 +109,11 @@ func TestQuitLeavesTheHostAsItWas(t *testing.T) {
 			})
 		})
 	}
+}
+
+// programsEnded is whether nothing is said of any program.
+func programsEnded(n *Node) bool {
+	return !slices.ContainsFunc(n.Status().Plugins, func(p PluginStatus) bool { return p != PluginStatus{Transport: p.Transport} })
 }
 
 // What can't be put back keeps the service running: a kill switch that stays would

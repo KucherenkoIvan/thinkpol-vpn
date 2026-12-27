@@ -252,10 +252,10 @@ func logMatches(log, pattern string) bool {
 	return regexp.MustCompile(pattern).MatchString(log)
 }
 
-func memoryRegistry(t *testing.T) (*memory.Network, *transport.Registry) {
+func memoryRegistry(t *testing.T, others ...transport.Transport) (*memory.Network, *transport.Registry) {
 	t.Helper()
 	net := memory.NewNetwork(memory.Datagram)
-	reg, err := transport.NewRegistry(net)
+	reg, err := transport.NewRegistry(append(others, net)...)
 	if err != nil {
 		t.Fatal(err)
 	}

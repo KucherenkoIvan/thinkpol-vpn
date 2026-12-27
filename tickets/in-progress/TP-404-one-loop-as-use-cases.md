@@ -25,6 +25,9 @@ A change to connecting is made once. Today `Node.awaitSection` (no place in the 
 
 ## Won't handle
 - The ports' types: they may still be the adapters' own until TP-386.
+- What serves a space on a closed off node (`serverSpaces.run`) stays a loop of its own beside the device's: it has no engine, no kill switch and no member's request, and brings its supervisor to the newest map. It takes a map by the same use case.
+- The status and diagnose stay where they are. The status asks no aggregate: it is put together from what the loop last showed and what the engine says, whose types are the data plane's until TP-386.
+- Plugins: TP-406.
 
 ## Done when
 There is one loop and one handler for each request, and the second set is gone. The full lab passes, and the agent has fewer lines than before.
@@ -32,3 +35,8 @@ There is one loop and one handler for each request, and the second set is gone. 
 ## Log
 - 2026-12-27 created in backlog
 - 2026-12-28 backlog → in-progress — owner: agent-tp-404, branch: tp-404-one-loop
+- 2026-12-28 changed on purpose, all small:
+  - A device that starts out of its map and later gets a place in it, and whose data plane then fails to start, tries again behind its kill switch. Before, the node ended and the service started it anew.
+  - A member's machine that starts on a map asking it to serve, and is then removed, clears what a crashed run left. Before, only its kill switch followed (TP-384's "Won't handle").
+  - A choice is checked, stored and followed in one turn of the loop. Two entry nodes turned off at once are now a disconnect (TP-385's "Won't handle"), a caller who leaves before the turn changed nothing, and a refusal waits for its turn too. A kill switch toggle goes the same way.
+  - Joining is over at its deadline also while the transports can't be made.
