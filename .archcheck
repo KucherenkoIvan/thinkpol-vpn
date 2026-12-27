@@ -10,7 +10,7 @@ ports-only lists: the lists' format, which tpol-admin imports too
 ports-only netmap: the map's format, which tpol-admin imports too
 ports-only transportplugin: what a transport's own program imports
 
-logic-reaches-host internal/dataplane/transport: the socket options that several transports set are kept once, beside their port
+logic-reaches-host internal/dataplane/transport: the socket options that several transports set are kept once, beside their port; what is under it are the transports themselves
 
 # Until the agent's clean-up. Each step takes out what it made true.
 ports-only internal/agent: its rules move to internal/agent/domain with TP-384 and TP-385, its use cases follow
