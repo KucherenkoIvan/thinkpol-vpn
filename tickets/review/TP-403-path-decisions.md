@@ -39,3 +39,4 @@ The decisions have tests without a link, a timer or a goroutine, and tests that 
 - 2026-12-27 reviewed by go-paranoid and Grok: no change of behaviour found; a race in a new test, two reads of the clock where one was, the lint rule that let `decide` read the clock, and doubled tests are fixed
 - 2026-12-27 the lab's `TestAMemberPicksTheExitAndTheTransports` failed once: when the notice that closes a link is lost, the server goes on for up to 4 s and the device's kernel answers its closed port by ICMP, on `master` too. The test counted that as a packet of the device's; it leaves ICMP out now
 - 2026-12-27 Go 1.26.12, which go.mod names, crashes in its runtime in this package's race tests on two cores or more, `master`'s code too; 1.27.4 doesn't, nor does 1.26.12 on one core. The race runs here are on one core
+- 2026-12-27 in-progress → review — on the final code: `make lint`, `make test`, the race tests of `path`, the full lab
