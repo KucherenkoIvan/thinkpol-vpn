@@ -8,8 +8,8 @@ repo: thinkpol-vpn
 size: L
 depends_on: [TP-378]
 refs: [N4, docs/design/overlay.md#direct-paths-hole-punching]
-owner: ""
-branch: ""
+owner: agent-device-ways
+branch: tp-381-device-to-device
 ---
 
 ## Goal
@@ -32,3 +32,4 @@ In the lab, two devices behind home routers of two providers talk directly, and 
 
 ## Log
 - 2026-12-27 created in backlog
+- 2026-12-27 backlog → in-progress, owner: agent-device-ways, branch: tp-381-device-to-device
