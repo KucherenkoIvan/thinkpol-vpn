@@ -164,7 +164,7 @@ func onlyP2P(l netmap.Link) bool {
 	return hasP2P(l) && !slices.ContainsFunc(l.Endpoints, func(e netmap.Endpoint) bool { return !isP2P(e) })
 }
 
-// answersP2P: a peer dials this node directly.
+// answersP2P: a neighbor dials this node over p2p.
 func answersP2P(s netmap.Section) bool {
 	return slices.ContainsFunc(s.Inbound, func(in netmap.InboundLink) bool { return in.Transport == p2p.Name })
 }

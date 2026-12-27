@@ -51,6 +51,7 @@ func startWithBoth(t *testing.T, s *testSpace, first transport.Transport, prepar
 	dp := a.dataPlane(reg, s.a, m)
 	dp.Allowed = both
 	a.run(t, dp)
+	synctest.Wait() // it listens
 	return a, startDevice(t, s, reg, true, deviceOpt{prepare: func(c *Config, _ *Platform) {
 		c.Allowed = both
 		writeFile(t, c.MapPath(), s.withSecond(t, 2, false), 0o600)

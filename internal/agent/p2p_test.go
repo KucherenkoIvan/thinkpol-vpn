@@ -113,7 +113,7 @@ func TestAskingByTheTunnel(t *testing.T) {
 	}
 }
 
-// A device answers on the overlay for as long as its map has another dial it directly.
+// A device answers on the overlay for as long as its map has another dial it over p2p.
 func TestADeviceListensOnlyForP2PLinks(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := newTestSpace(t)
