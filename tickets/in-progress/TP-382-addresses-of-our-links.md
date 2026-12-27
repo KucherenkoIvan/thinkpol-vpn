@@ -41,6 +41,7 @@ What each of the three did with an endpoint of the section:
 
 - The routes were the strictest in every row, as they were made from what the engine dials. So `LinkAddresses` is made from that too, and no link can miss an address left out now: none was ever dialed there. What changes is only that, with the kill switch in place, other programs don't reach such an address any more either, unless another endpoint of the links is at it.
 - Learned addresses are left out, against the Decisions and "Done when". They don't come from the section but from a running `p2p` link's grant, with a source port and an end, and have a type and a path of their own to each of the three: joining them would add code. The map's STUN servers and Nostr relays aren't in it either: they are no links, and only a worker's dials and a Mac's learned ways have them.
+- A server a member turned off (TP-390) is as before: each caller passes the section it always did. The routes get the one the engine dials, without that server; the kill switch gets the whole one, so it still lets that server's address out.
 
 ## Log
 - 2026-12-27 created in backlog
