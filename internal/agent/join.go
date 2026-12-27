@@ -54,6 +54,10 @@ func OutsideSpace(cfg Config) bool {
 	return !cfg.ClosedOff() && cfg.outsideSpace()
 }
 
+// AwaitsMap: cfg's node has its keys and no map yet, as a machine set up over SSH until
+// the admin first publishes it. Nothing of it listens or touches the host until then.
+func AwaitsMap(cfg Config) bool { return !OutsideSpace(cfg) && cfg.folder().AwaitsMap() }
+
 // Newcomer runs a machine that is in no space (doc.go, "Joining a space").
 type Newcomer struct {
 	// none answers what a node without a data plane answers.

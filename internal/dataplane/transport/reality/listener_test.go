@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
 	mathrand "math/rand/v2"
 	"net"
+	"net/netip"
 	"slices"
 	"strings"
 	"sync"
@@ -948,5 +950,45 @@ func TestTheTargetSeesAnAuthenticatedHelloOnce(t *testing.T) {
 	hello := s[:recordHeaderSize+(int(s[3])<<8|int(s[4]))]
 	if !tg.receivedExactly(hello) {
 		t.Errorf("the target received %d streams, none exactly the %d-byte hello", len(tg.received()), len(hello))
+	}
+}
+
+// A site is judged in words for whoever picks it.
+func TestASiteFitsOrSaysWhyNot(t *testing.T) {
+	old, err := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{Certificates: []tls.Certificate{targetCert}, MaxVersion: tls.VersionTLS12})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = old.Close() }()
+	go func() {
+		for {
+			c, err := old.Accept()
+			if err != nil {
+				return
+			}
+			_ = c.(*tls.Conn).HandshakeContext(t.Context())
+			_ = c.Close()
+		}
+	}()
+	good := netip.MustParseAddrPort(theTarget(t).addr())
+	for name, tc := range map[string]struct {
+		target netip.AddrPort
+		site   string
+		roots  *x509.CertPool
+		want   string
+	}{
+		"fits":           {good, serverName, targetRoots, ""},
+		"an old site":    {netip.MustParseAddrPort(old.Addr().String()), serverName, targetRoots, "no TLS 1.3"},
+		"another site's": {good, "other.example.net", targetRoots, "its certificate doesn't verify"},
+		"nobody's":       {good, serverName, x509.NewCertPool(), "its certificate doesn't verify"},
+		"nothing there":  {netip.MustParseAddrPort("127.0.0.1:1"), serverName, targetRoots, "no answer over TLS"},
+	} {
+		got := ""
+		if err := fits(t.Context(), tc.target, tc.site, tc.roots); err != nil {
+			got = err.Error()
+		}
+		if got != tc.want {
+			t.Errorf("%s: %q, want %q", name, got, tc.want)
+		}
 	}
 }

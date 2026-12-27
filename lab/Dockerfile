@@ -31,6 +31,12 @@ RUN apt-get update \
       nginx=1.22.1-9+deb12u12 netcat-openbsd socat \
       dbus-daemon systemd-resolved \
  && rm -rf /var/lib/apt/lists/*
+# A server that the admin's app sets up over SSH, which has its time sync; ssh doesn't
+# start in a node whose test doesn't ask for it.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends openssh-server openssh-client systemd-timesyncd \
+ && systemctl disable ssh.service \
+ && rm -rf /var/lib/apt/lists/*
 # iperf3: the send queue's throughput cells (TP-302). Noninteractive: its
 # package asks whether to run a daemon (no).
 RUN apt-get update \

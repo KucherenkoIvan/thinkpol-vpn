@@ -250,7 +250,8 @@ func buildTools(ctx context.Context, root, arch, dir string) error {
 			return fmt.Errorf("lab: %w", err)
 		}
 	}
-	return nil
+	// What tpol-admin sets a machine up with, where it looks for it.
+	return os.Link(filepath.Join(dir, "thinkpol"), filepath.Join(dir, "thinkpol-linux-"+arch))
 }
 
 // ThinkpolVersion is what the lab's thinkpol build says it is (`thinkpol
