@@ -204,14 +204,22 @@ func (h *fakeHost) systemctl(args []string) (string, error) {
 	return "", nil
 }
 
-// exitError is a real *exec.ExitError with code, as runTool wraps one.
-func exitError(t *testing.T, code int) error {
-	err := exec.Command("sh", "-c", fmt.Sprintf("exit %d", code)).Run()
-	var x *exec.ExitError
-	if !errors.As(err, &x) || x.ExitCode() != code {
-		t.Fatalf("no exit error %d: %v", code, err)
+// exitErrors are real ones, as runTool wraps them, made before any test runs: a process
+// started beside a parallel test holds that test's host lock until it executes.
+var exitErrors = func() map[int]error {
+	errs := map[int]error{}
+	for _, code := range []int{1, 3, 4, 5, alreadyRunning, 113} {
+		errs[code] = exec.Command("sh", "-c", fmt.Sprintf("exit %d", code)).Run()
 	}
-	return err
+	return errs
+}()
+
+func exitError(t *testing.T, code int) error {
+	var x *exec.ExitError
+	if !errors.As(exitErrors[code], &x) || x.ExitCode() != code {
+		t.Fatalf("no exit error %d: %v", code, exitErrors[code])
+	}
+	return x
 }
 
 func (h *fakeHost) launchctl(args []string) (string, error) {
