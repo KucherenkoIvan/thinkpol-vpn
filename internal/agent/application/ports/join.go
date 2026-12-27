@@ -8,16 +8,16 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
-// JoinFiles keep a joining over restarts, and are what makes a machine a node.
-type JoinFiles interface {
-	SaveJoinRecord(r domain.JoinRecord) error
+// JoinRepository keeps a joining over restarts, and makes the machine a node.
+type JoinRepository interface {
+	Save(j *domain.Joining) error
 	// StopJoin leaves nothing of a joining.
 	StopJoin() error
 	// Transports are those config.json allows, nil without a config.json.
 	Transports() []string
 	// MakeNode writes the map last: until it is there a restart goes on joining, and from
 	// then on the machine is a node.
-	MakeNode(r domain.JoinRecord, node netmap.NodeID, m *netmap.Map) error
+	MakeNode(j *domain.Joining, node netmap.NodeID, m *netmap.Map) error
 }
 
 // JoinNews is either how a dial to the server went or, not nil, its answer.

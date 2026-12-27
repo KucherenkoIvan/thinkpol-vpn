@@ -73,7 +73,7 @@ func PrepareNewcomer(cfg Config, logs Logs, plat Platform, version string) (*New
 	}
 	none := &Node{cfg: cfg, logs: logs, plat: plat, report: report{isolation: cfg.Isolation, mode: routetable.Mode(domain.Settle(domain.Choices{}, cfg.Defaults).Mode)}}
 	server := &joinServer{none: none, version: version, code: join.Code}
-	n := &Newcomer{none: none, server: server, JoinCommands: &usecases.JoinCommands{Files: joinFiles{cfg.folder(), none}, Server: server, Log: logs.Logger}}
+	n := &Newcomer{none: none, server: server, JoinCommands: &usecases.JoinCommands{Joins: joinFiles{cfg.folder(), none}, Server: server, Log: logs.Logger}}
 	n.none.report.killSwitch = KillSwitchStatus{Error: KillSwitchNotApplied}
 	n.none.report.programsIdle(cfg.Programs)
 	r, err := cfg.folder().JoinRecord()
@@ -303,8 +303,10 @@ func (f joinFiles) Transports() []string {
 	return append([]string{}, f.none.cfg.Allowed.Transports...) // a config.json that is there stays as its owner wrote it
 }
 
-func (f joinFiles) MakeNode(r domain.JoinRecord, node netmap.NodeID, m *netmap.Map) error {
-	cfg, log := f.none.cfg, f.none.logs
+func (f joinFiles) Save(j *domain.Joining) error { return f.SaveJoinRecord(j.Record()) }
+
+func (f joinFiles) MakeNode(j *domain.Joining, node netmap.NodeID, m *netmap.Map) error {
+	cfg, log, r := f.none.cfg, f.none.logs, j.Record()
 	if err := writeJoinedConfig(cfg.ConfigPath, r.Tunnel); err != nil && !errors.Is(err, fs.ErrExist) {
 		return err
 	}
@@ -320,7 +322,7 @@ func (f joinFiles) MakeNode(r domain.JoinRecord, node netmap.NodeID, m *netmap.M
 			log.Error("this machine joins its space disconnected: thinkpol connect connects it", "err", err)
 		}
 	}
-	if err := f.Save(folder.Space{Keys: NodeKeys{ID: node, Map: r.Map, WireGuard: r.WireGuard}, Trust: m.Trust(), Map: m.Bytes()}); err != nil {
+	if err := f.Folder.Save(folder.Space{Keys: NodeKeys{ID: node, Map: r.Map, WireGuard: r.WireGuard}, Trust: m.Trust(), Map: m.Bytes()}); err != nil {
 		return err
 	}
 	if err := f.RemoveJoinRecord(); err != nil {

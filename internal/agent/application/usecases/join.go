@@ -17,7 +17,7 @@ import (
 // JoinCommands is a machine that is in no space and may be on its way into one. Resume
 // comes first; the others are for any goroutine.
 type JoinCommands struct {
-	Files  ports.JoinFiles
+	Joins  ports.JoinRepository
 	Server ports.JoinServer
 	Log    *slog.Logger
 
@@ -45,12 +45,12 @@ func (c *JoinCommands) Join(r domain.JoinRequest) (domain.JoinProgress, error) {
 	fresh := domain.JoinKeys{Map: netmap.GenerateNodeKey(), WireGuard: netmap.GenerateWireGuardKey()}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	j, err := c.joining.Join(r, c.Files.Transports(), fresh)
+	j, err := c.joining.Join(r, c.Joins.Transports(), fresh)
 	if err != nil {
 		return domain.JoinProgress{}, err
 	}
 	if j != c.joining {
-		if err := c.Files.SaveJoinRecord(j.Record()); err != nil {
+		if err := c.Joins.Save(j); err != nil {
 			return domain.JoinProgress{}, err
 		}
 		c.replaceLocked(j)
@@ -85,7 +85,7 @@ func (c *JoinCommands) StopJoin() error {
 	if c.joinedLocked() {
 		return domain.ErrAlreadyInSpace
 	}
-	if err := c.Files.StopJoin(); err != nil {
+	if err := c.Joins.StopJoin(); err != nil {
 		return err
 	}
 	c.replaceLocked(nil)
@@ -169,8 +169,8 @@ func (c *JoinCommands) move(j *domain.Joining, happened func()) {
 	}
 	kept, shown := j.Record().Kept, j.Progress()
 	happened()
-	if r := j.Record(); r.Kept != kept {
-		if err := c.Files.SaveJoinRecord(r); err != nil {
+	if j.Record().Kept != kept {
+		if err := c.Joins.Save(j); err != nil {
 			c.Log.Error("joining a space: whether the server has the join request isn't recorded", "err", err)
 		}
 	}
@@ -194,7 +194,7 @@ func (c *JoinCommands) attempt(ctx context.Context, j *domain.Joining) error {
 	if c.joining != j || c.quit {
 		return context.Canceled
 	}
-	if err := c.Files.MakeNode(j.Record(), approval.Node, m); err != nil {
+	if err := c.Joins.MakeNode(j, approval.Node, m); err != nil {
 		return err
 	}
 	j.Joined()
