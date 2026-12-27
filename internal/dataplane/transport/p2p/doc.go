@@ -77,7 +77,10 @@
 //     before it, and its link, once open, the link or last way before it. The link ends when the peer leaves the table.
 //   - A way that failed (the tunnel, the last way, each other courier) isn't tried
 //     again for a minute and then twice as long each time, up to half an hour, until
-//     another opens or [Options].Network changes.
+//     another opens or [Options].Network changes. By the tunnel, a question that the far
+//     end refused or didn't answer is asked again after a minute, then every 2 minutes:
+//     that end may only have been off, or on an older map. While a link by
+//     another endpoint carries, the path layer dials this one only every 5 minutes or so.
 //   - Closing the link closes its socket, releases what was allowed, and closes the
 //     router's port. So does everything that ends an attempt.
 //
