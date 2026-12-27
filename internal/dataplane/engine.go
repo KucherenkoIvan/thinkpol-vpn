@@ -269,12 +269,27 @@ func hostPrefixes(addrs []netip.Addr) []netip.Prefix {
 // of the new section and the rest of the previous one. Applying the same
 // section again, or a newer one, converges.
 func (e *Engine) Apply(ctx context.Context, s netmap.Section) error {
-	return e.ApplyPicked(ctx, s, netmap.NodeID{})
+	return e.applyWith(ctx, s, nil)
 }
 
-// ApplyPicked is Apply that also tries the first endpoints of the link to node at
-// once (path.Node.TryPreferred); zero is no node.
-func (e *Engine) ApplyPicked(ctx context.Context, s netmap.Section, node netmap.NodeID) error {
+// OwnSettings are what the node's side adds to a section. Links and RedialInterval are
+// EngineConfig.Path's.
+type OwnSettings struct {
+	Rules          rules.Local
+	Links          map[string]path.LinkOptions
+	RedialInterval time.Duration
+	// Picked is the node whose link's first endpoints are to be tried at once
+	// (path.Node.TryPreferred); zero is none.
+	Picked netmap.NodeID
+}
+
+// ApplyOwn is Apply that takes own at the same moment, in place of what the engine had: a
+// map may change both.
+func (e *Engine) ApplyOwn(ctx context.Context, s netmap.Section, own OwnSettings) error {
+	return e.applyWith(ctx, s, &own)
+}
+
+func (e *Engine) applyWith(ctx context.Context, s netmap.Section, own *OwnSettings) error {
 	e.serial.Lock()
 	defer e.serial.Unlock()
 	e.mu.Lock()
@@ -282,7 +297,11 @@ func (e *Engine) ApplyPicked(ctx context.Context, s netmap.Section, node netmap.
 	if e.closed {
 		return ErrEngineClosed
 	}
-	e.node.TryPreferred(path.NodeID(node))
+	if own != nil {
+		e.ownRules = own.Rules
+		e.node.SetLinks(linkOptions(e.cfg.Registry, own.Links), own.RedialInterval)
+		e.node.TryPreferred(path.NodeID(own.Picked))
+	}
 	return e.applyLocked(ctx, s)
 }
 

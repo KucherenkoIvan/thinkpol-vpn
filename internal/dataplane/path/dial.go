@@ -64,7 +64,7 @@ func (n *Node) startDial(to Link, before *dialLoop) *dialLoop {
 	for _, e := range to.Endpoints {
 		transports = append(transports, e.Transport)
 	}
-	d.choice = decide.NewEndpoints(transports, decide.Redial{Min: n.opts.RedialMin, Max: n.opts.RedialMax, Interval: n.opts.RedialInterval}, rand.Int64N)
+	d.choice = decide.NewEndpoints(transports, decide.Redial{Min: n.opts.RedialMin, Max: n.opts.RedialMax}, rand.Int64N)
 	if before != nil {
 		d.failed.Store(before.failed.Load())
 		before.replaced.Store(true)
@@ -167,7 +167,7 @@ func (d *dialLoop) run(before *dialLoop) {
 // blocked path, so the other endpoints go first.
 func (d *dialLoop) open(ctx context.Context, i int) (*link, error) {
 	ep, start := d.endpoints[i], d.node.now()
-	d.choice.Dialed(i, start)
+	d.choice.Dialed(i, start, d.node.linkSettings.Load().redialInterval)
 	l, err := d.dial(ctx, i, ep.Config)
 	if err == nil {
 		return l, nil
@@ -253,7 +253,7 @@ func (d *dialLoop) carry(l *link, first time.Duration) int {
 			}
 		} else if i, ok := d.choice.Preferred(at, now); ok {
 			l = d.move(l, i, "back to a preferred endpoint")
-		} else if h.Health == transport.Degraded && d.choice.Replace(d.node.opts.Links[l.transport].LossRedial, now) {
+		} else if h.Health == transport.Degraded && d.choice.Replace(d.node.linkSettings.Load().links[l.transport].LossRedial, now) {
 			d.redials.Add(1)
 			l = d.move(l, at, "the old connection was "+h.String())
 		}

@@ -253,7 +253,23 @@ type link struct {
 type shapedLink interface{ Shaping() transport.Shaping }
 
 func (n *Node) wakeupLimit(transportName string) time.Duration {
-	return n.opts.Links[transportName].timing().WakeupLimit
+	return n.linkSettings.Load().links[transportName].timing().WakeupLimit
+}
+
+// idle is I's range.
+func (n *Node) idle(transportName string) Range {
+	if n.opts.Idle != (Range{}) {
+		return n.opts.Idle
+	}
+	t := n.linkSettings.Load().links[transportName].timing()
+	return Range{max(t.IdleCheckMin, transport.MinIdleCheck), max(t.IdleCheckMax, transport.MinIdleCheck)}
+}
+
+func (l *link) takeTiming() {
+	idle, wakeup := l.node.idle(l.transport), l.node.wakeupLimit(l.transport)
+	l.lmu.Lock()
+	defer l.lmu.Unlock()
+	l.lv.Idle, l.lv.WakeupLimit = decide.Range(idle), wakeup
 }
 
 // dialTimeout is the longest a dial, and a link never answered, may take.
@@ -268,11 +284,6 @@ func (n *Node) addLink(peer transport.Identity, tl transport.Link, dialed bool, 
 	if sl, ok := tl.(shapedLink); ok && !dialed {
 		s = sl.Shaping()
 	}
-	idle := n.opts.Idle
-	if idle == (Range{}) {
-		t := n.opts.Links[transportName].timing()
-		idle = Range{max(t.IdleCheckMin, transport.MinIdleCheck), max(t.IdleCheckMax, transport.MinIdleCheck)}
-	}
 	l := &link{
 		tl: tl, node: n, dialed: dialed, transport: transportName,
 		lanes: newLanes(n.opts),
@@ -284,7 +295,7 @@ func (n *Node) addLink(peer transport.Identity, tl transport.Link, dialed bool, 
 	l.endpoint.Store(int32(endpoint)) //nolint:gosec // a map's list is short
 	l.pace.rate.max = true
 	l.initLiveness(now, decide.Timing{
-		Burst: decide.Range(n.opts.Burst), Response: decide.Range(n.opts.Response), Idle: decide.Range(idle),
+		Burst: decide.Range(n.opts.Burst), Response: decide.Range(n.opts.Response), Idle: decide.Range(n.idle(transportName)),
 		ControlHold: n.opts.ControlHold,
 		// The far end's shaping isn't known here: it is taken to be this
 		// end's, as the map sets both ends of a link.
@@ -308,6 +319,7 @@ func (n *Node) addLink(peer transport.Identity, tl transport.Link, dialed bool, 
 	}
 	l.nb.add(l)
 	n.nmu.Unlock()
+	l.takeTiming() // SetLinks may just have missed it
 	if !n.spawn(l.readLoop) || !n.spawn(l.writeLoop) {
 		l.close("the node stopped", nil)
 		return l

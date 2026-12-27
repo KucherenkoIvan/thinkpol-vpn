@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -36,6 +37,27 @@ const (
 	// the built-in transport with the most overhead (dataplane's tests check it).
 	MinLinkMTU = 756
 )
+
+// The bounds of a link's timings, in config.json and in the map.
+const (
+	MaxWakeupLimit    = 30 * time.Second
+	MinIdleCheck      = 5 * time.Second
+	MaxIdleCheck      = 10 * time.Minute
+	MaxRedialInterval = time.Hour
+)
+
+func WakeupLimitFits(d time.Duration) bool {
+	return d >= 0 && d <= MaxWakeupLimit && d%time.Second == 0
+}
+
+// IdleCheckFits is about a range that both ends of a link are given in whole seconds.
+func IdleCheckFits(least, most time.Duration) bool {
+	return MinIdleCheck <= least && least <= most && most <= MaxIdleCheck && least%time.Second == 0 && most%time.Second == 0
+}
+
+func RedialIntervalFits(d time.Duration) bool {
+	return d >= 0 && d <= MaxRedialInterval && d%time.Millisecond == 0
+}
 
 var ErrReality = errors.New("reality: unusable settings")
 

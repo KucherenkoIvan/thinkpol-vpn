@@ -59,7 +59,8 @@ type NodeSettings struct {
 	// MaxOverlayMTU is what the links further on the node's paths carry, 0 when there are none.
 	MaxOverlayMTU uint32
 	// Name is a DNS label.
-	Name string
+	Name     string
+	Defaults Defaults
 }
 
 // AcceptsInbound is checked by readers too, though Build lets no such link into the
@@ -455,7 +456,7 @@ func (s *Section) validateNode() error {
 		}
 		listeners[k] = true
 	}
-	return nil
+	return n.Defaults.validate()
 }
 
 type transportCredential struct{ transport, credential string }
@@ -701,6 +702,7 @@ func sectionToProto(s *Section, h *Header) *netmapv1.Section {
 			Egress:        presence[netmapv1.Egress](s.Node.Egress),
 			Lan:           presence[netmapv1.LAN](s.Node.LAN),
 			Tunnel:        presence[netmapv1.Tunnel](s.Node.Tunnel),
+			Defaults:      defaultsToProto(s.Node.Defaults),
 		},
 		Blobs: blobsToProto(s.Blobs),
 	}
@@ -814,7 +816,7 @@ func nodeFromProto(n *netmapv1.NodeSettings) (NodeSettings, error) {
 	if node.IPv6, node.IPv6Network, err = parseHostPrefix(n.GetAddressV6()); err != nil {
 		return node, err
 	}
-	node.MaxOverlayMTU = n.GetMaxOverlayMtu()
+	node.MaxOverlayMTU, node.Defaults = n.GetMaxOverlayMtu(), defaultsFromProto(n.GetDefaults())
 	node.Switches = Switches{
 		Ingress: n.GetIngress() != nil, Relay: n.GetRelay() != nil, Egress: n.GetEgress() != nil, LAN: n.GetLan() != nil, Tunnel: n.GetTunnel() != nil,
 	}

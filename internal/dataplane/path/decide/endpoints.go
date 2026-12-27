@@ -46,9 +46,8 @@ func (r Rand) Jitter(d time.Duration) time.Duration {
 	return d - d/4 + time.Duration(r(int64(d/2)))
 }
 
-// Redial is how long to wait between dials: of one neighbor from Min to Max, of one
-// endpoint Interval.
-type Redial struct{ Min, Max, Interval time.Duration }
+// Redial is how long to wait between dials of one neighbor.
+type Redial struct{ Min, Max time.Duration }
 
 // Endpoints are those of one neighbor, each known by its place in the map's order.
 type Endpoints struct {
@@ -65,16 +64,16 @@ type Endpoints struct {
 type cooldown struct {
 	failures int // in a row
 	until    int64
-	redialAt int64 // Redial.Interval after its last dial
+	redialAt int64 // the interval after its last dial
 }
 
 func NewEndpoints(transports []string, r Redial, rand Rand) *Endpoints {
 	return &Endpoints{redial: r, rand: rand, transports: transports, cooldowns: make([]cooldown, len(transports)), backoff: r.Min}
 }
 
-// Dialed: a dial of endpoint i begins.
-func (e *Endpoints) Dialed(i int, now int64) {
-	interval := int64(e.redial.Interval)
+// Dialed: a dial of endpoint i begins, the next one no sooner than interval from now.
+func (e *Endpoints) Dialed(i int, now int64, atLeast time.Duration) {
+	interval := int64(atLeast)
 	e.cooldowns[i].redialAt = now + interval + e.rand(interval/4+1)
 }
 
@@ -110,7 +109,7 @@ func (e *Endpoints) LinkEnded(i int, now int64) (int, time.Duration) {
 }
 
 // due is the endpoint to dial next and the wait before it: the first from i on in
-// the map's order whose Redial.Interval is over after wait, or else the first to be.
+// the map's order whose interval is over after wait, or else the first to be.
 func (e *Endpoints) due(i int, now int64, wait time.Duration) (int, time.Duration) {
 	first := i
 	for k := range e.cooldowns {

@@ -3,6 +3,8 @@ package transport
 import (
 	"fmt"
 	"time"
+
+	"github.com/KucherenkoIvan/thinkpol-vpn/linksettings"
 )
 
 // Timing is what is normal for a transport's links; each transport declares its
@@ -16,16 +18,15 @@ type Timing struct {
 	IdleCheckMin, IdleCheckMax time.Duration
 }
 
-// The config's keys have the same bounds.
 const (
-	MaxWakeupLimit = 30 * time.Second
-	MinIdleCheck   = 5 * time.Second
-	MaxIdleCheck   = 10 * time.Minute
+	MaxWakeupLimit = linksettings.MaxWakeupLimit
+	MinIdleCheck   = linksettings.MinIdleCheck
+	MaxIdleCheck   = linksettings.MaxIdleCheck
 )
 
 func (t Timing) check() error {
 	switch {
-	case t.WakeupLimit < 0 || t.WakeupLimit > MaxWakeupLimit || t.WakeupLimit%time.Second != 0:
+	case !linksettings.WakeupLimitFits(t.WakeupLimit):
 		return fmt.Errorf("a wakeup limit of %v: want whole seconds, up to %v", t.WakeupLimit, MaxWakeupLimit)
 	case t.IdleCheckMin < MinIdleCheck || t.IdleCheckMax > MaxIdleCheck || t.IdleCheckMin > t.IdleCheckMax:
 		return fmt.Errorf("an idle check of %v to %v: want a range within %v to %v", t.IdleCheckMin, t.IdleCheckMax, MinIdleCheck, MaxIdleCheck)

@@ -99,37 +99,48 @@ type Options struct {
 
 // LinkOptions are one transport's.
 type LinkOptions struct {
-	// Timing's fields that aren't set (a WakeupLimit below zero) are
-	// DefaultTiming's, all of them where none is.
-	Timing     transport.Timing
-	LossRedial LossRedial
+	// WakeupLimit and IdleCheck, nil or an end of its range zero, are DefaultTiming's.
+	WakeupLimit *time.Duration
+	IdleCheck   *Range
+	LossRedial  LossRedial
 	// DefaultTiming is the transport's: a program of its own says it only once it
 	// runs.
 	DefaultTiming func() transport.Timing `json:"-"`
 }
 
 func (o LinkOptions) timing() transport.Timing {
-	t := o.Timing
-	if o.DefaultTiming == nil {
-		return t
+	var t transport.Timing
+	if o.DefaultTiming != nil {
+		t = o.DefaultTiming()
 	}
-	d := o.DefaultTiming()
-	if t == (transport.Timing{}) {
-		return d
+	if o.WakeupLimit != nil {
+		t.WakeupLimit = *o.WakeupLimit
 	}
-	if t.WakeupLimit < 0 {
-		t.WakeupLimit = d.WakeupLimit
-	}
-	if t.IdleCheckMin == 0 {
-		t.IdleCheckMin = d.IdleCheckMin
-		if t.IdleCheckMax != 0 {
-			t.IdleCheckMin = min(t.IdleCheckMin, t.IdleCheckMax)
-		}
-	}
-	if t.IdleCheckMax == 0 {
-		t.IdleCheckMax = max(t.IdleCheckMin, d.IdleCheckMax)
+	switch i := o.IdleCheck; {
+	case i == nil:
+	case i.Min == 0 && i.Max != 0:
+		t.IdleCheckMin, t.IdleCheckMax = min(t.IdleCheckMin, i.Max), i.Max
+	case i.Max == 0 && i.Min != 0:
+		t.IdleCheckMin, t.IdleCheckMax = i.Min, max(i.Min, t.IdleCheckMax)
+	case i.Min != 0:
+		t.IdleCheckMin, t.IdleCheckMax = i.Min, i.Max
 	}
 	return t
+}
+
+// linkSettings are those of Options that a node takes while it runs.
+type linkSettings struct {
+	links          map[string]LinkOptions
+	redialInterval time.Duration
+}
+
+// SetLinks is Options.Links and RedialInterval from now on. A link that is up goes by its
+// new timing from its next answer on, and an endpoint's next dial begins the new interval.
+func (n *Node) SetLinks(links map[string]LinkOptions, redialInterval time.Duration) {
+	n.linkSettings.Store(&linkSettings{links, max(redialInterval, 0)})
+	for _, l := range n.allLinks() {
+		l.takeTiming()
+	}
 }
 
 const watchEvery = 500 * time.Millisecond
@@ -153,7 +164,6 @@ func (o Options) withDefaults() (Options, error) {
 	def(&o.HoldDown, defaultHoldDown)
 	def(&o.RedialMin, 250*time.Millisecond)
 	def(&o.RedialMax, max(5*time.Second, o.RedialMin))
-	def(&o.RedialInterval, 0)
 	if o.HopLimit == 0 {
 		o.HopLimit = DefaultHopLimit
 	}
@@ -252,6 +262,8 @@ type Node struct {
 	counters counters
 	version  atomic.Uint64
 
+	linkSettings atomic.Pointer[linkSettings]
+
 	randMu sync.Mutex // Options.Rand, if set
 }
 
@@ -272,6 +284,7 @@ func NewNode(id NodeID, opts Options) (*Node, error) {
 		neighbors: make(map[NodeID]*neighbor),
 		places:    make(map[NodeID]*neighbor),
 	}
+	n.SetLinks(opts.Links, opts.RedialInterval)
 	n.onDemand.Store(&map[NodeID]*dialLoop{})
 	n.routes.Store(&map[NodeID]*routeState{})
 	n.peers.Store(&map[NodeID]*peerState{})
