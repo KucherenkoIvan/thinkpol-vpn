@@ -9,7 +9,7 @@ Roughly in order of how hard they are to catch:
 | Transport | Shape | Notes |
 |---|---|---|
 | `udp` | sealed datagrams | the baseline and the node-to-node transport in the MVP; trivially profiled (RR30) |
-| `direct` | `udp` on a way two machines behind NATs open to each other | no relay in between ([overlay](overlay.md#direct-paths-hole-punching)) |
+| `p2p` | `udp` on a way two machines behind NATs open to each other | no relay in between ([overlay](overlay.md#p2p-links-hole-punching)) |
 | `tls` | TLS 1.3 with a browser fingerprint (uTLS), probe fallback to a real site | after the MVP, node-to-node links (TP-028) |
 | `ws` | WebSocket over TLS | can sit behind a CDN, which hides the node's IP |
 | `reality` | REALITY's handshake: a browser ClientHello that seals the client's id; failed auth is spliced to a real site | the disguised transport for client → entry (M2, TP-087); no certificate of our own |

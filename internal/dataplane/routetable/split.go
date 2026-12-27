@@ -376,7 +376,7 @@ func (l *splitLayout) foreign(p netip.Prefix) bool {
 }
 
 // scopedRoutes are for sockets bound to the physical interface, the resolver's and
-// the direct ways': only they use a route scoped to it (RTF_IFSCOPE), so nothing
+// the p2p links': only they use a route scoped to it (RTF_IFSCOPE), so nothing
 // else goes around the tunnel to that address. One that is on-link needs none: its
 // subnet's route is on the interface already.
 func scopedRoutes(to []netip.Addr, w Want, s netcfg.Survey) (out []netcfg.Route) {

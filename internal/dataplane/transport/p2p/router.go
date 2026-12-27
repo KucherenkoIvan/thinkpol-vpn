@@ -1,4 +1,4 @@
-package direct
+package p2p
 
 import (
 	"bufio"
@@ -164,7 +164,7 @@ func atGateway(base *url.URL, ref string, at netip.Addr) (*url.URL, error) {
 		u = base.ResolveReference(u)
 	}
 	if ip, err := netip.ParseAddr(u.Hostname()); err != nil || ip != at || u.Scheme != "http" {
-		return nil, fmt.Errorf("direct: %q isn't at the gateway", ref)
+		return nil, fmt.Errorf("p2p: %q isn't at the gateway", ref)
 	}
 	return u, nil
 }
@@ -207,14 +207,14 @@ func (r *router) describe(ctx context.Context, location *url.URL, at netip.Addr)
 			}
 		}
 	}
-	return nil, errors.New("direct: the gateway opens no ports")
+	return nil, errors.New("p2p: the gateway opens no ports")
 }
 
 // refusal is an answer that says no, with UPnP's error code or 0.
 type refusal struct{ status, code int }
 
 func (e refusal) Error() string {
-	return fmt.Sprintf("direct: the router refused: HTTP %d, UPnP error %d", e.status, e.code)
+	return fmt.Sprintf("p2p: the router refused: HTTP %d, UPnP error %d", e.status, e.code)
 }
 
 const onlyPermanent = 725 // OnlyPermanentLeasesSupported

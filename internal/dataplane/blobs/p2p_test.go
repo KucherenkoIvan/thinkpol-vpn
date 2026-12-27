@@ -17,11 +17,11 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
-// A node that answers for direct ways alone, as a device does.
-func TestDirectWaysAreAskedForAndAnswered(t *testing.T) {
+// A node that answers for p2p links alone, as a device does.
+func TestP2PLinksAreAskedForAndAnswered(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		tn := blobstest.New()
-		r := DirectRequest{Secret: [32]byte{1, 2, 31: 3}, Addrs: []netip.AddrPort{
+		r := P2PRequest{Secret: [32]byte{1, 2, 31: 3}, Addrs: []netip.AddrPort{
 			netip.MustParseAddrPort("192.0.2.1:40000"), netip.MustParseAddrPort("[2001:db8::1]:40000"), netip.MustParseAddrPort("10.0.0.7:40001")}}
 		want := []netip.AddrPort{netip.MustParseAddrPort("198.51.100.4:1025")}
 		var asks []netmap.NodeID
@@ -29,7 +29,7 @@ func TestDirectWaysAreAskedForAndAnswered(t *testing.T) {
 		data, ref := geoip(t, "ru", "192.0.2.0/24")
 		answering := node{addr: overlay(1)}
 		answering.Service = NewOnNet(Options{Store: newMemStore(data), Limits: fast, Log: slog.New(slog.DiscardHandler),
-			Answers: []Answer{AnswerDirect(func(_ context.Context, from netmap.NodeID, got DirectRequest) ([]netip.AddrPort, error) {
+			Answers: []Answer{AnswerP2P(func(_ context.Context, from netmap.NodeID, got P2PRequest) ([]netip.AddrPort, error) {
 				asks = append(asks, from)
 				if got.Secret != r.Secret || !slices.Equal(got.Addrs, []netip.AddrPort{r.Addrs[0], r.Addrs[2]}) {
 					t.Errorf("asked %v", got.Addrs)
@@ -48,21 +48,21 @@ func TestDirectWaysAreAskedForAndAnswered(t *testing.T) {
 		stranger.Update(stranger.plan(nil, answering))
 		waitServing(t, tn, answering, ref)
 
-		if a, err := asking.AskDirect(t.Context(), answering.addr, r); err != nil || !slices.Equal(a, want) {
+		if a, err := asking.AskP2P(t.Context(), answering.addr, r); err != nil || !slices.Equal(a, want) {
 			t.Errorf("answered %v, %v", a, err)
 		}
 		if !slices.Equal(asks, []netmap.NodeID{{2}}) {
 			t.Errorf("asked by %v", asks)
 		}
 		refuse = errors.New("no link")
-		if _, err := asking.AskDirect(t.Context(), answering.addr, r); !errors.Is(err, errDirectRefused) {
+		if _, err := asking.AskP2P(t.Context(), answering.addr, r); !errors.Is(err, errP2PRefused) {
 			t.Errorf("refused: %v", err)
 		}
 		asks, refuse = nil, nil
-		if _, err := stranger.AskDirect(t.Context(), answering.addr, r); err == nil || len(asks) > 0 {
+		if _, err := stranger.AskP2P(t.Context(), answering.addr, r); err == nil || len(asks) > 0 {
 			t.Errorf("a stranger asked: %v, %v", asks, err)
 		}
-		if _, err := asking.AskDirect(t.Context(), netip.MustParseAddr("192.0.2.9"), r); !errors.Is(err, errNoSource) {
+		if _, err := asking.AskP2P(t.Context(), netip.MustParseAddr("192.0.2.9"), r); !errors.Is(err, errNoSource) {
 			t.Errorf("one that is no peer: %v", err)
 		}
 

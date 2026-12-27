@@ -37,8 +37,8 @@
 //	supervisor → worker  Report  (empty) when the node's status is read; one at a time
 //	worker → supervisor  Report  (JSON, the agent's to read) after each Report
 //	worker → supervisor  Map     (a sealed memfd attached) a newer map a peer handed over, for the supervisor to check
-//	worker → supervisor  Direct  (JSON Direct) an address learned from a peer that the worker wants to send to, or gives back
-//	supervisor → worker  Direct  (JSON Direct) after each it wants: granted, or why not
+//	worker → supervisor  P2P     (JSON P2P) an address learned from a peer that the worker wants to send to, or gives back
+//	supervisor → worker  P2P     (JSON P2P) after each it wants: granted, or why not
 //	supervisor → worker  Stop    (empty) shut down and exit 0
 //
 // The data socket carries only Datagrams messages, both ways: one or more

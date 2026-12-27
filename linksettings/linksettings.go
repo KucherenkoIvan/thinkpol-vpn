@@ -15,7 +15,7 @@ import (
 const (
 	UDP     = "udp"
 	Reality = "reality"
-	Direct  = "direct"
+	P2P     = "p2p"
 )
 
 // NeedsAddress reports whether a transport's endpoints and listeners are an IP
@@ -74,18 +74,18 @@ func CheckUDPInbound(verifier, settings []byte) error {
 	return proto.Unmarshal(settings, &transportv1.UdpInboundSettings{})
 }
 
-// DirectSettings are a direct endpoint's: the node to ask for a way, by its address
+// P2PSettings are a p2p endpoint's: the node to ask for a way, by its address
 // in the space.
-func DirectSettings(peer netip.Addr) []byte { return []byte(peer.String()) }
+func P2PSettings(peer netip.Addr) []byte { return []byte(peer.String()) }
 
-// ParseDirectDial returns whom to ask.
-func ParseDirectDial(endpoint string, credential, settings []byte) (netip.Addr, error) {
+// ParseP2PDial returns whom to ask.
+func ParseP2PDial(endpoint string, credential, settings []byte) (netip.Addr, error) {
 	if endpoint != "" {
-		return netip.Addr{}, fmt.Errorf("direct: endpoint %q: want none, the two ends find each other", endpoint)
+		return netip.Addr{}, fmt.Errorf("p2p: endpoint %q: want none, the two ends find each other", endpoint)
 	}
 	peer, err := netip.ParseAddr(string(settings))
 	if err != nil {
-		return peer, fmt.Errorf("direct: settings: whom to ask: %w", err)
+		return peer, fmt.Errorf("p2p: settings: whom to ask: %w", err)
 	}
 	return peer, CheckUDPInbound(credential, nil)
 }

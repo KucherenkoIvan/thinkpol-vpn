@@ -1,4 +1,4 @@
-package direct
+package p2p
 
 import (
 	"context"

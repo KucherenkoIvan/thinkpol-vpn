@@ -158,7 +158,7 @@ func TestEveryConfigKeyHasAFlagAndADefault(t *testing.T) {
 		}
 		delete(flags, name)
 	}
-	if !slices.Equal(lists["transports"], []string{"direct", "reality", "udp"}) || !slices.Equal(lists["server.roles"], []string{"ingress", "relay", "egress"}) {
+	if !slices.Equal(lists["transports"], []string{"p2p", "reality", "udp"}) || !slices.Equal(lists["server.roles"], []string{"ingress", "relay", "egress"}) {
 		t.Errorf("list flags list %v", lists)
 	}
 	for name := range lists {
@@ -360,7 +360,7 @@ func TestConfigFileIsStrict(t *testing.T) {
 		"two upstreams in one":      {`{"mode": "tunnel", "dns": {"upstream": ["192.0.2.53,192.0.2.54"]}, "transports": {"udp": {}}}`, `key "dns.upstream": DNS upstream "192.0.2.53,192.0.2.54"`},
 		"unknown key":               {`{"mode": "tunnel", "modes": 1, "transports": {"udp": {}}}`, `unknown key "modes"`},
 		"unknown nested key":        {`{"mode": "tunnel", "dns": {"upstreams": []}, "transports": {"udp": {}}}`, `unknown key "dns.upstreams"`},
-		"unknown transport":         {`{"mode": "tunnel", "transports": {"tls": {}}}`, `unknown key "transports.tls": this build has direct, reality, udp`},
+		"unknown transport":         {`{"mode": "tunnel", "transports": {"tls": {}}}`, `unknown key "transports.tls": this build has p2p, reality, udp`},
 		"unknown redial key":        {`{"mode": "tunnel", "transports": {"reality": {"redial": {"wait": "1m"}}}}`, `unknown key "transports.reality.redial.wait"`},
 		"wakeup limit too long":     {`{"mode": "tunnel", "transports": {"udp": {"wakeup_limit_seconds": 31}}}`, `key "transports.udp.wakeup_limit_seconds": "31": want a whole number from 0 to 30`},
 		"wakeup limit below zero":   {`{"mode": "tunnel", "transports": {"udp": {"wakeup_limit_seconds": -1}}}`, `key "transports.udp.wakeup_limit_seconds": "-1": want a whole number from 0 to 30`},
@@ -458,7 +458,7 @@ func TestOnlyTheListFlagsGrant(t *testing.T) {
 		"listed by the file":                  {`{"mode": "tunnel", "transports": {"reality": {}, "udp": {}}}`, []string{"-transports.udp.options", `{"max_send_mtu": 1400}`}, ""},
 		"listed by the flag":                  {device, []string{"-transports", "reality,udp", "-transports.udp.options", `{"max_send_mtu": 1400}`}, ""},
 		"delisted by the flag":                {device, []string{"-transports", "udp", "-transports.reality.redial", "off"}, "transports.reality isn't listed"},
-		"an unknown entry in the list":        {device, []string{"-transports", "reality,tls"}, `flag -transports: "tls": want any of direct, reality, udp`},
+		"an unknown entry in the list":        {device, []string{"-transports", "reality,tls"}, `flag -transports: "tls": want any of p2p, reality, udp`},
 		"an unlisted role's key":              {server, []string{"-server.egress.private-prefixes", "10.0.0.0/8"}, "flag -server.egress.private-prefixes: server.egress isn't listed"},
 		"a role listed by the flag":           {server, []string{"-server.roles", "relay,egress", "-server.egress.private-prefixes", "10.0.0.0/8"}, ""},
 		"a role listed by the file":           {`{"mode": "server", "server": {"egress": {}}, "transports": {"reality": {}}}`, []string{"-server.egress.dns-upstream", "192.0.2.53"}, ""},

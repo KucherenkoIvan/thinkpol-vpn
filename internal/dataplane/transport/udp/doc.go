@@ -175,7 +175,7 @@
 // # How do you see me?
 //
 // Whoever holds a credential can ask its listener from which address a socket's
-// datagrams arrive ([Asker]; package direct does). The question and the answer have
+// datagrams arrive ([Asker]; package p2p does). The question and the answer have
 // the form above, with keys and connection ids of their own, so a receiver that
 // doesn't know them takes them for a stranger's. The answer goes to where the
 // question came from and is never longer. A question passes the freshness check

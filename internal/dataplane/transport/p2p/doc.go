@@ -1,4 +1,4 @@
-// Package direct is the transport of two machines behind NATs. They learn of each
+// Package p2p is the transport of two machines behind NATs. They learn of each
 // other through the tunnel, which already works by another way, then both send, so
 // that each one's router takes the other's packets for answers. What runs over the
 // way that opens is udp, with a secret made for this one attempt.
@@ -54,4 +54,4 @@
 // then asked there, a few times a second at each, and can use up the addresses, so
 // that no way opens; or, where both routers let it in, pass the question and the
 // answer on and have the link go through itself (RR35).
-package direct
+package p2p

@@ -1,4 +1,4 @@
-package direct
+package p2p
 
 import (
 	"context"
@@ -24,9 +24,9 @@ const (
 )
 
 var (
-	errNotListening = errors.New("direct: not listening")
-	errNoLink       = errors.New("direct: the peer has no direct link here")
-	errTooOften     = errors.New("direct: asked too often")
+	errNotListening = errors.New("p2p: not listening")
+	errNoLink       = errors.New("p2p: the peer has no p2p link here")
+	errTooOften     = errors.New("p2p: asked too often")
 )
 
 // listener accepts the links that requests led to.
@@ -67,7 +67,7 @@ type inbound struct {
 // Listen needs no address: each link has a socket of its own.
 func (t *Transport) Listen(_ context.Context, cfg transport.ListenConfig, admission transport.Admission) (transport.Listener, error) {
 	if cfg.Address != "" {
-		return nil, fmt.Errorf("direct: listen address %q: want none", cfg.Address)
+		return nil, fmt.Errorf("p2p: listen address %q: want none", cfg.Address)
 	}
 	l := &listener{t: t, peers: admission.Peers, accept: transport.NewInbox[accepted](acceptQueue), of: map[transport.Identity]*asking{}}
 	links, changed := l.peers.Snapshot()
@@ -172,7 +172,7 @@ func (t *Transport) Answer(ctx context.Context, from transport.Identity, r Reque
 	to := offered(r.Addrs)
 	if ok, err := in.s.admit(ctx, to); err != nil && !ok {
 		_ = in.udp.Close()
-		return Answer{}, fmt.Errorf("direct: the peer's addresses: %w", err)
+		return Answer{}, fmt.Errorf("p2p: the peer's addresses: %w", err)
 	}
 	go l.punch(in, from, to)
 	return answer, nil
@@ -257,7 +257,7 @@ func (l *listener) punch(in *inbound, from transport.Identity, to []netip.AddrPo
 	}()
 	link, _, err := in.udp.Accept(ctx)
 	if err != nil {
-		l.t.o.Log.Debug("no direct way opened", "peer", from, "err", err)
+		l.t.o.Log.Debug("no p2p link opened", "peer", from, "err", err)
 		_ = in.udp.Close()
 		return
 	}

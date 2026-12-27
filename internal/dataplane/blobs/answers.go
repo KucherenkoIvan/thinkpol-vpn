@@ -14,16 +14,16 @@ type Answer struct {
 	serve func(s *Service, ctx context.Context, q *question)
 }
 
-// What a server answers besides direct ways.
+// What a server answers besides p2p links.
 var (
 	AnswerBlobs = Answer{requestMagic, (*Service).serveBlob}
 	AnswerMaps  = Answer{mapMagic, (*Service).serveMap}
 	AnswerNews  = Answer{watchMagic, (*Service).serveWatch}
 )
 
-// AnswerDirect answers a peer that asks for a direct way.
-func AnswerDirect(answer func(ctx context.Context, from netmap.NodeID, r DirectRequest) ([]netip.AddrPort, error)) Answer {
-	return Answer{directMagic, func(s *Service, ctx context.Context, q *question) { s.serveDirect(ctx, q, answer) }}
+// AnswerP2P answers a peer that asks for a p2p link.
+func AnswerP2P(answer func(ctx context.Context, from netmap.NodeID, r P2PRequest) ([]netip.AddrPort, error)) Answer {
+	return Answer{p2pMagic, func(s *Service, ctx context.Context, q *question) { s.serveP2P(ctx, q, answer) }}
 }
 
 type question struct {

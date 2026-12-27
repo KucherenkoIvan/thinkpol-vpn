@@ -41,9 +41,9 @@ type Status struct {
 	// NoEndpoint: the map gives a device links, and none of them has an endpoint
 	// left to dial.
 	NoEndpoint bool
-	// onlyDirect are the neighbors with no other link: a way that doesn't open is no
+	// onlyP2P are the neighbors with no other link: a way that doesn't open is no
 	// problem.
-	onlyDirect []path.NodeID
+	onlyP2P []path.NodeID
 	// devices are the peers that are. The ways to them open with traffic, so the
 	// data plane's neighbors have them only while they are up.
 	devices []path.NodeID
@@ -316,7 +316,7 @@ func (p *report) lastRunTrace() LastRun {
 // statusWith takes the engine's status if it was read already (nil: read it now).
 func (p *report) statusWith(dp *dataplane.Status) Status {
 	s := Status{Mode: p.mode, Space: p.space, MapVersion: p.version, MapsRefused: p.mapsRefused, Removed: p.removed, ModeMismatch: p.mismatch, LeftOut: p.leftOut, Programs: p.allPrograms(), NoEndpoint: p.noEndpoint, Retrying: p.retrying, Listeners: p.listeners, DNSUpstreamsRefused: p.dnsUpstreamsRefused,
-		LastRunCrashed: p.lastRun.Crashed(), LastRunUnreadable: p.lastRun.Unreadable != "", SpaceName: p.section.SpaceName, onlyDirect: onlyDirectPeers(p.section.Links), devices: devicePeers(p.section)}
+		LastRunCrashed: p.lastRun.Crashed(), LastRunUnreadable: p.lastRun.Unreadable != "", SpaceName: p.section.SpaceName, onlyP2P: onlyP2PPeers(p.section.Links), devices: devicePeers(p.section)}
 	shown, section := p.chosen, p.inUse()
 	if p.mode != ModeServer {
 		s.ConnectOnBoot, s.Relays = p.connectOnBoot, relays(withPicked(section, p.transports), p.transports)
@@ -752,7 +752,7 @@ func (s Status) dataPlaneProblems(add func(HealthLevel, Problem)) {
 		switch {
 		case n.Up:
 			up++
-		case !slices.Contains(s.onlyDirect, n.Node):
+		case !slices.Contains(s.onlyP2P, n.Node):
 			down++
 		}
 	}
