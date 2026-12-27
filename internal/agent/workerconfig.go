@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
@@ -26,7 +27,8 @@ type WorkerConfig struct {
 	// signed map itself.
 	Allowed   Allowed
 	Interface string
-	// LossRedial and Defaults are config.json's.
+	// LossRedial and Defaults are config.json's: of Defaults only the timings of links
+	// travel, as a node that runs closed off has no others.
 	LossRedial       map[string]path.LossRedial
 	Defaults         domain.Choices
 	TransportOptions map[string]json.RawMessage
@@ -45,22 +47,23 @@ const workerConfigVersion = 13
 // workerConfigJSON is the worker socket's own encoding, not a key file's; it
 // changes with workerConfigVersion only.
 type workerConfigJSON struct {
-	Version         int                        `json:"version"`
-	NodeID          string                     `json:"node-id"`
-	MapKey          string                     `json:"map-key"`
-	WireGuardKey    string                     `json:"wireguard-key"`
-	SpaceID         string                     `json:"space-id"`
-	SigningKey      string                     `json:"signing-key"`
-	RecoveryKey     string                     `json:"recovery-key"`
-	Map             []byte                     `json:"map"`
-	Allowed         Allowed                    `json:"allowed"`
-	Interface       string                     `json:"interface"`
-	LossRedial      map[string]path.LossRedial `json:"loss-redial"`
-	Defaults        domain.Choices             `json:"defaults"`
-	Options         map[string]json.RawMessage `json:"transport-options"`
-	DNS             bool                       `json:"dns"`
-	DNSUpstreams    []netip.AddrPort           `json:"dns-upstreams"`
-	EgressInterface bool                       `json:"egress-interface"`
+	Version         int                          `json:"version"`
+	NodeID          string                       `json:"node-id"`
+	MapKey          string                       `json:"map-key"`
+	WireGuardKey    string                       `json:"wireguard-key"`
+	SpaceID         string                       `json:"space-id"`
+	SigningKey      string                       `json:"signing-key"`
+	RecoveryKey     string                       `json:"recovery-key"`
+	Map             []byte                       `json:"map"`
+	Allowed         Allowed                      `json:"allowed"`
+	Interface       string                       `json:"interface"`
+	LossRedial      map[string]path.LossRedial   `json:"loss-redial"`
+	RedialInterval  *time.Duration               `json:"redial-interval"`
+	Links           map[string]netmap.LinkTiming `json:"links"`
+	Options         map[string]json.RawMessage   `json:"transport-options"`
+	DNS             bool                         `json:"dns"`
+	DNSUpstreams    []netip.AddrPort             `json:"dns-upstreams"`
+	EgressInterface bool                         `json:"egress-interface"`
 }
 
 // String keeps the keys out of logs.
@@ -81,7 +84,8 @@ func (c WorkerConfig) Encode() ([]byte, error) {
 		Allowed:         c.Allowed,
 		Interface:       c.Interface,
 		LossRedial:      c.LossRedial,
-		Defaults:        c.Defaults,
+		RedialInterval:  c.Defaults.RedialInterval,
+		Links:           c.Defaults.Links,
 		Options:         c.TransportOptions,
 		DNS:             c.DNS,
 		DNSUpstreams:    c.DNSUpstreams,
@@ -129,7 +133,8 @@ func DecodeWorkerConfig(b []byte) (WorkerConfig, error) {
 		return WorkerConfig{}, fmt.Errorf("worker config: bad %w", errors.Join(errs...))
 	}
 	c.Map, c.Allowed, c.Interface = j.Map, j.Allowed, j.Interface
-	c.LossRedial, c.Defaults, c.TransportOptions = j.LossRedial, j.Defaults, j.Options
+	c.LossRedial, c.TransportOptions = j.LossRedial, j.Options
+	c.Defaults = domain.Choices{RedialInterval: j.RedialInterval, Links: j.Links}
 	c.DNS, c.DNSUpstreams, c.EgressInterface = j.DNS, j.DNSUpstreams, j.EgressInterface
 	return c, nil
 }

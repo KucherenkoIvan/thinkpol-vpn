@@ -21,6 +21,7 @@ A new business word enters this page in the commit that brings it into the code.
 | **Admin app** | the program an admin builds and publishes the map with | controller, control plane |
 | **Map** | the space's whole configuration, signed by its admin | network map |
 | **Section** | the part of the map sealed for one node, the only one it can read | |
+| **Default** | the space's value for an option, in the map: a node follows it where neither its member nor its `config.json` says | policy, which nobody could change |
 
 ## How traffic goes
 
@@ -93,7 +94,8 @@ A new business word enters this page in the commit that brings it into the code.
 | **Engine** | one running data plane |
 | **Membership** | what the newest map makes of a node |
 | **Out**, **mismatch** | *out*: the node runs nothing of the map, because it is removed or because of a *mismatch*: the map asks for what the node doesn't do as it runs |
-| **Choice**, **settings** | *choice*: what a member picked for one thing their node does (its mode, the kill switch), or its owner did for them in `config.json`; *settings*: what the node runs with, each the choice that stands |
+| **Choice**, **settings** | *choice*: what a member picked for one thing their node does (its mode, the kill switch), or its owner did for them in `config.json`; *settings*: what the node runs with, each the choice that stands, else the space's default, else the built-in one |
+| **Source** | whose word a setting is: the member's, `config.json`'s, the space's or the build's |
 | **Folder** | the files that make a machine a node of its space, with its member's choices and what it joins by |
 | **Joining**, **join record** | *joining*: a machine's way into a space by one join link, until it is in or it is over; *join record*: what it goes on from after a restart |
 | **Refused dial** | the far end answered, and doesn't know the link's secret. Not a link that doesn't come up |

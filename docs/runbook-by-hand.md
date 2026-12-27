@@ -47,7 +47,8 @@ names it.
 
 A node's settings go in `config.json`, one JSON object; a
 flag on `up` wins over it. `thinkpol config init`, as root, writes one with
-every key that has a default, and never over an existing one. For a device
+every key that has a default, but those the space can have one for, and never
+over an existing one. For a device
 (`-mode lan` for one that takes only the space's nodes into it), and for a server
 on its own host, with the switches its map may turn on:
 

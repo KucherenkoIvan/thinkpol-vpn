@@ -81,7 +81,7 @@
 // that runs closed off, which must still be given its transports.
 // `config init` ([InitConfig]) resolves the same document under its few
 // flags (-mode, -isolation, -allow, -transports: up's), and writes the result out whole, every key that has a
-// default shown, so it never replaces a file or, on Unix, where it is linked
+// default shown but those the space can have one for, so it never replaces a file or, on Unix, where it is linked
 // into place, leaves a part of one. `config check` reads the file and the
 // flags with up's own code, so the two refuse the same. What else reads the settings
 // reads them the same way, with no flag given (readOwnerSettings): rollback's next start, the crash trace's device

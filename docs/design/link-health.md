@@ -10,7 +10,7 @@ How a node judges its links and when it moves to another connection. Approved (o
 type Transport interface {
 	Name() string
 	Configure(options json.RawMessage) error // transports.<name>.options; the plugin validates
-	DefaultTiming() Timing // wakeup_limit_seconds and idle_check where the config sets none
+	DefaultTiming() Timing // wakeup_limit_seconds and idle_check where neither the config nor the space sets one
 	Dialer() Dialer
 	Listen(ctx context.Context, cfg ListenConfig, a Admission) (Listener, error)
 }
@@ -48,7 +48,7 @@ One loop per neighbour, on the dialing end:
 
 ## Configuration
 
-In `config.json` only; nothing of it is in the map. Core checks the file down to each `options` object and passes that, unread, to the transport's `Configure`; a refusal exits 78 naming the key.
+In `config.json`; the space can have a default for `link_redial_interval_ms`, `wakeup_limit_seconds` and `idle_check` ([configuration](configuration.md#defaults-from-the-space)), and nothing else of it is in the map. Core checks the file down to each `options` object and passes that, unread, to the transport's `Configure`; a refusal exits 78 naming the key.
 
 | Key | Type | Example | Default | Bounds, notes |
 |---|---|---|---|---|

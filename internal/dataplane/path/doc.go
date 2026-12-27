@@ -231,7 +231,8 @@
 // suspect at once.
 //
 // Idle: a link without an answer for I, drawn per wait from its
-// transport's range ([LinkOptions]: by default 8–24 s on reality, 5–14 s on udp),
+// transport's range ([LinkOptions]: by default 8–24 s on reality, 5–14 s on udp;
+// [Node.SetLinks] changes it while links are up),
 // turns suspect: one exchange per drawn wait, a dead idle link found
 // within I + T. A link is up from its first answer until it closes.
 // [Counters] counts liveness's own frames, probes, replies and close
