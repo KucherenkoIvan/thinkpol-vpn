@@ -1,6 +1,6 @@
 // Package wg runs the WireGuard devices (wireguard-go/device), one per
-// egress, which carry end-to-end sessions with peers (devices, exits).
-// WireGuard routes by allowed IPs, and two exits would both claim the
+// egress, which carry end-to-end sessions with peers (devices, exit nodes).
+// WireGuard routes by allowed IPs, and two exit nodes would both claim the
 // default route, so each egress gets a device of its own: the overlay
 // device for device-to-device peers and every peer that isn't a chain's
 // exit, and one device for each exit that a chain the routing rules use

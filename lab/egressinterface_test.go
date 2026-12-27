@@ -111,7 +111,7 @@ func membersLeaveByTheEgressInterface(t *testing.T, isolation string) {
 
 	makeInterface := startProvider(t, prov, s2)
 
-	space := &m0Space{builder: inet, spec: "/src/lab/maps/exitinterface.yaml", env: []string{
+	space := &m0Space{builder: inet, spec: "/src/lab/maps/egressinterface.yaml", env: []string{
 		"SERVER_1_IPV4=" + relay4.String(), "SERVER_2_IPV4=" + own4.String(),
 	}}
 	inet.MustExec(t, "sh", "-ec", `mkdir -p /tmp/m0 && cd /tmp/m0
@@ -290,7 +290,7 @@ func linkLeavesByTheEgressInterface(t *testing.T, isolation string) {
 	inet.MustExec(t, "sh", "-ec", `mkdir -p /tmp/m0 && cd /tmp/m0
 		tpol-admin space keygen -out keys >/dev/null
 		thinkpol keygen -out keys server-1 server-2 device-a >/dev/null
-		sed 's/transports: .*/transports: [udp]/; s/by_exit_interface: .*/by_exit_interface: [udp]/' /src/lab/maps/exitlink.yaml > only.yaml`)
+		sed 's/transports: .*/transports: [udp]/; s/by_egress_interface: .*/by_egress_interface: [udp]/' /src/lab/maps/exitlink.yaml > only.yaml`)
 	envelope, version := space.build(t)
 	for name, n := range map[string]*lab.Node{"server-1": s1, "server-2": s2, "device-a": devA} {
 		space.install(t, n, name, envelope)
@@ -317,7 +317,7 @@ func linkLeavesByTheEgressInterface(t *testing.T, isolation string) {
 	overlay := netip.AddrFrom4([4]byte{100, 64, 0, 1}) // server-2, first in the map
 
 	waitStatus(t, s2, mapApplied(version), activeLink("udp"), func(st nodeStatus) error {
-		if !strings.Contains(st.raw, "no exit interface to leave by") {
+		if !strings.Contains(st.raw, "no egress interface to leave by") {
 			return fmt.Errorf("no reason for the endpoint skipped in %s", st.raw)
 		}
 		return nil

@@ -20,7 +20,7 @@ import (
 )
 
 // recordPerPacket is a transport with its option coalesce off, set as an
-// operator's options are.
+// owner's options are.
 func recordPerPacket(t testing.TB) *Transport {
 	t.Helper()
 	tr := newTransport(Options{})

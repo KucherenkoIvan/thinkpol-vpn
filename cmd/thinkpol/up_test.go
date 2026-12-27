@@ -217,7 +217,7 @@ func TestUpRefusesBadFlags(t *testing.T) {
 		code int
 		want string
 	}{
-		"a mode of earlier builds":                    {[]string{"-mode", "auto"}, exitConfig, `flag -mode: "auto": want tunnel, network, server`},
+		"a mode of earlier builds":                    {[]string{"-mode", "auto"}, exitConfig, `flag -mode: "auto": want tunnel, lan, server`},
 		"a server without roles":                      {[]string{"-mode", "server", "-transports", "udp"}, exitConfig, "a server with no role listed"},
 		"a device disconnected without the local API": {[]string{"-connect=false", "-api-socket", ""}, exitConfig, "needs the local API"},
 		"a relative API socket":                       {nil, exitConfig, `API socket "api.sock": want an absolute path`},

@@ -182,7 +182,7 @@
 // nodes, or the peer itself for a direct link. Each relay knows only its
 // next hops toward either end. Device-to-device through a relay is a first
 // hop whose route delivers to the other device; a chain ru-entry → nl-exit
-// is the exit peer reached with ru-entry as its first hop, whose route leads
+// is the exit node peer reached with ru-entry as its first hop, whose route leads
 // to nl-exit. First hops and next hops come in priority order.
 //
 // # Liveness
@@ -344,7 +344,7 @@
 // A [Bind] serves one WireGuard device. Its endpoints are peers' node ids;
 // every batch WireGuard sends goes through one of the peer's first hops.
 // WireGuard's session is with the peer, not with the first hop, so
-// switching first hops (entries of a chain) keeps the exit and the
+// switching first hops (entry nodes of a chain) keeps the exit node and the
 // connections open through it. Traffic to an adjacent node stays on one of
 // its links: the lower node id keeps its link while it is up, the higher
 // sends where the lower's latest packet came from (else where its latest
@@ -405,7 +405,7 @@
 // its traffic onto another path of the map or keep it, as it can by dropping
 // packets; it can't add a path.
 //
-// # The fastest entry
+// # The fastest entry node
 //
 // With [Peer.Fastest] the device measures the whole round trip to the peer
 // through each first hop that works, with probes like those above, and puts the
@@ -417,12 +417,12 @@
 // the next link comes up. Everything else is as above: the hold-down, too, once
 // the fastest died and is back, but not while the link in use is as new.
 //
-// On such a list the device leads whatever the ids, or the exit would pull it
+// On such a list the device leads whatever the ids, or the exit node would pull it
 // back. A relay that several of the hops share has no order of its own either: it
 // keeps to the hop the device's latest probe came through, and the device sends
 // one as it starts. A probe that only
 // measures names its first hop, so relays don't take it for a switch and the
-// answer comes back the way the probe went. So the exit learns the entry's id
+// answer comes back the way the probe went. So the exit node learns the entry's id
 // even with relays in between, not its address.
 //
 // # MTU

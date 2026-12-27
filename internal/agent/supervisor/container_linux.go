@@ -43,7 +43,7 @@ import (
 //	    goto space_accept }
 //	  chain space_accept {
 //	    per family with egress: oifname <exit> meta nfproto <family> accept
-//	    per family granted that the exit doesn't carry:
+//	    per family granted that the egress interface doesn't carry:
 //	      meta nfproto <family> reject with icmpx no-route
 //	    drop }
 //	  chain input { hook input priority filter;
@@ -74,7 +74,7 @@ import (
 //	    per dial by the interface: daddr A meta l4proto <proto> th dport P drop
 //	    per family with egress: oifname <exit> meta nfproto <family> accept
 //	    per other dial: oifname <uplink> daddr A meta l4proto <proto> th dport P accept
-//	    with Options.EgressInterface, while there is an exit:
+//	    with Options.EgressInterface, while there is an egress interface:
 //	      oifname <uplink> meta l4proto != tcp meta mark != routetable.Mark accept
 //	    drop }
 //	  chain program_out {
@@ -99,7 +99,7 @@ import (
 // is dropped: it would leave with a member's address. A kernel tunnel's own
 // packets carry the socket of what it wraps, so by user a provider's WireGuard
 // packets around the worker's DNS questions are the worker's: they leave by the
-// uplink. The questions themselves have a mark (agent.WorkerConfig.ExitInterface),
+// uplink. The questions themselves have a mark (agent.WorkerConfig.EgressInterface),
 // which wrapping takes off, and never do. The kernel's ICMP errors to a site,
 // which take the main table's route, are dropped, and so is all else of a flow that
 // went by the egress interface: with the interface or the rules gone the kernel would
@@ -233,7 +233,7 @@ func (c *containerIsolation) close() error {
 	if c.s.opts.EgressInterface == "" {
 		return removeIsolation()
 	}
-	return buildContainerTable(containerState{exitInterface: c.s.opts.EgressInterface, uid: c.s.opts.UIDBase})
+	return buildContainerTable(containerState{egressInterface: c.s.opts.EgressInterface, uid: c.s.opts.UIDBase})
 }
 
 // containerCaps: NET_ADMIN for the table and routes, SETUID and SETGID to start the
@@ -305,8 +305,8 @@ var loopback = []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8"), netip.MustPa
 
 type containerState struct {
 	// uplink and exit are waysOut's; empty: no dials, no egress.
-	// exitInterface is Options.EgressInterface.
-	uplink, exit, exitInterface string
+	// egressInterface is Options.EgressInterface.
+	uplink, exit, egressInterface string
 
 	uid     uint32
 	workers int
@@ -322,7 +322,7 @@ type containerState struct {
 // containerState: the caller holds s.mu. The one worker is in slot 0 and so runs as
 // UIDBase: the table names that user before the worker runs.
 func (s *Supervisor) containerState() (containerState, error) {
-	st := containerState{uplink: s.uplink.Name, exit: s.exit.Name, exitInterface: s.opts.EgressInterface, uid: s.opts.UIDBase, workers: len(s.workers), maxFlows: s.maxFlows, egressAllowed: s.opts.EgressAllowed, programs: s.opts.ProgramUsers}
+	st := containerState{uplink: s.uplink.Name, exit: s.exit.Name, egressInterface: s.opts.EgressInterface, uid: s.opts.UIDBase, workers: len(s.workers), maxFlows: s.maxFlows, egressAllowed: s.opts.EgressAllowed, programs: s.opts.ProgramUsers}
 	if st.workers > 1 {
 		return st, fmt.Errorf("container isolation with %d workers", st.workers)
 	}
@@ -364,13 +364,13 @@ func buildContainerTable(st containerState) error {
 	}
 
 	fromSpace, toSpace := ifType(expr.MetaKeyIIFTYPE), ifType(expr.MetaKeyOIFTYPE)
-	if st.exitInterface != "" {
-		fromSpace = append(fromSpace, linkNot(expr.MetaKeyIIFNAME, st.exitInterface)...)
-		toSpace = append(toSpace, linkNot(expr.MetaKeyOIFNAME, st.exitInterface)...)
-		add(forward, all(fromSpace, linkExact(expr.MetaKeyOIFNAME, st.exitInterface), clampMSS())...)
-		add(input, drop(all(linkExact(expr.MetaKeyIIFNAME, st.exitInterface), pktTypeHost(), notLocalToIIF()))...)
-		add(input, drop(strays(st.exitInterface))...)
-		holdToExit(add, output, st.exitInterface)
+	if st.egressInterface != "" {
+		fromSpace = append(fromSpace, linkNot(expr.MetaKeyIIFNAME, st.egressInterface)...)
+		toSpace = append(toSpace, linkNot(expr.MetaKeyOIFNAME, st.egressInterface)...)
+		add(forward, all(fromSpace, linkExact(expr.MetaKeyOIFNAME, st.egressInterface), clampMSS())...)
+		add(input, drop(all(linkExact(expr.MetaKeyIIFNAME, st.egressInterface), pktTypeHost(), notLocalToIIF()))...)
+		add(input, drop(strays(st.egressInterface))...)
+		holdToExit(add, output, st.egressInterface)
 	}
 	add(prerouting, all(fromSpace, setMarkBit(spaceMark))...)
 	add(forward, drop(all(fromSpace, ctState(expr.CtStateBitINVALID|expr.CtStateBitUNTRACKED)))...)
@@ -430,7 +430,7 @@ func (st *containerState) addAccepts(add func(*nftables.Chain, ...expr.Any), spa
 	// First: the interface's own packets, let out by the uplink below, look like a
 	// udp dial's.
 	for _, d := range st.dials {
-		if !d.ByExitInterface {
+		if !d.ByEgressInterface {
 			continue
 		}
 		if st.exit != "" {
@@ -443,18 +443,18 @@ func (st *containerState) addAccepts(add func(*nftables.Chain, ...expr.Any), spa
 		case st.egress[i]:
 			add(space, all(linkExact(expr.MetaKeyOIFNAME, st.exit), nfprotoIs(fam), accept())...)
 			add(worker, all(linkExact(expr.MetaKeyOIFNAME, st.exit), nfprotoIs(fam), accept())...)
-		case st.granted[i] && (st.exit != "" || st.exitInterface != ""):
+		case st.granted[i] && (st.exit != "" || st.egressInterface != ""):
 			add(space, all(nfprotoIs(fam), noRoute())...)
 		}
 	}
 	add(space, drop(nil)...)
 	if st.uplink != "" {
 		for _, d := range st.dials {
-			if !d.ByExitInterface {
+			if !d.ByEgressInterface {
 				add(worker, all(linkExact(expr.MetaKeyOIFNAME, st.uplink), dialMatch(d), accept())...)
 			}
 		}
-		if st.exitInterface != "" && st.exit != "" {
+		if st.egressInterface != "" && st.exit != "" {
 			add(worker, all(linkExact(expr.MetaKeyOIFNAME, st.uplink), []expr.Any{
 				&expr.Meta{Key: expr.MetaKeyL4PROTO, Register: 1},
 				&expr.Cmp{Op: expr.CmpOpNeq, Register: 1, Data: []byte{unix.IPPROTO_TCP}},

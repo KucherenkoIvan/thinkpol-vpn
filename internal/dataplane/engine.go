@@ -22,8 +22,8 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
-// OverlayDevice has every peer that isn't the exit of a chain in use; such
-// exits get a device each.
+// OverlayDevice has every peer that isn't the exit node of a chain in use; such
+// exit nodes get a device each.
 const OverlayDevice = "overlay"
 
 var ErrEngineClosed = errors.New("dataplane: engine closed")
@@ -75,9 +75,9 @@ type EngineConfig struct {
 	// forward and NAT. Set it only where that stack does it safely: a server's
 	// worker, whose namespace the supervisor's tables confine.
 	Forward bool
-	// ExitInterface: an endpoint with ByExitInterface leaves by an interface of its
+	// EgressInterface: an endpoint with ByEgressInterface leaves by an interface of its
 	// own here. Without it such an endpoint is skipped.
-	ExitInterface bool
+	EgressInterface bool
 	// The engine owns RouteTable once NewEngine succeeds. Nil leaves the OS
 	// routing alone: servers' workers, tests, and platforms where the OS takes
 	// the routes with the TUN.
@@ -361,7 +361,7 @@ func (e *Engine) apply(ctx context.Context, s netmap.Section, mtu int) (Step, er
 // mtu 0 means mapMTU's, and followLinks is woken to raise it later if the
 // links allow more. The error is the overlay's: the section can't run here.
 func (e *Engine) configsOf(s netmap.Section, mtu int) (PathConfig, InboundConfig, OverlayConfig, error) {
-	pc := PathConfigFrom(s, e.cfg.Registry, e.cfg.ExitInterface)
+	pc := PathConfigFrom(s, e.cfg.Registry, e.cfg.EgressInterface)
 	in, b := AcceptedInbound(s, e.cfg.Registry, e.cfg.Space)
 	b.budgetAndDropTooSmall(&pc, nil)
 	if mtu == 0 {
@@ -516,7 +516,7 @@ type PeerStatus struct {
 	// FirstHop is zero before the first packet, and while no path to the peer
 	// works.
 	FirstHop netmap.NodeID
-	// Exit says the peer is the exit of a chain the routing rules use.
+	// Exit says the peer is the exit node of a chain the routing rules use.
 	Exit          bool
 	LastHandshake time.Time
 	// HandshakePendingSince is when the first initiation still unanswered was

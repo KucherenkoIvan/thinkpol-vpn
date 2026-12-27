@@ -34,7 +34,7 @@ commands:
   diag                     print a JSON snapshot of what the node changed on the host (root's names entry and other public addresses)
   disconnect               disconnect this device: take its data plane down (the service keeps running)
   keygen                   make nodes' keys, for a map built by hand
-  mode                     show or set what goes through the space: the internet too (tunnel), or its own machines alone (lan)
+  mode                     show or set what goes through the space: the internet too (tunnel), or only what goes to its nodes (lan)
   logs                     print the running node's in-memory log (root only)
   quit                     turn the kill switch off, disconnect this device and end the service, with traffic going direct; it stays down until thinkpol start or the machine's restart
   rollback                 after an agent died: remove what it left on this host (routes, leak guard, DNS changes, the kill switch) and record this boot disconnected; as root, refused (exit 75) while another thinkpol process holds the host
@@ -45,7 +45,7 @@ commands:
   spaces                   list the spaces this node is enrolled in
   split-tunnel             show or set what this device sends into the tunnel
   start                    start the installed service if it is down; after a quit it comes up disconnected; for the thinkpol group, no root needed
-  status                   show the running node's state: tunnel, relays that answer, health, links, peers
+  status                   show the running node's state: connection, relays that answer, health, links, peers
   up                       run this node from its keys, map and config.json
   version                  print the version
 ```
@@ -92,7 +92,7 @@ Errors: an extra argument is a usage error (exit 2).
 
 ### `up`
 
-Runs the node from [its files](configuration.md#four-places): a device's data plane, or a server's supervisor and workers. It also serves the local API unless `-api-socket` is empty. Its settings are `config.json`'s keys, each with a flag that overrides it ([Node keys](api-overview.md#node-keys)). Without a `config.json` it exits 78; `-no-config` runs on the built-in defaults instead (a tunnel device with both transports), and exits 78 beside a `config.json`.
+Runs the node from [its files](configuration.md#four-places): a device's data plane, or a server's supervisor and workers. It also serves the local API unless `-api-socket` is empty. Its settings are `config.json`'s keys, each with a flag that overrides it ([Node keys](api-overview.md#node-keys)). Without a `config.json` it exits 78; `-no-config` runs on the built-in defaults instead (a device in mode `tunnel`, with both transports), and exits 78 beside a `config.json`.
 
 Synopsis: `thinkpol up [-config file] [-data dir] [-cache dir] [-map file] [-no-config] [flags]`. `-h` prints every flag; a setting's help names its key:
 
@@ -105,10 +105,10 @@ A setting `up` can't run with exits 78, every fault of the file or of the flags 
 
 ```
 $ thinkpol up -mode bogus -log-level loud
-thinkpol up: /etc/thinkpol/config.json: flag -mode: "bogus": want tunnel, network, server
+thinkpol up: /etc/thinkpol/config.json: flag -mode: "bogus": want tunnel, lan, server
 flag -log-level: "loud": want debug, info, warn, error
 $ thinkpol up
-thinkpol up: no /etc/thinkpol/config.json: write one with `thinkpol config init -mode tunnel|network|server`, or run on the built-in defaults with `thinkpol up -no-config`
+thinkpol up: no /etc/thinkpol/config.json: write one with `thinkpol config init -mode tunnel|lan|server`, or run on the built-in defaults with `thinkpol up -no-config`
 ```
 
 So do `a device that starts disconnected needs the local API to connect: set an API socket` and `API socket %q: want an absolute path`.
@@ -125,9 +125,9 @@ time=2026-10-28T11:50:14.854Z level=INFO msg="tunnel running" service=thinkpol s
 
 Writes `config.json`, root's 0600, in a directory it makes if it is missing, with every key of its mode that has a default, and prints `wrote <path>`. It never replaces anything of that name (exit 1) and leaves nothing behind when it fails.
 
-Synopsis: `thinkpol config init [-config file] -mode tunnel|network|server [-roles list] [-transports list] [-isolation container|supervisor]`.
+Synopsis: `thinkpol config init [-config file] -mode tunnel|lan|server [-roles list] [-transports list] [-isolation container|supervisor]`.
 
-`tunnel` and `network` get both transports unless `-transports` names fewer. `server` needs `-roles` (`ingress`, `relay`, `egress`) and `-transports` given, and, outside a container, `-isolation supervisor`:
+`tunnel` and `lan` get both transports unless `-transports` names fewer. `server` needs `-roles` (`ingress`, `relay`, `egress`) and `-transports` given, and, outside a container, `-isolation supervisor`:
 
 ```
 $ sudo thinkpol config init -mode server -roles relay -transports reality
@@ -178,27 +178,27 @@ A device, stopped (alice):
 
 ```
 $ thinkpol status
-tunnel:           stopped
+connection:       stopped
 health:           down: stopped
 space:            740e402e696b17850eebc1d43a451bd1, map version 1793188210
 version:          v0.2.0
-split tunnel:     space (applies once the tunnel runs)
+split tunnel:     space (applies once connected)
 connect-on-boot:  off
-kill switch:      off, allow-LAN off
+kill switch:      off, local network off
 ```
 
 Running:
 
 ```
 $ thinkpol status
-tunnel:           running
+connection:       running
 reach:            2 of 2 relays, via relay-1
 health:           ok
 space:            740e402e696b17850eebc1d43a451bd1, map version 1793188210
 version:          v0.2.0
 split tunnel:     space
 connect-on-boot:  off
-kill switch:      off, allow-LAN off
+kill switch:      off, local network off
 links:
   relay-1  up 3m4s  rtt 27.6ms  reality
   relay-2  up 3m4s  rtt 31.4ms  reality (degraded: loss), udp (standby)
@@ -209,7 +209,7 @@ peers:
 dropped:   router.foreign_source 1
 ```
 
-`tunnel` is what the node's own side does:
+`connection` is what the node's own side does:
 
 - `stopped`: down on purpose, or the node isn't running;
 - `starting`: on its way up;
@@ -224,12 +224,12 @@ A server (root), which knows its nodes by id only:
 
 ```
 $ thinkpol status
-tunnel:   serving
-health:   ok
-space:    740e402e696b17850eebc1d43a451bd1, map version 1793188210
-version:  v0.2.0
-worker:   ready 1h0m0s ago
-uplink:   eth0, ipv4 on, ipv6 off, forwarding on/on
+connection:  serving
+health:      ok
+space:       740e402e696b17850eebc1d43a451bd1, map version 1793188210
+version:     v0.2.0
+worker:      ready 1h0m0s ago
+uplink:      eth0, ipv4 on, ipv6 off, forwarding on/on
 listeners:
   reality  routed 12, unauthenticated 3
 links:
@@ -259,7 +259,7 @@ Other lines appear when they apply:
 
 - the schema's own field names, snake_case, the same as the local API's `Status`, so the tray reading the API and a script reading the CLI see the same names;
 - every field present: an unset one as its zero value, or `null` for a message (`data_plane` while the data plane is down, `uplink` on a device, a peer's `last_handshake` before the first, a neighbor's `up_since` while it is down; a link's `diag` is `{}` on a transport that shows nothing, and `reality`'s has no `resent_share` before its first judged window or where the OS gives no counters);
-- `schema_version` (6: 6 renamed `rule_preset` and `rule_preset_unavailable` to `split_tunnel` and `split_tunnel_unavailable`, with new values, 5 replaced a neighbor's `redials_tried`, `redials_moved` and `redials_kept` with `redials`, 4 renamed `connection` to `tunnel`, with new values), the CLI's own, in every document whatever the service sent: bumped when a field is removed or renamed or changes type or meaning, not when one is added; a link's `diag` keys are its transport's, and renaming a built-in transport's key bumps it. Enumerated values (enums, health problems) may grow without a bump, and counters come and go (a missing one is 0). With a service older than the CLI, a field the service never sends reads as its zero value under the CLI's version;
+- `schema_version` (7: 7 gave fields the glossary's words, such as `tunnel` to `connection` and `programs` to `plugins`, 6 renamed `rule_preset` and `rule_preset_unavailable` to `split_tunnel` and `split_tunnel_unavailable`, with new values, 5 replaced a neighbor's `redials_tried`, `redials_moved` and `redials_kept` with `redials`, 4 renamed `connection` to `tunnel`, with new values), the CLI's own, in every document whatever the service sent: bumped when a field is removed or renamed or changes type or meaning, not when one is added; a link's `diag` keys are its transport's, and renaming a built-in transport's key bumps it. Enumerated values (enums, health problems) may grow without a bump, and counters come and go (a missing one is 0). With a service older than the CLI, a field the service never sends reads as its zero value under the CLI's version;
 - enum values in lower snake_case without their type's prefix, as the text view spells them (`running`, `ok`, `device`; the zero value is `unspecified`); otherwise protojson's value spelling: 64-bit integers as strings, timestamps in RFC 3339 UTC, durations as seconds with 0, 3, 6 or 9 fractional digits, as protojson writes them (`"3s"`, `"3.200s"`, `"0.027600s"`); an enum value the CLI's schema doesn't know (a newer service's) is `unknown`, as in the text view;
 - two-space indent, the same bytes for the same state; with `-watch`, one compact object per line (NDJSON), for line readers.
 
@@ -269,7 +269,7 @@ Other lines appear when they apply:
   "space_id": "740e402e696b17850eebc1d43a451bd1",
   "map_version": "1793188210",
   "removed": false,
-  "tunnel": "running",
+  "connection": "running",
   "retrying": false,
   "health": {
     "level": "ok",
@@ -348,14 +348,14 @@ Other lines appear when they apply:
   "connect_on_boot": false,
   "last_run_crashed": false,
   "last_run_unreadable": false,
-  "route_scope": "all",
+  "route_scope": "tunnel",
   "reach": { "relays_up": 1, "relays": 1, "via": "relay-1" },
   "data_plane_error": "",
-  "schema_version": 6
+  "schema_version": 7
 }
 ```
 
-The health problem vocabulary (`internal/agent/status.go`): `stopped`, `removed_from_space`, `mode_mismatch` (the map makes a node run in device mode a server, or the reverse: it runs nothing of the map), `transport_not_allowed` and `role_not_allowed` (the map asks for a transport or a role `config.json` doesn't list, so it isn't used; `health.not_allowed` names each, and the text view prints them beside the problem), `transport_program_down` (a transport's program doesn't run and is started again; `health.programs_down` has each with its reason: `refused`, `no_start`, `exited`, `no_answer`), `starting`, `retrying`, `apply_failed`, `no_link_up`, `neighbor_down`, `entries_skipped`, `worker_down`, `worker_restarted`, `links_rejected`, `egress_interface_down` (`server.egress.interface` is missing, down or can't be routed to: members have no internet; `uplink.error` says which), `split_tunnel_unavailable`, `split_tunnel_not_enforced` (laying out the stored split tunnel failed before the router took it, and is retried: the router keeps the one it had meanwhile), `split_tunnel_incomplete` (the router enforces the stored one, but laying out the rest of it, an exit's device or the OS routing table, failed and is retried), `rule_chain_unavailable` (a rule names a chain this device doesn't have, or whose exit it can't use: what the rule matches is blocked), `route_table_not_enforced`, `policy_rules_ahead`, `overlay_routes_ahead`, `ipv6_guard_not_enforced`, `ipv6_guard_unsupported`, `dns_not_protected`, `dns_upstreams_stale`, `dns_upstream_refused`, `dns_no_upstream`, `space_names_not_resolved` (mode `network`: the OS couldn't be given the node's resolver for the space's names, or ignores it, as Windows does under Group Policy's own name rules, RR83), `exit_no_handshake`. `dns_not_protected` comes with its causes, `health.dns_causes` (owner, 2026-11-29): short texts for a person, each one thing the user may fix, e.g. `DNS set by hand on "Wi-Fi"`, `another resolver takes names under corp.example.net ("Corp VPN")`, `another resolver takes every name (/etc/resolver)`, `the DNS override on "Wi-Fi" didn't hold`, `systemd-resolved link eth1 has domain ~example.net`, `systemd-resolved has global domain ~example.net`, `rewriting /etc/resolv.conf failed`, `pointing the system's DNS at the node failed`; a failure the OS adapter doesn't name is `unexpected, the service's log says more`. A cause names a network service by its name in the network settings, quoted, as Go quotes strings (a label the user typed may hold anything; what acts on a terminal is escaped besides, as in every string the API sends), a link by its interface name, and match domains (the first three of a longer list, each cut to 64 bytes, then how many more); never a DNS server's address, which stays in the service's log. A match domain may be a reverse zone (`2.0.192.in-addr.arpa`): it names a range of addresses another resolver answers for, never the address of a server. The text view prints them beside the problem, `degraded: dns_not_protected (DNS set by hand on "Wi-Fi"; …)`. While pointing the OS at the node fails part way, `dns_upstreams_stale` may stand beside it: the failure's causes and what the OS configuration still says of itself are both reported. The list is free-form text and may grow; a script branches on the problem code, not on a cause. A device in `network` mode never raises `dns_not_protected`: the OS gets the node's resolver for the space's names alone, every other name staying with the OS's resolvers ([routing](routing.md#overlay-only-routes)). A dialed node that never linked is listed as a neighbor, down, once a dial attempt has failed or the path layer's dial timeout (6 s) has passed since the dial started: `no_link_up` when no other neighbor is up, `neighbor_down` when another one is. `dns_no_upstream` also covers an OS that names no DNS server now (the resolver keeps asking the previous ones), and isn't raised beside `dns_upstreams_stale`. `exit_no_handshake` is an exit the device routes through (the exit of a chain its rules use), directly or behind a relay, that has left a WireGuard handshake initiation unanswered for 15 s (three of WireGuard's initiations, 5 s apart) while its first hop was up: down when the exit of the chain carrying either address family's background (`/0`) route is unanswered (a chain has one exit, so none of its exits answers), degraded for any other exit unanswered. The background route is the action with the most addresses in its family, not necessarily the default rule's: rules before it may take every address. Only a completed handshake clears it, even if the device goes idle after. While the exit's first hop is down only `no_link_up` or `neighbor_down` is raised, and when it comes back the 15 s start over from the first initiation sent since, never from one pending from before: an exit sent no initiation since its first hop came up (WireGuard stops retrying 90 s after traffic stops) isn't graded until one is, and then from that one. An exit nothing was sent to isn't graded, nor is any peer that isn't an exit (RR48).
+The health problem vocabulary (`internal/agent/status.go`): `stopped`, `removed_from_space`, `mode_mismatch` (the map makes a node run in device mode a server, or the reverse: it runs nothing of the map), `transport_not_allowed` and `role_not_allowed` (the map asks for a transport or a role `config.json` doesn't list, so it isn't used; `health.rejected` names each, and the text view prints them beside the problem), `transport_plugin_down` (a plugin doesn't run and is started again; `health.plugins_down` has each with its reason: `refused`, `no_start`, `exited`, `no_answer`), `starting`, `retrying`, `apply_failed`, `no_link_up`, `neighbor_down`, `entries_skipped`, `worker_down`, `worker_restarted`, `links_refused`, `egress_interface_down` (`server.egress.interface` is missing, down or can't be routed to: members have no internet; `uplink.error` says which), `split_tunnel_unavailable`, `split_tunnel_not_enforced` (laying out the stored split tunnel failed before the router took it, and is retried: the router keeps the one it had meanwhile), `split_tunnel_incomplete` (the router enforces the stored one, but laying out the rest of it, an exit node's device or the OS routing table, failed and is retried), `rule_chain_unavailable` (a rule names a chain this device doesn't have, or whose exit node it can't use: what the rule matches is blocked), `route_table_not_enforced`, `policy_rules_ahead`, `overlay_routes_ahead`, `ipv6_guard_not_enforced`, `ipv6_guard_unsupported`, `dns_not_protected`, `dns_upstreams_stale`, `dns_upstream_refused`, `dns_no_upstream`, `space_names_not_resolved` (mode `lan`: the OS couldn't be given the node's resolver for the space's names, or ignores it, as Windows does under Group Policy's own name rules, RR83), `exit_node_no_handshake`. `dns_not_protected` comes with its causes, `health.dns_causes` (owner, 2026-11-29): short texts for a person, each one thing the user may fix, e.g. `DNS set by hand on "Wi-Fi"`, `another resolver takes names under corp.example.net ("Corp VPN")`, `another resolver takes every name (/etc/resolver)`, `the DNS override on "Wi-Fi" didn't hold`, `systemd-resolved link eth1 has domain ~example.net`, `systemd-resolved has global domain ~example.net`, `rewriting /etc/resolv.conf failed`, `pointing the system's DNS at the node failed`; a failure the OS adapter doesn't name is `unexpected, the service's log says more`. A cause names a network service by its name in the network settings, quoted, as Go quotes strings (a label the user typed may hold anything; what acts on a terminal is escaped besides, as in every string the API sends), a link by its interface name, and match domains (the first three of a longer list, each cut to 64 bytes, then how many more); never a DNS server's address, which stays in the service's log. A match domain may be a reverse zone (`2.0.192.in-addr.arpa`): it names a range of addresses another resolver answers for, never the address of a server. The text view prints them beside the problem, `degraded: dns_not_protected (DNS set by hand on "Wi-Fi"; …)`. While pointing the OS at the node fails part way, `dns_upstreams_stale` may stand beside it: the failure's causes and what the OS configuration still says of itself are both reported. The list is free-form text and may grow; a script branches on the problem code, not on a cause. A device in mode `lan` never raises `dns_not_protected`: the OS gets the node's resolver for the space's names alone, every other name staying with the OS's resolvers ([routing](routing.md#mode-lan)). A dialed node that never linked is listed as a neighbor, down, once a dial attempt has failed or the path layer's dial timeout (6 s) has passed since the dial started: `no_link_up` when no other neighbor is up, `neighbor_down` when another one is. `dns_no_upstream` also covers an OS that names no DNS server now (the resolver keeps asking the previous ones), and isn't raised beside `dns_upstreams_stale`. `exit_node_no_handshake` is an exit node the device routes through (the exit node of a chain its rules use), directly or behind a relay, that has left a WireGuard handshake initiation unanswered for 15 s (three of WireGuard's initiations, 5 s apart) while its first hop was up: down when the exit node of the chain carrying either address family's background (`/0`) route is unanswered (a chain has one exit node, so none of its exit nodes answers), degraded for any other exit node unanswered. The background route is the action with the most addresses in its family, not necessarily the default rule's: rules before it may take every address. Only a completed handshake clears it, even if the device goes idle after. While the exit node's first hop is down only `no_link_up` or `neighbor_down` is raised, and when it comes back the 15 s start over from the first initiation sent since, never from one pending from before: an exit node sent no initiation since its first hop came up (WireGuard stops retrying 90 s after traffic stops) isn't graded until one is, and then from that one. An exit node nothing was sent to isn't graded, nor is any peer that isn't an exit node (RR48).
 
 #### `connect` and `disconnect`
 
@@ -363,7 +363,7 @@ Bring a device's data plane up or down. The service keeps running and keeps foll
 
 ```
 $ thinkpol connect
-tunnel:           running
+connection:       running
 reach:            1 of 1 relays
 health:           ok
 …
@@ -371,7 +371,7 @@ health:           ok
 
 ```
 $ thinkpol disconnect
-tunnel:           stopped
+connection:       stopped
 health:           down: stopped
 …
 ```
@@ -399,7 +399,7 @@ Shows or sets what a device sends into the tunnel: `space` (what the space's rul
 
 ```
 $ thinkpol split-tunnel space
-tunnel:       running
+connection:   running
 health:       ok
 …
 split tunnel: space
@@ -445,16 +445,16 @@ Writes a JSON snapshot of the node's state and of what it changed on the host. I
 |---|---|---|
 | `-o` | `-` | write to this file, mode 0600, written beside it and renamed over it; `-` (or empty) prints it |
 
-The JSON is part of the v1 contract, at `schema_version` 6 (above), in the same convention as `status -json` (above): the schema's snake_case names, every field present, an unset one as its zero value or null, the same bytes for the same state; its `status` is the service's, and the top-level `schema_version` is the CLI's, as in `status -json`. A part the agent couldn't read has only `unreadable` set. Root and the service's user get everything. The group gets `host_parts: false`, with the routes, policy rules, guard, kill switch and DNS marked unreadable. The group's snapshot, abridged:
+The JSON is part of the v1 contract, at `schema_version` 7 (above), in the same convention as `status -json` (above): the schema's snake_case names, every field present, an unset one as its zero value or null, the same bytes for the same state; its `status` is the service's, and the top-level `schema_version` is the CLI's, as in `status -json`. A part the agent couldn't read has only `unreadable` set. Root and the service's user get everything. The group gets `host_parts: false`, with the routes, policy rules, guard, kill switch and DNS marked unreadable. The group's snapshot, abridged:
 
 ```json
 {
-  "schema_version": 6,
+  "schema_version": 7,
   "taken_at": "2026-10-28T11:50:23.009313333Z",
   "os": "linux",
   "agent_version": "dev",
   "host_parts": false,
-  "status": { "mode": "device", "space_id": "740e402e696b17850eebc1d43a451bd1", "map_version": "1793188210", "tunnel": "running", "…": "…" },
+  "status": { "mode": "device", "space_id": "740e402e696b17850eebc1d43a451bd1", "map_version": "1793188210", "connection": "running", "…": "…" },
   "tun": { "unreadable": "", "name": "thinkpol0", "index": 11, "mtu": 1328, "up": true, "running": true,
             "addresses": ["100.64.0.2/10", "fded:8bed:923::2/48", "fe80::21e2:a03c:5b23:ce92/64"] },
   "last_apply": {
@@ -716,7 +716,7 @@ Not root: `rollback changes the host's routing, firewall and resolvers: run it a
 
 ### `keygen`
 
-Makes nodes' keys, for a space without a controller (`docs/runbook-pre-controller.md`). Keys are never replaced. Synopsis: `thinkpol keygen [-out dir] <name>...`; `-out` (default `keys`) is the directory for `<name>.key` and `<name>.pub`, both 0600. The space's keys, its maps and lists are made with `tpol-admin` ([thinkpol-admin](https://github.com/KucherenkoIvan/thinkpol-admin), "Maps by hand").
+Makes nodes' keys, for a space without an admin app (`docs/runbook-by-hand.md`). Keys are never replaced. Synopsis: `thinkpol keygen [-out dir] <name>...`; `-out` (default `keys`) is the directory for `<name>.key` and `<name>.pub`, both 0600. The space's keys, its maps and lists are made with `tpol-admin` ([thinkpol-admin](https://github.com/KucherenkoIvan/thinkpol-admin), "Maps by hand").
 
 ```
 $ thinkpol keygen -out keys server-1 device-a
@@ -782,7 +782,7 @@ Refusals travel as go-kernel domain error codes over gRPC status codes. The clie
 | `not_running` | Unavailable | the node is not running |
 | `split_tunnel_unavailable` | FailedPrecondition | this space can't build that split tunnel (no chain, or no domestic list): it is kept, and enforced failing closed |
 | `split_tunnel_not_enforced` | FailedPrecondition | the choice is stored, but laying it out failed before the router took it: the router keeps the split tunnel it had until a retry succeeds (see the status) |
-| `split_tunnel_incomplete` | FailedPrecondition | the choice is stored and in place, but laying out the rest of it (an exit's device or the OS routing table) failed: retrying (see the status) |
+| `split_tunnel_incomplete` | FailedPrecondition | the choice is stored and in place, but laying out the rest of it (an exit node's device or the OS routing table) failed: retrying (see the status) |
 | `unknown_split_tunnel` | InvalidArgument | no such split tunnel: space, off or domestic-direct |
 | `map_refused` | FailedPrecondition | not a map this node can use: another space's, or damaged |
 | `map_not_newer` | FailedPrecondition | the node has a newer map, or another one with the same version |
@@ -796,17 +796,17 @@ Refusals travel as go-kernel domain error codes over gRPC status codes. The clie
 
 - `mode`: `device` or `server` (`unspecified`, not set, is never reported);
 - `space_id`, `map_version`, `removed`;
-- `tunnel`: `stopped`, `starting`, `running`, `retrying`, `removed` or `serving`;
+- `connection`: `stopped`, `starting`, `running`, `retrying`, `removed` or `serving`;
 - `reach`: how many of a device's relays answer, of how many, and the one carrying the background traffic; null on a server and while the data plane is down;
 - `retrying`;
-- `health`: a level (`ok`, `degraded`, `down`), its problems, `dns_causes`, why `dns_not_protected` (empty without it; owner, 2026-11-29), and `not_allowed`, what of the map `config.json` doesn't allow (`item`, `reason`);
+- `health`: a level (`ok`, `degraded`, `down`), its problems, `dns_causes`, why `dns_not_protected` (empty without it; owner, 2026-11-29), and `rejected`, what of the map `config.json` doesn't allow (`item`, `reason`);
 - `data_plane`: MTU, IPv6 and why it is off, last Apply error, peers, neighbors and their links, egresses, skipped entries, listeners, and counters by name; a server's is its worker's report, null with `data_plane_error` (`no_answer`, `bad_report`) when a ready worker gives none;
 - `workers`, `public_listeners`, `uplink`: on a server;
-- `split_tunnel`, `rules_enforced`, `split_tunnel_unavailable`, `connect_on_boot`: a device's toggles (TP-048 adds the kill switch and allow-LAN here); `rules_enforced` is set only while the data plane's router enforces `split_tunnel` (unset while stopped, and while the router still enforces the one it had; a router that enforces it while the rest of its layout is retried leaves it set, with the problem `split_tunnel_incomplete`);
+- `split_tunnel`, `rules_enforced`, `split_tunnel_unavailable`, `connect_on_boot`: a device's toggles (TP-048 adds the kill switch and `local-network` here); `rules_enforced` is set only while the data plane's router enforces `split_tunnel` (unset while stopped, and while the router still enforces the one it had; a router that enforces it while the rest of its layout is retried leaves it set, with the problem `split_tunnel_incomplete`);
 - `maps_refused`, `last_run_crashed`, `last_run_unreadable`;
 - `agent_version`: the running agent's `thinkpol version` (TP-298), empty from an older agent;
 - `space_name`; `address_rules`: the member's own (TP-371);
-- `route_scope`: `all` for a device in `tunnel` mode, `overlay` in `network` mode, the member's choice over `config.json`'s (TP-296: the route table takes the other nodes' overlay addresses alone, the rules and the split tunnel route nothing, names outside the space resolve direct, the kill switch isn't applied and there is no IPv6 leak guard); `unspecified` on a server;
+- `route_scope`: `tunnel` or `lan`, a device's mode: the member's choice over `config.json`'s (TP-296: in `lan` the route table takes the other nodes' overlay addresses alone, the rules and the split tunnel route nothing, names outside the space resolve direct, the kill switch isn't applied and there is no IPv6 leak guard); `unspecified` on a server;
 - no `schema_version` on the wire: the CLI's JSON adds its own (the localapi package doc's "JSON").
 
 `data_plane` also has `interface`, the TUN's name.
@@ -815,4 +815,4 @@ Nothing in it is a public address, a key or a secret. Nodes and spaces are opaqu
 
 ### `Diagnostics`
 
-`schema_version` (5, the service's; `diag`'s JSON says the CLI's), `taken_at`, `os`, `agent_version`, `host_parts`, `status`, `tun`, `last_apply`, `routes`, `policy_rules`, `guard`, `kill_switch`, `dns`, `service_drop_ins`, `service` (Windows: what its service manager has of the service), `last_run`. `routes`, `policy_rules`, `guard`, `kill_switch` and `dns` are host parts: root's only, because they name public addresses (`kill_switch` gives its sets' sizes, not their entries); `last_run` is root's too. The schema version is bumped when a field is removed or renamed or changes type or meaning. An added field doesn't bump it.
+`schema_version` (7, the service's; `diag`'s JSON says the CLI's), `taken_at`, `os`, `agent_version`, `host_parts`, `status`, `tun`, `last_apply`, `routes`, `policy_rules`, `guard`, `kill_switch`, `dns`, `service_drop_ins`, `service` (Windows: what its service manager has of the service), `last_run`. `routes`, `policy_rules`, `guard`, `kill_switch` and `dns` are host parts: root's only, because they name public addresses (`kill_switch` gives its sets' sizes, not their entries); `last_run` is root's too. The schema version is bumped when a field is removed or renamed or changes type or meaning. An added field doesn't bump it.

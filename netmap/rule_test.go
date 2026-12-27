@@ -77,7 +77,7 @@ func TestReadersKeepRulesTheyCannotEnforce(t *testing.T) {
 		&netmapv1.Rule{Match: netmapv1.MatchKind_MATCH_KIND_CIDR, Value: "198.51.100.7/24", Action: 300},
 		&netmapv1.Rule{Match: netmapv1.MatchKind_MATCH_KIND_GEOIP, Value: "NOT A NAME", Action: netmapv1.ActionKind_ACTION_KIND_CHAIN, Chain: "nowhere"},
 	)
-	pb.Chains = append(pb.Chains, &netmapv1.Chain{Name: "Odd Name", Exit: []byte{9, 9, 9, 9, 9, 9, 9, 9}})
+	pb.Chains = append(pb.Chains, &netmapv1.Chain{Name: "Odd Name", ExitNode: []byte{9, 9, 9, 9, 9, 9, 9, 9}})
 	got, err := sectionFromProto(pb)
 	if err == nil {
 		err = got.wellFormed()

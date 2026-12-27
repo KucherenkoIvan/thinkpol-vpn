@@ -114,10 +114,10 @@ func startDevice(t *testing.T, s *testSpace, reg *transport.Registry, connect bo
 	return d
 }
 
-func (d *deviceNode) tunnel(t *testing.T, want Tunnel) Status {
+func (d *deviceNode) tunnel(t *testing.T, want ConnectionState) Status {
 	t.Helper()
 	var st Status
-	soon(t, func() bool { st = d.node.Status(); return st.Tunnel == want })
+	soon(t, func() bool { st = d.node.Status(); return st.Connection == want })
 	return st
 }
 
@@ -125,7 +125,7 @@ func (d *deviceNode) tunnel(t *testing.T, want Tunnel) Status {
 // before that isn't answered, nor held against the exit.
 func (d *deviceNode) linked(t *testing.T) {
 	t.Helper()
-	d.tunnel(t, TunnelRunning)
+	d.tunnel(t, ConnectionRunning)
 	soon(t, func() bool {
 		return slices.ContainsFunc(neighborsOf(d.node.Status()), func(n path.NeighborStatus) bool { return n.Up })
 	})
@@ -142,7 +142,7 @@ func TestADeviceConnectsAndDisconnects(t *testing.T) {
 		ctx := context.Background()
 
 		// Started disconnected: nothing runs, the maps are followed.
-		st := b.tunnel(t, TunnelStopped)
+		st := b.tunnel(t, ConnectionStopped)
 		if st.DataPlane != nil || st.Mode != ModeDevice || st.Space != s.id || st.MapVersion != 1 {
 			t.Fatalf("status %+v", st)
 		}
@@ -158,7 +158,7 @@ func TestADeviceConnectsAndDisconnects(t *testing.T) {
 		if err := b.node.Connect(ctx); err != nil {
 			t.Fatal(err)
 		}
-		st = b.tunnel(t, TunnelRunning)
+		st = b.tunnel(t, ConnectionRunning)
 		if st.DataPlane == nil || !st.DataPlane.IPv6 || len(st.DataPlane.Peers) != 1 || st.DataPlane.Peers[0].ID != s.a.ID {
 			t.Fatalf("data plane %+v", st.DataPlane)
 		}
@@ -172,7 +172,7 @@ func TestADeviceConnectsAndDisconnects(t *testing.T) {
 		if err := b.node.Disconnect(ctx); err != nil {
 			t.Fatal(err)
 		}
-		if st := b.node.Status(); st.Tunnel != TunnelStopped || st.DataPlane != nil {
+		if st := b.node.Status(); st.Connection != ConnectionStopped || st.DataPlane != nil {
 			t.Fatalf("after Disconnect: %+v", st)
 		}
 		if b.answered(b4, a4, 500*time.Millisecond) {
@@ -185,7 +185,7 @@ func TestADeviceConnectsAndDisconnects(t *testing.T) {
 		if err := b.node.Connect(ctx); !errors.As(err, &se) || se.Step != StepTUN {
 			t.Fatalf("got %v, want a StartError at %s", err, StepTUN)
 		}
-		b.tunnel(t, TunnelStopped)
+		b.tunnel(t, ConnectionStopped)
 
 		// Back up on the latest map.
 		b.maps <- s.build(t, 3)
@@ -199,24 +199,24 @@ func TestADeviceConnectsAndDisconnects(t *testing.T) {
 		// Removed while connected: it waits, and is back with the next map
 		// that has it.
 		b.maps <- s.buildWithout(t, 4, s.b)
-		soon(t, func() bool { st = b.node.Status(); return st.MapVersion == 4 && st.Tunnel == TunnelRemoved })
+		soon(t, func() bool { st = b.node.Status(); return st.MapVersion == 4 && st.Connection == ConnectionRemoved })
 		if !st.Removed || st.DataPlane != nil || !slices.Contains(st.Health().Problems, ProblemRemoved) {
 			t.Fatalf("removed: %+v", st)
 		}
 		b.maps <- s.build(t, 5)
-		b.tunnel(t, TunnelRunning)
+		b.tunnel(t, ConnectionRunning)
 		b.ping(t, b4, a4)
 		// Up each time it came up, on the map it came up on; nothing for the
 		// start that failed.
-		b.events.are(t, Event{EventTunnelRunning, 2}, Event{EventTunnelRunning, 3},
-			Event{EventRemovedFromSpace, 4}, Event{EventBackInSpace, 5}, Event{EventTunnelRunning, 5})
+		b.events.are(t, Event{EventConnected, 2}, Event{EventConnected, 3},
+			Event{EventRemovedFromSpace, 4}, Event{EventBackInSpace, 5}, Event{EventConnected, 5})
 
 		// Stopped, it says so.
 		b.stop()
 		if err := <-b.done; err != nil {
 			t.Fatal(err)
 		}
-		if st := b.node.Status(); st.Tunnel != TunnelStopped || st.DataPlane != nil {
+		if st := b.node.Status(); st.Connection != ConnectionStopped || st.DataPlane != nil {
 			t.Fatalf("stopped: %+v", st)
 		}
 		b.done <- nil // for the cleanup
@@ -237,7 +237,7 @@ func TestStatusIsWholeWhileTheDataPlaneStops(t *testing.T) {
 
 	type view struct {
 		version   uint64
-		tunnel    Tunnel
+		tunnel    ConnectionState
 		removed   bool
 		dataPlane bool
 		retrying  bool
@@ -248,7 +248,7 @@ func TestStatusIsWholeWhileTheDataPlaneStops(t *testing.T) {
 		t.Helper()
 		for start := time.Now(); ; {
 			st := b.node.Status()
-			v := view{st.MapVersion, st.Tunnel, st.Removed, st.DataPlane != nil, st.Retrying}
+			v := view{st.MapVersion, st.Connection, st.Removed, st.DataPlane != nil, st.Retrying}
 			seen[v]++
 			if v == want {
 				return
@@ -258,8 +258,8 @@ func TestStatusIsWholeWhileTheDataPlaneStops(t *testing.T) {
 			}
 		}
 	}
-	running, removed := view{1, TunnelRunning, false, true, false}, view{2, TunnelRemoved, true, false, false}
-	back, stopped := view{3, TunnelRunning, false, true, false}, view{3, TunnelStopped, false, false, false}
+	running, removed := view{1, ConnectionRunning, false, true, false}, view{2, ConnectionRemoved, true, false, false}
+	back, stopped := view{3, ConnectionRunning, false, true, false}, view{3, ConnectionStopped, false, false, false}
 	readUntil(running)
 	clear(seen) // the start's
 	b.maps <- s.buildWithout(t, 2, s.b)
@@ -298,11 +298,11 @@ func TestARemovedDeviceConnectsOnceBack(t *testing.T) {
 		if err := b.node.Connect(ctx); err != nil {
 			t.Fatal(err)
 		}
-		if st := b.node.Status(); st.Tunnel != TunnelRemoved {
+		if st := b.node.Status(); st.Connection != ConnectionRemoved {
 			t.Fatalf("status %+v", st)
 		}
 		b.maps <- s.build(t, 2)
-		st := b.tunnel(t, TunnelRunning)
+		st := b.tunnel(t, ConnectionRunning)
 		if st.Mode != ModeDevice || st.Removed || st.MapVersion != 2 {
 			t.Fatalf("status %+v", st)
 		}
@@ -312,7 +312,7 @@ func TestARemovedDeviceConnectsOnceBack(t *testing.T) {
 		if got := b.log.String(); strings.Count(got, "back in space") != 1 {
 			t.Errorf("log %q", got)
 		}
-		b.events.are(t, Event{EventRemovedFromSpace, 1}, Event{EventBackInSpace, 2}, Event{EventTunnelRunning, 2})
+		b.events.are(t, Event{EventRemovedFromSpace, 1}, Event{EventBackInSpace, 2}, Event{EventConnected, 2})
 	})
 }
 
@@ -329,12 +329,12 @@ func TestARouteTableNotEnforcedIsAnEvent(t *testing.T) {
 				p.NewRouteTable = func(*slog.Logger, routetable.Guard) (RouteEnforcer, error) { return table, nil }
 			},
 		})
-		b.tunnel(t, TunnelRunning)
+		b.tunnel(t, ConnectionRunning)
 		table.mu.Lock()
 		table.failing = 2
 		table.mu.Unlock()
 		b.maps <- s.build(t, 2)
-		b.events.are(t, Event{EventTunnelRunning, 1}, Event{EventRouteTableNotEnforced, 2})
+		b.events.are(t, Event{EventConnected, 1}, Event{EventRouteTableNotEnforced, 2})
 		b.applied(t, 2)
 	})
 }
@@ -352,18 +352,18 @@ func TestARouteTableNotEnforcedIsToldAgainAfterItRecovered(t *testing.T) {
 				p.NewRouteTable = func(*slog.Logger, routetable.Guard) (RouteEnforcer, error) { return table, nil }
 			},
 		})
-		b.tunnel(t, TunnelRunning)
+		b.tunnel(t, ConnectionRunning)
 		// Each flip lands as the map's Apply enforces, before the publish
 		// after it; the runner takes the maps in order.
 		table.breakAtNextEnforce(true)
 		b.maps <- s.build(t, 2)
-		b.events.are(t, Event{EventTunnelRunning, 1}, Event{EventRouteTableNotEnforced, 2})
+		b.events.are(t, Event{EventConnected, 1}, Event{EventRouteTableNotEnforced, 2})
 		table.breakAtNextEnforce(false)
 		b.maps <- s.build(t, 3)
 		soon(t, func() bool { st := b.node.Status(); return st.MapVersion == 3 && st.DataPlane.RouteTable.Error == "" })
 		table.breakAtNextEnforce(true)
 		b.maps <- s.build(t, 4)
-		b.events.are(t, Event{EventTunnelRunning, 1}, Event{EventRouteTableNotEnforced, 2}, Event{EventRouteTableNotEnforced, 4})
+		b.events.are(t, Event{EventConnected, 1}, Event{EventRouteTableNotEnforced, 2}, Event{EventRouteTableNotEnforced, 4})
 	})
 }
 
@@ -382,20 +382,20 @@ func TestAStoppedNodeReadsDisconnected(t *testing.T) {
 			t.Fatal("the first start didn't fail")
 		}
 		failed.done <- nil // for the cleanup
-		if st := failed.node.Status(); st.Tunnel != TunnelStopped {
+		if st := failed.node.Status(); st.Connection != ConnectionStopped {
 			t.Errorf("after a failed first start: %+v", st)
 		}
 
 		removed := startDevice(t, s, reg, true, deviceOpt{prepare: func(c *Config, _ *Platform) {
 			writeFile(t, c.MapPath(), s.buildWithout(t, 1, s.b), 0o600)
 		}})
-		removed.tunnel(t, TunnelRemoved)
+		removed.tunnel(t, ConnectionRemoved)
 		removed.stop()
 		if err := <-removed.done; err != nil {
 			t.Fatal(err)
 		}
 		removed.done <- nil
-		if st := removed.node.Status(); st.Tunnel != TunnelStopped || !st.Removed {
+		if st := removed.node.Status(); st.Connection != ConnectionStopped || !st.Removed {
 			t.Errorf("stopped while removed: %+v", st)
 		}
 		removed.events.are(t, Event{EventRemovedFromSpace, 1})
@@ -432,12 +432,12 @@ func TestTheStatusShowsWhatAnEventSays(t *testing.T) {
 			},
 			tuning: func(t *tuning) { t.dnsPort = 5353 },
 		})
-		b.events.are(t, Event{EventTunnelRunning, 1}, Event{EventDNSUnprotected, 1})
+		b.events.are(t, Event{EventConnected, 1}, Event{EventDNSUnprotected, 1})
 		b.maps <- s.buildWithout(t, 2, s.b)
-		b.events.are(t, Event{EventTunnelRunning, 1}, Event{EventDNSUnprotected, 1}, Event{EventRemovedFromSpace, 2})
+		b.events.are(t, Event{EventConnected, 1}, Event{EventDNSUnprotected, 1}, Event{EventRemovedFromSpace, 2})
 		b.maps <- s.build(t, 3)
-		b.events.are(t, Event{EventTunnelRunning, 1}, Event{EventDNSUnprotected, 1}, Event{EventRemovedFromSpace, 2},
-			Event{EventBackInSpace, 3}, Event{EventTunnelRunning, 3})
+		b.events.are(t, Event{EventConnected, 1}, Event{EventDNSUnprotected, 1}, Event{EventRemovedFromSpace, 2},
+			Event{EventBackInSpace, 3}, Event{EventConnected, 3})
 		soon(t, func() bool { mu.Lock(); defer mu.Unlock(); return len(heard) == 5 })
 
 		mu.Lock()
@@ -446,12 +446,12 @@ func TestTheStatusShowsWhatAnEventSays(t *testing.T) {
 			st := h.st
 			var shows bool
 			switch h.ev.Kind {
-			case EventTunnelRunning:
-				shows = st.Tunnel == TunnelRunning && st.DataPlane != nil
+			case EventConnected:
+				shows = st.Connection == ConnectionRunning && st.DataPlane != nil
 			case EventDNSUnprotected:
-				shows = st.Tunnel == TunnelRunning && st.DNSUnprotected
+				shows = st.Connection == ConnectionRunning && st.DNSUnprotected
 			case EventRemovedFromSpace:
-				shows = st.Removed && st.Tunnel == TunnelRemoved && st.DataPlane == nil
+				shows = st.Removed && st.Connection == ConnectionRemoved && st.DataPlane == nil
 			case EventBackInSpace:
 				shows = !st.Removed
 			}
@@ -474,10 +474,10 @@ func TestAPanickingSubscriberDoesNotStopTheNode(t *testing.T) {
 			n.Subscribe(func(Event) { panic("a subscriber's bug") })
 			n.Subscribe(after.add)
 		}})
-		b.events.are(t, Event{EventTunnelRunning, 1})
+		b.events.are(t, Event{EventConnected, 1})
 		// Told in order: the subscriber after the panicking one hears the
 		// event once the panic was logged.
-		after.are(t, Event{EventTunnelRunning, 1})
+		after.are(t, Event{EventConnected, 1})
 		if !logMatches(b.log.String(), `level=ERROR msg="an event subscriber panicked"`) {
 			t.Error("the subscriber's panic isn't logged")
 		}
@@ -499,8 +499,8 @@ func TestAServerRefusesConnect(t *testing.T) {
 		}
 	}
 	// Not running, it reads like a device not running.
-	if st := n.Status(); st.Tunnel != TunnelStopped || st.Mode != ModeServer {
-		t.Fatalf("tunnel %v, mode %v; want %v, %v", st.Tunnel, st.Mode, TunnelStopped, ModeServer)
+	if st := n.Status(); st.Connection != ConnectionStopped || st.Mode != ModeServer {
+		t.Fatalf("tunnel %v, mode %v; want %v, %v", st.Connection, st.Mode, ConnectionStopped, ModeServer)
 	}
 }
 
@@ -600,8 +600,8 @@ func TestReachCountsTheRelaysThatAnswer(t *testing.T) {
 			Peers: []dataplane.PeerStatus{{ID: relay1, Name: "relay-1", FirstHop: relay2}, {ID: relay2},
 				{ID: exit, Name: "exit", Exit: true, FirstHop: hop}},
 		}
-		dp.Rules.DefaultExits[0] = exit
-		return Status{Tunnel: TunnelRunning, DataPlane: dp}
+		dp.Rules.DefaultExitNodes[0] = exit
+		return Status{Connection: ConnectionRunning, DataPlane: dp}
 	}
 	for name, tc := range map[string]struct {
 		st   Status
@@ -612,15 +612,15 @@ func TestReachCountsTheRelaysThatAnswer(t *testing.T) {
 		"one answers":              {device(true, false, relay1), &Reach{1, 2, "relay-1"}},
 		"through one without name": {device(true, true, relay2), &Reach{2, 2, relay2.String()}},
 		"none answers":             {device(false, false, netmap.NodeID{}), &Reach{0, 2, ""}},
-		"none dialed out yet":      {Status{Tunnel: TunnelRunning, DataPlane: &dataplane.Status{}}, &Reach{}},
-		"only the overlay routed":  {Status{Tunnel: TunnelRunning, RouteScope: routetable.RouteScopeOverlay, DataPlane: device(true, true, relay1).DataPlane}, &Reach{2, 2, ""}},
+		"none dialed out yet":      {Status{Connection: ConnectionRunning, DataPlane: &dataplane.Status{}}, &Reach{}},
+		"only the overlay routed":  {Status{Connection: ConnectionRunning, RouteScope: routetable.RouteScopeLAN, DataPlane: device(true, true, relay1).DataPlane}, &Reach{2, 2, ""}},
 		"another device in reach": {func() Status {
 			st := device(false, true, relay2)
 			st.DataPlane.Neighbors = append(st.DataPlane.Neighbors, path.NeighborStatus{Node: path.NodeID{9}, Up: true})
 			st.sleepers = []path.NodeID{{9}}
 			return st
 		}(), &Reach{1, 2, relay2.String()}},
-		"stopped":                {Status{Tunnel: TunnelStopped}, nil},
+		"stopped":                {Status{Connection: ConnectionStopped}, nil},
 		"a server's come and go": {Status{Mode: ModeServer, DataPlane: device(true, true, relay1).DataPlane}, nil},
 	} {
 		if got := tc.st.Reach(); !reflect.DeepEqual(got, tc.want) {
@@ -653,69 +653,69 @@ func TestHealth(t *testing.T) {
 		st   Status
 		want Health
 	}{
-		{"running", Status{Tunnel: TunnelRunning, DataPlane: &dataplane.Status{Neighbors: []path.NeighborStatus{up}}}, Health{}},
-		{"no neighbors yet", Status{Tunnel: TunnelRunning, DataPlane: &dataplane.Status{}}, Health{}},
-		{"no neighbors yet, an endpoint left out", Status{Tunnel: TunnelRunning, DataPlane: &dataplane.Status{}, LeftOut: []LeftOut{{"link to a over udp", ProblemTransportNotAllowed}}},
+		{"running", Status{Connection: ConnectionRunning, DataPlane: &dataplane.Status{Neighbors: []path.NeighborStatus{up}}}, Health{}},
+		{"no neighbors yet", Status{Connection: ConnectionRunning, DataPlane: &dataplane.Status{}}, Health{}},
+		{"no neighbors yet, an endpoint rejected", Status{Connection: ConnectionRunning, DataPlane: &dataplane.Status{}, Rejected: []Rejected{{"link to a over udp", ProblemTransportNotAllowed}}},
 			Health{HealthDegraded, []Problem{ProblemTransportNotAllowed}}},
-		{"stopped", Status{Tunnel: TunnelStopped}, Health{HealthDown, []Problem{ProblemStopped}}},
-		{"starting", Status{Tunnel: TunnelStarting}, Health{HealthDown, []Problem{ProblemStarting}}},
-		{"retrying", Status{Tunnel: TunnelRetrying, Retrying: true}, Health{HealthDown, []Problem{ProblemRetrying}}},
-		{"removed", Status{Tunnel: TunnelRemoved, Removed: true}, Health{HealthDown, []Problem{ProblemRemoved}}},
-		{"no link up", Status{Tunnel: TunnelRunning, DataPlane: &dataplane.Status{Neighbors: []path.NeighborStatus{down, down}}},
+		{"stopped", Status{Connection: ConnectionStopped}, Health{HealthDown, []Problem{ProblemStopped}}},
+		{"starting", Status{Connection: ConnectionStarting}, Health{HealthDown, []Problem{ProblemStarting}}},
+		{"retrying", Status{Connection: ConnectionRetrying, Retrying: true}, Health{HealthDown, []Problem{ProblemRetrying}}},
+		{"removed", Status{Connection: ConnectionRemoved, Removed: true}, Health{HealthDown, []Problem{ProblemRemoved}}},
+		{"no link up", Status{Connection: ConnectionRunning, DataPlane: &dataplane.Status{Neighbors: []path.NeighborStatus{down, down}}},
 			Health{HealthDown, []Problem{ProblemNoLinkUp}}},
-		{"one down", Status{Tunnel: TunnelRunning, DataPlane: &dataplane.Status{Neighbors: []path.NeighborStatus{up, down},
+		{"one down", Status{Connection: ConnectionRunning, DataPlane: &dataplane.Status{Neighbors: []path.NeighborStatus{up, down},
 			LastApplyError: dataplane.StepRouter, Skipped: []dataplane.Skip{{}}}},
 			Health{HealthDegraded, []Problem{ProblemApplyFailed, ProblemNeighborDown, ProblemSkipped}}},
-		{"a p2p link not open", Status{Tunnel: TunnelRunning, onlyP2P: []path.NodeID{{7}}, DataPlane: &dataplane.Status{
+		{"a p2p link not open", Status{Connection: ConnectionRunning, onlyP2P: []path.NodeID{{7}}, DataPlane: &dataplane.Status{
 			Neighbors: []path.NeighborStatus{up, {Node: path.NodeID{7}}}}}, Health{}},
-		{"a p2p link alone open", Status{Tunnel: TunnelRunning, onlyP2P: []path.NodeID{{7}}, DataPlane: &dataplane.Status{
+		{"a p2p link alone open", Status{Connection: ConnectionRunning, onlyP2P: []path.NodeID{{7}}, DataPlane: &dataplane.Status{
 			Neighbors: []path.NeighborStatus{down, {Node: path.NodeID{7}, Up: true}}}}, Health{HealthDegraded, []Problem{ProblemNeighborDown}}},
-		{"route table not enforced", Status{Tunnel: TunnelRunning, DataPlane: &dataplane.Status{
+		{"route table not enforced", Status{Connection: ConnectionRunning, DataPlane: &dataplane.Status{
 			RouteTable: dataplane.RouteTableStatus{Error: dataplane.RouteTableReapplyFailed, Routes: 9}}},
 			Health{HealthDown, []Problem{ProblemRouteTable}}},
-		{"rules ahead of the route table", Status{Tunnel: TunnelRunning, DataPlane: &dataplane.Status{
+		{"rules ahead of the route table", Status{Connection: ConnectionRunning, DataPlane: &dataplane.Status{
 			RouteTable: dataplane.RouteTableStatus{Enforced: true, Routes: 9, RulesAhead: 2}}},
 			Health{HealthDegraded, []Problem{ProblemRulesAhead}}},
-		{"overlay addresses taken around the route table", Status{Tunnel: TunnelRunning, DataPlane: &dataplane.Status{
+		{"overlay addresses taken around the route table", Status{Connection: ConnectionRunning, DataPlane: &dataplane.Status{
 			RouteTable: dataplane.RouteTableStatus{Enforced: true, Routes: 9, OverlayAhead: 1}}},
 			Health{HealthDown, []Problem{ProblemOverlayRoutesAhead}}},
-		{"a corrupt route record, its routes left", Status{Tunnel: TunnelRunning, DataPlane: &dataplane.Status{
+		{"a corrupt route record, its routes left", Status{Connection: ConnectionRunning, DataPlane: &dataplane.Status{
 			RouteTable: dataplane.RouteTableStatus{Enforced: true, Routes: 9, CorruptRecords: 1, UnownedRoutes: 3}}},
 			Health{HealthDegraded, []Problem{ProblemRouteRecordsCorrupt}}},
-		{"a corrupt route record, no routes left", Status{Tunnel: TunnelRunning, DataPlane: &dataplane.Status{
+		{"a corrupt route record, no routes left", Status{Connection: ConnectionRunning, DataPlane: &dataplane.Status{
 			RouteTable: dataplane.RouteTableStatus{Enforced: true, Routes: 9, CorruptRecords: 1}}},
 			Health{HealthOK, nil}},
-		{"unowned routes without a corrupt record (another program's)", Status{Tunnel: TunnelRunning, DataPlane: &dataplane.Status{
+		{"unowned routes without a corrupt record (another program's)", Status{Connection: ConnectionRunning, DataPlane: &dataplane.Status{
 			RouteTable: dataplane.RouteTableStatus{Enforced: true, Routes: 9, UnownedRoutes: 3}}},
 			Health{HealthOK, nil}},
-		{"leak guard failing, routes in place", Status{Tunnel: TunnelRunning, DataPlane: &dataplane.Status{
+		{"leak guard failing, routes in place", Status{Connection: ConnectionRunning, DataPlane: &dataplane.Status{
 			RouteTable: dataplane.RouteTableStatus{Enforced: true, Routes: 9, GuardError: dataplane.RouteTableGuardFailed}}},
 			Health{HealthDegraded, []Problem{ProblemGuard}}},
-		{"no nf_tables: connected, a loud warning", Status{Tunnel: TunnelRunning, DataPlane: &dataplane.Status{
+		{"no nf_tables: connected, a loud warning", Status{Connection: ConnectionRunning, DataPlane: &dataplane.Status{
 			RouteTable: dataplane.RouteTableStatus{Enforced: true, Routes: 9, GuardError: dataplane.RouteTableGuardUnsupported}}},
 			Health{HealthDegraded, []Problem{ProblemGuardUnsupported}}},
-		{"the default rule's exit unanswered", Status{Tunnel: TunnelRunning, ExitsUnanswered: 1, DefaultExitUnanswered: true, DataPlane: &dataplane.Status{
+		{"the default rule's exit unanswered", Status{Connection: ConnectionRunning, ExitNodesUnanswered: 1, DefaultExitNodeUnanswered: true, DataPlane: &dataplane.Status{
 			Neighbors: []path.NeighborStatus{up}}},
-			Health{HealthDown, []Problem{ProblemExitNoHandshake}}},
-		{"another exit unanswered", Status{Tunnel: TunnelRunning, ExitsUnanswered: 1, DataPlane: &dataplane.Status{
+			Health{HealthDown, []Problem{ProblemExitNodeNoHandshake}}},
+		{"another exit unanswered", Status{Connection: ConnectionRunning, ExitNodesUnanswered: 1, DataPlane: &dataplane.Status{
 			Neighbors: []path.NeighborStatus{up}}},
-			Health{HealthDegraded, []Problem{ProblemExitNoHandshake}}},
-		{"a rule naming a chain the device doesn't have", Status{Tunnel: TunnelRunning, DataPlane: &dataplane.Status{
+			Health{HealthDegraded, []Problem{ProblemExitNodeNoHandshake}}},
+		{"a rule naming a chain the device doesn't have", Status{Connection: ConnectionRunning, DataPlane: &dataplane.Status{
 			Rules: dataplane.RuleStatus{Skipped: []rules.Skip{{Origin: rules.OriginLocal, Reason: rules.ReasonNoChain}}}}},
 			Health{HealthDegraded, []Problem{ProblemRuleChain}}},
-		{"the same with only the overlay routed", Status{Tunnel: TunnelRunning, RouteScope: routetable.RouteScopeOverlay, DataPlane: &dataplane.Status{
+		{"the same with only the overlay routed", Status{Connection: ConnectionRunning, RouteScope: routetable.RouteScopeLAN, DataPlane: &dataplane.Status{
 			Rules: dataplane.RuleStatus{Skipped: []rules.Skip{{Origin: rules.OriginLocal, Reason: rules.ReasonNoChain}}}}}, Health{}},
-		{"server", Status{Tunnel: TunnelServing, Workers: []WorkerStatus{{Ready: true, Starts: 1}}}, Health{}},
-		{"server worker down", Status{Tunnel: TunnelServing, Workers: []WorkerStatus{{Ready: true, Starts: 3}, {}},
-			PublicListeners: []PublicListenerStatus{{Rejected: 1}}},
-			Health{HealthDown, []Problem{ProblemWorkerDown, ProblemWorkerRestarts, ProblemLinksRejected}}},
-		{"server with a device off", Status{Mode: ModeServer, Tunnel: TunnelServing, DataPlane: &dataplane.Status{Neighbors: []path.NeighborStatus{up, down}}}, Health{}},
-		{"server whose worker can't apply the map", Status{Mode: ModeServer, Tunnel: TunnelServing, DataPlane: &dataplane.Status{LastApplyError: dataplane.StepRouter}},
+		{"server", Status{Connection: ConnectionServing, Workers: []WorkerStatus{{Ready: true, Starts: 1}}}, Health{}},
+		{"server worker down", Status{Connection: ConnectionServing, Workers: []WorkerStatus{{Ready: true, Starts: 3}, {}},
+			PublicListeners: []PublicListenerStatus{{Refused: 1}}},
+			Health{HealthDown, []Problem{ProblemWorkerDown, ProblemWorkerRestarts, ProblemLinksRefused}}},
+		{"server with a device off", Status{Mode: ModeServer, Connection: ConnectionServing, DataPlane: &dataplane.Status{Neighbors: []path.NeighborStatus{up, down}}}, Health{}},
+		{"server whose worker can't apply the map", Status{Mode: ModeServer, Connection: ConnectionServing, DataPlane: &dataplane.Status{LastApplyError: dataplane.StepRouter}},
 			Health{HealthDegraded, []Problem{ProblemApplyFailed}}},
-		{"server whose egress interface is down", Status{Tunnel: TunnelServing, Egress: &supervisor.EgressInfo{Interface: "exit0", Err: supervisor.EgressInterfaceDown}},
+		{"server whose egress interface is down", Status{Connection: ConnectionServing, Egress: &supervisor.EgressInfo{Interface: "exit0", Err: supervisor.EgressInterfaceDown}},
 			Health{HealthDegraded, []Problem{ProblemEgressInterface}}},
-		{"server whose egress interface is up", Status{Tunnel: TunnelServing, Egress: &supervisor.EgressInfo{Interface: "exit0", Uplink: "exit0", IPv4: true}}, Health{}},
-		{"server retrying", Status{Tunnel: TunnelServing, Retrying: true}, Health{HealthDegraded, []Problem{ProblemRetrying}}},
+		{"server whose egress interface is up", Status{Connection: ConnectionServing, Egress: &supervisor.EgressInfo{Interface: "exit0", Uplink: "exit0", IPv4: true}}, Health{}},
+		{"server retrying", Status{Connection: ConnectionServing, Retrying: true}, Health{HealthDegraded, []Problem{ProblemRetrying}}},
 	} {
 		if got := tc.st.Health(); got.Level != tc.want.Level || !slices.Equal(got.Problems, tc.want.Problems) {
 			t.Errorf("%s: got %+v, want %+v", tc.name, got, tc.want)
@@ -737,22 +737,22 @@ func TestConnectStartsADeviceThatIsRetrying(t *testing.T) {
 		}
 		// Removed and back: its start fails once, so it is up-but-retrying.
 		b.maps <- s.buildWithout(t, 2, s.b)
-		b.tunnel(t, TunnelRemoved)
+		b.tunnel(t, ConnectionRemoved)
 		b.failTUN <- struct{}{}
 		b.maps <- s.build(t, 3)
-		soon(t, func() bool { st := b.node.Status(); return st.Retrying && st.Tunnel == TunnelRetrying })
+		soon(t, func() bool { st := b.node.Status(); return st.Retrying && st.Connection == ConnectionRetrying })
 		b.failTUN <- struct{}{}
 		var se *StartError
 		if err := b.node.Connect(ctx); !errors.As(err, &se) {
 			t.Fatalf("got %v, want a StartError", err)
 		}
-		if st := b.node.Status(); st.Tunnel != TunnelRetrying || !st.Retrying {
+		if st := b.node.Status(); st.Connection != ConnectionRetrying || !st.Retrying {
 			t.Fatalf("after a failed Connect: %+v", st)
 		}
 		if err := b.node.Connect(ctx); err != nil {
 			t.Fatal(err)
 		}
-		if st := b.node.Status(); st.Tunnel != TunnelRunning {
+		if st := b.node.Status(); st.Connection != ConnectionRunning {
 			t.Fatalf("after Connect: %+v", st)
 		}
 	})
@@ -766,7 +766,7 @@ func TestSplitTunnelIsStoredByTheService(t *testing.T) {
 		b := startDevice(t, s, reg, true)
 		ctx := context.Background()
 		file := filepath.Join(b.node.cfg.DataDir, PreferencesFile)
-		st := b.tunnel(t, TunnelRunning)
+		st := b.tunnel(t, ConnectionRunning)
 		if st.SplitTunnel != "space" || !st.RulesEnforced || st.SplitTunnelUnavailable {
 			t.Fatalf("status %+v", st)
 		}
@@ -838,7 +838,7 @@ func TestASplitTunnelSetBeforeTheNodeRunsIsTaken(t *testing.T) {
 		case <-time.After(15 * time.Second):
 			t.Fatal("SetSplitTunnel never returned")
 		}
-		b.tunnel(t, TunnelRunning)
+		b.tunnel(t, ConnectionRunning)
 		wantSplitTunnel(t, b.node, "domestic-direct")
 	})
 }
@@ -859,7 +859,7 @@ func TestASplitTunnelRequestTheNodeNeverTookChangesNothing(t *testing.T) {
 			}
 			wantSplitTunnel(t, n, "space")
 		}})
-		b.tunnel(t, TunnelRunning)
+		b.tunnel(t, ConnectionRunning)
 		wantSplitTunnel(t, b.node, "space")
 		if n, err := Prepare(b.node.cfg, Logs{}, testPlatform()); err != nil || n.Status().SplitTunnel != "space" {
 			t.Fatalf("restart: %v", err)
@@ -876,7 +876,7 @@ func TestASplitTunnelSetWhileDisconnectedIsTakenByTheConnect(t *testing.T) {
 		startNode(t, reg, s.a, s.verified(t, 1))
 		b := startDevice(t, s, reg, false)
 		ctx := context.Background()
-		b.tunnel(t, TunnelStopped)
+		b.tunnel(t, ConnectionStopped)
 		if err := b.node.SetSplitTunnel(ctx, "domestic-direct"); err != nil {
 			t.Fatal(err)
 		}
@@ -884,7 +884,7 @@ func TestASplitTunnelSetWhileDisconnectedIsTakenByTheConnect(t *testing.T) {
 		if err := b.node.Connect(ctx); err != nil && !errors.Is(err, ErrSplitTunnelUnavailable) {
 			t.Fatal(err)
 		}
-		if st := b.tunnel(t, TunnelRunning); st.DataPlane == nil {
+		if st := b.tunnel(t, ConnectionRunning); st.DataPlane == nil {
 			t.Fatalf("status %+v", st)
 		}
 		wantSplitTunnel(t, b.node, "domestic-direct")
@@ -915,7 +915,7 @@ func TestASplitTunnelWhoseLayoutFailsIsRetried(t *testing.T) {
 				return nil
 			}
 		}})
-		b.tunnel(t, TunnelRunning)
+		b.tunnel(t, ConnectionRunning)
 		failing.Store(true)
 		if err := b.node.SetSplitTunnel(context.Background(), "domestic-direct"); !errors.Is(err, ErrSplitTunnelNotEnforced) || !errors.Is(err, errLayout) {
 			t.Fatalf("got %v, want ErrSplitTunnelNotEnforced wrapping the layout's error", err)
@@ -1007,7 +1007,7 @@ func TestASplitTunnelWhoseRouteTableFailsIsInPlace(t *testing.T) {
 		startNode(t, reg, s.a, s.verified(t, 1))
 		h := newHeldRouteTable()
 		b := startDevice(t, s, reg, true, h.opt())
-		b.tunnel(t, TunnelRunning)
+		b.tunnel(t, ConnectionRunning)
 		h.fail.Store(true)
 		err := b.node.SetSplitTunnel(context.Background(), "domestic-direct")
 		if !errors.Is(err, ErrSplitTunnelIncomplete) || !errors.Is(err, errLayout) || errors.Is(err, ErrSplitTunnelNotEnforced) {
@@ -1056,7 +1056,7 @@ func TestALaterSplitTunnelEndsTheFailedLayoutsRetry(t *testing.T) {
 				return nil
 			}
 		}})
-		b.tunnel(t, TunnelRunning)
+		b.tunnel(t, ConnectionRunning)
 		ctx := context.Background()
 		failing.Store(true)
 		if err := b.node.SetSplitTunnel(ctx, "domestic-direct"); !errors.Is(err, ErrSplitTunnelNotEnforced) {
@@ -1096,7 +1096,7 @@ func TestAFailedMapApplyIsRetriedAfterAPresetSwitch(t *testing.T) {
 				return nil
 			}
 		}})
-		b.tunnel(t, TunnelRunning)
+		b.tunnel(t, ConnectionRunning)
 		ctx := context.Background()
 		failing.Store(true)
 		if err := b.node.SetSplitTunnel(ctx, "domestic-direct"); !errors.Is(err, ErrSplitTunnelNotEnforced) {
@@ -1128,7 +1128,7 @@ func TestASplitTunnelChosenAgainStaysIncompleteWhileLaidOut(t *testing.T) {
 		startNode(t, reg, s.a, s.verified(t, 1))
 		h := newHeldRouteTable()
 		b := startDevice(t, s, reg, true, h.opt())
-		b.tunnel(t, TunnelRunning)
+		b.tunnel(t, ConnectionRunning)
 		h.fail.Store(true)
 		if err := b.node.SetSplitTunnel(context.Background(), "domestic-direct"); !errors.Is(err, ErrSplitTunnelIncomplete) {
 			t.Fatalf("got %v, want ErrSplitTunnelIncomplete", err)
@@ -1153,7 +1153,7 @@ func TestASplitTunnelSetOnAStoppedNodeIsStoredForItsNextStart(t *testing.T) {
 		_, reg := memoryRegistry(t)
 		startNode(t, reg, s.a, s.verified(t, 1))
 		b := startDevice(t, s, reg, true)
-		b.tunnel(t, TunnelRunning)
+		b.tunnel(t, ConnectionRunning)
 		b.stop()
 		select {
 		case <-b.done:
@@ -1195,7 +1195,7 @@ func TestASplitTunnelStoreThatFailsChangesNothing(t *testing.T) {
 		_, reg := memoryRegistry(t)
 		startNode(t, reg, s.a, s.verified(t, 1))
 		b := startDevice(t, s, reg, true)
-		b.tunnel(t, TunnelRunning)
+		b.tunnel(t, ConnectionRunning)
 		ctx := context.Background()
 		if err := b.node.SetSplitTunnel(ctx, "domestic-direct"); err != nil && !errors.Is(err, ErrSplitTunnelUnavailable) {
 			t.Fatal(err)
@@ -1278,7 +1278,7 @@ func TestASplitTunnelIsShownOnceTheRouterHasIt(t *testing.T) {
 		startNode(t, reg, s.a, s.verified(t, 1))
 		h := newHeldRouteTable()
 		b := startDevice(t, s, reg, true, h.opt())
-		b.tunnel(t, TunnelRunning)
+		b.tunnel(t, ConnectionRunning)
 		shown, err := switchHeld(t, b, h, "domestic-direct")
 		for i, st := range shown {
 			if p := st.DataPlane.Rules.SplitTunnel.String(); st.SplitTunnel != p || !st.RulesEnforced ||
@@ -1304,7 +1304,7 @@ func TestASplitTunnelSwitchIsntShownWithAnEarlierFailedLayout(t *testing.T) {
 		opt := h.opt()
 		opt.tuning = func(tu *tuning) { tu.retryAfter = time.Hour } // only the switch enforces
 		b := startDevice(t, s, reg, true, opt)
-		b.tunnel(t, TunnelRunning)
+		b.tunnel(t, ConnectionRunning)
 		h.fail.Store(true)
 		if err := b.node.SetSplitTunnel(context.Background(), "domestic-direct"); !errors.Is(err, ErrSplitTunnelIncomplete) {
 			t.Fatalf("got %v, want ErrSplitTunnelIncomplete", err)
@@ -1496,11 +1496,11 @@ func TestADeviceTheMapMakesAServerStops(t *testing.T) {
 		_, reg := memoryRegistry(t)
 		startNode(t, reg, s.a, s.verified(t, 1))
 		b := startDevice(t, s, reg, true)
-		b.tunnel(t, TunnelRunning)
+		b.tunnel(t, ConnectionRunning)
 		b.maps <- s.buildBoth(t, 2, func(a, b *netmap.Section) { b.Node.Kind, a.Inbound[0].PeerKind = netmap.NodeServer, netmap.NodeServer })
 		var st Status
 		soon(t, func() bool { st = b.node.Status(); return st.ModeMismatch })
-		if h := st.Health(); st.DataPlane != nil || st.Listeners != 0 || st.Tunnel != TunnelRemoved || st.MapVersion != 2 ||
+		if h := st.Health(); st.DataPlane != nil || st.Listeners != 0 || st.Connection != ConnectionRemoved || st.MapVersion != 2 ||
 			!slices.Equal(h.Problems, []Problem{ProblemModeMismatch}) {
 			t.Fatalf("status %+v, health %+v", st, h)
 		}
@@ -1508,7 +1508,7 @@ func TestADeviceTheMapMakesAServerStops(t *testing.T) {
 			t.Fatalf("log:\n%s", b.log)
 		}
 		b.maps <- s.build(t, 3)
-		st = b.tunnel(t, TunnelRunning)
+		st = b.tunnel(t, ConnectionRunning)
 		if st.ModeMismatch || st.DataPlane == nil || slices.Contains(st.Health().Problems, ProblemModeMismatch) {
 			t.Fatalf("status %+v", st)
 		}
@@ -1522,11 +1522,11 @@ func TestADeviceTheMapMakesAServerStops(t *testing.T) {
 func TestADeviceStartedAsAServerRunsOnceTheMapMakesItADevice(t *testing.T) {
 	for _, tc := range []struct {
 		connect             bool
-		want                Tunnel
+		want                ConnectionState
 		restored, routesCut int32
 	}{
-		{true, TunnelRunning, 1, 0},
-		{false, TunnelStopped, 1, 1},
+		{true, ConnectionRunning, 1, 0},
+		{false, ConnectionStopped, 1, 1},
 	} {
 		t.Run(fmt.Sprint("connect=", tc.connect), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -1554,7 +1554,7 @@ func TestADeviceStartedAsAServerRunsOnceTheMapMakesItADevice(t *testing.T) {
 
 				b.maps <- s.build(t, 2)
 				var st Status
-				soon(t, func() bool { st = b.node.Status(); return st.MapVersion == 2 && st.Tunnel == tc.want })
+				soon(t, func() bool { st = b.node.Status(); return st.MapVersion == 2 && st.Connection == tc.want })
 				if st.ModeMismatch || slices.Contains(st.Health().Problems, ProblemModeMismatch) {
 					t.Fatalf("status %+v", st)
 				}
@@ -1605,7 +1605,7 @@ func TestADialThatFailedIsNoLinkUp(t *testing.T) {
 		_, reg := memoryRegistry(t)
 		const dialTimeout = time.Minute
 		b := startDevice(t, s, reg, true, deviceOpt{tuning: func(t *tuning) { t.path.DialTimeout = dialTimeout }})
-		b.tunnel(t, TunnelRunning)
+		b.tunnel(t, ConnectionRunning)
 		var h Health
 		soon(t, func() bool { h = b.node.Status().Health(); return slices.Contains(h.Problems, ProblemNoLinkUp) })
 		if h.Level != HealthDown {
@@ -1632,7 +1632,7 @@ func TestADialThatFailedBesideALinkIsNeighborDown(t *testing.T) {
 		b := startDevice(t, s, reg, true, deviceOpt{prepare: func(c *Config, _ *Platform) {
 			writeFile(t, c.MapPath(), env, 0o600)
 		}})
-		b.tunnel(t, TunnelRunning)
+		b.tunnel(t, ConnectionRunning)
 		var st Status
 		soon(t, func() bool {
 			st = b.node.Status()
@@ -1697,8 +1697,8 @@ func TestExitsAreGradedByTheirHandshakes(t *testing.T) {
 		return dataplane.PeerStatus{ID: n, Exit: true, FirstHop: n, LastHandshake: now.Add(-time.Hour)}
 	}
 	both := []path.NeighborStatus{upFor(nl, time.Hour), upFor(de, time.Hour)}
-	exitDown := Health{HealthDown, []Problem{ProblemExitNoHandshake}}
-	exitDegraded := Health{HealthDegraded, []Problem{ProblemExitNoHandshake}}
+	exitDown := Health{HealthDown, []Problem{ProblemExitNodeNoHandshake}}
+	exitDegraded := Health{HealthDegraded, []Problem{ProblemExitNodeNoHandshake}}
 	defNL, defDE := [2]netmap.NodeID{nl, nl}, [2]netmap.NodeID{de, de}
 	for _, tc := range []struct {
 		name      string
@@ -1737,9 +1737,9 @@ func TestExitsAreGradedByTheirHandshakes(t *testing.T) {
 		{"a device peer pending for long", []path.NeighborStatus{upFor(dev, time.Hour)},
 			[]dataplane.PeerStatus{{ID: dev, FirstHop: dev, HandshakePendingSince: now.Add(-time.Hour)}}, defNL, Health{}},
 	} {
-		dp := &dataplane.Status{ReadAt: now, Neighbors: tc.neighbors, Peers: tc.peers, Rules: dataplane.RuleStatus{DefaultExits: tc.def}}
-		s := Status{Tunnel: TunnelRunning, DataPlane: dp}
-		s.ExitsUnanswered, s.DefaultExitUnanswered = exitHandshakes(dp, nil, deadline)
+		dp := &dataplane.Status{ReadAt: now, Neighbors: tc.neighbors, Peers: tc.peers, Rules: dataplane.RuleStatus{DefaultExitNodes: tc.def}}
+		s := Status{Connection: ConnectionRunning, DataPlane: dp}
+		s.ExitNodesUnanswered, s.DefaultExitNodeUnanswered = exitNodeHandshakes(dp, nil, deadline)
 		if got := s.Health(); got.Level != tc.want.Level || !slices.Equal(got.Problems, tc.want.Problems) {
 			t.Errorf("%s: health %+v, want %+v", tc.name, got, tc.want)
 		}
@@ -1747,14 +1747,14 @@ func TestExitsAreGradedByTheirHandshakes(t *testing.T) {
 }
 
 // A device whose only exit is linked but whose WireGuard doesn't answer
-// (the exit's map doesn't list the device) says exit_no_handshake once
+// (the exit's map doesn't list the device) says exit_node_no_handshake once
 // traffic to the internet waits past the deadline; the exit taking the
 // device into its map, and the handshake that follows, clear it.
 func TestAnExitThatNeverHandshakesIsExitNoHandshake(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := newTestSpace(t)
 		_, reg := memoryRegistry(t)
-		s.deviceChains, s.serverEgress = []netmap.Chain{{Name: "nl", Exit: s.a.ID}}, true
+		s.deviceChains, s.serverEgress = []netmap.Chain{{Name: "nl", ExitNode: s.a.ID}}, true
 		r, err := netmap.ParseRule("default -> chain:nl")
 		if err != nil {
 			t.Fatal(err)
@@ -1789,7 +1789,7 @@ func TestAnExitThatNeverHandshakesIsExitNoHandshake(t *testing.T) {
 		}()
 		bubble.Pass(2 * time.Second) // the deadline, from the first packet
 		st := b.node.Status()
-		if h := st.Health(); !slices.Contains(h.Problems, ProblemExitNoHandshake) || h.Level != HealthDown || slices.Contains(h.Problems, ProblemNoLinkUp) || st.ExitsUnanswered != 1 {
+		if h := st.Health(); !slices.Contains(h.Problems, ProblemExitNodeNoHandshake) || h.Level != HealthDown || slices.Contains(h.Problems, ProblemNoLinkUp) || st.ExitNodesUnanswered != 1 {
 			t.Fatalf("the exit linked, its WireGuard deaf: health %+v, status %+v", h, st)
 		}
 
@@ -1801,8 +1801,8 @@ func TestAnExitThatNeverHandshakesIsExitNoHandshake(t *testing.T) {
 		// several deadlines.
 		for range 40 {
 			st = b.node.Status()
-			if st.Health().Level != HealthOK || !exitHandshook(st) || st.ExitsUnanswered != 0 {
-				t.Fatalf("the exit answering under steady traffic: connection %v, %+v, peers %+v", st.Tunnel, st.Health(), peersOf(st))
+			if st.Health().Level != HealthOK || !exitHandshook(st) || st.ExitNodesUnanswered != 0 {
+				t.Fatalf("the exit answering under steady traffic: connection %v, %+v, peers %+v", st.Connection, st.Health(), peersOf(st))
 			}
 			bubble.Pass(100 * time.Millisecond)
 		}
@@ -1824,7 +1824,7 @@ func TestAnExitPendingAcrossARedialIsGradedFromTheNextInitiation(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		s.deviceChains, s.serverEgress = []netmap.Chain{{Name: "nl", Exit: s.a.ID}}, true
+		s.deviceChains, s.serverEgress = []netmap.Chain{{Name: "nl", ExitNode: s.a.ID}}, true
 		r, err := netmap.ParseRule("default -> chain:nl")
 		if err != nil {
 			t.Fatal(err)
@@ -1843,7 +1843,7 @@ func TestAnExitPendingAcrossARedialIsGradedFromTheNextInitiation(t *testing.T) {
 		// retrying on its own.
 		b4, _ := overlay(2)
 		b.ch.Load().Outbound <- packettest.Echo(b4, netip.MustParseAddr("192.0.2.80"), 1, 1, nil)
-		soon(t, func() bool { return slices.Contains(b.node.Status().Health().Problems, ProblemExitNoHandshake) })
+		soon(t, func() bool { return slices.Contains(b.node.Status().Health().Problems, ProblemExitNodeNoHandshake) })
 
 		// The link drops right after a retry and comes back well before the
 		// next one, RekeyTimeout (5 s, and up to a third of one) later.
@@ -1871,7 +1871,7 @@ func TestAnExitPendingAcrossARedialIsGradedFromTheNextInitiation(t *testing.T) {
 		}
 		unflagged := func(when string) {
 			t.Helper()
-			if st := b.node.Status(); st.ExitsUnanswered != 0 || slices.Contains(st.Health().Problems, ProblemExitNoHandshake) {
+			if st := b.node.Status(); st.ExitNodesUnanswered != 0 || slices.Contains(st.Health().Problems, ProblemExitNodeNoHandshake) {
 				t.Fatalf("flagged %s: %+v, peers %+v", when, st.Health(), peersOf(st))
 			}
 		}
@@ -1888,8 +1888,8 @@ func TestAnExitPendingAcrossARedialIsGradedFromTheNextInitiation(t *testing.T) {
 		bubble.Pass(time.Until(sent.Add(deadline - time.Millisecond)))
 		unflagged("before the initiation has gone the deadline unanswered")
 		bubble.Pass(2 * time.Millisecond)
-		if st := b.node.Status(); st.Health().Level != HealthDown || st.ExitsUnanswered != 1 {
-			t.Fatalf("the deaf exit unanswered past the deadline: %+v, %d unanswered", st.Health(), st.ExitsUnanswered)
+		if st := b.node.Status(); st.Health().Level != HealthDown || st.ExitNodesUnanswered != 1 {
+			t.Fatalf("the deaf exit unanswered past the deadline: %+v, %d unanswered", st.Health(), st.ExitNodesUnanswered)
 		}
 	})
 }

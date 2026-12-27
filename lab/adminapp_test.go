@@ -31,7 +31,7 @@ type adminView struct {
 	Nodes      []adminNode
 }
 
-type adminNode struct{ ID, Name, InviteURL, Code string }
+type adminNode struct{ ID, Name, InviteURL, JoinCode string }
 
 func (v adminView) named(name string) adminNode {
 	for _, n := range v.Nodes {
@@ -102,7 +102,7 @@ func leavesBy(t *testing.T, device *lab.Node, server string) {
 }
 
 // TestTheAdminAppPublishes: tpol-admin serve opens a space of two servers and three
-// devices on one of them. The admin gives another device the other exit and
+// devices on one of them. The admin gives another device the other exit node and
 // publishes; every machine runs the new map, and that device's traffic goes through
 // that server. Then a machine that has only thinkpol joins by a link made on the
 // canvas. All of it through the app's own API, over links with delay and loss.
@@ -173,7 +173,7 @@ func TestTheAdminAppPublishes(t *testing.T) {
 	v = app.see(t, time.Minute, "a link", func(v adminView) bool { return v.named(laptop).InviteURL != "" })
 	window := machine.Start(t, "thinkpol", "join", v.named(laptop).InviteURL)
 	code := shownCode(t, window)
-	app.see(t, 90*time.Second, "the code "+code, func(v adminView) bool { return v.named(laptop).Code == code })
+	app.see(t, 90*time.Second, "the join code "+code, func(v adminView) bool { return v.named(laptop).JoinCode == code })
 	app.do(t, map[string]string{"do": "approve", "on": "n1", "to": code})
 	ends(t, window, true, "Joined.")
 	last := published()

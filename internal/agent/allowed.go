@@ -17,19 +17,19 @@ type Allowed struct {
 	Egress     bool     `json:"egress"`
 }
 
-// LeftOut is something the map asks of the node that its config.json doesn't
+// Rejected is something the map asks of the node that its config.json doesn't
 // allow. What names no public address.
-type LeftOut struct {
+type Rejected struct {
 	What string
 	Why  Problem
 }
 
-// narrow is s with only what a allows, and what it left out of it. Everything that
+// narrow is s with only what a allows, and what it rejected of it. Everything that
 // runs a section gets it from here, so nothing further down checks a.
-func (a Allowed) narrow(s netmap.Section) (netmap.Section, []LeftOut) {
-	var out []LeftOut
+func (a Allowed) narrow(s netmap.Section) (netmap.Section, []Rejected) {
+	var out []Rejected
 	leave := func(why Problem, what string) {
-		if l := (LeftOut{What: what, Why: why}); !slices.Contains(out, l) {
+		if l := (Rejected{What: what, Why: why}); !slices.Contains(out, l) {
 			out = append(out, l)
 		}
 	}

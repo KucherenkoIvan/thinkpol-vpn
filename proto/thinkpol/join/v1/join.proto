@@ -19,13 +19,13 @@ message Link {
   bytes space_id = 6;
   // The space's Ed25519 key: the machine takes only a map it signed.
   bytes signing_public_key = 7;
-  // The admin app's X25519 key, which the request is sealed to.
+  // The admin app's X25519 key, which the join request is sealed to.
   bytes admin_public_key = 8;
   // Unix seconds.
   int64 until = 9;
 }
 
-// Request is padded and sealed to the admin app (an anonymous NaCl box). The
+// Request is a join request, padded and sealed to the admin app (an anonymous NaCl box). The
 // strings are the machine's own words.
 message Request {
   bytes wireguard_public_key = 1;
@@ -37,9 +37,9 @@ message Request {
   string version = 5;
   // The name its user asks for; empty for none.
   string name = 6;
-  // Reach the space's machines and be reached by them.
-  bool overlay = 7;
-  // Internet traffic through the space.
+  // Mode lan: reach the space's nodes and be reached by them.
+  bool lan = 7;
+  // Mode tunnel: internet traffic through the space.
   bool tunnel = 8;
 }
 
@@ -52,7 +52,7 @@ message Answer {
 
 enum Outcome {
   OUTCOME_UNSPECIFIED = 0;
-  // The request waits for the admin.
+  // The join request waits for the admin.
   OUTCOME_KEPT = 1;
   // Another machine asked first, or has the place.
   OUTCOME_USED = 2;

@@ -29,4 +29,4 @@ rules:
 
 chains:
   - name: home
-    exit: server-2
+    exit_node: server-2

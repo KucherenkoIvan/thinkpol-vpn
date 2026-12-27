@@ -6,7 +6,7 @@ What is built of it is [configuration](configuration.md): `config.json` and its 
 
 ## Map against config (D1)
 
-A node applies the intersection of its map and its `config.json`, at start and with each new map, and reports what it left out as a health problem and in the log (TP-312). Nothing records what was accepted.
+A node applies the intersection of its map and its `config.json`, at start and with each new map, and reports what it rejected as a health problem and in the log (TP-312). Nothing records what was accepted.
 
 | The map has | And `config.json` | Result |
 |---|---|---|
@@ -14,11 +14,11 @@ A node applies the intersection of its map and its `config.json`, at start and w
 | a listener on a transport | doesn't list it | not opened (`transport_not_allowed`, naming the listener) |
 | `ingress` | doesn't list it | not taken (`role_not_allowed`): only servers' inbound links are accepted, as with ingress off |
 | `relay` | doesn't list it | not taken: its routes are not installed, the node forwards nothing |
-| `egress` | doesn't list it | not taken: the node is no exit |
+| `egress` | doesn't list it | not taken: the node is no exit node |
 | a `server` part | `mode` isn't `server` | `mode_mismatch`: the node runs nothing of the map; `mode` never comes from the map |
 | no `server` part | `mode` is `server` | the same |
 
-The rest of the map (peers, keys, revocations, chains) is taken as usual. The status names each thing left out beside its code: `role_not_allowed (relay)`, `transport_not_allowed (link to server-1 over udp; reality listener)`.
+The rest of the map (peers, keys, revocations, chains) is taken as usual. The status names each rejected thing beside its code: `role_not_allowed (relay)`, `transport_not_allowed (link to server-1 over udp; reality listener)`.
 
 **One function applies it** (`Allowed.narrow` in `agent`), to the map's section before anything reads it. A server's worker verifies and runs the signed map itself, so `WorkerConfig` carries the allowed transports and roles and the worker narrows the section too.
 
@@ -50,9 +50,9 @@ Approved (Q7); built with M5, with ACLs for SYSTEM and Administrators only ([win
 - **Q6:** servers don't cache to disk; their seeds live in `space/seeds/`; only devices have `blobs/` in the cache.
 - **Q7:** the macOS and Windows locations are approved; Windows ACLs with M5.
 - **Q8:** typed key values now.
-- **D1:** the node applies map ∩ config at start and with each new map, reports what it left out, and stores no accepted set; server workers enforce it.
+- **D1:** the node applies map ∩ config at start and with each new map, reports what it rejected, and stores no accepted set; server workers enforce it.
 - **D2:** `crash-trace` lives in the data directory beside `preferences.pb`, not in a log directory.
-- **D3:** a device gets only its chains, and no paths or peers to other exits.
+- **D3:** a device gets only its chains, and no paths or peers to other exit nodes.
 - **Only the list flags grant:** a sub-key flag of an unlisted transport or role exits 78.
 - **`config init`:** a device gets both transports; a server needs `-roles` and `-transports`, and on a bare host `-isolation supervisor`; `service install` passes them.
 - **Permissions:** files 0600, directories 0700; group- or world-readable state is refused.

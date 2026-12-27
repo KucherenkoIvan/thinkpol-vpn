@@ -61,7 +61,7 @@ type DataPlane struct {
 	// transports' sockets must then go around the TUN (TransportOptions.RoutesAll).
 	RouteTable bool
 	// RouteScope is what the route table takes into the TUN. With
-	// RouteScopeOverlay there is no leak guard, every name outside the space
+	// RouteScopeLAN there is no leak guard, every name outside the space
 	// resolves direct, and the direct upstreams' sockets aren't marked or bound.
 	RouteScope routetable.RouteScope
 	// Blobs, if set, holds and fetches the lists the map names. ServeBlobs (a
@@ -74,10 +74,10 @@ type DataPlane struct {
 	// never falls back to those (docs/design/routing.md "Upstreams").
 	DNS          bool
 	DNSUpstreams []netip.AddrPort
-	// exitInterface: the server has an egress interface. A worker then dials the
+	// egressInterface: the server has an egress interface. A worker then dials the
 	// endpoints the map has go by it, and marks its queries to its upstreams, for
 	// the supervisor's container table to tell them from the interface's own packets.
-	exitInterface bool
+	egressInterface bool
 
 	// Namespace is what the data plane needs of its network namespace.
 	Namespace WorkerHost
@@ -106,7 +106,7 @@ type DataPlane struct {
 	// re-apply period, and when killSwitchRequests asks after a toggle
 	// changed (closing the channel it sent once done).
 	killSwitch         func(ctx context.Context, v killSwitchView)
-	lan                func(netmap.Section) []netip.Prefix // Node.lan; nil in a worker
+	localNetwork       func(netmap.Section) []netip.Prefix // Node.localNetwork; nil in a worker
 	killSwitchRequests <-chan chan struct{}
 	// dropKillSwitch and leaveHost are a Quit's (Node), before and after the
 	// tunnel goes; nil in a worker, which gets none.
@@ -174,13 +174,13 @@ func RunDataPlane(ctx context.Context, dp DataPlane) error {
 	if dp.Device != nil {
 		mode = ModeDevice
 	}
-	section, leftOut := dp.Allowed.narrow(section)
+	section, rejected := dp.Allowed.narrow(section)
 	r := &runner{
 		dp: dp, maps: dp.Maps, conn: dp.conn, guard: &dnsGuard{}, tun: dp.Interface,
 		follow: mapFollower{
 			log: dp.Log, keys: dp.Keys, report: dp.report, cur: dp.Map, section: section,
 			removedMsg: "the data plane stops until a map includes it again",
-			allowed:    dp.Allowed, leftOut: leftOut, mode: mode,
+			allowed:    dp.Allowed, rejected: rejected, mode: mode,
 		},
 	}
 	if r.follow.check(); r.follow.mismatch {
@@ -192,7 +192,7 @@ func RunDataPlane(ctx context.Context, dp DataPlane) error {
 	}
 	// The first map must run: a node that can't carry it shouldn't look
 	// up. A shutdown meanwhile is no failure.
-	if r.conn.state == TunnelStarting {
+	if r.conn.state == ConnectionStarting {
 		if err := r.start(ctx); err != nil {
 			logRefused(r.dp.Log, r.conn.startFailed(false))
 			r.publish()
@@ -202,7 +202,7 @@ func RunDataPlane(ctx context.Context, dp DataPlane) error {
 			return err
 		}
 		logRefused(r.dp.Log, r.conn.started())
-		r.tell(EventTunnelRunning)
+		r.tell(EventConnected)
 	}
 	defer r.shutdown()
 	if dp.Blobs != nil {
@@ -286,7 +286,7 @@ const tunMTU = 1420
 // start fails with a *StartError, having undone what it set up, last first.
 func (r *runner) start(ctx context.Context) error {
 	r.guard.scope(r.dp.RouteScope)
-	r.followLAN()
+	r.followLocalNetwork()
 	var undo undoStack
 	ports, err := r.openPorts(&undo)
 	if err != nil {
@@ -375,7 +375,7 @@ func (r *runner) openPorts(undo *undoStack) (startPorts, error) {
 		// None for the node addresses alone, whose device's IPv6 goes around
 		// the tunnel.
 		guard, stale := r.dp.Device.NewGuard(), routetable.Guard(nil)
-		if r.dp.RouteScope == routetable.RouteScopeOverlay {
+		if r.dp.RouteScope == routetable.RouteScopeLAN {
 			guard, stale = nil, guard
 		}
 		rt, err := r.dp.Device.NewRouteTable(r.dp.Log, guard)
@@ -413,7 +413,7 @@ func (r *runner) engineConfig(p startPorts, resolver *dns.Server) dataplane.Engi
 		Rules:        r.dp.Rules,
 		TableFault:   r.dp.tuning.tableFault,
 
-		ExitInterface: r.dp.exitInterface,
+		EgressInterface: r.dp.egressInterface,
 	}
 	cfg.Path.Links, cfg.Path.RedialInterval = r.dp.LinkOptions, r.dp.RedialInterval
 	if p.ifc != nil {
@@ -480,22 +480,22 @@ func (r *runner) shutdown() {
 
 func (r *runner) enforceKillSwitch(ctx context.Context, due bool) {
 	if r.dp.killSwitch != nil {
-		r.followLAN()
+		r.followLocalNetwork()
 		r.keepKillSwitch(ctx, !r.conn.stopped(), due)
 	}
 }
 
-// followLAN lays the rules out again when allow-LAN's subnets changed: the
+// followLocalNetwork lays the rules out again when the local network's subnets changed: the
 // toggle, or the device on another network.
-func (r *runner) followLAN() {
-	if r.dp.lan == nil {
+func (r *runner) followLocalNetwork() {
+	if r.dp.localNetwork == nil {
 		return
 	}
-	lan := r.dp.lan(r.follow.section)
-	if slices.Equal(lan, r.dp.Rules.LAN) {
+	lan := r.dp.localNetwork(r.follow.section)
+	if slices.Equal(lan, r.dp.Rules.LocalNetwork) {
 		return
 	}
-	r.dp.Rules.LAN = lan
+	r.dp.Rules.LocalNetwork = lan
 	if r.engine != nil {
 		_ = r.layOutRules() // logged, retried and in the status
 	}
@@ -505,7 +505,7 @@ func (r *runner) keepKillSwitch(ctx context.Context, meantUp, due bool) {
 	if r.dp.killSwitch == nil {
 		return
 	}
-	v := killSwitchView{meantUp: meantUp, tun: r.tun, lan: r.dp.Rules.LAN, due: due}
+	v := killSwitchView{meantUp: meantUp, tun: r.tun, localNetwork: r.dp.Rules.LocalNetwork, due: due}
 	if !r.follow.out() {
 		v.endpoints = dataplane.DialedEndpoints(r.follow.section, r.dp.Registry, false)
 	}
@@ -621,7 +621,7 @@ func (r *runner) takeRules(ctx context.Context, req rulesRequest) error {
 	if err != nil {
 		return err
 	}
-	s.Rules.LAN = r.dp.Rules.LAN
+	s.Rules.LocalNetwork = r.dp.Rules.LocalNetwork
 	r.dp.Rules, r.dp.Transports = s.Rules, s.Transports
 	switch {
 	case s.RouteScope != r.dp.RouteScope:
@@ -654,7 +654,7 @@ func (r *runner) changeScope(ctx context.Context, scope routetable.RouteScope) e
 		return nil
 	}
 	if r.dp.killSwitch != nil {
-		r.dp.killSwitch(ctx, killSwitchView{changing: true, due: true, endpoints: dataplane.DialedEndpoints(r.follow.section, r.dp.Registry, false), lan: r.dp.lan(r.follow.section)})
+		r.dp.killSwitch(ctx, killSwitchView{changing: true, due: true, endpoints: dataplane.DialedEndpoints(r.follow.section, r.dp.Registry, false), localNetwork: r.dp.localNetwork(r.follow.section)})
 	}
 	if err := r.conn.resume(); err != nil {
 		logRefused(r.dp.Log, err)
@@ -707,7 +707,7 @@ func (r *runner) publish() {
 		p.section = r.follow.section
 		p.engine, p.version, p.removed, p.retrying, p.listeners, p.conn, p.dns =
 			r.engine, r.follow.cur.Header().Version, r.follow.removed, !r.retryAt.IsZero(), n, r.conn.state, r.guard.problem
-		p.mismatch, p.leftOut, p.noEndpoint, p.layoutFailed = r.follow.mismatch, r.follow.notAllowed(), noEndpoint, r.rulesPending
+		p.mismatch, p.rejected, p.noEndpoint, p.layoutFailed = r.follow.mismatch, r.follow.rejectedParts(), noEndpoint, r.rulesPending
 		p.dnsNoUpstream = r.noUpstream()
 		p.exitDeadline = r.dp.tuning.exitDeadline
 	})
@@ -768,13 +768,13 @@ func (r *runner) connect(ctx context.Context, connect bool) error {
 		r.retryAt = time.Time{}
 		r.updateBlobs()
 		r.dp.Log.Info("tunnel stopped")
-	case connect && (r.conn.stopped() || r.conn.state == TunnelRetrying):
+	case connect && (r.conn.stopped() || r.conn.state == ConnectionRetrying):
 		retry := !r.conn.stopped()
 		if err := r.conn.connect(!r.follow.out()); err != nil {
 			logRefused(r.dp.Log, err)
 			return err
 		}
-		if r.conn.state == TunnelRemoved {
+		if r.conn.state == ConnectionRemoved {
 			if r.follow.mismatch {
 				r.dp.Log.Warn("connecting once the map makes this node a device; " + modeMismatchMsg)
 			} else {
@@ -796,10 +796,10 @@ func (r *runner) connect(ctx context.Context, connect bool) error {
 			return err
 		}
 		logRefused(r.dp.Log, r.conn.started())
-		r.tell(EventTunnelRunning)
+		r.tell(EventConnected)
 		r.dp.Log.Info("tunnel running")
 	}
-	if connect && r.conn.state == TunnelRunning {
+	if connect && r.conn.state == ConnectionRunning {
 		if err := r.guard.problem(); dns.Unprotected(err) {
 			return fmt.Errorf("%w: %w", ErrDNSUnprotected, err)
 		}
@@ -832,9 +832,9 @@ func (r *runner) retry(ctx context.Context) {
 		return
 	}
 	switch r.conn.state {
-	case TunnelRetrying:
+	case ConnectionRetrying:
 		r.tryStart(ctx)
-	case TunnelRunning:
+	case ConnectionRunning:
 		r.apply(ctx, netmap.NodeID{})
 	}
 }
@@ -859,9 +859,9 @@ func (r *runner) next(ctx context.Context, envelope []byte) {
 		return
 	}
 	switch r.conn.state {
-	case TunnelRemoved, TunnelRetrying:
+	case ConnectionRemoved, ConnectionRetrying:
 		r.tryStart(ctx)
-	case TunnelRunning:
+	case ConnectionRunning:
 		r.apply(ctx, netmap.NodeID{})
 	}
 }
@@ -884,7 +884,7 @@ func (r *runner) startResumed(ctx context.Context) error {
 		return err
 	}
 	logRefused(r.dp.Log, r.conn.started())
-	r.tell(EventTunnelRunning)
+	r.tell(EventConnected)
 	return nil
 }
 

@@ -18,7 +18,7 @@ import (
 // is removed or renamed or its type or meaning changes, not when one is added;
 // `unreadable` texts are free-form, and enumerated string values may grow without a
 // bump.
-const SchemaVersion = 6
+const SchemaVersion = 7
 
 // WriteJSON writes m in the JSON convention (the package doc's "JSON"), indented.
 func WriteJSON(w io.Writer, m proto.Message) error {

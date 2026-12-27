@@ -29,7 +29,7 @@ type SystemConfig struct {
 	// them, or another link's "~." shares their names.
 	Routed []string
 	// Supplemental sends the names under Search alone to Servers, beside the
-	// OS's own resolvers, which keep every other name (a device in network mode,
+	// OS's own resolvers, which keep every other name (a device in mode lan,
 	// beside another VPN that may own them). On Linux nothing is set without
 	// systemd-resolved. Other resolvers are no Problem: they are meant to stay.
 	Supplemental bool

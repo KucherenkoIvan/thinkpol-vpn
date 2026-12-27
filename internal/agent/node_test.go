@@ -22,7 +22,7 @@ import (
 func testConfig(dir string) Config {
 	c := located(dir)
 	c.Mode, c.LogLevel, c.Interface = ModeDevice, "info", "thinkpol0"
-	c.Connect, c.APISocket, c.Defaults.RouteScope = true, "/run/thinkpol-api/api.sock", routetable.RouteScopeAll
+	c.Connect, c.APISocket, c.Defaults.RouteScope = true, "/run/thinkpol-api/api.sock", routetable.RouteScopeTunnel
 	redial := path.LossRedial{MinWait: 2 * time.Minute, MaxPerHour: 4}
 	c.LinkOptions = map[string]path.LinkOptions{
 		"reality": {Timing: transport.Timing{IdleCheckMin: 8 * time.Second, IdleCheckMax: 24 * time.Second}, LossRedial: redial},
@@ -40,7 +40,7 @@ func serverConfig(dir string) Config {
 	return c
 }
 
-// The service is installed for config.json's mode, tunnel and network a
+// The service is installed for config.json's mode, tunnel and lan a
 // device's, whatever the map. A space the node can't run from, no
 // config.json or one up refuses, and one of a server isolated by a
 // container, which no host's service manager runs it in, are errors. Crash
@@ -48,7 +48,7 @@ func serverConfig(dir string) Config {
 func TestPrepareServiceGivesTheNodesMode(t *testing.T) {
 	s := newTestSpace(t)
 	const tunnel = `{"mode": "tunnel", "transports": {"udp": {}}}`
-	const network = `{"mode": "network", "transports": {"udp": {}}}`
+	const network = `{"mode": "lan", "transports": {"udp": {}}}`
 	const server = `{"mode": "server", "server": {"isolation": "supervisor", "relay": {}}, "transports": {"udp": {}}}`
 	removed := s.nodeDir(t, s.b, 1)
 	writeFile(t, located(removed).MapPath(), s.buildWithout(t, 1, s.b), 0o600)
@@ -116,7 +116,7 @@ func TestPrepareServiceWritesAMissingConfig(t *testing.T) {
 		mode Mode   // "": an error
 		says string // in the note, or the error
 	}{
-		"none, a device":             {s.nodeDir(t, s.b, 1), []string{"-mode", "network"}, ModeDevice, "wrote "},
+		"none, a device":             {s.nodeDir(t, s.b, 1), []string{"-mode", "lan"}, ModeDevice, "wrote "},
 		"none, a server":             {s.nodeDir(t, s.a, 1), []string{"-mode", "server", "-roles", "relay", "-transports", "udp", "-isolation", "supervisor"}, ModeServer, "wrote "},
 		"none, a container's server": {s.nodeDir(t, s.a, 1), []string{"-mode", "server", "-roles", "relay", "-transports", "udp"}, "", "-isolation supervisor"},
 		"none, a refused flag":       {s.nodeDir(t, s.b, 1), []string{"-mode", "tunnel", "-transports", "tls"}, "", `"tls"`},
@@ -135,7 +135,7 @@ func TestPrepareServiceWritesAMissingConfig(t *testing.T) {
 		if err != nil || mode != tc.mode || !strings.Contains(note, tc.says) || rerr != nil {
 			t.Errorf("%s: %q, note %q, %v, %v", name, mode, note, err, rerr)
 		}
-		// Run again with other flags: the file is the operator's now.
+		// Run again with other flags: the file is the owner's now.
 		again, note, err := PrepareService(at, initFlags(t, nil, "-mode", "tunnel"))
 		now, rerr := os.ReadFile(at.ConfigPath)
 		if err != nil || again != tc.mode || !strings.Contains(note, "weren't used") || rerr != nil || !bytes.Equal(now, data) {
@@ -336,7 +336,7 @@ func TestARemovedServerRefusesConnect(t *testing.T) {
 		if st := n.Status(); !st.Removed || st.Mode != ModeServer {
 			t.Fatalf("status %+v", st)
 		}
-		soon(t, func() bool { return n.Status().Tunnel == TunnelRemoved })
+		soon(t, func() bool { return n.Status().Connection == ConnectionRemoved })
 		maps <- s.build(t, 2)
 		if !<-result {
 			t.Fatalf("gave up:\n%s", out.String())

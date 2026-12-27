@@ -51,8 +51,8 @@ rules:
 
 chains:
   - name: nl
-    exit: server-nl
+    exit_node: server-nl
   - name: de
-    exit: server-de
+    exit_node: server-de
   - name: us
-    exit: server-us
+    exit_node: server-us

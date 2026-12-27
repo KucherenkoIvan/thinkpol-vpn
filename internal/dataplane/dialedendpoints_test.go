@@ -41,32 +41,32 @@ func TestDialedEndpoints(t *testing.T) {
 		return e
 	}
 	home := dataplane.DialedEndpoint{Address: at("192.0.2.1:4500"), Network: "udp"}
-	byExit := change(func(e *netmap.Endpoint) { e.ByExitInterface = true })
+	byExit := change(func(e *netmap.Endpoint) { e.ByEgressInterface = true })
 
 	for name, c := range map[string]struct {
-		endpoints     []netmap.Endpoint
-		exitInterface bool
-		want          []dataplane.DialedEndpoint
+		endpoints       []netmap.Endpoint
+		egressInterface bool
+		want            []dataplane.DialedEndpoint
 	}{
-		"udp":                   {endpoints: []netmap.Endpoint{byUDP(home.Address)}, want: []dataplane.DialedEndpoint{home}},
-		"listed twice":          {endpoints: []netmap.Endpoint{byUDP(home.Address), byUDP(home.Address)}, want: []dataplane.DialedEndpoint{home}},
-		"in IPv6 form":          {endpoints: []netmap.Endpoint{byUDP(at("[::ffff:192.0.2.1]:4500"))}, want: []dataplane.DialedEndpoint{home}},
-		"IPv6":                  {endpoints: []netmap.Endpoint{byUDP(at("[2001:db8::1]:4500"))}, want: []dataplane.DialedEndpoint{{Address: at("[2001:db8::1]:4500"), Network: "udp"}}},
-		"reality":               {endpoints: []netmap.Endpoint{{Transport: "reality", Address: at("192.0.2.1:443"), Credential: make([]byte, linksettings.ShortIDSize), Settings: settings}}, want: []dataplane.DialedEndpoint{{Address: at("192.0.2.1:443"), Network: "tcp"}}},
-		"by the exit interface": {endpoints: []netmap.Endpoint{byExit}, exitInterface: true, want: []dataplane.DialedEndpoint{{Address: byExit.Address, Network: "udp", ByExitInterface: true}}},
+		"udp":                     {endpoints: []netmap.Endpoint{byUDP(home.Address)}, want: []dataplane.DialedEndpoint{home}},
+		"listed twice":            {endpoints: []netmap.Endpoint{byUDP(home.Address), byUDP(home.Address)}, want: []dataplane.DialedEndpoint{home}},
+		"in IPv6 form":            {endpoints: []netmap.Endpoint{byUDP(at("[::ffff:192.0.2.1]:4500"))}, want: []dataplane.DialedEndpoint{home}},
+		"IPv6":                    {endpoints: []netmap.Endpoint{byUDP(at("[2001:db8::1]:4500"))}, want: []dataplane.DialedEndpoint{{Address: at("[2001:db8::1]:4500"), Network: "udp"}}},
+		"reality":                 {endpoints: []netmap.Endpoint{{Transport: "reality", Address: at("192.0.2.1:443"), Credential: make([]byte, linksettings.ShortIDSize), Settings: settings}}, want: []dataplane.DialedEndpoint{{Address: at("192.0.2.1:443"), Network: "tcp"}}},
+		"by the egress interface": {endpoints: []netmap.Endpoint{byExit}, egressInterface: true, want: []dataplane.DialedEndpoint{{Address: byExit.Address, Network: "udp", ByEgressInterface: true}}},
 
-		"by an exit interface that isn't there": {endpoints: []netmap.Endpoint{byExit}},
-		"a plugin's":                            {endpoints: []netmap.Endpoint{change(func(e *netmap.Endpoint) { e.Transport = "pigeon" })}},
-		"p2p, without an address":               {endpoints: []netmap.Endpoint{{Transport: "p2p", Credential: secret, Settings: linksettings.P2PSettings(netip.MustParseAddr("10.213.77.2"))}}},
-		"an unknown transport":                  {endpoints: []netmap.Endpoint{change(func(e *netmap.Endpoint) { e.Transport = "raven" })}},
-		"no port":                               {endpoints: []netmap.Endpoint{byUDP(at("192.0.2.9:0"))}},
-		"no address":                            {endpoints: []netmap.Endpoint{byUDP(netip.AddrPort{})}},
-		"nobody's address":                      {endpoints: []netmap.Endpoint{byUDP(at("0.0.0.0:4500"))}},
-		"a credential that can't be right":      {endpoints: []netmap.Endpoint{change(func(e *netmap.Endpoint) { e.Credential = nil })}},
-		"an MTU too small for the overlay":      {endpoints: []netmap.Endpoint{change(func(e *netmap.Endpoint) { e.LinkMTU = dataplane.MinLinkMTU - 1 })}},
+		"by an egress interface that isn't there": {endpoints: []netmap.Endpoint{byExit}},
+		"a plugin's":                       {endpoints: []netmap.Endpoint{change(func(e *netmap.Endpoint) { e.Transport = "pigeon" })}},
+		"p2p, without an address":          {endpoints: []netmap.Endpoint{{Transport: "p2p", Credential: secret, Settings: linksettings.P2PSettings(netip.MustParseAddr("10.213.77.2"))}}},
+		"an unknown transport":             {endpoints: []netmap.Endpoint{change(func(e *netmap.Endpoint) { e.Transport = "raven" })}},
+		"no port":                          {endpoints: []netmap.Endpoint{byUDP(at("192.0.2.9:0"))}},
+		"no address":                       {endpoints: []netmap.Endpoint{byUDP(netip.AddrPort{})}},
+		"nobody's address":                 {endpoints: []netmap.Endpoint{byUDP(at("0.0.0.0:4500"))}},
+		"a credential that can't be right": {endpoints: []netmap.Endpoint{change(func(e *netmap.Endpoint) { e.Credential = nil })}},
+		"an MTU too small for the overlay": {endpoints: []netmap.Endpoint{change(func(e *netmap.Endpoint) { e.LinkMTU = dataplane.MinLinkMTU - 1 })}},
 	} {
 		s := netmap.Section{Node: netmap.NodeSettings{ID: nid(1)}, Links: []netmap.Link{{Peer: nid(2), Endpoints: c.endpoints}}}
-		if got := dataplane.DialedEndpoints(s, reg, c.exitInterface); !slices.Equal(got, c.want) {
+		if got := dataplane.DialedEndpoints(s, reg, c.egressInterface); !slices.Equal(got, c.want) {
 			t.Errorf("%s: %v, want %v", name, got, c.want)
 		}
 	}

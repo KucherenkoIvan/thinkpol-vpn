@@ -18,17 +18,17 @@ const ProgramsDir = "/opt/transports"
 var tooMuch = regexp.MustCompile(`--privileged|--(pid|ipc|uts|userns|mount|volumes-from)\b|\bhost\b|unconfined|SYS_|--cap-add[ =]ALL|-v /`)
 
 // runContainer starts a confined node as a real container, with the run
-// line docs/runbook-pre-controller.md gives, so that the lab proves that
+// line docs/runbook-by-hand.md gives, so that the lab proves that
 // very line. What differs: the hub's network namespace, which holds
 // nothing but this node's interface, stands in for the Docker network and
 // its published port, tmpfs for the volumes, and the lab's image, idle, for
-// the operator's.
+// the node owner's.
 func (n *Node) runContainer(ctx context.Context) error {
 	root, err := Root()
 	if err != nil {
 		return err
 	}
-	doc, err := os.ReadFile(filepath.Join(root, "docs", "runbook-pre-controller.md"))
+	doc, err := os.ReadFile(filepath.Join(root, "docs", "runbook-by-hand.md"))
 	if err != nil {
 		return err
 	}

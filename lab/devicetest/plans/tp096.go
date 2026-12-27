@@ -12,7 +12,7 @@ import (
 // lo0, not on lo: in a device run on macOS 26, 2026-11-29, pfctl listed
 // lo0's skip as "lo0 (skip)", while a skip on lo, the group's name, marked
 // no interface, so neither the skip nor its undo could be read and the run
-// ended LEFT until a reboot. Needs no native IPv6 and no exit server; the
+// ended LEFT until a reboot. Needs no native IPv6 and no exit node; the
 // listings with the guard applied, and what health says, need a connected
 // agent.
 func tp096() plan.Plan {

@@ -18,7 +18,7 @@ import (
 
 // Status is a node's state as the local API reports it. It holds no public address,
 // key or secret (PRD S1, S4): nodes are the space's opaque ids, with the names a
-// device's own section gives them, addresses are the overlay's or allow-LAN's
+// device's own section gives them, addresses are the overlay's or local-network's
 // private subnets, and whatever
 // failed is named from fixed vocabularies.
 type Status struct {
@@ -35,9 +35,9 @@ type Status struct {
 	// ModeMismatch: the map makes a node run in device mode a server, or the
 	// reverse; it runs nothing of the map, as while removed.
 	ModeMismatch bool
-	// LeftOut is what the map asks of the node and its config.json doesn't
+	// Rejected is what the map asks of the node and its config.json doesn't
 	// allow.
-	LeftOut []LeftOut
+	Rejected []Rejected
 	// NoEndpoint: the map gives a device links, and none of them has an endpoint
 	// left to dial.
 	NoEndpoint bool
@@ -46,8 +46,8 @@ type Status struct {
 	onlyP2P []path.NodeID
 	// sleepers are the peers that may sleep. The links to them open with traffic,
 	// so the data plane's neighbors have them only while they are up. A server has none.
-	sleepers []path.NodeID
-	Tunnel   Tunnel
+	sleepers   []path.NodeID
+	Connection ConnectionState
 	// Retrying: a start, an Apply or (on a server) serving the map failed and
 	// waits to be retried.
 	Retrying bool
@@ -109,22 +109,22 @@ type Status struct {
 	// `direct` names may not resolve. Not set with DNSUpstreamsStale: those
 	// upstreams are unknown, not absent.
 	DNSNoUpstream bool
-	// SpaceNamesUnresolved: in mode network the OS couldn't be given the node's
+	// SpaceNamesUnresolved: in mode lan the OS couldn't be given the node's
 	// resolver for the space's names, or ignores it (Windows, under Group
 	// Policy's own name rules).
 	SpaceNamesUnresolved bool
-	// DNSUpstreamsRefused is an exit's: how many of the resolver's upstreams
+	// DNSUpstreamsRefused is an exit node's: how many of the resolver's upstreams
 	// the worker's egress refuses (each is logged with its address).
 	DNSUpstreamsRefused int
-	// ExitsUnanswered counts a connected device's exits that have left a
+	// ExitNodesUnanswered counts a connected device's exit nodes that have left a
 	// WireGuard handshake unanswered past the deadline while their first hop
-	// was up (exitHandshakes): traffic sent through them is lost.
-	// DefaultExitUnanswered: one of them carries an address family's
+	// was up (exitNodeHandshakes): traffic sent through them is lost.
+	// DefaultExitNodeUnanswered: one of them carries an address family's
 	// background route, so that family's destinations no other route names are
 	// lost.
-	ExitsUnanswered       int
-	DefaultExitUnanswered bool
-	Programs              []ProgramStatus
+	ExitNodesUnanswered       int
+	DefaultExitNodeUnanswered bool
+	Plugins                   []PluginStatus
 }
 
 type RelayStatus struct {
@@ -162,8 +162,8 @@ type PublicListenerStatus struct {
 	StreamsBoundClosed uint64
 	// SocketDrops is supervisor.ListenerInfo's.
 	SocketDrops uint64
-	// Rejected counts the peer links the transport refused to route.
-	Rejected int
+	// Refused counts the peer links the transport refused to route.
+	Refused int
 }
 
 var ErrServerMode = errors.New("agent: a server node always serves its spaces")
@@ -201,9 +201,9 @@ type report struct {
 	mapsRefused uint64
 	removed     bool
 	mismatch    bool
-	leftOut     []LeftOut
+	rejected    []Rejected
 	noEndpoint  bool
-	conn        Tunnel
+	conn        ConnectionState
 	retrying    bool
 	// serverRunning: a server follows its maps. serving is set once each serve
 	// of a map has ended.
@@ -232,7 +232,7 @@ type report struct {
 	dnsNoUpstream       func() bool
 	dnsUpstreamsRefused int
 	exitDeadline        time.Duration
-	programs            map[string]ProgramStatus
+	programs            map[string]PluginStatus
 }
 
 type workerReporter interface {
@@ -315,7 +315,7 @@ func (p *report) lastRunTrace() LastRun {
 
 // statusWith takes the engine's status if it was read already (nil: read it now).
 func (p *report) statusWith(dp *dataplane.Status) Status {
-	s := Status{Mode: p.mode, Space: p.space, MapVersion: p.version, MapsRefused: p.mapsRefused, Removed: p.removed, ModeMismatch: p.mismatch, LeftOut: p.leftOut, Programs: p.allPrograms(), NoEndpoint: p.noEndpoint, Retrying: p.retrying, Listeners: p.listeners, DNSUpstreamsRefused: p.dnsUpstreamsRefused,
+	s := Status{Mode: p.mode, Space: p.space, MapVersion: p.version, MapsRefused: p.mapsRefused, Removed: p.removed, ModeMismatch: p.mismatch, Rejected: p.rejected, Plugins: p.allPlugins(), NoEndpoint: p.noEndpoint, Retrying: p.retrying, Listeners: p.listeners, DNSUpstreamsRefused: p.dnsUpstreamsRefused,
 		LastRunCrashed: p.lastRun.Crashed(), LastRunUnreadable: p.lastRun.Unreadable != "", SpaceName: p.section.SpaceName, onlyP2P: onlyP2PPeers(p.transports.dialed(p.section).Links)}
 	shown, section := p.chosen, p.inUse()
 	if p.mode != ModeServer {
@@ -324,17 +324,17 @@ func (p *report) statusWith(dp *dataplane.Status) Status {
 	}
 	switch {
 	case p.mode != ModeServer:
-		s.Tunnel = p.conn
+		s.Connection = p.conn
 	case !p.serverRunning:
-		s.Tunnel = TunnelStopped
+		s.Connection = ConnectionStopped
 	case p.serving:
-		s.Tunnel = TunnelServing
+		s.Connection = ConnectionServing
 	case p.removed, p.mismatch:
-		s.Tunnel = TunnelRemoved
+		s.Connection = ConnectionRemoved
 	case p.retrying:
-		s.Tunnel = TunnelRetrying
+		s.Connection = ConnectionRetrying
 	default:
-		s.Tunnel = TunnelStarting
+		s.Connection = ConnectionStarting
 	}
 	if p.engine != nil {
 		if dp == nil {
@@ -369,7 +369,7 @@ func (p *report) statusWith(dp *dataplane.Status) Status {
 		// Unknown upstreams (stale) aren't absent ones: one cause, one code.
 		s.DNSNoUpstream = !s.DNSUpstreamsStale &&
 			(errors.Is(problem, dns.ErrNoSystemUpstream) || p.dnsNoUpstream != nil && p.dnsNoUpstream())
-		s.ExitsUnanswered, s.DefaultExitUnanswered = exitHandshakes(&st, p.transports.dialed(p.section).Peers, p.exitDeadline)
+		s.ExitNodesUnanswered, s.DefaultExitNodeUnanswered = exitNodeHandshakes(&st, p.transports.dialed(p.section).Peers, p.exitDeadline)
 	}
 	if p.mode != ModeServer {
 		s.SplitTunnel, s.Exits, s.Exit = shown.splitTunnel, section.Presets.Exits, exitOf(section, shown)
@@ -387,7 +387,7 @@ func (p *report) statusWith(dp *dataplane.Status) Status {
 			s.PublicListeners = append(s.PublicListeners, PublicListenerStatus{
 				Transport: l.Transport, Routed: l.Routed, Unauthenticated: l.Unauthenticated, NoSpace: l.NoSpace,
 				StreamsOverloaded: l.StreamsOverloaded, StreamsBoundClosed: l.StreamsBoundClosed,
-				SocketDrops: l.SocketDrops, Rejected: len(l.Rejected),
+				SocketDrops: l.SocketDrops, Refused: len(l.Rejected),
 			})
 		}
 	}
@@ -448,7 +448,7 @@ func relays(s netmap.Section, choices transportChoices) []RelayStatus {
 type Reach struct {
 	Up, Total int
 	// Via names the relay that carries the background traffic now: the first
-	// hop of the exit that takes it, by id where the map names none. Empty before the first
+	// hop of the exit node that takes it, by id where the map names none. Empty before the first
 	// packet, while no path to that exit works, and where that traffic stays
 	// outside the tunnel.
 	Via string
@@ -474,11 +474,11 @@ func (s Status) Reach() *Reach {
 	for _, p := range s.DataPlane.Peers {
 		names[p.ID] = p.Name
 	}
-	if s.RouteScope == routetable.RouteScopeOverlay {
+	if s.RouteScope == routetable.RouteScopeLAN {
 		return r
 	}
 	for _, p := range s.DataPlane.Peers {
-		if p.Exit && p.FirstHop != (netmap.NodeID{}) && slices.Contains(s.DataPlane.Rules.DefaultExits[:], p.ID) {
+		if p.Exit && p.FirstHop != (netmap.NodeID{}) && slices.Contains(s.DataPlane.Rules.DefaultExitNodes[:], p.ID) {
 			r.Via = cmp.Or(names[p.FirstHop], p.FirstHop.String())
 			break
 		}
@@ -486,18 +486,18 @@ func (s Status) Reach() *Reach {
 	return r
 }
 
-// exitHandshakes counts the unanswered exits, which one that dialed gives no path is
+// exitNodeHandshakes counts the unanswered exit nodes, which one that dialed gives no path is
 // from the start. Ages are measured to st.ReadAt, never
 // to a later clock reading: a stall before grading would age the snapshot's
 // initiations past answers it can't show.
 //
-// The deadline runs from the first initiation sent since the exit's first hop came
+// The deadline runs from the first initiation sent since the exit node's first hop came
 // up: while the hop is down the problem is the neighbor's, and an initiation from
-// before says nothing of the exit. An exit sent nothing since isn't counted
+// before says nothing of the exit. An exit node sent nothing since isn't counted
 // (WireGuard gives up retrying after 90 s without traffic). A chain has one exit,
-// so an exit carrying either family's background route unanswered is the internet
-// lost, whatever the other exits do.
-func exitHandshakes(st *dataplane.Status, dialed []netmap.Peer, deadline time.Duration) (unanswered int, defaultUnanswered bool) {
+// so an exit node carrying either family's background route unanswered is the internet
+// lost, whatever the other exit nodes do.
+func exitNodeHandshakes(st *dataplane.Status, dialed []netmap.Peer, deadline time.Duration) (unanswered int, defaultUnanswered bool) {
 	for _, p := range st.Peers {
 		sent := p.FirstInitiationSinceLinkUp
 		noPath := slices.ContainsFunc(dialed, func(d netmap.Peer) bool { return d.ID == p.ID && len(d.Paths) == 0 })
@@ -505,7 +505,7 @@ func exitHandshakes(st *dataplane.Status, dialed []netmap.Peer, deadline time.Du
 			continue
 		}
 		unanswered++
-		defaultUnanswered = defaultUnanswered || slices.Contains(st.Rules.DefaultExits[:], p.ID)
+		defaultUnanswered = defaultUnanswered || slices.Contains(st.Rules.DefaultExitNodes[:], p.ID)
 	}
 	return unanswered, defaultUnanswered
 }
@@ -545,15 +545,15 @@ const (
 	ProblemStopped Problem = "stopped"
 	ProblemRemoved Problem = "removed_from_space"
 	// The map makes a node run in device mode a server, or the reverse; it
-	// carries nothing until its operator sets the other mode.
+	// carries nothing until its owner sets the other mode.
 	ProblemModeMismatch Problem = "mode_mismatch"
 	// The map has a link's endpoint or a listener on a transport, or gives a
-	// server a role, that config.json doesn't list: it isn't used (LeftOut).
+	// server a role, that config.json doesn't list: it isn't used (Rejected).
 	ProblemTransportNotAllowed Problem = "transport_not_allowed"
 	ProblemRoleNotAllowed      Problem = "role_not_allowed"
 
-	// A transport's program doesn't run (Programs) and is started again.
-	ProblemTransportProgramDown Problem = "transport_program_down"
+	// A plugin doesn't run (Plugins) and is started again.
+	ProblemTransportPluginDown Problem = "transport_plugin_down"
 
 	ProblemStarting       Problem = "starting"
 	ProblemRetrying       Problem = "retrying"
@@ -563,7 +563,7 @@ const (
 	ProblemSkipped        Problem = "entries_skipped" // the map holds entries the node can't use
 	ProblemWorkerDown     Problem = "worker_down"     // a space's worker isn't ready
 	ProblemWorkerRestarts Problem = "worker_restarted"
-	ProblemLinksRejected  Problem = "links_rejected" // a public listener refused peer links
+	ProblemLinksRefused   Problem = "links_refused" // a public listener refused peer links
 	// ProblemEgressInterface: config.json's egress interface is missing, down or
 	// not routed to, so the members have no internet, and links by it are down.
 	ProblemEgressInterface Problem = "egress_interface_down"
@@ -627,13 +627,13 @@ const (
 	// The space's names may not resolve on this device; every other name is as
 	// without thinkpol.
 	ProblemSpaceNames Problem = "space_names_not_resolved"
-	// An exit has left WireGuard's handshake unanswered past the deadline while
-	// its first hop was up (exitHandshakes). Down when it carries either
+	// An exit node has left WireGuard's handshake unanswered past the deadline while
+	// its first hop was up (exitNodeHandshakes). Down when it carries either
 	// family's background (/0) route, degraded otherwise. The background route
 	// is the action with the most addresses, which may not be the default
 	// rule's (rules before it can take every address). Only a completed
 	// handshake clears it, even if the device goes idle.
-	ProblemExitNoHandshake Problem = "exit_no_handshake"
+	ProblemExitNodeNoHandshake Problem = "exit_node_no_handshake"
 )
 
 func (s Status) Health() Health {
@@ -654,14 +654,14 @@ func (s Status) Health() Health {
 	if s.ModeMismatch {
 		add(HealthDown, ProblemModeMismatch)
 	}
-	switch s.Tunnel {
-	case TunnelStopped:
+	switch s.Connection {
+	case ConnectionStopped:
 		add(HealthDown, ProblemStopped)
-	case TunnelStarting:
+	case ConnectionStarting:
 		add(HealthDown, ProblemStarting)
-	case TunnelRetrying:
+	case ConnectionRetrying:
 		add(HealthDown, ProblemRetrying)
-	case TunnelServing:
+	case ConnectionServing:
 		s.serverProblems(add)
 	}
 	switch {
@@ -680,10 +680,10 @@ func (s Status) Health() Health {
 	default:
 		add(HealthDegraded, ProblemKillSwitch)
 	}
-	if slices.ContainsFunc(s.Programs, func(p ProgramStatus) bool { return p.Down != "" }) {
-		add(HealthDegraded, ProblemTransportProgramDown)
+	if slices.ContainsFunc(s.Plugins, func(p PluginStatus) bool { return p.Down != "" }) {
+		add(HealthDegraded, ProblemTransportPluginDown)
 	}
-	for _, l := range s.LeftOut {
+	for _, l := range s.Rejected {
 		if !slices.Contains(h.Problems, l.Why) {
 			add(HealthDegraded, l.Why)
 		}
@@ -707,8 +707,8 @@ func (s Status) serverProblems(add func(HealthLevel, Problem)) {
 		add(HealthDegraded, ProblemWorkerRestarts)
 	}
 	for _, l := range s.PublicListeners {
-		if l.Rejected > 0 {
-			add(HealthDegraded, ProblemLinksRejected)
+		if l.Refused > 0 {
+			add(HealthDegraded, ProblemLinksRefused)
 			break
 		}
 	}
@@ -742,7 +742,7 @@ func (s Status) dataPlaneProblems(add func(HealthLevel, Problem)) {
 	}
 	// The node addresses alone route nothing to an exit or by the
 	// split tunnel: none of their problems is the device's.
-	routesAll := s.RouteScope != routetable.RouteScopeOverlay
+	routesAll := s.RouteScope != routetable.RouteScopeLAN
 	if routesAll {
 		s.exitProblems(add)
 	}
@@ -772,10 +772,10 @@ func (s Status) dataPlaneProblems(add func(HealthLevel, Problem)) {
 
 func (s Status) exitProblems(add func(HealthLevel, Problem)) {
 	switch {
-	case s.DefaultExitUnanswered:
-		add(HealthDown, ProblemExitNoHandshake)
-	case s.ExitsUnanswered > 0:
-		add(HealthDegraded, ProblemExitNoHandshake)
+	case s.DefaultExitNodeUnanswered:
+		add(HealthDown, ProblemExitNodeNoHandshake)
+	case s.ExitNodesUnanswered > 0:
+		add(HealthDegraded, ProblemExitNodeNoHandshake)
 	}
 }
 

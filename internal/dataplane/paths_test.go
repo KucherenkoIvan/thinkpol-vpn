@@ -157,17 +157,17 @@ func TestPathConfigSkipsWhatItCannotUse(t *testing.T) {
 	}
 }
 
-// An endpoint by the exit interface is one more way in the link's order: used where the
+// An endpoint by the egress interface is one more way in the link's order: used where the
 // server has the interface, and skipped, saying so, where it has none. A program would
 // dial it by the uplink.
-func TestAnEndpointByTheExitInterface(t *testing.T) {
+func TestAnEndpointByTheEgressInterface(t *testing.T) {
 	reg, err := transport.NewRegistry(udp.New(udp.Options{}), program.New("pigeon"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	secret := bytes.Repeat([]byte{7}, udp.MinSecretSize)
 	at := func(address, name string, byExit bool) netmap.Endpoint {
-		return netmap.Endpoint{Transport: name, Address: netip.MustParseAddrPort(address), Credential: secret, ByExitInterface: byExit}
+		return netmap.Endpoint{Transport: name, Address: netip.MustParseAddrPort(address), Credential: secret, ByEgressInterface: byExit}
 	}
 	s := netmap.Section{
 		Node: netmap.NodeSettings{ID: nid(1), Kind: netmap.NodeServer},
@@ -175,23 +175,23 @@ func TestAnEndpointByTheExitInterface(t *testing.T) {
 			at("192.0.2.1:7000", "pigeon", true), at("192.0.2.1:4500", "udp", true), at("192.0.2.1:4501", "udp", false),
 		}}},
 	}
-	for exitInterface, want := range map[bool][]string{true: {"192.0.2.1:4500", "192.0.2.1:4501"}, false: {"192.0.2.1:4501"}} {
-		c := dataplane.PathConfigFrom(s, reg, exitInterface)
+	for egressInterface, want := range map[bool][]string{true: {"192.0.2.1:4500", "192.0.2.1:4501"}, false: {"192.0.2.1:4501"}} {
+		c := dataplane.PathConfigFrom(s, reg, egressInterface)
 		var got []string
 		for _, e := range c.Table.Links[0].Endpoints {
 			got = append(got, e.Address)
-			if e.ByExitInterface != (e.Address == "192.0.2.1:4500") {
-				t.Errorf("%s by the exit interface: %v", e.Address, e.ByExitInterface)
+			if e.ByEgressInterface != (e.Address == "192.0.2.1:4500") {
+				t.Errorf("%s by the egress interface: %v", e.Address, e.ByEgressInterface)
 			}
 		}
 		if !slices.Equal(got, want) {
-			t.Errorf("exit interface %v: endpoints %v, want %v", exitInterface, got, want)
+			t.Errorf("egress interface %v: endpoints %v, want %v", egressInterface, got, want)
 		}
 		if len(c.Skipped) != 3-len(want) {
-			t.Errorf("exit interface %v: skipped %v", exitInterface, c.Skipped)
+			t.Errorf("egress interface %v: skipped %v", egressInterface, c.Skipped)
 		}
 		for _, d := range c.Skipped {
-			if d.Skip != (dataplane.Skip{Node: nid(2), What: dataplane.ItemEndpoint, Reason: dataplane.ReasonNoExitInterface}) {
+			if d.Skip != (dataplane.Skip{Node: nid(2), What: dataplane.ItemEndpoint, Reason: dataplane.ReasonNoEgressInterface}) {
 				t.Errorf("skipped %v", d.Skip)
 			}
 		}

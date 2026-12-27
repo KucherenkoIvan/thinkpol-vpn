@@ -221,8 +221,8 @@ func (c *Client) SetKillSwitch(ctx context.Context, on bool) (*localapiv1.Status
 	return sanitized(resp).GetStatus(), nil
 }
 
-func (c *Client) SetAllowLAN(ctx context.Context, on bool) (*localapiv1.Status, error) {
-	resp, err := c.api.SetAllowLAN(ctx, &localapiv1.SetAllowLANRequest{On: on})
+func (c *Client) SetAllowLocalNetwork(ctx context.Context, on bool) (*localapiv1.Status, error) {
+	resp, err := c.api.SetAllowLocalNetwork(ctx, &localapiv1.SetAllowLocalNetworkRequest{On: on})
 	if err != nil {
 		return nil, c.explain(err)
 	}

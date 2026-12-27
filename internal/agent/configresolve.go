@@ -36,7 +36,7 @@ func ApplySettings(cfg *Config, cf *ConfigFlags) error {
 
 // builtinConfig is what -no-config runs on and `config init` starts from. A
 // server still has to be given its transports and roles: a machine forwards
-// nothing unless its operator said so.
+// nothing unless its owner said so.
 func builtinConfig(cf *ConfigFlags) []byte {
 	if cf != nil && cf.byName["mode"].text == string(ModeServer) {
 		return []byte(`{"mode": "server"}`)
@@ -56,7 +56,7 @@ func (e noConfigError) Error() string {
 	if e.path != DefaultConfigPath {
 		at = " -config " + e.path
 	}
-	return fmt.Sprintf("no %s: write one with `thinkpol config init%s -mode tunnel|network|server`, or run on the built-in defaults with `thinkpol up%s -no-config`",
+	return fmt.Sprintf("no %s: write one with `thinkpol config init%s -mode tunnel|lan|server`, or run on the built-in defaults with `thinkpol up%s -no-config`",
 		e.path, at, at)
 }
 
@@ -93,9 +93,9 @@ func CheckIsolation(cfg Config, confined func() error) error {
 	return nil
 }
 
-// readOperatorSettings reads the settings as the service runs with them: no
+// readOwnerSettings reads the settings as the service runs with them: no
 // flag given.
-func readOperatorSettings(cfg Config) (Config, error) {
+func readOwnerSettings(cfg Config) (Config, error) {
 	cfg.NoConfig = false
 	err := ApplySettings(&cfg, nil)
 	return cfg, err
@@ -199,12 +199,12 @@ func configureTransports(c FileConfig) (map[string]json.RawMessage, error) {
 func (r resolvedConfig) applyTo(cfg *Config) error {
 	d := r.Device.Defaults
 	cfg.Mode = ModeDevice
-	cfg.Defaults = DeviceSettings{ConnectOnBoot: d.ConnectOnBoot, KillSwitch: d.KillSwitch, AllowLAN: d.AllowLAN, RouteScope: routetable.RouteScopeAll}
+	cfg.Defaults = DeviceSettings{ConnectOnBoot: d.ConnectOnBoot, KillSwitch: d.KillSwitch, AllowLocalNetwork: d.AllowLocalNetwork, RouteScope: routetable.RouteScopeTunnel}
 	cfg.Allowed = Allowed{Transports: slices.Sorted(maps.Keys(r.options))}
 	upstreams, allowed := r.DNS.Upstream, []string(nil)
 	switch r.Mode {
-	case "network":
-		cfg.Defaults.RouteScope = routetable.RouteScopeOverlay
+	case "lan":
+		cfg.Defaults.RouteScope = routetable.RouteScopeLAN
 	case string(ModeServer):
 		cfg.Mode, cfg.Isolation = ModeServer, supervisor.Isolation(r.Server.Isolation)
 		cfg.Allowed.Ingress, cfg.Allowed.Relay, cfg.Allowed.Egress = r.Server.Ingress != nil, r.Server.Relay != nil, r.Server.Egress != nil

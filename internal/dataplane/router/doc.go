@@ -7,7 +7,7 @@
 //
 // Destinations inside the space's overlay networks are classified by the
 // overlay table alone (one route per peer address), before any rule, so a
-// rule can never send an overlay address to an exit; an overlay address no
+// rule can never send an overlay address to an exit node; an overlay address no
 // peer has is dropped. Everything else is classified by the rules
 // (dataplane/rules compiles them into Table.Rules); a route without an
 // egress blocks, and a Direct route drops what route tables should have

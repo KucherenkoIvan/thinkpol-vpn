@@ -71,7 +71,7 @@ func mustRule(t *testing.T, text string) netmap.Rule {
 
 // withChain makes s the exit of device a's chain nl, with rules.
 func withChain(t *testing.T, a, s *node, ruleText ...string) {
-	a.section.Chains = []netmap.Chain{{Name: "nl", Exit: s.id}}
+	a.section.Chains = []netmap.Chain{{Name: "nl", ExitNode: s.id}}
 	a.section.Rules = nil
 	for _, text := range ruleText {
 		a.section.Rules = append(a.section.Rules, mustRule(t, text))
@@ -104,7 +104,7 @@ func TestRulesRouteThroughTheChainsExit(t *testing.T) {
 		if devices[s.id] != exitOf(s) || devices[b.id] != dataplane.OverlayDevice || len(st.Egresses) != 2 {
 			t.Fatalf("status %+v: the exit belongs on a device of its own", st)
 		}
-		if st.Rules.SplitTunnel != rules.SplitTunnelSpace || st.Rules.Direct4 == 0 || st.Rules.Direct6 == 0 || len(st.Rules.Skipped) != 0 || st.Rules.DefaultExits != [2]netmap.NodeID{s.id, s.id} {
+		if st.Rules.SplitTunnel != rules.SplitTunnelSpace || st.Rules.Direct4 == 0 || st.Rules.Direct6 == 0 || len(st.Rules.Skipped) != 0 || st.Rules.DefaultExitNodes != [2]netmap.NodeID{s.id, s.id} {
 			t.Fatalf("rule status %+v", st.Rules)
 		}
 
@@ -319,7 +319,7 @@ func TestAPickedExitReplacesTheUsualOne(t *testing.T) {
 		net := memory.NewNetwork(memory.Datagram)
 		a, s, b := m0()
 		withChain(t, a, s, "cidr:198.51.100.0/24 -> chain:nl", "default -> chain:nl")
-		a.section.Chains = append(a.section.Chains, netmap.Chain{Name: "de", Exit: b.id})
+		a.section.Chains = append(a.section.Chains, netmap.Chain{Name: "de", ExitNode: b.id})
 		a.section.Presets = netmap.RulePresets{Chain: "nl", Exits: []string{"nl", "de"}}
 		for _, nd := range []*node{s, a, b} {
 			nd.start(t, net)
@@ -367,7 +367,7 @@ func TestDefaultExitsCarryTheBackgroundRoutes(t *testing.T) {
 		for _, nd := range []*node{s, a, b} {
 			nd.start(t, net)
 		}
-		if got := a.engine.Status().Rules.DefaultExits; got != [2]netmap.NodeID{s.id, s.id} {
+		if got := a.engine.Status().Rules.DefaultExitNodes; got != [2]netmap.NodeID{s.id, s.id} {
 			t.Fatalf("default exits %v, want nl's exit %v for both families", got, s.id)
 		}
 	})
@@ -381,12 +381,12 @@ func TestAChainWithoutItsExitBlocks(t *testing.T) {
 		net := memory.NewNetwork(memory.Datagram)
 		a, s, b := m0()
 		withChain(t, a, s, "cidr:198.51.100.0/24 -> direct", "default -> chain:nl")
-		a.section.Chains = []netmap.Chain{{Name: "nl", Exit: netmap.NodeID{9, 9, 9}}}
+		a.section.Chains = []netmap.Chain{{Name: "nl", ExitNode: netmap.NodeID{9, 9, 9}}}
 		for _, nd := range []*node{s, a, b} {
 			nd.start(t, net)
 		}
 		st := a.engine.Status()
-		if len(st.Egresses) != 1 || !slices.Contains(st.Rules.Skipped, rules.Skip{Origin: rules.OriginSpace, Index: 1, Reason: rules.ReasonNoChain}) || st.Rules.DefaultExits != [2]netmap.NodeID{} {
+		if len(st.Egresses) != 1 || !slices.Contains(st.Rules.Skipped, rules.Skip{Origin: rules.OriginSpace, Index: 1, Reason: rules.ReasonNoChain}) || st.Rules.DefaultExitNodes != [2]netmap.NodeID{} {
 			t.Fatalf("status %+v", st)
 		}
 		if got := routeOf(t, a, netip.MustParseAddr("192.0.2.80")); got != sentBlocked {
@@ -397,7 +397,7 @@ func TestAChainWithoutItsExitBlocks(t *testing.T) {
 		}
 
 		// The map fixes the chain: the exit moves to its device and carries.
-		a.section.Chains[0].Exit = s.id
+		a.section.Chains[0].ExitNode = s.id
 		a.apply(t)
 		if got := routeOf(t, a, netip.MustParseAddr("192.0.2.80")); got != exitOf(s) {
 			t.Fatalf("internet traffic %s, want %s", got, exitOf(s))

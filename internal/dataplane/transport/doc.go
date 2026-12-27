@@ -60,7 +60,7 @@
 // # Dialing and listening
 //
 // A [Dialer] opens a link to an endpoint with the [DialConfig] the map gives
-// for that link. Endpoints are IP literals, or empty (below): the controller
+// for that link. Endpoints are IP literals, or empty (below): the admin app
 // resolves names, nodes never do at dial time. Dial may return before the far
 // end has seen anything (datagram transports have no handshake); a dial with
 // a credential the far end doesn't accept either fails or yields a link that
@@ -101,7 +101,7 @@
 // says about a link arrives as a [DialConfig] (dialing end) or a
 // [PeerLink] (listening end), and about a listener as a [ListenConfig].
 // Each transport's settings (listener, dial side, inbound side) are its own
-// protobuf messages in proto/thinkpol/transport/v1: the controller encodes
+// protobuf messages in proto/thinkpol/transport/v1: the admin app encodes
 // them, the adapter decodes them, and the map and everything between carry
 // them as opaque bytes. The conversion from the map to these types is the
 // data-plane engine's (package dataplane), not netmap's or the adapters':
@@ -109,7 +109,7 @@
 // root and checks every entry with the [Transport]'s CheckEndpoint and
 // CheckInbound before using it.
 //
-// Endpoints and listener addresses in the map are IP literals: the controller
+// Endpoints and listener addresses in the map are IP literals: the admin app
 // resolves names, and nodes never ask DNS at dial time, past the tunnel. A
 // transport that finds its way by its settings alone has none; its own check
 // decides, and udp and reality refuse. Transports may rely on clocks: nodes'

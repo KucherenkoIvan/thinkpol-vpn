@@ -1,6 +1,6 @@
 // Package ifbind binds sockets to a network interface, so what they send
 // leaves through it or not at all, whatever the routing table says: the
-// tunnel's own sockets to the TUN (DNS to an exit, blob fetches), and the
+// tunnel's own sockets to the TUN (DNS to an exit node, blob fetches), and the
 // links' and, on macOS and Windows, the direct DNS upstream's sockets to the
 // physical interface, which is how they bypass the TUN there (package
 // routetable, "The links' sockets").

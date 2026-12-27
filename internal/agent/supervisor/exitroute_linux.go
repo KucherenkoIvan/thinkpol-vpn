@@ -65,7 +65,7 @@ func exitRouting(m membersRouting, exit egress.Interface, dials []Dial, ipv6 boo
 		out, back := r, r
 		out.DstPort, back.SrcPort = d.Address.Port(), d.Address.Port()
 		out.SrcPort, back.DstPort = d.From, d.From
-		if d.ByExitInterface {
+		if d.ByEgressInterface {
 			out.Table = exitTable
 			add(0, out) // the way back is the interface's addresses', or the transit's
 			continue

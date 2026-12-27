@@ -44,22 +44,23 @@ const (
 	unreachableMetric = 2048
 )
 
+// RouteScope is the mode a Want is for.
 type RouteScope string
 
 const (
-	// RouteScopeAll: everything but what the rules send direct.
-	RouteScopeAll RouteScope = "all"
-	// RouteScopeOverlay: the other nodes' overlay addresses alone, beside
+	// RouteScopeTunnel: everything but what the rules send direct.
+	RouteScopeTunnel RouteScope = "tunnel"
+	// RouteScopeLAN: the other nodes' overlay addresses alone, beside
 	// another VPN that keeps everything else.
-	RouteScopeOverlay RouteScope = "overlay"
+	RouteScopeLAN RouteScope = "lan"
 )
 
 type Want struct {
-	// RouteScope is RouteScopeAll unless RouteScopeOverlay, which uses TUN,
+	// RouteScope is RouteScopeTunnel unless RouteScopeLAN, which uses TUN,
 	// Nodes, IPv6, Bypass and Learned alone.
 	RouteScope RouteScope
 	// Nodes are the other nodes' overlay addresses, used with
-	// RouteScopeOverlay only.
+	// RouteScopeLAN only.
 	Nodes []netip.Addr
 	TUN   string
 	// Overlay are the space's overlay networks.
@@ -67,7 +68,7 @@ type Want struct {
 	// Direct are the destinations that go around the tunnel. Nil is none.
 	Direct *lists.Set
 	// Bypass are the link endpoints: always around the tunnel, so links never
-	// loop into it, whatever marks they carry. With RouteScopeOverlay they get
+	// loop into it, whatever marks they carry. With RouteScopeLAN they get
 	// scoped routes on macOS, and nothing elsewhere.
 	Bypass []netip.Addr
 	// IPv6 says the TUN carries IPv6. Without it IPv6 is unreachable but for
@@ -79,7 +80,7 @@ type Want struct {
 	// instead. The guard exempts DNS to them, hence the ports.
 	Upstreams []netip.AddrPort
 	// Learned are the p2p links' addresses. Like Upstreams they get scoped
-	// routes on macOS, with RouteScopeOverlay too, and nothing elsewhere; the guard,
+	// routes on macOS, with RouteScopeLAN too, and nothing elsewhere; the guard,
 	// which is about IPv6, doesn't know them.
 	Learned []netip.Addr
 	// Users are whose own packets go around the tunnel, whatever their
@@ -262,7 +263,7 @@ func PolicyRouting(w Want, s netcfg.Survey) netcfg.Config {
 	return cfg
 }
 
-// nodeRouting is a RouteScopeOverlay Want as netcfg configuration for Linux,
+// nodeRouting is a RouteScopeLAN Want as netcfg configuration for Linux,
 // for each family:
 //
 //	rule 5299: lookup 0x7470
@@ -590,7 +591,7 @@ func (e *Enforcer) apply(ctx context.Context, w Want, trigger Trigger) error {
 	// Whoever applied them, the routes are in: a re-apply failing next is a
 	// failure of its own.
 	e.logCleared(&e.reapplyWarn, "route table: the routes are in place again")
-	if w.RouteScope != RouteScopeOverlay && !slices.Equal(s.FullTunnels, e.fullTunnels) {
+	if w.RouteScope != RouteScopeLAN && !slices.Equal(s.FullTunnels, e.fullTunnels) {
 		if e.fullTunnels = s.FullTunnels; len(s.FullTunnels) > 0 {
 			e.log.Warn("route table: another VPN also routes everything into its adapter; thinkpol's routes go ahead of its, and if the internet or thinkpol's links don't work, turn one of the two off", "adapters", strings.Join(s.FullTunnels, ", "))
 		}

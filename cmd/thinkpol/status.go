@@ -12,7 +12,7 @@ func init() {
 	register(command{
 		path:    "status",
 		args:    "[-socket path] [-json] [-watch] [-interval d]",
-		summary: "show the running node's state: tunnel, relays that answer, health, links, peers",
+		summary: "show the running node's state: connection, relays that answer, health, links, peers",
 		run:     runStatus,
 	})
 }

@@ -12,7 +12,7 @@ A node has five switches in the map, set by the space's admin. There is no kind 
 | **LAN** | it reaches the space's nodes and they reach it |
 | **Tunnel** | its own internet traffic goes through the space |
 
-The first three say what a node does for others. Each also needs a yes in the machine's own `config.json`, so no map can turn a member's laptop into an exit. The last two say what its member may use: mode `lan`, mode `tunnel` ([glossary](glossary.md#a-members-node)).
+The first three say what a node does for others. Each also needs a yes in the machine's own `config.json`, so no map can turn a member's laptop into an exit node. The last two say what its member may use: mode `lan`, mode `tunnel` ([glossary](glossary.md#a-members-node)).
 
 ## What follows from the switches
 
@@ -33,4 +33,4 @@ The first three say what a node does for others. Each also needs a yes in the ma
 1. The kinds go: TP-395, right after one word per thing (TP-383). Nothing new works yet. The map's format changes, so all nodes of a space are updated together.
 2. Any node can be an entry and a relay by `p2p`: TP-396. A space whose nodes are all at home needs no way from each to each other.
 3. The gate, on Linux: TP-063.
-4. Any Linux node can be an exit: when the owner asks for it. Until then egress needs a node that runs closed off.
+4. Any Linux node can be an exit node: when the owner asks for it. Until then egress needs a node that runs closed off.

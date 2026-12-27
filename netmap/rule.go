@@ -112,11 +112,11 @@ func (a Action) String() string {
 
 func (r Rule) String() string { return r.Match.String() + " -> " + r.Action.String() }
 
-// Chain is a named way out to the internet. Its exit is a WireGuard peer; the
+// Chain is a named way out to the internet. Its exit node is a WireGuard peer; the
 // hops to it are the peer's paths.
 type Chain struct {
-	Name string
-	Exit NodeID
+	Name     string
+	ExitNode NodeID
 }
 
 // RulePresets are what a device's rule presets are built from: "everything"
@@ -315,15 +315,15 @@ func (s *Section) rulesWellFormed() error {
 			return fmt.Errorf("chain %q unnamed or listed twice", c.Name)
 		}
 		chains[c.Name] = true
-		if c.Exit.IsZero() || c.Exit == s.Node.ID {
-			return fmt.Errorf("chain %q: exit is zero or the node itself", c.Name)
+		if c.ExitNode.IsZero() || c.ExitNode == s.Node.ID {
+			return fmt.Errorf("chain %q: exit node is zero or the node itself", c.Name)
 		}
 	}
 	return nil
 }
 
-// validateRules is Build's check. No two chains may end at the same exit:
-// WireGuard holds one session per exit and the path layer uses one path to it
+// validateRules is Build's check. No two chains may end at the same exit node:
+// WireGuard holds one session per exit node and the path layer uses one path to it
 // at a time, so two such chains could never carry traffic at once.
 func (s *Section) validateRules() error {
 	named := make(map[BlobKind]map[string]bool)
@@ -349,13 +349,13 @@ func (s *Section) validateRules() error {
 		if err := CheckChainName(c.Name); err != nil {
 			return err
 		}
-		if !peers[c.Exit] {
-			return fmt.Errorf("chain %s: exit %v is not a peer", c.Name, c.Exit)
+		if !peers[c.ExitNode] {
+			return fmt.Errorf("chain %s: exit node %v is not a peer", c.Name, c.ExitNode)
 		}
-		if other, ok := exits[c.Exit]; ok {
-			return fmt.Errorf("chains %s and %s end at the same exit", other, c.Name)
+		if other, ok := exits[c.ExitNode]; ok {
+			return fmt.Errorf("chains %s and %s end at the same exit node", other, c.Name)
 		}
-		exits[c.Exit] = c.Name
+		exits[c.ExitNode] = c.Name
 		chains[c.Name] = true
 	}
 	for _, r := range s.Rules {
@@ -417,8 +417,8 @@ func chainsEndAtExits(recipients []Recipient) error {
 	}
 	for i, r := range recipients {
 		for _, c := range r.Section.Chains {
-			if exit, ok := nodes[c.Exit]; ok && !exit.MayEndAChain() {
-				return fmt.Errorf("recipient %d: chain %s ends at %v, not a server that allows egress", i, c.Name, c.Exit)
+			if exit, ok := nodes[c.ExitNode]; ok && !exit.MayEndAChain() {
+				return fmt.Errorf("recipient %d: chain %s ends at %v, not a server that allows egress", i, c.Name, c.ExitNode)
 			}
 		}
 	}
@@ -437,7 +437,7 @@ func rulesToProto(s *Section, pb *netmapv1.Section) {
 		})
 	}
 	for _, c := range s.Chains {
-		pb.Chains = append(pb.Chains, &netmapv1.Chain{Name: c.Name, Exit: idBytes(c.Exit)})
+		pb.Chains = append(pb.Chains, &netmapv1.Chain{Name: c.Name, ExitNode: idBytes(c.ExitNode)})
 	}
 	if p := s.Presets; p.Domestic != "" || p.Chain != "" || len(p.Exits) > 0 {
 		pb.DevicePresets = &netmapv1.RulePresets{Domestic: p.Domestic, Chain: p.Chain, Exits: p.Exits}
@@ -462,11 +462,11 @@ func rulesFromProto(pb *netmapv1.Section, s *Section) error {
 		s.Rules = append(s.Rules, r)
 	}
 	for _, pc := range pb.GetChains() {
-		exit, err := toArray[NodeID]("chain exit", pc.GetExit())
+		exit, err := toArray[NodeID]("chain exit node", pc.GetExitNode())
 		if err != nil {
 			return err
 		}
-		s.Chains = append(s.Chains, Chain{Name: pc.GetName(), Exit: exit})
+		s.Chains = append(s.Chains, Chain{Name: pc.GetName(), ExitNode: exit})
 	}
 	if p := pb.GetDevicePresets(); p != nil {
 		s.Presets = RulePresets{Domestic: p.GetDomestic(), Chain: p.GetChain(), Exits: p.GetExits()}

@@ -75,8 +75,8 @@ func TestSectionFromProtoIsStrict(t *testing.T) {
 		{"rule action unspecified", &device, func(pb *netmapv1.Section) { pb.RoutingRules[0].Action = 0 }},
 		{"cidr not canonical", &device, func(pb *netmapv1.Section) { pb.RoutingRules[3].Value = "2001:DB8::/32" }},
 		{"cidr not a prefix", &device, func(pb *netmapv1.Section) { pb.RoutingRules[3].Value = "2001:db8::" }},
-		{"chain exit short", &device, func(pb *netmapv1.Section) { pb.Chains[0].Exit = []byte{1} }},
-		{"chain exit is the node", &device, func(pb *netmapv1.Section) { pb.Chains[0].Exit = pb.Node.Id }},
+		{"chain exit short", &device, func(pb *netmapv1.Section) { pb.Chains[0].ExitNode = []byte{1} }},
+		{"chain exit is the node", &device, func(pb *netmapv1.Section) { pb.Chains[0].ExitNode = pb.Node.Id }},
 		{"chain unnamed", &device, func(pb *netmapv1.Section) { pb.Chains[0].Name = "" }},
 		{"chain repeated", &device, func(pb *netmapv1.Section) { pb.Chains = append(pb.Chains, pb.Chains[0]) }},
 	}
@@ -319,18 +319,18 @@ func TestBuiltSectionsAreReader2(t *testing.T) {
 	}
 }
 
-// TestALinkByTheExitInterfaceNeedsReader3: a server that doesn't know the field would
+// TestALinkByTheEgressInterfaceNeedsReader3: a server that doesn't know the field would
 // dial by its uplink, so it must refuse the section. The others' stay as they are.
-func TestALinkByTheExitInterfaceNeedsReader3(t *testing.T) {
+func TestALinkByTheEgressInterfaceNeedsReader3(t *testing.T) {
 	f := newFixture(t, 2, 1)
-	f.contents.Recipients[0].Section.Links[0].Endpoints[0].ByExitInterface = true
+	f.contents.Recipients[0].Section.Links[0].Endpoints[0].ByEgressInterface = true
 	m := f.verify(t, f.build(t))
 	for i, want := range []uint32{3, 2, 2} {
 		s, err := m.Open(f.keys[i])
 		if err != nil || s.MinReader != want {
 			t.Errorf("recipient %d: reader %d, err %v; want reader %d", i, s.MinReader, err, want)
 		}
-		if i == 0 && !s.Links[0].Endpoints[0].ByExitInterface {
+		if i == 0 && !s.Links[0].Endpoints[0].ByEgressInterface {
 			t.Error("the endpoint lost its way out")
 		}
 	}

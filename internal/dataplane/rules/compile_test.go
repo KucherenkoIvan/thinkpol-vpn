@@ -352,7 +352,7 @@ func TestEffectiveOverridesAndPresets(t *testing.T) {
 			want: want{netmap.Direct: {"192.168.1.1"}, nl: append(append([]string{"198.51.100.1"}, inRU...), outRU...)},
 		},
 		{
-			name: "a preset without a chain keeps the LAN and blocks the rest", split: SplitTunnelOff,
+			name: "a preset without a chain keeps the local network and blocks the rest", split: SplitTunnelOff,
 			presets: netmap.RulePresets{Domestic: "ru"}, unavailable: true,
 			want: want{netmap.Direct: {"192.168.1.1", "fe80::1"}, netmap.Block: append(append([]string{"198.51.100.1"}, inRU...), outRU...)},
 		},
@@ -430,9 +430,9 @@ func TestOwnRulesInASpaceWithoutRulesLeaveTheRestDirect(t *testing.T) {
 	}
 }
 
-// Allow-LAN's subnets go direct whatever the rules say, and nothing else does
+// The local network's subnets go direct whatever the rules say, and nothing else does
 // that didn't.
-func TestAllowLANIsARuleAheadOfAll(t *testing.T) {
+func TestAllowLocalNetworkIsARuleAheadOfAll(t *testing.T) {
 	lan := []netip.Prefix{netip.MustParsePrefix("192.168.1.0/24"), netip.MustParsePrefix("fd00:1::/64")}
 	overlay := []netip.Prefix{netip.MustParsePrefix("100.64.0.0/10")}
 	presets := netmap.RulePresets{Chain: "nl"}
@@ -449,7 +449,7 @@ func TestAllowLANIsARuleAheadOfAll(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			direct := func(lan []netip.Prefix) *lists.Set {
-				tc.local.LAN = lan
+				tc.local.LocalNetwork = lan
 				entries, err := Effective(mustRules(t, tc.space), presets, tc.local)
 				if err != nil {
 					t.Fatal(err)

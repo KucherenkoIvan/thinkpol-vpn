@@ -114,9 +114,9 @@ func TestBuildRejectsInvalidContents(t *testing.T) {
 		// a server with ingress off: no link with a device either way, no
 		// spoofed peer kind, its address under no other id
 		{"device links to a server with ingress off", entry(func(s *Section) { s.Node.AllowIngress = false })},
-		{"device dials by an exit interface", device(func(s *Section) {
+		{"device dials by an egress interface", device(func(s *Section) {
 			e := s.Links[0].Endpoints[0]
-			e.ByExitInterface = true
+			e.ByEgressInterface = true
 			s.Links[0] = Link{Peer: s.Links[0].Peer, Endpoints: []Endpoint{e}}
 		})},
 		{"device dials a server with ingress off", device(func(s *Section) {
@@ -321,14 +321,14 @@ func TestBuildRejectsInvalidContents(t *testing.T) {
 		{"direct naming a chain", device(func(s *Section) { s.Rules[0].Action.Chain = "nl" })},
 		{"chain name invalid", device(func(s *Section) { s.Chains[0].Name = "NL" })},
 		{"chain repeated", device(func(s *Section) { s.Chains = append(s.Chains, s.Chains[0]) })},
-		{"chain exit not a peer", device(func(s *Section) { s.Chains[0].Exit = NodeID{7, 7, 7} })},
-		{"chain exit is the node", device(func(s *Section) { s.Chains[0].Exit = s.Node.ID })},
+		{"chain exit not a peer", device(func(s *Section) { s.Chains[0].ExitNode = NodeID{7, 7, 7} })},
+		{"chain exit is the node", device(func(s *Section) { s.Chains[0].ExitNode = s.Node.ID })},
 		{"chain exit without egress", func(c *Contents) {
 			c.Recipients = append([]Recipient(nil), c.Recipients...)
 			c.Recipients[1].Section.Node.AllowEgress = false
 		}},
-		{"chain exit is a device", device(func(s *Section) { s.Chains[0].Exit = f.contents.Recipients[3].Section.Node.ID })},
-		{"two chains to one exit", device(func(s *Section) { s.Chains = append(s.Chains, Chain{Name: "nl2", Exit: exitID}) })},
+		{"chain exit is a device", device(func(s *Section) { s.Chains[0].ExitNode = f.contents.Recipients[3].Section.Node.ID })},
+		{"two chains to one exit", device(func(s *Section) { s.Chains = append(s.Chains, Chain{Name: "nl2", ExitNode: exitID}) })},
 		{"preset domestic without a blob", device(func(s *Section) { s.Presets.Domestic = "de" })},
 		{"preset chain unknown", device(func(s *Section) { s.Presets.Chain = "de" })},
 		{"exit offered is no chain", device(func(s *Section) { s.Presets.Exits = []string{"nl", "de"} })},

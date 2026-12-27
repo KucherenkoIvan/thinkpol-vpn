@@ -110,7 +110,7 @@ func p2pLinkBetweenHomes(t *testing.T, oneProvider bool) {
 	if oneProvider {
 		openPorts(t, routerA, dev, "provider-a")
 		// Without it the router isn't asked.
-		settings = `{"device": {"defaults": {"kill_switch": true, "allow_lan": true}}}`
+		settings = `{"device": {"defaults": {"kill_switch": true, "allow_local_network": true}}}`
 	}
 	const size = 1_000_000
 	inet.Start(t, "socat", "TCP-LISTEN:5001,reuseaddr,fork", fmt.Sprintf("SYSTEM:head -c %d /dev/zero", size))
@@ -248,7 +248,7 @@ func TestAP2PLinkBetweenDevices(t *testing.T) {
 	for name, k := range map[string]twoDevices{
 		"two homes":                           {},
 		"one house":                           {house: true},
-		"two homes, only the space's network": {mode: "network"},
+		"two homes, only the space's network": {mode: "lan"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

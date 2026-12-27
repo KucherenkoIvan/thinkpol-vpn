@@ -30,7 +30,7 @@ const (
 // carries over from FileConfig, the one place they are named, bounded and
 // defaulted.
 type Config struct {
-	ConfigPath string `flag:"config" help:"the operator's settings, config.json"`
+	ConfigPath string `flag:"config" help:"the node owner's settings, config.json"`
 	DataDir    string `flag:"data" help:"the data directory: space/ (node.key, space.pub, map.bin, a server's seeds/), preferences.pb and crash-trace"`
 	CacheDir   string `flag:"cache" help:"a device's cache, fetched again when it is gone; a server keeps none"`
 	MapFile    string `flag:"map" help:"the map file, if not space/map.bin in the data directory"`
@@ -49,8 +49,8 @@ type Config struct {
 	APIGroup string `flag:"api-group" help:"the group whose members may use the local API besides root (on Windows, administrators)"`
 
 	// Mode is the node's own: the map's node kind never picks it (PRD A4: a
-	// node forwards nothing unless its operator runs it as a server).
-	// config.json's tunnel and network are ModeDevice, told apart by
+	// node forwards nothing unless its owner runs it as a server).
+	// config.json's tunnel and lan are ModeDevice, told apart by
 	// Defaults.RouteScope.
 	Mode Mode
 	// Isolation is a server's: supervisor gives each worker namespaces of its
@@ -63,17 +63,17 @@ type Config struct {
 	// Interface empty is the platform's default (tun.DefaultName).
 	Interface string
 	// DNS runs the node's resolver (docs/design/routing.md "DNS is routing"):
-	// a device's OS resolves through it while connected; an exit's is what
+	// a device's OS resolves through it while connected; an exit node's is what
 	// devices ask through the tunnel.
 	DNS bool
-	// DNSUpstreams empty: a device asks what the OS used, an exit the public
+	// DNSUpstreams empty: a device asks what the OS used, an exit node the public
 	// resolvers (Quad9, then Cloudflare).
 	DNSUpstreams []netip.AddrPort
-	// EgressAllowed are prefixes an exit's spaces may reach although egress
+	// EgressAllowed are prefixes an exit node's spaces may reach although egress
 	// otherwise refuses them as private or provider networks: a network that
 	// is this node's internet.
 	EgressAllowed []netip.Prefix
-	// EgressInterface is what an exit's members leave by; empty is the default
+	// EgressInterface is what an exit node's members leave by; empty is the default
 	// route's (supervisor.Options.EgressInterface).
 	EgressInterface string
 	// Defaults are a device's choices until a member makes their own through the

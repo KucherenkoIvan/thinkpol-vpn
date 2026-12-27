@@ -29,7 +29,7 @@ type Outcome int32
 
 const (
 	Outcome_OUTCOME_UNSPECIFIED Outcome = 0
-	// The request waits for the admin.
+	// The join request waits for the admin.
 	Outcome_OUTCOME_KEPT Outcome = 1
 	// Another machine asked first, or has the place.
 	Outcome_OUTCOME_USED     Outcome = 2
@@ -101,7 +101,7 @@ type Link struct {
 	SpaceId    []byte `protobuf:"bytes,6,opt,name=space_id,json=spaceId,proto3" json:"space_id,omitempty"`
 	// The space's Ed25519 key: the machine takes only a map it signed.
 	SigningPublicKey []byte `protobuf:"bytes,7,opt,name=signing_public_key,json=signingPublicKey,proto3" json:"signing_public_key,omitempty"`
-	// The admin app's X25519 key, which the request is sealed to.
+	// The admin app's X25519 key, which the join request is sealed to.
 	AdminPublicKey []byte `protobuf:"bytes,8,opt,name=admin_public_key,json=adminPublicKey,proto3" json:"admin_public_key,omitempty"`
 	// Unix seconds.
 	Until         int64 `protobuf:"varint,9,opt,name=until,proto3" json:"until,omitempty"`
@@ -202,7 +202,7 @@ func (x *Link) GetUntil() int64 {
 	return 0
 }
 
-// Request is padded and sealed to the admin app (an anonymous NaCl box). The
+// Request is a join request, padded and sealed to the admin app (an anonymous NaCl box). The
 // strings are the machine's own words.
 type Request struct {
 	state              protoimpl.MessageState `protogen:"open.v1"`
@@ -215,9 +215,9 @@ type Request struct {
 	Version string `protobuf:"bytes,5,opt,name=version,proto3" json:"version,omitempty"`
 	// The name its user asks for; empty for none.
 	Name string `protobuf:"bytes,6,opt,name=name,proto3" json:"name,omitempty"`
-	// Reach the space's machines and be reached by them.
-	Overlay bool `protobuf:"varint,7,opt,name=overlay,proto3" json:"overlay,omitempty"`
-	// Internet traffic through the space.
+	// Mode lan: reach the space's nodes and be reached by them.
+	Lan bool `protobuf:"varint,7,opt,name=lan,proto3" json:"lan,omitempty"`
+	// Mode tunnel: internet traffic through the space.
 	Tunnel        bool `protobuf:"varint,8,opt,name=tunnel,proto3" json:"tunnel,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -295,9 +295,9 @@ func (x *Request) GetName() string {
 	return ""
 }
 
-func (x *Request) GetOverlay() bool {
+func (x *Request) GetLan() bool {
 	if x != nil {
-		return x.Overlay
+		return x.Lan
 	}
 	return false
 }
@@ -469,15 +469,15 @@ const file_thinkpol_join_v1_join_proto_rawDesc = "" +
 	"\bspace_id\x18\x06 \x01(\fR\aspaceId\x12,\n" +
 	"\x12signing_public_key\x18\a \x01(\fR\x10signingPublicKey\x12(\n" +
 	"\x10admin_public_key\x18\b \x01(\fR\x0eadminPublicKey\x12\x14\n" +
-	"\x05until\x18\t \x01(\x03R\x05until\"\xed\x01\n" +
+	"\x05until\x18\t \x01(\x03R\x05until\"\xe5\x01\n" +
 	"\aRequest\x120\n" +
 	"\x14wireguard_public_key\x18\x01 \x01(\fR\x12wireguardPublicKey\x12$\n" +
 	"\x0emap_public_key\x18\x02 \x01(\fR\fmapPublicKey\x12\x12\n" +
 	"\x04host\x18\x03 \x01(\tR\x04host\x12\x16\n" +
 	"\x06system\x18\x04 \x01(\tR\x06system\x12\x18\n" +
 	"\aversion\x18\x05 \x01(\tR\aversion\x12\x12\n" +
-	"\x04name\x18\x06 \x01(\tR\x04name\x12\x18\n" +
-	"\aoverlay\x18\a \x01(\bR\aoverlay\x12\x16\n" +
+	"\x04name\x18\x06 \x01(\tR\x04name\x12\x10\n" +
+	"\x03lan\x18\a \x01(\bR\x03lan\x12\x16\n" +
 	"\x06tunnel\x18\b \x01(\bR\x06tunnel\"u\n" +
 	"\x06Answer\x123\n" +
 	"\aoutcome\x18\x01 \x01(\x0e2\x19.thinkpol.join.v1.OutcomeR\aoutcome\x126\n" +

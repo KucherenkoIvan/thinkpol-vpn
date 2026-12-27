@@ -13,14 +13,14 @@ import (
 type DialedEndpoint struct {
 	Address netip.AddrPort // an IPv4 address is never in its IPv6 form
 	Network string         // "udp" or "tcp"
-	// ByExitInterface: a server dials it by its egress interface alone.
-	ByExitInterface bool
+	// ByEgressInterface: a server dials it by its egress interface alone.
+	ByEgressInterface bool
 }
 
-// DialedEndpoints are those an engine dials for s, and no others. exitInterface is
-// EngineConfig.ExitInterface.
-func DialedEndpoints(s netmap.Section, reg *transport.Registry, exitInterface bool) []DialedEndpoint {
-	pc, b := PathConfigFrom(s, reg, exitInterface), newLinkBudgets(reg)
+// DialedEndpoints are those an engine dials for s, and no others. egressInterface is
+// EngineConfig.EgressInterface.
+func DialedEndpoints(s netmap.Section, reg *transport.Registry, egressInterface bool) []DialedEndpoint {
+	pc, b := PathConfigFrom(s, reg, egressInterface), newLinkBudgets(reg)
 	b.budgetAndDropTooSmall(&pc, nil)
 	return pc.dialedEndpoints(reg)
 }
@@ -36,7 +36,7 @@ func (pc PathConfig) dialedEndpoints(reg *transport.Registry) []DialedEndpoint {
 			if _, plugin := t.(transport.SelfRouted); plugin || err != nil {
 				continue
 			}
-			a := DialedEndpoint{Address: netip.AddrPortFrom(ap.Addr().Unmap(), ap.Port()), Network: t.Network(), ByExitInterface: e.ByExitInterface}
+			a := DialedEndpoint{Address: netip.AddrPortFrom(ap.Addr().Unmap(), ap.Port()), Network: t.Network(), ByEgressInterface: e.ByEgressInterface}
 			if !slices.Contains(out, a) {
 				out = append(out, a)
 			}

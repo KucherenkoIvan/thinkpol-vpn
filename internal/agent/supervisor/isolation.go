@@ -29,7 +29,7 @@ var egressBlocked = []netip.Prefix{
 }
 
 // EgressNotWorthAllowing says whether the refusal hint must not suggest opening addr
-// with server.egress.private_prefixes. An operator may still allow it.
+// with server.egress.private_prefixes. The node's owner may still allow it.
 func EgressNotWorthAllowing(addr netip.Addr) bool { return learned.NeverAMachine(addr) }
 
 // EgressRefused says whether the egress refuses addr to the spaces. It doesn't cover

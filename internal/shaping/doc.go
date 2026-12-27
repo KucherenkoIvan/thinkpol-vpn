@@ -31,7 +31,7 @@
 // Decode refuses a message carrying fields this node doesn't know, at any
 // depth, with [ErrUnsupported]: a node too old for a setting refuses the
 // link rather than ignore the setting and shape less than the map asks.
-// That is safe only because the controller never asks a node for shaping
+// That is safe only because the admin app never asks a node for shaping
 // it can't do: it puts a shaping, or a new shaping field or value, into a
 // link only once both ends' nodes reported supporting it
 // (docs/design/transports.md "Transports own traffic shape"). The builder decodes every shaping it

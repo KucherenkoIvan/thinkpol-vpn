@@ -28,7 +28,7 @@ import (
 )
 
 // The test's internet: a namespace behind the uplink tp-up0, holding the
-// destinations on its loopback, and a LAN namespace behind tp-lan0 whose
+// destinations on its loopback, and a local network namespace behind tp-lan0 whose
 // forwarded traffic is no space's.
 var (
 	upRoot4, upRoot6 = netip.MustParseAddr("192.0.2.1"), netip.MustParseAddr("2001:db8:1::1")
@@ -44,7 +44,7 @@ var (
 
 const uplink = "tp-up0"
 
-// labInternet builds the internet and the LAN; everything goes when the
+// labInternet builds the internet and the local network; everything goes when the
 // test ends. It adds routes to the internet's prefixes only, never a
 // default route.
 func labInternet(t *testing.T) (inet, lan string) {
@@ -428,7 +428,7 @@ func TestEgress(t *testing.T) {
 }
 
 // Where the supervisor turned forwarding on itself, it forwards only the
-// spaces' traffic: a LAN behind the node gets nothing through; where the
+// spaces' traffic: a local network behind the node gets nothing through; where the
 // node forwarded already, its own forwarding goes on as before, and isn't
 // masqueraded. An RA-configured uplink keeps taking advertisements
 // (accept_ra 2) while IPv6 forwarding is on, and is put back by Close.
@@ -475,7 +475,7 @@ func TestForwardingTurnedOnForwardsOnlyTheSpaces(t *testing.T) {
 			}
 			if tc.before == "1" {
 				send()
-				supervisor.Await(t, 5*time.Second, "the LAN's datagram, unmasqueraded", func() error {
+				supervisor.Await(t, 5*time.Second, "the local network's datagram, unmasqueraded", func() error {
 					if !probes.from(lanHost, "lan") {
 						return fmt.Errorf("got %q", probes.list())
 					}
@@ -488,7 +488,7 @@ func TestForwardingTurnedOnForwardsOnlyTheSpaces(t *testing.T) {
 				}
 				awaitDrops(t, "forward", before, 5)
 				if got := probes.list(); len(got) > 0 {
-					t.Errorf("the LAN got through forwarding the supervisor turned on: %q", got)
+					t.Errorf("the local network got through forwarding the supervisor turned on: %q", got)
 				}
 			}
 			closed = true

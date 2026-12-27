@@ -15,7 +15,7 @@ import (
 	"github.com/miekg/dns"
 )
 
-// Port is the port the resolver serves on and asks exits' resolvers at.
+// Port is the port the resolver serves on and asks exit nodes' resolvers at.
 const Port = 53
 
 type RouteKind uint8
@@ -23,7 +23,7 @@ type RouteKind uint8
 const (
 	// RouteDirect asks the domestic upstream, around the tunnel.
 	RouteDirect RouteKind = iota + 1
-	// RouteTunnel asks the resolver at an exit, through the tunnel.
+	// RouteTunnel asks the resolver at an exit node, through the tunnel.
 	RouteTunnel
 	// RouteBlock asks no one: the query fails.
 	RouteBlock
@@ -31,7 +31,7 @@ const (
 
 type Route struct {
 	Kind RouteKind
-	// Via are the exit's overlay addresses, for RouteTunnel.
+	// Via are the exit node's overlay addresses, for RouteTunnel.
 	Via []netip.Addr
 }
 
@@ -62,12 +62,12 @@ type Options struct {
 	// Control marks the direct upstream's sockets, as the links' are, so
 	// they leave around the tunnel in route-table mode.
 	Control func(network, address string, c syscall.RawConn) error
-	// TunnelControl binds the sockets asking exits to the overlay interface, so
+	// TunnelControl binds the sockets asking exit nodes to the overlay interface, so
 	// those queries can leave through the tunnel only.
 	TunnelControl func(network, address string, c syscall.RawConn) error
 	// Port is the port to serve on; 0 is Port.
 	Port uint16
-	// TunnelPort is the port exits' resolvers are asked at; 0 is Port.
+	// TunnelPort is the port exit nodes' resolvers are asked at; 0 is Port.
 	TunnelPort uint16
 	// Timeout bounds one upstream exchange; 0 is two seconds.
 	Timeout time.Duration
@@ -93,7 +93,7 @@ type Counters struct {
 	Refused   uint64 // from a source that may not ask, or not a query
 	Overlay   uint64 // answered from the overlay's names (or not found there)
 	Direct    uint64 // for the direct upstream (cache hits included)
-	Tunnel    uint64 // for an exit, through the tunnel (cache hits included)
+	Tunnel    uint64 // for an exit node, through the tunnel (cache hits included)
 	Blocked   uint64
 	CacheHits uint64
 	Failed    uint64 // no upstream answered, or too many queries at once

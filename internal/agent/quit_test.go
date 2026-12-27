@@ -37,7 +37,7 @@ func TestQuitLeavesTheHostAsItWas(t *testing.T) {
 		if err := d.node.Connect(context.Background()); err != nil {
 			t.Fatal(err)
 		}
-		d.tunnel(t, TunnelRunning)
+		d.tunnel(t, ConnectionRunning)
 	}
 	for name, tc := range map[string]struct {
 		opts []deviceOpt
@@ -85,8 +85,8 @@ func TestQuitLeavesTheHostAsItWas(t *testing.T) {
 				if err := b.ended(t); !errors.Is(err, ErrQuit) {
 					t.Fatalf("ended with %v", err)
 				}
-				if host.rules() != nil || b.node.Status().Tunnel == TunnelRunning {
-					t.Errorf("left: kill switch %+v, tunnel %v", host.rules(), b.node.Status().Tunnel)
+				if host.rules() != nil || b.node.Status().Connection == ConnectionRunning {
+					t.Errorf("left: kill switch %+v, tunnel %v", host.rules(), b.node.Status().Connection)
 				}
 				if up, ok, _ := record.Load(); up || !ok {
 					t.Error("the next start connects")
@@ -124,14 +124,14 @@ func quitCantLeaveTheHost(t *testing.T, split rules.SplitTunnel) {
 		if err := errors.Join(b.node.SetKillSwitch(ctx, true), b.node.Connect(ctx)); err != nil {
 			t.Fatal(err)
 		}
-		b.tunnel(t, TunnelRunning)
+		b.tunnel(t, ConnectionRunning)
 
 		host.failCloseWith(errors.New("nftables says no"))
 		var stuck *KillSwitchNotEnforcedError
 		if err := b.node.Quit(ctx); !errors.As(err, &stuck) || stuck.Reason != KillSwitchRemoveFailed {
 			t.Fatalf("with a kill switch that stays: %v", err)
 		}
-		b.tunnel(t, TunnelRunning)
+		b.tunnel(t, ConnectionRunning)
 		if up, _, _ := b.node.plat.ConnectRecord.Load(); !up || host.rules() == nil {
 			t.Errorf("connected: the next start is %v, the kill switch in place %+v", up, host.rules())
 		}
@@ -142,7 +142,7 @@ func quitCantLeaveTheHost(t *testing.T, split rules.SplitTunnel) {
 		if err := b.node.Quit(ctx); !errors.As(err, &left) || !slices.Equal(left.Left, []string{"dns"}) {
 			t.Fatalf("with a resolver configuration that stays: %v", err)
 		}
-		b.tunnel(t, TunnelStopped)
+		b.tunnel(t, ConnectionStopped)
 		if host.rules() != nil {
 			t.Error("the kill switch stays")
 		}
@@ -207,7 +207,7 @@ func TestAToggleDuringAQuitPutsNothingBack(t *testing.T) {
 				return nil
 			}
 		}})
-		b.tunnel(t, TunnelStopped)
+		b.tunnel(t, ConnectionStopped)
 		quitting.Store(true)
 		if err := b.node.Quit(context.Background()); err != nil {
 			t.Fatal(err)
@@ -245,10 +245,10 @@ func TestQuitWhileJoining(t *testing.T) {
 		}
 		m.start()
 		m.join(s)
-		code := m.reaches(JoinWaiting).Code
+		code := m.reaches(JoinWaiting).JoinCode
 		quit()
 		m.start()
-		if again := m.reaches(JoinWaiting).Code; again != code {
+		if again := m.reaches(JoinWaiting).JoinCode; again != code {
 			t.Errorf("the code was %s, now %s", code, again)
 		}
 		s.publish(s.request())

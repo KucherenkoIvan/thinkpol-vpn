@@ -38,8 +38,8 @@
 // space's rules or a preset ([SplitTunnel]), and the device's own rules go
 // ahead of it. An exit picked from those the map offers
 // (netmap.RulePresets.Exits) first replaces the usual one in the default rule
-// and the presets ([WithExit]). Allow-LAN's subnets go direct ahead of all of
-// them. In a space without rules everything is direct: allow-LAN adds nothing
+// and the presets ([WithExit]). The local network's subnets go direct ahead of all of
+// them. In a space without rules everything is direct: allowing the local network adds nothing
 // there, and the device's own rules leave the rest direct. [Effective] puts them
 // in order. The presets ([PresetRules]):
 //
@@ -90,10 +90,10 @@
 //   - a destination no rule matches is blocked; with no rules at all,
 //     nothing goes through the tunnel (everything is direct).
 //
-// The exit of each chain some rule sends traffic to ([Table.Chains]) gets
+// The exit node of each chain some rule sends traffic to ([Table.Chains]) gets
 // a WireGuard device of its own (package dataplane's layout, package wg),
-// whose allowed IPs are the internet and, of the overlay, only the exit's
-// own addresses, so an exit can't pass its packets off as another peer's.
+// whose allowed IPs are the internet and, of the overlay, only the exit node's
+// own addresses, so an exit node can't pass its packets off as another peer's.
 //
 // # Names
 //

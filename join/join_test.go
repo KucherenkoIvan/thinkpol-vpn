@@ -168,7 +168,7 @@ func adminKey() (netmap.NodePrivateKey, netmap.NodePublicKey) {
 func testRequest() Request {
 	return Request{
 		WireGuardKey: netmap.WireGuardKey{1}, MapKey: netmap.NodePublicKey(testKey),
-		Host: "Ann's laptop", System: "linux/amd64", Version: "v0.5.0", Name: "ann", Overlay: true,
+		Host: "Ann's laptop", System: "linux/amd64", Version: "v0.5.0", Name: "ann", LAN: true,
 	}
 }
 
@@ -197,7 +197,7 @@ func TestRequestRoundTrip(t *testing.T) {
 func TestRequestAsksForSomething(t *testing.T) {
 	_, public := adminKey()
 	r := testRequest()
-	r.Overlay = false
+	r.LAN = false
 	if _, err := r.Seal(public); !errors.Is(err, ErrNothingAsked) {
 		t.Errorf("err = %v", err)
 	}
@@ -217,7 +217,7 @@ func TestOpenRequestTrustsNothing(t *testing.T) {
 	key, public := adminKey()
 	const room = SealedSize - box.AnonymousOverhead
 	good := func() *joinv1.Request {
-		return &joinv1.Request{WireguardPublicKey: bytes.Repeat([]byte{1}, 32), MapPublicKey: testKey, Overlay: true}
+		return &joinv1.Request{WireguardPublicKey: bytes.Repeat([]byte{1}, 32), MapPublicKey: testKey, Lan: true}
 	}
 	crafted := func(change func(*joinv1.Request)) []byte {
 		pb := good()
@@ -406,7 +406,7 @@ func FuzzOpenRequest(f *testing.F) {
 				t.Fatalf("not fit to show: %q", s)
 			}
 		}
-		if !r.Overlay && !r.Tunnel {
+		if !r.LAN && !r.Tunnel {
 			return
 		}
 		sealed, err := r.Seal(public)

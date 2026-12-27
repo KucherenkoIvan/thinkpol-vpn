@@ -19,7 +19,7 @@ func TestTheSplitTunnelLineSaysWhetherItIsEnforced(t *testing.T) {
 		want string
 	}{
 		{"enforced", &localapiv1.Status{SplitTunnel: "off", RulesEnforced: true, DataPlane: &localapiv1.DataPlane{}}, "split tunnel:\toff\n"},
-		{"stopped", &localapiv1.Status{SplitTunnel: "off"}, "split tunnel:\toff (applies once the tunnel runs)\n"},
+		{"stopped", &localapiv1.Status{SplitTunnel: "off"}, "split tunnel:\toff (applies once connected)\n"},
 		{"layout retried", &localapiv1.Status{SplitTunnel: "off", DataPlane: &localapiv1.DataPlane{}},
 			"split tunnel:\toff (not enforced yet: laying it out failed, retrying)\n"},
 		{"in place, the rest retried", &localapiv1.Status{SplitTunnel: "off", RulesEnforced: true, DataPlane: &localapiv1.DataPlane{},
@@ -27,10 +27,10 @@ func TestTheSplitTunnelLineSaysWhetherItIsEnforced(t *testing.T) {
 			"split tunnel:\toff (in place; laying out the rest of it failed, retrying)\n"},
 		{"unavailable", &localapiv1.Status{SplitTunnel: "off", RulesEnforced: true, SplitTunnelUnavailable: true, DataPlane: &localapiv1.DataPlane{}},
 			"split tunnel:\toff (unavailable in this space: failing closed)\n"},
-		{"overlay only", &localapiv1.Status{SplitTunnel: "off", SplitTunnelUnavailable: true, DataPlane: &localapiv1.DataPlane{}, RouteScope: localapiv1.RouteScope_ROUTE_SCOPE_OVERLAY},
-			"split tunnel:\toff (doesn't apply: this device routes the overlay alone)\n" +
-				"routes:\toverlay only (the other nodes' addresses; everything else follows the system's routing and resolves direct; the kill switch isn't applied and there is no IPv6 guard)\n"},
-		{"all routes", &localapiv1.Status{SplitTunnel: "space", RulesEnforced: true, DataPlane: &localapiv1.DataPlane{}, RouteScope: localapiv1.RouteScope_ROUTE_SCOPE_ALL}, "split tunnel:\tspace\n"},
+		{"mode lan", &localapiv1.Status{SplitTunnel: "off", SplitTunnelUnavailable: true, DataPlane: &localapiv1.DataPlane{}, RouteScope: localapiv1.RouteScope_ROUTE_SCOPE_LAN},
+			"split tunnel:\toff (doesn't apply in mode lan)\n" +
+				"mode:\tlan (only the other nodes' addresses go through the space; everything else follows the system's routing and resolves direct; the kill switch isn't applied and there is no IPv6 guard)\n"},
+		{"mode tunnel", &localapiv1.Status{SplitTunnel: "space", RulesEnforced: true, DataPlane: &localapiv1.DataPlane{}, RouteScope: localapiv1.RouteScope_ROUTE_SCOPE_TUNNEL}, "split tunnel:\tspace\n"},
 	} {
 		var b strings.Builder
 		line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
@@ -63,7 +63,7 @@ func TestPluginsAreListedWithTheLinksThatUseThem(t *testing.T) {
 		return ls
 	}
 	st := &localapiv1.Status{
-		Programs: []*localapiv1.TransportProgram{{Transport: "gone", Version: "1", State: "running"}, {Transport: "owl", State: "exited"}, {Transport: "pigeon", Version: "7", State: "running"}},
+		Plugins: []*localapiv1.TransportPlugin{{Transport: "gone", Version: "1", State: "running"}, {Transport: "owl", State: "exited"}, {Transport: "pigeon", Version: "7", State: "running"}},
 		DataPlane: &localapiv1.DataPlane{
 			Peers:     []*localapiv1.Peer{{NodeId: "1", Name: "server"}},
 			Neighbors: []*localapiv1.Neighbor{{NodeId: "1", Links: links(true)}, {NodeId: "2", Links: links(true)}, {NodeId: "3", Links: links(false)}},

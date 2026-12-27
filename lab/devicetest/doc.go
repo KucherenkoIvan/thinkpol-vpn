@@ -111,6 +111,6 @@
 // test over a recorded fixture, or a field of `thinkpol diag`. A ticket's
 // plan is never bigger than the ticket's own change; a new kind of change
 // is a change to the frozen core, in a ticket of its own. Nothing naming a
-// server goes into this repository: what will name the exit server comes
+// server goes into this repository: what will name the exit node comes
 // with its driver, from a private file outside every checkout.
 package main

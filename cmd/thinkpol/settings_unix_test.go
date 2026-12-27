@@ -67,7 +67,7 @@ func TestASettingIsShownWithNoValueAndSetWithOne(t *testing.T) {
 		shown      map[string]string // by value: what the bare command prints
 		statusLine string            // the status line's head, which the value follows
 	}{
-		{"kill-switch", map[string]string{"off": "kill-switch: off, allow-LAN off\n", "on": "kill-switch: on, allow-LAN off (in place)\n"}, `kill switch: +`},
+		{"kill-switch", map[string]string{"off": "kill-switch: off, local network off\n", "on": "kill-switch: on, local network off (in place)\n"}, `kill switch: +`},
 		{"connect-on-boot", map[string]string{"off": "connect-on-boot: off\n", "on": "connect-on-boot: on\n"}, `connect-on-boot: +`},
 	} {
 		for _, value := range []string{"off", "on", "off"} {
@@ -84,7 +84,7 @@ func TestASettingIsShownWithNoValueAndSetWithOne(t *testing.T) {
 func TestTheModeIsShownAndSet(t *testing.T) {
 	node := &settingNode{exitNode: exitNode{st: connectedDevice(t).st}}
 	socket := serveStatus(t, node)
-	for mode, scope := range map[string]routetable.RouteScope{"tunnel": routetable.RouteScopeAll, "lan": routetable.RouteScopeOverlay} {
+	for mode, scope := range map[string]routetable.RouteScope{"tunnel": routetable.RouteScopeTunnel, "lan": routetable.RouteScopeLAN} {
 		if code, _, stderr := runCLI(t, "mode", "-socket", socket, mode); code != exitOK || node.Status().RouteScope != scope {
 			t.Errorf("mode %s: exit %d, route scope %q\n%s", mode, code, node.Status().RouteScope, stderr)
 		}

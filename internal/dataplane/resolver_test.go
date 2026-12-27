@@ -118,7 +118,7 @@ func TestTheResolverFollowsTheMapAndTheRules(t *testing.T) {
 		// A peer the map takes away leaves DNS with it; a chain whose exit
 		// can't carry traffic blocks rather than going direct.
 		a.section.Peers = slices.DeleteFunc(a.section.Peers, func(p netmap.Peer) bool { return p.ID == b.id })
-		a.section.Chains = []netmap.Chain{{Name: "nl", Exit: netmap.NodeID{9}}}
+		a.section.Chains = []netmap.Chain{{Name: "nl", ExitNode: netmap.NodeID{9}}}
 		a.apply(t)
 		c = recs[a].config()
 		if _, ok := c.Names["device-b"]; ok {

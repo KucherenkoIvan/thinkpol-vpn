@@ -28,7 +28,7 @@ import (
 // The kill switch is in place while its toggle is on, or under the crash
 // posture (split tunnel off or domestic-direct) while the connection is meant
 // up, unless opted out; its rules are the entries, the direct
-// destinations and the TUN while connected, and the LAN with allow-LAN.
+// destinations and the TUN while connected, and the local network, where it is allowed.
 func TestKillSwitchSettingsDecide(t *testing.T) {
 	for _, c := range []struct {
 		name    string
@@ -57,13 +57,13 @@ func TestKillSwitchSettingsDecide(t *testing.T) {
 		t.Errorf("down shape %+v %v", down, down.Allow.Prefixes())
 	}
 	lan := []netip.Prefix{netip.MustParsePrefix("192.168.1.0/24"), netip.MustParsePrefix("fd00::/64")}
-	conn := killSwitchSettings{allowLAN: true}.rules(killSwitchView{endpoints: []dataplane.DialedEndpoint{entry}, connected: up, tun: "thinkpol0", lan: lan})
+	conn := killSwitchSettings{allowLocalNetwork: true}.rules(killSwitchView{endpoints: []dataplane.DialedEndpoint{entry}, connected: up, tun: "thinkpol0", localNetwork: lan})
 	for a, want := range map[string]bool{
 		"203.0.113.50": true, "192.168.1.3": true, "fd00::3": true, "fe80::1": true, "ff02::fb": true,
 		"192.168.2.3": false, "10.1.2.3": false, "fd00:0:0:1::3": false, "169.254.1.1": true,
 	} {
 		if got := conn.Allow.Contains(netip.MustParseAddr(a)); got != want {
-			t.Errorf("the connected shape with allow-LAN lets %s out: %v, want %v", a, got, want)
+			t.Errorf("the connected shape with the local network allowed lets %s out: %v, want %v", a, got, want)
 		}
 	}
 	if !conn.Direct.Equal(direct) || conn.Allow.Contains(netip.MustParseAddr("198.51.100.7")) {
@@ -73,25 +73,25 @@ func TestKillSwitchSettingsDecide(t *testing.T) {
 		t.Errorf("connected shape %+v %v", conn, conn.Allow.Prefixes())
 	}
 	// Multicast of link-local and site-local scope only: mDNS and SSDP,
-	// not what may be routed beyond the LAN.
+	// not what may be routed beyond the local network.
 	for a, want := range map[string]bool{
 		"224.0.0.251": true, "239.255.255.250": true, "255.255.255.255": true, "ff02::fb": true, "ff02::c": true, "ff05::c": true,
 		"224.0.1.1": false, "233.252.0.1": false, "239.1.2.3": false, "ff0e::1": false, "ff08::1": false, "ff15::1": false,
 	} {
 		if got := conn.Allow.Contains(netip.MustParseAddr(a)); got != want {
-			t.Errorf("allow-LAN lets %s out: %v, want %v", a, got, want)
+			t.Errorf("allow_local_network lets %s out: %v, want %v", a, got, want)
 		}
 	}
 	if !conn.NoDNS.IsEmpty() || !down.NoDNS.IsEmpty() {
-		t.Errorf("DNS refused connected (%v) or down without allow-LAN (%v)", conn.NoDNS.Prefixes(), down.NoDNS.Prefixes())
+		t.Errorf("DNS refused connected (%v) or down without the local network allowed (%v)", conn.NoDNS.Prefixes(), down.NoDNS.Prefixes())
 	}
-	// Down with allow-LAN, DNS to the LAN is refused, an entry on it that
-	// is also the LAN's resolver included: on Linux its link's sockets
+	// Down with the local network allowed, DNS to the local network is refused, an entry on it that
+	// is also the local network's resolver included: on Linux its link's sockets
 	// pass by their mark anyway; on macOS (no mark) only an entry whose
 	// transport is on a DNS port is spared, or its link couldn't come up.
 	lanEntries := []dataplane.DialedEndpoint{
 		entry,
-		{Address: netip.MustParseAddrPort("192.168.1.10:443")}, // and the LAN's resolver
+		{Address: netip.MustParseAddrPort("192.168.1.10:443")}, // and the local network's resolver
 		{Address: netip.MustParseAddrPort("192.168.1.20:53")},
 		{Address: netip.MustParseAddrPort("[fd00::853]:853")},
 	}
@@ -100,18 +100,18 @@ func TestKillSwitchSettingsDecide(t *testing.T) {
 		marked bool
 		spared []string
 	}{{"linux", true, nil}, {"darwin", false, []string{"192.168.1.20", "fd00::853"}}} {
-		downLAN := killSwitchSettings{allowLAN: true, marked: c.marked}.rules(killSwitchView{endpoints: lanEntries, lan: lan})
+		downLAN := killSwitchSettings{allowLocalNetwork: true, marked: c.marked}.rules(killSwitchView{endpoints: lanEntries, localNetwork: lan})
 		for _, a := range []string{"192.168.1.11", "fe80::1", "fd00::53", "192.168.1.10", "192.168.1.20", "fd00::853"} {
 			want := !slices.Contains(c.spared, a)
 			if got := downLAN.NoDNS.Contains(netip.MustParseAddr(a)); got != want {
-				t.Errorf("%s, down with allow-LAN: DNS to %s refused %v, want %v", c.os, a, got, want)
+				t.Errorf("%s, down with the local network allowed: DNS to %s refused %v, want %v", c.os, a, got, want)
 			}
 		}
 		if downLAN.NoDNS.Contains(entry.Address.Addr()) {
-			t.Errorf("%s: the NoDNS set reaches beyond the LAN: %v", c.os, downLAN.NoDNS.Prefixes())
+			t.Errorf("%s: the NoDNS set reaches beyond the local network: %v", c.os, downLAN.NoDNS.Prefixes())
 		}
 		if !downLAN.Allow.Contains(netip.MustParseAddr("192.168.1.10")) || downLAN.Allow.Contains(netip.MustParseAddr("10.1.2.3")) {
-			t.Errorf("%s: down with allow-LAN lets out %v", c.os, downLAN.Allow.Prefixes())
+			t.Errorf("%s: down with the local network allowed lets out %v", c.os, downLAN.Allow.Prefixes())
 		}
 	}
 }
@@ -175,7 +175,7 @@ func TestTheKillSwitchFollowsItsToggle(t *testing.T) {
 		b := startDevice(t, s, reg, false, withKillSwitch(host, nil))
 		ctx := context.Background()
 
-		b.tunnel(t, TunnelStopped)
+		b.tunnel(t, ConnectionStopped)
 		if host.rules() != nil {
 			t.Fatal("a kill switch in place with the toggle off, disconnected")
 		}
@@ -195,11 +195,11 @@ func TestTheKillSwitchFollowsItsToggle(t *testing.T) {
 		if up := inPlace(t, host, "connected"); !up.Allow.Contains(s.listen.Addr()) {
 			t.Errorf("connected shape %+v", up)
 		}
-		if err := b.node.SetAllowLAN(ctx, true); err != nil {
+		if err := b.node.SetAllowLocalNetwork(ctx, true); err != nil {
 			t.Fatal(err)
 		}
 		if !host.rules().Allow.Contains(netip.MustParseAddr("224.0.0.251")) {
-			t.Error("allow-LAN doesn't let mDNS out")
+			t.Error("local-network doesn't let mDNS out")
 		}
 		if err := b.node.Disconnect(ctx); err != nil {
 			t.Fatal(err)
@@ -209,7 +209,7 @@ func TestTheKillSwitchFollowsItsToggle(t *testing.T) {
 			t.Fatal(err)
 		}
 		inPlace(t, host, "none")
-		if p := storedPreferences(t, b.node.cfg); p.KillSwitch == nil || p.GetKillSwitch() || !p.GetAllowLan() {
+		if p := storedPreferences(t, b.node.cfg); p.KillSwitch == nil || p.GetKillSwitch() || !p.GetAllowLocalNetwork() {
 			t.Errorf("stored %v", p)
 		}
 	})
@@ -228,7 +228,7 @@ func TestTheCrashPostureHoldsWhileMeantUp(t *testing.T) {
 
 		host := &memKillSwitches{}
 		b := startDevice(t, s, reg, true, withKillSwitch(host, nil), withSplitTunnel(rules.SplitTunnelOff))
-		b.tunnel(t, TunnelRunning)
+		b.tunnel(t, ConnectionRunning)
 		inPlace(t, host, "connected")
 		if st := b.node.Status().KillSwitch; st.On || !st.Active {
 			t.Errorf("status %+v, want held by the posture", st)
@@ -257,7 +257,7 @@ func TestTheCrashPostureHoldsWhileMeantUp(t *testing.T) {
 
 		out := &memKillSwitches{}
 		o := startDevice(t, s, reg, true, withKillSwitch(out, func(c *Config) { c.FailClosedAfterCrash = false }), withSplitTunnel(rules.SplitTunnelOff))
-		o.tunnel(t, TunnelRunning)
+		o.tunnel(t, ConnectionRunning)
 		bubble.Pass(killSwitchReapply)
 		if st := o.node.Status().KillSwitch; out.rules() != nil || st.Active {
 			t.Errorf("opted out, the kill switch went in: %+v", st)
@@ -303,7 +303,7 @@ func TestAChangeReturnsWithTheKillSwitchItLeaves(t *testing.T) {
 			s, reg := server(t)
 			host := &memKillSwitches{}
 			b := startDevice(t, s, reg, true, withKillSwitch(host, nil))
-			b.tunnel(t, TunnelRunning)
+			b.tunnel(t, ConnectionRunning)
 			inPlace(t, host, "none")
 			host.slowBy(300 * time.Millisecond)
 
@@ -346,7 +346,7 @@ func TestAChangeReturnsWithTheKillSwitchItLeaves(t *testing.T) {
 			host := &memKillSwitches{}
 			b := startDevice(t, s, reg, true, withKillSwitch(host, nil))
 			t.Cleanup(func() { host.failWith(nil); host.failCloseWith(nil); host.slowBy(0) })
-			b.tunnel(t, TunnelRunning)
+			b.tunnel(t, ConnectionRunning)
 			inPlace(t, host, "none")
 			host.slowBy(300 * time.Millisecond)
 			notEnforced := func(t *testing.T, step string, active bool, want KillSwitchError) {
@@ -360,7 +360,7 @@ func TestAChangeReturnsWithTheKillSwitchItLeaves(t *testing.T) {
 			preset(t, b.node, "off")
 			notEnforced(t, "split-tunnel off", true, KillSwitchApplyFailed)
 			host.failWith(nil)
-			if err := b.node.SetAllowLAN(ctx, false); err != nil { // the loop's own retry may have run before failWith(nil)
+			if err := b.node.SetAllowLocalNetwork(ctx, false); err != nil { // the loop's own retry may have run before failWith(nil)
 				t.Fatal(err)
 			}
 			inPlace(t, host, "connected")
@@ -420,7 +420,7 @@ func TestAFailingKillSwitchIsReportedAndRetried(t *testing.T) {
 		host := &memKillSwitches{}
 		host.failWith(errors.New("nftables says no"))
 		b := startDevice(t, s, reg, true, withKillSwitch(host, func(c *Config) { c.Defaults.KillSwitch = true }))
-		b.tunnel(t, TunnelRunning)
+		b.tunnel(t, ConnectionRunning)
 		soon(t, func() bool {
 			st := b.node.Status().KillSwitch
 			return !st.Enforced && st.Error == KillSwitchApplyFailed
@@ -429,7 +429,7 @@ func TestAFailingKillSwitchIsReportedAndRetried(t *testing.T) {
 			t.Errorf("health %+v, want %s", h, ProblemKillSwitch)
 		}
 		host.failWith(nil)
-		if err := b.node.SetAllowLAN(context.Background(), false); err != nil { // any change retries at once
+		if err := b.node.SetAllowLocalNetwork(context.Background(), false); err != nil { // any change retries at once
 			t.Fatal(err)
 		}
 		inPlace(t, host, "connected")
@@ -456,7 +456,7 @@ func TestAKillSwitchPfSkipsIsReported(t *testing.T) {
 		host.failWith(pfSkip("en0"))
 		b := startDevice(t, s, reg, true, withKillSwitch(host, func(c *Config) { c.Defaults.KillSwitch = true }),
 			deviceOpt{prepare: func(_ *Config, p *Platform) { p.KillSwitchReapply = 200 * time.Millisecond }})
-		b.tunnel(t, TunnelRunning)
+		b.tunnel(t, ConnectionRunning)
 		soon(t, func() bool {
 			st := b.node.Status().KillSwitch
 			return st.Active && !st.Enforced && st.Error == KillSwitchApplyFailed
@@ -648,7 +648,7 @@ func TestAToggleSaysWhetherTheKillSwitchIsEnforced(t *testing.T) {
 		host := &memKillSwitches{}
 		b := startDevice(t, s, reg, false, withKillSwitch(host, nil))
 		ctx := context.Background()
-		b.tunnel(t, TunnelStopped)
+		b.tunnel(t, ConnectionStopped)
 
 		notEnforced := func(err error, want KillSwitchError) bool {
 			var ne *KillSwitchNotEnforcedError
@@ -662,8 +662,8 @@ func TestAToggleSaysWhetherTheKillSwitchIsEnforced(t *testing.T) {
 			t.Errorf("status %+v, want on, not enforced", st)
 		}
 		host.failWith(nil)
-		if err := b.node.SetAllowLAN(ctx, false); err != nil {
-			t.Fatalf("allow-LAN off once applying works: %v", err)
+		if err := b.node.SetAllowLocalNetwork(ctx, false); err != nil {
+			t.Fatalf("local network off once applying works: %v", err)
 		}
 		inPlace(t, host, "down")
 		host.failCloseWith(errors.New("nftables says no"))
@@ -953,7 +953,7 @@ func TestAStartNarrowsTheKillSwitchBeforeRestoringTheHost(t *testing.T) {
 		case <-time.After(10 * time.Second):
 			t.Fatal("the start restored no resolver configuration")
 		}
-		b.tunnel(t, TunnelRunning)
+		b.tunnel(t, ConnectionRunning)
 	})
 }
 
@@ -1006,7 +1006,7 @@ func TestADisconnectWaitedOutThroughAFailingStartIsHonouredAtTheNextStart(t *tes
 		inPlace(t, host, "down") // the crash posture holds while the agent is down
 
 		next := startDevice(t, s, reg, true, withKillSwitch(host, nil), withSplitTunnel(rules.SplitTunnelOff), deviceOpt{prepare: service})
-		next.tunnel(t, TunnelStopped)
+		next.tunnel(t, ConnectionStopped)
 		inPlace(t, host, "none")
 	})
 }
@@ -1048,7 +1048,7 @@ func TestADisconnectTheCallerAbandonsLeavesTheNodesChoiceRecorded(t *testing.T) 
 			t.Error("the record says disconnected while the node goes on connecting")
 		}
 		released()
-		b.tunnel(t, TunnelRunning)
+		b.tunnel(t, ConnectionRunning)
 		if c, _, _ := rec.Load(); !c {
 			t.Error("the record says disconnected with the node connected")
 		}

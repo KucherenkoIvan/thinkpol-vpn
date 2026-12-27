@@ -652,5 +652,5 @@ func (s *Supervisor) clearIsolation() error {
 	if s.opts.EgressInterface == "" {
 		return removeIsolation()
 	}
-	return buildIsolation(tableState{exitInterface: s.opts.EgressInterface, transit4: s.opts.TransitIPv4, transit6: s.opts.TransitIPv6})
+	return buildIsolation(tableState{egressInterface: s.opts.EgressInterface, transit4: s.opts.TransitIPv4, transit6: s.opts.TransitIPv6})
 }

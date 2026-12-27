@@ -122,7 +122,7 @@ func killSwitchFilters(r KillSwitchRules) []wfpRule {
 	b.AddSet(r.Direct)
 	allowed, _ := b.Build()
 	allowed4, allowed6 := byFamily(allowed.Prefixes())
-	// Not the LAN: a forwarded packet's port can't be told, so it may be a lookup.
+	// Not the local network: a forwarded packet's port can't be told, so it may be a lookup.
 	forwarded4, forwarded6 := byFamily(allowed.Minus(lists.Local()).Prefixes())
 	return finish(r.TUN, slices.Concat(wfpShared, []wfpRule{
 		{name: "allowed, IPv4", layers: ipv4Layers, to: allowed4},

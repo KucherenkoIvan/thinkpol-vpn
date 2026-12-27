@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-// ConfigFile is the operator's (docs/design/configuration.md "config.json"),
+// ConfigFile is the node's owner's (docs/design/configuration.md "config.json"),
 // written by hand, by `thinkpol config init` or by `thinkpol plugin`, never by the
 // agent.
 const ConfigFile = "config.json"
@@ -41,10 +41,10 @@ const configFileLimit = 64 << 10
 // passes it on unread; its flag takes a JSON object whose keys override
 // the file's, key by key.
 type FileConfig struct {
-	Mode                 string           `json:"mode" enum:"tunnel,network,server" default:"" help:"tunnel (everything into the tunnel but what the rules send direct), network (only the space's network, beside the host's other routes) or server; required in config.json; with -no-config, tunnel unless given"`
+	Mode                 string           `json:"mode" enum:"tunnel,lan,server" default:"" help:"tunnel (everything into the tunnel but what the rules send direct), lan (only what goes to the space's nodes, beside the host's other routes) or server; required in config.json; with -no-config, tunnel unless given"`
 	InterfaceName        string           `json:"interface_name,omitzero" check:"interface" default:"" help:"the overlay TUN's name; left out: the platform's"`
 	LogLevel             string           `json:"log_level" enum:"debug,info,warn,error" default:"info" help:"debug, info, warn or error; logs go to stderr only"`
-	LinkRedialIntervalMS int              `json:"link_redial_interval_ms" min:"0" max:"3600000" default:"0" help:"the least time between two dials of one endpoint of a machine, whether the first failed or its link died later, 0 to 3600000 milliseconds; with a large one a machine whose links died stays without one until it is over"`
+	LinkRedialIntervalMS int              `json:"link_redial_interval_ms" min:"0" max:"3600000" default:"0" help:"the least time between two dials of one endpoint of a node, whether the first failed or its link died later, 0 to 3600000 milliseconds; with a large one a node whose links died stays without one until it is over"`
 	DNS                  DNSConfig        `json:"dns"`
 	Device               DeviceConfig     `json:"device,omitzero"`
 	Server               ServerConfig     `json:"server,omitzero"`
@@ -52,22 +52,22 @@ type FileConfig struct {
 }
 
 type DNSConfig struct {
-	Enabled  bool     `json:"enabled" default:"true" help:"run the node's resolver: in tunnel mode the OS resolves through it, in network mode the space's names; an exit serves devices with it"`
+	Enabled  bool     `json:"enabled" default:"true" help:"run the node's resolver: in mode tunnel the OS resolves through it, in mode lan the space's names; an exit node serves devices with it"`
 	Upstream []string `json:"upstream,omitzero" check:"upstream" default:"" help:"a device's domestic resolvers, IPs or IP:ports; empty: what the OS used; refused on a server (server.egress.dns-upstream)"`
 }
 
 type DeviceConfig struct {
-	FailClosedAfterCrash bool           `json:"fail_closed_after_crash" default:"true" help:"with split tunnel off or domestic-direct, a device whose agent dies connected lets nothing but the entries out until it connects again; with split tunnel space only the kill switch does that; holds nothing in network mode"`
+	FailClosedAfterCrash bool           `json:"fail_closed_after_crash" default:"true" help:"with split tunnel off or domestic-direct, a device whose agent dies connected lets nothing but traffic to the entry nodes out until it connects again; with split tunnel space only the kill switch does that; holds nothing in mode lan"`
 	Defaults             DeviceDefaults `json:"defaults"`
 }
 
 // DeviceDefaults are each used until a member sets the preference.
 type DeviceDefaults struct {
-	ConnectOnBoot bool     `json:"connect_on_boot" default:"false" help:"a device's connect-on-boot until a member sets it"`
-	SplitTunnel   string   `json:"split_tunnel" enum:"space,off,domestic-direct" default:"space" help:"space, off or domestic-direct, until a member sets it"`
-	RoutingRules  []string `json:"routing_rules,omitzero" check:"rule" default:"" help:"a device's own rules ahead of the space's, each 'match -> action'"`
-	KillSwitch    bool     `json:"kill_switch" default:"false" help:"a device's kill switch until a member sets it; not applied in network mode"`
-	AllowLAN      bool     `json:"allow_lan" default:"false" help:"whether the private subnets the device is on go direct, past the kill switch too, until a member sets it"`
+	ConnectOnBoot     bool     `json:"connect_on_boot" default:"false" help:"a device's connect-on-boot until a member sets it"`
+	SplitTunnel       string   `json:"split_tunnel" enum:"space,off,domestic-direct" default:"space" help:"space, off or domestic-direct, until a member sets it"`
+	RoutingRules      []string `json:"routing_rules,omitzero" check:"rule" default:"" help:"a device's own rules ahead of the space's, each 'match -> action'"`
+	KillSwitch        bool     `json:"kill_switch" default:"false" help:"a device's kill switch until a member sets it; not applied in mode lan"`
+	AllowLocalNetwork bool     `json:"allow_local_network" default:"false" help:"whether the local network (the private subnets the device is on) goes direct, past the kill switch too, until a member sets it"`
 }
 
 type ServerConfig struct {
@@ -80,13 +80,13 @@ type ServerConfig struct {
 type RoleConfig struct{}
 
 type EgressConfig struct {
-	Interface       string   `json:"interface,omitzero" check:"interface" default:"" help:"the interface members' internet traffic and the exit's DNS questions leave by, such as a VPN provider's; while it is missing or down they have no internet; left out: the default route's"`
-	PrivatePrefixes []string `json:"private_prefixes,omitzero" check:"prefix" default:"" help:"private prefixes the exit may still reach"`
-	DNSUpstream     []string `json:"dns_upstream,omitzero" check:"upstream" default:"" help:"the exit's resolvers, IPs or IP:ports; empty: the public resolvers"`
+	Interface       string   `json:"interface,omitzero" check:"interface" default:"" help:"the interface members' internet traffic and the exit node's DNS questions leave by, such as a VPN provider's; while it is missing or down they have no internet; left out: the default route's"`
+	PrivatePrefixes []string `json:"private_prefixes,omitzero" check:"prefix" default:"" help:"private prefixes the exit node may still reach"`
+	DNSUpstream     []string `json:"dns_upstream,omitzero" check:"upstream" default:"" help:"the exit node's resolvers, IPs or IP:ports; empty: the public resolvers"`
 }
 
 // TransportsConfig is by the names the build has (transportNames), and by the
-// operator's own for a transport that is a program.
+// owner's own for a plugin.
 type TransportsConfig map[string]*TransportConfig
 
 // list adds name's entry, at its defaults, unless it is there.
@@ -121,7 +121,7 @@ func newTransportConfig(name string) *TransportConfig {
 // TransportConfig's redial is path.LossRedial, for a transport that reports a
 // link degraded: of the built-in ones, reality.
 type TransportConfig struct {
-	// Program makes the entry a transport of the operator's, and has no flag:
+	// Program makes the entry a plugin of the owner's, and has no flag:
 	// what thinkpol runs is the file's alone to say.
 	Program string `json:"program,omitzero" flag:"-" check:"program" default:""`
 	Redial  Redial `json:"redial" default:"on" help:"off, or on: a link its transport reports degraded redials its endpoint within the limits below"`

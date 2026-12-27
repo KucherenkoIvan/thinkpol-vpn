@@ -1,6 +1,6 @@
 # Glossary
 
-One word has one meaning, in the code, the commands, the apps and the docs (owner, 2026-12-27). The last column is what the thing isn't called. Code that says otherwise is renamed in TP-383.
+One word has one meaning, in the code, the commands, the apps and the docs (owner, 2026-12-27). The last column is what the thing isn't called.
 
 A new business word enters this page in the commit that brings it into the code. A second word for a thing, or a second meaning of a word, is a review finding.
 

@@ -364,16 +364,16 @@ esac
 		t.Fatalf("the unit changed:\n%s", got)
 	}
 	state(tunnelStopped) // not before it
-	allowLAN := func(args ...string) string {
+	allowLocalNetwork := func(args ...string) string {
 		t.Helper()
-		return dev.MustExec(t, asAlice(append([]string{"allow-lan"}, args...)...)...)
+		return dev.MustExec(t, asAlice(append([]string{"local-network"}, args...)...)...)
 	}
-	allowLAN("on")
+	allowLocalNetwork("on")
 	reboot()
 	state(tunnelRunning)
 	ping(t, dev, s4)
-	if got := allowLAN(); got != "allow-lan: on\n" {
-		t.Errorf("allow-lan after the reboot: %q", got)
+	if got := allowLocalNetwork(); got != "local-network: on\n" {
+		t.Errorf("local-network after the reboot: %q", got)
 	}
 	// Off again: the next boot stays down.
 	onBoot("off")
