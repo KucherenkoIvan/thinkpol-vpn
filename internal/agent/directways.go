@@ -342,12 +342,6 @@ func (o *openedWays) now() (ways []firewall.LearnedWay, placed func()) {
 	for _, d := range o.grants.Dials() {
 		ways = append(ways, firewall.LearnedWay{From: d.From, To: d.Address})
 	}
-	slices.SortFunc(ways, func(a, b firewall.LearnedWay) int {
-		if a.From != b.From {
-			return int(a.From) - int(b.From)
-		}
-		return a.To.Compare(b.To)
-	})
 	return ways, func() {
 		for _, w := range waiting {
 			close(w)

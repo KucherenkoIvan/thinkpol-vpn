@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/netip"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -28,6 +29,9 @@ func aps(all ...string) (out []netip.AddrPort) {
 // before the transport sends there, and neither once it is given back or the device
 // disconnects.
 func TestADevicesLearnedAddressesComeAndGo(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("elsewhere the mark, or the program, is enough")
+	}
 	synctest.Test(t, func(t *testing.T) {
 		s := newTestSpace(t)
 		reg, err := transport.NewRegistry(memory.NewNetwork(memory.Datagram), direct.New(direct.Options{}))
@@ -42,9 +46,6 @@ func TestADevicesLearnedAddressesComeAndGo(t *testing.T) {
 		holds := func() (routes []netip.Addr, rules []firewall.LearnedWay) {
 			synctest.Wait()
 			return host.want().Learned, host.rules().Learned
-		}
-		if !b.node.direct.opened.awaited {
-			return // the mark, or the program, is enough here
 		}
 		allow := b.node.direct.options.Allow
 		to := aps("192.0.2.77:50123")

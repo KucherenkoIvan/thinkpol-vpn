@@ -210,7 +210,9 @@
 // it asks for each attempt over the ipc channel ([ipc.KindDirect]), with the port it
 // sends from. What [CheckLearned] lets pass, checked here again, becomes a Dial
 // with that source port: the namespace's tables, the container's and the egress
-// interface's rules then have it like the map's. Refused are IPv6, ports below 1024,
+// interface's rules then have it like the map's. The space's own table refuses its
+// members the address and port meanwhile, whatever their egress, since the root's
+// tables would take one whose SNAT port is the worker's for the worker. Refused are IPv6, ports below 1024,
 // addresses that are never a machine behind a router, and the space's and this
 // machine's own networks; a provider's inner networks are not, since two of its
 // customers may meet there. A worker holds at most 32 grants of 8 addresses, and

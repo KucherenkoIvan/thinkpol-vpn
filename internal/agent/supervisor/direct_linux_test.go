@@ -95,15 +95,15 @@ func testDirectWays(t *testing.T, mode supervisor.Isolation) {
 		t.Errorf("left for a port that wasn't granted: %q", got)
 	}
 
-	// A member's, from the worker's port too.
+	// A member's. The root's table can't tell it from the worker's when its SNAT port is
+	// the worker's, so the space's own must refuse it.
 	pid := worker.PID
+	refusals := func() uint64 { return countersIn(spaceTable(t, pid)) }
 	if mode == supervisor.IsolationContainer {
 		pid = os.Getpid() // the worker's network is the test's
+		refusals = func() uint64 { return dropped(t, "space_out") }
 	}
-	var before uint64
-	if mode == supervisor.IsolationContainer {
-		before = dropped(t, "space_out")
-	}
+	before := refusals()
 	inWorker(t, pid, func() {
 		tun := openTun(t, "tp-member0")
 		ip(t, "link", "set", "tp-member0", "up")
@@ -114,9 +114,12 @@ func testDirectWays(t *testing.T, mode supervisor.Isolation) {
 			_, _ = tun.Write(d)
 		}
 	})
-	if mode == supervisor.IsolationContainer {
-		awaitDrops(t, "space_out", before, 5)
-	}
+	supervisor.PollKernel(t, 15*time.Second, "the member's packets refused", func() error {
+		if n := refusals(); n < before+5 {
+			return fmt.Errorf("%d, from %d", n, before)
+		}
+		return nil
+	})
 
 	var asks []string
 	for _, a := range refused {

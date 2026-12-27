@@ -71,11 +71,15 @@ func (sn *session) grant(g *Grants, d ipc.Direct) error {
 	if err != nil {
 		return err
 	}
-	if err := sn.sup.followGrants(sn.w); err != nil {
-		sn.w.dropGrant(g, d.ID)
-		return err
+	// The members are refused first: the root's tables can't tell them from the worker.
+	if err = sn.wired.followEgress(sn.sup.currentSpaceEgress(sn.w)); err == nil {
+		err = sn.sup.followGrants(sn.w)
 	}
-	return nil
+	if err != nil {
+		sn.w.dropGrant(g, d.ID)
+		sn.w.signal(sn.w.egressChanged)
+	}
+	return err
 }
 
 // setGrants replaces was, unless a later process's are there already; true if was held
@@ -110,7 +114,8 @@ func (s *Supervisor) followGrants(w *worker) error {
 		s.mu.Unlock()
 		return nil // its rules went with it
 	}
-	before := s.spaceEgresses()
+	egresses := s.spaceEgresses()
 	s.mu.Unlock()
-	return s.applyTables(before)
+	defer w.signal(w.egressChanged)
+	return s.applyTables(egresses)
 }

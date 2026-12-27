@@ -25,6 +25,9 @@ With `direct` in a link's transports, a device's traffic to that server and to e
 ## Won't handle
 - With the kill switch on and allow-LAN off the router isn't asked for a port.
 - Two devices with each other: the next ticket.
+- A link that is open when the kill switch goes on, or allow-LAN off, keeps renewing the port it has at the router until it ends.
+- While a server holds a direct way, its members can't send to that address and port through it, even where it lets them out: they would look like the worker.
+- When the kill switch or the route for a learned address can't be put in place on a Mac, or a Linux machine's interfaces change while they are read, the attempt fails and the next one tries again.
 
 ## Done when
 In the lab, with two home routers behind one provider's NAT and with two providers: a device reaches a server behind the other router directly; a download through it doesn't touch the relay; cutting the direct way moves traffic to the relay within the time any dead link takes, and it comes back later; with the kill switch on nothing else gets out by the learned address; and a server's worker can't send to an address it wasn't granted.

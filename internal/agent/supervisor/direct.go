@@ -1,6 +1,7 @@
 package supervisor
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"net"
@@ -113,6 +114,7 @@ func (g *Grants) Drop(id uint64) bool {
 	return held
 }
 
+// Dials are sorted.
 func (g *Grants) Dials() []Dial {
 	if g == nil {
 		return nil
@@ -121,5 +123,8 @@ func (g *Grants) Dials() []Dial {
 	for _, d := range g.open {
 		out = append(out, d...)
 	}
+	slices.SortFunc(out, func(a, b Dial) int {
+		return cmp.Or(cmp.Compare(a.From, b.From), a.Address.Compare(b.Address))
+	})
 	return out
 }

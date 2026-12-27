@@ -306,6 +306,10 @@ func (s *Supervisor) spaceEgress(w *worker) spaceEgress {
 	if s.opts.EgressInterface == "" {
 		dials = nil
 	}
+	for _, d := range w.learned() {
+		d.From = 0 // a member's port is another once past this table
+		dials = append(dials, d)
+	}
 	return spaceEgress{on: s.refuses() && (grant.IPv4 || grant.IPv6), family: s.effective(grant), dials: dials}
 }
 
