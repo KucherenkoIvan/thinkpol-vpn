@@ -170,21 +170,18 @@ func (s *Supervisor) SetSpaces(spaces []Space) error {
 	// later Close must not wait on them), and what the tables are built from is
 	// put back to what they still enforce, so the next SetSpaces sees the
 	// difference and applies it.
-	err = s.applyTables(before)
-	// A running worker gets its config only now, so what it dials leaves the way the
-	// config says.
-	s.mu.Lock()
-	for _, sp := range spaces {
-		if w := s.workers[sp.ID]; w != nil {
-			w.setConfig(sp.Config, sp.Seeds)
-		}
-	}
-	s.mu.Unlock()
-	if err != nil {
+	if err := s.applyTables(before); err != nil {
 		s.rollback(started)
 		s.restoreEgress(was)
 		return err
 	}
+	// A running worker gets its config only now, so what it dials leaves the way the
+	// config says.
+	s.mu.Lock()
+	for _, sp := range spaces {
+		s.workers[sp.ID].setConfig(sp.Config, sp.Seeds)
+	}
+	s.mu.Unlock()
 	for _, w := range started {
 		go s.supervise(w)
 	}
