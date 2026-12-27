@@ -100,32 +100,36 @@ func testDirectWays(t *testing.T, mode supervisor.Isolation) {
 	if mode == supervisor.IsolationContainer {
 		pid = os.Getpid() // the worker's network is the test's
 	}
+	var before uint64
+	if mode == supervisor.IsolationContainer {
+		before = dropped(t, "space_out")
+	}
 	inWorker(t, pid, func() {
 		tun := openTun(t, "tp-member0")
 		ip(t, "link", "set", "tp-member0", "up")
 		ip(t, "route", "add", memberAddr.String()+"/32", "dev", "tp-member0")
-		before := dropped(t, "space_out")
 		d := udp4Packet(memberAddr, blockedPrivate, probePort, int(learned.Port()), []byte(tagged("member")))
 		ipChecksum(d[:20])
 		for range 5 {
 			_, _ = tun.Write(d)
 		}
-		if mode == supervisor.IsolationContainer {
-			awaitDrops(t, "space_out", before, 5)
-		}
 	})
+	if mode == supervisor.IsolationContainer {
+		awaitDrops(t, "space_out", before, 5)
+	}
 
 	var asks []string
 	for _, a := range refused {
 		asks = append(asks, "direct="+a)
 	}
-	before := dropped(t, map[supervisor.Isolation]string{supervisor.IsolationSupervisor: "space_out", supervisor.IsolationContainer: "worker_out"}[mode])
+	chain := map[supervisor.Isolation]string{supervisor.IsolationSupervisor: "space_out", supervisor.IsolationContainer: "worker_out"}[mode]
+	before = dropped(t, chain)
 	configure(append(asks, sends...)...)
 	for _, a := range refused {
 		awaitLine(fmt.Sprintf("direct %s granted=false", a))
 	}
 	count := at.count(tagged("direct"))
-	awaitDrops(t, map[supervisor.Isolation]string{supervisor.IsolationSupervisor: "space_out", supervisor.IsolationContainer: "worker_out"}[mode], before, 20)
+	awaitDrops(t, chain, before, 20)
 	if n := at.count(tagged("direct")); n != count {
 		t.Errorf("%d packets left for the address after it was given back", n-count)
 	}
