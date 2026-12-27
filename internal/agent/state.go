@@ -100,7 +100,7 @@ func (c Config) othersIn(dataDir string) []string {
 	return names
 }
 
-// InstallSpace copies a node's key, trust file and map from a folder someone
+// InstallSpace copies a node's key, trust file and map from a directory someone
 // handed over to cfg's space directory, made as a node takes it. It checks that
 // they belong together first, so a wrong file replaces no good one.
 func InstallSpace(cfg Config, from string) error {

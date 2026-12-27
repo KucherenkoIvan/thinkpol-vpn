@@ -27,9 +27,10 @@ type Choices struct {
 	stored *preferencesv1.Preferences
 }
 
-// Choices are those of a machine without a space too.
+// Choices are those of a machine without a space too. It makes the data directory if there
+// is none.
 func (f Folder) Choices() (*Choices, error) {
-	d, err := OpenDir(f.Data)
+	d, err := MakeDir(f.Data)
 	if err != nil {
 		return nil, err
 	}
@@ -114,9 +115,6 @@ func edit(p *preferencesv1.Preferences, c domain.Choices) {
 	}
 	if c.Exit != nil {
 		p.Exit = c.Exit
-		if *c.Exit == "" {
-			p.Exit = nil
-		}
 	}
 	if c.AddressRules != nil {
 		p.AddressRules = &preferencesv1.AddressRules{}

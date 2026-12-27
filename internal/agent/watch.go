@@ -50,16 +50,14 @@ func (w *mapWatcher) take(envelope []byte) (*netmap.Map, error) {
 	if bytes.Equal(envelope, newest.Bytes()) {
 		return newest, nil
 	}
-	m, err := newest.Next(envelope)
-	if errors.Is(err, netmap.ErrNotNewer) {
+	m, _, err := domain.NextMap(newest, envelope, w.keys.Map, w.keys.ID)
+	switch {
+	case errors.Is(err, netmap.ErrNotNewer):
 		return nil, err
-	}
-	if err != nil {
+	case m == nil:
 		return nil, fmt.Errorf("%w: %w", errForeignMap, err)
-	}
-	// One without this node is saved: the node follows its removal.
-	if _, err := domain.OpenSection(m, w.keys.Map, w.keys.ID); err != nil && !errors.Is(err, netmap.ErrNotRecipient) {
-		return nil, fmt.Errorf("%w: %w", ErrMapRefused, err)
+	case err != nil:
+		return nil, fmt.Errorf("%w: %w", ErrMapRefused, withNodes(m, err))
 	}
 	if err := w.file.Write(envelope); err != nil {
 		return nil, err

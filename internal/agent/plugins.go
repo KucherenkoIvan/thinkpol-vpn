@@ -157,7 +157,7 @@ func (p Plugins) lock() (unlock func(), err error) {
 	}
 	dir, err := trusteddir.Make(p.Dir)
 	if err != nil {
-		return nil, folder.Refused(err)
+		return nil, folder.AsConfigError(err)
 	}
 	defer func() { _ = dir.Close() }()
 	for path, mode := range map[string]os.FileMode{p.Dir: 0o755, filepath.Dir(p.Dir): 0o711} {

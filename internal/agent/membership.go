@@ -77,10 +77,15 @@ func narrowTo(a Allowed) domain.Narrow {
 // from the space.
 func openMap(envelope []byte, trust netmap.Trust, keys NodeKeys) (*netmap.Map, netmap.Section, error) {
 	m, s, err := domain.OpenMap(envelope, trust, keys.Map, keys.ID)
+	return m, s, withNodes(m, err)
+}
+
+// withNodes says which nodes a domain.OtherNodesSectionError is about.
+func withNodes(m *netmap.Map, err error) error {
 	if other := (*domain.OtherNodesSectionError)(nil); errors.As(err, &other) {
-		return m, s, fmt.Errorf("map version %d: the section for this node's key is node %s's, the key file says %s: %w", m.Header().Version, other.Section, other.Node, err)
+		return fmt.Errorf("map version %d: the section for this node's key is node %s's, the key file says %s: %w", m.Header().Version, other.Section, other.Node, err)
 	}
-	return m, s, err
+	return err
 }
 
 // takeMap is whether m took the map; a refused one is counted, one merely not newer

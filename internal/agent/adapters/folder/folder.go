@@ -18,7 +18,8 @@
 // aren't of the space: crash-trace and plugins/ (package agent).
 //
 // `thinkpol up` writes only map.bin (a newer map from a peer; elsewhere if
-// the node's configuration says so), p2p.json, preferences.pb and, on a device, blobs/; the
+// the node's configuration says so), p2p.json, preferences.pb and, on a device, blobs/;
+// while it joins, also join.json, and node.key and space.pub once it is in. The
 // service manager writes crash-trace. A server keeps what it fetches in its workers'
 // memory alone. No pid, lock or log file there or anywhere else on disk (locks are on
 // /run, a tmpfs; macOS has none: /private/var/db). The connect record ([ConnectRecord])
@@ -30,8 +31,8 @@
 // replace map.bin could put back an older signed map, which the node takes at its
 // next start and runs until a peer hands it the newer one (a running node refuses
 // anything older than what it has, a starting one has only the file). Nobody else may read
-// the files, space/ or blobs/; plugins/ everybody may. A file that breaks this, or doesn't
-// read, is a [ConfigError], never taken for a missing one.
+// the files, space/ or blobs/; plugins/ everybody may. A file that breaks this is a
+// [ConfigError]. One that doesn't read is an error too, never taken for a missing one.
 //
 // A write goes to a new file, which is flushed and renamed: a crash leaves the old file or
 // the new one.

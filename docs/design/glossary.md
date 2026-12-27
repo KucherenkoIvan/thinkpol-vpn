@@ -95,7 +95,7 @@ A new business word enters this page in the commit that brings it into the code.
 | **Choice**, **settings** | *choice*: what a member picked for one thing their node does (its mode, the kill switch), or its owner did for them in `config.json`; *settings*: what the node runs with, each the choice that stands |
 | **Folder** | the files that make a machine a node of its space, with its member's choices and what it joins by |
 | **Joining**, **join record** | *joining*: a machine's way into a space by one join link, until it is in or it is over; *join record*: what it goes on from after a restart |
-| **Refused** | of a dial: the far end answered, and doesn't know the link's secret. Not a link that doesn't come up |
+| **Refused dial** | the far end answered, and doesn't know the link's secret. Not a link that doesn't come up |
 | **Meant up** | the connection is up, or comes up by itself as soon as it can |
 | **Crash posture** | with the kill switch off, nothing leaves after a crash of a node that was meant up, unless its split tunnel is the space's |
 | **Board** | one place where notes are left, in package `meeting`: a Nostr relay so far |

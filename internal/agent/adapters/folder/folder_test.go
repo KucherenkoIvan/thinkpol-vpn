@@ -101,11 +101,10 @@ func storedChoices(t *testing.T, f Folder) *Choices {
 	return c
 }
 
-// Every choice is there after a restart, beside the ones made before; Exit "" and the zero
-// TransportChoice are none any more.
+// Every choice is there after a restart, beside the ones made before; the zero TransportChoice
+// is none any more.
 func TestChoicesAreKept(t *testing.T) {
 	f := newFolder(t)
-	writeFile(t, filepath.Join(f.Data, "x"), nil, 0o600)
 	entry, other := netmap.NodeID{1}, netmap.NodeID{2}
 	list := []netmap.Rule{}
 	for prefix, action := range map[string]netmap.Action{"192.0.2.0/25": netmap.Direct, "192.0.2.128/25": rules.ToExit, "2001:db8::/32": netmap.Block} {
@@ -142,7 +141,7 @@ func TestChoicesAreKept(t *testing.T) {
 	if err := storedChoices(t, f).Change(domain.Choices{Exit: new(""), Transports: domain.TransportChoices{entry: {}}}); err != nil {
 		t.Fatal(err)
 	}
-	want.Exit = nil
+	want.Exit = new("")
 	delete(want.Transports, entry)
 	if got := storedChoices(t, f).Get(); !reflect.DeepEqual(got, want) {
 		t.Errorf("with two taken back: %+v, want %+v", got, want)

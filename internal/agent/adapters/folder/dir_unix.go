@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"syscall"
 
@@ -15,26 +14,6 @@ import (
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/trusteddir"
 )
-
-// Dir is a directory whose files a node may believe, checked by package
-// trusteddir. Files are opened relative to its descriptor, without following a
-// symlink and without blocking on a FIFO, and checked on the open descriptor.
-type Dir struct {
-	f    *os.File
-	path string
-}
-
-func OpenDir(path string) (*Dir, error) { return trust(trusteddir.Open(path)) }
-
-// MakeDir makes what is missing on the way, 0700.
-func MakeDir(path string) (*Dir, error) { return trust(trusteddir.Make(path)) }
-
-func trust(f *os.File, err error) (*Dir, error) {
-	if err != nil {
-		return nil, Refused(err)
-	}
-	return &Dir{f: f, path: f.Name()}, nil
-}
 
 // OpenPrivateDir also refuses a directory others can look into.
 func OpenPrivateDir(path string) (*Dir, error) {
@@ -53,24 +32,11 @@ func OpenPrivateDir(path string) (*Dir, error) {
 	return d, nil
 }
 
-// Refused makes a failed check a ConfigError. A file that is missing or can't be
-// opened stays an fs.PathError.
-func Refused(err error) error {
-	if err == nil || errors.As(err, new(*fs.PathError)) {
-		return err
-	}
-	return &ConfigError{err}
-}
-
-func (d *Dir) Close() error { return d.f.Close() }
-
-func (d *Dir) Names() ([]string, error) {
-	return d.f.Readdirnames(-1)
-}
-
+// Read opens name relative to the directory's descriptor, without following a symlink and
+// without blocking on a FIFO, and checks the open descriptor.
 func (d *Dir) Read(name string, limit int64) ([]byte, os.FileInfo, error) {
 	data, fi, err := d.readFile(name, limit)
-	return data, fi, Refused(err)
+	return data, fi, AsConfigError(err)
 }
 
 func (d *Dir) readFile(name string, limit int64) ([]byte, os.FileInfo, error) {
