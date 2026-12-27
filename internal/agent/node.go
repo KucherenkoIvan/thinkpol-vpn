@@ -58,7 +58,7 @@ type Node struct {
 	// runner is a device's; its data plane is down until the map has a place for the
 	// node.
 	runner      *runner
-	endPrograms func()
+	endPrograms func() // nil: none were started
 	tuning      tuning
 	crashTrace  *CrashTrace
 	// ks is used only on the node's goroutine.
@@ -96,7 +96,7 @@ func Prepare(cfg Config, logs Logs, plat Platform) (*Node, error) {
 		return nil, errors.New("agent: the platform keeps no connect record")
 	}
 	n := &Node{
-		cfg: cfg, state: st, logs: logs, plat: plat, turns: newTurns(), runner: &runner{}, endPrograms: func() {},
+		cfg: cfg, state: st, logs: logs, plat: plat, turns: newTurns(), runner: &runner{},
 		ks: killSwitchKeeper{newKS: plat.NewKillSwitch, every: plat.reapplyEvery(), log: logs.Logger},
 	}
 	n.DeviceCommands = &usecases.DeviceCommands{
@@ -346,7 +346,11 @@ func (n *Node) run(ctx context.Context, reg *transport.Registry, maps chan []byt
 	if err := n.runner.init(n.dataPlane(reg, maps)); err != nil {
 		return err
 	}
-	defer func() { n.endPrograms() }()
+	defer func() {
+		if n.endPrograms != nil {
+			n.endPrograms()
+		}
+	}()
 	if err := n.runner.run(ctx); err != nil {
 		return err
 	}
@@ -392,13 +396,18 @@ func (n *Node) dataPlane(reg *transport.Registry, maps <-chan []byte) DataPlane 
 	}
 }
 
-// Enter also starts the programs, which are not to run on a machine that is left as it was.
-func (n *Node) Enter(ctx context.Context, connecting bool) {
+func (n *Node) Enter(connecting bool) {
 	if !connecting {
 		// Nothing holds what a crash left in the host's routing.
 		n.plat.clearNetwork(n.logs.Logger)
 	}
 	n.restoreHost()
+}
+
+func (n *Node) RunPrograms(ctx context.Context) {
+	if n.endPrograms != nil {
+		return
+	}
 	n.endPrograms = runPrograms(ctx, n.cfg.Programs, n.logs.Logger, &n.report, n.runner.dp.programUsers, attachedPrograms{n.runner.dp.Registry})
 }
 

@@ -3,6 +3,7 @@ package usecases
 import (
 	"context"
 	"sync"
+	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/application/ports"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
@@ -69,10 +70,13 @@ func (c *DeviceCommands) Retry(ctx context.Context) {
 }
 
 // End is the node stopping, which is no disconnect. The kill switch is narrowed to what it
-// lets out while the device is down, so an update that fails to start leaks nothing.
-func (c *DeviceCommands) End(ctx context.Context) {
+// lets out while the device is down, so an update that fails to start leaks nothing. It
+// has all of within for it, however long the data plane took to stop.
+func (c *DeviceCommands) End(within time.Duration) {
 	c.Conn.End()
 	c.Plane.Stop()
+	ctx, cancel := context.WithTimeout(context.Background(), within)
+	defer cancel()
 	_ = c.settle(ctx, true)
 }
 
@@ -81,12 +85,17 @@ func (c *DeviceCommands) End(ctx context.Context) {
 // first: until then a crashed run's lets out what it let out connected (on macOS DNS to
 // the direct upstreams from any socket), and Host.Enter points the system at them.
 func (c *DeviceCommands) enterHost(ctx context.Context) {
-	if c.entered || c.Host == nil || c.Member.KeepsHostAsFound() {
+	if c.Host == nil || c.Member.KeepsHostAsFound() {
 		return
 	}
-	c.entered = true
-	_ = c.KillSwitch.Follow(ctx, false)
-	c.Host.Enter(ctx, c.Conn.State() == domain.ConnectionStarting)
+	if !c.entered {
+		c.entered = true
+		_ = c.KillSwitch.Follow(ctx, false)
+		c.Host.Enter(c.Conn.State() == domain.ConnectionStarting)
+	}
+	if !c.Member.Out() {
+		c.Host.RunPrograms(ctx)
+	}
 }
 
 // follow is the one place where the connection's moves reach the data plane.

@@ -39,8 +39,8 @@ type Turns interface {
 // DataPlane is a device's. Apply, LayOut and Stop have nothing to do to one that is
 // down, but that Stop clears what a crashed run left.
 type DataPlane interface {
-	// Take has it go by s from then on; Apply, LayOut or a new Start puts it in force.
-	Take(s domain.Settings)
+	// Use has it go by s from then on; Apply, LayOut or a new Start puts it in force.
+	Use(s domain.Settings)
 	// Start calls up once the tunnel runs, before the kill switch and the system's
 	// resolvers follow it. Its error leaves nothing of the data plane.
 	Start(ctx context.Context, up func()) error
@@ -68,7 +68,10 @@ type KillSwitch interface {
 type Host interface {
 	// Enter puts back what an earlier run left on it. connecting: the data plane starts
 	// next, and takes the routing over anyway.
-	Enter(ctx context.Context, connecting bool)
+	Enter(connecting bool)
+	// RunPrograms starts the programs of transports, if they don't run yet: not before a
+	// map has a place for the node, as the kill switch lets them out.
+	RunPrograms(ctx context.Context)
 	// Leave takes away everything of the node that is on it.
 	Leave() error
 }

@@ -40,3 +40,4 @@ There is one loop and one handler for each request, and the second set is gone. 
   - A member's machine that starts on a map asking it to serve, and is then removed, clears what a crashed run left. Before, only its kill switch followed (TP-384's "Won't handle").
   - A choice is checked, stored and followed in one turn of the loop. Two entry nodes turned off at once are now a disconnect (TP-385's "Won't handle"), a caller who leaves before the turn changed nothing, and a refusal waits for its turn too. A kill switch toggle goes the same way.
   - Joining is over at its deadline also while the transports can't be made.
+  - A closed off node that starts removed starts its supervisor and its programs, with no space to serve, as one removed while it runs. Before, both waited for a map with a place.

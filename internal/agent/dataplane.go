@@ -180,7 +180,7 @@ func (r *runner) run(ctx context.Context) error {
 		}
 		return err
 	}
-	defer r.shutdown()
+	defer r.commands.End(killSwitchStopTimeout)
 	if r.dp.Blobs != nil {
 		// Stopped before the data plane, whose TUN its sockets are on.
 		bctx, cancel := context.WithCancel(ctx)
@@ -436,13 +436,6 @@ func (r *runner) stop() {
 	listeners.wait()
 }
 
-func (r *runner) shutdown() {
-	// The node's context is done.
-	ctx, cancel := context.WithTimeout(context.Background(), killSwitchStopTimeout)
-	defer cancel()
-	r.commands.End(ctx)
-}
-
 func (r *runner) Drop(ctx context.Context) error { return r.dp.dropKillSwitch(ctx) }
 
 func (r *runner) Follow(ctx context.Context, due bool) error {
@@ -568,7 +561,7 @@ func (r *runner) loop(ctx context.Context) error {
 	}
 }
 
-func (r *runner) Take(s domain.Settings) {
+func (r *runner) Use(s domain.Settings) {
 	s.Rules.LocalNetwork = r.dp.Rules.LocalNetwork
 	r.dp.Rules, r.dp.Transports, r.dp.Mode = s.Rules, s.Transports, routetable.Mode(s.Mode)
 }

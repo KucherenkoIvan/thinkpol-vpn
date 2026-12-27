@@ -48,7 +48,7 @@ func (c *DeviceCommands) SetTransports(ctx context.Context, entry netmap.NodeID,
 		}
 		return picked, err
 	}, func(ctx context.Context, _, after domain.Settings) error {
-		c.Plane.Take(after)
+		c.Plane.Use(after)
 		c.Plane.Apply(ctx, entry) // logged, retried and in the status
 		return nil
 	}, "entry_node", entry, "off", choice.Off, "transports", choice.Order)
@@ -64,11 +64,11 @@ var errLastEntry = errors.New("agent: the only entry node that is on")
 // direct, past the kill switch too, are nil only when the kill switch is then as meant: in
 // mode lan, not applied.
 func (c *DeviceCommands) SetKillSwitch(ctx context.Context, on bool) error {
-	return c.choose(ctx, func() (domain.Choices, error) { return domain.Choices{KillSwitch: &on}, nil }, c.toggled, "kill_switch", on)
+	return c.choose(ctx, func() (domain.Choices, error) { return domain.Choices{KillSwitch: &on}, nil }, nil, "kill_switch", on)
 }
 
 func (c *DeviceCommands) SetAllowLocalNetwork(ctx context.Context, on bool) error {
-	return c.choose(ctx, func() (domain.Choices, error) { return domain.Choices{AllowLocalNetwork: &on}, nil }, c.toggled, "allow_local_network", on)
+	return c.choose(ctx, func() (domain.Choices, error) { return domain.Choices{AllowLocalNetwork: &on}, nil }, nil, "allow_local_network", on)
 }
 
 // SetConnectOnBoot takes effect at the next boot: a start later in the same boot, and the
@@ -89,7 +89,8 @@ func ignoreUnavailable(err error) error {
 	return err
 }
 
-// choose has the node pick, store and follow a choice; said is what the log says of it.
+// choose has the node pick, store and follow a choice, which is the kill switch's alone if
+// follow is nil; said is what the log says of it.
 //
 // The wait for the outcome ignores ctx, so the caller hears what happened. It is bounded by
 // a file write, one LayOut or Apply (its OS routing table change has no deadline of its
@@ -106,9 +107,13 @@ func (c *DeviceCommands) choose(ctx context.Context, pick func() (domain.Choices
 		if err != nil {
 			return err
 		}
-		err = follow(ctx, before, after)
+		if follow != nil {
+			err = follow(ctx, before, after)
+		}
 		c.Report.Took(after)
-		_ = c.settle(ctx, false)
+		if held := c.settle(ctx, follow == nil); follow == nil {
+			err = held
+		}
 		return err
 	})
 	switch {
@@ -147,12 +152,8 @@ func (c *DeviceCommands) store(pick func() (domain.Choices, error), said ...any)
 }
 
 func (c *DeviceCommands) layOut(_ context.Context, _, after domain.Settings) error {
-	c.Plane.Take(after)
+	c.Plane.Use(after)
 	return c.Plane.LayOut()
-}
-
-func (c *DeviceCommands) toggled(ctx context.Context, _, _ domain.Settings) error {
-	return c.KillSwitch.Follow(ctx, true)
 }
 
 // changeMode leaves the kill switch as meant for the new mode after a start that fails.
@@ -165,6 +166,6 @@ func (c *DeviceCommands) changeMode(ctx context.Context, before, after domain.Se
 		_ = c.KillSwitch.Follow(ctx, true)
 		c.Plane.Stop() // still in the old mode
 	}
-	c.Plane.Take(after)
+	c.Plane.Use(after)
 	return c.follow(ctx, step)
 }

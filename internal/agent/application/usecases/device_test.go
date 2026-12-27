@@ -9,9 +9,11 @@ import (
 	"sync"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/application/usecases"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/bubble"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/rules"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
@@ -19,7 +21,7 @@ import (
 var first, second = netmap.NodeID{1}, netmap.NodeID{2}
 
 // device is everything a DeviceCommands needs, in memory. It fails the test where the kill
-// switch comes too late: after the tunnel went, or after the status showed a move.
+// switch comes too late: after the tunnel went, or after what shows the status.
 type device struct {
 	*usecases.DeviceCommands
 	t *testing.T
@@ -41,7 +43,12 @@ type device struct {
 	shown       domain.ConnectionState
 	shownChoice domain.Settings
 
-	entered int
+	entered, programs int
+	// stopTakes is how long the data plane takes to stop.
+	stopTakes time.Duration
+	// follows counts what the kill switch was told, each ending in followErr.
+	follows   int
+	followErr error
 	// mapFor is a newer map of the space, to is whom it has a section for.
 	mapFor func(version uint64, to netmap.NodePrivateKey, egress bool) []byte
 	key    netmap.NodePrivateKey
@@ -159,7 +166,7 @@ func (d record) Save(connect bool) error { d.recorded = &connect; return nil }
 
 type plane struct{ *device }
 
-func (d plane) Take(s domain.Settings) { d.runs = s }
+func (d plane) Use(s domain.Settings) { d.runs = s }
 
 func (d plane) Start(_ context.Context, up func()) error {
 	if d.startErr != nil {
@@ -178,12 +185,18 @@ func (d plane) Stop() {
 	if d.up && d.Conn.State() == domain.ConnectionStarting && (d.held != domain.ConnectionStarting || !d.heldOn) {
 		d.t.Error("the tunnel goes down to come back before the kill switch holds")
 	}
+	if d.stopTakes > 0 {
+		bubble.Sleep(d.stopTakes)
+	}
 	d.up = false
 }
 
 type killSwitch struct{ *device }
 
-func (d killSwitch) Follow(context.Context, bool) error {
+func (d killSwitch) Follow(ctx context.Context, _ bool) error {
+	if d.follows++; ctx.Err() != nil || d.followErr != nil {
+		return errors.Join(ctx.Err(), d.followErr)
+	}
 	d.held, d.heldOn = d.Conn.State(), d.Conn.Holds(domain.KillSwitchSettings{On: d.settings().KillSwitch})
 	return nil
 }
@@ -195,7 +208,9 @@ func (d killSwitch) Drop(context.Context) error {
 	return nil
 }
 
-func (d *device) Enter(context.Context, bool) {
+func (d *device) RunPrograms(context.Context) { d.programs++ }
+
+func (d *device) Enter(bool) {
 	d.entered++
 	if d.held != d.Conn.State() {
 		d.t.Error("the machine is taken before the kill switch is as it should be")
@@ -336,11 +351,30 @@ func TestAMachineIsEnteredOnce(t *testing.T) {
 		t.Error("entered while asked to serve")
 	}
 	d.TakeMap(t.Context(), d.mapFor(3, netmap.GenerateNodeKey(), false))
-	if d.entered != 1 {
-		t.Errorf("removed, entered %d times", d.entered)
+	if d.entered != 1 || d.programs != 0 {
+		t.Errorf("removed, entered %d times, programs started %d times", d.entered, d.programs)
 	}
 	d.TakeMap(t.Context(), d.mapFor(4, d.key, false))
-	if d.entered != 1 {
-		t.Errorf("back, entered %d times", d.entered)
+	if d.entered != 1 || d.programs != 1 {
+		t.Errorf("back, entered %d times, programs started %d times", d.entered, d.programs)
+	}
+}
+
+// A data plane that is slow to stop takes nothing of the kill switch's time.
+func TestAStopLeavesTheKillSwitchItsTime(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		d := newDevice(t, true)
+		d.stopTakes = 11 * time.Second
+		if d.End(10 * time.Second); d.held != domain.ConnectionStopped {
+			t.Errorf("the kill switch is left as for %s", d.held)
+		}
+	})
+}
+
+func TestAToggleSaysHowTheKillSwitchIs(t *testing.T) {
+	d := newDevice(t, false)
+	d.follows, d.followErr = 0, errors.New("nftables says no")
+	if err := d.SetKillSwitch(t.Context(), true); !errors.Is(err, d.followErr) || d.follows != 1 {
+		t.Errorf("told %v after %d tries", err, d.follows)
 	}
 }
