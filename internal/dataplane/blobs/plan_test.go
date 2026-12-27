@@ -21,14 +21,16 @@ func TestPlanFrom(t *testing.T) {
 
 	v4net, v6net := netip.MustParsePrefix("100.64.0.0/10"), netip.MustParsePrefix("fd00:1::/48")
 	a := netip.MustParseAddr
+	paths := []netmap.Path{{FirstHop: netmap.NodeID{1}}}
 	section := netmap.Section{
 		Node: netmap.NodeSettings{
 			Kind: netmap.NodeDevice, IPv4: a("100.64.0.2"), IPv6: a("fd00:1::2"), IPv4Network: v4net, IPv6Network: v6net,
 		},
 		Peers: []netmap.Peer{
-			{ID: netmap.NodeID{1}, Addresses: []netip.Addr{a("fd00:1::1"), a("100.64.0.1")}},
-			{ID: netmap.NodeID{2}, Addresses: []netip.Addr{a("10.0.0.1"), a("fd00:2::1")}}, // outside the overlay
-			{ID: netmap.NodeID{3}, Addresses: []netip.Addr{a("100.64.0.3")}},
+			{ID: netmap.NodeID{1}, Addresses: []netip.Addr{a("fd00:1::1"), a("100.64.0.1")}, Paths: paths},
+			{ID: netmap.NodeID{2}, Addresses: []netip.Addr{a("10.0.0.1"), a("fd00:2::1")}, Paths: paths}, // outside the overlay
+			{ID: netmap.NodeID{3}, Addresses: []netip.Addr{a("100.64.0.3")}, Paths: paths},
+			{ID: netmap.NodeID{4}, Addresses: []netip.Addr{a("100.64.0.4")}}, // not to be reached
 		},
 		// by isn't in the header; wrongSize names ru with another size;
 		// de is named twice, and de's name is taken by a second blob.

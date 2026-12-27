@@ -167,19 +167,19 @@ func (n *fakeNode) SetExit(_ context.Context, exit string) error {
 	return nil
 }
 
-// SetTransport knows relay 1, with a regular transport and a fallback.
-func (n *fakeNode) SetTransport(_ context.Context, relay netmap.NodeID, transport string) error {
+// SetTransports knows relay 1, with a regular transport and a fallback.
+func (n *fakeNode) SetTransports(_ context.Context, relay netmap.NodeID, choice agent.TransportChoice) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	switch {
 	case relay != netmap.NodeID{1}:
 		return agent.ErrUnknownNode
-	case transport == "udp":
+	case slices.Contains(choice.Order, "udp"):
 		return agent.ErrFallbackOnly
-	case transport != "reality":
+	case !choice.Off && !slices.Equal(choice.Order, []string{"reality"}):
 		return agent.ErrUnknownTransport
 	}
-	n.st.Relays = []agent.RelayStatus{{ID: relay, Name: "entry", Picked: transport,
+	n.st.Relays = []agent.RelayStatus{{ID: relay, Name: "entry", Choice: choice,
 		Transports: []agent.RelayTransport{{Name: "reality"}, {Name: "udp", FallbackOnly: true}}}}
 	return nil
 }
@@ -468,17 +468,19 @@ func TestTheCLIControlsTheNode(t *testing.T) {
 		t.Fatalf("got %v, want ErrUnknownExit", err)
 	}
 	relay := netmap.NodeID{1}.String()
-	st, err = c.SetTransport(ctx, relay, "reality")
-	wantRelay := &localapiv1.Relay{NodeId: relay, Name: "entry", Picked: "reality",
-		Transports: []*localapiv1.RelayTransport{{Transport: "reality"}, {Transport: "udp", FallbackOnly: true}}}
-	if err != nil || len(st.GetRelays()) != 1 || !proto.Equal(st.GetRelays()[0], wantRelay) {
-		t.Fatalf("relays %v, %v; want %v", st.GetRelays(), err, wantRelay)
+	for _, choice := range []*localapiv1.TransportChoice{{Order: []string{"reality"}}, {Off: true}} {
+		st, err = c.SetTransports(ctx, relay, choice)
+		wantRelay := &localapiv1.Relay{NodeId: relay, Name: "entry", Choice: choice,
+			Transports: []*localapiv1.RelayTransport{{Transport: "reality"}, {Transport: "udp", FallbackOnly: true}}}
+		if err != nil || len(st.GetRelays()) != 1 || !proto.Equal(st.GetRelays()[0], wantRelay) {
+			t.Fatalf("relays %v, %v; want %v", st.GetRelays(), err, wantRelay)
+		}
 	}
 	for _, tc := range []struct {
 		node, transport string
 		want            error
 	}{{"nonsense", "reality", ErrUnknownNode}, {relay, "tcp", ErrUnknownTransport}, {relay, "udp", ErrFallbackOnly}} {
-		if _, err := c.SetTransport(ctx, tc.node, tc.transport); !errors.Is(err, tc.want) {
+		if _, err := c.SetTransports(ctx, tc.node, &localapiv1.TransportChoice{Order: []string{tc.transport}}); !errors.Is(err, tc.want) {
 			t.Fatalf("%s over %s: %v, want %v", tc.node, tc.transport, err, tc.want)
 		}
 	}

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"math/rand/v2"
 	"net/netip"
 	"os"
@@ -309,10 +310,10 @@ func (n *Node) SetExit(ctx context.Context, exit string) error {
 	}, "exit", exit)
 }
 
-// SetTransport puts transport first on the links to relay, or goes back to the
-// space's order (empty). One the data plane fails to move to is stored, and retried
-// as a map is.
-func (n *Node) SetTransport(ctx context.Context, relay netmap.NodeID, transport string) error {
+// SetTransports sets how relay is dialed. Turning off the only one that is on is a
+// Disconnect, and stores nothing. A choice the data plane fails to follow is stored,
+// and retried as a map is.
+func (n *Node) SetTransports(ctx context.Context, relay netmap.NodeID, choice TransportChoice) error {
 	if n.Mode() == ModeServer {
 		return ErrServerMode
 	}
@@ -321,25 +322,39 @@ func (n *Node) SetTransport(ctx context.Context, relay netmap.NodeID, transport 
 	if i < 0 {
 		return ErrUnknownNode
 	}
-	if transport != "" {
-		t := slices.IndexFunc(relays[i].Transports, func(t RelayTransport) bool { return t.Name == transport })
+	if choice.Off {
+		choice.Order = nil
+	}
+	stored := &preferencesv1.TransportChoice{Off: choice.Off}
+	for _, name := range choice.Order {
+		t := slices.IndexFunc(relays[i].Transports, func(t RelayTransport) bool { return t.Name == name })
 		switch {
 		case t < 0:
 			return ErrUnknownTransport
 		case relays[i].Transports[t].FallbackOnly:
 			return ErrFallbackOnly
+		case !slices.Contains(stored.Order, name):
+			stored.Order = append(stored.Order, name)
 		}
 	}
+	otherOn := func(r RelayStatus) bool { return r.ID != relay && !r.Choice.Off && len(r.Transports) > 0 }
+	if choice.Off && !slices.ContainsFunc(relays, otherOn) {
+		return n.Disconnect(ctx)
+	}
 	return n.choose(ctx, relay, func(p *preferencesv1.Preferences) {
-		if transport == "" {
-			delete(p.Transports, relay.String())
+		// An Off that isn't in force would be again with this choice.
+		maps.DeleteFunc(p.TransportChoices, func(id string, c *preferencesv1.TransportChoice) bool {
+			return c.GetOff() && slices.ContainsFunc(relays, func(r RelayStatus) bool { return r.ID.String() == id && !r.Choice.Off })
+		})
+		if !choice.Off && len(stored.Order) == 0 {
+			delete(p.TransportChoices, relay.String())
 			return
 		}
-		if p.Transports == nil {
-			p.Transports = map[string]string{}
+		if p.TransportChoices == nil {
+			p.TransportChoices = map[string]*preferencesv1.TransportChoice{}
 		}
-		p.Transports[relay.String()] = transport
-	}, "relay", relay, "transport", transport)
+		p.TransportChoices[relay.String()] = stored
+	}, "relay", relay, "off", choice.Off, "transports", stored.Order)
 }
 
 // ignoreUnavailable: a split tunnel the space can't build is news only to who picks it.
@@ -351,7 +366,7 @@ func ignoreUnavailable(err error) error {
 }
 
 // choose stores a choice and has the data plane follow it, one at a time; said is
-// what the log says of it. relay is the one a transport was picked for, else zero. A
+// what the log says of it. relay is the one whose transports were picked, else zero. A
 // caller whose ctx ends before the node took the request changed nothing; once taken, it gets the outcome.
 //
 // ErrSplitTunnelNotEnforced and ErrSplitTunnelIncomplete mean the choice is stored;

@@ -22,7 +22,7 @@
 //     ([agent.Node.Quit]).
 //   - ListSpaces: the enrolled spaces (one per node until a device enrolls
 //     in several, TP-049).
-//   - SetSplitTunnel, SetRouteScope, SetExit, SetAddressRules and SetTransport:
+//   - SetSplitTunnel, SetRouteScope, SetExit, SetAddressRules and SetTransports:
 //     what goes into the tunnel, and by what ([agent.Node.SetRouteScope],
 //     [agent.Node.SetAddressRules]).
 //   - TailLogs: the agent's in-memory log, its last lines and then, if
@@ -46,7 +46,7 @@
 // ([agent.ConnectRecord]). A server
 // serves its spaces whenever it runs: it reports its workers and public
 // listeners and refuses Connect, Disconnect, Quit, SetSplitTunnel,
-// SetRouteScope, SetExit, SetAddressRules, SetTransport, SetConnectOnBoot,
+// SetRouteScope, SetExit, SetAddressRules, SetTransports, SetConnectOnBoot,
 // SetKillSwitch and SetAllowLAN.
 //
 // SetKillSwitch and SetAllowLAN set a device's kill switch toggles
@@ -118,7 +118,7 @@
 // the service's own user may do everything; members of the group see the
 // status and the spaces, control the node (Connect, Disconnect, Quit), join a space where
 // the machine is in none (Join, WatchJoin, StopJoin), set the member's toggles
-// (SetSplitTunnel, SetRouteScope, SetExit, SetAddressRules, SetTransport,
+// (SetSplitTunnel, SetRouteScope, SetExit, SetAddressRules, SetTransports,
 // SetConnectOnBoot, SetKillSwitch, SetAllowLAN), hand in a map,
 // watch servers and take the diagnostics without their host parts; the
 // log is root's only, because its debug lines may quote the map. A call
