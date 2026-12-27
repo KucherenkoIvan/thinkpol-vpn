@@ -5,6 +5,7 @@ package lab_test
 import (
 	"context"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -43,30 +44,11 @@ kill -9 $PPID
 // documentation ones: a node refuses private ones, as the lab's are.
 func TestAMachineIsSetUpOverSSH(t *testing.T) {
 	t.Parallel()
-	const bare, bareAddr, internetAddr = "rented", "203.0.113.5", "203.0.113.80"
 	const home, homeAddr = "at-home", "203.0.113.6"
-	withSystemd := func(name string) lab.NodeSpec {
-		return lab.NodeSpec{Name: name, Networks: []string{lab.NetServers}, Gateway: lab.Router, Systemd: true}
-	}
 	l := lab.Start(t, lab.Upstream().With(withSystemd(bare), withSystemd(home)).
 		Only(lab.Router, lab.Server1, lab.DeviceA, lab.DeviceB, lab.Internet, lab.Camouflage, bare, home))
-	admin, device, machine, internet := l.Node(lab.DeviceA), l.Node(lab.DeviceB), l.Node(bare), l.Node(lab.Internet)
-	for name, addr := range map[string]string{lab.Router: "203.0.113.254", bare: bareAddr, home: homeAddr, lab.Internet: internetAddr} {
-		n := l.Node(name)
-		n.MustExec(t, "ip", "addr", "add", addr+"/24", "dev", n.Interface(lab.NetServers))
-	}
-	internet.Start(t, "socat", "TCP-LISTEN:443,reuseaddr,fork", "TCP:"+lab.StartCamouflage(t, l)[0].String())
-	internet.Start(t, "socat", "TCP-LISTEN:5001,reuseaddr,fork", "SYSTEM:echo $SOCAT_PEERADDR")
-	waitListeners(t, internet, 443, 1)
-	waitListeners(t, internet, 5001, 1)
-	machine.MustExec(t, "sh", "-ec", "echo "+internetAddr+" "+lab.CamouflageAltName+" >>/etc/hosts")
-
-	admin.MustExec(t, "sh", "-ec", `mkdir -p /tmp/ssh && ssh-keygen -q -t ed25519 -N '' -f /tmp/ssh/key
-		printf 'Host %s\n HostName %s\n User root\n IdentityFile /tmp/ssh/key\n' "$@" >/tmp/ssh/config`,
-		"sh", bare, bareAddr, home, homeAddr)
-	for _, name := range []string{bare, home} {
-		startSSH(t, admin, l.Node(name))
-	}
+	admin, device, machine := l.Node(lab.DeviceA), l.Node(lab.DeviceB), l.Node(bare)
+	rent(t, l, admin, map[string]string{bare: bareAddr, home: homeAddr})
 
 	space := &m0Space{builder: admin, spec: "spec.yaml", env: []string{
 		"SERVER_1_IPV4=" + l.Node(lab.Server1).IPv4(lab.NetServers).String(), "SERVER_2_IPV4=192.0.2.2",
@@ -172,10 +154,7 @@ func TestAMachineIsSetUpOverSSH(t *testing.T) {
 	}
 	machine.MustExec(t, "rm", "-r", "/run/cut")
 	leavesBy(t, device, bare)
-	out, err := execRead(device, 30*time.Second, "socat", "-u", "TCP:"+internetAddr+":5001,connect-timeout=20", "-")
-	if strings.TrimSpace(out) != bareAddr {
-		t.Errorf("the internet saw %q, not %s: %v", out, bareAddr, err)
-	}
+	seenAs(t, device, bareAddr)
 
 	// All that could be another: files, the service's process and how thinkpol is set.
 	state := func() string {
@@ -243,6 +222,44 @@ func TestAMachineIsSetUpOverSSH(t *testing.T) {
 	do("set-up", "")
 	if m := see("an end of it", brought); m.Card != "cut off half way" {
 		t.Errorf("with another mode: %+v", m)
+	}
+}
+
+const bare, bareAddr, internetAddr = "rented", "203.0.113.5", "203.0.113.80"
+
+func withSystemd(name string) lab.NodeSpec {
+	return lab.NodeSpec{Name: name, Networks: []string{lab.NetServers}, Gateway: lab.Router, Systemd: true}
+}
+
+// rent puts the machines, the one named bare among them, on the internet with a site
+// beside them, and lets the admin's ssh in.
+func rent(t *testing.T, l *lab.Lab, admin *lab.Node, machines map[string]string) {
+	t.Helper()
+	internet, addrs := l.Node(lab.Internet), maps.Clone(machines)
+	addrs[lab.Router], addrs[lab.Internet] = "203.0.113.254", internetAddr
+	for name, addr := range addrs {
+		n := l.Node(name)
+		n.MustExec(t, "ip", "addr", "add", addr+"/24", "dev", n.Interface(lab.NetServers))
+	}
+	internet.Start(t, "socat", "TCP-LISTEN:443,reuseaddr,fork", "TCP:"+lab.StartCamouflage(t, l)[0].String())
+	internet.Start(t, "socat", "TCP-LISTEN:5001,reuseaddr,fork", "SYSTEM:echo $SOCAT_PEERADDR")
+	waitListeners(t, internet, 443, 1)
+	waitListeners(t, internet, 5001, 1)
+	l.Node(bare).MustExec(t, "sh", "-ec", "echo "+internetAddr+" "+lab.CamouflageAltName+" >>/etc/hosts")
+
+	admin.MustExec(t, "sh", "-ec", "mkdir -p /tmp/ssh && ssh-keygen -q -t ed25519 -N '' -f /tmp/ssh/key")
+	for name, addr := range machines {
+		admin.MustExec(t, "sh", "-ec", `printf 'Host %s\n HostName %s\n User root\n IdentityFile /tmp/ssh/key\n' "$@" >>/tmp/ssh/config`, "sh", name, addr)
+		startSSH(t, admin, l.Node(name))
+	}
+}
+
+// seenAs wants the internet to see the device under that address.
+func seenAs(t *testing.T, device *lab.Node, addr string) {
+	t.Helper()
+	out, err := execRead(device, 30*time.Second, "socat", "-u", "TCP:"+internetAddr+":5001,connect-timeout=20", "-")
+	if strings.TrimSpace(out) != addr {
+		t.Errorf("the internet saw %q, not %s: %v", out, addr, err)
 	}
 }
 

@@ -21,11 +21,13 @@ type adminApp struct {
 
 // adminView is what the page draws, as far as the test looks.
 type adminView struct {
+	Lacks      string
 	Problem    string
 	Version    int
 	Known      int
 	UpToDate   int
 	Publishing bool
+	Unsent     bool
 	CantBuild  string
 	Changes    []struct{ ID string }
 	Nodes      []adminNode
@@ -84,7 +86,7 @@ func (a *adminApp) see(t *testing.T, timeout time.Duration, want string, is func
 }
 
 // do is one thing the admin does on the canvas.
-func (a *adminApp) do(t *testing.T, action map[string]string) {
+func (a *adminApp) do(t *testing.T, action any) {
 	t.Helper()
 	body, _ := json.Marshal(action)
 	res, err := execResult(a.node, execTimeout, "curl", "-sS", "--fail-with-body", "-m", "60", "-b", a.jar, "-d", string(body), a.origin+"/api/actions?key="+a.key)
