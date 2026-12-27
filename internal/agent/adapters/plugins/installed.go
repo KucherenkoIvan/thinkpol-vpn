@@ -3,7 +3,7 @@
 //
 // A plugin runs only if its file, and every folder above it, can be written by nobody but
 // the machine's administrator. That is checked by package program as it starts one, each
-// time, a trial too ([program.Program.Run]): what was checked is what runs. [Folder] sees
+// time, a trial too ([program.Program.Run]): what was checked is what runs. [Installed] sees
 // to it that what it installs passes, and that what is installed is what was tried: the
 // file it is given may change any time, so it is copied first, and the copy is tried and
 // moved into place.
@@ -33,26 +33,26 @@ const (
 	pluginLock = ".lock"
 )
 
-// Folder is ports.PluginGateway: Dir has the installed programs, each under its
+// Installed is ports.PluginGateway: Dir has the installed programs, each under its
 // transport's name.
-type Folder struct {
+type Installed struct {
 	Dir    string
 	RunDir string // program.Program.Dir of a trial
 	UID    uint32 // a trial's; 0, in tests, is this process's own user
 }
 
-// In is the folder dir of a machine's own programs.
-func In(dir string) Folder { return Folder{dir, runDir, TrialUID} }
+// In has a machine's own programs in dir.
+func In(dir string) Installed { return Installed{dir, runDir, TrialUID} }
 
 // Hold makes Dir, which the programs' users pass through the data directory to: what
 // else is in there nobody but its owner can read.
-func (f Folder) Hold() (release func(), err error) {
-	dir, err := trusteddir.Make(f.Dir)
+func (i Installed) Hold() (release func(), err error) {
+	dir, err := trusteddir.Make(i.Dir)
 	if err != nil {
 		return nil, folder.AsConfigError(err)
 	}
 	defer func() { _ = dir.Close() }()
-	for path, mode := range map[string]os.FileMode{f.Dir: 0o755, filepath.Dir(f.Dir): 0o711} {
+	for path, mode := range map[string]os.FileMode{i.Dir: 0o755, filepath.Dir(i.Dir): 0o711} {
 		if err := os.Chmod(path, mode); err != nil { //nolint:gosec // see above
 			return nil, err
 		}
@@ -61,29 +61,29 @@ func (f Folder) Hold() (release func(), err error) {
 	if err != nil {
 		return nil, err
 	}
-	return func() { _, _ = os.Remove(f.Path(newPlugin)), held.Close() }, nil
+	return func() { _, _ = os.Remove(i.Path(newPlugin)), held.Close() }, nil
 }
 
-func (f Folder) Path(name string) string { return filepath.Join(f.Dir, name) }
+func (i Installed) Path(name string) string { return filepath.Join(i.Dir, name) }
 
-func (f Folder) Install(name string) error { return os.Rename(f.Path(newPlugin), f.Path(name)) }
+func (i Installed) Install(name string) error { return os.Rename(i.Path(newPlugin), i.Path(name)) }
 
-func (f Folder) Remove(path string) error {
-	if filepath.Dir(path) != f.Dir {
+func (i Installed) Remove(path string) error {
+	if filepath.Dir(path) != i.Dir {
 		return nil
 	}
 	return os.RemoveAll(path) // no error if it is gone
 }
 
-func (f Folder) Try(ctx context.Context, file string) (domain.Plugin, error) {
-	if err := copyProgram(file, f.Path(newPlugin)); err != nil {
+func (i Installed) Try(ctx context.Context, file string) (domain.Plugin, error) {
+	if err := copyProgram(file, i.Path(newPlugin)); err != nil {
 		return domain.Plugin{}, err
 	}
 	var about *pluginv1.DescribeResponse
 	var said bytes.Buffer
 	trial, end := context.WithCancel(ctx)
 	defer end()
-	run := program.Program{Path: f.Path(newPlugin), Dir: f.RunDir, UID: f.UID, Log: slog.New(slog.NewTextHandler(&said, &slog.HandlerOptions{
+	run := program.Program{Path: i.Path(newPlugin), Dir: i.RunDir, UID: i.UID, Log: slog.New(slog.NewTextHandler(&said, &slog.HandlerOptions{
 		ReplaceAttr: func(_ []string, a slog.Attr) slog.Attr {
 			if a.Key != "line" { // what the program wrote
 				return slog.Attr{}

@@ -149,13 +149,16 @@ func TestTheLogStaysOffTheDisk(t *testing.T) {
 		service, discard bool
 	}{
 		"the trace":                 {&traceFile{links: 1}, false, true},
-		"a file under the service":  {&traceFile{another: true}, true, true},
-		"a file by hand":            {&traceFile{another: true}, false, false},
-		"no file under the service": {&traceFile{another: true, detached: true}, true, false},
+		"a file under the service":  {&traceFile{text: boom, another: true}, true, true},
+		"a file by hand":            {&traceFile{text: boom, another: true}, false, false},
+		"no file under the service": {&traceFile{text: boom, another: true, detached: true}, true, false},
 	} {
 		c := &usecases.CrashTraceCommands{File: tc.f}
 		if err := errors.Join(c.Take(), c.KeepIf(true), c.Release()); err != nil {
 			t.Fatal(err)
+		}
+		if tc.f.another && tc.f.text != boom {
+			t.Errorf("%s: the trace that isn't this run's holds %q", name, tc.f.text)
 		}
 		if got := c.LogOutput(&stderr, tc.service); (got == io.Discard) != tc.discard || !tc.discard && got != io.Writer(&stderr) {
 			t.Errorf("%s: the log goes to %T", name, got)

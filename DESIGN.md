@@ -50,7 +50,7 @@ Each package's `doc.go` holds its mechanism; this table is the way in.
 | [`agent/application/usecases`](internal/agent/application/usecases/doc.go) | what a node is asked for: connecting, quitting, a member's choice, a map, joining, installing a plugin, taking the last run's trace; what they need is `agent/application/ports` |
 | [`agent/adapters/folder`](internal/agent/adapters/folder/folder.go) | the files that make a machine a node of its space: where, checked how, written how |
 | [`agent/adapters/crashtrace`](internal/agent/adapters/crashtrace/file.go) | the file a device's service sends the agent's stderr to |
-| [`agent/adapters/plugins`](internal/agent/adapters/plugins/folder.go) | the plugins' programs: trying, installing, and whom each runs as |
+| [`agent/adapters/plugins`](internal/agent/adapters/plugins/installed.go) | the plugins' programs: trying, installing, and whom each runs as |
 | [`agent/service`](internal/agent/service/doc.go) | installing the agent as the host's service: the systemd unit, the launchd daemon, listing the unit's (unsupported) drop-ins |
 | [`agent/supervisor`](internal/agent/supervisor/doc.go) | servers: shared listeners, isolation, egress; the planned gatekeeper |
 | [`agent/learned`](internal/agent/learned/learned.go) | the rule for addresses learned from a peer, and how many a node may send to |

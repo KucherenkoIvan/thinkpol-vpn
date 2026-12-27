@@ -18,7 +18,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/transportplugin"
 )
 
-var _ ports.PluginGateway = Folder{}
+var _ ports.PluginGateway = Installed{}
 
 // testPlugin is this test binary where a trial starts it.
 type testPlugin struct {
@@ -46,10 +46,10 @@ func file(t *testing.T, content string) string {
 	return path
 }
 
-// has checks the programs in the folder.
-func (f Folder) has(t *testing.T, want ...string) {
+// has checks which programs are installed.
+func (i Installed) has(t *testing.T, want ...string) {
 	t.Helper()
-	entries, err := os.ReadDir(f.Dir)
+	entries, err := os.ReadDir(i.Dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,10 +77,10 @@ func TestWhatWasTriedIsInstalled(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := Folder{Dir: filepath.Join(trusteddirtest.TempDir(t), "data", "plugins"), RunDir: runs}
+	i := Installed{Dir: filepath.Join(trusteddirtest.TempDir(t), "data", "plugins"), RunDir: runs}
 	hold := func() (release func()) {
 		t.Helper()
-		release, err := f.Hold()
+		release, err := i.Hold()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -88,49 +88,49 @@ func TestWhatWasTriedIsInstalled(t *testing.T) {
 	}
 
 	release := hold()
-	if _, err := f.Hold(); !errors.Is(err, trusteddir.ErrLocked) {
+	if _, err := i.Hold(); !errors.Is(err, trusteddir.ErrLocked) {
 		t.Errorf("held twice: %v", err)
 	}
 	for name, content := range map[string]string{"not a plugin": "#!/bin/sh\necho no\n", "not a program": "text"} {
-		if about, err := f.Try(t.Context(), file(t, content)); err == nil {
+		if about, err := i.Try(t.Context(), file(t, content)); err == nil {
 			t.Errorf("%s is taken as %+v", name, about)
 		}
 	}
-	if _, err := f.Try(t.Context(), filepath.Dir(self)); err == nil {
+	if _, err := i.Try(t.Context(), filepath.Dir(self)); err == nil {
 		t.Error("a folder is taken")
 	}
 	script := "#!/bin/sh\nexec " + self + "\n"
 	from := file(t, script)
-	if about, err := f.Try(t.Context(), from); err != nil || about != (domain.Plugin{Name: "pigeon", Version: "7"}) {
+	if about, err := i.Try(t.Context(), from); err != nil || about != (domain.Plugin{Name: "pigeon", Version: "7"}) {
 		t.Fatalf("%+v, %v", about, err)
 	}
 	// Somebody changes the file once it was tried.
 	if err := os.WriteFile(from, []byte("another"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.Install("pigeon"); err != nil {
+	if err := i.Install("pigeon"); err != nil {
 		t.Fatal(err)
 	}
 	release()
-	f.has(t, "pigeon")
-	got, err := os.ReadFile(f.Path("pigeon"))
-	fi, serr := os.Stat(f.Path("pigeon"))
+	i.has(t, "pigeon")
+	got, err := os.ReadFile(i.Path("pigeon"))
+	fi, serr := os.Stat(i.Path("pigeon"))
 	if err := errors.Join(err, serr); err != nil || string(got) != script || fi.Mode().Perm() != 0o755 {
 		t.Errorf("installed %q, %v, %v", got, fi.Mode(), err)
 	}
 
 	release = hold()
-	if _, err := f.Try(t.Context(), self); err != nil {
+	if _, err := i.Try(t.Context(), self); err != nil {
 		t.Fatal(err)
 	}
 	release()
-	f.has(t, "pigeon") // the tried one is dropped
+	i.has(t, "pigeon") // the tried one is dropped
 
 	theirs := file(t, "installed by hand")
-	if err := errors.Join(f.Remove(theirs), f.Remove(f.Path("pigeon")), f.Remove(f.Path("pigeon"))); err != nil {
+	if err := errors.Join(i.Remove(theirs), i.Remove(i.Path("pigeon")), i.Remove(i.Path("pigeon"))); err != nil {
 		t.Error(err)
 	}
-	f.has(t)
+	i.has(t)
 	if _, err := os.Stat(theirs); err != nil {
 		t.Error(err)
 	}

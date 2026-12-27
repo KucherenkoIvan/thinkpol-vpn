@@ -31,3 +31,8 @@ Both sets of rules have tests without files, and installing, removing and a plug
 - 2026-12-28 node events are gone: nothing listened. The domain's are logged as before, and the status says the rest.
 - 2026-12-28 `logic-reaches-host` ended for the whole agent: what asks the interfaces is netcfg's, Windows' elevation winhost's, placing the binary there the service's. Left with a reason at the line: p2p's two sockets (TP-386) and the worker, whose start is all system calls. The two new adapters import `adapters/folder`, with a reason: it alone makes and checks the data directory.
 - 2026-12-28 the edit of `config.json` stays in `internal/agent` as the adapter of `ports.PluginConfig`: it is checked by the same parser that a start uses.
+- 2026-12-28 review, one round, two reviewers: no break found in what the product does. Fixed: a machine that a join leaves closed off drops its trace at once, before anything else can fail (it was open before this ticket); the drop is decided in one place, so the second one in `Node.KeepLastRun` went; tests for the order "emptied, then detached", another name of the trace, and a trace that can't be removed.
+- 2026-12-28 the warning to install the service anew, which docs/design/api-overview.md named, never came at an ordinary start, since `up` has dropped the trace before the node looks: the code and the sentence are gone.
+
+## Won't handle
+- `TestServeSpace` asks the resolver until it answers, up to 10 s: nothing tells when a worker's resolver runs, and a hook for a test alone isn't worth it.

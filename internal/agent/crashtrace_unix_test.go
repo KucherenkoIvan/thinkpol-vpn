@@ -73,6 +73,33 @@ func TestTheNodeTakesTheLastRun(t *testing.T) {
 	}
 }
 
+// Somebody kept another name for the file: it holds nothing of the runs before, nor of this one.
+func TestATraceWithAnotherNameIsEmptied(t *testing.T) {
+	path := filepath.Join(t.TempDir(), CrashTraceFile)
+	writeFile(t, path, []byte("panic: boom\n"), 0o600)
+	stderr, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = stderr.Close() }()
+	kept := path + ".kept"
+	if err := os.Link(path, kept); err != nil {
+		t.Fatal(err)
+	}
+	ct, err := TakeCrashTrace(path, stderr)
+	if err != nil || ct.LastRun.Crashed() || ct.LastRun.Unreadable == "" {
+		t.Fatalf("took %+v, %v", ct.LastRun, err)
+	}
+	_, werr := stderr.WriteString("this run's\n")
+	left, rerr := os.ReadFile(kept)
+	if err := errors.Join(werr, rerr); err != nil || len(left) != 0 {
+		t.Errorf("the other name holds %q, %v", left, err)
+	}
+	if _, err := os.Lstat(path); err == nil {
+		t.Error("the trace file stays")
+	}
+}
+
 // A mode that config.json doesn't give isn't enough: the service's next start isn't given it.
 func TestOnlyAKnownDeviceKeepsATrace(t *testing.T) {
 	at := func(file []byte) string { return located(configDir(t, file)).ConfigPath }
