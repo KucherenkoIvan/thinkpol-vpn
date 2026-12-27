@@ -54,3 +54,5 @@ In the lab, a bare machine with an SSH server becomes a node that a device reach
 - 2026-11-07 notes: the node ceiling is TP-183 now (split from TP-111, owner's MVP cut)
 - 2026-12-27 rewritten to the design the owner approved; the start of a space is TP-408
 - 2026-12-27 backlog → in-progress — owner: agent-ssh, branch: tp-038-set-up-over-ssh (the same in thinkpol-admin)
+- 2026-12-28 built; `lab/setup_test.go` is the "Done when": the connection breaks once during each command that goes over SSH. RR32 and RR40 are closed
+- 2026-12-28 in-progress → review
