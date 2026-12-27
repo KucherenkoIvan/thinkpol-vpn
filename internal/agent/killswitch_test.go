@@ -264,6 +264,82 @@ func TestTheCrashPostureHoldsWhileMeantUp(t *testing.T) {
 	})
 }
 
+// A device that runs nothing of its map, removed or asked for what it doesn't do, has
+// no entry node to let out; a stop then is no disconnect either.
+func TestTheCrashPostureHoldsWithoutASection(t *testing.T) {
+	for name, tc := range map[string]struct {
+		removedAtStart bool
+		then           func(*testing.T, *testSpace) []byte
+	}{
+		"removed while running":  {then: func(t *testing.T, s *testSpace) []byte { return s.buildWithout(t, 2, s.b) }},
+		"mismatch while running": {then: func(t *testing.T, s *testSpace) []byte { return s.buildBoth(t, 2, bRelays) }},
+		"removed at the start":   {removedAtStart: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				s := newTestSpace(t)
+				_, reg := memoryRegistry(t)
+				startNode(t, reg, s.a, s.verified(t, 1))
+				host := &memKillSwitches{}
+				b := startDevice(t, s, reg, true, withKillSwitch(host, nil), withSplitTunnel(rules.SplitTunnelOff), deviceOpt{prepare: func(c *Config, _ *Platform) {
+					if tc.removedAtStart {
+						writeFile(t, c.MapPath(), s.buildWithout(t, 1, s.b), 0o600)
+					}
+				}})
+				if tc.then != nil {
+					b.tunnel(t, ConnectionRunning)
+					inPlace(t, host, "connected")
+					b.maps <- tc.then(t, s)
+				}
+				st := b.tunnel(t, ConnectionRemoved)
+				if r := inPlace(t, host, "down"); !r.Allow.IsEmpty() || !st.KillSwitch.Active || !st.KillSwitch.Enforced {
+					t.Errorf("lets out %v, status %+v", r.Allow.Prefixes(), st.KillSwitch)
+				}
+				b.stop()
+				if err := <-b.done; err != nil {
+					t.Fatal(err)
+				}
+				b.done <- nil // for the cleanup
+				if r := host.rules(); r == nil || r.TUN != "" || !r.Allow.IsEmpty() {
+					t.Errorf("a stop left %+v", r)
+				}
+			})
+		})
+	}
+}
+
+// A Connect that fails leaves the device down on purpose, a start nobody asked for
+// that fails is tried again: only the second still fails closed.
+func TestTheCrashPostureFollowsAFailedStart(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := newTestSpace(t)
+		_, reg := memoryRegistry(t)
+		startNode(t, reg, s.a, s.verified(t, 1))
+		host := &memKillSwitches{}
+		b := startDevice(t, s, reg, false, withKillSwitch(host, nil), withSplitTunnel(rules.SplitTunnelOff))
+		b.failTUN <- struct{}{}
+		if err := b.node.Connect(t.Context()); !errors.As(err, new(*StartError)) {
+			t.Fatalf("got %v, want a StartError", err)
+		}
+		if st := b.node.Status(); st.Connection != ConnectionStopped || st.KillSwitch.Active || host.rules() != nil {
+			t.Fatalf("after a failed Connect: %s, %+v, %+v", st.Connection, st.KillSwitch, host.rules())
+		}
+		if err := b.node.Connect(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		b.maps <- s.buildWithout(t, 2, s.b)
+		b.tunnel(t, ConnectionRemoved)
+		b.failTUN <- struct{}{}
+		b.maps <- s.build(t, 3)
+		st := b.tunnel(t, ConnectionRetrying)
+		if r := inPlace(t, host, "down"); !st.KillSwitch.Active || !r.Allow.Contains(s.listen.Addr()) {
+			t.Fatalf("retrying: %+v, lets out %v", st.KillSwitch, r.Allow.Prefixes())
+		}
+		b.tunnel(t, ConnectionRunning)
+		inPlace(t, host, "connected")
+	})
+}
+
 // A change that moves the crash posture (a preset, a connect, a
 // disconnect) returns once the kill switch followed it: the status it
 // leaves, which the CLI prints, is the kill switch after the change, on
