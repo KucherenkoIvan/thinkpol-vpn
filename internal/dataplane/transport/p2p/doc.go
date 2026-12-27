@@ -80,7 +80,7 @@
 //     another opens or [Options].Network changes. By the tunnel, a question that the far
 //     end refused or didn't answer is asked again after a minute, then every 2 minutes:
 //     that end may only have been off, or on an older map. While a link by
-//     another endpoint carries, the path layer dials this one only every 5 minutes or so.
+//     another endpoint carries, the path layer dials this one more rarely (its "Switching").
 //   - Closing the link closes its socket, releases what was allowed, and closes the
 //     router's port. So does everything that ends an attempt.
 //

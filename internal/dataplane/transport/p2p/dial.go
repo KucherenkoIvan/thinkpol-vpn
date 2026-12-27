@@ -63,7 +63,7 @@ func (t *Transport) Dial(ctx context.Context, endpoint string, cfg transport.Dia
 		}
 		switch {
 		case errors.Is(err, ErrNoTunnel):
-		case w.name == byTunnel && errors.Is(err, errNotAnswered):
+		case w.name == byTunnel && errors.Is(err, errAsking):
 			t.failures.add(at, n, maxUnansweredWait)
 		default:
 			t.failures.add(at, n, maxWait)
@@ -123,8 +123,8 @@ func (t *Transport) hasTunnel(peer netip.Addr) bool {
 	return t.o.Tunnel != nil && t.o.Tunnel.Ready(peer)
 }
 
-// errNotAnswered: the far end, asked for a new way, refused or said nothing.
-var errNotAnswered = errors.New("the far end didn't answer")
+// errAsking: the far end refused or didn't answer.
+var errAsking = errors.New("asking the far end")
 
 // askBy has the far end asked by c for a new way.
 func (t *Transport) askBy(ctx context.Context, c Courier, peer netip.Addr, cfg transport.DialConfig) (transport.Link, error) {
@@ -138,7 +138,7 @@ func (t *Transport) askBy(ctx context.Context, c Courier, peer netip.Addr, cfg t
 	far, err := c.Ask(ctx, peer, r)
 	if err != nil {
 		_ = d.s.Close()
-		return nil, fmt.Errorf("%w: %w", errNotAnswered, err)
+		return nil, fmt.Errorf("%w: %w", errAsking, err)
 	}
 	ctx, cancel := context.WithTimeout(ctx, findFor)
 	defer cancel()

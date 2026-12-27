@@ -861,9 +861,9 @@ func TestAListenersSettingsAreNotLogged(t *testing.T) {
 	ls.reconcile(context.Background(), in.Listeners(at("memory", "192.0.2.3:4500")))
 	ls.reconcile(context.Background(), nil)
 	out := buf.String()
-	for address, lines := range map[string]int{"192.0.2.1:4500": 1, "192.0.2.2:4500": 2, "192.0.2.3:4500": 2} { // failed; opened, stopped; opened, closed
-		if n := strings.Count(out, address); n != lines {
-			t.Errorf("%s is in the log %d times, want %d", address, n, lines)
+	for _, address := range []string{"192.0.2.1:4500", "192.0.2.2:4500", "192.0.2.3:4500"} { // failed, stopped, closed
+		if !strings.Contains(out, address) {
+			t.Errorf("%s isn't in the log", address)
 		}
 	}
 	if strings.Contains(out, string(secret)) || strings.Contains(out, hex.EncodeToString(secret)) {

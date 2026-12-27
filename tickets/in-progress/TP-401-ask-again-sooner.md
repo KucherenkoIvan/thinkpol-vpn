@@ -24,6 +24,8 @@ After every failed try, `p2p` waits twice as long before the next, up to half an
 ## Won't handle
 - The far end telling this one that it is ready now.
 - A pair whose link goes by another endpoint meanwhile: the path layer dials an endpoint that keeps failing only every 5 minutes or so, so the `p2p` link comes that much later. Two devices, which have only `p2p`, are dialed every few seconds.
+- A question that gets no answer between answered ones that lead nowhere: the doubled wait goes on from 2 minutes, not from where it was. A few tries more; that end may be on another network by then.
+- A router that loses the request to close a port and gives them without an end: each question may leave one open there, as each try did before.
 
 ## Done when
 A test has the far end refuse for an hour and then take the question: the link is up within 2 minutes and a dial's time. A test where the addresses lead nowhere still sees the doubled waits. The package's doc.go ("Bounds") says both.
