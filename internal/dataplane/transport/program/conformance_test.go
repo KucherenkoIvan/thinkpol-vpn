@@ -84,6 +84,9 @@ func build(t *testing.T, name string) string {
 
 func buildFrom(t *testing.T, from, name string) string {
 	t.Helper()
+	if os.Getenv("THINKPOL_LAB") != "" {
+		t.Skip("a lab node has no go: make test runs this")
+	}
 	out := filepath.Join(t.TempDir(), name)
 	if b, err := exec.Command("go", "build", "-o", out, from).CombinedOutput(); err != nil {
 		t.Fatalf("build %s: %v\n%s", name, err, b)
