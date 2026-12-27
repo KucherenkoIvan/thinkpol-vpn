@@ -1,5 +1,5 @@
 // Package domain holds the rules of what a node is in its space, how it is
-// connected, what its member may choose and how a machine joins. It knows no file, network,
+// connected, what its member may choose, how a machine joins, and what it keeps of a crash. It knows no file, network,
 // clock or log: callers bring it maps and tell it what happened, it says what to do
 // ([Step]) and records what is worth telling ([Event]).
 //
@@ -83,4 +83,15 @@
 // it goes on for 10 minutes more, for an answer lost with a connection. A machine that was
 // off, and whose request was kept, asks until 7 days after the link's end: it may have been
 // approved meanwhile, and the link's secret works that long after an approval.
+//
+// # The last run
+//
+// A node that runs closed off keeps no trace of a crash on its disk (PRD S2), and neither
+// does one that isn't known to be a member's ([KeepsCrashTrace]). Of a [LastRun] the head is
+// kept, as text.
+//
+// # Plugins
+//
+// A plugin is the transport that it is installed as: what its machine's administrator calls
+// it, or itself, but never one that thinkpol has already ([Plugin.InstalledAs]).
 package domain

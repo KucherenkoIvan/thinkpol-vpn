@@ -25,7 +25,7 @@ func runPluginList(ctx context.Context, e env, args []string) error {
 	if serviceErr != nil && !errors.Is(serviceErr, localapi.ErrServiceDown) {
 		return serviceErr
 	}
-	installed, err := agent.HostPlugins().Installed()
+	installed, err := agent.InstalledPlugins()
 	switch {
 	case errors.Is(err, fs.ErrPermission) && serviceErr != nil:
 		return serviceErr

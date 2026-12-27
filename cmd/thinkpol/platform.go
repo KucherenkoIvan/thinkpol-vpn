@@ -32,7 +32,7 @@ func platform() agent.Platform {
 				ClearRouteTable:   routetable.Clear,
 				SetSystemDNS:      dns.SetSystem,
 				SystemUpstreams:   dns.SystemUpstreams,
-				Subnets:           agent.InterfaceSubnets,
+				Subnets:           netcfg.InterfaceSubnets,
 				NewKillSwitch:     newKillSwitch,
 				PassUsers:         firewall.PassUsers,
 				KillSwitchReapply: labKillSwitchReapply(os.Getenv),

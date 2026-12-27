@@ -35,9 +35,6 @@ import (
 // panics outside of it: nothing is collected here (600 MB a run, so mind
 // -count).
 func TestMain(m *testing.M) {
-	if servedAsPlugin() {
-		return
-	}
 	debug.SetGCPercent(-1)
 	os.Exit(m.Run())
 }
@@ -75,16 +72,14 @@ type runningNode struct {
 	ifc netcfg.Configurator
 	// conn is the data plane's connection, read once it returned.
 	conn *domain.Connection
-	// report and events are the data plane's status and events; status
-	// reads the status (the node's, for a node's data plane).
+	// report is the data plane's status; status reads the status (the node's, for a
+	// node's data plane).
 	report report
-	events *heardEvents
 	status func() Status
 }
 
 func newRunningNode() *runningNode {
-	n := &runningNode{replies: make(chan packettest.Packet, 64), maps: make(chan []byte, 1), log: logring.New(1 << 20), done: make(chan error, 1),
-		events: &heardEvents{}}
+	n := &runningNode{replies: make(chan packettest.Packet, 64), maps: make(chan []byte, 1), log: logring.New(1 << 20), done: make(chan error, 1)}
 	n.ctx, n.stop = context.WithCancel(context.Background())
 	n.status = n.report.status
 	return n
@@ -122,7 +117,6 @@ func (n *runningNode) dataPlane(t *testing.T, reg *transport.Registry, keys Node
 		tuning:    tuning{path: fastPaths, retryAfter: testRetry},
 		conn:      n.conn,
 		report:    &n.report,
-		events:    n.events.add,
 	}
 	if m == nil {
 		return dp
@@ -399,8 +393,8 @@ func TestDataPlaneStopsWhileRemoved(t *testing.T) {
 		without := s.buildWithout(t, 2, s.a)
 		a.maps <- without
 		b.maps <- without
-		a.events.are(t, Event{EventConnected, 1}, Event{EventRemovedFromSpace, 2})
-		if st := a.status(); !st.Removed || st.DataPlane != nil {
+		soon(t, func() bool { return a.status().Removed })
+		if st := a.status(); st.DataPlane != nil {
 			t.Fatalf("removed: %+v", st)
 		}
 		soon(t, func() bool { return canListen(net, s.listen) })
@@ -409,7 +403,6 @@ func TestDataPlaneStopsWhileRemoved(t *testing.T) {
 		v3 := s.build(t, 3)
 		a.maps <- v3
 		b.maps <- v3
-		a.events.are(t, Event{EventConnected, 1}, Event{EventRemovedFromSpace, 2}, Event{EventBackInSpace, 3}, Event{EventConnected, 3})
 		a.applied(t, 3)
 		b.ping(t, b4, a4)
 		if a.tuns.Load() != 2 {

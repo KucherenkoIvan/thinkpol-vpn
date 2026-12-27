@@ -20,7 +20,9 @@ import (
 	"github.com/KucherenkoIvan/go-kernel/app"
 	"github.com/KucherenkoIvan/go-kernel/observability"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/crashtrace"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/folder"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/plugins"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/application/usecases"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/supervisor"
@@ -52,15 +54,13 @@ type Node struct {
 	// restart in this boot follows it whatever the configuration says by then.
 	firstOfBoot bool
 
-	report      report
-	subscribers []func(Event)
-	turns       turns
+	report report
+	turns  turns
 	// runner is a device's; its data plane is down until the map has a place for the
 	// node.
 	runner      *runner
 	endPrograms func() // nil: none were started
 	tuning      tuning
-	crashTrace  *CrashTrace
 	// ks is used only on the node's goroutine.
 	ks killSwitchKeeper
 }
@@ -203,48 +203,10 @@ func (n *Node) KeepLastRun(ct *CrashTrace) error {
 		n.logs.Warn("the previous run's crash trace wasn't read", "why", ct.LastRun.Unreadable)
 	}
 	n.report.set(func(p *report) { p.lastRun = ct.LastRun })
-	n.crashTrace = ct
-	if n.closedOff() {
-		n.keepNoTrace()
-		return nil
-	}
-	return ct.Release()
-}
-
-// keepNoTrace stops a server's stderr going to a crash trace (PRD S2: a server
-// keeps no logs on disk). It happens under a device's service definition, when
-// config.json said device as the service was installed.
-func (n *Node) keepNoTrace() {
-	if ct := n.crashTrace; ct != nil && ct.Tracing {
-		if err := ct.detach(false); err != nil {
-			n.logs.Error("a server's stderr still goes to the crash trace file", "err", err)
-		}
-		n.logs.Warn("a server under a device's service definition: run thinkpol service install; its stderr goes nowhere and the crash trace file is removed")
-	}
-	if _, err := os.Lstat(filepath.Join(n.cfg.DataDir, CrashTraceFile)); err == nil {
+	if n.closedOff() && crashtrace.Exists(filepath.Join(n.cfg.DataDir, CrashTraceFile)) {
 		n.logs.Warn("the data directory holds a crash trace, which a server keeps none of; it is not used (thinkpol service install removes it)", "entry", CrashTraceFile)
 	}
-}
-
-// Subscribe has f hear the node's events, each once Status shows what it says, on
-// the goroutine that runs the node: f must return quickly, and may read Status
-// but not call Connect, Disconnect or what changes the rules, which wait for that
-// goroutine. Call it before the node runs.
-func (n *Node) Subscribe(f func(Event)) { n.subscribers = append(n.subscribers, f) }
-
-func (n *Node) emit(ev Event) {
-	for _, f := range n.subscribers {
-		n.tell(f, ev)
-	}
-}
-
-func (n *Node) tell(f func(Event), ev Event) {
-	defer func() {
-		if p := recover(); p != nil {
-			n.logs.Error("an event subscriber panicked", "event", ev.Kind, "panic", p)
-		}
-	}()
-	f(ev)
+	return ct.Release()
 }
 
 // routesAll is whether the TUN takes everything, and not the other nodes' addresses alone.
@@ -377,7 +339,6 @@ func (n *Node) dataPlane(reg *transport.Registry, maps <-chan []byte) DataPlane 
 		membership:     n.Member,
 		conn:           n.Conn,
 		turns:          n.turns.queue,
-		events:         n.emit,
 		killSwitch:     n.enforceKillSwitch,
 		dropKillSwitch: n.dropKillSwitch,
 		localNetwork:   n.localNetwork,
@@ -450,7 +411,7 @@ func (n *Node) runServer(ctx context.Context, reg *transport.Registry, maps chan
 				n.p2pMemory().Save(b)
 			}
 		},
-		ProgramUsers: append(programUserIDs(n.cfg.Programs), trialUID),
+		ProgramUsers: plugins.Users(len(n.cfg.Programs)),
 		NewRoot:      func() (netcfg.Configurator, error) { return n.plat.NewConfigurator(netcfg.OwnerSupervisor) },
 	})
 	if err != nil {
@@ -495,7 +456,7 @@ func (n *Node) serverSpaces(sup spaceServer, reg *transport.Registry) *serverSpa
 		egressInterface: n.cfg.EgressInterface != "",
 		retryAfter:      RetryAfter, report: &n.report,
 		seeds: n.cfg.folder().ReadSeeds, log: n.logs.Logger,
-		keys: n.state.Keys, allowed: n.cfg.Allowed, maps: &n.MapCommands, events: n.emit,
+		keys: n.state.Keys, allowed: n.cfg.Allowed, maps: &n.MapCommands,
 	}
 }
 
@@ -544,7 +505,6 @@ type serverSpaces struct {
 	keys    NodeKeys
 	allowed Allowed
 	maps    *usecases.MapCommands
-	events  emitter
 	report  *report
 }
 
@@ -658,7 +618,7 @@ func (s *serverSpaces) run(ctx context.Context, maps <-chan []byte) error {
 			p.show(s.maps.Member, s.maps.Conn)
 			p.retrying = retry != nil
 		})
-		tellRecorded(s.maps.Member, s.maps.Conn, s.log, s.events)
+		logRecorded(s.maps.Member, s.maps.Conn, s.log)
 		select {
 		case <-ctx.Done():
 			return nil

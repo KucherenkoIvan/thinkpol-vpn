@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
-	"net"
 	"net/netip"
 	"slices"
 	"syscall"
@@ -43,7 +42,7 @@ func physicalControl(network, address string, c syscall.RawConn) error {
 		if err := routetable.SocketControl()(network, address, c); err != nil {
 			return err
 		}
-		if to, err := netip.ParseAddrPort(address); err == nil && onThisComputer(to.Addr()) {
+		if to, err := netip.ParseAddrPort(address); err == nil && netcfg.OnThisComputer(to.Addr()) {
 			return nil
 		}
 	}
@@ -51,14 +50,6 @@ func physicalControl(network, address string, c syscall.RawConn) error {
 		r, index, err := netcfg.PhysicalRoute(to)
 		return ifbind.Interface{Name: r.Interface, Index: index}, err
 	})(network, address, c)
-}
-
-func onThisComputer(a netip.Addr) bool {
-	own, _ := net.InterfaceAddrs()
-	return slices.ContainsFunc(own, func(o net.Addr) bool {
-		n, ok := o.(*net.IPNet)
-		return ok && n.IP.Equal(a.AsSlice())
-	})
 }
 
 // Transports is the node's transport registry: every transport a map may name.
