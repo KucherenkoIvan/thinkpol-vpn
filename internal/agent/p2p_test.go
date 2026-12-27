@@ -161,3 +161,13 @@ func TestADevicesP2PLinkMayStayInTheHouse(t *testing.T) {
 		t.Errorf("a server uses %v", got)
 	}
 }
+
+// Another VPN's interface may say that its network is all of 100.0.0.0/8, which has the
+// operators' inner networks, where a peer's way that stays open may be.
+func TestADeviceRefusesOnlyItselfInAnAttachedNetwork(t *testing.T) {
+	own := selfAndBroadcast([]netip.Prefix{netip.MustParsePrefix("100.106.1.2/8"), netip.MustParsePrefix("192.0.2.9/32"), netip.MustParsePrefix("2001:db8::1/64")})
+	got, err := supervisor.Learned(aps("100.95.1.2:5000", "100.106.1.2:5000", "100.255.255.255:5000", "192.0.2.9:5000"), own)
+	if err != nil || !slices.Equal(got, aps("100.95.1.2:5000")) {
+		t.Errorf("uses %v (%v)", got, err)
+	}
+}

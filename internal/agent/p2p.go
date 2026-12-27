@@ -30,7 +30,8 @@ import (
 // registry gets options, and the runner says what the map in use makes of them.
 type p2pLinks struct {
 	options p2p.Options
-	// opened is nil on a worker, whose supervisor keeps to what is allowed.
+	// opened is a device's (deviceP2PLinks); a worker's is nil, since its supervisor
+	// keeps to what is allowed.
 	opened *openedWays
 	// refused are this machine's own addresses that no peer may name.
 	refused func() ([]netip.Prefix, error)
