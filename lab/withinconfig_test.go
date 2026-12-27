@@ -30,7 +30,8 @@ func TestAServerDoesNoMoreThanItsConfigAllows(t *testing.T) {
 			b = "\n  - {name: device-b, kind: device}"
 			bPaths = "\n  - [device-b, server-1]\n  - [device-a, server-1, device-b]"
 		}
-		router.WriteFile(t, space.spec, fmt.Appendf(nil, `nodes:
+		router.WriteFile(t, space.spec, fmt.Appendf(nil, `space: {ipv4: 100.64.0.0/10} # the test knows the nodes' addresses
+nodes:
   - name: server-1
     kind: server
     endpoints: ["udp://%[1]s:4500", "reality://%[1]s:443"]

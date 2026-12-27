@@ -15,7 +15,8 @@ import (
 
 // serverEgressSpec is the M0 map with server-1 an exit: its space's
 // egress makes its supervisor turn the root namespace's forwarding on.
-const serverEgressSpec = `nodes:
+const serverEgressSpec = `space: {ipv4: 100.64.0.0/10} # the test knows the nodes' addresses
+nodes:
   - name: server-1
     kind: server
     endpoints:
