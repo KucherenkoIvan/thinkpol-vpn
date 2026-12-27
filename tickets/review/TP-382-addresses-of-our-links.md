@@ -50,3 +50,4 @@ What each of the three did with an endpoint of the section:
 ## Log
 - 2026-12-27 created in backlog
 - 2026-12-27 backlog → in-progress — owner: agent-link-addresses, branch: tp-382-one-place-for-our-links-addresses
+- 2026-12-27 in-progress → review — reviewed once by two reviewers, answered. `make lint`, `make test` (Linux and macOS) and the lab tests of the kill switch, routes, container relay, exit interface, `p2p`, meeting places and picks pass on 9fb87786, with TP-390 in it; the full lab was not run. For the owner: a learned address isn't in the function, against "Done when" (Notes)
