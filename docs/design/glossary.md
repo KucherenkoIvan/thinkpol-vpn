@@ -10,6 +10,7 @@ A new business word enters this page in the commit that brings it into the code.
 |---|---|---|
 | **Space** | an isolated network with its own admin, members, nodes, rules, addresses and signing key | mesh, organization |
 | **Machine** | any computer, phone or rented server, in a space or not | |
+| **This computer** | in the admin app: the machine that the app runs on, whose thinkpol gives it the space's state and takes its maps | this machine |
 | **Bare** | of a machine: on the admin app's canvas, to be set up over SSH, and no node yet | |
 | **Node** | a machine that is part of a space, whatever its switches | |
 | **Switch** | one of the five things the map turns on for a node: [ingress, relay, egress, LAN, tunnel](nodes.md). It lets nodes in, passes on their traffic, lets it out to the internet, reaches the space's nodes and they reach it, sends its own internet traffic through the space | role, kind |

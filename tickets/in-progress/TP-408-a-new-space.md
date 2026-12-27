@@ -21,7 +21,7 @@ Someone with an empty folder and a rented machine gets a working network without
 - The computer the app runs on takes its mode and the kill switch as a machine that joins by a link does.
 - Nothing the admin did is lost when the app closes half way: it opens again where it was. The recovery key is the exception: it is made anew until it was saved or printed.
 - Branches of the same name here and in thinkpol-admin.
-- No step is kept: what a new space lacks is read from its folder each time. A folder with a part of a space that no new one leaves (a key file without the others, a database of another space) is refused in a few words, and nothing in it changes.
+- No step is kept: what a new space lacks is read from its folder each time. A folder with only a part of a space (a key file without the others, a database of another space) is refused in a few words, and nothing in it changes.
 - The public half of the recovery key and the signing key are written together, and only after OK. OK names the space it is about, so a key saved before the app was closed can't pass for the new one.
 - The first map goes to the machines over SSH first and to this computer last. Cut off half way the page says "Not sent", and Send goes on.
 - This computer takes LAN and Tunnel only, Tunnel on beforehand. Its keys wait in the join record; a join link and such keys replace each other.
@@ -32,6 +32,8 @@ Someone with an empty folder and a rented machine gets a working network without
 - Picking another folder on the page: a browser can't, so it is the argument of `tpol-admin serve`.
 - The recovery key as a QR code: nothing reads one.
 - Whether the browser really saved or printed: it doesn't tell, so a print that was called off counts. The key stays on the page until OK.
+- The program ending between the space's two key files, which are written one right after the other: the folder is refused then, as one with a part of a space. Nothing is in it yet, so an empty folder is as good.
+- Whether Safari saves the recovery key's file: the page's tests run in Chromium.
 
 ## Done when
 In the lab, from an empty folder and one bare machine to a device whose internet traffic leaves by that machine, with the app and nothing else. The recovery key is in no file the app keeps.
