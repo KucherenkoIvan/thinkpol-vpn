@@ -1,0 +1,19 @@
+# The packages that go-kernel's layers don't hold, for archcheck (make lint).
+# How a line works: go-kernel's docs/guides/archcheck.md.
+
+ports-only internal/dataplane: the packet path is plain ports and adapters (docs/design/control-plane.md, "Kernel usage")
+ports-only internal/shaping: how one message of the map is read, for the map's builder and the transports
+ports-only join: the invite and the asking, which tpol-admin imports too
+ports-only keyfile: the key files' format, which tpol-admin imports too
+ports-only linksettings: a link's settings in the map, which tpol-admin imports too
+ports-only lists: the lists' format, which tpol-admin imports too
+ports-only netmap: the map's format, which tpol-admin imports too
+ports-only transportplugin: what a transport's own program imports
+
+logic-reaches-host internal/dataplane/transport: the socket options that several transports set are kept once, beside their port
+
+# Until the agent's clean-up. Each step takes out what it made true.
+ports-only internal/agent: its rules move to internal/agent/domain with TP-384 and TP-385, its use cases follow
+logic-imports-adapter internal/agent: its ports speak the supervisor's and the firewall's types until TP-386
+port-bound-outside-root internal/agent: it makes the transports and what p2p needs itself until TP-386
+logic-reaches-host internal/agent: the space's folder, plugins and the crash trace get adapters with TP-385 and TP-386, and starting a worker is all system calls

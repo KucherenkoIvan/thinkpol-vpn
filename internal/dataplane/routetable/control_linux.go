@@ -16,6 +16,7 @@ func SocketControl() func(network, address string, c syscall.RawConn) error {
 	return func(_, _ string, c syscall.RawConn) error {
 		var serr error
 		if err := c.Control(func(fd uintptr) {
+			//archcheck:ignore logic-reaches-host the package is the adapter to the route table, and Guard its only port
 			serr = unix.SetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_MARK, Mark)
 		}); err != nil {
 			return err

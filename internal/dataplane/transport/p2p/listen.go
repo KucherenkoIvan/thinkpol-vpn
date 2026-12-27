@@ -231,6 +231,7 @@ func (l *listener) begin(ctx context.Context, a *asking, from transport.Identity
 	in := &inbound{s: s, secret: secret, table: transport.NewPeerTable()}
 	admission := transport.Admission{Peers: in.table, Camouflage: observing}
 	if port != 0 {
+		//archcheck:ignore port-bound-outside-root p2p is made of udp links, by its design
 		in.udp = l.t.udp.ListenOn(s, admission) // a packet from before the restart may be a replay
 	} else if in.udp, err = l.t.udp.ListenForwarded(s, admission); err != nil {
 		_ = s.Close()

@@ -8,8 +8,8 @@ repo: go-kernel, thinkpol-vpn, thinkpol-admin
 size: M
 depends_on: []
 refs: [docs/design/control-plane.md#kernel-usage]
-owner: ""
-branch: ""
+owner: agent-tp-397
+branch: tp-397-lint-checks-the-model
 ---
 
 ## Goal
@@ -37,3 +37,4 @@ The checker and go-kernel's template service pass without an exception, `make li
 
 ## Log
 - 2026-12-27 created in backlog
+- 2026-12-27 in progress: branch tp-397-lint-checks-the-model here, krn-007-archcheck in go-kernel
