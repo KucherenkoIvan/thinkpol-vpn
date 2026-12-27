@@ -33,6 +33,8 @@ linters:
           msg: the path layer is the Bind; WireGuard never gets a socket
         - pattern: '^(syscall|unix|windows)\.'
           msg: the path layer opens no socket
+        - pattern: '^time\.(Now|Since|Until|After|AfterFunc|NewTimer|NewTicker)$'
+          msg: a decision is told the time
         - pattern: '^time\.(Sleep|Tick)$'
           msg: a test waits for what happened (a channel, an event) or in a bubble (internal/bubble), not for time to pass
         - pattern: '^(eventually|waitFor|waitUntil)$'
@@ -201,6 +203,9 @@ linters:
       - path-except: internal/dataplane/path/
         linters: [forbidigo]
         text: the path layer
+      - path-except: internal/dataplane/path/decide/
+        linters: [forbidigo]
+        text: a decision is told
       - path-except: (_test\.go$|^internal/.+test/)
         linters: [forbidigo]
         text: a test waits for

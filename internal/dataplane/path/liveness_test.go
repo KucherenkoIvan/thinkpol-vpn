@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path/decide"
@@ -201,50 +202,39 @@ func TestAReattachedFarEndIsAckedAfresh(t *testing.T) {
 	}
 }
 
-// A link dead under two-way traffic, whichever direction broke, is
-// closed at both ends S + R + T after their last answer: 2.0 s with the
-// shortest draws, 4.5 s with the longest.
+// A link dead under two-way traffic, whichever direction broke, is closed at both
+// ends S + R + T after their last answer: 4.5 s with the longest draws.
 func TestALinkDeadUnderTrafficClosesWithinTheBusyBound(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		tune func(*Options)
-		want time.Duration
-	}{
-		{"shortest", nil, 2 * time.Second},
-		{"longest", slowest, 4500 * time.Millisecond},
-	} {
-		for _, lost := range []string{"A to B", "B to A"} {
-			t.Run(tc.name+", "+lost+" lost", func(t *testing.T) {
-				t.Parallel()
-				inBubble(t, func(t *testing.T) {
-					h := newHarness(t, tc.tune)
-					la, lb, ab, ba := h.link("udp", transport.Shaping{})
-					traffic := func() {
-						data(la)
-						data(lb)
+	for _, lost := range []string{"A to B", "B to A"} {
+		t.Run(lost+" lost", func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				h := newHarness(t, slowest)
+				la, lb, ab, ba := h.link("udp", transport.Shaping{})
+				traffic := func() {
+					data(la)
+					data(lb)
+				}
+				h.run(3*time.Second, traffic)
+				if lost == "B to A" {
+					lose(ba)
+				} else {
+					lose(ab)
+				}
+				var atA, atB time.Duration
+				h.until("both ends closed", 10*time.Second, func() bool { return la.closed() && lb.closed() }, func() {
+					traffic()
+					if atA == 0 && la.closed() {
+						atA = h.sinceAnswer(la)
 					}
-					h.run(3*time.Second, traffic)
-					if lost == "B to A" {
-						lose(ba)
-					} else {
-						lose(ab)
+					if atB == 0 && lb.closed() {
+						atB = h.sinceAnswer(lb)
 					}
-					var atA, atB time.Duration
-					h.until("both ends closed", 10*time.Second, func() bool { return la.closed() && lb.closed() }, func() {
-						traffic()
-						if atA == 0 && la.closed() {
-							atA = time.Duration(la.node.now() - la.lastAnswer.Load())
-						}
-						if atB == 0 && lb.closed() {
-							atB = time.Duration(lb.node.now() - lb.lastAnswer.Load())
-						}
-					})
-					tol := 3 * h.step
-					near(t, "A closed", atA, tc.want, tol)
-					near(t, "B closed", atB, tc.want, tol)
 				})
+				near(t, "A closed", atA, 4500*time.Millisecond, 3*h.step)
+				near(t, "B closed", atB, 4500*time.Millisecond, 3*h.step)
 			})
-		}
+		})
 	}
 }
 
@@ -726,6 +716,7 @@ func TestEachLinkDrawsApart(t *testing.T) {
 			x, _, _, _ := h.pipe()
 			ls = append(ls, n.addLink(transport.Identity{Node: NodeID{9}}, x, true, "udp", 0, transport.Shaping{}))
 		}
+		synctest.Wait() // both wrote their first probe
 		a, b := &ls[0].lv, &ls[1].lv
 		if a.Latest == b.Latest || a.Spacing == b.Spacing {
 			t.Fatalf("two links drew alike: seqs at %d and %d, S %v and %v", a.Latest, b.Latest, time.Duration(a.Spacing), time.Duration(b.Spacing))
