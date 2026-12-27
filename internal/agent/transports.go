@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"net"
 	"net/netip"
 	"slices"
 	"syscall"
@@ -34,17 +35,29 @@ type TransportOptions struct {
 
 // physicalControl has a device's links leave by the physical network, around the TUN
 // and another VPN. With no way there the socket doesn't open. The mark is what Linux's
-// kill switch and routes know a link by.
+// kill switch and routes know a link by. A server on this computer is reached by
+// loopback, whose packets Linux doesn't give to a socket bound to a network card.
 func physicalControl(network, address string, c syscall.RawConn) error {
 	if linksMarked {
 		if err := routetable.SocketControl()(network, address, c); err != nil {
 			return err
 		}
 	}
+	if to, err := netip.ParseAddrPort(address); err == nil && onThisComputer(to.Addr()) {
+		return nil
+	}
 	return ifbind.Control(func(to netip.Addr) (ifbind.Interface, error) {
 		r, index, err := netcfg.PhysicalRoute(to)
 		return ifbind.Interface{Name: r.Interface, Index: index}, err
 	})(network, address, c)
+}
+
+func onThisComputer(a netip.Addr) bool {
+	own, _ := net.InterfaceAddrs()
+	return slices.ContainsFunc(own, func(o net.Addr) bool {
+		n, ok := o.(*net.IPNet)
+		return ok && n.IP.Equal(a.AsSlice())
+	})
 }
 
 // Transports is the node's transport registry: every transport a map may name.
