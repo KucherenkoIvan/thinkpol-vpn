@@ -220,11 +220,7 @@ func deliver(m ipc.Message, control *ipc.Conn, shared *sharedListeners, ch chann
 		return deliverProgram(m, ch.programs)
 	case ipc.KindP2P:
 		m.CloseFiles()
-		d, err := ipc.DecodeP2P(m)
-		if err != nil {
-			return fmt.Errorf("worker: %w", err)
-		}
-		ch.p2p(d)
+		return deliverP2P(m, ch.p2p)
 	case ipc.KindKept:
 		m.CloseFiles()
 		ch.kept(m.Payload)
@@ -262,6 +258,15 @@ func answerListeners(control *ipc.Conn, known []SharedListener) error {
 	if err != nil {
 		return fmt.Errorf("worker: %w", err)
 	}
+	return nil
+}
+
+func deliverP2P(m ipc.Message, to func(ipc.P2P)) error {
+	d, err := ipc.DecodeP2P(m)
+	if err != nil {
+		return fmt.Errorf("worker: %w", err)
+	}
+	to(d)
 	return nil
 }
 
