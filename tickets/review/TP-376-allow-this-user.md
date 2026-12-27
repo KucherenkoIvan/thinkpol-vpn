@@ -30,3 +30,4 @@ A user outside the group clicks the button, an administrator's password is given
 
 ## Log
 - 2026-12-27 created in in-progress, owner: agent-allow-user, branch: tp-376-allow-this-user (in thinkpol-tray)
+- 2026-12-27 in-progress → review, merged to thinkpol-tray's `master`: lint and tests pass, both reviews answered. Not checked: the system's question itself and a second user, the owner's device step
