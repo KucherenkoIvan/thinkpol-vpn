@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net"
 	"net/netip"
+	"sync/atomic"
 	"syscall"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
@@ -61,9 +62,18 @@ type Options struct {
 	Log   *slog.Logger
 }
 
+// ErrNoTunnel is Ask's: an attempt that ends with it doesn't count as failed.
+var ErrNoTunnel = errors.New("direct: no way to the far end is open yet")
+
 type Transport struct {
 	o   Options
 	udp *udp.Transport
+	// Tests have a network of their own: open is o.Listen, mapPort asks the router.
+	open    func(ctx context.Context) (transport.BatchConn, error)
+	mapPort func(ctx context.Context, s *socket, n Network) netip.AddrPort
+
+	listener atomic.Pointer[listener]
+	failures failures
 }
 
 var (
@@ -71,33 +81,42 @@ var (
 	_ transport.LinkMTUDefaulter = (*Transport)(nil)
 )
 
-// ErrNoTunnel is Ask's: an attempt that ends with it doesn't count as failed.
-var ErrNoTunnel = errors.New("direct: no way to the far end is open yet")
-
-var errNotBuilt = errors.New("direct: not built yet")
-
-func New(o Options) *Transport { return &Transport{o: o, udp: udp.New(udp.Options{})} }
+func New(o Options) *Transport {
+	if o.Network == nil {
+		o.Network = func() Network { return Network{} }
+	}
+	if o.Log == nil {
+		o.Log = slog.New(slog.DiscardHandler)
+	}
+	t := &Transport{o: o, udp: udp.New(udp.Options{})}
+	t.open = func(ctx context.Context) (transport.BatchConn, error) {
+		c, err := o.Listen(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return transport.NewBatchConn(c), nil
+	}
+	t.mapPort = newRouter(o).open
+	return t
+}
 
 // EncodeSettings is an endpoint's settings: whom to ask.
 func EncodeSettings(peer netip.Addr) []byte { return []byte(peer.String()) }
 
-// Answer is where the far end's Ask ends.
-func (t *Transport) Answer(ctx context.Context, from transport.Identity, r Request) (Answer, error) {
-	return Answer{}, errNotBuilt
-}
-
-func (t *Transport) Dial(ctx context.Context, endpoint string, cfg transport.DialConfig) (transport.Link, error) {
-	return nil, errNotBuilt
-}
-
-func (t *Transport) Listen(ctx context.Context, cfg transport.ListenConfig, admission transport.Admission) (transport.Listener, error) {
-	return nil, errNotBuilt
+func decodeSettings(b []byte) (netip.Addr, error) {
+	peer, err := netip.ParseAddr(string(b))
+	if err != nil {
+		return peer, fmt.Errorf("direct: settings: whom to ask: %w", err)
+	}
+	return peer, nil
 }
 
 func (t *Transport) Name() string { return Name }
+
 func (t *Transport) Configure(options json.RawMessage) error {
 	return transport.DecodeOptions(options, &struct{}{})
 }
+
 func (t *Transport) Network() string                          { return t.udp.Network() }
 func (t *Transport) Dialer() transport.Dialer                 { return t }
 func (t *Transport) DefaultTiming() transport.Timing          { return t.udp.DefaultTiming() }
@@ -113,12 +132,4 @@ func (t *Transport) CheckEndpoint(endpoint string, cfg transport.DialConfig) err
 		return err
 	}
 	return t.udp.CheckInbound(transport.PeerLink{Verifier: cfg.Credential, Shaping: cfg.Shaping})
-}
-
-func decodeSettings(b []byte) (netip.Addr, error) {
-	peer, err := netip.ParseAddr(string(b))
-	if err != nil {
-		return peer, fmt.Errorf("direct: settings: whom to ask: %w", err)
-	}
-	return peer, nil
 }

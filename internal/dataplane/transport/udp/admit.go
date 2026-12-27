@@ -27,10 +27,14 @@ func (a *admitLadder) admit(dst []byte, set *peerSet, table *senderHistories, d 
 		a.counters.unauthenticated.Add(1)
 		return nil, opened{}, dropUnauthenticated
 	}
-	e := set.lookup(id, epochOf(now))
+	e, dir := set.lookup(id, epochOf(now))
 	if e == nil {
 		a.counters.unauthenticated.Add(1)
 		return nil, opened{}, dropUnauthenticated
+	}
+	if dir == toBeAnswered {
+		o, v := a.admitQuestion(dst, table.historyOf(e.link.Verifier), e.link.Verifier, d, now)
+		return e, o, v
 	}
 	o, v := a.admitOne(dst, table.historyOf(e.link.Verifier), e.recv, d, now)
 	return e, o, v
@@ -40,16 +44,11 @@ func (a *admitLadder) admit(dst []byte, set *peerSet, table *senderHistories, d 
 // connection id. It counts only what it turns away: packets are counted by the
 // caller, once delivered.
 func (a *admitLadder) admitOne(dst []byte, s *senders, recv cipher.AEAD, d []byte, now time.Time) (opened, verdict) {
-	o, err := open(dst, recv, d)
-	switch {
-	case err != nil:
-		a.counters.unauthenticated.Add(1)
-		return opened{}, dropUnauthenticated
-	case !o.fresh(now), a.start.Refuses(o.sent, now):
-		a.counters.staleTimestamp.Add(1)
-		return opened{}, dropStaleTimestamp
+	o, v := a.openFresh(dst, recv, d, now)
+	if v < deliver {
+		return opened{}, v
 	}
-	v := s.admit(o.sender, o.counter, o.sent, now)
+	v = s.admit(o.sender, o.counter, o.sent, now)
 	switch v {
 	case dropReplay:
 		a.counters.replayed.Add(1)
@@ -59,6 +58,35 @@ func (a *admitLadder) admitOne(dst []byte, s *senders, recv cipher.AEAD, d []byt
 		return opened{}, dropStale
 	}
 	return o, v
+}
+
+func (a *admitLadder) admitQuestion(dst []byte, s *senders, secret, d []byte, now time.Time) (opened, verdict) {
+	o, v := a.openFresh(dst, newAEAD(secret, toBeAnswered), d, now)
+	switch {
+	case v < deliver:
+		return opened{}, v
+	case len(o.frames) < frameHeader+maxAnswer: // its answer would be the longer one
+		a.counters.unauthenticated.Add(1)
+		return opened{}, dropUnauthenticated
+	case !s.ask(o.sender, o.sent, now):
+		a.counters.replayed.Add(1)
+		return opened{}, dropReplay
+	}
+	o.packets = 0 // none for a link
+	return o, toAnswer
+}
+
+func (a *admitLadder) openFresh(dst []byte, recv cipher.AEAD, d []byte, now time.Time) (opened, verdict) {
+	o, err := open(dst, recv, d)
+	switch {
+	case err != nil:
+		a.counters.unauthenticated.Add(1)
+		return opened{}, dropUnauthenticated
+	case !o.fresh(now), a.start.Refuses(o.sent, now):
+		a.counters.staleTimestamp.Add(1)
+		return opened{}, dropStaleTimestamp
+	}
+	return o, deliver
 }
 
 // senderHistories keeps a secret's history after it leaves the peer table for as

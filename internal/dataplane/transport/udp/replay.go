@@ -63,6 +63,8 @@ type senders struct {
 	seen    time.Time // last datagram accepted from current
 	newest  uint32    // newest sealed send time any datagram has shown
 	evicted evictedSenders
+
+	questions []question // answered, for as long as they are fresh
 }
 
 // evictedSenders are refused while a datagram of them could still be fresh. The
@@ -157,6 +159,7 @@ const (
 	dropStale                          // a sender older than the current one, or evicted
 	deliver                            // but don't move the reply address
 	deliverNewest                      // the current sender's newest counter
+	toAnswer                           // a question, not a link's datagram
 )
 
 func (s *senders) admit(id senderID, counter uint64, sent uint32, now time.Time) verdict {
