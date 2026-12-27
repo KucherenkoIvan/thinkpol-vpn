@@ -51,4 +51,5 @@
 // ::ffff:0:0/96.
 //
 //archcheck:ports-only tpol-admin imports it too
+//archcheck:domain-may-import what may leave past the kill switch is a set of addresses, and this is what one is here
 package lists
