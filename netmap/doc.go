@@ -143,4 +143,6 @@
 // (TP-036): Verify rejects an envelope carrying recovery records as
 // [ErrUnsupportedFormat], and [Accept] rejects any change of key epoch or
 // keys ([ErrKeysChanged]).
+//
+//archcheck:ports-only tpol-admin imports it too
 package netmap

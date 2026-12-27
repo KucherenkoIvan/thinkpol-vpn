@@ -37,4 +37,6 @@
 // (docs/design/transports.md "Transports own traffic shape"). The builder decodes every shaping it
 // publishes with the same rules, so a map never carries shaping that every
 // node would refuse.
+//
+//archcheck:ports-only how one message of the map is read, for the map's builder and the transports
 package shaping

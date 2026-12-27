@@ -3,6 +3,7 @@ package agent
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -830,6 +831,43 @@ func TestSharedInbound(t *testing.T) {
 	ls.reconcile(context.Background(), want) // the failed one waits for its retry
 	if opened[got[0].Key] != 0 || opened[got[1].Key] != 1 {
 		t.Fatalf("opened %v", opened)
+	}
+}
+
+// A listener's settings may hold a private key or a password.
+func TestAListenersSettingsAreNotLogged(t *testing.T) {
+	_, reg := memoryRegistry(t)
+	secret := []byte("a-private-key")
+	at := func(name, address string) netmap.Section {
+		return netmap.Section{Node: netmap.NodeSettings{Listeners: []netmap.Listener{{Transport: name, Address: netip.MustParseAddrPort(address), Settings: secret}}}}
+	}
+	var buf bytes.Buffer
+	ls := &listenerSet{
+		peers: func(string) transport.Peers { return transport.NewPeerTable() },
+		serve: func(_ string, l transport.Listener) error {
+			if l.Addr().String() == "192.0.2.2:4500" {
+				return errors.New("stopped")
+			}
+			_, _, err := l.Accept(context.Background())
+			return err
+		},
+		log: slog.New(slog.NewTextHandler(&buf, nil)), retryAfter: time.Hour,
+		ended: make(chan struct{}, 1), serving: map[string]*served{}, retryAt: map[string]time.Time{},
+	}
+	in := DirectInbound(reg)
+	ls.reconcile(context.Background(), in.Listeners(at("unknown", "192.0.2.1:4500")))
+	ls.reconcile(context.Background(), in.Listeners(at("memory", "192.0.2.2:4500")))
+	<-ls.ended
+	ls.reconcile(context.Background(), in.Listeners(at("memory", "192.0.2.3:4500")))
+	ls.reconcile(context.Background(), nil)
+	out := buf.String()
+	for _, address := range []string{"192.0.2.1:4500", "192.0.2.2:4500", "192.0.2.3:4500"} { // failed, stopped, closed
+		if !strings.Contains(out, address) {
+			t.Errorf("%s isn't in the log", address)
+		}
+	}
+	if strings.Contains(out, string(secret)) || strings.Contains(out, hex.EncodeToString(secret)) {
+		t.Errorf("the settings are in the log:\n%s", out)
 	}
 }
 

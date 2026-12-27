@@ -627,4 +627,9 @@
 //   - On Windows, wintun.dll beside the binary, which stays.
 //   - On a server, the supervisor's nftables tables and the forwarding it
 //     turned on, recorded in /run/thinkpol (package supervisor).
+//
+//archcheck:ports-only until its rules move to internal/agent/domain with TP-384 and TP-385, and its use cases with TP-404
+//archcheck:ignore logic-imports-adapter until TP-386 its ports speak the supervisor's and the firewall's types
+//archcheck:ignore port-bound-outside-root until TP-386 it makes the transports and what p2p needs itself
+//archcheck:ignore logic-reaches-host until the space's folder gets an adapter with TP-385, plugins and the crash trace with TP-406; starting a worker is all system calls
 package agent
