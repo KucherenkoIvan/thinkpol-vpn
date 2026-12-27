@@ -32,5 +32,8 @@ All the owner's, 2026-12-27; they replace "the picked one goes first and the oth
 ## Done when
 In the command and in the app a member picks a list, in their order, Automatic and Off for a server. In the lab a device with the list `udp` stays without that link while `udp` is blocked, though `reality` would work, and one that is Off sends that server nothing.
 
+## Notes
+- `TestAPickKeepsALinkOnItsPreviousCredential` (TP-387) failed in 1 run of 15 or so by its own timing, not by the hand-over between dial loops: its wait could run up to 100 ms into the move off the previous credential, it then waited for a second dial, and that one comes only after the link was closed as it should be. It now counts the dials a step earlier.
+
 ## Log
 - 2026-12-27 created in in-progress; owner: agent-link-picker, branch: tp-390-pick-the-transports
