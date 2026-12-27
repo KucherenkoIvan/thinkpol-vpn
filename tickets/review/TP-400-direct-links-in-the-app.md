@@ -33,3 +33,4 @@ With a stand-in status that has a link to a device, the window shows the row; wh
 - 2026-12-27 created in backlog
 - 2026-12-27 backlog → in-progress — owner: agent-tp-400, branch: tp-400-direct-links-in-the-app (the same name in thinkpol-tray)
 - 2026-12-27 checked in the window against the stand-in: the row comes and goes, and an open server's menu and the sheet of addresses stay open when it comes
+- 2026-12-27 in-progress → review — reviewed by Grok and go-paranoid, no defect found; lint and tests pass
