@@ -277,6 +277,7 @@ func TestMostNamesUnanswered(t *testing.T) {
 			question(s, toAnExit)
 		}
 		want("an exit's failures", true)
+		bubble.Pass(time.Minute)
 
 		s.SetUpstreams(nil)
 		ask(fewestQueries)
