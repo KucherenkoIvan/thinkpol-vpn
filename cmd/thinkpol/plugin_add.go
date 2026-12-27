@@ -46,13 +46,12 @@ func runPluginAdd(ctx context.Context, e env, args []string) error {
 		return err
 	}
 	as, about, err := plugins.Add(ctx, fs.Arg(0), *name, options)
-	if bad := (*domain.PluginNameError)(nil); errors.As(err, &bad) {
-		if bad.BuiltIn {
-			return fmt.Errorf("not installed: %s is built into thinkpol: give this one another name with -name", bad.Name)
-		}
-		return fmt.Errorf("not installed: %q can't be a transport's name (a-z, then also 0-9 and -, 32 at most): give it another with -name", bad.Name)
-	}
-	if err != nil {
+	switch {
+	case errors.Is(err, domain.ErrBuiltInTransport):
+		return fmt.Errorf("not installed: %s is built into thinkpol: give this one another name with -name", as)
+	case errors.Is(err, domain.ErrBadTransportName):
+		return fmt.Errorf("not installed: %q can't be a transport's name (a-z, then also 0-9 and -, 32 at most): give it another with -name", as)
+	case err != nil:
 		return inputAt(err, []string{fs.Arg(0)}, nil)
 	}
 	_, err = fmt.Fprintf(e.stdout, "%s, version %s, contract %d: installed as the transport %s.\nIt runs once thinkpol restarts: %s.\n",

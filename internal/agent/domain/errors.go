@@ -27,7 +27,7 @@ func (e *OtherNodesSectionError) ErrorDetails() map[string]string {
 	return map[string]string{"section": e.Section, "node": e.Node}
 }
 
-// RefusedError is a choice or a join that isn't to be had, with nothing to say but which
+// RefusedError is a choice, a join or a plugin that isn't to be had, with nothing to say but which
 // rule refuses it.
 type RefusedError struct {
 	ddd.DomainError
@@ -48,7 +48,11 @@ var (
 	ErrUnknownTransport = &RefusedError{code: "unknown_transport"}
 	// ErrFallbackOnly is a transport the space keeps for when the others fail.
 	ErrFallbackOnly = &RefusedError{code: "fallback_only"}
-	ErrNoPlugin     = &RefusedError{code: "no_plugin"}
+
+	ErrNoPlugin         = &RefusedError{code: "no_plugin"}
+	ErrBadTransportName = &RefusedError{code: "bad_transport_name"}
+	// ErrBuiltInTransport: a plugin can't take the place of a transport of thinkpol's own.
+	ErrBuiltInTransport = &RefusedError{code: "built_in_transport"}
 
 	ErrNotJoining     = &RefusedError{code: "not_joining"}
 	ErrAlreadyInSpace = &RefusedError{code: "already_in_space"}

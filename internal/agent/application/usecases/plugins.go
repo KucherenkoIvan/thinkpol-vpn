@@ -35,7 +35,7 @@ func (c *PluginCommands) Add(ctx context.Context, file, name string, options []b
 		return "", about, err
 	}
 	if as, err = about.InstalledAs(name, c.BuiltIn); err != nil {
-		return "", about, err
+		return as, about, err
 	}
 	save, err := c.Config.Naming(as, c.Programs.Path(as), options)
 	if err != nil {

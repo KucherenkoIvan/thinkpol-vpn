@@ -73,7 +73,7 @@ func (p pluginConfig) edited(edit func(transportEntries)) (save func() error, er
 		return nil, err
 	}
 	if !ok {
-		return nil, &ConfigError{Err: noConfigError{p.path}}
+		return nil, &ConfigError{Err: noConfigError(p)}
 	}
 	if config, err = editTransports(config, edit); err != nil {
 		return nil, err
