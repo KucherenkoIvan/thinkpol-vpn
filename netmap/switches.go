@@ -1,6 +1,10 @@
 package netmap
 
-import "github.com/KucherenkoIvan/thinkpol-vpn/linksettings"
+import (
+	"errors"
+
+	"github.com/KucherenkoIvan/thinkpol-vpn/linksettings"
+)
 
 // Switches are all there is to say about what a node does
 // (docs/design/nodes.md); all are off unless the space's admin says so.
@@ -16,6 +20,18 @@ type Switches struct {
 func (s Switches) LANOrTunnel() bool { return s.LAN || s.Tunnel }
 
 func (s Switches) ingressRelayOrEgress() bool { return s.Ingress || s.Relay || s.Egress }
+
+// CanRun refuses what no node runs together yet (docs/design/nodes.md, "What can't run
+// yet"). publicPort is whether it listens where anyone may connect.
+func (s Switches) CanRun(publicPort bool) error {
+	switch {
+	case s.LANOrTunnel() && (s.Relay || s.Egress):
+		return errors.New("relay and egress need a node that runs closed off, so without LAN and tunnel")
+	case s.LANOrTunnel() && publicPort:
+		return errors.New("a node with LAN or tunnel on accepts links by p2p only, so it has no listeners")
+	}
+	return nil
+}
 
 // Hidden nodes are linked only with nodes with ingress, relay or egress on, whichever
 // of them dials, and nobody else learns their address.

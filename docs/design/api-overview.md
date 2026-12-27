@@ -11,7 +11,7 @@ This is everything a person or a script sees of thinkpol today: the CLI, the loc
 - **One binary, `thinkpol`, with 29 visible commands and three hidden ones.** There are four groups:
   - the node: `up`, `rollback`;
   - local API clients: `status`, `connect`, `disconnect`, `quit`, `spaces`, `mode`, `split-tunnel`, `exit`, `transport`, `address`, `connect-on-boot`, `kill-switch`, `local-network`, `join`, `logs`, `diag`;
-  - the node owner's file: `config init|check` (TP-311), `plugin add|list|remove` (TP-370);
+  - the node owner's file: `config init|check` (TP-311), `config allow` (TP-038), `plugin add|list|remove` (TP-370);
   - the service: `start`, `service install|uninstall|update`;
   - keys for a map built by hand: `keygen`; the map itself is built with `tpol-admin` (thinkpol-admin).
   
@@ -166,7 +166,7 @@ These live in the kernel's cgroup filesystem, not on disk. They are listed becau
 
 ### Logs
 
-The node writes no log file. The log goes to stderr and into an in-memory ring, which `thinkpol logs` reads (PRD S2); grpc's own log joins it. Under a device's service stderr is the crash trace (TP-141, below), and the log goes only to the ring, as it does under `up -service` whenever stderr is a regular file. Under launchd, a server's stderr goes nowhere. Under systemd, a server's stderr goes to the journal, which is on disk unless the journal is volatile (RR40). `service install` doesn't make it volatile: PRD S2 gives that to provisioning, at M4.
+The node writes no log file. The log goes to stderr and into an in-memory ring, which `thinkpol logs` reads (PRD S2); grpc's own log joins it. Under a device's service stderr is the crash trace (TP-141, below), and the log goes only to the ring, as it does under `up -service` whenever stderr is a regular file. Under launchd, a server's stderr goes nowhere. Under systemd, a server's stderr goes to the journal, which is on disk unless the journal is volatile. `service install` doesn't make it volatile; the admin app does (TP-038).
 
 ## Built since the snapshot
 

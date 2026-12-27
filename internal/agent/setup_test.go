@@ -1,0 +1,103 @@
+package agent
+
+import (
+	"bytes"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/trusteddir/trusteddirtest"
+)
+
+// A bare machine gets keys of its own, the service takes it without a map, and the map
+// that names those keys runs. Keys that are there stay, whatever is run again.
+func TestAMachineBecomesANodeBeforeItsFirstMap(t *testing.T) {
+	s := newTestSpace(t)
+	cfg := located(filepath.Join(trusteddirtest.TempDir(t), "thinkpol"))
+	public, err := MakeNodeKeys(cfg, trustText(s.trust()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := os.ReadFile(filepath.Join(cfg.spaceDir(), NodeKeyFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.a, err = parseNodeKeys("node.key", key); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(public, []byte(s.a.Map.Public().String())) || bytes.Contains(public, []byte("private-key")) {
+		t.Errorf("the public file:\n%s", public)
+	}
+
+	closedOff, _, err := PrepareService(cfg, initFlags(t, nil, "-isolation", "supervisor", "-allow", "ingress", "-transports", "udp"))
+	if err != nil || !closedOff || !AwaitsMap(cfg) {
+		t.Fatalf("the service without a map: closed off %v, awaits it %v, %v", closedOff, AwaitsMap(cfg), err)
+	}
+
+	again, err := MakeNodeKeys(cfg, trustText(s.trust()))
+	if err != nil || !bytes.Equal(again, public) {
+		t.Errorf("again: %v, other keys %v", err, !bytes.Equal(again, public))
+	}
+	if _, err := MakeNodeKeys(cfg, trustText(newTestSpace(t).trust())); err == nil {
+		t.Error("a node of one space was made another's")
+	}
+	if now, err := os.ReadFile(filepath.Join(cfg.spaceDir(), NodeKeyFile)); err != nil || !bytes.Equal(now, key) {
+		t.Errorf("the key changed: %v", err)
+	}
+
+	writeFile(t, cfg.MapPath(), s.build(t, 1), 0o600)
+	if st, err := LoadState(cfg); err != nil || st.Removed || AwaitsMap(cfg) {
+		t.Errorf("with its map: removed %v, awaits it %v, %v", st.Removed, AwaitsMap(cfg), err)
+	}
+}
+
+// Without its keys, or with a broken one, there is nothing to wait for.
+func TestOnlyANodeWithItsKeysAwaitsAMap(t *testing.T) {
+	s := newTestSpace(t)
+	for _, broken := range []string{NodeKeyFile, TrustFile} {
+		cfg := located(withConfig(t, s.nodeDir(t, s.a, 1), `{"isolation": "supervisor", "transports": {"udp": {}}}`))
+		if err := errors.Join(os.Remove(cfg.MapPath()), os.WriteFile(filepath.Join(cfg.spaceDir(), broken), []byte("nothing"), 0o600)); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := PrepareService(cfg, nil); err == nil {
+			t.Errorf("a broken %s was taken", broken)
+		}
+		if err := os.Remove(filepath.Join(cfg.spaceDir(), broken)); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := PrepareService(cfg, nil); err == nil || AwaitsMap(cfg) {
+			t.Errorf("without %s: %v, awaits a map %v", broken, err, AwaitsMap(cfg))
+		}
+	}
+}
+
+func TestAllowInConfigChangesNothingElse(t *testing.T) {
+	root := withConfig(t, trusteddirtest.TempDir(t), `{"isolation": "supervisor", "relay": {}, "egress": {"interface": "wg9"}, "log_level": "debug", "transports": {"udp": {}}}`)
+	cfg := located(root)
+	for _, tc := range []struct{ list, want string }{
+		{"", "egress,relay"},
+		{"egress,ingress", "egress,ingress"},
+		{"", "egress,ingress"},
+		{"none", "none"},
+	} {
+		if got, err := AllowInConfig(cfg.ConfigPath, tc.list); err != nil || got != tc.want {
+			t.Errorf("allow %q: %q, %v, want %q", tc.list, got, err, tc.want)
+		}
+		now, err := readOwnerSettings(cfg)
+		if err != nil || now.LogLevel != "debug" || now.Isolation != "supervisor" {
+			t.Fatalf("after %q: %+v, %v", tc.list, now, err)
+		}
+		if strings.Contains(tc.want, "egress") != (now.EgressInterface == "wg9") {
+			t.Errorf("after %q the egress interface is %q", tc.list, now.EgressInterface)
+		}
+	}
+	if _, err := AllowInConfig(cfg.ConfigPath, "relay,lan"); err == nil {
+		t.Error("lan was allowed")
+	}
+	member := located(withConfig(t, trusteddirtest.TempDir(t), `{"mode": "lan", "transports": {"udp": {}}}`))
+	if _, err := AllowInConfig(member.ConfigPath, "egress"); err == nil {
+		t.Error("a member's node was allowed egress")
+	}
+}

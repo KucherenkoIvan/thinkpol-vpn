@@ -73,6 +73,18 @@ func runUp(ctx context.Context, e env, args []string) error {
 			return err
 		}
 	}
+	reload := make(chan os.Signal, 1)
+	signal.Notify(reload, syscall.SIGHUP)
+	defer signal.Stop(reload)
+	// By hand it is an error to see at once.
+	for cfg.Service && agent.AwaitsMap(cfg) {
+		logs.Info("no map yet: waiting for the first one, then a reload")
+		select {
+		case <-reload:
+		case <-ctx.Done():
+			return upEnded(cfg, ctx.Err())
+		}
+	}
 	node, err := agent.Prepare(cfg, logs, plat)
 	if err != nil {
 		return inputAt(err, []string{cfg.MapPath()}, []string{cfg.DataDir, filepath.Join(cfg.DataDir, agent.SpaceDir), cfg.CacheDir})
@@ -80,9 +92,6 @@ func runUp(ctx context.Context, e env, args []string) error {
 	if err := node.KeepLastRun(trace); err != nil {
 		return err
 	}
-	reload := make(chan os.Signal, 1)
-	signal.Notify(reload, syscall.SIGHUP)
-	defer signal.Stop(reload)
 	adapters, err := node.Adapters(reload)
 	if err != nil {
 		return err

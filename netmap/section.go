@@ -434,14 +434,8 @@ type transportAddr struct {
 
 func (s *Section) validateNode() error {
 	n := &s.Node
-	if n.LANOrTunnel() {
-		// What can't run yet (docs/design/nodes.md "Steps").
-		switch {
-		case n.Relay || n.Egress:
-			return errors.New("relay and egress need a node that runs closed off, so without LAN and tunnel")
-		case len(n.Listeners) > 0:
-			return errors.New("a node with LAN or tunnel on accepts links by p2p only, so it has no listeners")
-		}
+	if err := n.CanRun(len(n.Listeners) > 0); err != nil {
+		return err
 	}
 
 	listeners := make(map[transportAddr]bool, len(n.Listeners))
