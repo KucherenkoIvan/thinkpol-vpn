@@ -21,9 +21,17 @@ Someone with an empty folder and a rented machine gets a working network without
 - The computer the app runs on takes its mode and the kill switch as a machine that joins by a link does.
 - Nothing the admin did is lost when the app closes half way: it opens again where it was. The recovery key is the exception: it is made anew until it was saved or printed.
 - Branches of the same name here and in thinkpol-admin.
+- No step is kept: what a new space lacks is read from its folder each time. A folder with a part of a space that no new one leaves (a key file without the others, a database of another space) is refused in a few words, and nothing in it changes.
+- The public half of the recovery key and the signing key are written together, and only after OK. OK names the space it is about, so a key saved before the app was closed can't pass for the new one.
+- The first map goes to the machines over SSH first and to this computer last. Cut off half way the page says "Not sent", and Send goes on.
+- This computer takes LAN and Tunnel only, Tunnel on beforehand. Its keys wait in the join record; a join link and such keys replace each other.
+- A first map needs this computer in it, linked to a node, and every server of it set up here: nobody else could bring it to them.
 
 ## Won't handle
 - An existing space's admin app moving to another computer: TP-036.
+- Picking another folder on the page: a browser can't, so it is the argument of `tpol-admin serve`.
+- The recovery key as a QR code: nothing reads one.
+- Whether the browser really saved or printed: it doesn't tell, so a print that was called off counts. The key stays on the page until OK.
 
 ## Done when
 In the lab, from an empty folder and one bare machine to a device whose internet traffic leaves by that machine, with the app and nothing else. The recovery key is in no file the app keeps.
