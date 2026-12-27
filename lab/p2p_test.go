@@ -106,11 +106,11 @@ func p2pLinkBetweenHomes(t *testing.T, oneProvider bool) {
 	routerA, routerB := l.Node(homeRouterA), l.Node(homeRouterB)
 	dev, relay, home, inet := l.Node(lab.DeviceA), l.Node(lab.Server1), l.Node(lab.Server2), l.Node(lab.Internet)
 	relay4, site := relay.IPv4(lab.NetServers), inet.IPv4(lab.NetServers)
-	settings := `{"device": {"defaults": {"kill_switch": true}}}`
+	settings := `{"defaults": {"kill_switch": true}}`
 	if oneProvider {
 		openPorts(t, routerA, dev, "provider-a")
 		// Without it the router isn't asked.
-		settings = `{"device": {"defaults": {"kill_switch": true, "allow_local_network": true}}}`
+		settings = `{"defaults": {"kill_switch": true, "allow_local_network": true}}`
 	}
 	const size = 1_000_000
 	inet.Start(t, "socat", "TCP-LISTEN:5001,reuseaddr,fork", fmt.Sprintf("SYSTEM:head -c %d /dev/zero", size))
@@ -292,7 +292,7 @@ func (k *twoDevices) run(t *testing.T) {
 		space.install(t, n, n.Name, envelope)
 		args := []string{}
 		if k.mode == "" {
-			configure(t, n, `{"device": {"defaults": {"kill_switch": true}}}`)
+			configure(t, n, `{"defaults": {"kill_switch": true}}`)
 		} else {
 			args = append(args, "-mode", k.mode)
 		}

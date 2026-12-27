@@ -8,20 +8,21 @@ space: {ipv4: 100.64.0.0/10} # the tests know the nodes' addresses
 
 nodes:
   - name: server-2
-    kind: server
+    lan: false
+    tunnel: false
     endpoints:
       - udp://${SERVER_2_IPV4}:4500
     link_mtu: 1500
     egress: true
   - name: server-1
-    kind: server
+    lan: false
+    tunnel: false
     endpoints:
       - udp://${SERVER_1_IPV4}:4500
     link_mtu: 1500
     ingress: true
     relay: true
   - name: device-a
-    kind: device
 
 paths:
   - [device-a, server-1, server-2]

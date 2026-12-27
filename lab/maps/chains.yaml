@@ -5,7 +5,8 @@
 
 nodes:
   - name: server-ru
-    kind: server
+    lan: false
+    tunnel: false
     endpoints:
       - reality://${RU_IPV4}:443
     reality:
@@ -14,17 +15,20 @@ nodes:
     ingress: true
     relay: true
   - name: server-mid
-    kind: server
+    lan: false
+    tunnel: false
     endpoints:
       - udp://${MID_IPV4}:4500
     relay: true
   - name: server-nl
-    kind: server
+    lan: false
+    tunnel: false
     endpoints:
       - udp://${NL_IPV4}:4500
     egress: true
   - name: server-de
-    kind: server
+    lan: false
+    tunnel: false
     endpoints:
       - reality://${DE_IPV4}:443
     reality:
@@ -33,12 +37,12 @@ nodes:
     ingress: true
     egress: true
   - name: server-us
-    kind: server
+    lan: false
+    tunnel: false
     endpoints:
       - udp://192.0.2.5:4500
     egress: true
   - name: device-a
-    kind: device
 
 paths:
   - [device-a, server-ru, server-mid, server-nl]

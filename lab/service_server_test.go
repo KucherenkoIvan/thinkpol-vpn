@@ -18,13 +18,13 @@ import (
 const serverEgressSpec = `space: {ipv4: 100.64.0.0/10} # the test knows the nodes' addresses
 nodes:
   - name: server-1
-    kind: server
+    lan: false
+    tunnel: false
     endpoints:
       - udp://${SERVER_1_IPV4}:4500
     ingress: true
     egress: true
   - name: device-a
-    kind: device
 
 paths:
   - [device-a, server-1]

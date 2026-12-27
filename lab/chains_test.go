@@ -108,7 +108,7 @@ func TestChains(t *testing.T) {
 		up[n] = startUp(t, n)
 	}
 	space.install(t, devA, "device-a", envelope)
-	configure(t, devA, fmt.Sprintf(`{"device": {"defaults": {"routing_rules": ["cidr:%s/32 -> chain:us", "domain-suffix:us.test -> chain:us"]}}}`, unavailable))
+	configure(t, devA, fmt.Sprintf(`{"defaults": {"routing_rules": ["cidr:%s/32 -> chain:us", "domain-suffix:us.test -> chain:us"]}}`, unavailable))
 	devA.WriteFile(t, "/etc/resolv.conf", osResolvConf(resolver))
 
 	device := devA.Capture(t, "")

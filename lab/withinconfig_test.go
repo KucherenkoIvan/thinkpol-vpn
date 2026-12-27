@@ -27,18 +27,19 @@ func TestAServerDoesNoMoreThanItsConfigAllows(t *testing.T) {
 	build := func(withB bool) ([]byte, string) {
 		b, bPaths := "", ""
 		if withB {
-			b = "\n  - {name: device-b, kind: device}"
+			b = "\n  - {name: device-b}"
 			bPaths = "\n  - [device-b, server-1]\n  - [device-a, server-1, device-b]"
 		}
 		router.WriteFile(t, space.spec, fmt.Appendf(nil, `space: {ipv4: 100.64.0.0/10} # the test knows the nodes' addresses
 nodes:
   - name: server-1
-    kind: server
+    lan: false
+    tunnel: false
     endpoints: ["udp://%[1]s:4500", "reality://%[1]s:443"]
     reality: {target: "%[2]s", server_names: [%[3]s]}
     ingress: true
     relay: true
-  - {name: device-a, kind: device}%[4]s
+  - {name: device-a}%[4]s
 paths:
   - [device-a, server-1]%[5]s
 `, server.IPv4(lab.NetServers), target, lab.CamouflageName, b, bPaths))
@@ -52,7 +53,7 @@ paths:
 	for _, n := range []*lab.Node{server, devA, devB} {
 		space.install(t, n, n.Name, withB)
 	}
-	writePrivate(t, server, configPath, []byte(`{"mode": "server", "server": {"isolation": "supervisor", "ingress": {}}, "transports": {"udp": {}}}`))
+	writePrivate(t, server, configPath, []byte(`{"isolation": "supervisor", "ingress": {}, "transports": {"udp": {}}}`))
 	// held: server-1 runs map version without what its config doesn't list.
 	held := func(version string) {
 		t.Helper()

@@ -54,7 +54,7 @@ func configure(t *testing.T, n *lab.Node, over ...string) {
 	t.Helper()
 	base := `{"mode": "tunnel", "transports": {"reality": {}, "udp": {}, "p2p": {}}}`
 	if strings.HasPrefix(n.Name, "server-") {
-		base = `{"mode": "server", "server": {"isolation": "supervisor", "ingress": {}, "relay": {}, "egress": {}}, "transports": {"reality": {}, "udp": {}, "p2p": {}}}`
+		base = `{"isolation": "supervisor", "ingress": {}, "relay": {}, "egress": {}, "transports": {"reality": {}, "udp": {}, "p2p": {}}}`
 	}
 	var config map[string]any
 	for _, s := range append([]string{base}, over...) {

@@ -8,7 +8,8 @@ space:
 
 nodes:
   - name: server-nl
-    kind: server
+    lan: false
+    tunnel: false
     endpoints:
       - reality://${NL_IPV4}:443
       - udp://${NL_IPV4}:4500
@@ -19,7 +20,8 @@ nodes:
     relay: true
     egress: true
   - name: server-de
-    kind: server
+    lan: false
+    tunnel: false
     endpoints:
       - reality://${DE_IPV4}:443
       - udp://${DE_IPV4}:4500
@@ -29,12 +31,12 @@ nodes:
     ingress: true
     egress: true
   - name: server-us
-    kind: server
+    lan: false
+    tunnel: false
     endpoints:
       - udp://192.0.2.5:4500
     egress: true
   - name: device-a
-    kind: device
     exits: [de]
 
 paths:

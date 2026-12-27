@@ -205,7 +205,7 @@ func killSwitchCrashPosture(k *killSwitchLab) {
 	k.wantTable("off, disconnected", false, false)
 	k.open("off, disconnected")
 
-	configure(t, k.dev, `{"device": {"fail_closed_after_crash": false}}`)
+	configure(t, k.dev, `{"fail_closed_after_crash": false}`)
 	k.dev.MustExec(t, "systemctl", "restart", "thinkpol.service")
 	k.state(tunnelStopped)
 	k.thinkpol("connect")

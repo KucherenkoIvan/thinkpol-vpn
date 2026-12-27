@@ -5,17 +5,18 @@
 
 nodes:
   - name: server-1
-    kind: server
+    lan: false
+    tunnel: false
     endpoints:
       - udp://${SERVER_1_IPV4}:4500
     ingress: true
     relay: true
   - name: server-2
-    kind: server
+    lan: false
+    tunnel: false
     ingress: true
     egress: true
   - name: device-a
-    kind: device
 
 paths:
   - [device-a, server-2]

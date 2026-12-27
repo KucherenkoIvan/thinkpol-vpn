@@ -133,7 +133,7 @@ func meetingSpace(t *testing.T, l *lab.Lab, more string) []*lab.Process {
 	}
 	configure(t, relay, allowed)
 	configure(t, home, allowed)
-	configure(t, dev, `{"device": {"defaults": {"kill_switch": true}}}`)
+	configure(t, dev, `{"defaults": {"kill_switch": true}}`)
 	startUp(t, relay)
 	up := []*lab.Process{startUp(t, home), startUp(t, dev)}
 	waitStatusFor(t, dev, 2*time.Minute, nil, mapApplied(version), activeLink("p2p"), health("ok"))
