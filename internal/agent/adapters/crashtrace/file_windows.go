@@ -1,4 +1,4 @@
-package agent
+package crashtrace
 
 import (
 	"os"
@@ -8,13 +8,13 @@ import (
 
 const noFollow = 0
 
-// fixCrashTraceFile: the file's directory is closed to everyone else.
-func fixCrashTraceFile(*os.File, os.FileInfo) (string, error) { return "", nil }
+// claim: the file's directory is closed to everyone else.
+func claim(*os.File, os.FileInfo) (string, error) { return "", nil }
 
 func linkCount(os.FileInfo) uint64 { return 1 }
 
-// detachStderr also closes f: Windows removes no file its own process holds open.
-func detachStderr(f *os.File) error {
+// detach also closes f: Windows removes no file its own process holds open.
+func detach(f *os.File) error {
 	null, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0)
 	if err != nil {
 		return err

@@ -1,6 +1,6 @@
 //go:build unix
 
-package agent
+package crashtrace
 
 import (
 	"fmt"
@@ -12,9 +12,9 @@ import (
 
 const noFollow = syscall.O_NOFOLLOW
 
-// fixCrashTraceFile is needed because launchd and systemd create the file with
+// claim is needed because launchd and systemd create the file with
 // their own umask, 0644 as a rule. It says what it changed.
-func fixCrashTraceFile(f *os.File, fi os.FileInfo) (string, error) {
+func claim(f *os.File, fi os.FileInfo) (string, error) {
 	var fixed string
 	if st, ok := fi.Sys().(*syscall.Stat_t); ok && int(st.Uid) != os.Geteuid() {
 		if err := f.Chown(os.Geteuid(), os.Getegid()); err != nil {
@@ -41,7 +41,7 @@ func linkCount(fi os.FileInfo) uint64 {
 	return 1
 }
 
-func detachStderr(f *os.File) error {
+func detach(f *os.File) error {
 	null, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0)
 	if err != nil {
 		return err

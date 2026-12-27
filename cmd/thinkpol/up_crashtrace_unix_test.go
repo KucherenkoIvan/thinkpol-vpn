@@ -124,6 +124,9 @@ func TestUpExitsByATraceItCouldNotDrop(t *testing.T) {
 			if code := exitCode(err); code != exitFailure || err == nil || !strings.Contains(err.Error(), "crash trace") {
 				t.Fatalf("up %s: %v, exit %d; want the trace's failure, exit %d", args[0], err, code, exitFailure)
 			}
+			if left, err := os.ReadFile(path); err != nil || len(left) != 0 {
+				t.Errorf("the file that stays holds %q, %v", left, err)
+			}
 		})
 	}
 }

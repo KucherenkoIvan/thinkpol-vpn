@@ -6,23 +6,13 @@ import (
 	"log/slog"
 	"maps"
 	"net"
-	"os"
 	"slices"
 	"sync"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/plugins"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/program"
 	pluginv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/plugin/v1"
-)
-
-const (
-	programsDir = "/run/thinkpol-programs"
-	// programUIDBase is the first program's user and group, above the workers'
-	// (supervisor.DefaultUIDBase).
-	programUIDBase = 2_000_310_000
-	// trialUID is whom a program runs as before it is installed (Plugins.Add): another
-	// user than any that runs in service: in a container a run first ends what its user has.
-	trialUID = programUIDBase - 1
 )
 
 // PluginStatus is a transport's program: running, down for a reason, or neither while
@@ -40,30 +30,16 @@ type programSink interface {
 	programDown(name string, why error)
 }
 
-// programUIDs gives each of the paths' programs a user, by name.
-func programUIDs(paths map[string]string) map[string]uint32 {
-	uids := map[string]uint32{}
-	for i, name := range slices.Sorted(maps.Keys(paths)) {
-		uids[name] = programUIDBase + uint32(i) //nolint:gosec // a file of 64 KiB names no 4 billion
-	}
-	return uids
-}
-
-func programUserIDs(paths map[string]string) []uint32 {
-	return slices.Sorted(maps.Values(programUIDs(paths)))
-}
-
 // runPrograms keeps the programs at paths running until stop, after which nothing of
 // them does. users nil lets nobody around a tunnel.
 func runPrograms(ctx context.Context, paths map[string]string, log *slog.Logger, r *report, users *programUsers, sink programSink) (stop func()) {
 	ctx, cancel := context.WithCancel(ctx)
 	r.programsIdle(paths)
-	_ = os.RemoveAll(programsDir) // a killed thinkpol's: another program may have its user now
+	plugins.ClearRuns()
 	var running sync.WaitGroup
-	for name, uid := range programUIDs(paths) {
-		p := program.Program{Path: paths[name], Dir: programsDir, Log: log.With("transport", name), UID: uid}
+	for name, p := range plugins.Programs(paths, log) {
 		if users != nil {
-			p.Pass = func(on bool) error { return users.pass(ctx, uid, on, log) }
+			p.Pass = func(on bool) error { return users.pass(ctx, p.UID, on, log) }
 		}
 		up := func(dial program.Dial, about *pluginv1.DescribeResponse) error {
 			if err := sink.programUp(ctx, name, dial); err != nil {

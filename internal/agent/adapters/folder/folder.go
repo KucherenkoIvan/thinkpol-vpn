@@ -16,7 +16,7 @@
 //	<cache>/blobs/  a device's lists, each in a file named by its SHA-256 (hex) ([Cache])
 //
 // The node owner's config.json is elsewhere, and the data directory has two more that
-// aren't of the space: crash-trace and plugins/ (package agent).
+// aren't of the space: crash-trace (package crashtrace) and plugins/ (package plugins).
 //
 // `thinkpol up` writes only map.bin (a newer map from a peer; elsewhere if
 // the node's configuration says so), p2p.json, preferences.pb and, on a device, blobs/;

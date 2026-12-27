@@ -127,55 +127,19 @@
 // sets up. The local API serves the ring to root only, since debug lines may
 // quote the map.
 //
-// A device's crash trace is PRD S2's one exception: under a device's
-// service, stderr is [CrashTraceFile] in the data directory, which the
-// service manager opens for each run, appending (package service, "The
-// definitions"). `up` first thing, before anything of the run writes to
-// stderr, makes the file root's and 0600 whatever the manager created it
-// with (service install creates it so; a wider one is fixed and said in
-// the log), and reads what the runs before left there ([TakeCrashTrace]:
-// the head, up to [CrashTraceLimit], as valid UTF-8, cut at a character),
-// cutting the file to that head. The node empties it only once it has the
-// trace ([Node.KeepLastRun], [CrashTrace.Release]): a start that fails
-// before that adds its error after the trace, and the next start reads
-// both, so a crash followed by failing starts isn't lost; the file stays
-// bounded by its head and one run's output. A file with another link isn't
-// read: it is emptied and removed, and the run's stderr goes to the null
-// device ([CrashTrace.Detach]); so does it, without writing to the file,
-// when the file can't be fixed, cut or emptied, which stops the start.
-// The agent's log goes only to the ring, so the file holds what the
-// runtime writes there (a panic's trace, a fatal error's, SIGQUIT's
-// goroutine dump) and the error `up` exits with: nothing on a clean stop
-// (a signal's cancellation is no error, [CleanStop]), and nothing from a
-// kill. Status says the last run crashed (Status.LastRunCrashed), or that
-// its trace wasn't read (Status.LastRunUnreadable), and Diagnostics has
-// the trace, or why, root's only. With no agent to answer, root's diag
-// reads the file itself ([DiagnoseHost]) as it is: the head as a start
-// reads it, never fixed, cut or emptied, and not at all when it isn't a
-// regular file with a single link. A server keeps no trace: right after
-// reading the file, before anything else that can fail, `up` detaches
-// stderr from it (emptied, removed, stderr to the null device) unless the
-// node is known to be a device: its config.json says so (tunnel or
-// network), whatever its map, or it is in no space yet, which only a device
-// can be ([CrashTrace.KeepOnlyOnADevice]). A device
-// mode given only by a flag or by -no-config isn't enough, and a node in a
-// space whose config.json is missing, or one that can't be read as `up` reads
-// it, keeps none, even of the start's own error: `thinkpol config check` says it. A
-// server's start detaches the same way once the node is prepared
-// ([Node.KeepLastRun]), warning that a device's definition runs it, and
-// warns of a crash-trace it finds in its data directory otherwise. A
-// device that detaches (a file it couldn't empty) makes the file anew,
-// root's 0600, so its manager's next start doesn't create it with its
-// own mode.
-// A stderr that isn't the file (a terminal, the journal, a server's
-// service) leaves it alone, and the log goes to stderr as ever. It survives a
-// reboot, unlike the runtime directory (/run on Linux), so a crash just
-// before one is still there, and the manager can open it before the agent
-// has made any directory of its own. A server's workers log at the
-// node's level; only the node owner's space's worker output joins the
-// node's log, line by line, prefixed with its space and sanitized
-// ([Sanitize]), while a guest space's stays in its own ring in the
-// supervisor.
+// A device's crash trace is PRD S2's one exception: `up` first thing, before anything of the
+// run writes to stderr, reads what the runs before left there ([TakeCrashTrace], package
+// crashtrace) and drops it unless config.json says that the node doesn't run closed off, or
+// the machine is in no space yet ([KeepsCrashTrace]): even of the start's own error a node
+// without a config.json, or with one that `up` refuses, keeps none, and `thinkpol config
+// check` says it. The node reports the last run ([Node.KeepLastRun]). Nothing is written on a clean
+// stop ([CleanStop]) or by a kill. Status says that the last run crashed, or that its trace
+// wasn't read; Diagnostics has the trace, or why, root's only, and with no agent to answer,
+// root's diag reads the file itself ([DiagnoseHost]).
+//
+// A server's workers log at the node's level; only the node owner's space's worker output
+// joins the node's log, line by line, prefixed with its space and sanitized ([Sanitize]),
+// while a guest space's stays in its own ring in the supervisor.
 //
 // # One agent per host
 //
@@ -227,9 +191,7 @@
 // `thinkpol kill-switch off` in that state clear none of it: the
 // disconnect reports success (the connection down, as asked, the host
 // left alone); a kill switch toggle is stored and refused as not applied
-// ([KillSwitchNotEnforcedError], `not_applied`). A
-// mismatch is told to no subscriber: no event says it starts or ends
-// (nothing subscribes in production yet), only Status and the log.
+// ([KillSwitchNotEnforcedError], `not_applied`).
 //
 // The host of a node that runs closed off is its own, so what a run without an
 // isolation left there is cleared at start, mismatch or not.
@@ -388,18 +350,6 @@
 // the node's health: its traffic has another path. One that may sleep is in the status
 // only while a link to it is up.
 //
-// # Events
-//
-// What happens to a node is told as typed events ([Event]) to whoever
-// subscribes ([Node.Subscribe]), each once the node's status shows it, on
-// the goroutine that runs the node: removed from the space and back in it,
-// connected, DNS unprotected (`dns_not_protected`), and the route table not
-// enforced (whether an Apply or a rule change failed to put the rules in
-// place or the route table failed to put them back on its own). Each is an
-// edge: a problem is told when the status starts showing it, not on every
-// retry that fails again, and again only once the status said otherwise or
-// the data plane went down.
-//
 // # Joining a space
 //
 // A device whose data directory holds no key, no trust and no map is in no space
@@ -503,8 +453,7 @@
 //   - On a server, the supervisor's nftables tables and the forwarding it
 //     turned on, recorded in /run/thinkpol (package supervisor).
 //
-//archcheck:ports-only until the status, plugins and what serves a space move out of it too
-//archcheck:ignore logic-imports-adapter until TP-386 its ports speak the supervisor's and the firewall's types
+//archcheck:ports-only until the status and what serves a space move out of it too
+//archcheck:ignore logic-imports-adapter until TP-386 its ports speak the supervisor's and the firewall's types, and it picks the adapters of its files itself
 //archcheck:ignore port-bound-outside-root until TP-386 it makes the transports and what p2p needs itself
-//archcheck:ignore logic-reaches-host until plugins, config.json and the crash trace get adapters with TP-406; starting a worker is all system calls
 package agent

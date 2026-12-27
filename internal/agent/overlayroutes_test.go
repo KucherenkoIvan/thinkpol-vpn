@@ -351,6 +351,8 @@ func TestAnOverlayScopeDevicePublishesTheSpacesResolverAlone(t *testing.T) {
 		if got.Supplemental {
 			t.Errorf("with all the routes the system was given %+v", got)
 		}
-		b.events.are(t, Event{EventConnected, 1}, Event{EventConnected, 2}, Event{EventDNSUnprotected, 2})
+		if !b.node.Status().DNSUnprotected {
+			t.Error("another VPN's resolver takes every name, and the status doesn't say so")
+		}
 	})
 }

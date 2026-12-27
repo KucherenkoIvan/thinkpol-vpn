@@ -534,8 +534,7 @@ func TestServerStopsTheSpaceWhileRemoved(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := newTestSpace(t)
 		sup := &fakeSupervisor{}
-		heard := newHeardEvents(t)
-		r := runServerSpacesIn(t, s, sup, func(ss *serverSpaces) { ss.events = heard.add })
+		r := runServerSpaces(t, s, sup)
 		soon(t, func() bool { _, _, n := sup.last(); return n == 1 })
 		r.maps <- s.buildWithout(t, 2, s.a)
 		soon(t, func() bool { _, _, n := sup.last(); return n == 2 })
@@ -543,7 +542,6 @@ func TestServerStopsTheSpaceWhileRemoved(t *testing.T) {
 			t.Fatalf("still serving %+v on %+v", sp, ls)
 		}
 		r.maps <- s.build(t, 3)
-		heard.are(t, Event{EventRemovedFromSpace, 2}, Event{EventBackInSpace, 3})
 		soon(t, func() bool { sp, _, _ := sup.last(); return len(sp) == 1 })
 	})
 }
@@ -747,21 +745,24 @@ func TestServeSpace(t *testing.T) {
 		_, reg := memoryRegistry(t)
 		base := n.dataPlane(t, reg, NodeKeys{}, nil)
 		base.tuning.dnsPort, base.tuning.dnsListen = freePort(t), netip.MustParseAddr("127.0.0.1")
-		running := make(chan struct{}, 1)
-		base.events = func(Event) { running <- struct{}{} }
 		done := make(chan error, 1)
 		go func() { done <- serveSpace(base.Log, base)(n.ctx, sess.Session) }()
-		<-running
-		if a := askTheResolver(t, base.tuning.dnsPort); a != x.answer {
-			t.Fatalf("the resolver's answer came from %v, want the first config's %v", a, x.answer)
-		}
-		sess.config <- config(2, y.address)
 		// Nothing tells when the running resolver took them but its answers.
-		for start := time.Now(); askTheResolver(t, base.tuning.dnsPort) != y.answer; {
-			if time.Since(start) > 10*time.Second {
-				t.Fatal("the resolver never asked the later config's upstream")
+		asks := func(up *testUpstream) {
+			t.Helper()
+			for start := time.Now(); ; {
+				a, err := resolverAnswer(base.tuning.dnsPort)
+				if a == up.answer {
+					return
+				}
+				if time.Since(start) > 10*time.Second {
+					t.Fatalf("the resolver answers %v, %v, want %v", a, err, up.answer)
+				}
 			}
 		}
+		asks(x)
+		sess.config <- config(2, y.address)
+		asks(y)
 		n.stop()
 		if err := <-done; err != nil {
 			t.Fatal(err)

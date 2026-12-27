@@ -65,6 +65,7 @@ A new business word enters this page in the commit that brings it into the code.
 | **Split tunnel** | which internet traffic goes into the space in mode `tunnel`: what the space's rules say, everything, or all but domestic | |
 | **Kill switch** | while it is on and the node isn't connected, nothing leaves the machine but thinkpol's own traffic | leak guard |
 | **Leak guard** | while the node is connected, no program gets around the tunnel | kill switch |
+| **Crash trace** | what the last run wrote as it crashed, or the error it ended with; only a member's node keeps one | log |
 | **Connect**, **disconnect** | turn the connection on and off; the service keeps running | start, quit |
 | **Start**, **quit** | start and end the service; quit turns the kill switch off first | connect, disconnect |
 
