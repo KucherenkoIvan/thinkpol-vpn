@@ -1,0 +1,34 @@
+---
+id: TP-378
+title: "Devices use a direct way to a server behind a home router"
+milestone: M5
+area: agent, supervisor, builder, lab
+stream: core
+repo: thinkpol-vpn
+size: L
+depends_on: [TP-377]
+refs: [N4, S4, docs/design/overlay.md#direct-paths-hole-punching]
+needs_human: null
+owner: agent-direct-core
+branch: tp-378-direct-ways
+---
+
+## Goal
+With `direct` in a link's transports, a device's traffic to that server and to everything behind it goes straight there, and falls back to the relay when that fails. The member does nothing.
+
+## Decisions
+- Direct ways are on where the space's admin lists `direct` for a link, and nowhere by default: they show each end the other's real address, and the provider unknown UDP between two homes.
+- The two ends exchange addresses over the overlay service that already hands out maps and lists, so nobody in between reads them. A machine answers only one the map gives it a `direct` link with.
+- An address learned from the far end never becomes a way out for other programs. Only thinkpol's own socket uses it; UDP only, no port below 1024, none of the space's or the machine's own networks, a handful at a time, gone with the attempt or the link.
+- A server's worker still can't reach addresses of its choosing at will: the supervisor grants the learned ones, checks them the same way and limits how many and how often.
+- In LAN mode beside another VPN the direct link leaves by the physical network too.
+
+## Won't handle
+- With the kill switch on and allow-LAN off the router isn't asked for a port.
+- Two devices with each other: the next ticket.
+
+## Done when
+In the lab, with two home routers behind one provider's NAT and with two providers: a device reaches a server behind the other router directly; a download through it doesn't touch the relay; cutting the direct way moves traffic to the relay within the time any dead link takes, and it comes back later; with the kill switch on nothing else gets out by the learned address; and a server's worker can't send to an address it wasn't granted.
+
+## Log
+- 2026-12-27 created in in-progress, owner: agent-direct-core, branch: tp-378-direct-ways
