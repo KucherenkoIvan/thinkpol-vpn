@@ -278,8 +278,12 @@ func home(t *testing.T) (w *world, a, b *end, l transport.Listener) {
 
 func TestFailuresSpaceTheAttemptsOut(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		_, a, b, _ := home(t)
-		b.refuse = true
+		_, internet := newWorld(t)
+		sv := newServer(t, internet)
+		one, other := internet.behind("198.51.100.1"), internet.behind("198.51.100.2")
+		one.up.perDestination, other.up.perDestination = true, true // the far end answers, and no way opens
+		a, b := newEnd(t, one, "10.1.0.2", sv), newEnd(t, other, "10.2.0.2", sv)
+		pair(t, a, b)
 		fails := func() (attempted bool) {
 			before := a.asked
 			if _, err := a.dial(context.Background()); err == nil {
@@ -313,6 +317,48 @@ func TestFailuresSpaceTheAttemptsOut(t *testing.T) {
 			t.Error("not tried at once on another network")
 		}
 	})
+}
+
+// A far end that is off, asleep or on an older map says no for an hour, and
+// then is ready.
+func TestAFarEndThatCouldNotBeAskedIsAskedAgainSoon(t *testing.T) {
+	tests := map[string]func(ctx context.Context) error{
+		"it refuses":      func(context.Context) error { return errNoLink },
+		"it says nothing": func(ctx context.Context) error { <-ctx.Done(); return ctx.Err() },
+	}
+	for name, unready := range tests {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				w, a, b, l := home(t)
+				// Doubled waits would have it asked after 61 minutes, and then after 91.
+				ready, asked := time.Now().Add(65*time.Minute), 0
+				a.o.Tunnel = courierFunc(func(ctx context.Context, r Request) (Answer, error) {
+					asked++
+					if time.Now().Before(ready) {
+						return Answer{}, unready(ctx)
+					}
+					return b.Answer(ctx, a.id, r)
+				})
+				const every = 5 * time.Second // the path layer's
+				for {
+					la, err := a.dial(context.Background())
+					if err == nil {
+						lb := carries(t, la, l, a.id)
+						_, _ = la.Close(), lb.Close()
+						break
+					}
+					if late := time.Since(ready); late > 2*time.Minute+tunnelFor+every {
+						t.Fatalf("no link %v after the far end was ready", late)
+					}
+					bubble.Pass(every)
+				}
+				if asked > 35 {
+					t.Errorf("asked %d times", asked)
+				}
+				w.nothingLeft(1, a, b)
+			})
+		})
+	}
 }
 
 func TestWithoutATunnelNothingIsCounted(t *testing.T) {
