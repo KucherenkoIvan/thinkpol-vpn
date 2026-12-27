@@ -8,8 +8,8 @@ repo: thinkpol-admin
 size: M
 depends_on: [TP-394]
 refs: [docs/design/glossary.md#joining-and-the-map]
-owner: ""
-branch: ""
+owner: agent-tp-398
+branch: tp-398-canvas-read-model
 ---
 
 ## Goal
@@ -32,3 +32,4 @@ No query and nothing it calls takes a `Space`, no adapter makes a domain error, 
 
 ## Log
 - 2026-12-27 created in backlog
+- 2026-12-27 backlog → in-progress — owner: agent-tp-398, branch: tp-398-canvas-read-model
