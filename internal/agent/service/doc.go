@@ -188,7 +188,7 @@
 // logs only to its ring there (package agent), so the file holds the
 // last run's crash, nothing more (PRD S2's device exception). A server's
 // sets no stderr: launchd's goes nowhere on disk, systemd's to the
-// journal (RESIDUAL-RISKS.md RR40). Neither sets stdout (StandardOutPath,
+// journal. Neither sets stdout (StandardOutPath,
 // StandardOutput): the agent writes nothing there. Install picks the
 // definition by the mode the node will run in ([Installer].Prepare,
 // agent.PrepareService: config.json's mode, tunnel and lan a device's, a

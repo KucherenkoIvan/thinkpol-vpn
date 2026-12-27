@@ -146,7 +146,7 @@ func TestTheSystemdUnitRunsTheAgentAndRestartsIt(t *testing.T) {
 			}
 			// The agent makes /run/thinkpol itself: systemd's would delete
 			// the host lock's inode when the unit stops (package agent). A
-			// server's stderr stays the journal (RR40), stdout everyone's.
+			// server's stderr stays the journal, stdout everyone's.
 			unset := []string{"RuntimeDirectory", "RuntimeDirectoryPreserve", "Environment", "EnvironmentFile", "StandardOutput"}
 			if tc.crashTrace == "" {
 				unset = append(unset, "StandardError")

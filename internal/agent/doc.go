@@ -123,9 +123,9 @@
 // and the log goes only to the ring ([CrashTrace.LogOutput]), as it does
 // under `up -service` whenever stderr is any other regular file. Under
 // systemd a server's stderr is the journal, which keeps the log on disk
-// unless the journal is volatile: nothing sets that yet (provisioning
-// will, TP-038; RESIDUAL-RISKS.md RR40). The local API serves the ring to
-// root only, since debug lines may quote the map.
+// unless the journal is volatile, as the admin app makes it on a machine it
+// sets up. The local API serves the ring to root only, since debug lines may
+// quote the map.
 //
 // A device's crash trace is PRD S2's one exception: under a device's
 // service, stderr is [CrashTraceFile] in the data directory, which the

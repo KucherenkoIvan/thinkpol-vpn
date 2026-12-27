@@ -200,6 +200,12 @@ func TestAMachineIsSetUpOverSSH(t *testing.T) {
 		if journalctl -D /var/log/journal -u thinkpol.service -o cat -q | grep .; then exit 1; fi
 		if grep -rl 'map applied' /var/log /var/tmp /tmp; then exit 1; fi`)
 	noSpaceKeys(t, admin, machine)
+
+	machine.MustExec(t, "sh", "-ec", "rm /etc/ssh/ssh_host_* && ssh-keygen -A && systemctl restart ssh && pkill -f 'sshd: root'")
+	do("connect", bare)
+	if m := see("another machine there", func(m adminMachine) bool { return m.Stage == "refused" }); m.Says != "its host key has changed" {
+		t.Errorf("%+v", m)
+	}
 }
 
 func changedLines(before, after string) string {

@@ -434,9 +434,9 @@ Both exit 0. `thinkpol help | less` works, but `thinkpol status -h | less` doesn
 
 ### F15. PRD S2 and the systemd journal
 
-Under systemd the agent's stderr goes to the journal, which is on disk unless volatile. `service install` doesn't change that: S2 gives it to provisioning, at M4 (RR40). TP-141 adds a deliberate on-disk exception for devices.
+Under systemd the agent's stderr goes to the journal, which is on disk unless volatile. `service install` doesn't change that: S2 gives it to the admin app, which sets it on a machine it sets up (TP-038). TP-141 adds a deliberate on-disk exception for devices.
 
-- **Suggested verdict: keep** (already tracked as RR40). Note in S2's amendment (TP-141) that the journal is a separate, known gap.
+- **Suggested verdict: keep** . The gap closed with TP-038.
 
 ### F16. Status rendering nits
 
@@ -530,4 +530,4 @@ Easy to redesign later, in the owner's words.
 
 ### The other findings (F9–F21)
 
-The suggested verdicts stand: the orchestrator proposed them and the owner didn't object. F13 keep, but `Connect` and `SetRulePreset` return the status together with the warning. F15 keep (RR40). F17 keep exit 0, and print the group line only when the group exists. F18 keep. All others change as suggested. F21 is settled by the above; the answers are written into TP-111, TP-141, TP-133 and TP-140.
+The suggested verdicts stand: the orchestrator proposed them and the owner didn't object. F13 keep, but `Connect` and `SetRulePreset` return the status together with the warning. F15 keep. F17 keep exit 0, and print the group line only when the group exists. F18 keep. All others change as suggested. F21 is settled by the above; the answers are written into TP-111, TP-141, TP-133 and TP-140.
