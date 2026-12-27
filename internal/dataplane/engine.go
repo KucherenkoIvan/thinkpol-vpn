@@ -270,6 +270,12 @@ func hostPrefixes(addrs []netip.Addr) []netip.Prefix {
 // of the new section and the rest of the previous one. Applying the same
 // section again, or a newer one, converges.
 func (e *Engine) Apply(ctx context.Context, s netmap.Section) error {
+	return e.ApplyPicked(ctx, s, netmap.NodeID{})
+}
+
+// ApplyPicked is Apply that also tries the first endpoints of the link to node at
+// once (path.Node.TryPreferred); zero is no node.
+func (e *Engine) ApplyPicked(ctx context.Context, s netmap.Section, node netmap.NodeID) error {
 	e.serial.Lock()
 	defer e.serial.Unlock()
 	e.mu.Lock()
@@ -277,6 +283,7 @@ func (e *Engine) Apply(ctx context.Context, s netmap.Section) error {
 	if e.closed {
 		return ErrEngineClosed
 	}
+	e.node.TryPreferred(path.NodeID(node))
 	return e.applyLocked(ctx, s)
 }
 

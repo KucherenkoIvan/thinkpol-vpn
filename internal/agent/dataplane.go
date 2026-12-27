@@ -224,16 +224,16 @@ type connectRequest struct {
 	done chan<- error
 }
 
-// rulesRequest changes a device's own rules, its route scope or, with transports,
-// which transport goes first to a relay. The goroutine that runs the device calls
+// rulesRequest changes a device's own rules, its route scope or, with relay,
+// which transport goes first to it. The goroutine that runs the device calls
 // take once it has the request (a stopped node's caller calls it instead): take
 // stores the choice and returns what the device now runs with, or fails having
 // changed nothing. done must have room for take's error or what enforcing the choice
 // said.
 type rulesRequest struct {
-	take       func() (DeviceSettings, error)
-	transports bool
-	done       chan<- error
+	take  func() (DeviceSettings, error)
+	relay netmap.NodeID
+	done  chan<- error
 }
 
 type runner struct {
@@ -626,8 +626,8 @@ func (r *runner) takeRules(ctx context.Context, req rulesRequest) error {
 	case s.RouteScope != r.dp.RouteScope:
 		err = r.changeScope(ctx, s.RouteScope)
 	case r.engine == nil:
-	case req.transports:
-		r.apply(ctx) // logged, retried and in the status
+	case req.relay != (netmap.NodeID{}):
+		r.apply(ctx, req.relay) // logged, retried and in the status
 	default:
 		r.dp.report.set(func(p *report) { p.switching = choiceOf(s.Rules) })
 		err = r.layOutRules()
@@ -834,7 +834,7 @@ func (r *runner) retry(ctx context.Context) {
 	case TunnelRetrying:
 		r.tryStart(ctx)
 	case TunnelRunning:
-		r.apply(ctx)
+		r.apply(ctx, netmap.NodeID{})
 	}
 }
 
@@ -861,7 +861,7 @@ func (r *runner) next(ctx context.Context, envelope []byte) {
 	case TunnelRemoved, TunnelRetrying:
 		r.tryStart(ctx)
 	case TunnelRunning:
-		r.apply(ctx)
+		r.apply(ctx, netmap.NodeID{})
 	}
 }
 
@@ -887,10 +887,11 @@ func (r *runner) startResumed(ctx context.Context) error {
 	return nil
 }
 
-// A successful Apply also lays out rules whose layout failed (rulesPending).
-func (r *runner) apply(ctx context.Context) {
+// A successful Apply also lays out rules whose layout failed (rulesPending). picked
+// is the relay a transport was just picked for, if one was.
+func (r *runner) apply(ctx context.Context, picked netmap.NodeID) {
 	r.followP2P(r.engine)
-	if err := r.engine.Apply(ctx, withPicked(r.follow.section, r.dp.Transports)); err != nil {
+	if err := r.engine.ApplyPicked(ctx, withPicked(r.follow.section, r.dp.Transports), picked); err != nil {
 		r.retryAt = time.Now().Add(r.dp.tuning.retryAfter)
 		failed := failedApply{version: r.follow.cur.Header().Version, step: r.engine.Status().LastApplyError}
 		level := slog.LevelWarn

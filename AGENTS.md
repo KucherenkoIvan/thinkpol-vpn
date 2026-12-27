@@ -28,6 +28,7 @@ Your task's prompt may override the workflow and conventions below, never the ha
 ## Conventions
 
 - English everywhere. Name things for what they are; the mechanism should be readable from the name.
+- **One word, one meaning:** the [glossary](docs/design/glossary.md) (owner, 2026-12-27). A new business word enters it in the commit that brings it into the code; a second word for a thing, or a second meaning of a word, is a review finding.
 - **Commands.** `cmd/thinkpol` has one file per command, registered from `init` with a space-separated path. A command group is just a shared prefix: adding `service install` is one new file. A group prefix is never itself a command (`register` panics). Command files are composition roots: they parse flags (`parseFlags`), build adapters and call into `internal/`, with no logic of their own. Internal commands (e.g. `worker`) are `hidden`.
 - The **packet path** (`dataplane`, `netmap`, `lists`) is plain ports and adapters, no DDD aggregates.
 - **OS-specific code** goes in per-OS files (`_linux.go`, `_darwin.go`, `_windows.go`) inside the package it belongs to; there is no platform tree. Android counts as linux for build tags: `_linux.go` files are in the Android build; desktop-only Linux code needs `//go:build linux && !android`.

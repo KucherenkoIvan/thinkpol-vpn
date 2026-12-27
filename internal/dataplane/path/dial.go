@@ -71,6 +71,8 @@ type dialLoop struct {
 	started   int64         // n.now() when the loop started
 	failed    atomic.Bool   // a dial attempt has failed since started
 	redials   atomic.Uint64 // fresh connections dialed for a degraded one
+	replaced  atomic.Bool   // by a loop that takes over the link
+	left      chan *link    // to that loop: the link, if one carried; closed as this one ends
 
 	// Only the loop touches these.
 	cooldowns []cooldown // per endpoint
@@ -84,27 +86,61 @@ type cooldown struct {
 	redialAt int64 // Options.RedialInterval after its last dial
 }
 
-func (n *Node) startDial(id NodeID, eps []Endpoint) *dialLoop {
+// startDial's loop takes over the link of before, if any, which ends.
+func (n *Node) startDial(id NodeID, eps []Endpoint, before *dialLoop) *dialLoop {
 	ctx, cancel := context.WithCancel(n.ctx)
 	d := &dialLoop{
 		node: n, id: id, endpoints: eps, ctx: ctx, stop: cancel, started: n.now(),
-		cooldowns: make([]cooldown, len(eps)),
+		cooldowns: make([]cooldown, len(eps)), left: make(chan *link, 1),
 	}
-	n.spawn(d.run)
+	if before != nil {
+		d.failed.Store(before.failed.Load())
+		before.replaced.Store(true)
+		before.stop()
+	}
+	n.spawn(func() { d.run(before) })
 	return d
 }
 
-func (d *dialLoop) run() {
+// takeOver returns the link before carried the traffic on, nil without one.
+func (d *dialLoop) takeOver(before *dialLoop) *link {
+	if before == nil {
+		return nil
+	}
+	l := <-before.left
+	if l == nil {
+		return nil
+	}
+	used := before.endpoints[l.endpoint.Load()]
+	i := slices.IndexFunc(d.endpoints, func(e Endpoint) bool { return sameEndpoint(e, used) })
+	if i < 0 {
+		l.close(noLongerDialed, nil)
+		return nil
+	}
+	l.endpoint.Store(int32(i)) //nolint:gosec // a map's list is short
+	d.node.linksChanged()
+	return l
+}
+
+func (d *dialLoop) run(before *dialLoop) {
+	defer close(d.left)
 	o := &d.node.opts
 	backoff, at := o.RedialMin, 0
-	for d.ctx.Err() == nil {
-		l, err := d.open(d.ctx, at)
+	// A link taken over is checked at once: a preferred endpoint may be tried.
+	l, check := d.takeOver(before), time.Duration(0)
+	for l != nil || d.ctx.Err() == nil {
+		var err error
+		if l == nil {
+			l, err = d.open(d.ctx, at)
+			check = jitter(checkEvery)
+		}
 		// Every endpoint in turn, cooling down or not: nothing carries.
 		next := (at + 1) % len(d.endpoints)
 		if err == nil {
-			next = d.after(d.carry(l))
+			next = d.after(d.carry(l, check))
 			backoff, d.failures = o.RedialMin, 0
 		}
+		l = nil
 		next, wait := d.due(next, jitter(backoff))
 		if err != nil && d.ctx.Err() == nil {
 			d.failed.Store(true)
@@ -215,23 +251,30 @@ func (d *dialLoop) cool(i int) {
 	c.until = d.node.now() + int64(jitter(wait))
 }
 
-// carry keeps the traffic on l, or on what replaces it, until that link closes,
-// and returns the endpoint it was on. No link of the loop's is open then.
-func (d *dialLoop) carry(l *link) int {
-	check := time.NewTimer(jitter(checkEvery))
+// carry keeps the traffic on l, or on what replaces it, until that link closes or
+// goes to the loop that replaces this one, and returns the endpoint it was on. No
+// link of the loop's is open then. first is the wait before the first check.
+func (d *dialLoop) carry(l *link, first time.Duration) int {
+	check := time.NewTimer(first)
 	defer check.Stop()
 	for {
 		select {
 		case <-l.done:
-			d.cool(l.endpoint)
-			return l.endpoint
+			i := int(l.endpoint.Load())
+			d.cool(i)
+			return i
 		case <-d.ctx.Done():
-			l.close(noLongerDialed, nil)
-			return l.endpoint
+			i := int(l.endpoint.Load())
+			if d.replaced.Load() {
+				d.left <- l
+			} else {
+				l.close(noLongerDialed, nil)
+			}
+			return i
 		case <-check.C:
 		}
 		if d.node.now()-l.upSince.Load() >= int64(coolMax) {
-			d.cooldowns[l.endpoint].failures = 0
+			d.cooldowns[l.endpoint.Load()].failures = 0
 		}
 		h := l.pullHealth()
 		if h.Health == transport.Down {
@@ -240,7 +283,7 @@ func (d *dialLoop) carry(l *link) int {
 		}
 		if !l.until.IsZero() && time.Until(l.until) <= previousEndsEarly {
 			old := l
-			if l = d.move(old, old.endpoint, "its previous credential ends"); l == old {
+			if l = d.move(old, int(old.endpoint.Load()), "its previous credential ends"); l == old && d.ctx.Err() == nil {
 				l.close("its previous credential ended", nil)
 			}
 		} else if i, why := d.better(l, h); why != "" {
@@ -255,10 +298,10 @@ func (d *dialLoop) carry(l *link) int {
 // end's listener and the credential, and a datagram listener keeps one link per
 // credential.
 func (d *dialLoop) better(l *link, h transport.Report) (int, string) {
-	now := d.node.now()
-	for i, e := range d.endpoints[:l.endpoint] {
+	now, at := d.node.now(), int(l.endpoint.Load())
+	for i, e := range d.endpoints[:at] {
 		// l's endpoint too must be ready for a dial: it is the way out if the new link dies.
-		if e.Transport != l.transport && now >= max(d.cooldowns[i].until, d.cooldowns[i].redialAt, d.cooldowns[l.endpoint].redialAt) {
+		if e.Transport != l.transport && now >= max(d.cooldowns[i].until, d.cooldowns[i].redialAt, d.cooldowns[at].redialAt) {
 			return i, "back to a preferred endpoint"
 		}
 	}
@@ -272,7 +315,7 @@ func (d *dialLoop) better(l *link, h transport.Report) (int, string) {
 	}
 	d.redialed = append(d.redialed, now+rand.N(int64(o.MinWait)/4+1)) //nolint:gosec // timing spread, not a secret
 	d.redials.Add(1)
-	return l.endpoint, "the old connection was " + h.String()
+	return at, "the old connection was " + h.String()
 }
 
 // move opens a link to endpoint i, moves the traffic to it and closes old after
@@ -299,7 +342,7 @@ func (d *dialLoop) move(old *link, i int, why string) *link {
 		return old
 	}
 	old.nb.moveTo(l, old)
-	n.opts.Log.Info("link moved", append(l.logAttrs(n.now()), "from_transport", old.transport, "from_endpoint", old.endpoint, "from_local_port", old.localPort, "why", why)...)
+	n.opts.Log.Info("link moved", append(l.logAttrs(n.now()), "from_transport", old.transport, "from_endpoint", old.endpoint.Load(), "from_local_port", old.localPort, "why", why)...)
 	t := time.NewTimer(overlap + n.wakeupLimit(l.transport))
 	defer t.Stop()
 	select {
