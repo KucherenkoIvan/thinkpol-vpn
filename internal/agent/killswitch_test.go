@@ -736,7 +736,7 @@ func TestAToggleWhileTheMapMakesADeviceAServerIsNotApplied(t *testing.T) {
 // A map that moves a waiting device into or out of mismatch brings the
 // kill switch's status along with it, not at the next re-apply
 // (killSwitchReapply): Status never shows the mismatch and a kill switch
-// status from the other role together.
+// status from before it together.
 func TestTheKillSwitchStatusFollowsAMismatchAtOnce(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := newTestSpace(t)

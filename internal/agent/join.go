@@ -763,9 +763,9 @@ func savePreferences(dir string, f joinFile) error {
 	if err != nil {
 		return err
 	}
-	p.Mode = preferencesv1.Mode_MODE_LAN.Enum()
+	p.Mode = preferencesv1.RouteScope_ROUTE_SCOPE_LAN.Enum()
 	if f.Tunnel {
-		p.Mode, p.KillSwitch = preferencesv1.Mode_MODE_TUNNEL.Enum(), &f.KillSwitch
+		p.Mode, p.KillSwitch = preferencesv1.RouteScope_ROUTE_SCOPE_TUNNEL.Enum(), &f.KillSwitch
 	}
 	data, err := proto.Marshal(p)
 	if err != nil {

@@ -77,16 +77,15 @@
 // Without a config.json `up` doesn't start (78), and says what to run.
 // With -no-config, refused beside a file, it runs on the flags over the
 // built-in defaults, resolved from a document of them by the same code
-// (builtinConfig): a tunnel device with both transports, or with -mode
-// server a server, which must still be given its roles and transports.
+// (builtinConfig): mode tunnel with every transport, or with -isolation a node
+// that runs closed off, which must still be given its transports.
 // `config init` ([InitConfig]) resolves the same document under its few
-// flags (-mode, -roles, -transports, -isolation: up's, two of them under
-// shorter names), and writes the result out whole, every key that has a
+// flags (-mode, -isolation, -allow, -transports: up's), and writes the result out whole, every key that has a
 // default shown, so it never replaces a file or, on Unix, where it is linked
 // into place, leaves a part of one. `config check` reads the file and the
 // flags with up's own code, so the two refuse the same. What else reads the settings
 // reads them the same way, with no flag given (readOwnerSettings): rollback's next start, the crash trace's device
-// check, [PrepareService]. The check that a container's server runs in one is the
+// check, [PrepareService]. The check that a node with container isolation runs in one is the
 // host's: up's supervisor makes it, and config check too ([CheckIsolation]).
 //
 // Each transport's options object is its plugin's: core checks the file
@@ -287,7 +286,7 @@
 // no section for the node) and retrying (meant to be up, but a start failed:
 // it starts again after [RetryAfter], on a newer map, or on a Connect). A
 // move its state can't make is refused, logged as a bug, and leaves it
-// where it was. Running says nothing of whether a relay answers:
+// where it was. Running says nothing of whether an entry node answers:
 // [Status.Reach] does.
 //
 // [Node.Connect] and [Node.Disconnect] (the local API's) bring a device's
@@ -348,9 +347,9 @@
 // ([Node.SetSplitTunnel], [Node.SetExit]) is taken by the goroutine that runs
 // the data plane: it stores the choice in [PreferencesFile], hands it to the
 // engine ([dataplane.Engine.SetRules]) at once, and only then has Status show
-// it. A relay's transports ([Node.SetTransports]) go the same way, but as an Apply
+// it. An entry node's transports ([Node.SetTransports]) go the same way, but as an Apply
 // of the section without what the member ruled out (transportChoices), whose
-// failure is retried as a map's is and not returned. Turning off the last relay
+// failure is retried as a map's is and not returned. Turning off the last entry node
 // that is on is a Disconnect instead. With no data plane running
 // (the node waits for a section, or stopped) it is stored and shown, and
 // the next start takes it (a stopped node says [ErrNotRunning], as a kill

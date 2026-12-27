@@ -785,7 +785,7 @@ message Status {
   string agent_version = 20;
   // The member's choice, else config.json's; unspecified on a node that runs
   // closed off.
-  Mode mode = 21;
+  Mode mode = 31;
   // How many entry nodes answer, while the data plane is up.
   Reach reach = 22;
   // Why a ready worker's data plane isn't shown: "no_answer" (it gave
@@ -805,10 +805,9 @@ message Status {
   repeated AddressRule address_rules = 28;
   // The nodes this one links to itself, but for those that may sleep, whether or
   // not it is connected; how each link does is DataPlane.neighbors', by node_id.
-  repeated EntryNode entry_nodes = 29;
+  repeated EntryNode entry_nodes = 32;
 
-  // Said whether the node was a device or a server.
-  reserved 1;
+  reserved 1, 21, 29;
 }
 
 // Exit is a way out to the internet: a chain, which ends at an exit node.

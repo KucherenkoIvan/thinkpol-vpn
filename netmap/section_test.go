@@ -146,7 +146,7 @@ func TestReaderChecksOverlayAddresses(t *testing.T) {
 }
 
 // TestRoutesNeedRelay: relaying is explicit. A reader refuses a section
-// with routes whose node has no relay role, a server's included.
+// with routes whose node has relay off.
 func TestRoutesNeedRelay(t *testing.T) {
 	f := newFixture(t, 2, 1) // 0 entry (relays), 1 exit, 2 device
 	h := Header{SpaceID: f.contents.SpaceID, Version: 1}
@@ -183,6 +183,6 @@ func TestRoutesNeedRelay(t *testing.T) {
 	f.contents.Recipients[0].Section.Node.Relay = true
 	f.contents.Recipients[2].Section.Node.Relay = true
 	if _, err := Build(f.signing, f.contents); err == nil {
-		t.Error("Build gave a device the relay role")
+		t.Error("Build gave a node with tunnel on relay")
 	}
 }

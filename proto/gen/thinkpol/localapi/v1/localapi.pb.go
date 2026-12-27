@@ -4721,7 +4721,7 @@ type Status struct {
 	AgentVersion string `protobuf:"bytes,20,opt,name=agent_version,json=agentVersion,proto3" json:"agent_version,omitempty"`
 	// The member's choice, else config.json's; unspecified on a node that runs
 	// closed off.
-	Mode Mode `protobuf:"varint,21,opt,name=mode,proto3,enum=thinkpol.localapi.v1.Mode" json:"mode,omitempty"`
+	Mode Mode `protobuf:"varint,31,opt,name=mode,proto3,enum=thinkpol.localapi.v1.Mode" json:"mode,omitempty"`
 	// How many entry nodes answer, while the data plane is up.
 	Reach *Reach `protobuf:"bytes,22,opt,name=reach,proto3" json:"reach,omitempty"`
 	// Why a ready worker's data plane isn't shown: "no_answer" (it gave
@@ -4741,7 +4741,7 @@ type Status struct {
 	AddressRules []*AddressRule `protobuf:"bytes,28,rep,name=address_rules,json=addressRules,proto3" json:"address_rules,omitempty"`
 	// The nodes this one links to itself, but for those that may sleep, whether or
 	// not it is connected; how each link does is DataPlane.neighbors', by node_id.
-	EntryNodes    []*EntryNode `protobuf:"bytes,29,rep,name=entry_nodes,json=entryNodes,proto3" json:"entry_nodes,omitempty"`
+	EntryNodes    []*EntryNode `protobuf:"bytes,32,rep,name=entry_nodes,json=entryNodes,proto3" json:"entry_nodes,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -6917,7 +6917,7 @@ const file_thinkpol_localapi_v1_localapi_proto_rawDesc = "" +
 	" \x01(\bR\vnodeWritten\"/\n" +
 	"\x05Space\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x16\n" +
-	"\x06active\x18\x02 \x01(\bR\x06active\"\xe8\n" +
+	"\x06active\x18\x02 \x01(\bR\x06active\"\xf4\n" +
 	"\n" +
 	"\x06Status\x12\x1c\n" +
 	"\tisolation\x18\x1e \x01(\tR\tisolation\x12\x19\n" +
@@ -6946,7 +6946,7 @@ const file_thinkpol_localapi_v1_localapi_proto_rawDesc = "" +
 	"\vkill_switch\x18\x13 \x01(\v2 .thinkpol.localapi.v1.KillSwitchR\n" +
 	"killSwitch\x12#\n" +
 	"\ragent_version\x18\x14 \x01(\tR\fagentVersion\x12.\n" +
-	"\x04mode\x18\x15 \x01(\x0e2\x1a.thinkpol.localapi.v1.ModeR\x04mode\x121\n" +
+	"\x04mode\x18\x1f \x01(\x0e2\x1a.thinkpol.localapi.v1.ModeR\x04mode\x121\n" +
 	"\x05reach\x18\x16 \x01(\v2\x1b.thinkpol.localapi.v1.ReachR\x05reach\x12(\n" +
 	"\x10data_plane_error\x18\x17 \x01(\tR\x0edataPlaneError\x12?\n" +
 	"\aplugins\x18\x18 \x03(\v2%.thinkpol.localapi.v1.TransportPluginR\aplugins\x12\x1d\n" +
@@ -6955,8 +6955,8 @@ const file_thinkpol_localapi_v1_localapi_proto_rawDesc = "" +
 	"\x05exits\x18\x1a \x03(\v2\x1a.thinkpol.localapi.v1.ExitR\x05exits\x12\x12\n" +
 	"\x04exit\x18\x1b \x01(\tR\x04exit\x12F\n" +
 	"\raddress_rules\x18\x1c \x03(\v2!.thinkpol.localapi.v1.AddressRuleR\faddressRules\x12@\n" +
-	"\ventry_nodes\x18\x1d \x03(\v2\x1f.thinkpol.localapi.v1.EntryNodeR\n" +
-	"entryNodesJ\x04\b\x01\x10\x02\"\x1a\n" +
+	"\ventry_nodes\x18  \x03(\v2\x1f.thinkpol.localapi.v1.EntryNodeR\n" +
+	"entryNodesJ\x04\b\x01\x10\x02J\x04\b\x15\x10\x16J\x04\b\x1d\x10\x1e\"\x1a\n" +
 	"\x04Exit\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\"\xc7\x01\n" +
 	"\tEntryNode\x12\x17\n" +

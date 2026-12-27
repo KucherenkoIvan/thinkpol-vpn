@@ -95,7 +95,7 @@ func WriteStatus(w io.Writer, st *localapiv1.Status, now time.Time) error {
 
 func reachText(r *localapiv1.Reach) string {
 	if r.GetEntryNodesUp() == 0 {
-		return "none (no relay answers)"
+		return "none (no entry node answers)"
 	}
 	s := fmt.Sprintf("%d of %d entry nodes", r.GetEntryNodesUp(), r.GetEntryNodes())
 	if r.GetVia() != "" {

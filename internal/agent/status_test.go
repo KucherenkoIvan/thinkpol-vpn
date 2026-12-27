@@ -632,7 +632,7 @@ func TestReachCountsTheRelaysThatAnswer(t *testing.T) {
 func TestWhatSleepsIsNoRelayNorDown(t *testing.T) {
 	relay, phone := netmap.NodeID{1}, netmap.NodeID{2}
 	s := netmap.Section{Peers: []netmap.Peer{{ID: relay}, {ID: phone, Sleeps: true}}, Links: []netmap.Link{{Peer: phone}, {Peer: relay}}}
-	if got := relays(s, nil); len(got) != 1 || got[0].ID != relay {
+	if got := entryNodes(s, nil); len(got) != 1 || got[0].ID != relay {
 		t.Errorf("relays %+v", got)
 	}
 	down := []path.NeighborStatus{{Node: path.NodeID(phone)}, {Node: path.NodeID(relay)}}
@@ -1491,7 +1491,7 @@ func TestANodeAskedToServeWithoutIsolationRunsNothing(t *testing.T) {
 }
 
 // A device the map makes a server stops its data plane, as on a removal,
-// says so (isolation_mismatch) and what to set, and starts again once the map makes it a device again.
+// says so (isolation_mismatch) and what to set, and starts again once the map asks for a device again.
 func TestADeviceTheMapMakesAServerStops(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := newTestSpace(t)
@@ -1517,8 +1517,8 @@ func TestADeviceTheMapMakesAServerStops(t *testing.T) {
 	})
 }
 
-// A device-mode node that starts on a map making it a server runs once a
-// map makes it a device, and only then puts back what a crashed run left
+// A node without isolation that starts on a map asking for what needs it runs once a
+// map doesn't, and only then puts back what a crashed run left
 // on the host, once: the resolver configuration, and the routing when it
 // starts disconnected (connecting takes that over).
 func TestADeviceStartedAsAServerRunsOnceTheMapMakesItADevice(t *testing.T) {

@@ -42,7 +42,7 @@ func TestAChoiceFallsBackToTheOwnersThenTheBuiltIn(t *testing.T) {
 		"no address rules, over the owner's": {owners, &preferencesv1.Preferences{AddressRules: &preferencesv1.AddressRules{}},
 			DeviceSettings{ConnectOnBoot: true, Rules: rules.Local{SplitTunnel: rules.SplitTunnelOff}, KillSwitch: true, AllowLocalNetwork: true}},
 		"the owner's mode": {`{"mode": "lan", "transports": {"udp": {}}}`, nil, DeviceSettings{Mode: routetable.ModeLAN}},
-		"the member's mode over the owner's": {`{"mode": "lan", "transports": {"udp": {}}}`, &preferencesv1.Preferences{Mode: preferencesv1.Mode_MODE_TUNNEL.Enum()},
+		"the member's mode over the owner's": {`{"mode": "lan", "transports": {"udp": {}}}`, &preferencesv1.Preferences{Mode: preferencesv1.RouteScope_ROUTE_SCOPE_TUNNEL.Enum()},
 			DeviceSettings{Mode: routetable.ModeTunnel}},
 		"a split tunnel of a newer binary": {builtIn, &preferencesv1.Preferences{SplitTunnel: preferencesv1.SplitTunnel(99).Enum()},
 			DeviceSettings{Rules: rules.Local{SplitTunnel: rules.SplitTunnelOff}}},

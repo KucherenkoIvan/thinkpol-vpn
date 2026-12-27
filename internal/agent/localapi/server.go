@@ -30,7 +30,7 @@ type Node interface {
 	Disconnect(ctx context.Context) error
 	SetSplitTunnel(ctx context.Context, splitTunnel string) error
 	SetExit(ctx context.Context, exit string) error
-	SetTransports(ctx context.Context, relay netmap.NodeID, choice agent.TransportChoice) error
+	SetTransports(ctx context.Context, entry netmap.NodeID, choice agent.TransportChoice) error
 	SetConnectOnBoot(on bool) error
 	SetKillSwitch(ctx context.Context, on bool) error
 	SetAllowLocalNetwork(ctx context.Context, on bool) error
@@ -319,9 +319,9 @@ func (s *server) SetExit(ctx context.Context, req *localapiv1.SetExitRequest) (*
 
 func (s *server) SetTransports(ctx context.Context, req *localapiv1.SetTransportsRequest) (*localapiv1.SetTransportsResponse, error) {
 	// An id that doesn't parse is the zero one, no node's.
-	relay, _ := netmap.ParseNodeID(req.GetNodeId())
+	entry, _ := netmap.ParseNodeID(req.GetNodeId())
 	choice := agent.TransportChoice{Off: req.GetChoice().GetOff(), Order: req.GetChoice().GetOrder()}
-	if err := s.node.SetTransports(ctx, relay, choice); err != nil {
+	if err := s.node.SetTransports(ctx, entry, choice); err != nil {
 		return nil, nodeError(err)
 	}
 	return &localapiv1.SetTransportsResponse{Status: s.status()}, nil

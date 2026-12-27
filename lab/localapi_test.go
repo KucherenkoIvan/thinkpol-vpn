@@ -263,7 +263,7 @@ func TestLocalAPI(t *testing.T) {
 		}
 	})
 
-	t.Run("a device no relay answers says so", func(t *testing.T) {
+	t.Run("a device no entry node answers says so", func(t *testing.T) {
 		if err := up["server-1"].Stop(); err != nil {
 			t.Errorf("server-1: thinkpol up exited with %v:\n%s", err, up["server-1"].Output())
 		}

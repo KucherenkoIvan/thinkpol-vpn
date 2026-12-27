@@ -60,8 +60,8 @@ func (s DeviceSettings) with(p *preferencesv1.Preferences) DeviceSettings {
 	s.Rules.Exit = p.GetExit()
 	if stored := p.GetTransportChoices(); len(stored) > 0 {
 		s.Transports = transportChoices{}
-		for relay, c := range stored {
-			if id, err := netmap.ParseNodeID(relay); err == nil {
+		for entry, c := range stored {
+			if id, err := netmap.ParseNodeID(entry); err == nil {
 				s.Transports[id] = TransportChoice{Off: c.GetOff(), Order: c.GetOrder()}
 			}
 		}
@@ -75,7 +75,7 @@ func (s DeviceSettings) with(p *preferencesv1.Preferences) DeviceSettings {
 	if p.Mode != nil {
 		// As above: a value from a newer binary takes everything.
 		s.Mode = routetable.ModeTunnel
-		if p.GetMode() == preferencesv1.Mode_MODE_LAN {
+		if p.GetMode() == preferencesv1.RouteScope_ROUTE_SCOPE_LAN {
 			s.Mode = routetable.ModeLAN
 		}
 	}

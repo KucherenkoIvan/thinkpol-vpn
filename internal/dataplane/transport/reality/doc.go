@@ -80,7 +80,7 @@
 // itself (each time about a third of its send buffer frees), and its own
 // send_timeout cuts no reader the site alone would keep. Closing
 // the listener ends its splices, cancels its dials to the target and
-// waits for both. A standalone listener (a device-mode node's) gives the
+// waits for both. A standalone listener gives the
 // hello at most 10 s from accept, as the supervisor's routing deadline
 // does behind a shared listener: what isn't whole by then stays spliced
 // to the target. With an Admission.Camouflage, the hello is read whole

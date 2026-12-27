@@ -21,52 +21,53 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-type Mode int32
+// The mode. Its type keeps the name it was stored under.
+type RouteScope int32
 
 const (
-	Mode_MODE_UNSPECIFIED Mode = 0
-	Mode_MODE_TUNNEL      Mode = 1
-	Mode_MODE_LAN         Mode = 2
+	RouteScope_ROUTE_SCOPE_UNSPECIFIED RouteScope = 0
+	RouteScope_ROUTE_SCOPE_TUNNEL      RouteScope = 1
+	RouteScope_ROUTE_SCOPE_LAN         RouteScope = 2
 )
 
-// Enum value maps for Mode.
+// Enum value maps for RouteScope.
 var (
-	Mode_name = map[int32]string{
-		0: "MODE_UNSPECIFIED",
-		1: "MODE_TUNNEL",
-		2: "MODE_LAN",
+	RouteScope_name = map[int32]string{
+		0: "ROUTE_SCOPE_UNSPECIFIED",
+		1: "ROUTE_SCOPE_TUNNEL",
+		2: "ROUTE_SCOPE_LAN",
 	}
-	Mode_value = map[string]int32{
-		"MODE_UNSPECIFIED": 0,
-		"MODE_TUNNEL":      1,
-		"MODE_LAN":         2,
+	RouteScope_value = map[string]int32{
+		"ROUTE_SCOPE_UNSPECIFIED": 0,
+		"ROUTE_SCOPE_TUNNEL":      1,
+		"ROUTE_SCOPE_LAN":         2,
 	}
 )
 
-func (x Mode) Enum() *Mode {
-	p := new(Mode)
+func (x RouteScope) Enum() *RouteScope {
+	p := new(RouteScope)
 	*p = x
 	return p
 }
 
-func (x Mode) String() string {
+func (x RouteScope) String() string {
 	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
 }
 
-func (Mode) Descriptor() protoreflect.EnumDescriptor {
+func (RouteScope) Descriptor() protoreflect.EnumDescriptor {
 	return file_thinkpol_preferences_v1_preferences_proto_enumTypes[0].Descriptor()
 }
 
-func (Mode) Type() protoreflect.EnumType {
+func (RouteScope) Type() protoreflect.EnumType {
 	return &file_thinkpol_preferences_v1_preferences_proto_enumTypes[0]
 }
 
-func (x Mode) Number() protoreflect.EnumNumber {
+func (x RouteScope) Number() protoreflect.EnumNumber {
 	return protoreflect.EnumNumber(x)
 }
 
-// Deprecated: Use Mode.Descriptor instead.
-func (Mode) EnumDescriptor() ([]byte, []int) {
+// Deprecated: Use RouteScope.Descriptor instead.
+func (RouteScope) EnumDescriptor() ([]byte, []int) {
 	return file_thinkpol_preferences_v1_preferences_proto_rawDescGZIP(), []int{0}
 }
 
@@ -186,7 +187,7 @@ type Preferences struct {
 	SplitTunnel       *SplitTunnel `protobuf:"varint,2,opt,name=split_tunnel,json=splitTunnel,proto3,enum=thinkpol.preferences.v1.SplitTunnel,oneof" json:"split_tunnel,omitempty"`
 	KillSwitch        *bool        `protobuf:"varint,3,opt,name=kill_switch,json=killSwitch,proto3,oneof" json:"kill_switch,omitempty"`
 	AllowLocalNetwork *bool        `protobuf:"varint,4,opt,name=allow_local_network,json=allowLocalNetwork,proto3,oneof" json:"allow_local_network,omitempty"`
-	Mode              *Mode        `protobuf:"varint,5,opt,name=mode,proto3,enum=thinkpol.preferences.v1.Mode,oneof" json:"mode,omitempty"`
+	Mode              *RouteScope  `protobuf:"varint,5,opt,name=mode,proto3,enum=thinkpol.preferences.v1.RouteScope,oneof" json:"mode,omitempty"`
 	// A chain's name.
 	Exit *string `protobuf:"bytes,6,opt,name=exit,proto3,oneof" json:"exit,omitempty"`
 	// In order, ahead of the split tunnel's rules. Present, they stand in for
@@ -256,11 +257,11 @@ func (x *Preferences) GetAllowLocalNetwork() bool {
 	return false
 }
 
-func (x *Preferences) GetMode() Mode {
+func (x *Preferences) GetMode() RouteScope {
 	if x != nil && x.Mode != nil {
 		return *x.Mode
 	}
-	return Mode_MODE_UNSPECIFIED
+	return RouteScope_ROUTE_SCOPE_UNSPECIFIED
 }
 
 func (x *Preferences) GetExit() string {
@@ -438,14 +439,14 @@ var File_thinkpol_preferences_v1_preferences_proto protoreflect.FileDescriptor
 
 const file_thinkpol_preferences_v1_preferences_proto_rawDesc = "" +
 	"\n" +
-	")thinkpol/preferences/v1/preferences.proto\x12\x17thinkpol.preferences.v1\"\xbd\x05\n" +
+	")thinkpol/preferences/v1/preferences.proto\x12\x17thinkpol.preferences.v1\"\xc3\x05\n" +
 	"\vPreferences\x12+\n" +
 	"\x0fconnect_on_boot\x18\x01 \x01(\bH\x00R\rconnectOnBoot\x88\x01\x01\x12L\n" +
 	"\fsplit_tunnel\x18\x02 \x01(\x0e2$.thinkpol.preferences.v1.SplitTunnelH\x01R\vsplitTunnel\x88\x01\x01\x12$\n" +
 	"\vkill_switch\x18\x03 \x01(\bH\x02R\n" +
 	"killSwitch\x88\x01\x01\x123\n" +
-	"\x13allow_local_network\x18\x04 \x01(\bH\x03R\x11allowLocalNetwork\x88\x01\x01\x126\n" +
-	"\x04mode\x18\x05 \x01(\x0e2\x1d.thinkpol.preferences.v1.ModeH\x04R\x04mode\x88\x01\x01\x12\x17\n" +
+	"\x13allow_local_network\x18\x04 \x01(\bH\x03R\x11allowLocalNetwork\x88\x01\x01\x12<\n" +
+	"\x04mode\x18\x05 \x01(\x0e2#.thinkpol.preferences.v1.RouteScopeH\x04R\x04mode\x88\x01\x01\x12\x17\n" +
 	"\x04exit\x18\x06 \x01(\tH\x05R\x04exit\x88\x01\x01\x12J\n" +
 	"\raddress_rules\x18\b \x01(\v2%.thinkpol.preferences.v1.AddressRulesR\faddressRules\x12g\n" +
 	"\x11transport_choices\x18\t \x03(\v2:.thinkpol.preferences.v1.Preferences.TransportChoicesEntryR\x10transportChoices\x1am\n" +
@@ -465,11 +466,12 @@ const file_thinkpol_preferences_v1_preferences_proto_rawDesc = "" +
 	"\x05rules\x18\x01 \x03(\v2$.thinkpol.preferences.v1.AddressRuleR\x05rules\"e\n" +
 	"\vAddressRule\x12\x16\n" +
 	"\x06prefix\x18\x01 \x01(\tR\x06prefix\x12>\n" +
-	"\x06action\x18\x02 \x01(\x0e2&.thinkpol.preferences.v1.AddressActionR\x06action*;\n" +
-	"\x04Mode\x12\x14\n" +
-	"\x10MODE_UNSPECIFIED\x10\x00\x12\x0f\n" +
-	"\vMODE_TUNNEL\x10\x01\x12\f\n" +
-	"\bMODE_LAN\x10\x02*\x7f\n" +
+	"\x06action\x18\x02 \x01(\x0e2&.thinkpol.preferences.v1.AddressActionR\x06action*V\n" +
+	"\n" +
+	"RouteScope\x12\x1b\n" +
+	"\x17ROUTE_SCOPE_UNSPECIFIED\x10\x00\x12\x16\n" +
+	"\x12ROUTE_SCOPE_TUNNEL\x10\x01\x12\x13\n" +
+	"\x0fROUTE_SCOPE_LAN\x10\x02*\x7f\n" +
 	"\rAddressAction\x12\x1e\n" +
 	"\x1aADDRESS_ACTION_UNSPECIFIED\x10\x00\x12\x19\n" +
 	"\x15ADDRESS_ACTION_DIRECT\x10\x01\x12\x19\n" +
@@ -497,7 +499,7 @@ func file_thinkpol_preferences_v1_preferences_proto_rawDescGZIP() []byte {
 var file_thinkpol_preferences_v1_preferences_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
 var file_thinkpol_preferences_v1_preferences_proto_msgTypes = make([]protoimpl.MessageInfo, 5)
 var file_thinkpol_preferences_v1_preferences_proto_goTypes = []any{
-	(Mode)(0),               // 0: thinkpol.preferences.v1.Mode
+	(RouteScope)(0),         // 0: thinkpol.preferences.v1.RouteScope
 	(AddressAction)(0),      // 1: thinkpol.preferences.v1.AddressAction
 	(SplitTunnel)(0),        // 2: thinkpol.preferences.v1.SplitTunnel
 	(*Preferences)(nil),     // 3: thinkpol.preferences.v1.Preferences
@@ -508,7 +510,7 @@ var file_thinkpol_preferences_v1_preferences_proto_goTypes = []any{
 }
 var file_thinkpol_preferences_v1_preferences_proto_depIdxs = []int32{
 	2, // 0: thinkpol.preferences.v1.Preferences.split_tunnel:type_name -> thinkpol.preferences.v1.SplitTunnel
-	0, // 1: thinkpol.preferences.v1.Preferences.mode:type_name -> thinkpol.preferences.v1.Mode
+	0, // 1: thinkpol.preferences.v1.Preferences.mode:type_name -> thinkpol.preferences.v1.RouteScope
 	5, // 2: thinkpol.preferences.v1.Preferences.address_rules:type_name -> thinkpol.preferences.v1.AddressRules
 	7, // 3: thinkpol.preferences.v1.Preferences.transport_choices:type_name -> thinkpol.preferences.v1.Preferences.TransportChoicesEntry
 	6, // 4: thinkpol.preferences.v1.AddressRules.rules:type_name -> thinkpol.preferences.v1.AddressRule

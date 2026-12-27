@@ -220,7 +220,7 @@ type connectRequest struct {
 	done chan<- error
 }
 
-// rulesRequest changes a device's own rules, its mode or, with relay,
+// rulesRequest changes a device's own rules, its mode or, with entry,
 // which of its transports are tried, if any. The goroutine that runs the device calls
 // take once it has the request (a stopped node's caller calls it instead): take
 // stores the choice and returns what the device now runs with, or fails having
@@ -228,7 +228,7 @@ type connectRequest struct {
 // said.
 type rulesRequest struct {
 	take  func() (DeviceSettings, error)
-	relay netmap.NodeID
+	entry netmap.NodeID
 	done  chan<- error
 }
 
@@ -624,8 +624,8 @@ func (r *runner) takeRules(ctx context.Context, req rulesRequest) error {
 	case s.Mode != r.dp.Mode:
 		err = r.changeScope(ctx, s.Mode)
 	case r.engine == nil:
-	case req.relay != (netmap.NodeID{}):
-		r.apply(ctx, req.relay) // logged, retried and in the status
+	case req.entry != (netmap.NodeID{}):
+		r.apply(ctx, req.entry) // logged, retried and in the status
 	default:
 		r.dp.report.set(func(p *report) { p.switching = choiceOf(s.Rules) })
 		err = r.layOutRules()
@@ -886,7 +886,7 @@ func (r *runner) startResumed(ctx context.Context) error {
 }
 
 // A successful Apply also lays out rules whose layout failed (rulesPending). picked
-// is the relay whose transports were just picked, if any were.
+// is the entry node whose transports were just picked, if any were.
 func (r *runner) apply(ctx context.Context, picked netmap.NodeID) {
 	r.followP2P(r.engine)
 	if err := r.engine.ApplyPicked(ctx, r.dialed(), picked); err != nil {

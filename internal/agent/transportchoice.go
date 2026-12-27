@@ -7,7 +7,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
-// TransportChoice is what a device's member wants of its links to one relay. The
+// TransportChoice is what a device's member wants of its links to one entry node. The
 // zero one is automatic: the space's order.
 type TransportChoice struct {
 	Off bool
@@ -24,8 +24,8 @@ func entryLinks(s netmap.Section) []netmap.Link {
 	return slices.DeleteFunc(slices.Clone(s.Links), func(l netmap.Link) bool { return slices.Contains(asleep, path.NodeID(l.Peer)) })
 }
 
-// inForce are the choices for the relays of s, less what would leave nothing to dial:
-// an order none of whose transports s has, and Off when that is every relay.
+// inForce are the choices for the entry nodes of s, less what would leave nothing to dial:
+// an order none of whose transports s has, and Off when that is every entry node.
 func (c transportChoices) inForce(s netmap.Section) transportChoices {
 	out, on := transportChoices{}, false
 	for _, l := range entryLinks(s) {
@@ -50,7 +50,7 @@ func regular(l netmap.Link, name string) (out []netmap.Endpoint) {
 	return out
 }
 
-// dialed is s as the member wants it dialed. A relay that is off isn't in its links
+// dialed is s as the member wants it dialed. An entry node that is off isn't in its links
 // or paths. A peer without another path stays: its addresses are the space's, and what
 // is sent there is dropped.
 func (c transportChoices) dialed(s netmap.Section) netmap.Section {

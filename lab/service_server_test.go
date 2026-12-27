@@ -78,7 +78,7 @@ func TestServiceUninstallAfterAServerCrash(t *testing.T) {
 	envelope, _ := space.build(t)
 	space.install(t, server, "server-1", envelope)
 	space.install(t, dev, "device-a", envelope)
-	// The service runs `up -service`: config.json alone makes it a server
+	// The service runs `up -service`: config.json alone has it run closed off
 	// (TP-111).
 	t.Logf("install:\n%s", server.MustExec(t, "/opt/thinkpol/bin/thinkpol", "service", "install"))
 	startUp(t, dev)

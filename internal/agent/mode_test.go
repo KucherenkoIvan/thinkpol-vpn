@@ -313,7 +313,7 @@ func TestAMemberSendsAddressesTheirOwnWay(t *testing.T) {
 // A newer binary's choices, read by this one, let nothing out.
 func TestChoicesOfANewerBinaryLetNothingOut(t *testing.T) {
 	got := DeviceSettings{Mode: routetable.ModeLAN}.with(&preferencesv1.Preferences{
-		Mode: preferencesv1.Mode(99).Enum(),
+		Mode: preferencesv1.RouteScope(99).Enum(),
 		AddressRules: &preferencesv1.AddressRules{Rules: []*preferencesv1.AddressRule{
 			{Prefix: "192.0.2.0/24", Action: preferencesv1.AddressAction(99)}}},
 	})

@@ -407,7 +407,7 @@ func TestRollbackReadsTheNextStartFromTheNode(t *testing.T) {
 	if got := readNextStart(located(network)); got != (nextStart{network: true}) {
 		t.Errorf("the member's toggle on in mode lan: %+v", got)
 	}
-	writePreferences(t, located(network), &preferencesv1.Preferences{KillSwitch: proto.Bool(true), Mode: preferencesv1.Mode_MODE_TUNNEL.Enum()})
+	writePreferences(t, located(network), &preferencesv1.Preferences{KillSwitch: proto.Bool(true), Mode: preferencesv1.RouteScope_ROUTE_SCOPE_TUNNEL.Enum()})
 	if got := readNextStart(located(network)); got != (nextStart{killSwitch: true}) {
 		t.Errorf("the member's mode tunnel over config.json's network: %+v", got)
 	}

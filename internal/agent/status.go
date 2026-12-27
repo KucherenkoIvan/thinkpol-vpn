@@ -325,7 +325,7 @@ func (p *report) statusWith(dp *dataplane.Status) Status {
 		LastRunCrashed: p.lastRun.Crashed(), LastRunUnreadable: p.lastRun.Unreadable != "", SpaceName: p.section.SpaceName, onlyP2P: onlyP2PPeers(p.transports.dialed(p.section).Links)}
 	shown, section := p.chosen, p.inUse()
 	if !p.closedOff() {
-		s.ConnectOnBoot, s.EntryNodes = p.connectOnBoot, relays(section, p.transports)
+		s.ConnectOnBoot, s.EntryNodes = p.connectOnBoot, entryNodes(section, p.transports)
 		s.KillSwitch, s.Mode, s.AddressRules, s.sleepers = p.killSwitch, p.mode, p.addressRules, sleepers(p.section)
 	}
 	switch {
@@ -430,7 +430,7 @@ func withoutAsleep(neighbors []path.NeighborStatus, sleepers []path.NodeID) []pa
 	})
 }
 
-func relays(s netmap.Section, choices transportChoices) []EntryNodeStatus {
+func entryNodes(s netmap.Section, choices transportChoices) []EntryNodeStatus {
 	names := map[netmap.NodeID]string{}
 	for _, p := range s.Peers {
 		names[p.ID] = p.Name
@@ -450,10 +450,10 @@ func relays(s netmap.Section, choices transportChoices) []EntryNodeStatus {
 	return out
 }
 
-// Reach counts a device's relays, the nodes it links to itself that never sleep.
+// Reach counts a device's entry nodes, the nodes it links to itself that never sleep.
 type Reach struct {
 	Up, Total int
-	// Via names the relay that carries the background traffic now: the first
+	// Via names the entry node that carries the background traffic now: the first
 	// hop of the exit node that takes it, by id where the map names none. Empty before the first
 	// packet, while no path to that exit works, and where that traffic stays
 	// outside the tunnel.

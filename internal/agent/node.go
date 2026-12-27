@@ -272,9 +272,9 @@ func (n *Node) SetMode(ctx context.Context, scope routetable.Mode) error {
 	if n.closedOff() {
 		return ErrClosedOff
 	}
-	stored := preferencesv1.Mode_MODE_LAN
+	stored := preferencesv1.RouteScope_ROUTE_SCOPE_LAN
 	if scope == routetable.ModeTunnel {
-		stored = preferencesv1.Mode_MODE_TUNNEL
+		stored = preferencesv1.RouteScope_ROUTE_SCOPE_TUNNEL
 		if !n.report.hasExit() {
 			return ErrNoExit
 		}
@@ -312,15 +312,15 @@ func (n *Node) SetExit(ctx context.Context, exit string) error {
 	}, "exit", exit)
 }
 
-// SetTransports sets how relay is dialed. Turning off the only one that is on is a
+// SetTransports sets how the entry node is dialed. Turning off the only one that is on is a
 // Disconnect, and stores nothing. A choice the data plane fails to follow is stored,
 // and retried as a map is.
-func (n *Node) SetTransports(ctx context.Context, relay netmap.NodeID, choice TransportChoice) error {
+func (n *Node) SetTransports(ctx context.Context, entry netmap.NodeID, choice TransportChoice) error {
 	if n.closedOff() {
 		return ErrClosedOff
 	}
-	relays := n.Status().EntryNodes
-	i := slices.IndexFunc(relays, func(r EntryNodeStatus) bool { return r.ID == relay })
+	entries := n.Status().EntryNodes
+	i := slices.IndexFunc(entries, func(r EntryNodeStatus) bool { return r.ID == entry })
 	if i < 0 {
 		return ErrUnknownNode
 	}
@@ -329,34 +329,34 @@ func (n *Node) SetTransports(ctx context.Context, relay netmap.NodeID, choice Tr
 	}
 	stored := &preferencesv1.TransportChoice{Off: choice.Off}
 	for _, name := range choice.Order {
-		t := slices.IndexFunc(relays[i].Transports, func(t EntryNodeTransport) bool { return t.Name == name })
+		t := slices.IndexFunc(entries[i].Transports, func(t EntryNodeTransport) bool { return t.Name == name })
 		switch {
 		case t < 0:
 			return ErrUnknownTransport
-		case relays[i].Transports[t].FallbackOnly:
+		case entries[i].Transports[t].FallbackOnly:
 			return ErrFallbackOnly
 		case !slices.Contains(stored.Order, name):
 			stored.Order = append(stored.Order, name)
 		}
 	}
-	otherOn := func(r EntryNodeStatus) bool { return r.ID != relay && !r.Choice.Off && len(r.Transports) > 0 }
-	if choice.Off && !slices.ContainsFunc(relays, otherOn) {
+	otherOn := func(r EntryNodeStatus) bool { return r.ID != entry && !r.Choice.Off && len(r.Transports) > 0 }
+	if choice.Off && !slices.ContainsFunc(entries, otherOn) {
 		return n.Disconnect(ctx)
 	}
-	return n.choose(ctx, relay, func(p *preferencesv1.Preferences) {
+	return n.choose(ctx, entry, func(p *preferencesv1.Preferences) {
 		// An Off that isn't in force would be again with this choice.
 		maps.DeleteFunc(p.TransportChoices, func(id string, c *preferencesv1.TransportChoice) bool {
-			return c.GetOff() && slices.ContainsFunc(relays, func(r EntryNodeStatus) bool { return r.ID.String() == id && !r.Choice.Off })
+			return c.GetOff() && slices.ContainsFunc(entries, func(r EntryNodeStatus) bool { return r.ID.String() == id && !r.Choice.Off })
 		})
 		if !choice.Off && len(stored.Order) == 0 {
-			delete(p.TransportChoices, relay.String())
+			delete(p.TransportChoices, entry.String())
 			return
 		}
 		if p.TransportChoices == nil {
 			p.TransportChoices = map[string]*preferencesv1.TransportChoice{}
 		}
-		p.TransportChoices[relay.String()] = stored
-	}, "relay", relay, "off", choice.Off, "transports", stored.Order)
+		p.TransportChoices[entry.String()] = stored
+	}, "entry_node", entry, "off", choice.Off, "transports", stored.Order)
 }
 
 // ignoreUnavailable: a split tunnel the space can't build is news only to who picks it.
@@ -368,12 +368,12 @@ func ignoreUnavailable(err error) error {
 }
 
 // choose stores a choice and has the data plane follow it, one at a time; said is
-// what the log says of it. relay is the one whose transports were picked, else zero. A
+// what the log says of it. entry is the one whose transports were picked, else zero. A
 // caller whose ctx ends before the node took the request changed nothing; once taken, it gets the outcome.
 //
 // ErrSplitTunnelNotEnforced and ErrSplitTunnelIncomplete mean the choice is stored;
 // so does ErrNotRunning from a stopped node, whose next start uses it.
-func (n *Node) choose(ctx context.Context, relay netmap.NodeID, set func(*preferencesv1.Preferences), said ...any) error {
+func (n *Node) choose(ctx context.Context, entry netmap.NodeID, set func(*preferencesv1.Preferences), said ...any) error {
 	select {
 	case n.choiceTurn <- struct{}{}:
 	case <-ctx.Done():
@@ -383,7 +383,7 @@ func (n *Node) choose(ctx context.Context, relay netmap.NodeID, set func(*prefer
 	take := func() (DeviceSettings, error) { return n.storeChoice(set, said...) }
 	done := make(chan error, 1)
 	select {
-	case n.rulesRequests <- rulesRequest{take: take, relay: relay, done: done}:
+	case n.rulesRequests <- rulesRequest{take: take, entry: entry, done: done}:
 	case <-n.stopped:
 		if err := n.takeIdle(rulesRequest{take: take}); err != nil {
 			return err
@@ -847,7 +847,7 @@ func (n *Node) takeWaitingConnect(ctx context.Context, req connectRequest) (err 
 
 // takeWaitingMap keeps the kill switch at once when a map moves the node into or
 // out of mismatch, so the next publish doesn't show a kill switch status from
-// the other role.
+// before it.
 func (n *Node) takeWaitingMap(ctx context.Context, f *mapFollower, env []byte) (taken, back bool) {
 	wasMismatch := f.mismatch
 	taken, _, back = f.take(env)

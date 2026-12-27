@@ -451,7 +451,7 @@ func TestTheTraceIsMadeRoots(t *testing.T) {
 // A start keeps tracing only on a node known to be a device, by its
 // config.json's mode; a server, and a
 // config.json that is missing or can't be read stop tracing at once, and
-// so does a device mode config.json doesn't give.
+// so does a mode config.json doesn't give.
 func TestOnlyAKnownDeviceKeepsTracing(t *testing.T) {
 	// at is a config.json's path; "": none there.
 	at := func(file string) string {
