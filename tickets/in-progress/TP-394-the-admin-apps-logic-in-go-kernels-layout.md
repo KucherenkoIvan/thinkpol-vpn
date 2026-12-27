@@ -8,8 +8,8 @@ repo: thinkpol-admin
 size: M
 depends_on: [TP-393]
 refs: [docs/design/glossary.md#joining-and-the-map]
-owner: ""
-branch: ""
+owner: agent-tp-394
+branch: tp-394-go-kernel-layout
 ---
 
 ## Goal
@@ -34,3 +34,4 @@ The rules above hold, a linter keeps the domain and the use cases from importing
 
 ## Log
 - 2026-12-27 created in backlog
+- 2026-12-27 backlog → in-progress — owner: agent-tp-394, branch: tp-394-go-kernel-layout
