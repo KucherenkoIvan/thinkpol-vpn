@@ -12,15 +12,15 @@ A node has five switches in the map, set by the space's admin. There is no kind 
 | **LAN** | it reaches the space's nodes and they reach it |
 | **Tunnel** | its own internet traffic goes through the space |
 
-The first three say what a node does for others. Each also needs a yes in the machine's own `config.json`, so no map can turn a member's laptop into an exit node. The last two say what its member may use: mode `lan`, mode `tunnel` ([glossary](glossary.md#a-members-node)).
+They are five equal switches, shown as one list (owner, 2026-12-27). Ingress, relay and egress each also need a yes in the machine's own `config.json`, so no map can turn a member's laptop into an exit node. LAN and tunnel are the modes its member may choose ([glossary](glossary.md#a-members-node)).
 
 ## What follows from the switches
 
-- **Names** of nodes go only to nodes with LAN or tunnel on. A node that only serves others learns ids, so a seized one doesn't tell who is in the space.
+- **Names** of nodes go only to nodes with LAN or tunnel on. A node with both off learns ids, so a seized one doesn't tell who is in the space.
 - **Rules, chains and exits** go to nodes with tunnel on.
-- **A hidden node:** one that relays or lets traffic out, with ingress off, is linked only to nodes that do something for others too, and only those learn its address.
+- **A hidden node:** one that relays or lets traffic out, with ingress off, is linked only to nodes with ingress, relay or egress on, and only those learn its address.
 - **`p2p` between two nodes that talk to each other** needs no ingress: nothing passes through for others.
-- **A node that only serves can run closed off,** in a container or with a worker for each space. `isolation` in its `config.json` says so, not the map ([server agent](server-agent.md)).
+- **A node with LAN and tunnel off can run closed off,** in a container or with a worker for each space. `isolation` in its `config.json` says so, not the map ([server agent](server-agent.md)).
 
 ## Processes
 

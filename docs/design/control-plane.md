@@ -83,13 +83,13 @@ Approved by the owner on 2026-12-27; TP-408 builds it. A space begins in the adm
 
 Approved by the owner on 2026-12-27; TP-038 builds it.
 
-**In short:** the admin drags a machine onto the canvas and gives its SSH address. The app looks at it, asks which site it should look like and what it should do for others, and sets it up as a node. The next Publish sends its first map.
+**In short:** the admin drags a machine onto the canvas and gives its SSH address. The app looks at it, asks for its switches and which site it should look like, and sets it up as a node. The next Publish sends its first map.
 
 - **Through the computer's own `ssh`,** with the admin's keys and settings. The app never sees a key or a password. A machine that only knows a password needs one command first, which the window shows.
 - **It looks before it changes anything:** the system, the rights, the clock, whether the port is free.
+- **The five switches** ([one rank of nodes](nodes.md)) are one list in the same window: ingress, relay, egress, LAN, tunnel (owner, 2026-12-27). None is on beforehand, and `Set up` waits until one is. The address, the port and the site are asked for only with ingress on. The machine's `config.json` allows ingress, relay and egress exactly as picked, so a stolen signing key can't make it an exit. Another one later is picked in the app too, which changes both the machine and the map.
 - **The admin types the site,** and the machine checks from where it stands that the site fits. The app offers no list: the same few sites on many nodes would give them away (RR32).
 - **Set up** installs thinkpol as a system service, never in a container, has the machine make its own keys, keeps the system's journal in memory (RR40), and starts thinkpol with the system.
-- **What the node does for others** the admin picks in the same window: ingress, relay, egress (owner, 2026-12-27). None is on beforehand, and `Set up` waits until one is. The machine's `config.json` allows exactly these, so a stolen signing key can't make it an exit. Another one later is picked in the app too, which changes both the machine and the map.
 - **Every step can run again.** After a connection that broke half way `Go on` continues, and the same button repairs the node later. Keys that are there stay.
 - **The first map goes over SSH,** since the node is nobody's peer yet. The next ones come by themselves.
 - **Until thinkpol comes as a download** (TP-360) the app brings the Linux build along.

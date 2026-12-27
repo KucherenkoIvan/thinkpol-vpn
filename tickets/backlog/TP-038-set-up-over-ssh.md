@@ -20,7 +20,7 @@ An admin with a rented machine gets a working node without a page of commands: d
 - A machine the computer's `ssh` doesn't know yet: the app shows its key's fingerprint, and the admin accepts it, as `ssh` itself asks.
 - The app builds the Linux binaries from the version of thinkpol-vpn it pins, for x86-64 and arm64.
 - What thinkpol can already do on the machine is used, not written again: installing the service, making keys, writing and checking `config.json`, judging whether a site fits `reality`. Where a command is missing for that, thinkpol gets it, on a branch of the same name.
-- Ingress, relay and egress are three switches in the set-up window, all off at first (owner, 2026-12-27: "i'd rather have a way to pick defaults during setup process"). `config.json` allows what is picked and nothing more. Turning one on later in the app changes the machine over SSH and the draft together.
+- Ingress, relay, egress, LAN and tunnel are one list of five switches in the set-up window, all off at first (owner, 2026-12-27). Address, port and site show only with ingress on. A switch that can't run beside the ones picked yet is greyed out. Of the first three `config.json` allows what is picked and nothing more. Turning one on later in the app changes the machine over SSH and the draft together.
 - Before its first map nothing of the node listens.
 - A clock that no program keeps right gets the system's own time sync turned on.
 - What was given (address, port, site) stays in the app's database, not in the space's spec.
