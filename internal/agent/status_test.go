@@ -629,6 +629,22 @@ func TestReachCountsTheRelaysThatAnswer(t *testing.T) {
 	}
 }
 
+func TestWhatSleepsIsNoRelayNorDown(t *testing.T) {
+	relay, phone := netmap.NodeID{1}, netmap.NodeID{2}
+	s := netmap.Section{Peers: []netmap.Peer{{ID: relay}, {ID: phone, Sleeps: true}}, Links: []netmap.Link{{Peer: phone}, {Peer: relay}}}
+	if got := relays(s, nil); len(got) != 1 || got[0].ID != relay {
+		t.Errorf("relays %+v", got)
+	}
+	down := []path.NeighborStatus{{Node: path.NodeID(phone)}, {Node: path.NodeID(relay)}}
+	if got := withoutAsleep(down, sleepers(s)); !reflect.DeepEqual(got, down[1:]) {
+		t.Errorf("neighbors %+v", got)
+	}
+	up := []path.NeighborStatus{{Node: path.NodeID(phone), Up: true}}
+	if got := withoutAsleep(up, sleepers(s)); !reflect.DeepEqual(got, up) {
+		t.Errorf("neighbors %+v with the link up", got)
+	}
+}
+
 func TestHealth(t *testing.T) {
 	up := path.NeighborStatus{Up: true}
 	down := path.NeighborStatus{}

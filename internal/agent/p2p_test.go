@@ -147,7 +147,7 @@ func TestADeviceListensOnlyForP2PLinks(t *testing.T) {
 }
 
 // Two devices behind one router meet in the house, where a server's way never leads.
-func TestADevicesWaysMayStayInTheHouse(t *testing.T) {
+func TestADevicesP2PLinkMayStayInTheHouse(t *testing.T) {
 	attached, err := supervisor.AttachedNetworks()
 	if err != nil {
 		t.Fatal(err)

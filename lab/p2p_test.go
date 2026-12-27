@@ -369,7 +369,10 @@ func (k *twoDevices) answersAtOnce(t *testing.T, from *lab.Node, to netip.Addr) 
 func (k *twoDevices) fallsSilent(t *testing.T, past string) {
 	t.Helper()
 	for _, n := range []*lab.Node{k.a, k.b} {
-		waitStatusFor(t, n, 5*time.Minute, nil, noActiveLink("p2p"), reach(1, 1), health("ok"))
+		st := waitStatusFor(t, n, 5*time.Minute, nil, noActiveLink("p2p"), reach(1, 1), health("ok"))
+		if len(st.DataPlane.Neighbors) != 1 || len(st.Relays) != 1 {
+			t.Errorf("%s shows more than the server: %+v, %+v", n.Name, st.DataPlane.Neighbors, st.Relays)
+		}
 	}
 	time.Sleep(15 * time.Second) //nolint:forbidigo // nothing says that the last ACKs and probes are over
 	var direct, server []*lab.Capture
