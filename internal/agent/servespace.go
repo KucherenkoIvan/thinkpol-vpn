@@ -30,8 +30,8 @@ func serveSpace(log *slog.Logger, base DataPlane) worker.Serve {
 		if err != nil || m == nil {
 			return err
 		}
-		ways := workerDirectWays(first.Keys.WireGuard, log, s)
-		reg, err := base.Namespace.Transports(TransportOptions{Options: first.TransportOptions, Direct: ways.transport, Log: log})
+		ways := workerP2PLinks(first.Keys.WireGuard, log, s)
+		reg, err := base.Namespace.Transports(TransportOptions{Options: first.TransportOptions, P2P: ways.transport, Log: log})
 		if err != nil {
 			return err
 		}
@@ -203,7 +203,7 @@ func sharedAttrs(s worker.Session, counters *ipc.SharedCounters) []any {
 	return attrs
 }
 
-func workerDataPlane(base DataPlane, first WorkerConfig, log *slog.Logger, seeds *worker.Seeds, takeMap func([]byte) error, ways *directWays) DataPlane {
+func workerDataPlane(base DataPlane, first WorkerConfig, log *slog.Logger, seeds *worker.Seeds, takeMap func([]byte) error, ways *p2pLinks) DataPlane {
 	dp := base
 	dp.Device, dp.RouteTable = nil, false
 	dp.Keys, dp.Allowed = first.Keys, first.Allowed
@@ -214,8 +214,8 @@ func workerDataPlane(base DataPlane, first WorkerConfig, log *slog.Logger, seeds
 	dp.Forward = true
 	bo := base.tuning.blobOptions
 	bo.Store, bo.Log, bo.Limits.MaxHeld = seedStore{seeds}, log, blobs.ServerMaxHeldSize
-	bo.TakeMap, bo.AnswerDirect = takeMap, ways.answer
-	dp.direct = ways
+	bo.TakeMap, bo.AnswerP2P = takeMap, ways.answer
+	dp.p2p = ways
 	dp.Blobs, dp.ServeBlobs = blobs.NewOnNet(bo, base.Namespace.BlobNet), true
 	dp.DNS, dp.DNSUpstreams, dp.exitInterface = first.DNS, first.DNSUpstreams, first.ExitInterface
 	conn := newConnection(true, false) // a worker's: always meant to be up

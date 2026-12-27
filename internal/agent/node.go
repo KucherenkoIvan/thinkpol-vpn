@@ -26,7 +26,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/rules"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/direct"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/p2p"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 	preferencesv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/preferences/v1"
 )
@@ -36,10 +36,10 @@ import (
 type Node struct {
 	cfg   Config
 	state State
-	// watcher and a device's blobs and direct are set by Adapters (openMaps).
+	// watcher and a device's blobs and p2p are set by Adapters (openMaps).
 	watcher *mapWatcher
 	blobs   *blobs.Service
-	direct  *directWays
+	p2p     *p2pLinks
 	logs    Logs
 	plat    Platform
 	// conn is set as the node starts, under the host lock
@@ -537,14 +537,14 @@ func (n *Node) Adapters(reload <-chan os.Signal) ([]app.Adapter, error) {
 	}
 	n.takeConnectChoice()
 	n.openMaps(reload)
-	var ways *direct.Transport
-	if n.direct != nil {
-		ways = n.direct.transport
+	var ways *p2p.Transport
+	if n.p2p != nil {
+		ways = n.p2p.transport
 	}
 	// Overlay-only routes leave the links to the OS's routing, another
 	// VPN's included: nothing would route them into the TUN.
 	reg, err := n.plat.Transports(TransportOptions{
-		MarkSockets: n.routesAll, Options: n.cfg.TransportOptions, Direct: ways, Log: n.logs.Logger,
+		MarkSockets: n.routesAll, Options: n.cfg.TransportOptions, P2P: ways, Log: n.logs.Logger,
 	})
 	if err != nil {
 		unlock()
@@ -560,14 +560,14 @@ func (n *Node) Adapters(reload <-chan os.Signal) ([]app.Adapter, error) {
 	}, nil
 }
 
-// asksRouter is whether a direct way may have the router open a port: not where the
+// asksRouter is whether a p2p link may have the router open a port: not where the
 // kill switch keeps the LAN shut.
 func (n *Node) asksRouter() bool {
 	s := n.killSwitchSettings()
 	return s.allowLAN || !s.active(true)
 }
 
-// openMaps sets the watcher and a device's blobs and direct ways: a server's are its
+// openMaps sets the watcher and a device's blobs and p2p links: a server's are its
 // workers'.
 func (n *Node) openMaps(reload <-chan os.Signal) {
 	poll := n.plat.MapPoll
@@ -579,7 +579,7 @@ func (n *Node) openMaps(reload <-chan os.Signal) {
 	if n.Mode() != ModeServer {
 		log := n.spaceLog()
 		n.blobs = blobs.NewOnNet(blobs.Options{Store: diskBlobs{dir: n.cfg.blobDir(), log: log}, Log: log, TakeMap: n.watcher.save}, n.plat.BlobNet)
-		n.direct = deviceDirectWays(n.state.Keys.WireGuard, log, n.asksRouter, n.directMemory())
+		n.p2p = deviceP2PLinks(n.state.Keys.WireGuard, log, n.asksRouter, n.p2pMemory())
 	}
 }
 
@@ -637,7 +637,7 @@ func (n *Node) run(ctx context.Context, reg *transport.Registry, maps chan []byt
 		dropKillSwitch:     n.dropKillSwitch,
 		leaveHost:          n.leaveHost,
 		programUsers:       users,
-		direct:             n.direct,
+		p2p:                n.p2p,
 	}
 	chosen := n.settings()
 	dp.Rules, dp.Transports, dp.RouteScope = chosen.Rules, chosen.Transports, chosen.RouteScope
@@ -892,11 +892,11 @@ func (n *Node) runServer(ctx context.Context, reg *transport.Registry, maps chan
 			if space != own {
 				return nil
 			}
-			return n.directMemory().Load()
+			return n.p2pMemory().Load()
 		},
 		Keep: func(space netmap.SpaceID, b []byte) {
 			if space == own {
-				n.directMemory().Save(b)
+				n.p2pMemory().Save(b)
 			}
 		},
 		ProgramUsers: append(programUserIDs(n.cfg.Programs), trialUID),
@@ -1074,7 +1074,7 @@ func (s *serverSpaces) egressAttrs(e supervisor.EgressInfo) []any {
 }
 
 // dials are the endpoints the section's links dial, and who outside the space helps
-// direct links to open: the worker reaches them out
+// p2p links to open: the worker reaches them out
 // of its namespace whatever the egress. A program dials its own.
 func dials(section netmap.Section, reg *transport.Registry, exitInterface bool) []supervisor.Dial {
 	var out []supervisor.Dial

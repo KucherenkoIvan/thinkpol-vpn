@@ -39,10 +39,10 @@ type Session struct {
 	// HandMap gives the supervisor a newer map a peer handed over; the
 	// supervisor checks it itself.
 	HandMap func(envelope []byte) error
-	// AllowDirect lets the UDP socket on port from send to addresses learned from a
+	// AllowP2P lets the UDP socket on port from send to addresses learned from a
 	// peer, until release. It fails if all are refused; what is sent to one of several
 	// that is refused goes nowhere.
-	AllowDirect func(ctx context.Context, from uint16, to []netip.AddrPort) (release func(), err error)
+	AllowP2P func(ctx context.Context, from uint16, to []netip.AddrPort) (release func(), err error)
 	// Kept holds what the space's last process saved, once the first config is delivered.
 	Kept *Kept
 	// Programs delivers each start and end of a transport's program.
@@ -65,12 +65,6 @@ type Kept struct {
 
 	mu sync.Mutex
 	b  []byte
-}
-
-func (k *Kept) set(b []byte) {
-	k.mu.Lock()
-	defer k.mu.Unlock()
-	k.b = b
 }
 
 func (k *Kept) Load() []byte {

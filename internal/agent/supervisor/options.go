@@ -60,7 +60,7 @@ type Space struct {
 	// Dials are the endpoints the space's worker dials. They leave by the
 	// uplink, or Options.EgressInterface, whatever Egress says.
 	Dials []Dial
-	// Networks are the space's own: no direct way goes there (learned.Check).
+	// Networks are the space's own: no p2p link goes there (learned.Check).
 	Networks []netip.Prefix
 	// Inbound is, per transport name, the links the space's own map says to
 	// accept. Each link's Space is stamped with ID, whatever it said.
@@ -329,9 +329,6 @@ func (o Options) withDefaults() (Options, error) {
 	}
 	if o.TakeMap == nil {
 		o.TakeMap = func(netmap.SpaceID, []byte) error { return errors.New("this supervisor takes no maps") }
-	}
-	if o.Kept == nil || o.Keep == nil {
-		o.Kept, o.Keep = func(netmap.SpaceID) []byte { return nil }, func(netmap.SpaceID, []byte) {}
 	}
 	if o.Env == nil {
 		o.Env = []string{}

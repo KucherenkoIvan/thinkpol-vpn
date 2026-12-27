@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/direct"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/p2p"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
@@ -107,8 +107,8 @@ type Options struct {
 	// handed over, checked against the plan's: once per version, whatever it
 	// returns. Nil: the service takes no maps.
 	TakeMap func(envelope []byte) error
-	// AnswerDirect answers a peer that asks for a direct way. Nil: refused.
-	AnswerDirect func(ctx context.Context, from netmap.NodeID, r direct.Request) (direct.Answer, error)
+	// AnswerP2P answers a peer that asks for a p2p link. Nil: refused.
+	AnswerP2P func(ctx context.Context, from netmap.NodeID, r p2p.Request) (p2p.Answer, error)
 }
 
 // Peer is a WireGuard peer, reached at its overlay addresses (tried in order).
@@ -172,7 +172,7 @@ type Service struct {
 	net    Net
 	rate   *limiter
 
-	answerDirect func(ctx context.Context, from netmap.NodeID, r direct.Request) (direct.Answer, error)
+	answerP2P func(ctx context.Context, from netmap.NodeID, r p2p.Request) (p2p.Answer, error)
 
 	mu   sync.Mutex
 	plan Plan
@@ -223,7 +223,7 @@ func NewOnNet(o Options, n Net) *Service {
 		log:    o.Log,
 		net:    n,
 
-		answerDirect: o.AnswerDirect,
+		answerP2P: o.AnswerP2P,
 
 		want:       map[[32]byte]netmap.BlobRef{},
 		held:       map[[32]byte]netmap.BlobRef{},

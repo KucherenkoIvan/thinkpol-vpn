@@ -35,7 +35,7 @@ type note struct {
 }
 
 const (
-	maxAddrs  = 8 // direct's
+	maxAddrs  = 8 // p2p's
 	addrSize  = 4 + 2
 	plainSize = 1 + 8 + 32 + 1 + maxAddrs*addrSize
 	noteSize  = chacha20poly1305.NonceSizeX + plainSize + chacha20poly1305.Overhead

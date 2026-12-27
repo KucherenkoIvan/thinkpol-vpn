@@ -120,7 +120,7 @@ type slotRule struct {
 	// egress are the families granted and carried by the exit.
 	egress [2]bool
 	dials  []Dial
-	// learned are the direct ways' (grants).
+	// learned are the p2p links' (grants).
 	learned []Dial
 }
 

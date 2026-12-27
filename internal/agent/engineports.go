@@ -100,7 +100,7 @@ func (t *routeTable) SetUsers(ctx context.Context, users []uint32) error {
 	return nil
 }
 
-// SetLearned has the direct ways' addresses reached by the physical network.
+// SetLearned has the p2p links' addresses reached by the physical network.
 func (t *routeTable) SetLearned(ctx context.Context, addrs []netip.Addr) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()

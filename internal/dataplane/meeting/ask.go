@@ -8,7 +8,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/direct"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/p2p"
 )
 
 // moreAfter is longer than the far end takes to answer: then it listens elsewhere.
@@ -24,20 +24,20 @@ func (m *Meeting) Ready(peer netip.Addr) bool {
 }
 
 // Ask leaves r for peer at the boards, in their order, and returns its answer.
-func (m *Meeting) Ask(ctx context.Context, peer netip.Addr, r direct.Request) (direct.Answer, error) {
+func (m *Meeting) Ask(ctx context.Context, peer netip.Addr, r p2p.Request) (p2p.Answer, error) {
 	plan := m.plan()
 	to, ok := plan.at(peer)
 	if !ok {
-		return direct.Answer{}, fmt.Errorf("meeting: %v is no peer", peer)
+		return p2p.Answer{}, fmt.Errorf("meeting: %v is no peer", peer)
 	}
 	k, err := requestKeys(m.own, to.Key, m.own.Public(), to.Key)
 	if err != nil {
-		return direct.Answer{}, err
+		return p2p.Answer{}, err
 	}
 	boards, now := plan.Boards, time.Now()
 	a := asking{
 		name: k.nameAt(now), note: k.sealNote(note{kind: request, at: now, secret: r.Secret, addrs: r.Addrs}),
-		keys: k.answerKeys(r.Secret), answer: make(chan direct.Answer, len(boards)),
+		keys: k.answerKeys(r.Secret), answer: make(chan p2p.Answer, len(boards)),
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -63,17 +63,17 @@ func (m *Meeting) Ask(ctx context.Context, peer netip.Addr, r direct.Request) (d
 		case <-more.C:
 			start(atOnce)
 		case <-ctx.Done():
-			return direct.Answer{}, fmt.Errorf("meeting: nobody answered at %d boards: %w", running, ctx.Err())
+			return p2p.Answer{}, fmt.Errorf("meeting: nobody answered at %d boards: %w", running, ctx.Err())
 		}
 	}
-	return direct.Answer{}, err
+	return p2p.Answer{}, err
 }
 
 type asking struct {
 	name   string
 	note   []byte
 	keys   keys // the answer's
-	answer chan direct.Answer
+	answer chan p2p.Answer
 }
 
 func (a *asking) at(ctx context.Context, b Board) error {
@@ -91,7 +91,7 @@ func (a *asking) at(ctx context.Context, b Board) error {
 			return fmt.Errorf("meeting: %v: %w", b, err)
 		}
 		if n, ok := a.keys.openNote(sealed); ok && n.kind == answer {
-			a.answer <- direct.Answer{Addrs: slices.Clip(n.addrs)}
+			a.answer <- p2p.Answer{Addrs: slices.Clip(n.addrs)}
 			<-ctx.Done() // Ask returns
 			return nil
 		}

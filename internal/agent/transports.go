@@ -11,7 +11,7 @@ import (
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/direct"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/p2p"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/program"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/reality"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/udp"
@@ -24,9 +24,9 @@ type TransportOptions struct {
 	// Options are config.json's options objects by transport name. A name that
 	// isn't the build's is a program's (program.Transport, not attached).
 	Options map[string]json.RawMessage
-	// Direct nil is one that opens no way.
-	Direct *direct.Transport
-	Log    *slog.Logger
+	// P2P nil is one that opens no way.
+	P2P *p2p.Transport
+	Log *slog.Logger
 }
 
 // Transports is the node's transport registry: every transport a map may name.
@@ -47,12 +47,12 @@ func Transports(o TransportOptions) (*transport.Registry, error) {
 		}
 		ro.Control = uo.Control
 	}
-	if o.Direct == nil {
-		o.Direct = newDirectWays(netmap.WireGuardPrivateKey{}, nil, direct.Options{Listen: func(context.Context, uint16) (transport.BatchConn, error) {
-			return nil, errNoDirectWays
+	if o.P2P == nil {
+		o.P2P = newP2PLinks(netmap.WireGuardPrivateKey{}, nil, p2p.Options{Listen: func(context.Context, uint16) (transport.BatchConn, error) {
+			return nil, errNoP2P
 		}}).transport
 	}
-	all := []transport.Transport{udp.New(uo), reality.New(ro), o.Direct}
+	all := []transport.Transport{udp.New(uo), reality.New(ro), o.P2P}
 	names := slices.Sorted(maps.Keys(o.Options))
 	for _, name := range names {
 		if !slices.ContainsFunc(all, func(t transport.Transport) bool { return t.Name() == name }) {

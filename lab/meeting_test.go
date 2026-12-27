@@ -32,8 +32,7 @@ func TestMachinesMeetWithoutTheirServers(t *testing.T) {
 	meet := inet.Start(t, "labmeet")
 	waitListeners(t, inet, 443, 1)
 	inet.MustExec(t, "sh", "-c", fmt.Sprintf("echo %v www.example.net >>/etc/hosts", site))
-	up := meetingSpace(t, l, fmt.Sprintf(`stun: ["%v:3478"]
-nostr: ["wss://www.example.net"]`, site))
+	up := meetingSpace(t, l, fmt.Sprintf(`space: {stun: ["%v:3478"], nostr: ["wss://www.example.net"]}`, site))
 
 	if came := meet.Output(); strings.Contains(came, "stun") {
 		t.Errorf("a STUN server was asked beside the space's own:\n%s", came)
@@ -93,7 +92,7 @@ func TestNobodyOutsideTheSpaceIsAsked(t *testing.T) {
 	goneServer(t, l)
 	dev.MustExec(t, "ip", "route", "replace", "default", "via", l.Node(elsewhere).IPv4(lab.NetDevices).String())
 	lost := func(st nodeStatus) error {
-		if activeLink("direct")(st) == nil {
+		if activeLink("p2p")(st) == nil {
 			return errors.New("still linked")
 		}
 		return nil
@@ -106,14 +105,14 @@ func TestNobodyOutsideTheSpaceIsAsked(t *testing.T) {
 	}
 }
 
-// meetingSpace runs lab/maps/direct.yaml with more in it, until device-a has a direct
+// meetingSpace runs lab/maps/p2p.yaml with more in it, until device-a has a p2p
 // link to server-2, whose processes come first in what it returns.
 func meetingSpace(t *testing.T, l *lab.Lab, more string) []*lab.Process {
 	t.Helper()
 	dev, relay, home, inet := l.Node(lab.DeviceA), l.Node(lab.Server1), l.Node(lab.Server2), l.Node(lab.Internet)
 	space := &m0Space{builder: inet, spec: "/tmp/m0/meeting.yaml", env: []string{"SERVER_1_IPV4=" + relay.IPv4(lab.NetServers).String()}}
 	inet.MustExec(t, "sh", "-ec", `mkdir -p /tmp/m0 && cd /tmp/m0
-		{ cat /src/lab/maps/direct.yaml; echo; echo "$1"; } >meeting.yaml
+		{ cat /src/lab/maps/p2p.yaml; echo; echo "$1"; } >meeting.yaml
 		tpol-admin space keygen -out keys >/dev/null
 		thinkpol keygen -out keys server-1 server-2 device-a >/dev/null`, "sh", more)
 	envelope, version := space.build(t)
@@ -126,7 +125,7 @@ func meetingSpace(t *testing.T, l *lab.Lab, more string) []*lab.Process {
 	configure(t, dev, `{"device": {"defaults": {"kill_switch": true}}}`)
 	startUp(t, relay)
 	up := []*lab.Process{startUp(t, home), startUp(t, dev)}
-	waitStatusFor(t, dev, 2*time.Minute, nil, mapApplied(version), activeLink("direct"), health("ok"))
+	waitStatusFor(t, dev, 2*time.Minute, nil, mapApplied(version), activeLink("p2p"), health("ok"))
 	return up
 }
 

@@ -61,7 +61,7 @@ type Section struct {
 	// SpaceName makes the zones of the space's overlay names ([Zones]). In
 	// devices' sections only: a server's holds no member names.
 	SpaceName string
-	// Outside is for nodes with a direct link only.
+	// Outside is for nodes with a p2p link only.
 	Outside Outside
 }
 

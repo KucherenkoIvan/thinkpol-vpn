@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/direct"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/p2p"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
@@ -41,11 +41,11 @@ func (p Plan) at(a netip.Addr) (Peer, bool) {
 	return p.Peers[i], true
 }
 
-// Meeting is a direct.Courier. A process has one: it knows which requests it took.
+// Meeting is a p2p.Courier. A process has one: it knows which requests it took.
 type Meeting struct {
 	own    netmap.WireGuardPrivateKey
 	plan   func() Plan
-	answer func(ctx context.Context, from netmap.NodeID, r direct.Request) (direct.Answer, error)
+	answer func(ctx context.Context, from netmap.NodeID, r p2p.Request) (p2p.Answer, error)
 	log    *slog.Logger
 
 	start  transport.StartRule
@@ -54,7 +54,7 @@ type Meeting struct {
 }
 
 // New's plan is for Ask, and answer for Listen.
-func New(own netmap.WireGuardPrivateKey, plan func() Plan, answer func(ctx context.Context, from netmap.NodeID, r direct.Request) (direct.Answer, error), log *slog.Logger) *Meeting {
+func New(own netmap.WireGuardPrivateKey, plan func() Plan, answer func(ctx context.Context, from netmap.NodeID, r p2p.Request) (p2p.Answer, error), log *slog.Logger) *Meeting {
 	return &Meeting{own: own, plan: plan, answer: answer, log: log, latest: map[netmap.WireGuardKey]time.Time{},
 		start: transport.StartedAt(time.Now(), func(start, now time.Time) time.Duration { return now.Sub(start) }),
 	}
@@ -184,9 +184,9 @@ func (l *listening) heard(sealed []byte) {
 		go func() {
 			ctx, cancel := context.WithTimeout(l.ctx, answerIn)
 			defer cancel()
-			a, err := l.answer(ctx, p.ID, direct.Request{Secret: n.secret, Addrs: n.addrs})
+			a, err := l.answer(ctx, p.ID, p2p.Request{Secret: n.secret, Addrs: n.addrs})
 			if err != nil {
-				l.log.Debug("no direct way for a peer that asked at a board", "peer", p.ID, "err", err)
+				l.log.Debug("no p2p link for a peer that asked at a board", "peer", p.ID, "err", err)
 				return
 			}
 			l.post(p.keys.answerKeys(n.secret), a)
@@ -208,7 +208,7 @@ func (m *Meeting) take(from netmap.WireGuardKey, at time.Time) bool {
 }
 
 // post leaves the answer everywhere: the board the request came from may lose it.
-func (l *listening) post(k keys, a direct.Answer) {
+func (l *listening) post(k keys, a p2p.Answer) {
 	sealed := k.sealNote(note{kind: answer, at: time.Now(), addrs: a.Addrs})
 	l.mu.Lock()
 	defer l.mu.Unlock()

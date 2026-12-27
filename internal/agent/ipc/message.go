@@ -39,8 +39,8 @@ const (
 	KindMap Kind = 12
 	// JSON Program, a connection to it attached while it runs.
 	KindProgram Kind = 13
-	// JSON Direct, both ways.
-	KindDirect Kind = 14
+	// JSON P2P, both ways.
+	KindP2P Kind = 14
 	// What a worker keeps for its space's next process, opaque here: from the worker at
 	// each change, and to a new process before its first config.
 	KindKept Kind = 15
@@ -74,8 +74,8 @@ func (k Kind) String() string {
 		return "map"
 	case KindProgram:
 		return "program"
-	case KindDirect:
-		return "direct"
+	case KindP2P:
+		return "p2p"
 	case KindKept:
 		return "kept"
 	}
@@ -242,31 +242,31 @@ func DecodeProgram(m Message) (Program, *os.File, error) {
 	return p, m.Files[0], nil
 }
 
-// Direct is a worker's request to send from its UDP port From to addresses learned from
+// P2P is a worker's request to send from its UDP port From to addresses learned from
 // a peer, or, with no To, to give back what it got as ID. The supervisor answers each
 // request with its ID, and Why it refused.
-type Direct struct {
+type P2P struct {
 	ID   uint64           `json:"id"`
 	From uint16           `json:"from,omitempty"`
 	To   []netip.AddrPort `json:"to,omitempty"`
 	Why  string           `json:"why,omitempty"`
 }
 
-func DirectMessage(d Direct) (Message, error) {
+func P2PMessage(d P2P) (Message, error) {
 	b, err := json.Marshal(d)
 	if err != nil {
-		return Message{}, fmt.Errorf("ipc: encode direct: %w", err)
+		return Message{}, fmt.Errorf("ipc: encode p2p: %w", err)
 	}
-	return Message{Kind: KindDirect, Payload: b}, nil
+	return Message{Kind: KindP2P, Payload: b}, nil
 }
 
-func DecodeDirect(m Message) (Direct, error) {
-	var d Direct
-	if m.Kind != KindDirect {
-		return d, fmt.Errorf("ipc: expected %v, got %v", KindDirect, m.Kind)
+func DecodeP2P(m Message) (P2P, error) {
+	var d P2P
+	if m.Kind != KindP2P {
+		return d, fmt.Errorf("ipc: expected %v, got %v", KindP2P, m.Kind)
 	}
 	if err := json.Unmarshal(m.Payload, &d); err != nil {
-		return d, fmt.Errorf("ipc: decode direct: %w", err)
+		return d, fmt.Errorf("ipc: decode p2p: %w", err)
 	}
 	return d, nil
 }

@@ -15,7 +15,7 @@ import (
 	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/bubble"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/direct"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/p2p"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
@@ -149,7 +149,7 @@ type machine struct {
 	addrs []netip.AddrPort
 
 	mu    sync.Mutex
-	asked []direct.Request
+	asked []p2p.Request
 }
 
 func newMachine(n byte, boards ...*board) *machine {
@@ -165,14 +165,14 @@ func newMachine(n byte, boards ...*board) *machine {
 
 // start is the process's.
 func (m *machine) start() {
-	m.Meeting = New(m.own, func() Plan { return m.plan }, func(_ context.Context, from netmap.NodeID, r direct.Request) (direct.Answer, error) {
+	m.Meeting = New(m.own, func() Plan { return m.plan }, func(_ context.Context, from netmap.NodeID, r p2p.Request) (p2p.Answer, error) {
 		if from != m.plan.Peers[0].ID {
-			return direct.Answer{}, fmt.Errorf("asked by %v", from)
+			return p2p.Answer{}, fmt.Errorf("asked by %v", from)
 		}
 		m.mu.Lock()
 		defer m.mu.Unlock()
 		m.asked = append(m.asked, r)
-		return direct.Answer{Addrs: m.addrs}, nil
+		return p2p.Answer{Addrs: m.addrs}, nil
 	}, slog.New(slog.DiscardHandler))
 }
 
@@ -184,7 +184,7 @@ func (m *machine) requests() int {
 
 // ask returns an error too if the answer isn't to's.
 func (m *machine) ask(ctx context.Context, to *machine) error {
-	r := direct.Request{Addrs: m.addrs}
+	r := p2p.Request{Addrs: m.addrs}
 	_, _ = rand.Read(r.Secret[:])
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
@@ -197,7 +197,7 @@ func (m *machine) ask(ctx context.Context, to *machine) error {
 	}
 	to.mu.Lock()
 	defer to.mu.Unlock()
-	if !slices.ContainsFunc(to.asked, func(x direct.Request) bool { return x.Secret == r.Secret && slices.Equal(x.Addrs, r.Addrs) }) {
+	if !slices.ContainsFunc(to.asked, func(x p2p.Request) bool { return x.Secret == r.Secret && slices.Equal(x.Addrs, r.Addrs) }) {
 		return fmt.Errorf("the far end was asked %v", to.asked)
 	}
 	return nil
@@ -255,7 +255,7 @@ func TestOnlyPeersAreAsked(t *testing.T) {
 		if a.Ready(stranger) || !a.Ready(b.Addresses[0]) {
 			t.Error("ready for a stranger, or not for the peer")
 		}
-		if _, err := a.Ask(context.Background(), stranger, direct.Request{}); err == nil {
+		if _, err := a.Ask(context.Background(), stranger, p2p.Request{}); err == nil {
 			t.Error("a stranger answered")
 		}
 		a.plan.Boards = nil

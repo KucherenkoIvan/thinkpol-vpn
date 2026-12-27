@@ -169,10 +169,10 @@ func TestTransportsMarkSocketsPerMode(t *testing.T) {
 				if got[i].MarkSockets() != tc.mark {
 					t.Errorf("sockets marked: %v, want %v", !tc.mark, tc.mark)
 				}
-				if (got[i].Direct != nil) != (tc.mode == ModeDevice) {
-					t.Error("a device's direct ways are its own, a server's its workers'")
+				if (got[i].P2P != nil) != (tc.mode == ModeDevice) {
+					t.Error("a device's p2p links are its own, a server's its workers'")
 				}
-				got[i].MarkSockets, got[i].Direct = nil, nil
+				got[i].MarkSockets, got[i].P2P = nil, nil
 			}
 			if !reflect.DeepEqual(got, []TransportOptions{want}) {
 				t.Errorf("transports asked %+v", got)
@@ -206,10 +206,10 @@ func TestTransportsMarkSocketsPerMode(t *testing.T) {
 			}
 			got := asks.got()
 			for i := range got {
-				if got[i].Direct == nil {
-					t.Error("a worker without direct ways")
+				if got[i].P2P == nil {
+					t.Error("a worker without p2p links")
 				}
-				got[i].Direct = nil
+				got[i].P2P = nil
 			}
 			if !reflect.DeepEqual(got, []TransportOptions{{
 				Options: map[string]json.RawMessage{"reality": json.RawMessage(`{"coalesce":false}`)}}}) {

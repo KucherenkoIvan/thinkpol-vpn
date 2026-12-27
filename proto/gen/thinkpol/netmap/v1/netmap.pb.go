@@ -591,7 +591,7 @@ type Section struct {
 	// A server's places for machines that aren't in the space yet.
 	Places []*Place `protobuf:"bytes,16,rep,name=places,proto3" json:"places,omitempty"`
 	// Who outside the space helps its machines find each other when they reach none of
-	// its servers. Empty, as on a node without a direct link: nobody hears of the node.
+	// its servers. Empty, as on a node without a p2p link: nobody hears of the node.
 	// STUN servers' ip:port, canonical text form.
 	StunServers   []string      `protobuf:"bytes,17,rep,name=stun_servers,json=stunServers,proto3" json:"stun_servers,omitempty"`
 	NostrRelays   []*NostrRelay `protobuf:"bytes,18,rep,name=nostr_relays,json=nostrRelays,proto3" json:"nostr_relays,omitempty"`

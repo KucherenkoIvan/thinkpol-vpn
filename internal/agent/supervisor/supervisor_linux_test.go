@@ -182,7 +182,7 @@ func probe(ctx context.Context, s worker.Session) error {
 				err := deleteSpaceTable()
 				say("deleted the space table: %v", err)
 			}
-			askDirect(ctx, s, cfg, say)
+			askP2P(ctx, s, cfg, say)
 			parsed := parseTargets(cfg)
 			tmu.Lock()
 			tgts, rounds = parsed, 0
@@ -238,18 +238,18 @@ func probe(ctx context.Context, s worker.Session) error {
 	}
 }
 
-// heldDirect gives back what the latest config's "direct=" lines were granted.
-var heldDirect []func()
+// heldP2P gives back what the latest config's "p2p=" lines were granted.
+var heldP2P []func()
 
-// askDirect asks for each "direct=<address:port>[,...]" of a config, from the probe's
+// askP2P asks for each "p2p=<address:port>[,...]" of a config, from the probe's
 // socket's port, having given back the last config's.
-func askDirect(ctx context.Context, s worker.Session, cfg []byte, say func(string, ...any)) {
-	for _, release := range heldDirect {
+func askP2P(ctx context.Context, s worker.Session, cfg []byte, say func(string, ...any)) {
+	for _, release := range heldP2P {
 		release()
 	}
-	heldDirect = nil
+	heldP2P = nil
 	for _, f := range strings.Fields(string(cfg)) {
-		list, ok := strings.CutPrefix(f, "direct=")
+		list, ok := strings.CutPrefix(f, "p2p=")
 		if !ok {
 			continue
 		}
@@ -257,11 +257,11 @@ func askDirect(ctx context.Context, s worker.Session, cfg []byte, say func(strin
 		for _, a := range strings.Split(list, ",") {
 			to = append(to, netip.MustParseAddrPort(a))
 		}
-		release, err := s.AllowDirect(ctx, probePort, to)
+		release, err := s.AllowP2P(ctx, probePort, to)
 		if err == nil {
-			heldDirect = append(heldDirect, release)
+			heldP2P = append(heldP2P, release)
 		}
-		say("direct %s granted=%v", list, err == nil)
+		say("p2p %s granted=%v", list, err == nil)
 	}
 }
 

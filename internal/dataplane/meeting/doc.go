@@ -1,4 +1,4 @@
-// Package meeting is direct's courier for when no server of the space can be reached:
+// Package meeting is p2p's courier for when no server of the space can be reached:
 // two machines leave notes for each other at public boards.
 //
 // # The notes

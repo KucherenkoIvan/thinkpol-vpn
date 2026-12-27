@@ -1,6 +1,6 @@
 // Package learned is where a machine may send to that it knows of only from a peer: the
 // rule for such an address, and how many a device or a server's worker process may have
-// open at once (transport direct).
+// open at once (transport p2p).
 package learned
 
 import (
@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-// A direct link holds its grant, so maxGrants bounds the space's direct links too.
+// A p2p link holds its grant, so maxGrants bounds the space's p2p links too.
 const (
 	maxGrants     = 32
 	maxGrantAddrs = 8
@@ -22,7 +22,7 @@ const (
 	grantEvery = 2 * time.Second
 )
 
-var errGrantLimit = errors.New("learned: too many direct ways, or too often")
+var errGrantLimit = errors.New("learned: too many p2p links, or too often")
 
 // Never are never a machine behind a router: the cloud metadata services (AWS's
 // fd00:ec2::254, Azure's 168.63.129.16, Alibaba's 100.100.100.200), whose credentials no

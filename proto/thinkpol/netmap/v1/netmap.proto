@@ -121,7 +121,7 @@ message Section {
   // A server's places for machines that aren't in the space yet.
   repeated Place places = 16;
   // Who outside the space helps its machines find each other when they reach none of
-  // its servers. Empty, as on a node without a direct link: nobody hears of the node.
+  // its servers. Empty, as on a node without a p2p link: nobody hears of the node.
   // STUN servers' ip:port, canonical text form.
   repeated string stun_servers = 17;
   repeated NostrRelay nostr_relays = 18;
