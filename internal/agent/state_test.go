@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/application/usecases"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
@@ -201,7 +202,8 @@ func TestAMapOfAnOlderFormatIsRefused(t *testing.T) {
 
 	var logs bytes.Buffer
 	m, r := membershipOf(t, s.verified(t, 1), s.b, false, everything), &report{}
-	if takeMap(m, env, slog.New(slog.NewTextHandler(&logs, nil)), r) || m.Map().Header().Version != 1 || r.mapsRefused != 1 {
+	maps := usecases.MapCommands{Member: m, Conn: domain.NewConnection(false, false), Report: r, Log: slog.New(slog.NewTextHandler(&logs, nil))}
+	if _, taken := maps.Take(env); taken || m.Map().Header().Version != 1 || r.mapsRefused != 1 {
 		t.Errorf("a running node took the map: it holds version %d, %d refused", m.Map().Header().Version, r.mapsRefused)
 	}
 	if !strings.Contains(logs.String(), refused) || strings.Contains(logs.String(), advice) {

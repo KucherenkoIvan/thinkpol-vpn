@@ -1,0 +1,380 @@
+package usecases_test
+
+import (
+	"context"
+	"crypto/ed25519"
+	"errors"
+	"log/slog"
+	"net/netip"
+	"sync"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/application/usecases"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/bubble"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/rules"
+	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
+)
+
+var first, second = netmap.NodeID{1}, netmap.NodeID{2}
+
+// device is everything a DeviceCommands needs, in memory. It fails the test where the kill
+// switch comes too late: after the tunnel went, or after what shows the status.
+type device struct {
+	*usecases.DeviceCommands
+	t *testing.T
+	// turn is held by who has the node do something.
+	turn chan struct{}
+
+	choices  domain.Choices
+	storeErr error
+	onStore  func()
+	recorded *bool
+
+	up       bool
+	startErr error
+	runs     domain.Settings // what the data plane goes by
+
+	held   domain.ConnectionState // what the kill switch was last told
+	heldOn bool
+
+	shown       domain.ConnectionState
+	shownChoice domain.Settings
+
+	entered, programs int
+	// stopTakes is how long the data plane takes to stop.
+	stopTakes time.Duration
+	// follows counts what the kill switch was told, each ending in followErr.
+	follows   int
+	followErr error
+	// mapFor is a newer map of the space, to is whom it has a section for.
+	mapFor func(version uint64, to netmap.NodePrivateKey, egress bool) []byte
+	key    netmap.NodePrivateKey
+}
+
+func newDevice(t *testing.T, connect bool) *device {
+	t.Helper()
+	return newDeviceOn(t, connect, false)
+}
+
+// newDeviceOn has a map that asks the device to serve, with egress.
+func newDeviceOn(t *testing.T, connect, egress bool) *device {
+	t.Helper()
+	public, signing, _ := ed25519.GenerateKey(nil)
+	key, node, id := netmap.GenerateNodeKey(), netmap.NodeID{9}, netmap.NewSpaceID()
+	settings := netmap.NodeSettings{ID: node,
+		IPv4: netip.MustParseAddr("100.64.0.1"), IPv4Network: netip.MustParsePrefix("100.64.0.0/10"),
+		IPv6: netip.MustParseAddr("fd00:1:2::1"), IPv6Network: netip.MustParsePrefix("fd00:1:2::/48")}
+	mapFor := func(version uint64, to netmap.NodePrivateKey, egress bool) []byte {
+		settings.Switches = netmap.Switches{LAN: !egress, Tunnel: !egress, Egress: egress}
+		b, err := netmap.Build(signing, netmap.Contents{SpaceID: id, Version: version, RecoveryKey: make([]byte, ed25519.PublicKeySize),
+			Recipients: []netmap.Recipient{{Key: to.Public(), Section: netmap.Section{Node: settings}}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	m, err := netmap.Verify(mapFor(1, key, egress), netmap.Trust{SpaceID: id, SigningKey: public})
+	if err != nil {
+		t.Fatal(err)
+	}
+	member, err := domain.NewMembership(m, key, node, false, func(s netmap.Section) (netmap.Section, []domain.Rejected) {
+		udp := []netmap.Endpoint{{Transport: "udp"}, {Transport: "reality"}}
+		s.Links = []netmap.Link{{Peer: first, Endpoints: udp}, {Peer: second, Endpoints: udp}}
+		return s, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := &device{t: t, turn: make(chan struct{}, 1), mapFor: mapFor, key: key}
+	d.DeviceCommands = &usecases.DeviceCommands{
+		MapCommands: usecases.MapCommands{Member: member, Report: d, Log: slog.New(slog.DiscardHandler)},
+		Turns:       turns{d}, Choices: store{d}, Record: record{d}, Plane: plane{d}, KillSwitch: killSwitch{d}, Host: d, View: d,
+	}
+	d.Restore(false)
+	if connect {
+		if err := d.Connect(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return d
+}
+
+func (d *device) settings() domain.Settings { return domain.Settle(d.choices, domain.Choices{}) }
+
+type turns struct{ *device }
+
+func (d turns) Take(ctx context.Context, do func(context.Context) error) (<-chan error, error) {
+	select {
+	case d.turn <- struct{}{}:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	done := make(chan error, 1)
+	go func() {
+		err := do(context.Background())
+		<-d.turn
+		done <- err
+	}()
+	return done, nil
+}
+
+func (turns) Ended() {}
+
+type store struct{ *device }
+
+func (d store) Get() domain.Choices { return d.choices }
+
+func (d store) Change(c domain.Choices) error {
+	if d.storeErr != nil {
+		return d.storeErr
+	}
+	if d.onStore != nil {
+		d.onStore()
+	}
+	for to, chosen := range map[**bool]*bool{&d.choices.KillSwitch: c.KillSwitch, &d.choices.ConnectOnBoot: c.ConnectOnBoot} {
+		if chosen != nil {
+			*to = chosen
+		}
+	}
+	if c.Mode != nil {
+		d.choices.Mode = c.Mode
+	}
+	if c.SplitTunnel != nil {
+		d.choices.SplitTunnel = c.SplitTunnel
+	}
+	if c.Transports != nil {
+		next := domain.TransportChoices{}
+		for _, some := range []domain.TransportChoices{d.choices.Transports, c.Transports} {
+			for entry, choice := range some {
+				next[entry] = choice
+			}
+		}
+		d.choices.Transports = next
+	}
+	return nil
+}
+
+type record struct{ *device }
+
+func (d record) Load() (connect, ok bool, err error) {
+	return d.recorded != nil && *d.recorded, d.recorded != nil, nil
+}
+func (d record) Save(connect bool) error { d.recorded = &connect; return nil }
+
+type plane struct{ *device }
+
+func (d plane) Use(s domain.Settings) { d.runs = s }
+
+func (d plane) Start(_ context.Context, up func()) error {
+	if d.startErr != nil {
+		return d.startErr
+	}
+	d.up = true
+	up()
+	return nil
+}
+
+func (plane) Apply(context.Context, netmap.NodeID) {}
+func (plane) LayOut() error                        { return nil }
+func (plane) Unprotected() error                   { return nil }
+
+func (d plane) Stop() {
+	if d.up && d.Conn.State() == domain.ConnectionStarting && (d.held != domain.ConnectionStarting || !d.heldOn) {
+		d.t.Error("the tunnel goes down to come back before the kill switch holds")
+	}
+	if d.stopTakes > 0 {
+		bubble.Sleep(d.stopTakes)
+	}
+	d.up = false
+}
+
+type killSwitch struct{ *device }
+
+func (d killSwitch) Follow(ctx context.Context, _ bool) error {
+	if d.follows++; ctx.Err() != nil || d.followErr != nil {
+		return errors.Join(ctx.Err(), d.followErr)
+	}
+	d.held, d.heldOn = d.Conn.State(), d.Conn.Holds(domain.KillSwitchSettings{On: d.settings().KillSwitch})
+	return nil
+}
+
+func (d killSwitch) Drop(context.Context) error {
+	if !d.up {
+		d.t.Error("the tunnel went before the kill switch was removed")
+	}
+	return nil
+}
+
+func (d *device) RunPrograms(context.Context) { d.programs++ }
+
+func (d *device) Enter(bool) {
+	d.entered++
+	if d.held != d.Conn.State() {
+		d.t.Error("the machine is taken before the kill switch is as it should be")
+	}
+}
+
+func (d *device) Leave() error {
+	if d.up {
+		d.t.Error("the machine is left with the tunnel up")
+	}
+	return nil
+}
+
+func (d *device) Show() {
+	if d.shown = d.Conn.State(); d.shown != d.held {
+		d.t.Errorf("%s is shown while the kill switch is as for %s", d.shown, d.held)
+	}
+}
+
+func (d *device) Chose(domain.Choices, domain.Settings) {}
+func (d *device) Took(s domain.Settings)                { d.shownChoice = s }
+func (d *device) MapRefused()                           {}
+
+// Whatever is asked of the node, the kill switch and the status have followed once the
+// caller hears of it.
+func TestAnAnswerComesOnceEverythingFollowed(t *testing.T) {
+	off := domain.TransportChoice{Off: true}
+	for name, tc := range map[string]struct {
+		ask  func(d *device, ctx context.Context) error
+		want domain.ConnectionState
+	}{
+		"a disconnect":    {(*device).disconnects, domain.ConnectionStopped},
+		"a quit":          {func(d *device, ctx context.Context) error { return d.Quit(ctx) }, domain.ConnectionStopped},
+		"another mode":    {func(d *device, ctx context.Context) error { return d.SetMode(ctx, domain.ModeLAN) }, domain.ConnectionRunning},
+		"a split tunnel":  {func(d *device, ctx context.Context) error { return d.SetSplitTunnel(ctx, "off") }, domain.ConnectionRunning},
+		"an entry node":   {func(d *device, ctx context.Context) error { return d.SetTransports(ctx, first, off) }, domain.ConnectionRunning},
+		"the kill switch": {func(d *device, ctx context.Context) error { return d.SetKillSwitch(ctx, true) }, domain.ConnectionRunning},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d := newDevice(t, true)
+			if err := tc.ask(d, t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if d.shown != tc.want || d.held != tc.want || d.up != (tc.want == domain.ConnectionRunning) {
+				t.Errorf("shown %s, the kill switch as for %s, the tunnel up %v", d.shown, d.held, d.up)
+			}
+			if d.heldOn != (d.choices.KillSwitch != nil && *d.choices.KillSwitch) {
+				t.Errorf("the kill switch holds: %v", d.heldOn)
+			}
+		})
+	}
+}
+
+func (d *device) disconnects(ctx context.Context) error { return d.Disconnect(ctx) }
+
+// A caller that leaves before the node's turn for it changed nothing. One that leaves after
+// hears what became of a choice, which is stored and followed.
+func TestAChoiceIsTakenWholeOrNotAtAll(t *testing.T) {
+	for name, choose := range map[string]func(d *device, ctx context.Context) error{
+		"a split tunnel":  func(d *device, ctx context.Context) error { return d.SetSplitTunnel(ctx, "off") },
+		"the kill switch": func(d *device, ctx context.Context) error { return d.SetKillSwitch(ctx, true) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			d := newDevice(t, true)
+			chosen := func() bool { return d.choices.SplitTunnel != nil || d.choices.KillSwitch != nil }
+			gone, leave := context.WithCancel(t.Context())
+			leave()
+			d.turn <- struct{}{} // the node is busy
+			if err := choose(d, gone); !errors.Is(err, context.Canceled) || chosen() {
+				t.Errorf("not taken: %v, chosen %v", err, chosen())
+			}
+			<-d.turn
+			d.storeErr = errors.New("disk full")
+			if err := choose(d, t.Context()); !errors.Is(err, d.storeErr) || d.runs.Rules.SplitTunnel != rules.SplitTunnelSpace || d.heldOn {
+				t.Errorf("not stored: %v, runs %+v, held %v", err, d.runs, d.heldOn)
+			}
+			d.storeErr = nil
+			leaving, leave := context.WithCancel(t.Context())
+			d.onStore = leave
+			if err := choose(d, leaving); err != nil || !chosen() || d.shownChoice.Rules.SplitTunnel != d.settings().Rules.SplitTunnel {
+				t.Errorf("taken: %v, chosen %v, shown %+v", err, chosen(), d.shownChoice)
+			}
+		})
+	}
+}
+
+// Two choices made at once are each checked against what the other left: of two entry
+// nodes turned off together one is the last that is on, and that is a disconnect.
+func TestTwoEntryNodesTurnedOffAtOnceDisconnect(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		d := newDevice(t, true)
+		d.turn <- struct{}{} // the node is busy, so both wait
+		var both sync.WaitGroup
+		for _, entry := range []netmap.NodeID{first, second} {
+			both.Go(func() {
+				if err := d.SetTransports(t.Context(), entry, domain.TransportChoice{Off: true}); err != nil {
+					t.Error(err)
+				}
+			})
+		}
+		synctest.Wait()
+		<-d.turn
+		both.Wait()
+		if off := d.settings().Transports; off[first].Off == off[second].Off || d.shown != domain.ConnectionStopped {
+			t.Errorf("chosen %+v, connection %s", off, d.shown)
+		}
+	})
+}
+
+// A start that fails on a Connect leaves the node down, and a restart in this boot down
+// too. One that fails as the mode changes is tried again.
+func TestAStartThatFails(t *testing.T) {
+	d := newDevice(t, false)
+	d.startErr = errors.New("no TUN")
+	if err := d.Connect(t.Context()); !errors.Is(err, d.startErr) || d.shown != domain.ConnectionStopped || *d.recorded {
+		t.Errorf("a connect: %v, connection %s, recorded %v", err, d.shown, *d.recorded)
+	}
+	d = newDevice(t, true)
+	d.startErr = errors.New("no TUN")
+	if err := d.SetMode(t.Context(), domain.ModeLAN); !errors.Is(err, d.startErr) || d.shown != domain.ConnectionRetrying || !*d.recorded {
+		t.Errorf("a mode: %v, connection %s, recorded %v", err, d.shown, *d.recorded)
+	}
+	d.startErr = nil
+	if d.Retry(t.Context()); d.Conn.State() != domain.ConnectionRunning || d.runs.Mode != domain.ModeLAN {
+		t.Errorf("retried: connection %s, mode %s", d.Conn.State(), d.runs.Mode)
+	}
+}
+
+// A member's machine that starts on a map asking it to serve is left as it was found,
+// until a map asks something else of it, be it to go.
+func TestAMachineIsEnteredOnce(t *testing.T) {
+	d := newDeviceOn(t, false, true)
+	if err := d.Begin(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	d.TakeMap(t.Context(), d.mapFor(2, d.key, true))
+	if d.entered != 0 {
+		t.Error("entered while asked to serve")
+	}
+	d.TakeMap(t.Context(), d.mapFor(3, netmap.GenerateNodeKey(), false))
+	if d.entered != 1 || d.programs != 0 {
+		t.Errorf("removed, entered %d times, programs started %d times", d.entered, d.programs)
+	}
+	d.TakeMap(t.Context(), d.mapFor(4, d.key, false))
+	if d.entered != 1 || d.programs != 1 {
+		t.Errorf("back, entered %d times, programs started %d times", d.entered, d.programs)
+	}
+}
+
+// A data plane that is slow to stop takes nothing of the kill switch's time.
+func TestAStopLeavesTheKillSwitchItsTime(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		d := newDevice(t, true)
+		d.stopTakes = 11 * time.Second
+		if d.End(10 * time.Second); d.held != domain.ConnectionStopped {
+			t.Errorf("the kill switch is left as for %s", d.held)
+		}
+	})
+}
+
+func TestAToggleSaysHowTheKillSwitchIs(t *testing.T) {
+	d := newDevice(t, false)
+	d.follows, d.followErr = 0, errors.New("nftables says no")
+	if err := d.SetKillSwitch(t.Context(), true); !errors.Is(err, d.followErr) || d.follows != 1 {
+		t.Errorf("told %v after %d tries", err, d.follows)
+	}
+}

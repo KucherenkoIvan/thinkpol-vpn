@@ -5,8 +5,6 @@ import (
 	"fmt"
 	"log/slog"
 
-	"github.com/KucherenkoIvan/go-kernel/ddd"
-
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
@@ -86,28 +84,6 @@ func withNodes(m *netmap.Map, err error) error {
 		return fmt.Errorf("map version %d: the section for this node's key is node %s's, the key file says %s: %w", m.Header().Version, other.Section, other.Node, err)
 	}
 	return err
-}
-
-// takeMap is whether m took the map; a refused one is counted, one merely not newer
-// isn't.
-func takeMap(m *domain.Membership, envelope []byte, log *slog.Logger, r *report) bool {
-	err := m.TakeMap(envelope)
-	switch version := m.Map().Header().Version; {
-	case err == nil:
-		return true
-	case errors.Is(err, netmap.ErrNotNewer):
-		log.Debug("map not newer, ignored", "version", version)
-	default:
-		log.Warn("map refused, keeping the current one", "version", version, "err", err, "details", ddd.DomainErrorDetails(err))
-		r.set(func(p *report) { p.mapsRefused++ })
-	}
-	return false
-}
-
-func logRefused(log *slog.Logger, err error) {
-	if err != nil {
-		log.Error("connection", "err", err, "details", ddd.DomainErrorDetails(err))
-	}
 }
 
 // tellRecorded logs what m and c recorded and tells it; call it once the report

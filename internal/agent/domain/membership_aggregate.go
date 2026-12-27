@@ -151,6 +151,14 @@ func (s *Membership) Map() *netmap.Map { return s.current }
 
 func (s *Membership) ClosedOff() bool { return s.closedOff }
 
+// Asked is ErrClosedOff for a node that a member has nothing to ask of.
+func (s *Membership) Asked() error {
+	if s.closedOff {
+		return ErrClosedOff
+	}
+	return nil
+}
+
 // Section is the last one the node had, narrowed.
 func (s *Membership) Section() netmap.Section { return s.section }
 

@@ -37,6 +37,9 @@ type RefusedError struct {
 func (e *RefusedError) Error() string { return e.code }
 
 var (
+	// ErrClosedOff: a server always serves its space, and has nothing for a member to choose.
+	ErrClosedOff          = &RefusedError{code: "closed_off"}
+	ErrUnknownSplitTunnel = &RefusedError{code: "unknown_split_tunnel"}
 	// ErrNoExit: the space sends the device's internet traffic nowhere, so there is
 	// nothing to take all of it to.
 	ErrNoExit           = &RefusedError{code: "no_exit"}
@@ -46,6 +49,7 @@ var (
 	// ErrFallbackOnly is a transport the space keeps for when the others fail.
 	ErrFallbackOnly = &RefusedError{code: "fallback_only"}
 
+	ErrNotJoining     = &RefusedError{code: "not_joining"}
 	ErrAlreadyInSpace = &RefusedError{code: "already_in_space"}
 	ErrBadJoinName    = &RefusedError{code: "bad_join_name"}
 	// ErrConfigDiffers: config.json lacks the link's transport.

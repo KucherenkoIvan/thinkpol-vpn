@@ -6,6 +6,8 @@
 // picks its exit code: exitCode maps failures to BSD sysexits, the contract
 // scripts branch on. A command marks the inputs it names (input, inputAt):
 // only those make 66 and 77 of a missing or unreadable file.
+//
+//archcheck:ignore entry-past-use-cases a command asks the running service over its local API, whose handlers call the use cases, or sets up this machine
 package main
 
 import (

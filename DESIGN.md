@@ -47,6 +47,7 @@ Each package's `doc.go` holds its mechanism; this table is the way in.
 | [`cmd/thinkpol-probe`](cmd/thinkpol-probe/main_windows.go) | asks a Windows machine what windows.md rests on; removed once the answers are in |
 | [`agent`](internal/agent/doc.go) | the node agent: maps, modes, host lock, connection, events, what a node keeps |
 | [`agent/domain`](internal/agent/domain/doc.go) | the rules: what a map makes of a node, its connection's states, what may leave past the kill switch, a member's choices, joining |
+| [`agent/application/usecases`](internal/agent/application/usecases/doc.go) | what a node is asked for: connecting, quitting, a member's choice, a map, joining; what they need is `agent/application/ports` |
 | [`agent/adapters/folder`](internal/agent/adapters/folder/folder.go) | the files that make a machine a node of its space: where, checked how, written how |
 | [`agent/service`](internal/agent/service/doc.go) | installing the agent as the host's service: the systemd unit, the launchd daemon, listing the unit's (unsupported) drop-ins |
 | [`agent/supervisor`](internal/agent/supervisor/doc.go) | servers: shared listeners, isolation, egress; the planned gatekeeper |

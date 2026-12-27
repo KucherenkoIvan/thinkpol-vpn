@@ -227,7 +227,7 @@ func (m *joinMachine) prepare() {
 	if err != nil {
 		m.t.Fatal(err)
 	}
-	n.none.tuning.path, n.code = fastPaths, m.code
+	n.none.tuning.path, n.server.code = fastPaths, m.code
 	m.n = n
 }
 
@@ -728,7 +728,7 @@ func TestStopJoinForgetsTheLink(t *testing.T) {
 			t.Fatal(err)
 		}
 		bubble.Pass(time.Minute)
-		if _, _, err := m.n.JoinProgress(); !errors.Is(err, ErrNotJoining) || m.hasJoinFile() || m.n.Status().Joining {
+		if _, _, err := m.n.JoinProgress(); !errors.Is(err, domain.ErrNotJoining) || m.hasJoinFile() || m.n.Status().Joining {
 			t.Errorf("%v, the link is still there: %v", err, m.hasJoinFile())
 		}
 		if st := s.server.status(); st.DataPlane == nil {

@@ -169,15 +169,9 @@ type PublicListenerStatus struct {
 	Refused int
 }
 
-var ErrClosedOff = errors.New("agent: a server node always serves its spaces")
-
 // ErrDNSUnprotected: the device is up, but its OS may resolve names outside the
 // tunnel (Status.DNSUnprotected).
 var ErrDNSUnprotected = errors.New("agent: connected, but the system may resolve names outside the tunnel")
-
-// ErrNotRunning: a kill switch toggle or split tunnel is still stored for the
-// node's next start.
-var ErrNotRunning = errors.New("agent: the node is not running")
 
 // StartError is a data plane that failed to start. Step is safe to show anyone; Err
 // is the detail, for the node's own log.
@@ -250,18 +244,21 @@ func routedChoice(st dataplane.RuleStatus) ruleChoice {
 	return ruleChoice{st.SplitTunnel.String(), st.Exit}
 }
 
-// take runs under mu once p is shared.
-func (p *report) take(s domain.Settings) {
-	p.chosen, p.transports = choiceOf(s.Rules), s.Transports
+func (p *report) Took(s domain.Settings) {
+	p.set(func(p *report) { p.chosen, p.transports, p.switching = choiceOf(s.Rules), s.Transports, ruleChoice{} })
 }
 
-// chose shows the member's own beside s, which came of it, before the data plane follows.
-func (p *report) chose(own domain.Choices, s domain.Settings) {
-	p.mode, p.addressRules = routetable.Mode(s.Mode), nil
-	if own.AddressRules != nil {
-		p.addressRules = *own.AddressRules
-	}
+func (p *report) Chose(own domain.Choices, s domain.Settings) {
+	p.set(func(p *report) {
+		p.connectOnBoot, p.mode, p.addressRules = s.ConnectOnBoot, routetable.Mode(s.Mode), nil
+		if own.AddressRules != nil {
+			p.addressRules = *own.AddressRules
+		}
+		p.killSwitch.On, p.killSwitch.AllowLocalNetwork = s.KillSwitch, s.AllowLocalNetwork
+	})
 }
+
+func (p *report) MapRefused() { p.set(func(p *report) { p.mapsRefused++ }) }
 
 func (p *report) set(f func(p *report)) {
 	if p == nil {
@@ -270,13 +267,6 @@ func (p *report) set(f func(p *report)) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	f(p)
-}
-
-// sections are the last one the node had, and inUse.
-func (p *report) sections() (last, inUse netmap.Section) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.section, p.inUse()
 }
 
 // inUse is the section while the node runs it, else empty.

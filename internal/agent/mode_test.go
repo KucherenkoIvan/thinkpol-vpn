@@ -126,7 +126,7 @@ func TestAConnectedDeviceChangesItsMode(t *testing.T) {
 				a4, _ := overlay(1)
 				b4, _ := overlay(2)
 				for _, mode := range []routetable.Mode{routetable.ModeLAN, routetable.ModeTunnel} {
-					if err := b.node.SetMode(t.Context(), mode); err != nil {
+					if err := b.node.SetMode(t.Context(), domain.Mode(mode)); err != nil {
 						t.Fatal(err)
 					}
 					st := b.node.Status()
@@ -175,7 +175,7 @@ func TestAStartThatFailsInAChangeOfScopeIsRetried(t *testing.T) {
 		b.tunnel(t, ConnectionRunning)
 		b.failTUN <- struct{}{}
 		var se *StartError
-		if err := b.node.SetMode(t.Context(), routetable.ModeTunnel); !errors.As(err, &se) || se.Step != StepTUN {
+		if err := b.node.SetMode(t.Context(), domain.ModeTunnel); !errors.As(err, &se) || se.Step != StepTUN {
 			t.Fatalf("got %v, want a StartError at %s", err, StepTUN)
 		}
 		if st := b.node.Status(); st.Connection != ConnectionRetrying || st.Mode != routetable.ModeTunnel || !st.KillSwitch.Active {
@@ -202,7 +202,7 @@ func TestAModeChosenWhileDownIsTheNextStarts(t *testing.T) {
 		host := &breakHost{}
 		b := startDevice(t, s, reg, false, host.opt(nil))
 		b.tunnel(t, ConnectionStopped)
-		if err := b.node.SetMode(t.Context(), routetable.ModeLAN); err != nil {
+		if err := b.node.SetMode(t.Context(), domain.ModeLAN); err != nil {
 			t.Fatal(err)
 		}
 		if st := b.node.Status(); st.Connection != ConnectionStopped || st.Mode != routetable.ModeLAN || b.tuns.Load() != 0 || host.count() != 0 {
@@ -225,7 +225,7 @@ func TestAModeChosenWhileDownIsTheNextStarts(t *testing.T) {
 		// Removed from the space it waits, and comes back with the last one chosen.
 		b.maps <- s.buildWithout(t, 2, s.b)
 		b.tunnel(t, ConnectionRemoved)
-		if err := b.node.SetMode(t.Context(), routetable.ModeTunnel); err != nil {
+		if err := b.node.SetMode(t.Context(), domain.ModeTunnel); err != nil {
 			t.Fatal(err)
 		}
 		b.maps <- s.build(t, 3)
@@ -238,15 +238,11 @@ func TestAModeChosenWhileDownIsTheNextStarts(t *testing.T) {
 
 // Everything can't go to a space with no way out for this device: nothing changes.
 func TestEverythingNeedsAWayOut(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) { // a call that waits for the node ends as a deadlock
+	synctest.Test(t, func(t *testing.T) { // a server's call that waits for the node ends as a deadlock
 		s := newTestSpace(t)
-		cfg := testConfig(s.nodeDir(t, s.b, 1))
-		cfg.Defaults.Mode = new(domain.ModeLAN)
-		n, err := Prepare(cfg, Logs{}, testPlatform())
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := n.SetMode(t.Context(), routetable.ModeTunnel); !errors.Is(err, ErrNoExit) {
+		_, reg := memoryRegistry(t)
+		n := startDevice(t, s, reg, false, deviceOpt{prepare: func(c *Config, _ *Platform) { c.Defaults.Mode = new(domain.ModeLAN) }}).node
+		if err := n.SetMode(t.Context(), domain.ModeTunnel); !errors.Is(err, ErrNoExit) {
 			t.Errorf("got %v, want ErrNoExit", err)
 		}
 		if n.settings().Mode != domain.ModeLAN {
@@ -256,10 +252,10 @@ func TestEverythingNeedsAWayOut(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := a.SetMode(t.Context(), routetable.ModeLAN); !errors.Is(err, ErrClosedOff) {
+		if err := a.SetMode(t.Context(), domain.ModeLAN); !errors.Is(err, domain.ErrClosedOff) {
 			t.Errorf("a server: %v", err)
 		}
-		if err := a.SetAddressRules(t.Context(), nil); !errors.Is(err, ErrClosedOff) {
+		if err := a.SetAddressRules(t.Context(), nil); !errors.Is(err, domain.ErrClosedOff) {
 			t.Errorf("a server's address rules: %v", err)
 		}
 	})

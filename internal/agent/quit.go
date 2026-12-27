@@ -5,7 +5,6 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/firewall"
 )
 
@@ -21,31 +20,6 @@ func (e *HostNotRestoredError) Error() string {
 	return "agent: still on the host: " + strings.Join(e.Left, ", ")
 }
 
-// Quit turns the kill switch off, disconnects and ends the node with nothing of
-// it left on the host; the node's adapter then returns ErrQuit. It returns once
-// the node has ended, or why it runs on. It goes on without its caller.
-//
-// A kill switch that can't be removed fails it before the tunnel goes, which
-// would leave the machine blocked. A node that ends meanwhile for another reason
-// (ErrNotRunning) comes back disconnected, the kill switch off.
-func (n *Node) Quit(ctx context.Context) error {
-	if n.closedOff() {
-		return ErrClosedOff
-	}
-	if err := n.state.choices.Change(domain.Choices{KillSwitch: new(false)}); err != nil {
-		return err
-	}
-	n.record(func() bool { return false }) // as Disconnect does
-	if _, err := n.ask(context.WithoutCancel(ctx), connectRequest{quit: true}); err != nil {
-		if !errors.Is(err, ErrNotRunning) {
-			n.record(func() bool { return n.choice })
-		}
-		return err
-	}
-	<-n.stopped
-	return nil
-}
-
 // dropKillSwitch is a Quit's first step, on the node's goroutine. The crash posture
 // holds it no longer.
 func (n *Node) dropKillSwitch(ctx context.Context) error {
@@ -56,8 +30,8 @@ func (n *Node) dropKillSwitch(ctx context.Context) error {
 	return nil
 }
 
-// leaveHost is a Quit's last step, on the node's goroutine, once the tunnel is down.
-func (n *Node) leaveHost() error {
+// Leave is a Quit's last step, on the node's goroutine, once the tunnel is down.
+func (n *Node) Leave() error {
 	var left []string
 	for _, p := range n.plat.clearDevice() {
 		if p.Err != nil {
@@ -68,22 +42,5 @@ func (n *Node) leaveHost() error {
 	if len(left) > 0 {
 		return &HostNotRestoredError{Left: left}
 	}
-	err := n.conn.Quit()
-	logRefused(n.logs.Logger, err)
-	return err
-}
-
-// Quit ends the service; a joining goes on at the next start.
-func (n *Newcomer) Quit(context.Context) error {
-	n.mu.Lock()
-	if n.joining != nil && n.joining.Progress().State == JoinJoined {
-		n.mu.Unlock()
-		return ErrNotRunning // a node takes over
-	}
-	n.quit = true
-	n.cancel()
-	n.changedLocked()
-	n.mu.Unlock()
-	<-n.stopped
 	return nil
 }

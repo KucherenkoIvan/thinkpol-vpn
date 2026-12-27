@@ -19,15 +19,14 @@
 //
 // A node that is out still keeps its machine's network as it means it, the kill switch
 // first. The one exception is a member's machine that starts on a mismatch: it leaves
-// a crashed run's kill switch as found until another map comes, and the rest of what
-// that run left until a map fits.
+// what a crashed run left, the kill switch too, as found until a map says otherwise.
 //
 // # The connection
 //
 // One table for every node. A device moves by all of it; a closed off node is always
 // meant to be up, is never asked to connect or disconnect, and serves instead of runs.
-// "Refused" is a bug in the caller ([InvalidMoveError]); "-" changes nothing. Until both
-// loops are one (TP-404), a closed off node whose retry is due applies its map in place.
+// "Refused" is a bug in the caller ([InvalidMoveError]); "-" changes nothing. A closed
+// off node whose retry is due applies its map in place, and stays retrying until it serves.
 //
 //	             stopped    starting   running    removed    retrying   serving
 //	connect      starting   refused    -          -          starting   refused

@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/folder"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/application/ports"
 	"github.com/KucherenkoIvan/thinkpol-vpn/keyfile"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
@@ -30,13 +30,6 @@ type (
 	ConfigError = folder.ConfigError
 )
 
-// choiceStore keeps the member's choices. Change stores the ones in change beside the
-// others, or changes nothing.
-type choiceStore interface {
-	Get() domain.Choices
-	Change(change domain.Choices) error
-}
-
 // mapFile is the map's, for one caller at a time. Changed is nil while the file is the one
 // it gave last, unless forced.
 type mapFile interface {
@@ -58,7 +51,7 @@ type State struct {
 	OwnMapUnused bool
 
 	mapFile mapFile
-	choices choiceStore
+	choices ports.Choices
 }
 
 // LoadState reads and checks what a node located by cfg runs from, and changes

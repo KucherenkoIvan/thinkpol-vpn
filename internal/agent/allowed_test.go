@@ -122,10 +122,7 @@ func startServer(t *testing.T, s *testSpace, dir string, allowed Allowed) (*Node
 	sup, maps, done := &fakeSupervisor{}, make(chan []byte, 1), make(chan error, 1)
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() {
-		if !n.takeHost(ctx, reg, maps) {
-			done <- nil
-			return
-		}
+		n.takeServerHost()
 		done <- n.serverSpaces(sup, reg).run(ctx, maps)
 	}()
 	stop := sync.OnceFunc(func() {
@@ -240,7 +237,7 @@ func TestADeviceWithNoAllowedTransportHasNoLink(t *testing.T) {
 		if len(neighborsOf(st)) != 0 || h.Level != HealthDown || !slices.Contains(h.Problems, ProblemNoLinkUp) || !slices.Contains(h.Problems, ProblemTransportNotAllowed) {
 			t.Errorf("health %+v, neighbors %+v", h, neighborsOf(st))
 		}
-		if e := dataplane.DialedEndpoints(b.node.membership.Section(), reg, false); len(e) != 0 {
+		if e := dataplane.DialedEndpoints(b.node.Member.Section(), reg, false); len(e) != 0 {
 			t.Errorf("the kill switch lets out %v", e)
 		}
 	})

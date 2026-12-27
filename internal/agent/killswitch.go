@@ -253,16 +253,20 @@ func (n *Node) killSwitchNotApplied() KillSwitchStatus {
 }
 
 // enforceKillSwitch is called only by the goroutine that runs a device.
-func (n *Node) enforceKillSwitch(ctx context.Context, v killSwitchView) {
+func (n *Node) enforceKillSwitch(ctx context.Context, v killSwitchView) error {
 	st := n.killSwitchNotApplied()
-	if !n.membership.KeepsHostAsFound() {
+	if !n.Member.KeepsHostAsFound() {
 		s := n.killSwitchSettings()
-		holds := n.conn.Holds(s)
-		n.ks.keep(ctx, holds, v.rules(n.conn, s), v.due)
+		holds := n.Conn.Holds(s)
+		n.ks.keep(ctx, holds, v.rules(n.Conn, s), v.due)
 		st = n.ks.status(s, holds)
 		st.LocalNetwork = v.localNetwork
 	}
 	n.report.set(func(p *report) { p.killSwitch = st })
+	if st.Error != "" {
+		return &KillSwitchNotEnforcedError{Reason: st.Error}
+	}
+	return nil
 }
 
 var ErrKillSwitchNotEnforced = errors.New("agent: the kill switch is not enforced")
@@ -277,47 +281,3 @@ func (e *KillSwitchNotEnforcedError) Error() string {
 }
 
 func (e *KillSwitchNotEnforcedError) Is(target error) bool { return target == ErrKillSwitchNotEnforced }
-
-// SetKillSwitch stores a device's toggle and returns once the node acted on it:
-// nil only when the kill switch is then as meant: in mode lan, not
-// applied. ErrNotRunning is a stopped node, which takes the stored toggle at its
-// next start.
-func (n *Node) SetKillSwitch(ctx context.Context, on bool) error {
-	return n.setToggle(ctx, domain.Choices{KillSwitch: &on}, "kill switch set", "kill_switch", on)
-}
-
-// SetAllowLocalNetwork sets whether the local network the device is on goes direct, past the kill
-// switch too, as SetKillSwitch does.
-func (n *Node) SetAllowLocalNetwork(ctx context.Context, on bool) error {
-	return n.setToggle(ctx, domain.Choices{AllowLocalNetwork: &on}, "local network set", "allow_local_network", on)
-}
-
-func (n *Node) setToggle(ctx context.Context, change domain.Choices, msg, key string, on bool) error {
-	if n.closedOff() {
-		return ErrClosedOff
-	}
-	if err := n.state.choices.Change(change); err != nil {
-		return err
-	}
-	s := n.killSwitchSettings()
-	n.report.set(func(p *report) { p.killSwitch.On, p.killSwitch.AllowLocalNetwork = s.On, s.AllowLocalNetwork })
-	n.logs.Info(msg, key, onOff(on))
-	done := make(chan struct{})
-	select {
-	case n.killSwitchRequests <- done:
-	case <-n.stopped:
-		return ErrNotRunning
-	case <-ctx.Done():
-		return ctx.Err()
-	}
-	select {
-	case <-done:
-	case <-ctx.Done():
-		return ctx.Err()
-	}
-	// The node published what it did before closing done.
-	if st := n.Status().KillSwitch; st.Error != "" {
-		return &KillSwitchNotEnforcedError{Reason: st.Error}
-	}
-	return nil
-}
