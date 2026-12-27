@@ -220,8 +220,8 @@
 //
 // Failing closed costs this: a member's machine that crashed while connected and
 // comes back on a map that asks what needs a closed off node keeps what the crashed
-// run left: its kill switch until another map comes, its resolver configuration and the
-// route table's rules until one fits. `thinkpol rollback` ([Rollback]) or
+// run left (its kill switch, its resolver configuration and the route table's rules) until
+// a map says otherwise. `thinkpol rollback` ([Rollback]) or
 // `thinkpol service uninstall` clears the host ([Platform.ClearHost]) while no agent
 // runs. `thinkpol disconnect` and
 // `thinkpol kill-switch off` in that state clear none of it: the

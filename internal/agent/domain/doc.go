@@ -19,8 +19,7 @@
 //
 // A node that is out still keeps its machine's network as it means it, the kill switch
 // first. The one exception is a member's machine that starts on a mismatch: it leaves
-// a crashed run's kill switch as found until another map comes, and the rest of what
-// that run left until a map fits.
+// what a crashed run left, the kill switch too, as found until a map says otherwise.
 //
 // # The connection
 //

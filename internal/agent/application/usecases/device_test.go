@@ -40,21 +40,36 @@ type device struct {
 
 	shown       domain.ConnectionState
 	shownChoice domain.Settings
+
+	entered int
+	// mapFor is a newer map of the space, to is whom it has a section for.
+	mapFor func(version uint64, to netmap.NodePrivateKey, egress bool) []byte
+	key    netmap.NodePrivateKey
 }
 
 func newDevice(t *testing.T, connect bool) *device {
 	t.Helper()
+	return newDeviceOn(t, connect, false)
+}
+
+// newDeviceOn has a map that asks the device to serve, with egress.
+func newDeviceOn(t *testing.T, connect, egress bool) *device {
+	t.Helper()
 	public, signing, _ := ed25519.GenerateKey(nil)
 	key, node, id := netmap.GenerateNodeKey(), netmap.NodeID{9}, netmap.NewSpaceID()
-	settings := netmap.NodeSettings{ID: node, Switches: netmap.Switches{LAN: true, Tunnel: true},
+	settings := netmap.NodeSettings{ID: node,
 		IPv4: netip.MustParseAddr("100.64.0.1"), IPv4Network: netip.MustParsePrefix("100.64.0.0/10"),
 		IPv6: netip.MustParseAddr("fd00:1:2::1"), IPv6Network: netip.MustParsePrefix("fd00:1:2::/48")}
-	b, err := netmap.Build(signing, netmap.Contents{SpaceID: id, Version: 1, RecoveryKey: make([]byte, ed25519.PublicKeySize),
-		Recipients: []netmap.Recipient{{Key: key.Public(), Section: netmap.Section{Node: settings}}}})
-	if err != nil {
-		t.Fatal(err)
+	mapFor := func(version uint64, to netmap.NodePrivateKey, egress bool) []byte {
+		settings.Switches = netmap.Switches{LAN: !egress, Tunnel: !egress, Egress: egress}
+		b, err := netmap.Build(signing, netmap.Contents{SpaceID: id, Version: version, RecoveryKey: make([]byte, ed25519.PublicKeySize),
+			Recipients: []netmap.Recipient{{Key: to.Public(), Section: netmap.Section{Node: settings}}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
 	}
-	m, err := netmap.Verify(b, netmap.Trust{SpaceID: id, SigningKey: public})
+	m, err := netmap.Verify(mapFor(1, key, egress), netmap.Trust{SpaceID: id, SigningKey: public})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,7 +81,7 @@ func newDevice(t *testing.T, connect bool) *device {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d := &device{t: t, turn: make(chan struct{}, 1)}
+	d := &device{t: t, turn: make(chan struct{}, 1), mapFor: mapFor, key: key}
 	d.DeviceCommands = &usecases.DeviceCommands{
 		MapCommands: usecases.MapCommands{Member: member, Report: d, Log: slog.New(slog.DiscardHandler)},
 		Turns:       turns{d}, Choices: store{d}, Record: record{d}, Plane: plane{d}, KillSwitch: killSwitch{d}, Host: d, View: d,
@@ -181,6 +196,7 @@ func (d killSwitch) Drop(context.Context) error {
 }
 
 func (d *device) Enter(context.Context, bool) {
+	d.entered++
 	if d.held != d.Conn.State() {
 		d.t.Error("the machine is taken before the kill switch is as it should be")
 	}
@@ -305,5 +321,26 @@ func TestAStartThatFails(t *testing.T) {
 	d.startErr = nil
 	if d.Retry(t.Context()); d.Conn.State() != domain.ConnectionRunning || d.runs.Mode != domain.ModeLAN {
 		t.Errorf("retried: connection %s, mode %s", d.Conn.State(), d.runs.Mode)
+	}
+}
+
+// A member's machine that starts on a map asking it to serve is left as it was found,
+// until a map asks something else of it, be it to go.
+func TestAMachineIsEnteredOnce(t *testing.T) {
+	d := newDeviceOn(t, false, true)
+	if err := d.Begin(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	d.TakeMap(t.Context(), d.mapFor(2, d.key, true))
+	if d.entered != 0 {
+		t.Error("entered while asked to serve")
+	}
+	d.TakeMap(t.Context(), d.mapFor(3, netmap.GenerateNodeKey(), false))
+	if d.entered != 1 {
+		t.Errorf("removed, entered %d times", d.entered)
+	}
+	d.TakeMap(t.Context(), d.mapFor(4, d.key, false))
+	if d.entered != 1 {
+		t.Errorf("back, entered %d times", d.entered)
 	}
 }
