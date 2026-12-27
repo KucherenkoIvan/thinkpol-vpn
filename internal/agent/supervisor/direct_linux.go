@@ -26,7 +26,7 @@ func (sn *session) takeDirect(m ipc.Message) error {
 // serveDirect is a goroutine of its own, since SetSpaces holds setMu while it waits
 // for workers to stop. What the process holds goes with it.
 func (sn *session) serveDirect() {
-	g := newGrants(sn.sup.opts.now())
+	g := NewGrants(sn.sup.opts.now())
 	sn.w.setGrants(nil, g)
 	defer func() {
 		if sn.w.setGrants(g, nil) {
@@ -60,13 +60,13 @@ func (sn *session) serveDirect() {
 	}
 }
 
-func (sn *session) grant(g *grants, d ipc.Direct) error {
+func (sn *session) grant(g *Grants, d ipc.Direct) error {
 	own, err := AttachedNetworks()
 	if err != nil {
 		return err
 	}
 	sn.w.mu.Lock()
-	err = g.take(sn.sup.opts.now(), d.ID, d.From, d.To, slices.Concat(own, sn.w.networks))
+	err = g.Take(sn.sup.opts.now(), d.ID, d.From, d.To, slices.Concat(own, sn.w.networks))
 	sn.w.mu.Unlock()
 	if err != nil {
 		return err
@@ -80,7 +80,7 @@ func (sn *session) grant(g *grants, d ipc.Direct) error {
 
 // setGrants replaces was, unless a later process's are there already; true if was held
 // something.
-func (w *worker) setGrants(was, g *grants) bool {
+func (w *worker) setGrants(was, g *Grants) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if g != nil || w.grants == was {
@@ -89,18 +89,16 @@ func (w *worker) setGrants(was, g *grants) bool {
 	return was != nil && len(was.open) > 0
 }
 
-func (w *worker) dropGrant(g *grants, id uint64) bool {
+func (w *worker) dropGrant(g *Grants, id uint64) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	_, held := g.open[id]
-	delete(g.open, id)
-	return held
+	return g.Drop(id)
 }
 
 func (w *worker) learned() []Dial {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	return w.grants.dials()
+	return w.grants.Dials()
 }
 
 // followGrants brings the tables and routes in line with w's grants.

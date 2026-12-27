@@ -1531,3 +1531,32 @@ func TestAScopedRouteMustLeaveThroughItsScope(t *testing.T) {
 		}
 	}
 }
+
+// Beside a VPN that took the default over, the physical interface's own is found.
+func TestPhysicalDefaultBesideAnotherVPN(t *testing.T) {
+	k := newFakeKernel()
+	find := func() (Route, int, error) {
+		v, err := (&darwinConfigurator{k: k}).view()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return physicalDefault(v, IPv4)
+	}
+	want := Route{Dst: pfx("0.0.0.0/0"), Gateway: ip("192.168.1.1"), Interface: "en0"}
+	if r, index, err := find(); r != want || index != 11 || err != nil {
+		t.Errorf("alone: %v, %d, %v", r, index, err)
+	}
+	k.ifcs["utun7"].up = true
+	k.rs[want.Dst] = kroute{dst: want.Dst, link: 20, index: 20, flags: unix.RTF_UP | unix.RTF_STATIC}
+	if r, index, err := find(); r != want || index != 11 || err != nil {
+		t.Errorf("beside another VPN: %v, %d, %v", r, index, err)
+	}
+	k.extra = nil
+	if r, index, err := find(); r.Interface != "utun7" || index != 20 || err != nil {
+		t.Errorf("with no other: %v, %d, %v", r, index, err)
+	}
+	delete(k.rs, want.Dst)
+	if _, _, err := find(); !errors.Is(err, ErrNoDefaultRoute) {
+		t.Errorf("without one: %v", err)
+	}
+}

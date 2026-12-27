@@ -37,6 +37,21 @@ func CheckLearned(to netip.AddrPort, own []netip.Prefix) error {
 	return nil
 }
 
+// Learned are those of to that CheckLearned doesn't refuse; without any it fails.
+func Learned(to []netip.AddrPort, own []netip.Prefix) (ok []netip.AddrPort, err error) {
+	for _, a := range to {
+		if why := CheckLearned(a, own); why != nil {
+			err = why
+			continue
+		}
+		ok = append(ok, a)
+	}
+	if len(ok) > 0 {
+		return ok, nil
+	}
+	return nil, err
+}
+
 // AttachedNetworks are those of the interfaces' addresses.
 func AttachedNetworks() ([]netip.Prefix, error) {
 	addrs, err := net.InterfaceAddrs()
@@ -56,18 +71,20 @@ func AttachedNetworks() ([]netip.Prefix, error) {
 	return out, nil
 }
 
-// grants are what one worker process holds.
-type grants struct {
+// Grants are what one worker process holds, or a device. The caller locks them.
+type Grants struct {
 	open   map[uint64][]Dial
 	tokens float64
 	last   time.Time
 }
 
-func newGrants(now time.Time) *grants {
-	return &grants{open: map[uint64][]Dial{}, tokens: grantBurst, last: now}
+func NewGrants(now time.Time) *Grants {
+	return &Grants{open: map[uint64][]Dial{}, tokens: grantBurst, last: now}
 }
 
-func (g *grants) take(now time.Time, id uint64, from uint16, to []netip.AddrPort, own []netip.Prefix) error {
+// Take grants what of to Learned leaves: a list that a peer made has addresses of its
+// own networks too, which may be this machine's.
+func (g *Grants) Take(now time.Time, id uint64, from uint16, to []netip.AddrPort, own []netip.Prefix) error {
 	if _, dup := g.open[id]; dup || from == 0 || len(to) == 0 || len(to) > maxGrantAddrs {
 		return errors.New("supervisor: malformed grant")
 	}
@@ -77,18 +94,26 @@ func (g *grants) take(now time.Time, id uint64, from uint16, to []netip.AddrPort
 		return errGrantLimit
 	}
 	g.tokens--
+	to, err := Learned(to, own)
+	if err != nil {
+		return fmt.Errorf("supervisor: %w", err)
+	}
 	dials := make([]Dial, len(to))
 	for i, a := range to {
-		if err := CheckLearned(a, own); err != nil {
-			return fmt.Errorf("supervisor: %w", err)
-		}
 		dials[i] = Dial{Address: a, Network: "udp", From: from}
 	}
 	g.open[id] = dials
 	return nil
 }
 
-func (g *grants) dials() []Dial {
+// Drop reports whether id was held.
+func (g *Grants) Drop(id uint64) bool {
+	_, held := g.open[id]
+	delete(g.open, id)
+	return held
+}
+
+func (g *Grants) Dials() []Dial {
 	if g == nil {
 		return nil
 	}

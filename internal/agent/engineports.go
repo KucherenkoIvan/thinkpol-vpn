@@ -50,6 +50,7 @@ type routeTable struct {
 	closed    bool
 	want      *dataplane.RouteTableWant // last given; nil before the first
 	upstreams []netip.AddrPort
+	learned   []netip.Addr
 	users     []uint32 // the transports' programs run as
 	// exempted caches GuardFor of the last want with its upstreams: a
 	// country-sized direct set takes a while.
@@ -74,11 +75,11 @@ func (t *routeTable) Enforce(ctx context.Context, w dataplane.RouteTableWant) er
 
 func (t *routeTable) wantOf(w dataplane.RouteTableWant) routetable.Want {
 	if t.scope == routetable.RouteScopeOverlay {
-		return routetable.Want{RouteScope: t.scope, TUN: w.TUN, Nodes: w.Nodes, IPv6: w.IPv6}
+		return routetable.Want{RouteScope: t.scope, TUN: w.TUN, Nodes: w.Nodes, IPv6: w.IPv6, Learned: t.learned}
 	}
 	return routetable.Want{
 		TUN: w.TUN, Overlay: w.Overlay, Direct: w.Direct, Bypass: w.Bypass, IPv6: w.IPv6,
-		Upstreams: t.upstreams, Users: t.users,
+		Upstreams: t.upstreams, Users: t.users, Learned: t.learned,
 	}
 }
 
@@ -90,6 +91,23 @@ func (t *routeTable) SetUsers(ctx context.Context, users []uint32) error {
 		return nil
 	}
 	t.users = users
+	if t.want == nil {
+		return nil
+	}
+	if err := t.rt.Enforce(ctx, t.wantOf(*t.want)); err != nil {
+		return fmt.Errorf("route table: %w", err)
+	}
+	return nil
+}
+
+// SetLearned has the direct ways' addresses reached by the physical network.
+func (t *routeTable) SetLearned(ctx context.Context, addrs []netip.Addr) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.closed || slices.Equal(addrs, t.learned) {
+		return nil
+	}
+	t.learned = addrs
 	if t.want == nil {
 		return nil
 	}

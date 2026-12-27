@@ -38,6 +38,7 @@ type Node struct {
 	// watcher and a device's blobs are set by Adapters (openMaps).
 	watcher *mapWatcher
 	blobs   *blobs.Service
+	direct  *directWays
 	logs    Logs
 	plat    Platform
 	// conn is set as the node starts, under the host lock
@@ -112,6 +113,7 @@ func Prepare(cfg Config, logs Logs, plat Platform) (*Node, error) {
 		killSwitchRequests: make(chan chan struct{}),
 		ks:                 killSwitchKeeper{newKS: plat.NewKillSwitch, every: plat.reapplyEvery(), log: logs.Logger},
 	}
+	n.direct = deviceDirectWays(n.spaceLog(), n.asksRouter) // a server's are its workers'
 	n.preferences = st.Preferences
 	chosen := n.settings()
 	n.report = report{mode: cfg.Mode, space: st.Trust.SpaceID, version: st.Map.Header().Version, removed: st.Removed,
@@ -537,7 +539,7 @@ func (n *Node) Adapters(reload <-chan os.Signal) ([]app.Adapter, error) {
 	// Overlay-only routes leave the links to the OS's routing, another
 	// VPN's included: nothing would route them into the TUN.
 	reg, err := n.plat.Transports(TransportOptions{
-		MarkSockets: n.routesAll, Options: n.cfg.TransportOptions, Log: n.logs.Logger,
+		MarkSockets: n.routesAll, Options: n.cfg.TransportOptions, Direct: n.direct.options, Log: n.logs.Logger,
 	})
 	if err != nil {
 		unlock()
@@ -554,6 +556,13 @@ func (n *Node) Adapters(reload <-chan os.Signal) ([]app.Adapter, error) {
 	}, nil
 }
 
+// asksRouter is whether a direct way may have the router open a port: not where the
+// kill switch keeps the LAN shut.
+func (n *Node) asksRouter() bool {
+	s := n.killSwitchSettings()
+	return s.allowLAN || !s.active(true)
+}
+
 // openMaps sets the watcher and a device's blobs.
 func (n *Node) openMaps(reload <-chan os.Signal) {
 	poll := n.plat.MapPoll
@@ -564,7 +573,7 @@ func (n *Node) openMaps(reload <-chan os.Signal) {
 		keys: n.state.Keys, newest: n.state.Map}
 	if n.Mode() != ModeServer {
 		log := n.spaceLog()
-		n.blobs = blobs.NewOnNet(blobs.Options{Store: diskBlobs{dir: n.cfg.blobDir(), log: log}, Log: log, TakeMap: n.watcher.save}, n.plat.BlobNet)
+		n.blobs = blobs.NewOnNet(blobs.Options{Store: diskBlobs{dir: n.cfg.blobDir(), log: log}, Log: log, TakeMap: n.watcher.save, AnswerDirect: n.direct.answer}, n.plat.BlobNet)
 	}
 }
 
@@ -622,6 +631,7 @@ func (n *Node) run(ctx context.Context, reg *transport.Registry, maps chan []byt
 		dropKillSwitch:     n.dropKillSwitch,
 		leaveHost:          n.leaveHost,
 		programUsers:       users,
+		direct:             n.direct,
 	}
 	chosen := n.settings()
 	dp.Rules, dp.Transports, dp.RouteScope = chosen.Rules, chosen.Transports, chosen.RouteScope
@@ -1015,6 +1025,7 @@ func (s *serverSpaces) apply() error {
 	space := supervisor.Space{
 		ID: id, Config: config, Inbound: inbound.Links, Seeds: seeds,
 		Egress: supervisor.EgressGrant{IPv4: allow, IPv6: allow}, Dials: dials(s.follow.section, s.reg),
+		Networks: []netip.Prefix{s.follow.section.Node.IPv4Network, s.follow.section.Node.IPv6Network},
 	}
 	if err := s.sup.SetSpaces([]supervisor.Space{space}); err != nil {
 		return fmt.Errorf("serving space %v: %w", id, err)

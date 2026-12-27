@@ -4,6 +4,7 @@ import (
 	"maps"
 	"net/netip"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -352,6 +353,35 @@ func TestDirectUpstreamsGetScopedRoutes(t *testing.T) {
 	o.Upstreams = nil
 	if w.Equal(o) {
 		t.Error("Wants with different upstreams are equal")
+	}
+}
+
+// A direct way's address gets a route for the physical interface's sockets alone, with
+// each route scope, and nothing at all elsewhere.
+func TestLearnedAddressesGetScopedRoutes(t *testing.T) {
+	for _, scope := range []routetable.RouteScope{routetable.RouteScopeAll, routetable.RouteScopeOverlay} {
+		w := routetable.Want{RouteScope: scope, TUN: "utun7", Overlay: overlay, Nodes: []netip.Addr{netip.MustParseAddr("100.64.0.9")}, IPv6: true}
+		with := w
+		with.Learned = []netip.Addr{netip.MustParseAddr("203.0.113.77"), netip.MustParseAddr("192.168.1.30")}
+		if w.Equal(with) {
+			t.Error("Wants with different learned addresses are equal")
+		}
+		for _, goos := range []string{"darwin", "linux", "windows"} {
+			var added []string
+			before := routetable.LayoutOf(goos, w, home()).Config
+			for _, r := range routetable.LayoutOf(goos, with, home()).Config.Routes {
+				if !slices.Contains(before.Routes, r) {
+					added = append(added, r.String())
+				}
+			}
+			want := ""
+			if goos == "darwin" {
+				want = "203.0.113.77/32 via 192.168.1.1 dev en0 scope en0"
+			}
+			if got := strings.Join(added, ", "); got != want {
+				t.Errorf("%s, scope %v: added %q, want %q", goos, scope, got, want)
+			}
+		}
 	}
 }
 

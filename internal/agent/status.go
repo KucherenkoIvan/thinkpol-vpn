@@ -10,6 +10,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/supervisor"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/rules"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
@@ -40,6 +41,9 @@ type Status struct {
 	// NoEndpoint: the map gives a device links, and none of them has an endpoint
 	// left to dial.
 	NoEndpoint bool
+	// onlyDirect are the neighbors with no other link: a way that doesn't open is no
+	// problem.
+	onlyDirect []path.NodeID
 	Tunnel     Tunnel
 	// Retrying: a start, an Apply or (on a server) serving the map failed and
 	// waits to be retried.
@@ -310,6 +314,11 @@ func (p *report) lastRunTrace() LastRun {
 func (p *report) statusWith(dp *dataplane.Status) Status {
 	s := Status{Mode: p.mode, Space: p.space, MapVersion: p.version, MapsRefused: p.mapsRefused, Removed: p.removed, ModeMismatch: p.mismatch, LeftOut: p.leftOut, Programs: p.allPrograms(), NoEndpoint: p.noEndpoint, Retrying: p.retrying, Listeners: p.listeners, DNSUpstreamsRefused: p.dnsUpstreamsRefused,
 		LastRunCrashed: p.lastRun.Crashed(), LastRunUnreadable: p.lastRun.Unreadable != "", SpaceName: p.section.SpaceName}
+	for _, l := range p.section.Links {
+		if onlyDirect(l) {
+			s.onlyDirect = append(s.onlyDirect, path.NodeID(l.Peer))
+		}
+	}
 	shown, section := p.chosen, p.inUse()
 	if p.mode != ModeServer {
 		s.ConnectOnBoot, s.Relays = p.connectOnBoot, relays(withPicked(section, p.transports), p.transports)
@@ -718,16 +727,19 @@ func (s Status) dataPlaneProblems(add func(HealthLevel, Problem)) {
 	if dp.LastApplyError != "" {
 		add(HealthDegraded, ProblemApplyFailed)
 	}
-	up := 0
+	up, down := 0, 0
 	for _, n := range dp.Neighbors {
-		if n.Up {
+		switch {
+		case n.Up:
 			up++
+		case !slices.Contains(s.onlyDirect, n.Node):
+			down++
 		}
 	}
 	switch {
 	case up == 0 && (len(dp.Neighbors) > 0 || s.NoEndpoint):
 		add(HealthDown, ProblemNoLinkUp)
-	case up < len(dp.Neighbors):
+	case down > 0:
 		add(HealthDegraded, ProblemNeighborDown)
 	}
 	// The node addresses alone route nothing to an exit or by the

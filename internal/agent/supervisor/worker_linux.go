@@ -37,7 +37,7 @@ type worker struct {
 	egress         EgressGrant
 	dials          []Dial
 	networks       []netip.Prefix
-	grants         *grants // the running process's
+	grants         *Grants // the running process's
 	seeds          func() [][]byte
 	pid            int
 	ready          bool
