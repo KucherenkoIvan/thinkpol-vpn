@@ -60,7 +60,7 @@ type Space struct {
 	// Dials are the endpoints the space's worker dials. They leave by the
 	// uplink, or Options.EgressInterface, whatever Egress says.
 	Dials []Dial
-	// Networks are the space's own: no direct way goes there (CheckLearned).
+	// Networks are the space's own: no direct way goes there (learned.Check).
 	Networks []netip.Prefix
 	// Inbound is, per transport name, the links the space's own map says to
 	// accept. Each link's Space is stamped with ID, whatever it said.
@@ -183,6 +183,10 @@ type Options struct {
 	// worker is the least trusted part of a server: check it as a stranger's.
 	// An error ends the worker (nil TakeMap: always).
 	TakeMap func(space netmap.SpaceID, envelope []byte) error
+	// Kept is what a space's worker last had Keep hold for its next process: opaque
+	// here, and no more than fits a message. Nil: nothing is kept.
+	Kept func(space netmap.SpaceID) []byte
+	Keep func(space netmap.SpaceID, b []byte)
 	// MemoryMax and PidsMax cap a worker's cgroup; zero is no limit. Without
 	// cgroup v2 only PidsMax holds, as the worker's own rlimit.
 	MemoryMax  int64
@@ -325,6 +329,9 @@ func (o Options) withDefaults() (Options, error) {
 	}
 	if o.TakeMap == nil {
 		o.TakeMap = func(netmap.SpaceID, []byte) error { return errors.New("this supervisor takes no maps") }
+	}
+	if o.Kept == nil || o.Keep == nil {
+		o.Kept, o.Keep = func(netmap.SpaceID) []byte { return nil }, func(netmap.SpaceID, []byte) {}
 	}
 	if o.Env == nil {
 		o.Env = []string{}

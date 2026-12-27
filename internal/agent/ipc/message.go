@@ -12,7 +12,7 @@ import (
 
 // Version is carried in Init, so a half-replaced binary can't mismatch its
 // supervisor. Bump it on any wire change here.
-const Version = 11
+const Version = 12
 
 var ErrFull = errors.New("ipc: send buffer full")
 
@@ -41,6 +41,9 @@ const (
 	KindProgram Kind = 13
 	// JSON Direct, both ways.
 	KindDirect Kind = 14
+	// What a worker keeps for its space's next process, opaque here: from the worker at
+	// each change, and to a new process before its first config.
+	KindKept Kind = 15
 )
 
 func (k Kind) String() string {
@@ -73,6 +76,8 @@ func (k Kind) String() string {
 		return "program"
 	case KindDirect:
 		return "direct"
+	case KindKept:
+		return "kept"
 	}
 	return fmt.Sprintf("Kind(%d)", uint8(k))
 }

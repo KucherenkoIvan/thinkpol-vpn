@@ -2,19 +2,29 @@ package agent
 
 import (
 	"context"
-	"errors"
+	"log/slog"
+	"net"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
+	"time"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/bubble"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/firewall"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/direct"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/direct/tunnel"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/memory"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/reality"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/udp"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
@@ -79,41 +89,209 @@ func TestADevicesLearnedAddressesComeAndGo(t *testing.T) {
 	})
 }
 
-func TestAskingByTheTunnel(t *testing.T) {
-	relay, home := netmap.NodeID{1}, netmap.NodeID{2}
-	at := netip.MustParseAddr("10.213.77.2")
-	up, asked := map[netmap.NodeID]bool{}, 0
-	d := newDirectWays(nil)
-	ask := func() (direct.Answer, error) {
-		return d.options.Ask(t.Context(), at, direct.Request{})
+func testWays() *directWays {
+	return newDirectWays(netmap.GenerateWireGuardKey(), nil, direct.Options{})
+}
+
+var (
+	testSTUN  = netip.MustParseAddrPort("198.51.100.1:3478")
+	testRelay = netmap.NostrRelay{URL: "wss://relay.example.net", Address: netip.MustParseAddrPort("198.51.100.2:443")}
+)
+
+// directSection is a's, whose link to b by udp and direct a dials (or b does), in a
+// space that has both keys on.
+func directSection(dials bool) netmap.Section {
+	b := netmap.NodeID{2}
+	s := netmap.Section{
+		Node: netmap.NodeSettings{IPv4Network: netip.MustParsePrefix("10.213.77.0/24")},
+		Peers: []netmap.Peer{{ID: b, WireGuardKey: netmap.GenerateWireGuardKey().Public(), Addresses: []netip.Addr{netip.MustParseAddr("10.213.77.2")},
+			Paths: []netmap.Path{{FirstHop: b}, {FirstHop: netmap.NodeID{1}}}}},
+		Outside: netmap.Outside{STUN: []netip.AddrPort{testSTUN}, Relays: []netmap.NostrRelay{testRelay}},
 	}
-	if _, err := ask(); !errors.Is(err, direct.ErrNoTunnel) {
-		t.Errorf("stopped: %v", err)
+	if dials {
+		s.Links = []netmap.Link{{Peer: b, Endpoints: []netmap.Endpoint{{Transport: direct.Name}, {Transport: udp.Name, Address: netip.MustParseAddrPort("192.0.2.1:443")}}}}
+	} else {
+		s.Inbound = []netmap.InboundLink{{Peer: b, Transport: direct.Name}}
 	}
-	d.cur = &directPlan{
-		section: netmap.Section{
-			Node:  netmap.NodeSettings{IPv4Network: netip.MustParsePrefix("10.213.77.0/24")},
-			Peers: []netmap.Peer{{ID: home, Addresses: []netip.Addr{at}, Paths: []netmap.Path{{FirstHop: home}, {FirstHop: relay}}}},
-		},
-		linkUp: func(n netmap.NodeID) bool { return up[n] },
-		ask: func(context.Context, netip.Addr, direct.Request) (direct.Answer, error) {
-			asked++
-			return direct.Answer{Addrs: aps("10.213.77.9:5000", "192.0.2.7:5000", "127.0.0.1:5000", "192.0.2.7:22")}, nil
-		},
+	return s
+}
+
+func (d *directWays) run(s netmap.Section, up func(netmap.NodeID) bool) *directPlan {
+	d.cur = &directPlan{section: s, outside: outsideOf(s), tunnel: tunnel.Paths{Peers: s.Peers, LinkUp: up},
+		handshakes: func() map[netmap.NodeID]time.Time { return nil }}
+	return d.cur
+}
+
+func TestAFarEndsAnswerIsChecked(t *testing.T) {
+	d := testWays()
+	d.run(directSection(true), func(netmap.NodeID) bool { return true }).tunnel.Ask = func(context.Context, netip.Addr, direct.Request) (direct.Answer, error) {
+		return direct.Answer{Addrs: aps("10.213.77.9:5000", "192.0.2.7:5000", "127.0.0.1:5000", "192.0.2.7:22")}, nil
 	}
-	if _, err := ask(); !errors.Is(err, direct.ErrNoTunnel) || asked > 0 {
-		t.Errorf("no link up: %v, asked %d times", err, asked)
+	a, err := d.options.Tunnel.Ask(t.Context(), netip.MustParseAddr("10.213.77.2"), direct.Request{})
+	if err != nil || !slices.Equal(a.Addrs, aps("192.0.2.7:5000")) {
+		t.Errorf("%v, %v", a.Addrs, err)
 	}
-	up[relay] = true
-	if a, err := ask(); err != nil || !slices.Equal(a.Addrs, aps("192.0.2.7:5000")) {
-		t.Errorf("by the relay: %v, %v", a.Addrs, err)
+	for _, c := range d.options.Others {
+		if _, ok := c.(usableOnly); !ok {
+			t.Errorf("%T's answers aren't checked", c)
+		}
+	}
+}
+
+// Nobody outside the space is known to any part of a node while the keys are off, or
+// where no link needs them.
+func TestWhoIsAskedOutsideTheSpace(t *testing.T) {
+	reg := buildTransports()
+	peer := netip.MustParseAddr("10.213.77.2")
+	for name, tc := range map[string]struct {
+		change      func(s *netmap.Section)
+		stun, relay bool
+	}{
+		"both on":   {func(*netmap.Section) {}, true, true},
+		"both off":  {func(s *netmap.Section) { s.Outside = netmap.Outside{} }, false, false},
+		"only STUN": {func(s *netmap.Section) { s.Outside.Relays = nil }, true, false},
+		"no direct link": {func(s *netmap.Section) {
+			s.Inbound = nil
+			for i := range s.Links {
+				s.Links[i].Endpoints = s.Links[i].Endpoints[1:]
+			}
+		}, false, false},
+		"a link dials the relay by the exit interface": {func(s *netmap.Section) {
+			s.Links = append(s.Links, netmap.Link{Peer: netmap.NodeID{3}, Endpoints: []netmap.Endpoint{{Transport: reality.Name, Address: testRelay.Address, ByExitInterface: true}}})
+		}, true, false},
+	} {
+		for _, dialing := range []bool{true, false} {
+			s := directSection(dialing)
+			tc.change(&s)
+			d := testWays()
+			d.run(s, func(netmap.NodeID) bool { return false })
+			var want []firewall.LearnedWay
+			if tc.stun {
+				want = append(want, firewall.LearnedWay{To: testSTUN})
+			}
+			if tc.relay {
+				want = append(want, firewall.LearnedWay{TCP: true, To: testRelay.Address})
+			}
+			if got := d.outsideWays(); !slices.Equal(got, want) {
+				t.Errorf("%s: a Mac opens %v, want %v", name, got, want)
+			}
+			var allowed []firewall.LearnedWay
+			for _, x := range dials(s, reg, true) {
+				if !x.ByExitInterface && x.Address.Addr() != netip.MustParseAddr("192.0.2.1") {
+					allowed = append(allowed, firewall.LearnedWay{TCP: x.Network == "tcp", To: x.Address})
+				}
+			}
+			if !slices.Equal(allowed, want) {
+				t.Errorf("%s: a worker may dial %v, want %v", name, allowed, want)
+			}
+			if n := len(d.observers()[1]); (n > 0) != tc.stun {
+				t.Errorf("%s: %d STUN servers asked", name, n)
+			}
+			if got, want := d.options.Others[0].Ready(peer), tc.relay && dialing; got != want {
+				t.Errorf("%s, dialing %v: a meeting place is ready: %v", name, dialing, got)
+			}
+		}
+	}
+}
+
+func TestAServerListensWhileAMachineIsMissing(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var dialed atomic.Int32
+		d := testWays()
+		d.dial = func(ctx context.Context, _, address string) (net.Conn, error) {
+			if address != testRelay.Address.String() {
+				t.Errorf("dialed %s", address)
+			}
+			dialed.Add(1)
+			defer dialed.Add(-1)
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		go d.listenWhileMissing(ctx)
+		b, relay := netmap.NodeID{2}, netmap.NodeID{1}
+		type state struct {
+			up        netmap.NodeID
+			handshake time.Duration // ago; 0: never
+			section   netmap.Section
+		}
+		set := func(s state) {
+			d.mu.Lock()
+			defer d.mu.Unlock()
+			at := time.Now().Add(-s.handshake)
+			d.run(s.section, func(n netmap.NodeID) bool { return n == s.up }).handshakes = func() map[netmap.NodeID]time.Time {
+				if s.handshake == 0 {
+					return nil
+				}
+				return map[netmap.NodeID]time.Time{b: at}
+			}
+		}
+		listens := func(what string, want bool) {
+			t.Helper()
+			bubble.Pass(6 * time.Second)
+			// A hanging dial is given up and made again.
+			if !want {
+				bubble.Pass(missingFor)
+			}
+			if got := dialed.Load() > 0; got != want {
+				t.Errorf("%s: listens %v", what, got)
+			}
+		}
+		on := directSection(false)
+		off := on
+		off.Outside = netmap.Outside{}
+		listens("stopped", false)
+		set(state{section: on})
+		listens("no link at all", true)
+		set(state{section: on, up: b})
+		listens("linked", false)
+		set(state{section: on, up: relay, handshake: 4 * time.Minute})
+		listens("nothing heard of it through the servers", true)
+		set(state{section: on, up: relay, handshake: time.Second})
+		bubble.Pass(2 * missingEvery)
+		if dialed.Load() == 0 {
+			t.Error("stopped at once")
+		}
+		listens("connected through the servers", false)
+		set(state{section: off})
+		listens("off", false)
+		set(state{section: directSection(true)})
+		listens("this end dials", false)
+		set(state{section: on})
+		listens("no link again", true)
+		cancel()
+		synctest.Wait()
+		if dialed.Load() > 0 {
+			t.Error("listens on")
+		}
+	})
+}
+
+func TestTheDirectFileIsTheNodesAlone(t *testing.T) {
+	s := newTestSpace(t)
+	root := s.nodeDir(t, s.b, 1)
+	dir := located(root).spaceDir()
+	m := directMemory{dir, slog.New(slog.DiscardHandler)}
+	if b := m.Load(); b != nil {
+		t.Errorf("%q in no file", b)
+	}
+	m.Save([]byte("first"))
+	m.Save([]byte("second"))
+	if b := m.Load(); string(b) != "second" {
+		t.Errorf("read %q", b)
+	}
+	if fi, err := os.Stat(filepath.Join(dir, DirectFile)); err != nil || runtime.GOOS != "windows" && fi.Mode().Perm() != 0o600 {
+		t.Errorf("%v, %v", fi.Mode(), err)
+	}
+	if st, err := LoadState(located(root)); err != nil || len(st.Unexpected) > 0 {
+		t.Errorf("at the next start: %v, unexpected %v", err, st.Unexpected)
 	}
 }
 
 // Beside another VPN the servers that say how they see the socket need a route too.
 func TestObserversAreRoutedInOverlayScopeOnly(t *testing.T) {
-	d := newDirectWays(nil)
-	d.cur = &directPlan{observers: []direct.Observer{{Address: "192.0.2.1:443"}}}
+	d := testWays()
+	d.cur = &directPlan{servers: []path.Endpoint{{Transport: udp.Name, Address: "192.0.2.1:443"}, {Transport: reality.Name, Address: "192.0.2.2:443"}}}
 	for _, tc := range []struct {
 		endpoints []string
 		scope     routetable.RouteScope

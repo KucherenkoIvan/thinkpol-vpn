@@ -292,7 +292,7 @@ func TestTheWorkerConfigCarriesTheLinksSettings(t *testing.T) {
 	if !reflect.DeepEqual(c.LinkOptions, links) {
 		t.Fatalf("the worker config's link options %+v", c.LinkOptions)
 	}
-	dp := workerDataPlane(DataPlane{}, c, slog.New(slog.DiscardHandler), worker.NewSeeds(), nil, newDirectWays(nil))
+	dp := workerDataPlane(DataPlane{}, c, slog.New(slog.DiscardHandler), worker.NewSeeds(), nil, testWays())
 	if !reflect.DeepEqual(dp.LinkOptions, links) {
 		t.Fatalf("the worker's data plane's link options %+v", dp.LinkOptions)
 	}

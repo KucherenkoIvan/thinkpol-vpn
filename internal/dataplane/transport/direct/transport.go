@@ -104,6 +104,7 @@ var (
 	_ transport.Transport        = (*Transport)(nil)
 	_ transport.LinkMTUDefaulter = (*Transport)(nil)
 	_ transport.SlowDialer       = (*Transport)(nil)
+	_ transport.SelfListening    = (*Transport)(nil)
 )
 
 func New(o Options) *Transport {
@@ -124,6 +125,7 @@ func (t *Transport) Configure(options json.RawMessage) error {
 	return transport.DecodeOptions(options, &struct{}{})
 }
 
+func (t *Transport) SelfListening()                           {}
 func (t *Transport) Network() string                          { return t.udp.Network() }
 func (t *Transport) Dialer() transport.Dialer                 { return t }
 func (t *Transport) DefaultTiming() transport.Timing          { return t.udp.DefaultTiming() }

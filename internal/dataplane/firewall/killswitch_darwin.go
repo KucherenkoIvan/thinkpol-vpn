@@ -297,7 +297,7 @@ func killSwitchUpstreams(ups []netip.AddrPort) []netip.AddrPort {
 //	block return out quick proto { tcp, udp } from any to <thinkpol_killswitch_nodns> port 853
 //	pass out quick from any to <thinkpol_killswitch> no state
 //	pass out quick proto { tcp, udp } from any to <upstream> port <its port> no state (each upstream)
-//	pass out quick inet proto udp from any port <from> to <address> port <port> user root no state (each learned way)
+//	pass out quick inet proto udp from any port <from> to <address> port <port> user root no state (each learned way; or tcp, or from any port)
 //	pass out quick inet proto udp from any port 68 to any port 67 no state            (DHCPv4)
 //	pass out quick inet6 proto udp from any port 546 to { ff02::1:2, fe80::/10 } port 547 no state (DHCPv6, two rules)
 //	pass out quick inet6 proto ipv6-icmp all icmp6-type { 133, 134, 135, 136, 137 } no state
@@ -323,9 +323,17 @@ func killSwitchRules(tun string, upstreams []netip.AddrPort, learned []LearnedWa
 		rules = append(rules, guardRule{"pass out quick proto { tcp, udp } from any to " + a + " port " + p + " no state", 2, pass(a, "port", p)})
 	}
 	for _, l := range learned {
-		from, a, p := strconv.Itoa(int(l.From)), l.To.Addr().String(), strconv.Itoa(int(l.To.Port()))
-		rules = append(rules, guardRule{"pass out quick inet proto udp from any port " + from + " to " + a + " port " + p + " user root no state", 1,
-			pass("inet", "udp", from, a, p, "user")})
+		proto, a, p := "udp", l.To.Addr().String(), strconv.Itoa(int(l.To.Port()))
+		if l.TCP {
+			proto = "tcp"
+		}
+		from, words := "", pass("inet", proto)
+		if l.From != 0 {
+			from = " port " + strconv.Itoa(int(l.From))
+			words = append(words, strconv.Itoa(int(l.From)))
+		}
+		rules = append(rules, guardRule{"pass out quick inet proto " + proto + " from any" + from + " to " + a + " port " + p + " user root no state", 1,
+			append(words, a, p, "user")})
 	}
 	return append(rules,
 		guardRule{"pass out quick inet proto udp from any port 68 to any port 67 no state", 1, pass("inet", "udp", "67")},

@@ -20,6 +20,7 @@ import (
 //	  node.key        its id and private keys
 //	  space.pub       the space's public keys: what every map is verified against
 //	  map.bin         the latest map: only the node's own section is readable
+//	  direct.json     how direct links were last reached, a day at most (DirectFile)
 //	  seeds/          a server's lists as provisioned, named as the cache's
 //	<data>/preferences.pb  the member's choices on a device (PreferencesFile)
 //	<data>/join.json       a link this machine joins its space by, until it has (JoinFile)
@@ -28,7 +29,7 @@ import (
 //	<cache>/blobs/  a device's lists, each in a file named by its SHA-256 (hex)
 //
 // `thinkpol up` writes only map.bin (a newer map from a peer; elsewhere if
-// Config.MapFile says so), preferences.pb and, on a device, blobs/; the service
+// Config.MapFile says so), direct.json, preferences.pb and, on a device, blobs/; the service
 // manager writes crash-trace. A server keeps what it fetches in its workers' memory
 // alone. No pid, lock or log file there or anywhere else on disk (locks are on /run, a
 // tmpfs; macOS has none: /private/var/db).
@@ -45,6 +46,7 @@ const (
 	NodeKeyFile = "node.key"
 	TrustFile   = "space.pub"
 	MapFileName = "map.bin"
+	DirectFile  = "direct.json"
 	SeedDir     = "seeds"
 	BlobDir     = "blobs"
 )
@@ -110,7 +112,7 @@ func LoadState(cfg Config) (State, error) {
 		return st, fmt.Errorf("space directory: %w", err)
 	}
 	defer func() { _ = space.Close() }()
-	if err := st.checkNames(space, NodeKeyFile, TrustFile, MapFileName, SeedDir); err != nil {
+	if err := st.checkNames(space, NodeKeyFile, TrustFile, MapFileName, DirectFile, SeedDir); err != nil {
 		return st, err
 	}
 	b, _, err := space.read(NodeKeyFile, keyFileLimit)

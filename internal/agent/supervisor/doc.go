@@ -209,7 +209,7 @@
 //
 // A worker's direct ways (transport direct) go to addresses that its peers name, so
 // it asks for each attempt over the ipc channel ([ipc.KindDirect]), with the port it
-// sends from. What [CheckLearned] lets pass, checked here again, becomes a Dial
+// sends from. What [learned.Check] lets pass, checked here again, becomes a Dial
 // with that source port: the namespace's tables, the container's and the egress
 // interface's rules then have it like the map's. The space's own table refuses its
 // members the address and port meanwhile, whatever their egress, since the root's

@@ -26,6 +26,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/rules"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/direct"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 	preferencesv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/preferences/v1"
 )
@@ -35,7 +36,7 @@ import (
 type Node struct {
 	cfg   Config
 	state State
-	// watcher and a device's blobs are set by Adapters (openMaps).
+	// watcher and a device's blobs and direct are set by Adapters (openMaps).
 	watcher *mapWatcher
 	blobs   *blobs.Service
 	direct  *directWays
@@ -113,7 +114,6 @@ func Prepare(cfg Config, logs Logs, plat Platform) (*Node, error) {
 		killSwitchRequests: make(chan chan struct{}),
 		ks:                 killSwitchKeeper{newKS: plat.NewKillSwitch, every: plat.reapplyEvery(), log: logs.Logger},
 	}
-	n.direct = deviceDirectWays(n.spaceLog(), n.asksRouter) // a server's are its workers'
 	n.preferences = st.Preferences
 	chosen := n.settings()
 	n.report = report{mode: cfg.Mode, space: st.Trust.SpaceID, version: st.Map.Header().Version, removed: st.Removed,
@@ -536,16 +536,20 @@ func (n *Node) Adapters(reload <-chan os.Signal) ([]app.Adapter, error) {
 		n.logs.Warn("the link this machine joined by is still on disk", "err", err)
 	}
 	n.takeConnectChoice()
+	n.openMaps(reload)
+	var ways *direct.Transport
+	if n.direct != nil {
+		ways = n.direct.transport
+	}
 	// Overlay-only routes leave the links to the OS's routing, another
 	// VPN's included: nothing would route them into the TUN.
 	reg, err := n.plat.Transports(TransportOptions{
-		MarkSockets: n.routesAll, Options: n.cfg.TransportOptions, Direct: n.direct.options, Log: n.logs.Logger,
+		MarkSockets: n.routesAll, Options: n.cfg.TransportOptions, Direct: ways, Log: n.logs.Logger,
 	})
 	if err != nil {
 		unlock()
 		return nil, err
 	}
-	n.openMaps(reload)
 	maps := make(chan []byte, 1)
 	return []app.Adapter{
 		{Name: "map watcher", Run: func(ctx context.Context) error { return n.watcher.run(ctx, maps) }},
@@ -563,7 +567,8 @@ func (n *Node) asksRouter() bool {
 	return s.allowLAN || !s.active(true)
 }
 
-// openMaps sets the watcher and a device's blobs.
+// openMaps sets the watcher and a device's blobs and direct ways: a server's are its
+// workers'.
 func (n *Node) openMaps(reload <-chan os.Signal) {
 	poll := n.plat.MapPoll
 	if poll == 0 {
@@ -574,6 +579,7 @@ func (n *Node) openMaps(reload <-chan os.Signal) {
 	if n.Mode() != ModeServer {
 		log := n.spaceLog()
 		n.blobs = blobs.NewOnNet(blobs.Options{Store: diskBlobs{dir: n.cfg.blobDir(), log: log}, Log: log, TakeMap: n.watcher.save}, n.plat.BlobNet)
+		n.direct = deviceDirectWays(n.state.Keys.WireGuard, log, n.asksRouter, n.directMemory())
 	}
 }
 
@@ -879,9 +885,20 @@ func (n *Node) runServer(ctx context.Context, reg *transport.Registry, maps chan
 		Log:             n.logs.With("component", "supervisor"),
 		// Only the node owner's space's output goes into the node's log stream,
 		// never a guest's (docs/design/security.md "Rules", rule 6).
-		Command:      []string{"/proc/self/exe", "worker", "-log-level", level.String()},
-		Output:       ownerOutput(own, out),
-		TakeMap:      n.takeWorkersMap,
+		Command: []string{"/proc/self/exe", "worker", "-log-level", level.String()},
+		Output:  ownerOutput(own, out),
+		TakeMap: n.takeWorkersMap,
+		Kept: func(space netmap.SpaceID) []byte {
+			if space != own {
+				return nil
+			}
+			return n.directMemory().Load()
+		},
+		Keep: func(space netmap.SpaceID, b []byte) {
+			if space == own {
+				n.directMemory().Save(b)
+			}
+		},
 		ProgramUsers: append(programUserIDs(n.cfg.Programs), trialUID),
 		NewRoot:      func() (netcfg.Configurator, error) { return n.plat.NewConfigurator(netcfg.OwnerSupervisor) },
 	})
@@ -1056,7 +1073,8 @@ func (s *serverSpaces) egressAttrs(e supervisor.EgressInfo) []any {
 	return []any{"uplink", e.Uplink, "egress_ipv4", onOff(e.IPv4), "egress_ipv6", onOff(e.IPv6)}
 }
 
-// dials are the endpoints the section's links dial: the worker reaches them out
+// dials are the endpoints the section's links dial, and who outside the space helps
+// direct links to open: the worker reaches them out
 // of its namespace whatever the egress. A program dials its own.
 func dials(section netmap.Section, reg *transport.Registry, exitInterface bool) []supervisor.Dial {
 	var out []supervisor.Dial
@@ -1070,6 +1088,15 @@ func dials(section netmap.Section, reg *transport.Registry, exitInterface bool) 
 			if !slices.Contains(out, d) {
 				out = append(out, d)
 			}
+		}
+	}
+	outside := outsideOf(section)
+	for _, a := range outside.STUN {
+		out = append(out, supervisor.Dial{Address: a, Network: "udp"})
+	}
+	for _, r := range outside.Relays {
+		if d := (supervisor.Dial{Address: r.Address, Network: "tcp"}); !slices.Contains(out, d) {
+			out = append(out, d)
 		}
 	}
 	return out

@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
-	"net"
 	"slices"
 	"syscall"
 
@@ -16,6 +15,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/program"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/reality"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/udp"
+	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
 type TransportOptions struct {
@@ -24,8 +24,8 @@ type TransportOptions struct {
 	// Options are config.json's options objects by transport name. A name that
 	// isn't the build's is a program's (program.Transport, not attached).
 	Options map[string]json.RawMessage
-	// Direct zero opens no direct way.
-	Direct direct.Options
+	// Direct nil is one that opens no way.
+	Direct *direct.Transport
 	Log    *slog.Logger
 }
 
@@ -47,10 +47,12 @@ func Transports(o TransportOptions) (*transport.Registry, error) {
 		}
 		ro.Control = uo.Control
 	}
-	if o.Direct.Listen == nil {
-		o.Direct.Listen = func(context.Context) (*net.UDPConn, error) { return nil, errNoDirectWays }
+	if o.Direct == nil {
+		o.Direct = newDirectWays(netmap.WireGuardPrivateKey{}, nil, direct.Options{Listen: func(context.Context, uint16) (transport.BatchConn, error) {
+			return nil, errNoDirectWays
+		}}).transport
 	}
-	all := []transport.Transport{udp.New(uo), reality.New(ro), direct.New(o.Direct)}
+	all := []transport.Transport{udp.New(uo), reality.New(ro), o.Direct}
 	names := slices.Sorted(maps.Keys(o.Options))
 	for _, name := range names {
 		if !slices.ContainsFunc(all, func(t transport.Transport) bool { return t.Name() == name }) {

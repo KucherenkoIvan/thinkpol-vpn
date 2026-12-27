@@ -1,4 +1,7 @@
-package direct
+// Package upnp is direct's router port by UPnP IGD: SSDP, a description in XML, SOAP
+// requests. Anyone on the network can answer SSDP, so only what is at the gateway's own
+// address is believed.
+package upnp
 
 import (
 	"bufio"
@@ -17,6 +20,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/direct"
 )
 
 const (
@@ -29,9 +34,6 @@ const (
 	maxRouterAnswer = 256 << 10
 )
 
-// router asks the machine's router for a port, by UPnP IGD: SSDP, a description in
-// XML, SOAP requests. Anyone on the network can answer SSDP, so only what is at the
-// gateway's own address is believed.
 type router struct {
 	listen func(ctx context.Context) (*net.UDPConn, error)
 	client *http.Client
@@ -39,7 +41,7 @@ type router struct {
 	ssdp   []netip.AddrPort // the multicast address, and the gateway's own if its Addr is unset
 
 	mu     sync.Mutex
-	of     Network
+	of     direct.Network
 	found  *gateway
 	missed time.Time // when of's router was last looked for in vain
 }
@@ -49,8 +51,8 @@ type gateway struct {
 	service string // its type
 }
 
-// NewRouter's sockets come from listen, and its connections go through control.
-func NewRouter(listen func(ctx context.Context) (*net.UDPConn, error), control func(network, address string, c syscall.RawConn) error, log *slog.Logger) Router {
+// New's sockets come from listen, and its connections go through control.
+func New(listen func(ctx context.Context) (*net.UDPConn, error), control func(network, address string, c syscall.RawConn) error, log *slog.Logger) direct.Router {
 	return newRouter(listen, control, log)
 }
 
@@ -66,7 +68,7 @@ func newRouter(listen func(ctx context.Context) (*net.UDPConn, error), control f
 	}
 }
 
-func (r *router) Open(ctx, life context.Context, n Network, port uint16) netip.AddrPort {
+func (r *router) Open(ctx, life context.Context, n direct.Network, port uint16) netip.AddrPort {
 	if !n.Gateway.Is4() || !n.Local.Is4() {
 		return netip.AddrPort{}
 	}
@@ -106,7 +108,7 @@ func (r *router) forget(g *gateway) {
 }
 
 // find remembers its answer while the network is the same.
-func (r *router) find(ctx context.Context, n Network) *gateway {
+func (r *router) find(ctx context.Context, n direct.Network) *gateway {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.of == n && (r.found != nil || time.Since(r.missed) < missFor) {
@@ -168,7 +170,7 @@ func atGateway(base *url.URL, ref string, at netip.Addr) (*url.URL, error) {
 		u = base.ResolveReference(u)
 	}
 	if ip, err := netip.ParseAddr(u.Hostname()); err != nil || ip != at || u.Scheme != "http" {
-		return nil, fmt.Errorf("direct: %q isn't at the gateway", ref)
+		return nil, fmt.Errorf("upnp: %q isn't at the gateway", ref)
 	}
 	return u, nil
 }
@@ -211,14 +213,14 @@ func (r *router) describe(ctx context.Context, location *url.URL, at netip.Addr)
 			}
 		}
 	}
-	return nil, errors.New("direct: the gateway opens no ports")
+	return nil, errors.New("upnp: the gateway opens no ports")
 }
 
 // refusal is an answer that says no, with UPnP's error code or 0.
 type refusal struct{ status, code int }
 
 func (e refusal) Error() string {
-	return fmt.Sprintf("direct: the router refused: HTTP %d, UPnP error %d", e.status, e.code)
+	return fmt.Sprintf("upnp: the router refused: HTTP %d, UPnP error %d", e.status, e.code)
 }
 
 const onlyPermanent = 725 // OnlyPermanentLeasesSupported

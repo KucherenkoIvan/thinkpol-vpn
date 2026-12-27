@@ -77,6 +77,11 @@ type SelfRouted interface {
 	SelfRouted()
 }
 
+// SelfListening is a transport whose links come in without a listener in the map.
+type SelfListening interface {
+	SelfListening()
+}
+
 type Registry struct {
 	byName map[string]Transport
 }

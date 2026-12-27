@@ -1,4 +1,4 @@
-package supervisor
+package learned
 
 import (
 	"errors"
@@ -44,8 +44,8 @@ func TestGrantsRefuse(t *testing.T) {
 		}
 	}
 	g := NewGrants(time.Time{})
-	if err := g.Take(time.Time{}, 1, 40000, addrs("192.168.1.1:5000", good), own); err != nil || len(g.Dials()) != 1 || g.Dials()[0].Address != addrs(good)[0] {
-		t.Errorf("a good one beside the machine's: %v, %v", g.Dials(), err)
+	if err := g.Take(time.Time{}, 1, 40000, addrs("192.168.1.1:5000", good), own); err != nil || len(g.Ways()) != 1 || g.Ways()[0].To != addrs(good)[0] {
+		t.Errorf("a good one beside the machine's: %v, %v", g.Ways(), err)
 	}
 }
 

@@ -61,6 +61,8 @@ func Run(ctx context.Context, space netmap.SpaceID, serve Serve) error {
 	seeds := NewSeeds()
 	directs := &directs{control: control, waiting: map[uint64]chan string{}}
 	ch.direct = directs.answered
+	kept := &Kept{save: func(b []byte) { _ = control.Send(ipc.Message{Kind: ipc.KindKept, Payload: b}) }} // lost with the supervisor
+	ch.kept = kept.set
 	go readControl(control, shared, ch, seeds, cancel)
 	go readData(data, shared, cancel)
 
@@ -77,6 +79,7 @@ func Run(ctx context.Context, space netmap.SpaceID, serve Serve) error {
 		Report:         func(b []byte) error { return control.Send(ipc.Message{Kind: ipc.KindReport, Payload: b}) },
 		HandMap:        func(envelope []byte) error { return handMap(control, envelope) },
 		AllowDirect:    directs.allow,
+		Kept:           kept,
 		Programs:       ch.programs,
 		Seeds:          seeds,
 	})
@@ -120,6 +123,7 @@ type channels struct {
 	reports   chan struct{}
 	programs  chan Program
 	direct    func(ipc.Direct)
+	kept      func([]byte)
 }
 
 // latest replaces a pending value the serve loop hasn't taken. Only the
@@ -215,6 +219,9 @@ func deliver(m ipc.Message, control *ipc.Conn, shared *sharedListeners, ch chann
 			return fmt.Errorf("worker: %w", err)
 		}
 		ch.direct(d)
+	case ipc.KindKept:
+		m.CloseFiles()
+		ch.kept(m.Payload)
 	case ipc.KindReport:
 		m.CloseFiles()
 		latest(ch.reports, struct{}{})

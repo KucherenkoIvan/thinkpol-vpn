@@ -8,6 +8,7 @@ import (
 	"slices"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/ipc"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/learned"
 )
 
 // takeDirect passes a worker's request on to serveDirect.
@@ -27,7 +28,7 @@ func (sn *session) takeDirect(m ipc.Message) error {
 // serveDirect is a goroutine of its own, since SetSpaces holds setMu while it waits
 // for workers to stop. What the process holds goes with it.
 func (sn *session) serveDirect() {
-	g := NewGrants(sn.sup.opts.now())
+	g := learned.NewGrants(sn.sup.opts.now())
 	sn.w.setGrants(nil, g)
 	defer func() {
 		if sn.w.setGrants(g, nil) {
@@ -61,8 +62,8 @@ func (sn *session) serveDirect() {
 	}
 }
 
-func (sn *session) grant(g *Grants, d ipc.Direct) error {
-	own, err := AttachedNetworks()
+func (sn *session) grant(g *learned.Grants, d ipc.Direct) error {
+	own, err := learned.Attached()
 	if err != nil {
 		return err
 	}
@@ -89,26 +90,31 @@ func (sn *session) grant(g *Grants, d ipc.Direct) error {
 
 // setGrants replaces was, unless a later process's are there already; true if was held
 // something.
-func (w *worker) setGrants(was, g *Grants) bool {
+func (w *worker) setGrants(was, g *learned.Grants) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if g != nil || w.grants == was {
 		w.grants = g
 	}
-	return was != nil && len(was.open) > 0
+	return len(was.Ways()) > 0
 }
 
-func (w *worker) dropGrant(g *Grants, id uint64) bool {
+func (w *worker) dropGrant(g *learned.Grants, id uint64) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return g.Drop(id)
 }
 
 // learned leaves out what a later map has a link dial by the exit interface.
-func (w *worker) learned() []Dial {
+func (w *worker) learned() (out []Dial) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	return slices.DeleteFunc(w.grants.Dials(), func(d Dial) bool { return w.dialsByExit(d.Address) })
+	for _, l := range w.grants.Ways() {
+		if !w.dialsByExit(l.To) {
+			out = append(out, Dial{Address: l.To, Network: "udp", From: l.From})
+		}
+	}
+	return out
 }
 
 // dialsByExit: a direct way there would show the other end this machine's own address.

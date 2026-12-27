@@ -522,14 +522,15 @@ func (r *runner) followDirect(engine *dataplane.Engine) {
 	r.dp.direct.follow(r.follow.cur.Header().SpaceID, r.follow.section, r.dp.Registry, engine, r.dp.Blobs)
 }
 
-// openDirectWays puts in place what a Mac's direct ways may send to, and takes away
-// what they gave back.
+// openDirectWays puts in place what a Mac's direct ways may send to, those outside the
+// space included, and takes away what they gave back.
 func (r *runner) openDirectWays(ctx context.Context) {
 	if r.dp.direct.changed() == nil {
 		return
 	}
 	ways, placed := r.dp.direct.opened.now()
 	defer placed()
+	ways = append(r.dp.direct.outsideWays(), ways...)
 	r.learned = ways
 	if r.routes != nil {
 		addrs := r.dp.direct.scopedObservers(r.dp.RouteScope)

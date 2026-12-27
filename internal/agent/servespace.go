@@ -30,8 +30,8 @@ func serveSpace(log *slog.Logger, base DataPlane) worker.Serve {
 		if err != nil || m == nil {
 			return err
 		}
-		ways := workerDirectWays(log, s.AllowDirect)
-		reg, err := base.Namespace.Transports(TransportOptions{Options: first.TransportOptions, Direct: ways.options, Log: log})
+		ways := workerDirectWays(first.Keys.WireGuard, log, s)
+		reg, err := base.Namespace.Transports(TransportOptions{Options: first.TransportOptions, Direct: ways.transport, Log: log})
 		if err != nil {
 			return err
 		}
@@ -60,6 +60,7 @@ func serveSpace(log *slog.Logger, base DataPlane) worker.Serve {
 		go followCounters(ctx, s, &counters)
 
 		go answerReports(ctx, s, base.report, log)
+		go ways.listenWhileMissing(ctx)
 		go followPrograms(ctx, s.Programs, attachedPrograms{reg}, log)
 
 		dp := workerDataPlane(base, first, log, seeds, s.HandMap, ways)

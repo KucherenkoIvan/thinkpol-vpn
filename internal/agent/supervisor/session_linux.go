@@ -34,6 +34,7 @@ type session struct {
 	// sentPrograms are the changes the process has had, by transport.
 	sentPrograms map[string]uint64
 	directs      chan ipc.Direct
+	kept         chan []byte // the last the worker sent
 }
 
 func newSession(sup *Supervisor, w *worker, p *process, wired *wiring, control, data *ipc.Conn, log *slog.Logger) *session {
@@ -42,7 +43,7 @@ func newSession(sup *Supervisor, w *worker, p *process, wired *wiring, control, 
 		ws:    &workerSockets{data: data, control: control},
 		ready: make(chan error, 1), gone: make(chan error, 1),
 		answered: make(chan struct{}, 1), sentSeeds: map[[32]byte]bool{}, sentPrograms: map[string]uint64{},
-		directs: make(chan ipc.Direct, 256),
+		directs: make(chan ipc.Direct, 256), kept: make(chan []byte, 1),
 	}
 }
 
@@ -57,6 +58,7 @@ func (sn *session) awaitReady() (stopped bool, err error) {
 		return false, err
 	}
 	go sn.serveDirect()
+	go sn.keep()
 	go readControl(sn.control, sn.ready, sn.gone, func(ids []uint32) error {
 		if err := sn.sup.shared.setKnown(sn.ws, ids); err != nil {
 			return err
@@ -66,7 +68,7 @@ func (sn *session) awaitReady() (stopped bool, err error) {
 		default:
 		}
 		return nil
-	}, sn.w.reported, func(envelope []byte) error { return sn.sup.opts.TakeMap(sn.w.space, envelope) }, sn.takeDirect)
+	}, sn.w.reported, func(envelope []byte) error { return sn.sup.opts.TakeMap(sn.w.space, envelope) }, sn.takeDirect, sn.takeKept)
 	timer := time.NewTimer(sn.sup.opts.ReadyTimeout)
 	defer timer.Stop()
 	select {
@@ -204,6 +206,7 @@ func (sn *session) sendInitial() error {
 	}{
 		{"listeners", sn.sendListeners},
 		{"blob seeds", sn.sendSeeds},
+		{"what it kept", sn.sendKept},
 		{"config", sn.sendConfig},
 		{"programs", sn.sendPrograms},
 	} {
@@ -278,6 +281,44 @@ func (sn *session) sendSeeds() error {
 	return nil
 }
 
+// takeKept has one caller, so it never blocks.
+func (sn *session) takeKept(b []byte) {
+	select {
+	case <-sn.kept:
+	default:
+	}
+	sn.kept <- b
+}
+
+// keep writes no more than once a second, whatever the worker sends.
+func (sn *session) keep() {
+	for {
+		select {
+		case b := <-sn.kept:
+			sn.sup.opts.Keep(sn.w.space, b)
+		case <-sn.p.gone:
+			select {
+			case b := <-sn.kept:
+				sn.sup.opts.Keep(sn.w.space, b)
+			default:
+			}
+			return
+		}
+		select {
+		case <-time.After(time.Second):
+		case <-sn.p.gone:
+		}
+	}
+}
+
+func (sn *session) sendKept() error {
+	b := sn.sup.opts.Kept(sn.w.space)
+	if len(b) == 0 || 1+len(b) > ipc.MaxMessageSize {
+		return nil
+	}
+	return sn.control.SendTimeout(ipc.Message{Kind: ipc.KindKept, Payload: b}, sn.sup.opts.StopTimeout)
+}
+
 func (sn *session) sendConfig() error {
 	config := sn.w.currentConfig()
 	if len(config) == 0 {
@@ -318,7 +359,7 @@ func (sn *session) readReplies(gone chan<- error) {
 
 // readControl reports the first message's outcome on ready, and later on gone what
 // ended it, EOF included.
-func readControl(conn *ipc.Conn, ready, gone chan<- error, known func([]uint32) error, reported func([]byte), takeMap func([]byte) error, direct func(ipc.Message) error) {
+func readControl(conn *ipc.Conn, ready, gone chan<- error, known func([]uint32) error, reported func([]byte), takeMap func([]byte) error, direct func(ipc.Message) error, kept func([]byte)) {
 	m, err := conn.Receive()
 	if err == nil && m.Kind != ipc.KindReady {
 		m.CloseFiles()
@@ -353,6 +394,10 @@ func readControl(conn *ipc.Conn, ready, gone chan<- error, known func([]uint32) 
 		}
 		if m.Kind == ipc.KindReport {
 			reported(m.Payload)
+			continue
+		}
+		if m.Kind == ipc.KindKept {
+			kept(m.Payload)
 			continue
 		}
 		if m.Kind != ipc.KindListenersKnown {
