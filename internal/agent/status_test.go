@@ -571,7 +571,7 @@ func TestAServersDataPlaneIsItsWorkersReport(t *testing.T) {
 
 func TestAWorkersReportKeepsEverythingItSays(t *testing.T) {
 	now := time.Date(2026, 12, 22, 10, 0, 0, 123, time.UTC)
-	want := dataplane.Status{ReadAt: now, MTU: 1300, IPv6: true, LastApplyError: dataplane.StepRouter, Exit: true,
+	want := dataplane.Status{ReadAt: now, MTU: 1300, IPv6: true, LastApplyError: dataplane.StepRouter, Exit: true, NamesUnanswered: true,
 		Peers: []dataplane.PeerStatus{{ID: netmap.NodeID{1}, Device: "overlay", FirstHop: netmap.NodeID{2},
 			Addresses: []netip.Addr{netip.MustParseAddr("100.64.0.1"), netip.MustParseAddr("fd00::1")}, LastHandshake: now, RxBytes: 7}},
 		Neighbors: []path.NeighborStatus{{Node: path.NodeID{2}, Up: true, UpFor: time.Second, UpSince: now,
@@ -712,6 +712,10 @@ func TestHealth(t *testing.T) {
 		{"server with a device off", Status{Mode: ModeServer, Connection: ConnectionServing, DataPlane: &dataplane.Status{Neighbors: []path.NeighborStatus{up, down}}}, Health{}},
 		{"server whose worker can't apply the map", Status{Mode: ModeServer, Connection: ConnectionServing, DataPlane: &dataplane.Status{LastApplyError: dataplane.StepRouter}},
 			Health{HealthDegraded, []Problem{ProblemApplyFailed}}},
+		{"most names unanswered", Status{Connection: ConnectionRunning, DataPlane: &dataplane.Status{NamesUnanswered: true}},
+			Health{HealthDegraded, []Problem{ProblemDNSNoAnswer}}},
+		{"server whose worker's names are mostly unanswered", Status{Mode: ModeServer, Connection: ConnectionServing, DataPlane: &dataplane.Status{NamesUnanswered: true}},
+			Health{HealthDegraded, []Problem{ProblemDNSNoAnswer}}},
 		{"server whose egress interface is down", Status{Connection: ConnectionServing, Egress: &supervisor.EgressInfo{Interface: "exit0", Err: supervisor.EgressInterfaceDown}},
 			Health{HealthDegraded, []Problem{ProblemEgressInterface}}},
 		{"server whose egress interface is up", Status{Connection: ConnectionServing, Egress: &supervisor.EgressInfo{Interface: "exit0", Uplink: "exit0", IPv4: true}}, Health{}},

@@ -71,7 +71,7 @@
 // A chain whose exit isn't a peer now blocks too.
 //
 // A [Route] is direct ([RouteDirect]), to a chain's exit ([RouteTunnel],
-// at the exit node's overlay addresses) or blocked ([RouteBlock]: SERVFAIL,
+// at the exit node's overlay address) or blocked ([RouteBlock]: SERVFAIL,
 // asking no one). A name's rule picks only the upstream: the addresses in
 // the answer are routed by the address rules like any other. A reverse
 // name (PTR) of an address outside the overlay goes where its address's
@@ -132,14 +132,22 @@
 // client's options (its subnet, cookies) travel upstream. Upstreams are
 // tried in order, each with a timeout of two seconds; SERVFAIL or REFUSED
 // from one moves on to the next, and when none answers the client gets
-// SERVFAIL. Each try asks over UDP from a fresh socket connected to the
-// upstream, with a random ID, and again over TCP when the answer is
-// truncated or the socket gets a datagram that isn't the answer (another
-// ID or question, garbage, too big): someone may be guessing at the query
-// to answer it first. An attacker on the path to a direct upstream can
-// still answer first; only DoT or DNSSEC validation would stop that. At
-// most 256 queries are forwarded at once, 32 of one client; more are
-// SERVFAIL.
+// SERVFAIL. When one answers after others stayed silent, the silent ones
+// go to the end of the order, so only the first names wait for them; no
+// timer brings them back, only the silence of the others or new upstreams.
+// An exit node is asked at one address and given five seconds: enough for it to
+// find two of its upstreams silent and ask a third. When most of at least
+// ten queries in the last minute got no answer ([Server.Unanswered]),
+// health says so (`dns_no_answer`); an exit node's SERVFAIL counts as none,
+// since that is how it says its own upstreams are silent. Each try asks
+// over UDP from a fresh socket connected to the upstream, with a random
+// ID, once more halfway through its time in case a datagram was lost, and
+// again over TCP when the answer is truncated or the socket gets a
+// datagram that isn't the answer (another ID or question, garbage, too
+// big): someone may be guessing at the query to answer it first. An
+// attacker on the path to a direct upstream can still answer first; only
+// DoT or DNSSEC validation would stop that. At most 256 queries are
+// forwarded at once, 32 of one client; more are SERVFAIL.
 //
 // Answers are cached per route ([DefaultCacheSize] answers by default,
 // least recently used first out): a direct upstream's answer is never
@@ -521,6 +529,7 @@
 // # Nothing is logged about a query
 //
 // Names and answers never reach a log or the disk (docs/design/security.md "Node
-// safety"): [Options.Log] gets failures to listen only, and
-// [Server.Counters] are the only figures the resolver keeps.
+// safety"): [Options.Log] gets failures to listen and a change of the first
+// upstream, and the resolver keeps figures only: [Server.Counters], and how
+// many of the last minute's queries got no answer.
 package dns

@@ -9,6 +9,9 @@ import (
 
 type Resolver interface {
 	Update(c ResolverConfig)
+	// Unanswered: most of the queries it sent out in the last minute got no
+	// answer.
+	Unanswered() bool
 }
 
 type ResolverConfig struct {
@@ -45,8 +48,8 @@ const (
 
 type NameRoute struct {
 	Kind NameRouteKind
-	// The exit node's overlay addresses, for ResolveTunnel.
-	Via []netip.Addr
+	// The exit node's overlay address, for ResolveTunnel.
+	Via netip.Addr
 }
 
 func (e *Engine) updateDNS() {
@@ -114,10 +117,10 @@ func (e *Engine) zoneNames(peers map[netmap.NodeID][]netip.Addr) map[string][]ne
 // address.
 func (e *Engine) nameRoutes(peers map[netmap.NodeID][]netip.Addr) (byName func(string) NameRoute, byAddr func(netip.Addr) NameRoute) {
 	names := e.nameRules
-	via := make(map[string][]netip.Addr, len(e.chainExit))
+	via := make(map[string]netip.Addr, len(e.chainExit))
 	for chain, exit := range e.chainExit {
 		if addrs := peers[exit]; len(addrs) > 0 {
-			via[chain] = addrs
+			via[chain] = addrs[0]
 		}
 	}
 	route := func(a netmap.Action) NameRoute {

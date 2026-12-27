@@ -493,7 +493,7 @@ The owner's session on the findings above. The findings stay as they were found:
 - **File format:** JSON, one format for both files (owner, 2026-11-07; this revises the session's first answer, `key = value` lines, because nesting is expected).
 - **Linux systemd drop-ins** are unsupported; `diag` reports one if present.
 - **Keys** stay as designed. Rotating a node's keys, revoking a seized node through the map, and later sealing device keys in the OS keystore are documented now and built after the concept is proven; ephemeral nodes stay after the MVP ([security](security.md#node-safety)).
-- Node groups carrying settings: a proposal, not confirmed ([configuration](configuration.md#node-groups-proposal)).
+- Node groups carrying settings: not for now ([configuration](configuration.md#defaults-from-the-space)).
 
 ### `status` and `diag` (F3, F12)
 

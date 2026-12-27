@@ -234,7 +234,7 @@ func resolveVia(d dns.Config, name string) dns.RouteKind {
 // direct, whatever the rules say (a chain's, a blocked one): they route
 // nothing there. With all routes the rules decide.
 func TestAnOverlayScopeResolvesEveryOtherNameDirect(t *testing.T) {
-	via := []netip.Addr{netip.MustParseAddr("100.64.0.1")}
+	via := netip.MustParseAddr("100.64.0.1")
 	routes := map[string]dataplane.NameRoute{
 		"chain.example": {Kind: dataplane.ResolveTunnel, Via: via},
 		"block.example": {Kind: dataplane.ResolveBlock},
