@@ -34,3 +34,4 @@ In the lab, with two home routers behind one provider's NAT and with two provide
 
 ## Log
 - 2026-12-27 created in in-progress, owner: agent-direct-core, branch: tp-378-direct-ways
+- 2026-12-27 in-progress → review — in the lab, with one provider's NAT and with two: the direct way opens, a download stays off the relay, a cut moves the traffic to the relay in 4 to 5 s and it is back about 30 s after the way is; nothing else leaves by the learned address with the kill switch on. Both reviews answered; the one leak they found, a member using a grant of the server, is closed and tested. make lint, make test and the full lab pass. Not verified: a real home router, a real Mac (pf's rule by user, the scoped routes) and Windows
