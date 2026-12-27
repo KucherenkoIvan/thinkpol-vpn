@@ -62,3 +62,6 @@ No code asks for a node's kind. A space of the same machines behaves as before i
 ## Log
 - 2026-12-27 created in backlog, the owner approved the design
 - 2026-12-27 backlog → in-progress — owner: agent-five-switches, branch: tp-395-five-switches
+- 2026-12-27 reviewed by Grok and go-paranoid: no leak and no change for the same machines; the wording they found is fixed, and so is the error of the admin app after an update, which now says to build a map. The full lab passes; its first run found a test merged from TP-407 that still wrote the old config
+- 2026-12-27 not verified: real machines (the owner's nodes, a phone, Windows, the Mac app against a real service)
+- 2026-12-27 in-progress → review
