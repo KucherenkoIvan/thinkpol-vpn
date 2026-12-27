@@ -115,7 +115,7 @@ func TestADevicesP2PLinkMayStayInTheHouse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	i := slices.IndexFunc(attached, func(p netip.Prefix) bool { return p.Addr().Is4() && !p.Addr().IsLoopback() && p.Bits() <= 29 })
+	i := slices.IndexFunc(attached, func(p netip.Prefix) bool { return p.Addr().Is4() && p.Addr().IsGlobalUnicast() && p.Bits() <= 29 })
 	if i < 0 {
 		t.Skip("this machine is in no network")
 	}

@@ -30,8 +30,8 @@ import (
 // registry gets options, and the runner says what the map in use makes of them.
 type p2pLinks struct {
 	options p2p.Options
-	// opened is nil where nothing but the transport itself keeps to what is allowed:
-	// a worker, whose supervisor does, and a device but on macOS (deviceP2PLinks).
+	// opened is a device's (deviceP2PLinks); a worker's is nil, since its supervisor
+	// keeps to what is allowed.
 	opened *openedWays
 
 	mu  sync.Mutex
