@@ -1,0 +1,32 @@
+---
+id: TP-405
+title: "The local API is an adapter, and errors carry their code"
+milestone: M5
+area: localapi, desktop app
+stream: clients
+repo: thinkpol-vpn
+size: M
+depends_on: [TP-386]
+refs: [docs/design/desktop-client.md#the-desktop-app]
+owner: ""
+branch: ""
+---
+
+## Goal
+The socket that the app and the command talk to is one way into the agent's use cases, and an error means the same on both sides without a table that translates it. The phone app will call the same use cases without a socket.
+
+## Decisions
+- The owner, 2026-12-27: the agent gets go-kernel's layout, in steps that merge one by one, each after a full lab run of its own. go-kernel's checker is the bar: no finding in the packages this step makes. An exception says its reason in the code; code isn't bent to please the tool.
+- What members see doesn't change, and the kill switch never opens, not for a moment.
+- `localapi` moves to `internal/agent/adapters/localapi` and calls use cases. `localapi.Node` goes: a joining machine has no `Node` that never runs.
+- An error's code is the domain error's own, with its details; the two tables in `localapi` go. Errors from packages without the kernel (`join.ErrLink`, `join.ErrNothingAsked`, `netmap.ErrNotNewer`, `rules.ErrSplitTunnelUnavailable`) become the domain's where the use case meets them.
+- The sentences people read belong to whoever shows them: the command's in `cmd/thinkpol`, the app's in thinkpol-tray. Both change in this step, branch of the same name.
+
+## Won't handle
+- An older app with a newer service, or the other way round: they are updated together.
+
+## Done when
+Every refusal a member can meet reads as before in the command and in the app. The app's tests run against the new codes. `localapi` has no `ports-only` exception.
+
+## Log
+- 2026-12-27 created in backlog
