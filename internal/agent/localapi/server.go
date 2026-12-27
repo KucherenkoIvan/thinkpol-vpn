@@ -217,7 +217,7 @@ var nodeErrors = []struct {
 	{domain.ErrClosedOff, ErrClosedOff},
 	{agent.ErrNoSpace, ErrNoSpace},
 	{agent.ErrAlreadyInSpace, ErrAlreadyInSpace},
-	{agent.ErrNotJoining, ErrNotJoining},
+	{domain.ErrNotJoining, ErrNotJoining},
 	{join.ErrLink, ErrBadLink},
 	{join.ErrNothingAsked, ErrNothingAsked},
 	{agent.ErrBadJoinName, ErrBadName},

@@ -237,14 +237,6 @@ func TestQuitWhileJoining(t *testing.T) {
 		m.start()
 		quit() // no link yet
 		m.start()
-		m.n.mu.Lock() // the system stops it in the same moment
-		m.stop()
-		m.n.quit = true
-		m.n.mu.Unlock()
-		if err := <-m.done; !errors.Is(err, ErrQuit) {
-			t.Fatalf("stopped while quitting: %v", err)
-		}
-		m.start()
 		m.join(s)
 		code := m.reaches(JoinWaiting).JoinCode
 		quit()

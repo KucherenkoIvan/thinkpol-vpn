@@ -80,7 +80,7 @@ func (n *fakeNode) JoinProgress() (agent.JoinProgress, <-chan struct{}, error) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if n.progress.State == 0 {
-		return n.progress, nil, agent.ErrNotJoining
+		return n.progress, nil, domain.ErrNotJoining
 	}
 	return n.progress, n.joinsChanged, nil
 }

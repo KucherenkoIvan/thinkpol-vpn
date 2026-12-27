@@ -49,6 +49,7 @@ var (
 	// ErrFallbackOnly is a transport the space keeps for when the others fail.
 	ErrFallbackOnly = &RefusedError{code: "fallback_only"}
 
+	ErrNotJoining     = &RefusedError{code: "not_joining"}
 	ErrAlreadyInSpace = &RefusedError{code: "already_in_space"}
 	ErrBadJoinName    = &RefusedError{code: "bad_join_name"}
 	// ErrConfigDiffers: config.json lacks the link's transport.

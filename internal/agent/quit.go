@@ -5,7 +5,6 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/application/ports"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/firewall"
 )
 
@@ -43,20 +42,5 @@ func (n *Node) Leave() error {
 	if len(left) > 0 {
 		return &HostNotRestoredError{Left: left}
 	}
-	return nil
-}
-
-// Quit ends the service; a joining goes on at the next start.
-func (n *Newcomer) Quit(context.Context) error {
-	n.mu.Lock()
-	if n.joining != nil && n.joining.Progress().State == JoinJoined {
-		n.mu.Unlock()
-		return ports.ErrNotRunning // a node takes over
-	}
-	n.quit = true
-	n.cancel()
-	n.changedLocked()
-	n.mu.Unlock()
-	<-n.stopped
 	return nil
 }

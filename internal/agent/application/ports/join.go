@@ -1,0 +1,37 @@
+package ports
+
+import (
+	"context"
+
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
+	"github.com/KucherenkoIvan/thinkpol-vpn/join"
+	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
+)
+
+// JoinFiles keep a joining over restarts, and are what makes a machine a node.
+type JoinFiles interface {
+	SaveJoinRecord(r domain.JoinRecord) error
+	// StopJoin leaves nothing of a joining.
+	StopJoin() error
+	// Transports are those config.json allows, nil without a config.json.
+	Transports() []string
+	// MakeNode writes the map last: until it is there a restart goes on joining, and from
+	// then on the machine is a node.
+	MakeNode(r domain.JoinRecord, node netmap.NodeID, m *netmap.Map) error
+}
+
+// JoinNews is either how a dial to the server went or, not nil, its answer.
+type JoinNews struct {
+	Refused bool
+	Answer  *join.Answer
+}
+
+// JoinServer is the one a join link names. What its errors say may be logged.
+type JoinServer interface {
+	// Ask asks it, over and over, until ctx ends or it can't go on.
+	Ask(ctx context.Context, link join.Link, r domain.JoinRecord, news chan<- JoinNews) error
+	// Code is what the member and the admin compare.
+	Code(link join.Link, r domain.JoinRecord) string
+	// FirstMap fetches the map from it, verified: the server isn't trusted with it.
+	FirstMap(ctx context.Context, link join.Link, r domain.JoinRecord, a join.Approval) (*netmap.Map, error)
+}
