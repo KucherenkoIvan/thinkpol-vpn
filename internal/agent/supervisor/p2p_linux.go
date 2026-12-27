@@ -4,8 +4,12 @@ package supervisor
 
 import (
 	"errors"
+	"fmt"
 	"net/netip"
 	"slices"
+
+	"github.com/vishvananda/netlink"
+	"golang.org/x/sys/unix"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/ipc"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/learned"
@@ -81,11 +85,35 @@ func (sn *session) grant(g *learned.Grants, d ipc.P2P) error {
 	if err = sn.wired.followEgress(sn.sup.currentSpaceEgress(sn.w)); err == nil {
 		err = sn.sup.followGrants(sn.w)
 	}
+	if err == nil && sn.wired != nil {
+		err = flushEarly(d)
+	}
 	if err != nil {
 		sn.w.dropGrant(g, d.ID)
 		sn.w.signal(sn.w.egressChanged)
 	}
 	return err
+}
+
+// flushEarly deletes the conntrack entries of what came from d's addresses before the
+// worker sent anything, as after a restart. The root took it for its own, and would
+// have the worker's packets leave from another port, which the far end doesn't know.
+func flushEarly(d ipc.P2P) error {
+	for _, to := range d.To {
+		f := &netlink.ConntrackFilter{}
+		if err := errors.Join(
+			f.AddProtocol(unix.IPPROTO_UDP),
+			f.AddIP(netlink.ConntrackOrigSrcIP, to.Addr().Unmap().AsSlice()),
+			f.AddPort(netlink.ConntrackOrigSrcPort, to.Port()),
+			f.AddPort(netlink.ConntrackOrigDstPort, d.From),
+		); err != nil {
+			return err
+		}
+		if _, err := netlink.ConntrackDeleteFilters(netlink.ConntrackTable, unix.AF_INET, f); err != nil {
+			return fmt.Errorf("conntrack: flush what came from %v: %w", to, err)
+		}
+	}
+	return nil
 }
 
 // setGrants replaces was, unless a later process's are there already; true if was held
