@@ -18,7 +18,11 @@ What a member sees and picks (owner, 2026-12-27). The Mac comes first (TP-049), 
 - **A menu and one window.** The window has the mode, the exit, the split tunnel, the connections with their transports, the kill switch, allow-LAN and connect-at-start. Kinds of split tunnel thinkpol can't do yet are shown and can't be used.
 - **Mode:** Tunnel or LAN. In LAN only the space's own machines go through thinkpol; the exit, the split tunnel and the kill switch don't apply.
 - **Exit:** a member picks among those the admin offers to that machine, and sees no other.
-- **Transport, per server:** the picked one goes first, is tried at once while the link in use carries on, and the others still take over when it fails. The app then shows the one in use and that the picked one doesn't answer. The admin can mark one as a fallback only: the app shows it and doesn't let it be picked.
+- **Transports, per server:** *automatic* (the space's order), the member's own order, or *off*.
+  - **Their own order** is tried from the first, at once, and nothing else is, also when none of it answers. The link in use carries on meanwhile if its transport is in the order, and closes if it isn't.
+  - **Off:** no link to that server and no redials. In the app, unticking the last transport is Off. Turning off the last server that is on disconnects instead and isn't stored: Connect brings it back as it was.
+  - **A fallback only,** as the admin marks one, is shown, can't be picked and is used in automatic alone.
+  - **A choice that leaves nothing to dial doesn't count:** an order the map has no transport of, or a map with only servers that are off, is automatic.
 - **Quit** ends the service too, until the app is opened again or the machine restarts. It turns the kill switch off, and the app says so before it does; the switch stays off until the member turns it on. The app starts a service that isn't running, which doesn't connect by itself then.
 - **Another user of the Mac:** the service answers only the group it was installed for, so the app offers them "Allow this user", which takes an administrator's password (TP-376).
 - **Joining:** a click on a link opens the app's join window: the machine's name, the two switches (other machines, internet through the space) and the kill switch, on whenever internet is.

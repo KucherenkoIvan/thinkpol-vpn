@@ -1,25 +1,29 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"flag"
 	"fmt"
+	"slices"
 	"strings"
+
+	localapiv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/localapi/v1"
 )
 
 func init() {
 	register(command{
 		path: "transport",
-		args: "[-socket path] [<server> <name>|auto]",
-		summary: "show the transports to each server this device links to, in the order they are tried, " +
-			"or put one first (auto: the space's order)",
+		args: "[-socket path] [<server> auto|off|<transport>...]",
+		summary: "show how each server this device links to is reached, or set it: the transports to try, in this order " +
+			"and no others; auto, the space's order; off, no link to it (the last one off disconnects)",
 		run: runTransport,
 	})
 }
 
 func runTransport(ctx context.Context, e env, args []string) error {
 	cmd := newAPICommand("transport")
-	c, err := cmd.dial(e, args, func(fs *flag.FlagSet) bool { return fs.NArg() == 0 || fs.NArg() == 2 && fs.Arg(1) != "" })
+	c, err := cmd.dial(e, args, func(fs *flag.FlagSet) bool { return fs.NArg() != 1 })
 	if err != nil {
 		return err
 	}
@@ -28,7 +32,7 @@ func runTransport(ctx context.Context, e env, args []string) error {
 	if err != nil {
 		return err
 	}
-	server, transport := cmd.Arg(0), cmd.Arg(1)
+	server := cmd.Arg(0)
 	for _, r := range st.GetRelays() {
 		if r.GetName() == server {
 			server = r.GetNodeId()
@@ -39,24 +43,29 @@ func runTransport(ctx context.Context, e env, args []string) error {
 		var order []string
 		for _, t := range r.GetTransports() {
 			text := t.GetTransport()
-			switch {
-			case t.GetFallbackOnly():
+			if t.GetFallbackOnly() {
 				text += " (fallback only)"
-			case text == r.GetPicked():
-				text += " (picked)"
 			}
 			order = append(order, text)
 		}
-		if _, err := fmt.Fprintf(e.stdout, "%s: %s\n", r.GetName(), strings.Join(order, ", ")); err != nil {
+		choice := cmp.Or(strings.Join(r.GetChoice().GetOrder(), ", "), "auto")
+		if r.GetChoice().GetOff() {
+			choice = "off"
+		}
+		if _, err := fmt.Fprintf(e.stdout, "%s: %s; the space's order: %s\n", r.GetName(), choice, strings.Join(order, ", ")); err != nil {
 			return err
 		}
 	}
 	if cmd.NArg() == 0 {
 		return nil
 	}
-	if transport == "auto" {
-		transport = ""
+	choice := &localapiv1.TransportChoice{}
+	switch picked := cmd.Args()[1:]; {
+	case slices.Equal(picked, []string{"off"}):
+		choice.Off = true
+	case !slices.Equal(picked, []string{"auto"}):
+		choice.Order = picked
 	}
-	st, err = c.SetTransport(ctx, server, transport)
+	st, err = c.SetTransports(ctx, server, choice)
 	return printOutcome(ctx, e, c, st, err)
 }

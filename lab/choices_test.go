@@ -5,7 +5,9 @@ package lab_test
 import (
 	"fmt"
 	"net/netip"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -13,10 +15,11 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/lab"
 )
 
-// TestAMemberPicksTheExitAndTheTransport runs lab/maps/choices.yaml: a site sees
-// the picked exit's address as soon as the call is back, a picked transport carries
-// the link while it works, and one kept as a fallback can't be picked but takes over.
-func TestAMemberPicksTheExitAndTheTransport(t *testing.T) {
+// TestAMemberPicksTheExitAndTheTransports runs lab/maps/choices.yaml: a site sees
+// the picked exit's address as soon as the call is back, a server is dialed over the
+// picked transport and no other, or not at all, and one kept as a fallback can't be
+// picked but takes over.
+func TestAMemberPicksTheExitAndTheTransports(t *testing.T) {
 	t.Parallel()
 	l := lab.Start(t, lab.Upstream().With(server(serverNL), server(serverDE)).
 		Only(lab.Router, lab.DeviceA, serverNL, serverDE, lab.Internet, lab.Camouflage))
@@ -103,17 +106,66 @@ nft add rule inet choices cut ip saddr %[1]s %[2]s sport %[3]s drop`, addr(serve
 	dev.MustExec(t, "thinkpol", "exit", "-auto")
 	leavesAt(serverNL)
 
+	// sent is what the router saw go to server-nl since the last call.
+	sent := func() (udpDials, tcp, all int) {
+		t.Helper()
+		out := router.MustExec(t, "sh", "-ec", fmt.Sprintf(`nft list table inet seen 2>/dev/null || true
+nft delete table inet seen 2>/dev/null || true
+nft -f - <<'EOF'
+table inet seen {
+	set dials { type inet_service; flags dynamic; size 1024; }
+	chain seen {
+		type filter hook forward priority -1;
+		ip daddr %[1]s counter
+		ip daddr %[1]s tcp dport 443 counter
+		ip daddr %[1]s udp dport 4500 add @dials { udp sport }
+	}
+}
+EOF`, addr(serverNL)))
+		_, dials, _ := strings.Cut(out, "elements = {")
+		dials, _, _ = strings.Cut(dials, "}")
+		var packets [2]int
+		for i, m := range regexp.MustCompile(`counter packets (\d+)`).FindAllStringSubmatch(out, 2) {
+			packets[i], _ = strconv.Atoi(m[1])
+		}
+		return len(regexp.MustCompile(`\d+`).FindAllString(dials, -1)), packets[1], packets[0]
+	}
+
 	waitStatus(t, dev, linkOver(serverNL, "reality"))
 	dev.MustExec(t, "thinkpol", "transport", serverNL, "udp")
 	waitStatusFor(t, dev, backBound, nil, linkOver(serverNL, "udp"))
 	leavesAt(serverNL)
 	cut(serverNL, "udp 4500", func() {
-		waitStatusFor(t, dev, deadBound, nil, linkOver(serverNL, "reality"))
-		leavesAt(serverNL)
+		waitStatusFor(t, dev, deadBound, nil, reach(1, 2))
+		sent()
+		dials := 0
+		lab.Eventually(t, 90*time.Second, func() error {
+			udp, tcp, _ := sent()
+			if dials += udp; tcp > 0 {
+				t.Fatalf("%d packets to reality's port, which wasn't picked", tcp)
+			}
+			if dials < 3 {
+				return fmt.Errorf("%d dials over udp", dials)
+			}
+			return nil
+		})
+		waitStatus(t, dev, reach(1, 2))
 	})
 	waitStatusFor(t, dev, backBound, nil, linkOver(serverNL, "udp"))
 
 	dev.MustExec(t, "thinkpol", "exit", "de")
+	dev.MustExec(t, "thinkpol", "transport", serverNL, "off")
+	waitStatus(t, dev, reach(1, 1))
+	// A start dials every server at once.
+	dev.MustExec(t, "thinkpol", "disconnect")
+	sent()
+	dev.MustExec(t, "thinkpol", "connect")
+	waitStatus(t, dev, linkOver(serverDE, "reality"), reach(1, 1))
+	leavesAt(serverDE)
+	if _, _, all := sent(); all > 0 {
+		t.Errorf("%d packets to a server that is off", all)
+	}
+
 	refused(1, "transport", serverDE, "udp")
 	waitStatus(t, dev, linkOver(serverDE, "reality"))
 	cut(serverDE, "tcp 443", func() {
@@ -121,4 +173,9 @@ nft add rule inet choices cut ip saddr %[1]s %[2]s sport %[3]s drop`, addr(serve
 		leavesAt(serverDE)
 	})
 	waitStatusFor(t, dev, backBound, nil, linkOver(serverDE, "reality"))
+
+	dev.MustExec(t, "thinkpol", "transport", serverDE, "off")
+	waitStatus(t, dev, tunnelStopped)
+	dev.MustExec(t, "thinkpol", "connect")
+	waitStatus(t, dev, linkOver(serverDE, "reality"), reach(1, 1))
 }

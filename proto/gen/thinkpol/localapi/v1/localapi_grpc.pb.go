@@ -44,7 +44,7 @@ const (
 	LocalService_SetAllowLAN_FullMethodName      = "/thinkpol.localapi.v1.LocalService/SetAllowLAN"
 	LocalService_SetRouteScope_FullMethodName    = "/thinkpol.localapi.v1.LocalService/SetRouteScope"
 	LocalService_SetExit_FullMethodName          = "/thinkpol.localapi.v1.LocalService/SetExit"
-	LocalService_SetTransport_FullMethodName     = "/thinkpol.localapi.v1.LocalService/SetTransport"
+	LocalService_SetTransports_FullMethodName    = "/thinkpol.localapi.v1.LocalService/SetTransports"
 	LocalService_SetAddressRules_FullMethodName  = "/thinkpol.localapi.v1.LocalService/SetAddressRules"
 	LocalService_Quit_FullMethodName             = "/thinkpol.localapi.v1.LocalService/Quit"
 	LocalService_TailLogs_FullMethodName         = "/thinkpol.localapi.v1.LocalService/TailLogs"
@@ -118,12 +118,13 @@ type LocalServiceClient interface {
 	// offered again. INVALID_ARGUMENT "unknown_exit"; FAILED_PRECONDITION
 	// "server_mode" on a server.
 	SetExit(ctx context.Context, in *SetExitRequest, opts ...grpc.CallOption) (*SetExitResponse, error)
-	// SetTransport puts a transport ahead of the others on the device's links to
-	// a relay; the others still take over when it fails. Empty: the space's
-	// order. Stored, and in effect at once. INVALID_ARGUMENT "unknown_node",
-	// "unknown_transport"; FAILED_PRECONDITION "fallback_only" for one the space
-	// keeps for when the others fail, "server_mode" on a server.
-	SetTransport(ctx context.Context, in *SetTransportRequest, opts ...grpc.CallOption) (*SetTransportResponse, error)
+	// SetTransports sets which transports are tried on the device's links to a
+	// relay. Stored, and in effect at once; but turning off the only relay that
+	// is on disconnects the device instead and stores nothing. INVALID_ARGUMENT
+	// "unknown_node", "unknown_transport"; FAILED_PRECONDITION "fallback_only"
+	// for one the space keeps for when the others fail, "server_mode" on a
+	// server.
+	SetTransports(ctx context.Context, in *SetTransportsRequest, opts ...grpc.CallOption) (*SetTransportsResponse, error)
 	// SetAddressRules replaces the device's own rules for addresses, which go
 	// ahead of the split tunnel's; the first that matches decides. Stored and in
 	// effect as SetSplitTunnel. INVALID_ARGUMENT "bad_address_rule" (not a
@@ -313,10 +314,10 @@ func (c *localServiceClient) SetExit(ctx context.Context, in *SetExitRequest, op
 	return out, nil
 }
 
-func (c *localServiceClient) SetTransport(ctx context.Context, in *SetTransportRequest, opts ...grpc.CallOption) (*SetTransportResponse, error) {
+func (c *localServiceClient) SetTransports(ctx context.Context, in *SetTransportsRequest, opts ...grpc.CallOption) (*SetTransportsResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(SetTransportResponse)
-	err := c.cc.Invoke(ctx, LocalService_SetTransport_FullMethodName, in, out, cOpts...)
+	out := new(SetTransportsResponse)
+	err := c.cc.Invoke(ctx, LocalService_SetTransports_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -502,12 +503,13 @@ type LocalServiceServer interface {
 	// offered again. INVALID_ARGUMENT "unknown_exit"; FAILED_PRECONDITION
 	// "server_mode" on a server.
 	SetExit(context.Context, *SetExitRequest) (*SetExitResponse, error)
-	// SetTransport puts a transport ahead of the others on the device's links to
-	// a relay; the others still take over when it fails. Empty: the space's
-	// order. Stored, and in effect at once. INVALID_ARGUMENT "unknown_node",
-	// "unknown_transport"; FAILED_PRECONDITION "fallback_only" for one the space
-	// keeps for when the others fail, "server_mode" on a server.
-	SetTransport(context.Context, *SetTransportRequest) (*SetTransportResponse, error)
+	// SetTransports sets which transports are tried on the device's links to a
+	// relay. Stored, and in effect at once; but turning off the only relay that
+	// is on disconnects the device instead and stores nothing. INVALID_ARGUMENT
+	// "unknown_node", "unknown_transport"; FAILED_PRECONDITION "fallback_only"
+	// for one the space keeps for when the others fail, "server_mode" on a
+	// server.
+	SetTransports(context.Context, *SetTransportsRequest) (*SetTransportsResponse, error)
 	// SetAddressRules replaces the device's own rules for addresses, which go
 	// ahead of the split tunnel's; the first that matches decides. Stored and in
 	// effect as SetSplitTunnel. INVALID_ARGUMENT "bad_address_rule" (not a
@@ -611,8 +613,8 @@ func (UnimplementedLocalServiceServer) SetRouteScope(context.Context, *SetRouteS
 func (UnimplementedLocalServiceServer) SetExit(context.Context, *SetExitRequest) (*SetExitResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method SetExit not implemented")
 }
-func (UnimplementedLocalServiceServer) SetTransport(context.Context, *SetTransportRequest) (*SetTransportResponse, error) {
-	return nil, status.Error(codes.Unimplemented, "method SetTransport not implemented")
+func (UnimplementedLocalServiceServer) SetTransports(context.Context, *SetTransportsRequest) (*SetTransportsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SetTransports not implemented")
 }
 func (UnimplementedLocalServiceServer) SetAddressRules(context.Context, *SetAddressRulesRequest) (*SetAddressRulesResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method SetAddressRules not implemented")
@@ -853,20 +855,20 @@ func _LocalService_SetExit_Handler(srv interface{}, ctx context.Context, dec fun
 	return interceptor(ctx, in, info, handler)
 }
 
-func _LocalService_SetTransport_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(SetTransportRequest)
+func _LocalService_SetTransports_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SetTransportsRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
 	if interceptor == nil {
-		return srv.(LocalServiceServer).SetTransport(ctx, in)
+		return srv.(LocalServiceServer).SetTransports(ctx, in)
 	}
 	info := &grpc.UnaryServerInfo{
 		Server:     srv,
-		FullMethod: LocalService_SetTransport_FullMethodName,
+		FullMethod: LocalService_SetTransports_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(LocalServiceServer).SetTransport(ctx, req.(*SetTransportRequest))
+		return srv.(LocalServiceServer).SetTransports(ctx, req.(*SetTransportsRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -1060,8 +1062,8 @@ var LocalService_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _LocalService_SetExit_Handler,
 		},
 		{
-			MethodName: "SetTransport",
-			Handler:    _LocalService_SetTransport_Handler,
+			MethodName: "SetTransports",
+			Handler:    _LocalService_SetTransports_Handler,
 		},
 		{
 			MethodName: "SetAddressRules",

@@ -143,7 +143,7 @@ What the member chose on this device: binary protobuf, written whole and atomica
 | `connect_on_boot` | `thinkpol connect-on-boot on\|off` | off (PRD D5) |
 | `split_tunnel` | `thinkpol split-tunnel space\|off\|domestic-direct` | `space` |
 | `exit` | `thinkpol exit <name>` | the space's choice |
-| `transports` | `thinkpol transport <server> <name>` | the space's order |
+| `transports` | `thinkpol transport <server> auto\|off\|<transport>...` | automatic |
 | `kill_switch` | `thinkpol kill-switch on\|off`; `thinkpol quit` turns it off | off (PRD D4) |
 | `allow_lan` | `thinkpol allow-lan on\|off` | off |
 | `route_scope` | `thinkpol mode tunnel\|lan`, joining | `config.json`'s `mode`: `tunnel` everything, `network` (the CLI's `lan`) the overlay alone |

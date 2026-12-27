@@ -167,8 +167,8 @@ func (c *Client) SetExit(ctx context.Context, exit string) (*localapiv1.Status, 
 	return sanitized(resp).GetStatus(), nil
 }
 
-func (c *Client) SetTransport(ctx context.Context, nodeID, transport string) (*localapiv1.Status, error) {
-	resp, err := c.api.SetTransport(ctx, &localapiv1.SetTransportRequest{NodeId: nodeID, Transport: transport})
+func (c *Client) SetTransports(ctx context.Context, nodeID string, choice *localapiv1.TransportChoice) (*localapiv1.Status, error) {
+	resp, err := c.api.SetTransports(ctx, &localapiv1.SetTransportsRequest{NodeId: nodeID, Choice: choice})
 	if err != nil {
 		return nil, c.explain(err)
 	}

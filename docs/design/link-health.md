@@ -44,7 +44,7 @@ One loop per neighbour, on the dialing end:
 - **Known limit: a connection that moved on to an endpoint of its own transport stays there** until it dies. Going back can't be make before break: a `udp` listener keeps one link per credential.
 - **`link_redial_interval_ms` caps how often an endpoint is dialed** (0, no cap, by default): at most once in that time, counted from the start of its last dial, also when nothing carries. Each endpoint has its own count, so another one takes over at once. The cost of a large value: once every endpoint had its dial, there is no link to that machine until the first one's time is over. Going back to an earlier endpoint also waits until the one in use may be dialed again, or nothing could take over if the earlier one died. Replacing a `degraded` connection doesn't wait.
 - A map edit that changes the neighbour's endpoints reconnects, and starts the cooldowns, intervals and counts over.
-- **A transport picked by hand** ("Automatic" too) starts them over as well, but the connection in use carries on: the earlier endpoints are tried at once, and it moves as in the last row (TP-387).
+- **Transports picked by hand** ("Automatic" too) start them over as well, but the connection in use carries on if its endpoint is still listed: the earlier endpoints are tried at once, and it moves as in the last row (TP-387). If it isn't, it closes at once ([which are listed](desktop-client.md#the-desktop-app), TP-390).
 
 ## Configuration
 

@@ -189,11 +189,11 @@ type Preferences struct {
 	RouteScope  *RouteScope  `protobuf:"varint,5,opt,name=route_scope,json=routeScope,proto3,enum=thinkpol.preferences.v1.RouteScope,oneof" json:"route_scope,omitempty"`
 	// A chain's name.
 	Exit *string `protobuf:"bytes,6,opt,name=exit,proto3,oneof" json:"exit,omitempty"`
-	// The transport that goes first, by the relay's node id in hex.
-	Transports map[string]string `protobuf:"bytes,7,rep,name=transports,proto3" json:"transports,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	// In order, ahead of the split tunnel's rules. Present, they stand in for
 	// config.json's.
-	AddressRules  *AddressRules `protobuf:"bytes,8,opt,name=address_rules,json=addressRules,proto3" json:"address_rules,omitempty"`
+	AddressRules *AddressRules `protobuf:"bytes,8,opt,name=address_rules,json=addressRules,proto3" json:"address_rules,omitempty"`
+	// By the relay's node id in hex; none for automatic.
+	Transports    map[string]*TransportChoice `protobuf:"bytes,9,rep,name=transports,proto3" json:"transports,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -270,16 +270,69 @@ func (x *Preferences) GetExit() string {
 	return ""
 }
 
-func (x *Preferences) GetTransports() map[string]string {
+func (x *Preferences) GetAddressRules() *AddressRules {
+	if x != nil {
+		return x.AddressRules
+	}
+	return nil
+}
+
+func (x *Preferences) GetTransports() map[string]*TransportChoice {
 	if x != nil {
 		return x.Transports
 	}
 	return nil
 }
 
-func (x *Preferences) GetAddressRules() *AddressRules {
+type TransportChoice struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Off   bool                   `protobuf:"varint,1,opt,name=off,proto3" json:"off,omitempty"`
+	// The only transports tried, in this order.
+	Order         []string `protobuf:"bytes,2,rep,name=order,proto3" json:"order,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TransportChoice) Reset() {
+	*x = TransportChoice{}
+	mi := &file_thinkpol_preferences_v1_preferences_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TransportChoice) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TransportChoice) ProtoMessage() {}
+
+func (x *TransportChoice) ProtoReflect() protoreflect.Message {
+	mi := &file_thinkpol_preferences_v1_preferences_proto_msgTypes[1]
 	if x != nil {
-		return x.AddressRules
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TransportChoice.ProtoReflect.Descriptor instead.
+func (*TransportChoice) Descriptor() ([]byte, []int) {
+	return file_thinkpol_preferences_v1_preferences_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *TransportChoice) GetOff() bool {
+	if x != nil {
+		return x.Off
+	}
+	return false
+}
+
+func (x *TransportChoice) GetOrder() []string {
+	if x != nil {
+		return x.Order
 	}
 	return nil
 }
@@ -293,7 +346,7 @@ type AddressRules struct {
 
 func (x *AddressRules) Reset() {
 	*x = AddressRules{}
-	mi := &file_thinkpol_preferences_v1_preferences_proto_msgTypes[1]
+	mi := &file_thinkpol_preferences_v1_preferences_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -305,7 +358,7 @@ func (x *AddressRules) String() string {
 func (*AddressRules) ProtoMessage() {}
 
 func (x *AddressRules) ProtoReflect() protoreflect.Message {
-	mi := &file_thinkpol_preferences_v1_preferences_proto_msgTypes[1]
+	mi := &file_thinkpol_preferences_v1_preferences_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -318,7 +371,7 @@ func (x *AddressRules) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AddressRules.ProtoReflect.Descriptor instead.
 func (*AddressRules) Descriptor() ([]byte, []int) {
-	return file_thinkpol_preferences_v1_preferences_proto_rawDescGZIP(), []int{1}
+	return file_thinkpol_preferences_v1_preferences_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *AddressRules) GetRules() []*AddressRule {
@@ -339,7 +392,7 @@ type AddressRule struct {
 
 func (x *AddressRule) Reset() {
 	*x = AddressRule{}
-	mi := &file_thinkpol_preferences_v1_preferences_proto_msgTypes[2]
+	mi := &file_thinkpol_preferences_v1_preferences_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -351,7 +404,7 @@ func (x *AddressRule) String() string {
 func (*AddressRule) ProtoMessage() {}
 
 func (x *AddressRule) ProtoReflect() protoreflect.Message {
-	mi := &file_thinkpol_preferences_v1_preferences_proto_msgTypes[2]
+	mi := &file_thinkpol_preferences_v1_preferences_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -364,7 +417,7 @@ func (x *AddressRule) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AddressRule.ProtoReflect.Descriptor instead.
 func (*AddressRule) Descriptor() ([]byte, []int) {
-	return file_thinkpol_preferences_v1_preferences_proto_rawDescGZIP(), []int{2}
+	return file_thinkpol_preferences_v1_preferences_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *AddressRule) GetPrefix() string {
@@ -385,7 +438,7 @@ var File_thinkpol_preferences_v1_preferences_proto protoreflect.FileDescriptor
 
 const file_thinkpol_preferences_v1_preferences_proto_rawDesc = "" +
 	"\n" +
-	")thinkpol/preferences/v1/preferences.proto\x12\x17thinkpol.preferences.v1\"\xf1\x04\n" +
+	")thinkpol/preferences/v1/preferences.proto\x12\x17thinkpol.preferences.v1\"\xa1\x05\n" +
 	"\vPreferences\x12+\n" +
 	"\x0fconnect_on_boot\x18\x01 \x01(\bH\x00R\rconnectOnBoot\x88\x01\x01\x12L\n" +
 	"\fsplit_tunnel\x18\x02 \x01(\x0e2$.thinkpol.preferences.v1.SplitTunnelH\x01R\vsplitTunnel\x88\x01\x01\x12$\n" +
@@ -394,21 +447,24 @@ const file_thinkpol_preferences_v1_preferences_proto_rawDesc = "" +
 	"\tallow_lan\x18\x04 \x01(\bH\x03R\ballowLan\x88\x01\x01\x12I\n" +
 	"\vroute_scope\x18\x05 \x01(\x0e2#.thinkpol.preferences.v1.RouteScopeH\x04R\n" +
 	"routeScope\x88\x01\x01\x12\x17\n" +
-	"\x04exit\x18\x06 \x01(\tH\x05R\x04exit\x88\x01\x01\x12T\n" +
+	"\x04exit\x18\x06 \x01(\tH\x05R\x04exit\x88\x01\x01\x12J\n" +
+	"\raddress_rules\x18\b \x01(\v2%.thinkpol.preferences.v1.AddressRulesR\faddressRules\x12T\n" +
 	"\n" +
-	"transports\x18\a \x03(\v24.thinkpol.preferences.v1.Preferences.TransportsEntryR\n" +
-	"transports\x12J\n" +
-	"\raddress_rules\x18\b \x01(\v2%.thinkpol.preferences.v1.AddressRulesR\faddressRules\x1a=\n" +
+	"transports\x18\t \x03(\v24.thinkpol.preferences.v1.Preferences.TransportsEntryR\n" +
+	"transports\x1ag\n" +
 	"\x0fTransportsEntry\x12\x10\n" +
-	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01B\x12\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12>\n" +
+	"\x05value\x18\x02 \x01(\v2(.thinkpol.preferences.v1.TransportChoiceR\x05value:\x028\x01B\x12\n" +
 	"\x10_connect_on_bootB\x0f\n" +
 	"\r_split_tunnelB\x0e\n" +
 	"\f_kill_switchB\f\n" +
 	"\n" +
 	"_allow_lanB\x0e\n" +
 	"\f_route_scopeB\a\n" +
-	"\x05_exit\"J\n" +
+	"\x05_exitJ\x04\b\a\x10\b\"9\n" +
+	"\x0fTransportChoice\x12\x10\n" +
+	"\x03off\x18\x01 \x01(\bR\x03off\x12\x14\n" +
+	"\x05order\x18\x02 \x03(\tR\x05order\"J\n" +
 	"\fAddressRules\x12:\n" +
 	"\x05rules\x18\x01 \x03(\v2$.thinkpol.preferences.v1.AddressRuleR\x05rules\"e\n" +
 	"\vAddressRule\x12\x16\n" +
@@ -444,28 +500,30 @@ func file_thinkpol_preferences_v1_preferences_proto_rawDescGZIP() []byte {
 }
 
 var file_thinkpol_preferences_v1_preferences_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
-var file_thinkpol_preferences_v1_preferences_proto_msgTypes = make([]protoimpl.MessageInfo, 4)
+var file_thinkpol_preferences_v1_preferences_proto_msgTypes = make([]protoimpl.MessageInfo, 5)
 var file_thinkpol_preferences_v1_preferences_proto_goTypes = []any{
-	(RouteScope)(0),      // 0: thinkpol.preferences.v1.RouteScope
-	(AddressAction)(0),   // 1: thinkpol.preferences.v1.AddressAction
-	(SplitTunnel)(0),     // 2: thinkpol.preferences.v1.SplitTunnel
-	(*Preferences)(nil),  // 3: thinkpol.preferences.v1.Preferences
-	(*AddressRules)(nil), // 4: thinkpol.preferences.v1.AddressRules
-	(*AddressRule)(nil),  // 5: thinkpol.preferences.v1.AddressRule
-	nil,                  // 6: thinkpol.preferences.v1.Preferences.TransportsEntry
+	(RouteScope)(0),         // 0: thinkpol.preferences.v1.RouteScope
+	(AddressAction)(0),      // 1: thinkpol.preferences.v1.AddressAction
+	(SplitTunnel)(0),        // 2: thinkpol.preferences.v1.SplitTunnel
+	(*Preferences)(nil),     // 3: thinkpol.preferences.v1.Preferences
+	(*TransportChoice)(nil), // 4: thinkpol.preferences.v1.TransportChoice
+	(*AddressRules)(nil),    // 5: thinkpol.preferences.v1.AddressRules
+	(*AddressRule)(nil),     // 6: thinkpol.preferences.v1.AddressRule
+	nil,                     // 7: thinkpol.preferences.v1.Preferences.TransportsEntry
 }
 var file_thinkpol_preferences_v1_preferences_proto_depIdxs = []int32{
 	2, // 0: thinkpol.preferences.v1.Preferences.split_tunnel:type_name -> thinkpol.preferences.v1.SplitTunnel
 	0, // 1: thinkpol.preferences.v1.Preferences.route_scope:type_name -> thinkpol.preferences.v1.RouteScope
-	6, // 2: thinkpol.preferences.v1.Preferences.transports:type_name -> thinkpol.preferences.v1.Preferences.TransportsEntry
-	4, // 3: thinkpol.preferences.v1.Preferences.address_rules:type_name -> thinkpol.preferences.v1.AddressRules
-	5, // 4: thinkpol.preferences.v1.AddressRules.rules:type_name -> thinkpol.preferences.v1.AddressRule
+	5, // 2: thinkpol.preferences.v1.Preferences.address_rules:type_name -> thinkpol.preferences.v1.AddressRules
+	7, // 3: thinkpol.preferences.v1.Preferences.transports:type_name -> thinkpol.preferences.v1.Preferences.TransportsEntry
+	6, // 4: thinkpol.preferences.v1.AddressRules.rules:type_name -> thinkpol.preferences.v1.AddressRule
 	1, // 5: thinkpol.preferences.v1.AddressRule.action:type_name -> thinkpol.preferences.v1.AddressAction
-	6, // [6:6] is the sub-list for method output_type
-	6, // [6:6] is the sub-list for method input_type
-	6, // [6:6] is the sub-list for extension type_name
-	6, // [6:6] is the sub-list for extension extendee
-	0, // [0:6] is the sub-list for field type_name
+	4, // 6: thinkpol.preferences.v1.Preferences.TransportsEntry.value:type_name -> thinkpol.preferences.v1.TransportChoice
+	7, // [7:7] is the sub-list for method output_type
+	7, // [7:7] is the sub-list for method input_type
+	7, // [7:7] is the sub-list for extension type_name
+	7, // [7:7] is the sub-list for extension extendee
+	0, // [0:7] is the sub-list for field type_name
 }
 
 func init() { file_thinkpol_preferences_v1_preferences_proto_init() }
@@ -480,7 +538,7 @@ func file_thinkpol_preferences_v1_preferences_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_thinkpol_preferences_v1_preferences_proto_rawDesc), len(file_thinkpol_preferences_v1_preferences_proto_rawDesc)),
 			NumEnums:      3,
-			NumMessages:   4,
+			NumMessages:   5,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

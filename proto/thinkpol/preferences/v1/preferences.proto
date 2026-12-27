@@ -13,11 +13,18 @@ message Preferences {
   optional RouteScope route_scope = 5;
   // A chain's name.
   optional string exit = 6;
-  // The transport that goes first, by the relay's node id in hex.
-  map<string, string> transports = 7;
+  reserved 7;
   // In order, ahead of the split tunnel's rules. Present, they stand in for
   // config.json's.
   AddressRules address_rules = 8;
+  // By the relay's node id in hex; none for automatic.
+  map<string, TransportChoice> transports = 9;
+}
+
+message TransportChoice {
+  bool off = 1;
+  // The only transports tried, in this order.
+  repeated string order = 2;
 }
 
 enum RouteScope {

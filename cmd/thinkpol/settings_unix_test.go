@@ -121,12 +121,12 @@ func (n *settingNode) SetExit(_ context.Context, exit string) error {
 	return nil
 }
 
-func (n *settingNode) SetTransport(_ context.Context, relay netmap.NodeID, transport string) error {
+func (n *settingNode) SetTransports(_ context.Context, relay netmap.NodeID, choice agent.TransportChoice) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	for i, r := range n.st.Relays {
 		if r.ID == relay {
-			n.st.Relays[i].Picked = transport
+			n.st.Relays[i].Choice = choice
 			return nil
 		}
 	}
@@ -141,6 +141,7 @@ func TestTheExitAndTheTransportsArePickedByName(t *testing.T) {
 		{ID: netmap.NodeID{2}, Name: "other", Transports: []agent.RelayTransport{{Name: "udp"}}},
 	}
 	socket := serveStatus(t, node)
+	const offered = "; the space's order: reality, udp, xhttp (fallback only)\nother: auto; the space's order: udp\n"
 	for _, c := range []struct {
 		set  []string
 		show string
@@ -149,8 +150,9 @@ func TestTheExitAndTheTransportsArePickedByName(t *testing.T) {
 		{nil, "exit", "* nl\n  de\n"},
 		{[]string{"exit", "-socket", socket, "de"}, "exit", "  nl\n* de\n"},
 		{[]string{"exit", "-socket", socket, "-auto"}, "exit", "* nl\n  de\n"},
-		{[]string{"transport", "-socket", socket, "entry", "udp"}, "transport", "entry: reality, udp (picked), xhttp (fallback only)\nother: udp\n"},
-		{[]string{"transport", "-socket", socket, "entry", "auto"}, "transport", "entry: reality, udp, xhttp (fallback only)\nother: udp\n"},
+		{[]string{"transport", "-socket", socket, "entry", "udp", "reality"}, "transport", "entry: udp, reality" + offered},
+		{[]string{"transport", "-socket", socket, "entry", "off"}, "transport", "entry: off" + offered},
+		{[]string{"transport", "-socket", socket, "entry", "auto"}, "transport", "entry: auto" + offered},
 	} {
 		if c.set != nil {
 			if code, stdout, stderr := runCLI(t, c.set...); code != exitOK {

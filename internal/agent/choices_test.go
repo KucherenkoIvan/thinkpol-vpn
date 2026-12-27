@@ -3,13 +3,14 @@ package agent
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/netip"
-	"reflect"
 	"slices"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/memory"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
@@ -77,18 +78,19 @@ func TestAStoredTransportCarriesTheFirstLink(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := newTestSpace(t)
 		_, b := startWithSecond(t, s, func(c *Config) {
-			writePreferences(t, *c, &preferencesv1.Preferences{Transports: map[string]string{s.a.ID.String(): "second"}})
+			writePreferences(t, *c, &preferencesv1.Preferences{Transports: map[string]*preferencesv1.TransportChoice{s.a.ID.String(): {Order: []string{"second"}}}})
 		})
 		b.carries(t, "second")
 	})
 }
 
-// The transport a member puts first carries the link at once, and gives way while
-// the map keeps it as a fallback; what can't be picked is refused.
-func TestAPickedTransportGoesFirst(t *testing.T) {
+// The member's order decides what is dialed and in which order, as long as the map
+// has it; what can't be picked is refused.
+func TestOnlyThePickedTransportsAreTried(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := newTestSpace(t)
-		a, b := startWithSecond(t, s, func(*Config) {})
+		first := refusing{memory.NewNetwork(memory.Datagram), new(atomic.Bool), make(chan struct{}, 100)}
+		a, b := startWithBoth(t, s, first, func(*Config) {})
 		ctx, relay := context.Background(), s.a.ID
 		follow := func(version uint64, fallback bool) {
 			t.Helper()
@@ -98,57 +100,160 @@ func TestAPickedTransportGoesFirst(t *testing.T) {
 			b.maps <- env
 			b.applied(t, version)
 		}
-		shows := func(picked string, order ...RelayTransport) {
+		set := func(choice TransportChoice, want error) {
 			t.Helper()
-			want := []RelayStatus{{ID: relay, Name: relay.String(), Transports: order, Picked: picked}}
-			if got := b.node.Status().Relays; !reflect.DeepEqual(got, want) {
-				t.Errorf("relays %+v, want %+v", got, want)
+			if err := b.node.SetTransports(ctx, relay, choice); !errors.Is(err, want) {
+				t.Errorf("%+v: %v, want %v", choice, err, want)
 			}
 		}
-		mem, second := RelayTransport{Name: memory.Name}, RelayTransport{Name: "second"}
-		b.carries(t, memory.Name)
-		shows("", mem, second)
-
-		if err := b.node.SetTransport(ctx, relay, "second"); err != nil {
-			t.Fatal(err)
-		}
-		shows("second", second, mem)
-		b.carries(t, "second")
-		for _, c := range []struct {
-			node      netmap.NodeID
-			transport string
-			want      error
-		}{{s.b.ID, "second", ErrUnknownNode}, {relay, "third", ErrUnknownTransport}} {
-			if err := b.node.SetTransport(ctx, c.node, c.transport); !errors.Is(err, c.want) {
-				t.Errorf("%v over %s: %v, want %v", c.node, c.transport, err, c.want)
+		shows := func(order ...string) {
+			t.Helper()
+			if got := b.node.Status().Relays; len(got) != 1 || got[0].Choice.Off || !slices.Equal(got[0].Choice.Order, order) {
+				t.Errorf("relays %+v, want the order %v", got, order)
 			}
 		}
-
-		follow(3, true)
-		fallback := RelayTransport{Name: "second", FallbackOnly: true}
-		shows("", mem, fallback)
 		b.carries(t, memory.Name)
-		if err := b.node.SetTransport(ctx, relay, "second"); !errors.Is(err, ErrFallbackOnly) {
-			t.Errorf("a fallback picked: %v", err)
-		}
-		follow(4, false)
-		b.carries(t, "second")
+		shows()
 
-		// Disconnected, the choice is taken as well.
+		set(TransportChoice{Order: []string{"second", memory.Name, "second"}}, nil)
+		shows("second", memory.Name)
+		b.carries(t, "second")
+		set(TransportChoice{Order: []string{memory.Name}}, nil)
+		b.carries(t, memory.Name)
+		set(TransportChoice{Order: []string{memory.Name, "third"}}, ErrUnknownTransport)
+		if err := b.node.SetTransports(ctx, s.b.ID, TransportChoice{}); !errors.Is(err, ErrUnknownNode) {
+			t.Errorf("a node it doesn't link to: %v", err)
+		}
+		shows(memory.Name)
+
+		// The other would answer, and isn't tried.
+		first.refused.Store(true)
+		set(TransportChoice{Order: []string{memory.Name}}, nil)
 		if err := b.node.Disconnect(ctx); err != nil {
-			t.Fatal(err)
-		}
-		if err := b.node.SetTransport(ctx, relay, ""); err != nil {
-			t.Fatal(err)
-		}
-		shows("", mem, second)
-		if err := b.node.SetTransport(ctx, relay, "second"); err != nil {
 			t.Fatal(err)
 		}
 		if err := b.node.Connect(ctx); err != nil {
 			t.Fatal(err)
 		}
+		for range 10 {
+			<-first.dials
+		}
+		if slices.ContainsFunc(neighborsOf(b.node.Status()), func(n path.NeighborStatus) bool { return n.Up }) {
+			t.Errorf("a link that wasn't picked is up: %+v", neighborsOf(b.node.Status()))
+		}
+
+		set(TransportChoice{Order: []string{"second"}}, nil)
 		b.carries(t, "second")
+		first.refused.Store(false)
+		follow(3, true)
+		shows()
+		b.carries(t, memory.Name)
+		set(TransportChoice{Order: []string{"second"}}, ErrFallbackOnly)
+		follow(4, false)
+		shows("second")
+		b.carries(t, "second")
+	})
+}
+
+// gone is a relay of b's beside a that doesn't run.
+var gone = exitID("us")
+
+func (s *testSpace) withGone(t *testing.T, version uint64) []byte {
+	return s.buildBoth(t, version, func(_, b *netmap.Section) {
+		v4, v6 := overlay(9)
+		b.Peers = append(b.Peers, netmap.Peer{ID: gone, WireGuardKey: netmap.GenerateWireGuardKey().Public(), Addresses: []netip.Addr{v4, v6}, Paths: []netmap.Path{{FirstHop: gone}}})
+		b.Links = append(b.Links, netmap.Link{Peer: gone, Endpoints: []netmap.Endpoint{{Transport: memory.Name, Address: netip.MustParseAddrPort("192.0.2.9:443"), Credential: s.secret}}})
+	})
+}
+
+// A relay that is off isn't dialed, and that is no problem of the device's. Turning
+// off the last one that is on disconnects, and it is as it was after Connect.
+func TestARelayIsTurnedOff(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := newTestSpace(t)
+		_, reg := memoryRegistry(t)
+		startNode(t, reg, s.a, s.verified(t, 1))
+		b := startDevice(t, s, reg, true, deviceOpt{})
+		ctx := context.Background()
+		b.maps <- s.withGone(t, 2)
+		b.applied(t, 2)
+		soon(t, func() bool { return len(neighborsOf(b.node.Status())) == 2 })
+		set := func(relay netmap.NodeID, choice TransportChoice) {
+			t.Helper()
+			if err := b.node.SetTransports(ctx, relay, choice); err != nil {
+				t.Fatal(err)
+			}
+		}
+		off := func(want ...netmap.NodeID) {
+			t.Helper()
+			var got []netmap.NodeID
+			for _, r := range b.node.Status().Relays {
+				if r.Choice.Off {
+					got = append(got, r.ID)
+				}
+			}
+			if !slices.Equal(got, want) {
+				t.Errorf("off: %v, want %v", got, want)
+			}
+		}
+
+		set(gone, TransportChoice{Off: true})
+		off(gone)
+		b.carries(t, memory.Name)
+		soon(t, func() bool { st := b.node.Status(); return len(neighborsOf(st)) == 1 && st.Health().Level == HealthOK })
+
+		set(s.a.ID, TransportChoice{Order: []string{memory.Name}})
+		set(s.a.ID, TransportChoice{Off: true})
+		off(gone)
+		if st := b.node.Status(); st.Tunnel != TunnelStopped {
+			t.Errorf("without a relay the tunnel is %v", st.Tunnel)
+		}
+		if err := b.node.Connect(ctx); err != nil {
+			t.Fatal(err)
+		}
+		b.carries(t, memory.Name)
+
+		// Off isn't in force once it would leave no relay; turning the other off
+		// then is a choice of its own.
+		set(gone, TransportChoice{})
+		set(s.a.ID, TransportChoice{Off: true})
+		off(s.a.ID)
+		b.maps <- s.build(t, 3)
+		b.applied(t, 3)
+		off()
+		b.carries(t, memory.Name)
+		b.maps <- s.withGone(t, 4)
+		b.applied(t, 4)
+		off(s.a.ID)
+	})
+}
+
+// Both relays were turned off while there was a third: neither is off now, so turning one
+// off is that one alone.
+func TestTurningOneOffLeavesTheOtherOn(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := newTestSpace(t)
+		_, reg := memoryRegistry(t)
+		startNode(t, reg, s.a, s.verified(t, 1))
+		b := startDevice(t, s, reg, true, deviceOpt{prepare: func(c *Config, _ *Platform) {
+			writeFile(t, c.MapPath(), s.withGone(t, 2), 0o600)
+			off := &preferencesv1.TransportChoice{Off: true}
+			writePreferences(t, *c, &preferencesv1.Preferences{Transports: map[string]*preferencesv1.TransportChoice{s.a.ID.String(): off, gone.String(): off}})
+		}})
+		b.carries(t, memory.Name)
+		if err := b.node.SetTransports(context.Background(), gone, TransportChoice{Off: true}); err != nil {
+			t.Fatal(err)
+		}
+		st := b.node.Status()
+		if st.Tunnel != TunnelRunning || len(st.Relays) != 2 {
+			t.Fatalf("tunnel %v, relays %+v", st.Tunnel, st.Relays)
+		}
+		for _, r := range st.Relays {
+			if r.Choice.Off != (r.ID == gone) {
+				t.Errorf("relay %v: off is %v", r.ID, r.Choice.Off)
+			}
+		}
+		b.carries(t, memory.Name)
 	})
 }
 
@@ -174,12 +279,12 @@ func (d refusingDialer) Dial(ctx context.Context, address string, cfg transport.
 	return d.Dialer.Dial(ctx, address, cfg)
 }
 
-// A member whose link fell back picks the transport that is first already: it is
+// A member whose link fell back picks the order it has already: its first transport is
 // tried at once, however long it was to be left alone. So does going back to the
 // space's order.
 func TestAPickOfTheFirstTransportIsTriedAtOnce(t *testing.T) {
-	for _, picked := range []string{memory.Name, ""} {
-		t.Run("picked "+picked, func(t *testing.T) {
+	for _, picked := range [][]string{{memory.Name, "second"}, nil} {
+		t.Run(fmt.Sprint("picked ", picked), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				first := refusing{memory.NewNetwork(memory.Datagram), new(atomic.Bool), make(chan struct{}, 100)}
 				first.refused.Store(true)
@@ -192,7 +297,7 @@ func TestAPickOfTheFirstTransportIsTriedAtOnce(t *testing.T) {
 				}
 				synctest.Wait()
 				first.refused.Store(false)
-				if err := b.node.SetTransport(context.Background(), s.a.ID, picked); err != nil {
+				if err := b.node.SetTransports(context.Background(), s.a.ID, TransportChoice{Order: picked}); err != nil {
 					t.Fatal(err)
 				}
 				b.carries(t, memory.Name)

@@ -77,12 +77,13 @@ service LocalService {
   // offered again. INVALID_ARGUMENT "unknown_exit"; FAILED_PRECONDITION
   // "server_mode" on a server.
   rpc SetExit(SetExitRequest) returns (SetExitResponse);
-  // SetTransport puts a transport ahead of the others on the device's links to
-  // a relay; the others still take over when it fails. Empty: the space's
-  // order. Stored, and in effect at once. INVALID_ARGUMENT "unknown_node",
-  // "unknown_transport"; FAILED_PRECONDITION "fallback_only" for one the space
-  // keeps for when the others fail, "server_mode" on a server.
-  rpc SetTransport(SetTransportRequest) returns (SetTransportResponse);
+  // SetTransports sets which transports are tried on the device's links to a
+  // relay. Stored, and in effect at once; but turning off the only relay that
+  // is on disconnects the device instead and stores nothing. INVALID_ARGUMENT
+  // "unknown_node", "unknown_transport"; FAILED_PRECONDITION "fallback_only"
+  // for one the space keeps for when the others fail, "server_mode" on a
+  // server.
+  rpc SetTransports(SetTransportsRequest) returns (SetTransportsResponse);
   // SetAddressRules replaces the device's own rules for addresses, which go
   // ahead of the split tunnel's; the first that matches decides. Stored and in
   // effect as SetSplitTunnel. INVALID_ARGUMENT "bad_address_rule" (not a
@@ -314,13 +315,13 @@ message SetExitResponse {
   Status status = 1;
 }
 
-message SetTransportRequest {
+message SetTransportsRequest {
   // A Relay's node_id.
   string node_id = 1;
-  string transport = 2;
+  TransportChoice choice = 2;
 }
 
-message SetTransportResponse {
+message SetTransportsResponse {
   Status status = 1;
 }
 
@@ -817,15 +818,25 @@ message Relay {
   string node_id = 1;
   // As in Reach.via.
   string name = 2;
-  // In the order they are tried.
+  // In the space's order.
   repeated RelayTransport transports = 3;
-  // The one the member put first; empty for the space's order.
-  string picked = 4;
+  // The member's, as far as the map allows it: one that would leave nothing to
+  // dial shows as automatic.
+  TransportChoice choice = 4;
+}
+
+// TransportChoice is what a member wants of the device's links to a relay.
+// Empty or unset: automatic, the space's order.
+message TransportChoice {
+  // No link, and no attempt at one.
+  bool off = 1;
+  // Only these are tried, in this order.
+  repeated string order = 2;
 }
 
 message RelayTransport {
   string transport = 1;
-  // The space keeps it for when the others fail: SetTransport refuses it.
+  // The space keeps it for when the others fail: SetTransports refuses it.
   bool fallback_only = 2;
 }
 

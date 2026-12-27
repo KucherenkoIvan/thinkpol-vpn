@@ -45,7 +45,8 @@ A new business word enters this page in the commit that brings it into the code.
 | **Peer** | a node encrypted traffic is exchanged with, however many nodes lie between | neighbor |
 | **Transport** | how a link looks on the wire: `udp`, `reality`, `p2p`, or a plugin's | protocol |
 | **`p2p`** | the transport between two nodes behind home routers, with no node between them | direct |
-| **Fallback** | a transport used only while the others fail | |
+| **Fallback** | a transport used only while the others fail, and only in automatic | |
+| **Automatic**, **order**, **off** | what a member picks for one server: the space's order of transports, an order of their own and nothing else, or no link to it | list |
 | **Plugin** | a transport that comes as a program of its own. *Program* is only the file it runs from | |
 | **Endpoint** | the address and transport a link is dialed at | |
 | **Camouflage** | the ordinary site that strangers see at a node's address | decoy |
