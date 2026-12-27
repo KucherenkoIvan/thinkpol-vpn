@@ -237,7 +237,7 @@ func buildTools(ctx context.Context, root, arch, dir string) error {
 	for _, args := range [][]string{
 		append(thinkpol, "./cmd/thinkpol"),
 		{"build", version, "-o", filepath.Join(dir, "real", "thinkpol"), "./cmd/thinkpol"},
-		{"build", "-o", dir, "./lab/labctl", "./lab/labdns"},
+		{"build", "-o", dir, "./lab/labctl", "./lab/labdns", "./lab/labmeet"},
 		// Transports' programs: one that works, and one that doesn't.
 		{"build", "-o", dir, "./examples/transport-go", "./internal/dataplane/transport/program/testdata/bad"},
 		// What makes the maps.
