@@ -1,6 +1,6 @@
 # Writing a transport
 
-A transport carries packets between two machines. Yours can be a program of its own, in
+A transport carries packets between two nodes. Yours can be a program of its own, in
 any language with gRPC: a transport plugin. thinkpol starts it on both machines, gives it
 encrypted packets on one and wants the same packets on the other. It may lose, delay and
 reorder them, as any network does.
@@ -161,7 +161,7 @@ options, a JSON object that the program gets as it is.
 
 **4. The server's container.** Its image has thinkpol at `/usr/local/bin/thinkpol` and
 whatever your program needs. In [the runbook's run
-line](runbook-pre-controller.md#running-a-relay-in-a-container), change these (`--init`
+line](runbook-by-hand.md#running-a-relay-in-a-container), change these (`--init`
 clears away what your program started and left):
 
 ```sh

@@ -11,8 +11,8 @@ How a Windows device meets what a macOS or Linux device does on master today (bu
 | In | Out |
 |---|---|
 | every `thinkpol` command that applies to a device (below) | the tray (TP-049), invite links, the space switcher: M5 stays the desktop client |
-| both route layouts: modes `tunnel` and `network` ([routing](routing.md#overlay-only-routes), TP-296) | a Windows server (`mode` `"server"` is refused as on macOS: exit 1, `ErrUnsupported`) |
-| the IPv6 leak guard; the kill switch with allow-LAN and the crash posture | Windows 10 and Windows on ARM (decision 8; the owner's machine is x64) |
+| both route layouts: modes `tunnel` and `lan` ([routing](routing.md#mode-lan), TP-296) | a Windows server (`mode` `"server"` is refused as on macOS: exit 1, `ErrUnsupported`) |
+| the IPv6 leak guard; the kill switch with the local network allowed and the crash posture | Windows 10 and Windows on ARM (decision 8; the owner's machine is x64) |
 | DNS; connect-on-boot; the service: install, update, uninstall, restart on failure | forwarding for other machines: master's devices don't offer it (no subnet-router mode, [milestones](milestones.md#out-of-scope-for-now)); what Windows forwards on its own (hotspot, ICS) is only confined by the kill switch, as `forwardRules` does on Linux |
 | the local API over a named pipe; status, logs, diag (online and offline), rollback, the crash trace | |
 | every transport: `reality`, `udp` | |
@@ -52,9 +52,9 @@ Built (TP-328): [`tun`](../../internal/dataplane/tun/doc.go). Its GUID is derive
 
 ## Addresses, MTU and routes
 
-- **Built (TP-328):** [`netcfg`](../../internal/dataplane/netcfg/doc.go) on winipcfg [3], and (TP-334) mode `tunnel`'s and `network`'s layouts in [`routetable`](../../internal/dataplane/routetable/doc.go). A1 records whether Windows takes an IPv6 MTU below 1280, which netcfg never sets.
-- **mode `network`**: the links' sockets are bound to the physical adapter, DNS upstreams follow the OS, as on macOS and Linux; the guard isn't loaded, and the kill switch isn't applied.
-- **Equal prefixes.** Windows keeps two routes to one prefix and takes the lower metric (route plus interface). Ours is 0 on both (A1 records whether Windows takes it). A foreign one no higher is `overlay_routes_ahead` in `network`, and under `tunnel` one of a halve's or a host's length counts in `Ahead` (RR22).
+- **Built (TP-328):** [`netcfg`](../../internal/dataplane/netcfg/doc.go) on winipcfg [3], and (TP-334) mode `tunnel`'s and `lan`'s layouts in [`routetable`](../../internal/dataplane/routetable/doc.go). A1 records whether Windows takes an IPv6 MTU below 1280, which netcfg never sets.
+- **mode `lan`**: the links' sockets are bound to the physical adapter, DNS upstreams follow the OS, as on macOS and Linux; the guard isn't loaded, and the kill switch isn't applied.
+- **Equal prefixes.** Windows keeps two routes to one prefix and takes the lower metric (route plus interface). Ours is 0 on both (A1 records whether Windows takes it). A foreign one no higher is `overlay_routes_ahead` in `lan`, and under `tunnel` one of a halve's or a host's length counts in `Ahead` (RR22).
 
 **mode `tunnel`**: built (TP-334), macOS's layout without rejects or upstream routes: [`routetable`](../../internal/dataplane/routetable/doc.go) "Windows: split routes", [`netcfg`](../../internal/dataplane/netcfg/doc.go) "Windows". Two things came out smaller than designed:
 - **No route record.** Our routes outside the adapter carry a metric no one else uses, and are told by it.
@@ -75,13 +75,13 @@ What Windows takes with thousands of direct routes [5] is measured in the ticket
 
 ## DNS
 
-**mode `network`.** Built (TP-328): [`dns`](../../internal/dataplane/dns/doc.go) "Windows", an NRPT rule for the space's names alone [10][11].
+**mode `lan`.** Built (TP-328): [`dns`](../../internal/dataplane/dns/doc.go) "Windows", an NRPT rule for the space's names alone [10][11].
 
 **mode `tunnel`.** Built (TP-334): the same rule for every name, and the [guard](../../internal/dataplane/firewall/doc.go) refusing DNS past the tunnel to every program but thinkpol, and everything but multicast to the DNS Client service (`Dnscache`), matched by its service SID [31][32]. The design had this rule under "Lost", with the TUN's resolver set on the adapter instead. It turned round: Windows sends each query to every adapter's servers at once [9], and waits for the refused ones, where the rule sends it to one place; Group Policy's own table, which overrides the rule [11], makes names fail, not leak (RR83); a volatile key takes the rule away at a restart. Whether `Dnscache` runs alone in its process isn't checked: sharing one would block more, not less (RR86).
 
-- **The divergence** (decision 16; [security.md](security.md#kill-switch) states it). With allow-LAN, Linux and macOS let DNS to the LAN out while connected; Windows can't tell the router's resolver from another LAN one, and multi-homed resolution would send it every query. So on Windows only, LAN and direct-set resolvers are refused (RR85), and a stop or crash with the toggle off leaves no names (RR18). The kill switch refuses DNS everywhere too, connected or not.
-- **Upstreams.** Built with `network`. Direct queries leave from the agent, which the app-ID permit lets through.
-- LLMNR, mDNS and NetBIOS stay the LAN's (RR7). Apps' own DoH is RR3.
+- **The divergence** (decision 16; [security.md](security.md#kill-switch) states it). With the local network allowed, Linux and macOS let DNS to the local network out while connected; Windows can't tell the router's resolver from another local network one, and multi-homed resolution would send it every query. So on Windows only, local network and direct-set resolvers are refused (RR85), and a stop or crash with the toggle off leaves no names (RR18). The kill switch refuses DNS everywhere too, connected or not.
+- **Upstreams.** Built with `lan`. Direct queries leave from the agent, which the app-ID permit lets through.
+- LLMNR, mDNS and NetBIOS stay the local network's (RR7). Apps' own DoH is RR3.
 - **Lost.** Resolvers on the TUN's adapter (above). Disabling multi-homed resolution: incomplete [9], machine-wide. Rewriting the uplinks' DNS: others' state, restored after a crash.
 
 ## Inbound: the Windows firewall
@@ -109,7 +109,7 @@ Built (TP-331): [`service`](../../internal/agent/service/doc.go), "Windows". Lef
 
 ## Crash posture, boot session, recovery
 
-- **After a crash** the guard stays whole: IPv6, DNS off the TUN and the overlay's networks are refused until the next start, a rollback or a restart (RR18). The kill switch (toggle on, or the crash posture) stays too, the direct destinations with it until the next start. SCM restarts the agent in about 5 s; its start-time cleanup clears routes and rules, then connects if the boot's record says so. Under `network` a crash holds nothing, as on macOS.
+- **After a crash** the guard stays whole: IPv6, DNS off the TUN and the overlay's networks are refused until the next start, a rollback or a restart (RR18). The kill switch (toggle on, or the crash posture) stays too, the direct destinations with it until the next start. SCM restarts the agent in about 5 s; its start-time cleanup clears routes and rules, then connects if the boot's record says so. Under `lan` a crash holds nothing, as on macOS.
 - **Boot session.** `%ProgramData%\thinkpol\run` survives restarts, so records carry a boot session: a random nonce in the volatile key `HKLM\SOFTWARE\thinkpol\Boot`, gone at the next real boot. `REG_OPTION_VOLATILE` doesn't change an existing key [36], so the agent takes a new nonce only on `REG_CREATED_NEW_KEY`, and checks an existing key with a non-volatile probe subkey, which a volatile parent refuses (`ERROR_CHILD_MUST_BE_VOLATILE`) [36]; a non-volatile key is deleted and made anew, and health reports it.
 - **Rollback** is `thinkpol rollback` in an elevated terminal, as built (no flags): exit 75 while the host lock is held; it records the boot disconnected and runs `ClearHost` (the routes, the NRPT rule, the guard's and the kill switch's filters), then reports what's left.
 - **Exit codes** keep their numbers: `ERROR_ACCESS_DENIED` on a named input is 77; no pipe (`ERROR_FILE_NOT_FOUND`) is `service_down`, 69; `ERROR_PIPE_BUSY` after retries is 75.
@@ -143,7 +143,7 @@ Six tickets (2026-12-23), each a whole feature; the table is the design's own cu
 | Ticket | Parts | What works after it |
 |---|---|---|
 | TP-326 | W1 | `thinkpol.exe` builds; the probe (A0) says what the owner's machine allows |
-| TP-328 | W2, W3, W4 | [the first reach](#the-first-reach), mode `network` |
+| TP-328 | W2, W3, W4 | [the first reach](#the-first-reach), mode `lan` |
 | TP-330 | W5 | the commands from an ordinary terminal |
 | TP-331 | W6, W7 | the service, update and rollback |
 | TP-334 | W8, W9 | mode `tunnel`, without leaks |
@@ -155,7 +155,7 @@ TP-330 needs nothing before it; the rest go in this order. Each ticket files the
 |---|---|---|---|---|
 | W1 | M | — | Built: `make build-windows`, `trusteddir`, `BootSession`, the A0 probe (`cmd/thinkpol-probe`) | session A0 |
 | W2 | M | W1 | Built: Wintun, netcfg on winipcfg, `ifbind` and `blobs.bindTo` | session A1 (LUID across runs, MTU change, equal-prefix metrics, the adapter after `taskkill /F`) |
-| W3 | M | W2 | Built: a Windows device in mode `network`, its files and locks, the names, the TUN network Private | session B1, [the first reach](#the-first-reach) |
+| W3 | M | W2 | Built: a Windows device in mode `lan`, its files and locks, the names, the TUN network Private | session B1, [the first reach](#the-first-reach) |
 | W4 | S | W3 | Built: `SIO_TCP_INFO` for TP-303's loss redial | session B1 shows the resent share in `diag` |
 | W5 | M | W3 | Local API over the named pipe (`ServerHandshake`, the owner check); one policy for every OS; the group; RR43's Windows wording | unit: `Policy` over principals and the DACL string, every OS; session B2: status, connect, disconnect, spaces, the settings commands and diag from an unelevated member's terminal; `logs` from an elevated one (admin-only, as on macOS and Linux) |
 | W6, W7 | — | W5 | Built (TP-331): the service, `service update` and `-rollback`, the crash trace, offline `diag` | session B3: TP-331's Notes |
@@ -188,8 +188,8 @@ A stripped build may lack services a stock one has, so A0 first records the edit
 | Other software | What can clash | Holds by design | Checked |
 |---|---|---|---|
 | another Wintun user | the adapter pool, name or GUID; `wintun.dll` loaded by both; the driver | our pool is `thinkpol` and our GUID is derived from our name; each process loads its own DLL from its own directory; the driver is shared, and the newest installed serves both | A0 lists adapters; A1 creates ours beside theirs |
-| another TUN holding the default route | under `tunnel`, two default layouts | mode `network` runs beside another full-tunnel VPN (TP-296's purpose): node host routes outrank its default; `tunnel` needs the other client's TUN mode off | B1 step 4 with the other TUN on |
-| another client's WFP filters | sublayer weights: a hard permit or a block in its sublayer decides before or beside ours (RR78) | `network` uses no WFP; under `tunnel` the guard and kill switch are proven only with the other TUN mode off | A0 lists providers and sublayers; `diag` lists others' `0xFFFF` sublayers and hard permits |
+| another TUN holding the default route | under `tunnel`, two default layouts | mode `lan` runs beside another full-tunnel VPN (TP-296's purpose): node host routes outrank its default; `tunnel` needs the other client's TUN mode off | B1 step 4 with the other TUN on |
+| another client's WFP filters | sublayer weights: a hard permit or a block in its sublayer decides before or beside ours (RR78) | `lan` uses no WFP; under `tunnel` the guard and kill switch are proven only with the other TUN mode off | A0 lists providers and sublayers; `diag` lists others' `0xFFFF` sublayers and hard permits |
 | another virtual adapter's routes | routes overlapping the overlay's networks or the split | a foreign route with a metric no higher counts as ahead (`overlay_routes_ahead`, or `Ahead`) | A0 lists adapters and their routes |
 
 Another full tunnel is not refused: our routes are more specific than its default and lower than its halves, so they win, and the log names its adapter ([`routetable`](../../internal/dataplane/routetable/doc.go)). Whether both work is up to the other's firewall.
@@ -204,9 +204,9 @@ The owner's answers, 2026-12-12:
 - (12) `wintun.dll`: fetched by pinned hash, embedded behind the build tag, verified and rewritten at start; shipping it beside the binary is TP-051's, at M5.
 - (13) Unsigned for the owner-only CLI; signing for members is TP-051's (M5).
 - (14) Slow direct routes (RR82): decided after C1; meanwhile accepted, tunnelled while they install.
-- (16) Under `tunnel`, DNS goes only through the tunnel: no LAN or direct-set resolver while connected (RR85), stated in security.md.
+- (16) Under `tunnel`, DNS goes only through the tunnel: no local network or direct-set resolver while connected (RR85), stated in security.md.
 - (17) The device doesn't forward: the forwarding checks stay unproven, and RR88 says so.
-- (18) Forwarded clients get no LAN address but the entries, for now. As built (TP-076), an entry on the LAN isn't theirs either: the firewall isn't told which of the allowed addresses are entries, and they reach it through the tunnel.
+- (18) Forwarded clients get no local network address but the entry nodes, for now. As built (TP-076), an entry node on the local network isn't theirs either: the firewall isn't told which of the allowed addresses are entry nodes, and they reach it through the tunnel.
 - (19) No Start-menu shortcut and no new rollback options: [recovery](#recovery) disables the service first.
 - (21) The TUN network set to Private at each create (W3).
 

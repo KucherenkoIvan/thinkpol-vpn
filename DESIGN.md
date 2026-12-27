@@ -28,7 +28,7 @@ Each area's design is a file of its own under `docs/design/`; this file is the e
 | [Routing](docs/design/routing.md) | routing rules, the route table, DNS, lists |
 | [Desktop client](docs/design/desktop-client.md) | the client and the local API |
 | [Windows](docs/design/windows.md) | approved 2026-12-12, built by the six tickets it lists: the Windows device from the CLI, a detour (owner, 2026-12-12) built alongside what is left before M3 (owner, 2026-12-23): both route layouts, WFP guard and kill switch, DNS, the service, the named-pipe local API |
-| [Control plane](docs/design/control-plane.md) | the controller, the signed map, joining, kernel usage |
+| [Control plane](docs/design/control-plane.md) | the admin app, the signed map, joining, kernel usage |
 | [Censor lab](docs/design/lab.md) | how outside tools, a real browser and probes judge the disguise; device testing |
 | [Milestones](docs/design/milestones.md) | the done-when checks, out of scope |
 | [Configuration](docs/design/configuration.md) | the three levels (network, node, device), the four places of a node's files, `config.json`'s keys, the key files, `preferences.pb`, precedence, file formats |
@@ -72,7 +72,7 @@ Each package's `doc.go` holds its mechanism; this table is the way in.
 | [`netmap`](netmap/doc.go) | the signed map |
 | [`keyfile`](keyfile/doc.go) | the key files: field names, typed values, writing them |
 | [`linksettings`](linksettings/doc.go) | what the map says about a `udp` or `reality` link: sizes, checks, the overlay's MTU |
-| [`join`](join/doc.go) | joining by a link: its text, the sealed request, the server's answers, the six digits |
+| [`join`](join/doc.go) | joining by a link: its text, the sealed join request, the server's answers, the join code |
 | `proto` | the buf module; `gen/` is generated |
 | [`lab`](lab/doc.go), [lab/README.md](lab/README.md) | the lab |
 | [`lab/devicetest`](lab/devicetest/doc.go), [`lab/devicetest/safety`](lab/devicetest/safety/doc.go) | the device-test harness: what a run guarantees, how a plan is written, and its frozen safety core |

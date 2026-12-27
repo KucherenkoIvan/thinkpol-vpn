@@ -8,8 +8,8 @@ A research project, work in progress: a prototype and a lab for studying censors
 - [DESIGN.md](DESIGN.md): how it works (the entry point and index; the design files it indexes hold the model, and each package's `doc.go` its mechanism)
 - [RESIDUAL-RISKS.md](RESIDUAL-RISKS.md): what the design accepts falling short of
 - [docs/design/api-overview.md](docs/design/api-overview.md): the CLI, the local API, configuration and on-disk state, until a dedicated CLI reference exists
-- [docs/runbook-pre-controller.md](docs/runbook-pre-controller.md): running a space by hand, before the controller
-- [Names and the short command](docs/runbook-pre-controller.md#names-and-the-short-command): `laptop.home.tpol.internal`, and `tpol` for `thinkpol`
+- [docs/runbook-by-hand.md](docs/runbook-by-hand.md): running a space by hand
+- [Names and the short command](docs/runbook-by-hand.md#names-and-the-short-command): `laptop.home.tpol.internal`, and `tpol` for `thinkpol`
 - [tickets/](tickets/README.md): the board (`python3 tickets/board.py`)
 
 ## Development

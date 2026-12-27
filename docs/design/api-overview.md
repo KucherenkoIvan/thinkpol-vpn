@@ -11,7 +11,7 @@ This is everything a person or a script sees of thinkpol today: the CLI, the loc
 - **One binary, `thinkpol`, with 29 visible commands and three hidden ones.** There are four groups:
   - the node: `up`, `rollback`;
   - local API clients: `status`, `connect`, `disconnect`, `quit`, `spaces`, `mode`, `split-tunnel`, `exit`, `transport`, `address`, `connect-on-boot`, `kill-switch`, `local-network`, `join`, `logs`, `diag`;
-  - the operator's file: `config init|check` (TP-311), `plugin add|list|remove` (TP-370);
+  - the node owner's file: `config init|check` (TP-311), `plugin add|list|remove` (TP-370);
   - the service: `start`, `service install|uninstall|update`;
   - keys for a map built by hand: `keygen`; the map itself is built with `tpol-admin` (thinkpol-admin).
   
@@ -56,7 +56,7 @@ Every setting is a key of `config.json` and has a flag named after its path, whi
 
 | Flag | Default | Meaning |
 |---|---|---|
-| `-config` | `/etc/thinkpol/config.json`; macOS `/private/etc/…` | the operator's settings |
+| `-config` | `/etc/thinkpol/config.json`; macOS `/private/etc/…` | the node owner's settings |
 | `-data` | `/var/lib/thinkpol`; macOS `/private/var/lib/thinkpol` | the data directory: `space/`, `preferences.pb`, `crash-trace` |
 | `-cache` | `/var/cache/thinkpol`; macOS `/private/var/db/thinkpol-cache` | a device's cache |
 | `-no-config` | `false` | run on the flags over the built-in defaults, without a `config.json`; refused beside one |
@@ -95,10 +95,10 @@ Where each is and the check on all of them: [configuration](configuration.md#fou
 
 | File | Written by | Read by |
 |---|---|---|
-| `/etc/thinkpol/config.json` | the operator: by hand, `config init` or `service install` with its flags (which never replace one), `plugin add` and `remove` | node at start, `config check`, `service install`, `rollback` |
-| `<data>/space/node.key`, `space.pub` | the operator (from `thinkpol keygen` and `tpol-admin space keygen`) | node at start; refused if `space.key`, `recovery.key` or `link-secrets.json` sits beside them |
-| `<data>/space/map.bin` | the operator (`tpol-admin map build`, copied in); node: a newer map from a peer | node, polled every 5 s and on SIGHUP |
-| `<data>/space/seeds/` | the operator, on a server that seeds lists | node |
+| `/etc/thinkpol/config.json` | the node's owner: by hand, `config init` or `service install` with its flags (which never replace one), `plugin add` and `remove` | node at start, `config check`, `service install`, `rollback` |
+| `<data>/space/node.key`, `space.pub` | the node's owner (from `thinkpol keygen` and `tpol-admin space keygen`) | node at start; refused if `space.key`, `recovery.key` or `link-secrets.json` sits beside them |
+| `<data>/space/map.bin` | the node's owner (`tpol-admin map build`, copied in); node: a newer map from a peer | node, polled every 5 s and on SIGHUP |
+| `<data>/space/seeds/` | the node's owner, on a server that seeds lists | node |
 | `<data>/preferences.pb` | node, when the local API sets a choice | node at start, `rollback`; one that can't be decoded stops the node |
 | `<cache>/blobs/`, with its `index` | node, on a device: lists fetched from peers | node |
 | `<data>/plugins/<transport>` | `plugin add`: a plugin's program, 0755; `.lock` beside them is its lock | node, which runs it |
@@ -136,7 +136,7 @@ A server's worker gets a private tmpfs mounted at `/run/thinkpol` inside its san
 | `/etc/systemd/system/thinkpol.service` | `service install` | 0644 | systemd; `service install` warns of one that isn't byte for byte what it writes and writes it over; `service uninstall` removes it without comparing |
 | `/Library/LaunchDaemons/org.thinkpol.agent.plist` (macOS) | same | 0644 | launchd; `service install`, the same way |
 | `/etc/systemd/system/thinkpol-start.socket`, `thinkpol-start@.service`; `/Library/LaunchDaemons/org.thinkpol.start.plist` (macOS) | same | 0644 | the same way; the system holds the socket, `/run/thinkpol-start.sock` or `/private/var/run/org.thinkpol.start.sock`, 0660 for the group |
-| `/etc/systemd/system/thinkpol.service.d/*.conf` (Linux) | no thinkpol command: only an operator, by hand | — | systemd only. `diag` lists drop-ins; thinkpol never changes or removes them |
+| `/etc/systemd/system/thinkpol.service.d/*.conf` (Linux) | no thinkpol command: only the node's owner, by hand | — | systemd only. `diag` lists drop-ins; thinkpol never changes or removes them |
 | the `thinkpol` group | `service install` | — | the local API's policy |
 
 ### Cgroups (Linux servers)
@@ -156,7 +156,7 @@ These live in the kernel's cgroup filesystem, not on disk. They are listed becau
 | systemd-resolved (Linux) | over D-Bus, the TUN is the link for every name; nothing on disk | the connection's |
 | SCDynamicStore (macOS) | the node's own service DNS key, overrides of the services' DNS, and a backup of the originals in `State:/Network/thinkpol/DNS` | in memory until reboot; put back at the next start after a crash |
 
-### Files the operator's commands write
+### Files the node owner's commands write
 
 | File | Written by | Mode |
 |---|---|---|
@@ -180,7 +180,7 @@ The node writes no log file. The log goes to stderr and into an in-memory ring, 
 
 Answered (F5): `no_link_up` is reused; the new code is snake_case.
 
-**What `health: ok` covers.** The neighbor check is about the first hop only; TP-195 grades exits, direct or behind it, by their WireGuard handshake.
+**What `health: ok` covers.** The neighbor check is about the first hop only; TP-195 grades exit nodes, direct or behind it, by their WireGuard handshake.
 
 ### TP-166: connect-on-boot
 
@@ -190,19 +190,19 @@ Connect-on-boot is the member's toggle (`thinkpol connect-on-boot on|off`, local
 
 | Surface | Behaviour |
 |---|---|
-| `config.json` `mode`, flag `-mode` | `tunnel` (the default under `-no-config`), `network` or `server`; the map's node kind never picks how a node runs (PRD A4). Any other value exits 78 |
+| `config.json` `mode`, flag `-mode` | `tunnel` (the default under `-no-config`), `lan` or `server`; the map's node kind never picks how a node runs (PRD A4). Any other value exits 78 |
 | a server section run as a device | runs nothing of the map: no listener, link, relay or egress, and the host's network is left alone; status shows `mode_mismatch`, and the log says to set `"mode": "server"` in `config.json` and restart. A map that makes a running device a server stops its data plane the same way |
 | `service install` | a node in a space without a `config.json` is refused (78), unless `config init`'s flags are given, with which it writes one first (TP-311) |
 
 
-### TP-048: the kill switch and allow-LAN
+### TP-048: the kill switch and `local-network`
 
 | Surface | Behaviour |
 |---|---|
-| `thinkpol kill-switch [on\|off]`, local API `SetKillSwitch` | no value shows it (`kill-switch: on, allow-LAN off (in place)`); a value sets it, stored in `preferences.pb` (`kill_switch`), in effect before the call returns; the status follows. The access group may call it; a server refuses it (`server_mode`) |
-| `thinkpol local-network [on\|off]`, local API `SetAllowLocalNetwork` | the same shape for allow-LAN (`allow_local_network`): the private subnets the device is on go direct, and pass the kill switch with link-local unicast, broadcast, and link-local and site-local multicast of both families; while the tunnel is down DNS to them doesn't (RR62) |
+| `thinkpol kill-switch [on\|off]`, local API `SetKillSwitch` | no value shows it (`kill-switch: on, local network off (in place)`); a value sets it, stored in `preferences.pb` (`kill_switch`), in effect before the call returns; the status follows. The access group may call it; a server refuses it (`server_mode`) |
+| `thinkpol local-network [on\|off]`, local API `SetAllowLocalNetwork` | the same shape for the local network (`allow_local_network`): the private subnets the device is on go direct, and pass the kill switch with link-local unicast, broadcast, and link-local and site-local multicast of both families; while the tunnel is down DNS to them doesn't (RR62) |
 | `config.json` `device.defaults.kill_switch`, `.allow_local_network`, `device.fail_closed_after_crash`, and their flags | the node's defaults until a member sets a toggle; `fail_closed_after_crash` (default true) is the crash posture's opt-out |
-| `status`, `Status.kill_switch` | `kill switch: on, allow-LAN off (in place)`, or `(held by the crash posture while the connection is meant up)`, or `(not enforced: apply_failed, retrying)` (the codes: `apply_failed`, `remove_failed`, `unsupported`), or `(not applied yet)` before the agent's first apply (`not_applied`, which the health leaves to the start); with allow-LAN on, `allow-LAN on for 192.168.1.0/24`, the subnets it sends direct now; JSON `on`, `allow_local_network`, `active`, `enforced`, `error`, `local_network_subnets` |
+| `status`, `Status.kill_switch` | `kill switch: on, local network off (in place)`, or `(held by the crash posture while the connection is meant up)`, or `(not enforced: apply_failed, retrying)` (the codes: `apply_failed`, `remove_failed`, `unsupported`), or `(not applied yet)` before the agent's first apply (`not_applied`, which the health leaves to the start); with local network on, `local network on for 192.168.1.0/24`, the subnets it sends direct now; JSON `on`, `allow_local_network`, `active`, `enforced`, `error`, `local_network_subnets` |
 | health | `kill_switch_not_enforced` (degraded): putting it in place or removing it failed, or it is in place but not whole (on macOS pf skips an interface, which the agent's log names), retried at the node's next event or tick (a pf skip at the first one at least 5 s, half the 10 s re-apply period, after the attempt: at worst about 15 s later; a toggle at once); `kill_switch_unsupported` (degraded): the OS can't hold it while it should be in |
 
 There is no captive-portal pause (owner, 2026-11-12): behind a portal the member turns the kill switch off and back on, and the tray makes the off state unmissable (TP-049; RR17). Exit codes: [TP-167](#tp-167-exit-codes-and-the-setting-shape).
@@ -211,20 +211,20 @@ There is no captive-portal pause (owner, 2026-11-12): behind a portal the member
 
 | Surface | Behaviour |
 |---|---|
-| `thinkpol join <link>`, local API `Join`, `WatchJoin` | asks to join ([control plane](control-plane.md#a-device-joins-by-a-link)) and shows how it goes: the six digits to read out while it waits, then how it ended. The service does the work, over restarts too, so closing the command stops nothing, and `thinkpol join` alone shows it again, after it has joined too. `-overlay=false`, `-tunnel=false` (not both) and `-name` say what to ask for; with the tunnel the kill switch is on once joined, unless `-kill-switch=false`. Exit 0 once joined; 1 when the link was declined, already used or expired, or the service stopped. The access group may call it |
-| `thinkpol join -cancel`, local API `StopJoin` | stops and forgets the link, and any keys a crash left without a map; the request stays at the server until the link ends |
+| `thinkpol join <link>`, local API `Join`, `WatchJoin` | asks to join ([control plane](control-plane.md#a-device-joins-by-a-link)) and shows how it goes: the join code to read out while it waits, then how it ended. The service does the work, over restarts too, so closing the command stops nothing, and `thinkpol join` alone shows it again, after it has joined too. `-lan=false`, `-tunnel=false` (not both) and `-name` say what to ask for; with the tunnel the kill switch is on once joined, unless `-kill-switch=false`. Exit 0 once joined; 1 when the link was declined, already used or expired, or the service stopped. The access group may call it |
+| `thinkpol join -cancel`, local API `StopJoin` | stops and forgets the link, and any keys a crash left without a map; the join request stays at the server until the link ends |
 | `up` without a space | `status` says `space: none yet: thinkpol join <link> joins one`, health `no_space`, or `joining` with a link; `spaces` prints nothing; `connect` and every setting are refused (`no_space`, 1) |
 | refusals of `Join` | 64: `bad_link`, `nothing_asked`, `bad_name`. 1: `already_in_space` (the message says how to leave it), `config_differs` (a `config.json` without the link's transport: a join never changes one), `server_mode`; `not_joining` for `WatchJoin` without a link |
 | after joining | connected; connect-on-boot stays off, as on any device |
 
-### TP-296: overlay-only routes
+### TP-296: mode `lan`
 
 | Surface | Behaviour |
 |---|---|
-| `config.json` `mode` `"network"` (it replaced `routes` `"overlay"`, TP-310) | the device's route table takes the other nodes' overlay addresses alone, the links leave by the physical network, and everything else follows the OS's routing, another VPN's included ([routing](routing.md#overlay-only-routes)). The member's `thinkpol mode` goes over it (TP-371) |
-| `status`, `Status.route_scope` | `ROUTE_SCOPE_TUNNEL` (mode `tunnel`) or `ROUTE_SCOPE_LAN` (`network`; JSON `route_scope`; unspecified on a server). The text view adds `routes: overlay only (the other nodes' addresses; everything else follows the system's routing and resolves direct; the kill switch isn't applied and there is no IPv6 guard)`, and the split tunnel line says `(doesn't apply: this device routes the overlay alone)`; the split tunnel's (`split_tunnel_*`) and the exits' (`exit_node_no_handshake`) problems aren't raised |
-| `thinkpol kill-switch`, `Status.kill_switch` | the toggle is stored and shown as in `tunnel` mode, and not applied: `on` true, `active` false, no error and no health problem |
-| log | the start says once that the routes are overlay only and what doesn't apply |
+| `config.json` `mode` `"lan"` (first `routes` `"overlay"`, then mode `"network"`) | the device's route table takes the other nodes' overlay addresses alone, the links leave by the physical network, and everything else follows the OS's routing, another VPN's included ([routing](routing.md#mode-lan)). The member's `thinkpol mode` goes over it (TP-371) |
+| `status`, `Status.route_scope` | `ROUTE_SCOPE_TUNNEL` (mode `tunnel`) or `ROUTE_SCOPE_LAN` (`lan`; JSON `route_scope`; unspecified on a server). The text view adds `mode: lan (only the other nodes' addresses go through the space; everything else follows the system's routing and resolves direct; the kill switch isn't applied and there is no IPv6 guard)`, and the split tunnel line says `(doesn't apply in mode lan)`; the split tunnel's (`split_tunnel_*`) and the exit nodes' (`exit_node_no_handshake`) problems aren't raised |
+| `thinkpol kill-switch`, `Status.kill_switch` | the toggle is stored and shown as in mode `tunnel`, and not applied: `on` true, `active` false, no error and no health problem |
+| log | the start says once that the mode is `lan` and what doesn't apply |
 
 ### TP-371: the mode and address rules
 
@@ -245,14 +245,14 @@ There is no captive-portal pause (owner, 2026-11-12): behind a portal the member
 
 Answered: the path (`crash-trace`), the field names (`last_run`, `last_run_crashed`, `last_run_unreadable`, F5), no problem code, and the file's size bound: its head and one run's output, never the log.
 
-### TP-195: health grades an exit by its WireGuard handshake
+### TP-195: health grades an exit node by its WireGuard handshake
 
 | Surface | Behaviour |
 |---|---|
-| health | an exit the device routes through (the exit of a chain its rules use), directly or behind a relay, that has left a WireGuard handshake initiation unanswered for 15 s while its first hop was up, or that only servers the member turned off lead to: `exit_node_no_handshake`. Down when the exit of the chain carrying either address family's background (`/0`) route is unanswered (a chain has one exit, so none of its exits answers): that family's destinations no other route names are lost. The background route is the action with the most addresses in the family, which may not be the default rule's: `cidr:0.0.0.0/0 -> chain:de`, `cidr:::/0 -> chain:de`, `default -> chain:nl` puts everything through de. Degraded for any other exit unanswered, including every exit when the background routes go direct. Only a completed handshake clears it, even if the device goes idle. While the exit's first hop is down only `no_link_up` or `neighbor_down` is raised, and when it comes back the 15 s start over from the first initiation sent since, never from one pending from before: an exit sent no initiation since its first hop came up (WireGuard gave up retrying for want of traffic) isn't graded until one is, and then from that one |
+| health | an exit node the device routes through (the exit node of a chain its rules use), directly or behind a relay, that has left a WireGuard handshake initiation unanswered for 15 s while its first hop was up, or that only servers the member turned off lead to: `exit_node_no_handshake`. Down when the exit node of the chain carrying either address family's background (`/0`) route is unanswered (a chain has one exit node, so none of its exit nodes answers): that family's destinations no other route names are lost. The background route is the action with the most addresses in the family, which may not be the default rule's: `cidr:0.0.0.0/0 -> chain:de`, `cidr:::/0 -> chain:de`, `default -> chain:nl` puts everything through de. Degraded for any other exit node unanswered, including every exit node when the background routes go direct. Only a completed handshake clears it, even if the device goes idle. While the exit node's first hop is down only `no_link_up` or `neighbor_down` is raised, and when it comes back the 15 s start over from the first initiation sent since, never from one pending from before: an exit node sent no initiation since its first hop came up (WireGuard gave up retrying for want of traffic) isn't graded until one is, and then from that one |
 | `status`, `diag` | show it with the existing rendering |
 
-The deadline is three of WireGuard's initiations in a row, which it sends 5 s apart (REKEY_TIMEOUT) while it has traffic for the exit, so one lost packet doesn't flip health; it is also how long WireGuard waits on a session that stopped hearing back (KEEPALIVE_TIMEOUT + REKEY_TIMEOUT). A session that dies under traffic is noticed after about 30 s: WireGuard re-initiates once it has heard nothing back for 15 s, then the deadline runs. The age of the last handshake is no test: no persistent keepalive is set, so an idle exit's last handshake grows old on a healthy device. That is also what still reads ok: an exit nothing was sent to, and every peer that isn't an exit, direct or relayed (RR48). An exit once flagged stays flagged after traffic stops, until a handshake completes: reading ok for an exit that went silent would be the worse mistake.
+The deadline is three of WireGuard's initiations in a row, which it sends 5 s apart (REKEY_TIMEOUT) while it has traffic for the exit node, so one lost packet doesn't flip health; it is also how long WireGuard waits on a session that stopped hearing back (KEEPALIVE_TIMEOUT + REKEY_TIMEOUT). A session that dies under traffic is noticed after about 30 s: WireGuard re-initiates once it has heard nothing back for 15 s, then the deadline runs. The age of the last handshake is no test: no persistent keepalive is set, so an idle exit node's last handshake grows old on a healthy device. That is also what still reads ok: an exit node nothing was sent to, and every peer that isn't an exit node, direct or relayed (RR48). An exit node once flagged stays flagged after traffic stops, until a handshake completes: reading ok for an exit node that went silent would be the worse mistake.
 
 ### TP-167: exit codes and the setting shape
 
@@ -261,7 +261,7 @@ Every command exits by BSD `sysexits.h` ([verdict](#exit-codes-f4)). One table m
 | Exit | When | What maps to it |
 |---|---|---|
 | 0 | the requested state was reached | success; `-h`, `help`; root's `diag` with no agent running, the host read without it (the snapshot is all there is to take); a `service update` that held but couldn't remove its aside copy or clear its record (a warning names what stays; the next run removes it) |
-| 1 | not reached, or reached in part; a change made through the local API prints the status as it is now, then the error | `dns_not_protected` (connected, the tunnel stays up), `no_exit` (mode `tunnel` in a space with no way out for this device: nothing stored), `kill_switch_not_enforced` (a kill switch or allow-LAN toggle kept while the kill switch isn't as meant: `apply_failed`, `remove_failed`, `unsupported`, `not_applied`, the node retries), `split_tunnel_unavailable` (kept, enforced failing closed), `split_tunnel_not_enforced` (kept, the router keeps the one it had; retried), `split_tunnel_incomplete` (kept and in place, the rest of its layout retried), `server_mode`, `no_space`, `already_in_space`, `not_joining`, `config_differs`, a join that ended without joining, `start_failed`, `membership_check_failed` (asking the OS for the caller's group failed: retrying won't help until it is fixed), a `service update` that rolled back (the node as it was) or refused before it changed anything, and anything not named below, a missing output directory included |
+| 1 | not reached, or reached in part; a change made through the local API prints the status as it is now, then the error | `dns_not_protected` (connected, the tunnel stays up), `no_exit` (mode `tunnel` in a space with no way out for this device: nothing stored), `kill_switch_not_enforced` (a kill switch or the local network allowed toggle kept while the kill switch isn't as meant: `apply_failed`, `remove_failed`, `unsupported`, `not_applied`, the node retries), `split_tunnel_unavailable` (kept, enforced failing closed), `split_tunnel_not_enforced` (kept, the router keeps the one it had; retried), `split_tunnel_incomplete` (kept and in place, the rest of its layout retried), `server_mode`, `no_space`, `already_in_space`, `not_joining`, `config_differs`, a join that ended without joining, `start_failed`, `membership_check_failed` (asking the OS for the caller's group failed: retrying won't help until it is fixed), a `service update` that rolled back (the node as it was) or refused before it changed anything, and anything not named below, a missing output directory included |
 | 64 | bad arguments | no command, an unknown command or group, a bad flag (where Go's `flag` exits 2), wrong arguments, a removed form (`service connect-on-boot`, `service install -connect-on-boot`), `unknown_split_tunnel`, `unknown_route_scope`, `bad_address_rule`, `bad_link`, `nothing_asked`, `bad_name` |
 | 66 | a named input is missing | `ENOENT` on an input the command line names or defaults (`inputError`): `up`'s data directory or `space/`, its map, key or trust file |
 | 69 | the service isn't running | `service update` that failed and couldn't put the node back as it was (the replaced binary's install failed, or its agent isn't back either: the message says where the replaced binary is); `service_down` (nothing listens at the socket), `not_running` (the service answers, its node doesn't run; a kill switch toggle or a split tunnel is kept for its next start); root's `diag` with the host read but short of the agent's snapshot: `service_not_answering` (something holds the socket and gives no snapshot within a minute), `service_restarted_during_read` (an agent answers once the host was read) |
@@ -274,7 +274,7 @@ Every command exits by BSD `sysexits.h` ([verdict](#exit-codes-f4)). One table m
 |---|---|
 | stderr | `thinkpol <cmd>: <message>`; a local API refusal (or the client's own `service_down`, `service_not_answering`, `service_restarted_during_read`, and `start_failed`, `kill_switch_not_enforced`) ends with its code: `thinkpol connect: connected, but DNS is not protected: … the tunnel stays up (DNS set by hand on "Wi-Fi") [dns_not_protected]`, the causes in parentheses (owner, 2026-11-29: the warning names its cause; the same causes are `health.dns_causes` in `status` and `diag`, and none names a DNS server's address) |
 | a change not reached | `connect`, `disconnect`, `split-tunnel`, and a setting given a value: on exit 1 the current status goes to stdout (if the service answers within 5 s), the error to stderr. Other failures print nothing to stdout |
-| `kill-switch [on\|off]`, `connect-on-boot [on\|off]` (and `local-network`) | `<setting> [value]`: no value prints the setting alone (`kill-switch: off, allow-LAN off`), a value sets it and prints the status. TP-048 and TP-166 built them so; no other forms exist |
+| `kill-switch [on\|off]`, `connect-on-boot [on\|off]` (and `local-network`) | `<setting> [value]`: no value prints the setting alone (`kill-switch: off, local network off`), a value sets it and prints the status. TP-048 and TP-166 built them so; no other forms exist |
 
 Answered (implementer, open to the owner): `server_mode` is 1, not 78 (a server isn't misconfigured; the call means nothing there). Decided in review (round 1): `membership_unknown` is 75 only for a lookup that timed out, any other failure is `membership_check_failed`, 1; a missing output directory is 1 (sysexits' 73 isn't in the table); a toggle kept while the kill switch isn't enforced is 1, for every client, since the server refuses it. `split-tunnel` on a stopped node exits 69, as a kill switch toggle does (the choice is stored for the next start).
 
@@ -312,20 +312,20 @@ On Linux there is a route around the check. A systemd drop-in, `/etc/systemd/sys
 - `service uninstall` leaves them behind, so a later install picks them up without saying so;
 - a drop-in that sets `THINKPOL_CONNECT_ON_BOOT` wins over the unit's line (systemd applies drop-ins after the unit), so `service connect-on-boot` then shows and sets a value that has no effect.
 
-The lab already uses a drop-in to hold off a restart (`lab/service_test.go`). So a setting has no designed home. macOS has none at all, and on Linux the only one is a systemd mechanism that thinkpol ignores. TP-111 puts its ceiling in "the root-owned file from TP-046", which was never built. TP-048's kill-switch toggle, its allow-LAN option and opt-out, and M2's transport settings all need a home.
+The lab already uses a drop-in to hold off a restart (`lab/service_test.go`). So a setting has no designed home. macOS has none at all, and on Linux the only one is a systemd mechanism that thinkpol ignores. TP-111 puts its ceiling in "the root-owned file from TP-046", which was never built. TP-048's kill-switch toggle, its an option to allow the local network and opt-out, and M2's transport settings all need a home.
 
 - Costs after M2: every M2 setting would be invented separately.
 - **Suggested verdict: change.** Decide now: one root-owned node config file, read by `up`, which the service definition points at and the exact-match check ignores, or settings the service stores, like `rules.local`. Then let TP-111 and TP-048 use it. Also decide on Linux drop-ins: either support them (`diag` shows them, uninstall removes them) or document them as unsupported.
 
 ### F2. Three ways to change a setting, and the tray can reach only one
 
-- Operator settings are env or flags on `up`.
+- The node owner's settings are env or flags on `up`.
 - Connect-on-boot is `service connect-on-boot`: root only, a rewrite of the definition, effective from the next boot. The local API has no call for it.
 - The rule preset is `SetRulePreset`: the group may call it, the service stores it in `rules.local`, and it takes effect at once.
 
 PRD D5 and the M5 tray need a connect-on-boot toggle. D4 needs a kill-switch toggle, and D8 needs the CLI to cover everything the tray does. Only the third path works for an unprivileged tray.
 
-- **Suggested verdict: change.** Settings a member toggles (connect-on-boot, the kill switch, allow-LAN) go through the local API and are stored by the service, as the rule preset is. Settings an operator sets go to F1's home.
+- **Suggested verdict: change.** Settings a member toggles (connect-on-boot, the kill switch, `local-network`) go through the local API and are stored by the service, as the rule preset is. Settings a node's owner sets go to F1's home.
 
 ### F3. `status -json` and `diag` speak different JSON
 
@@ -443,8 +443,8 @@ Under systemd the agent's stderr goes to the journal, which is on disk unless vo
 - `re-applied 1 times`.
 - On a server, `uplink:` lines up with the workers' columns and lands far to the right.
 - Two `udp` public listeners (IPv4 and IPv6) look the same.
-- `health: ok` with a peer at `no path yet` (TP-140's case for exits; for a device peer it's expected).
-- **Suggested verdict: change (cheap)** for the first three. The fourth is TP-140's, built: a first hop that never linked is `no_link_up` or `neighbor_down`; an exit, direct or behind a relay, that leaves WireGuard's initiations unanswered is `exit_node_no_handshake` (TP-195), down for the exit carrying a background route and degraded for another, and stays so until a handshake completes; an exit nothing was sent to still reads ok (RR48).
+- `health: ok` with a peer at `no path yet` (TP-140's case for exit nodes; for a device peer it's expected).
+- **Suggested verdict: change (cheap)** for the first three. The fourth is TP-140's, built: a first hop that never linked is `no_link_up` or `neighbor_down`; an exit node, direct or behind a relay, that leaves WireGuard's initiations unanswered is `exit_node_no_handshake` (TP-195), down for the exit node carrying a background route and degraded for another, and stays so until a handshake completes; an exit node nothing was sent to still reads ok (RR48).
 
 ### F17. `service uninstall` with nothing installed
 
@@ -487,7 +487,7 @@ The owner's session on the findings above. The findings stay as they were found:
 
 ### Configuration (F1, F2, F8)
 
-- **Three levels.** Network: the signed map, each node getting only its own part. Node: operator settings (mode, interface, MTU, DNS upstream, TP-111's capability ceiling, kill-switch defaults) in one root-owned file in the state directory, 0600 in a 0700 directory, operating settings only, read by `up`. Device: a member's toggles on a device (connect-on-boot, kill switch, allow-LAN, rule preset), changed through the local API by a member of the access group and stored by the service in a small file next to the node file, replacing `rules.local`.
+- **Three levels.** Network: the signed map, each node getting only its own part. Node: its owner's settings (mode, interface, MTU, DNS upstream, TP-111's capability ceiling, kill-switch defaults) in one root-owned file in the state directory, 0600 in a 0700 directory, operating settings only, read by `up`. Device: a member's toggles on a device (connect-on-boot, kill switch, `local-network`, rule preset), changed through the local API by a member of the access group and stored by the service in a small file next to the node file, replacing `rules.local`.
 - **Precedence:** flags, then env, then the node file, then defaults (since TP-310: flags, `config.json`, defaults; [configuration](configuration.md#sources-and-precedence)). The map can only narrow what the node allows; device toggles choose within what the node and the map allow.
 - **Connect-on-boot** is a member's toggle: the service always starts at boot, and the stored toggle decides whether it connects. No root needed.
 - **File format:** JSON, one format for both files (owner, 2026-11-07; this revises the session's first answer, `key = value` lines, because nesting is expected).

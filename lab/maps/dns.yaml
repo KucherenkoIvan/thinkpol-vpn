@@ -40,4 +40,4 @@ rules:
 
 chains:
   - name: out
-    exit: server-1
+    exit_node: server-1

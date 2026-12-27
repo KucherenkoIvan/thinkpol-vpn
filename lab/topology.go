@@ -36,7 +36,7 @@ type NodeSpec struct {
 	// and nginx are masked.
 	Systemd bool
 	// Confined gives the node what container mode asks for
-	// (docs/runbook-pre-controller.md "Running a relay in a container"):
+	// (docs/runbook-by-hand.md "Running a relay in a container"):
 	// its sysctls, and a read-only /proc/sys/net. In
 	// a test on the host (TestContainer…) the node is a real container,
 	// started with the runbook's own run line.

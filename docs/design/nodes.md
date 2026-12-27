@@ -12,7 +12,7 @@ A node has five switches in the map, set by the space's admin. There is no kind 
 | **LAN** | it reaches the space's nodes and they reach it |
 | **Tunnel** | its own internet traffic goes through the space |
 
-The first three say what a node does for others. Each also needs a yes in the machine's own `config.json`, so no map can turn a member's laptop into an exit. The last two say what its member may use: mode `lan`, mode `tunnel` ([glossary](glossary.md#a-members-node)).
+The first three say what a node does for others. Each also needs a yes in the machine's own `config.json`, so no map can turn a member's laptop into an exit node. The last two say what its member may use: mode `lan`, mode `tunnel` ([glossary](glossary.md#a-members-node)).
 
 ## What follows from the switches
 

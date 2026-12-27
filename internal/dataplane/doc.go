@@ -39,7 +39,7 @@
 // identity says so (transport.Identity.Place), in the same table as the links',
 // so a supervisor passes such a connection on and a wrong or ended secret gets the
 // camouflage like anyone's. It has no link budget and no route. The path layer
-// takes nothing but a request from it (package path, "Machines that ask to join");
+// takes nothing but a join request from it (package path, "Machines that ask to join");
 // the engine keeps the first request at each place in memory ([Engine.Waiting]) and
 // answers from the section alone: by the place, or, when a map has made the place's
 // id a peer, by whether the peer has the asking machine's key. A map that changes a

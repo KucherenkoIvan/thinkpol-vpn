@@ -42,7 +42,7 @@ func TestAllowLocalNetworkReachesTheLocalNetwork(t *testing.T) {
 paths:
   - [device-a, server-1]
 chains:
-  - {name: out, exit: server-1}
+  - {name: out, exit_node: server-1}
 rules:
   - default -> chain:out
 `, server.IPv4(lab.NetServers)))

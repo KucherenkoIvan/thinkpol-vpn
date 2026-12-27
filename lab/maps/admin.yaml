@@ -39,5 +39,5 @@ rules:
   - default -> chain:near
 
 chains:
-  - {name: near, exit: server-1}
-  - {name: far, exit: server-2}
+  - {name: near, exit_node: server-1}
+  - {name: far, exit_node: server-2}

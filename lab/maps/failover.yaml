@@ -35,4 +35,4 @@ rules:
 
 chains:
   - name: nl
-    exit: server-nl
+    exit_node: server-nl

@@ -1,24 +1,25 @@
-# Running a space by hand (before the controller)
+# Running a space by hand
 
-Until the controller exists (M4), a space's maps are built with `tpol-admin`
+A space can run without the admin app's page: its maps are built with
+`tpol-admin map build`
 ([thinkpol-admin](https://github.com/KucherenkoIvan/thinkpol-admin)) and
-copied to the nodes by hand. This is the runbook for that period: rotating
+copied to the nodes by hand. This is the runbook for that: rotating
 the map, restarting a node after a reboot, updating a binary, and keeping
-the nodes' clocks in agreement. Everything the controller will automate (SSH
+the nodes' clocks in agreement. What the admin app does or will do (SSH
 provisioning, building maps, signed updates, dashboards) is out of scope
 here; the design refs are PRD A4/A5,
 [docs/design/control-plane.md](design/control-plane.md#the-signed-map) and
 [docs/design/server-agent.md](design/server-agent.md#server-agent-one-worker-per-space).
 
-**Read this before you set up a server inside Russia.** Running an entry
+**Read this before you set up a server inside Russia.** Running an entry node
 there is a legal risk to you, the person it belongs to, not only a server
 you may lose. Since 2025 article 13.52 of the administrative code fines the
 owner of hardware or software that gives access to blocked resources,
 private persons included. Since 26 June 2026 a hosting provider must stop
 serving such an owner (law 210-FZ), and users report virtual machines closed
 on suspicion of VPN use. Decide who takes that risk before the first step,
-and treat such an entry as disposable: nothing on it that you can't lose,
-and another entry in every device's list. This isn't legal advice, and the
+and treat such an entry node as disposable: nothing on it that you can't lose,
+and another entry node in every device's list. This isn't legal advice, and the
 law changes ([PRD](../PRD.md#risks)).
 
 ## What lives where
@@ -26,7 +27,7 @@ law changes ([PRD](../PRD.md#risks)).
 A **node** (server or device) holds only:
 
 ```
-/etc/thinkpol/config.json   # the operator's settings, see below
+/etc/thinkpol/config.json   # the node owner's settings, see below
 /var/lib/thinkpol/
   space/                    # what makes it a node of the space
     node.key                # the node's id and private keys
@@ -47,7 +48,7 @@ names it.
 A node's settings go in `config.json`, one JSON object; a
 flag on `up` wins over it. `thinkpol config init`, as root, writes one with
 every key that has a default, and never over an existing one. For a device
-(`-mode network` for one that routes only the overlay), and for a server
+(`-mode lan` for one that takes only the space's nodes into it), and for a server
 on its own host, with the roles it may take:
 
 ```sh
@@ -149,16 +150,16 @@ runbook.
 
 ## Names and the short command
 
-While a device is connected, it reaches the space's machines by name:
+While a device is connected, it reaches the space's nodes by name:
 
 ```
 laptop.home.tpol.internal
 │      │    └ always the same: a thinkpol name
 │      └ the space
-└ the machine
+└ the node
 ```
 
-`laptop.home.thinkpol.internal` is the same machine. Use the `tpol` form in
+`laptop.home.thinkpol.internal` is the same node. Use the `tpol` form in
 saved settings: it is the main one, and programs such as ssh take the two for
 different hosts. `.internal` is set aside for private networks, so these names
 never hide a real site.
@@ -168,11 +169,11 @@ never hide a real site.
   dash first or last. Without a space name there are no names. To rename,
   change the spec and [distribute a new map](#rotating-and-distributing-the-map);
   a node's key files are called by its name, so rename them too.
-- **Which machines have one for you.** Your own device and those the spec
+- **Which nodes have one for you.** Your own device and those the spec
   gives it a path to. Names are for devices only: a server, relays included,
   is never told any.
 - **When they work.** While connected, with `dns.enabled` on in `config.json`
-  (the default). In mode `network` on Linux they also need systemd-resolved.
+  (the default). In mode `lan` on Linux they also need systemd-resolved.
 
 `tpol` is the same program as `thinkpol`, shorter to type: `tpol status`.
 `thinkpol service install` makes it beside the binary and `service uninstall`
@@ -196,7 +197,7 @@ hand, or run `thinkpol config init -mode server -roles ingress,relay
 place of `-d --restart unless-stopped` and that command in place of
 `thinkpol up` (on the host itself it refuses to write a container's). This
 is the run line the lab proves (lab tests `TestContainerRelay` and
-`TestContainerExit`), for a relay or an exit with a `reality`
+`TestContainerExit`), for a relay or an exit node with a `reality`
 listener.
 
 It is for Docker or Podman (the lab runs Docker; Podman takes the same
@@ -267,7 +268,7 @@ reads sysctls and never writes them: at its start it checks every one it
 could need, whatever the map says, and stops naming the `--sysctl` that
 sets one that is wrong: loose reverse-path filtering (0 or 2),
 forwarding in both families (a relay forwards nothing, but a later map
-may make the node an exit), and `ip_unprivileged_port_start` 0 so the
+may make the node an exit node), and `ip_unprivileged_port_start` 0 so the
 listener on P (if below 1024) and the worker's resolver on 53 need no NET_BIND_SERVICE
 (Docker's default on a network of the container's own; with
 `--cap-add NET_BIND_SERVICE` it isn't checked). Forwarding is safe on: the
@@ -291,8 +292,8 @@ volume's `space/` the same way as onto a server (staged, then renamed over the o
 ## Sending members out by a VPN provider
 
 Apps on members' phones ask sites what address they come from. By default the
-answer is the exit's. With `server.egress.interface` members' internet traffic
-and the exit's DNS questions leave by a network interface you name, such as a
+answer is the exit node's. With `server.egress.interface` members' internet traffic
+and the exit node's DNS questions leave by a network interface you name, such as a
 WireGuard tunnel to a VPN provider, and sites see the provider's address. The
 links between your servers keep the server's own, but for those you send out by it
 too (below).
@@ -311,7 +312,7 @@ each boot:
 systemctl enable --now wg-quick@exit0
 ```
 
-Then name it in the exit's `config.json` and restart the service:
+Then name it in the exit node's `config.json` and restart the service:
 
 ```json
 "egress": {"interface": "exit0"}
@@ -340,7 +341,7 @@ links:
 ```
 
 server-1 needs `"egress": {"interface": "exit0"}` in its `config.json`, also when
-it is no exit in the map. `reality` then goes by the interface and by nothing
+it is no exit node in the map. `reality` then goes by the interface and by nothing
 else; `udp`, not named, takes over by the server's own uplink while the
 interface is gone. Leave `udp` out and the link stops instead. A server without
 the interface in its `config.json` passes such a transport over: `thinkpol
@@ -392,26 +393,26 @@ Edit `wgcf-profile.conf` as above and save it as `/etc/wireguard/exit0.conf`.
 ## Rotating and distributing the map
 
 The nodes follow the newest map they are given. To change the network you
-issue a new map version and put it on **one** machine that stays in the space
+issue a new map version and put it on **one** node that stays in the space
 and is connected: devices and servers hand it to each other from there,
 usually within a few minutes (`thinkpol status` shows each one's map
 version).
 
 Copy it by hand to
 
-- every machine, when the build says that the link secrets of the map before
-  were not kept: machines on the two maps can't link to each other, so nothing
+- every node, when the build says that the link secrets of the map before
+  were not kept: nodes on the two maps can't link to each other, so nothing
   can carry it;
-- a machine that the build names as cut off (it builds such a map only with
+- a node that the build names as cut off (it builds such a map only with
   `-force`), or that is more than one map behind when its links change;
 - a server that no device has as a peer: one that every path only passes
   through (the ends of a path in the spec are peers);
 - a server only reached through another one, if it was down while the map
   spread and `thinkpol status` still shows the old version once it is back;
-- a machine that can reach none of its servers;
-- a machine whose log says it couldn't save the newer map.
+- a node that can reach none of its servers;
+- a node whose log says it couldn't save the newer map.
 
-A machine the new map removes isn't told, and gets nothing from the others.
+A node the new map removes isn't told, and gets nothing from the others.
 
 1. Edit `spec.yaml`.
 2. Build the map:
@@ -454,7 +455,7 @@ A machine the new map removes isn't told, and gets nothing from the others.
    in the spec, then, once every node has that map, with the new one only.
    `tpol-admin map build -force` builds it anyway, and those nodes need it by hand. A
    rotation can't be forced past this: build that map first, then rotate.
-3. Put `map.bin` on one machine, and on those listed above:
+3. Put `map.bin` on one node, and on those listed above:
 
    - **Devices** have no SSH path: deliver the file through
      whatever channel you use for device config. Stage it in the device's
@@ -518,7 +519,7 @@ has until you give it a new one.
 
 ## Updating a binary over SSH
 
-Signed updates distributed through the network arrive with the controller
+Signed updates distributed through the network come later
 (TP-044). Until then, updates are hand-carried, one node at a time, with
 `thinkpol service update` (macOS and Linux, as root). It checks the new
 binary runs on the node, keeps the installed one, installs the new one and

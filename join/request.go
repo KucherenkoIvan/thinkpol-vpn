@@ -19,14 +19,14 @@ import (
 	joinv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/join/v1"
 )
 
-// SealedSize is every sealed request's.
+// SealedSize is every sealed join request's.
 const SealedSize = 512
 
-// maxText bounds each of a request's strings, in bytes.
+// maxText bounds each of a join request's strings, in bytes.
 const maxText = 64
 
 var (
-	ErrRequest = errors.New("join: not a request this key can open")
+	ErrRequest = errors.New("join: not a join request this key can open")
 	// ErrNothingAsked: neither lan nor tunnel.
 	ErrNothingAsked = errors.New("join: neither lan nor tunnel is asked for")
 )

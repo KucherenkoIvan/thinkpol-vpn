@@ -538,7 +538,7 @@
 //
 // A dead link can't be told from a wrong clock: a reality server answers both as
 // its camouflage site, and udp says nothing to either ([JoinEnded]). A link past its
-// end isn't tried, unless the server had the request once (kept in the JoinFile): an
+// end isn't tried, unless the server had the join request once (kept in the JoinFile): an
 // approval may have come while the machine was off, and the old secret works for 7
 // days after one.
 //

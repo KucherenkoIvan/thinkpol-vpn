@@ -64,7 +64,7 @@ func ensureSysctl(sys netSysctls, key, want, hint string, ok func(string) bool) 
 }
 
 // containerSysctl is a sysctl container mode needs: checked, never written. The run line
-// sets it (docs/runbook-pre-controller.md "Running a relay in a container").
+// sets it (docs/runbook-by-hand.md "Running a relay in a container").
 type containerSysctl struct {
 	key string
 	// need is what is accepted, set the value the run line sets.
@@ -167,7 +167,7 @@ func checkConfined(sys netSysctls) error {
 	}
 	if !ro {
 		return errors.New("container isolation refuses to run where /proc/sys/net is writable (a host, or a privileged container): " +
-			"run it in a container started as docs/runbook-pre-controller.md says, or set \"server\": {\"isolation\": \"supervisor\"} in config.json")
+			"run it in a container started as docs/runbook-by-hand.md says, or set \"server\": {\"isolation\": \"supervisor\"} in config.json")
 	}
 	if inInitialNetns(sys) {
 		return errors.New("container isolation refuses to run in the host's network namespace (docker run --network host): " +
