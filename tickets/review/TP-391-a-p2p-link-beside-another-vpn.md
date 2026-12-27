@@ -9,6 +9,7 @@ size: S
 depends_on: [TP-389]
 refs: [N4, docs/design/overlay.md#p2p-links-hole-punching]
 owner: orchestrator
+needs_human: macos
 branch: tp-391-p2p-beside-another-vpn
 ---
 
@@ -20,10 +21,16 @@ On a Mac with another VPN connected a p2p link still ends every 15 to 20 seconds
 - A server still refuses the networks it is attached to.
 
 ## Won't handle
-A link that has only the second-best way still ends within seconds.
+- A link that has only the second-best way still ends within seconds.
+- A space whose own network is all of `100.64.0.0/10`, the default: an operator's inner addresses are the space's there, and refused.
+- Broadcast in its older forms, such as a network's first address: a few sealed packets in one's own house.
 
 ## Done when
 On a Mac with another VPN connected the link holds.
 
+## Notes
+Review, go-paranoid and Grok. Fixed: a Mac may need longer than a second to let the better address in, so the second best waits 2 s; a test that failed on a machine with only a self-assigned address; a wrong comment. Real, but not worth it: the last two under "Won't handle".
+
 ## Log
 - 2026-12-27 created in in-progress; owner: orchestrator, branch: tp-391-p2p-beside-another-vpn
+- 2026-12-27 merged to master; to review/ for a Mac beside another VPN
