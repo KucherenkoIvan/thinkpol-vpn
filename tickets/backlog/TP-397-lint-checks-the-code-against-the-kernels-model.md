@@ -22,7 +22,10 @@ branch: ""
 - The checker itself has the kernel's layout and passes its own check, without an exception, before it is merged into go-kernel (the owner, 2026-12-27).
 - Every rule names the sentence of go-kernel's docs it comes from. A rule without one goes.
 - One line for each finding: file, line, rule, what. Findings end it with an error.
-- A repository lists its exceptions in one file, each with a reason: packages held only to the rules on ports and adapters (the packet path, the code that starts processes), and single findings accepted. An exception nothing needs any more is a finding too.
+- A repository lists its exceptions in one file, each with a reason: packages held only to the rules on ports and adapters (the packet path, the code that starts processes), and single packages outside `shared/domain` that its domain may import. An exception nothing needs any more is a finding too.
+- One finding is let through by a comment at its line, with the rule and a reason, like `ts-ignore` (the owner, 2026-12-27).
+- An adapter that makes a domain error is a finding: an adapter has error types of its own (the owner, 2026-12-27).
+- A query that works on an aggregate is a finding everywhere, in the admin app too (the owner, 2026-12-27); TP-398 changes that app, and the check is pinned there after it.
 - The agent's packages stand in that file until their step of the clean-up is merged (TP-384 to TP-386); each step takes its own out.
 
 ## Won't handle

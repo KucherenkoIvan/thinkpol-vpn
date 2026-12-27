@@ -6,7 +6,7 @@ area: netmap, agent, admin app
 stream: core
 repo: thinkpol-vpn
 size: L
-depends_on: [TP-383, TP-394]
+depends_on: [TP-383, TP-394, TP-398]
 refs: [A4, N8, docs/design/nodes.md#what-follows-from-the-switches]
 owner: ""
 branch: ""
