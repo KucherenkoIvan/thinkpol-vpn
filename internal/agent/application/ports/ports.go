@@ -66,6 +66,9 @@ type KillSwitch interface {
 
 // Host is the machine.
 type Host interface {
+	// Enter puts back what an earlier run left on it. connecting: the data plane starts
+	// next, and takes the routing over anyway.
+	Enter(ctx context.Context, connecting bool)
 	// Leave takes away everything of the node that is on it.
 	Leave() error
 }

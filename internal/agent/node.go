@@ -57,9 +57,10 @@ type Node struct {
 	turns       turns
 	// runner is a device's; its data plane is down until the map has a place for the
 	// node.
-	runner     *runner
-	tuning     tuning
-	crashTrace *CrashTrace
+	runner      *runner
+	endPrograms func()
+	tuning      tuning
+	crashTrace  *CrashTrace
 	// ks is used only on the node's goroutine.
 	ks killSwitchKeeper
 }
@@ -95,7 +96,7 @@ func Prepare(cfg Config, logs Logs, plat Platform) (*Node, error) {
 		return nil, errors.New("agent: the platform keeps no connect record")
 	}
 	n := &Node{
-		cfg: cfg, state: st, logs: logs, plat: plat, turns: newTurns(), runner: &runner{},
+		cfg: cfg, state: st, logs: logs, plat: plat, turns: newTurns(), runner: &runner{}, endPrograms: func() {},
 		ks: killSwitchKeeper{newKS: plat.NewKillSwitch, every: plat.reapplyEvery(), log: logs.Logger},
 	}
 	n.DeviceCommands = &usecases.DeviceCommands{
@@ -342,15 +343,12 @@ func (n *Node) run(ctx context.Context, reg *transport.Registry, maps chan []byt
 		n.takeServerHost()
 		return n.runServer(ctx, reg, maps)
 	}
-	users := newProgramUsers(n.cfg, n.plat.DeviceHost, n.routesAll)
-	if err := n.runner.init(n.dataPlane(reg, maps, users)); err != nil {
+	if err := n.runner.init(n.dataPlane(reg, maps)); err != nil {
 		return err
 	}
-	if n.takeHost(ctx) {
-		defer runPrograms(ctx, n.cfg.Programs, n.logs.Logger, &n.report, users, attachedPrograms{reg})()
-		if err := n.runner.run(ctx); err != nil {
-			return err
-		}
+	defer func() { n.endPrograms() }()
+	if err := n.runner.run(ctx); err != nil {
+		return err
 	}
 	if n.Conn.HasQuit() {
 		return ErrQuit
@@ -358,7 +356,7 @@ func (n *Node) run(ctx context.Context, reg *transport.Registry, maps chan []byt
 	return nil
 }
 
-func (n *Node) dataPlane(reg *transport.Registry, maps <-chan []byte, users *programUsers) DataPlane {
+func (n *Node) dataPlane(reg *transport.Registry, maps <-chan []byte) DataPlane {
 	chosen := n.settings()
 	return DataPlane{
 		Keys:           n.state.Keys,
@@ -388,33 +386,20 @@ func (n *Node) dataPlane(reg *transport.Registry, maps <-chan []byte, users *pro
 		killSwitch:     n.enforceKillSwitch,
 		dropKillSwitch: n.dropKillSwitch,
 		localNetwork:   n.localNetwork,
-		programUsers:   users,
+		programUsers:   newProgramUsers(n.cfg, n.plat.DeviceHost, n.routesAll),
 		p2p:            n.p2p,
 		tuning:         n.tuning,
 	}
 }
 
-// takeHost puts back what an earlier run left on the host and waits for a map
-// with a section the node runs; false once ctx ends or the member quit.
-func (n *Node) takeHost(ctx context.Context) bool {
-	leave := n.Member.KeepsHostAsFound()
-	// The kill switch is narrowed first: until then a crashed run's lets
-	// out what it let out connected (on macOS DNS to the direct upstreams
-	// from any socket), and restoring the host points the OS at them.
-	clean := func() {
-		_ = n.runner.Follow(ctx, false)
-		n.restoreHost()
+// Enter also starts the programs, which are not to run on a machine that is left as it was.
+func (n *Node) Enter(ctx context.Context, connecting bool) {
+	if !connecting {
+		// Nothing holds what a crash left in the host's routing.
+		n.plat.clearNetwork(n.logs.Logger)
 	}
-	if !leave {
-		clean()
-	}
-	if n.Member.Out() && !n.awaitSection(ctx) {
-		return false
-	}
-	if leave {
-		clean()
-	}
-	return true
+	n.restoreHost()
+	n.endPrograms = runPrograms(ctx, n.cfg.Programs, n.logs.Logger, &n.report, n.runner.dp.programUsers, attachedPrograms{n.runner.dp.Registry})
 }
 
 // takeServerHost also removes the kill switch that a device run on the host left: it would
@@ -431,52 +416,12 @@ func (n *Node) takeServerHost() {
 }
 
 func (n *Node) restoreHost() {
-	if !n.closedOff() && n.Conn.State() != ConnectionStarting {
-		// A device that starts without connecting has nothing holding what a
-		// crash left in the host's routing; connecting takes it over anyway.
-		n.plat.clearNetwork(n.logs.Logger)
-	}
 	if err := n.plat.PassUsers(nil); err != nil {
 		n.logs.Warn("removing the way around the kill switch of a previous run's programs failed", "err", err)
 	}
 	if err := n.plat.RestoreDNS(); err != nil {
 		n.logs.Warn("DNS: restoring the system's resolver configuration left behind", "err", err)
 	}
-}
-
-// awaitSection follows the space's maps until one gives the device a section it
-// runs (true), or ctx ends or the member quits (false). A device removed while it
-// was down waits here instead of failing, which under a service manager would only
-// restart it over and over.
-func (n *Node) awaitSection(ctx context.Context) bool {
-	reapply := time.NewTicker(n.plat.reapplyEvery())
-	defer reapply.Stop()
-	n.runner.Show()
-	for n.Member.Out() {
-		select {
-		case <-ctx.Done():
-			n.runner.shutdown()
-			return false
-		case <-reapply.C:
-			_ = n.runner.Follow(ctx, false)
-		case t := <-n.turns.queue:
-			t.done <- t.do(ctx)
-			if n.Conn.HasQuit() {
-				return false
-			}
-		case env, ok := <-n.runner.maps:
-			if !ok {
-				n.runner.maps = nil
-				continue
-			}
-			if _, taken := n.Take(env); taken && n.Member.Out() {
-				// Before the status shows what the map made of the node.
-				_ = n.runner.Follow(ctx, false)
-			}
-			n.runner.Show()
-		}
-	}
-	return true
 }
 
 func (n *Node) runServer(ctx context.Context, reg *transport.Registry, maps chan []byte) error {

@@ -26,8 +26,8 @@
 //
 // One table for every node. A device moves by all of it; a closed off node is always
 // meant to be up, is never asked to connect or disconnect, and serves instead of runs.
-// "Refused" is a bug in the caller ([InvalidMoveError]); "-" changes nothing. Until both
-// loops are one (TP-404), a closed off node whose retry is due applies its map in place.
+// "Refused" is a bug in the caller ([InvalidMoveError]); "-" changes nothing. A closed
+// off node whose retry is due applies its map in place, and stays retrying until it serves.
 //
 //	             stopped    starting   running    removed    retrying   serving
 //	connect      starting   refused    -          -          starting   refused

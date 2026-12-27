@@ -134,6 +134,9 @@ func RunDataPlane(ctx context.Context, dp DataPlane) error {
 	if err := r.init(dp); err != nil {
 		return err
 	}
+	if dp.membership.Out() {
+		return errors.New("agent: a data plane can't start on a map with no section that the node runs")
+	}
 	return r.run(ctx)
 }
 
@@ -171,9 +174,6 @@ func (r *runner) init(dp DataPlane) error {
 }
 
 func (r *runner) run(ctx context.Context) error {
-	if r.membership.Out() {
-		return errors.New("agent: a data plane can't start on a map with no section that the node runs")
-	}
 	if err := r.commands.Begin(ctx); err != nil {
 		if ctx.Err() != nil {
 			return nil // a shutdown meanwhile is no failure

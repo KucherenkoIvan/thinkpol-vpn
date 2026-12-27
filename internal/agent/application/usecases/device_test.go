@@ -35,9 +35,8 @@ type device struct {
 	startErr error
 	runs     domain.Settings // what the data plane goes by
 
-	held    domain.ConnectionState // what the kill switch was last told
-	heldOn  bool
-	dropped bool
+	held   domain.ConnectionState // what the kill switch was last told
+	heldOn bool
 
 	shown       domain.ConnectionState
 	shownChoice domain.Settings
@@ -178,8 +177,13 @@ func (d killSwitch) Drop(context.Context) error {
 	if !d.up {
 		d.t.Error("the tunnel went before the kill switch was removed")
 	}
-	d.dropped = true
 	return nil
+}
+
+func (d *device) Enter(context.Context, bool) {
+	if d.held != d.Conn.State() {
+		d.t.Error("the machine is taken before the kill switch is as it should be")
+	}
 }
 
 func (d *device) Leave() error {

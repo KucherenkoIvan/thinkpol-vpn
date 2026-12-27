@@ -20,7 +20,7 @@ type DeviceCommands struct {
 	Record     ports.ConnectRecord
 	Plane      ports.DataPlane
 	KillSwitch ports.KillSwitch
-	Host       ports.Host
+	Host       ports.Host // nil in a server's worker
 	View       ports.View
 
 	// choosing keeps what is checked, stored and shown of the choices in one order.
@@ -29,6 +29,7 @@ type DeviceCommands struct {
 	// node last took.
 	recording sync.Mutex
 	taken     bool
+	entered   bool
 }
 
 // settings are what the device runs with.
@@ -36,9 +37,11 @@ func (c *DeviceCommands) settings() domain.Settings {
 	return domain.Settle(c.Choices.Get(), c.Defaults)
 }
 
-// Begin starts a device that is meant to be up. Its error ends the node: one that can't
-// carry its first map shouldn't look up.
+// Begin starts a device that is meant to be up and has a place in its map. Its error ends
+// the node: one that can't carry its first map shouldn't look up. Any later start that
+// fails is tried again.
 func (c *DeviceCommands) Begin(ctx context.Context) error {
+	c.enterHost(ctx)
 	if c.Conn.State() != domain.ConnectionStarting {
 		return nil
 	}
@@ -56,6 +59,7 @@ func (c *DeviceCommands) up() { c.refused(c.Conn.Started()) }
 // before it takes anything else.
 func (c *DeviceCommands) TakeMap(ctx context.Context, envelope []byte) {
 	if step, taken := c.Take(envelope); taken {
+		c.enterHost(ctx)
 		_ = c.follow(ctx, step) // logged, retried and in the status
 	}
 }
@@ -70,6 +74,19 @@ func (c *DeviceCommands) End(ctx context.Context) {
 	c.Conn.End()
 	c.Plane.Stop()
 	_ = c.settle(ctx, true)
+}
+
+// enterHost comes before anything is done to the machine: as the node begins, or with the
+// first map that doesn't ask a member's machine to serve. The kill switch is narrowed
+// first: until then a crashed run's lets out what it let out connected (on macOS DNS to
+// the direct upstreams from any socket), and Host.Enter points the system at them.
+func (c *DeviceCommands) enterHost(ctx context.Context) {
+	if c.entered || c.Host == nil || c.Member.KeepsHostAsFound() {
+		return
+	}
+	c.entered = true
+	_ = c.KillSwitch.Follow(ctx, false)
+	c.Host.Enter(ctx, c.Conn.State() == domain.ConnectionStarting)
 }
 
 // follow is the one place where the connection's moves reach the data plane.

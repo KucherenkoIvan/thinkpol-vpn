@@ -1553,6 +1553,30 @@ func TestADeviceStartedAsAServerRunsOnceTheMapMakesItADevice(t *testing.T) {
 	}
 }
 
+// A device that was removed as it started, and whose start then fails once a map has it
+// again, tries on behind its kill switch, as one removed while it ran does.
+func TestAFailedStartOnceTheMapHasTheDeviceIsRetried(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := newTestSpace(t)
+		_, reg := memoryRegistry(t)
+		startNode(t, reg, s.a, s.verified(t, 1))
+		host := &memKillSwitches{}
+		b := startDevice(t, s, reg, true, withKillSwitch(host, func(c *Config) {
+			c.Defaults.KillSwitch = new(true)
+			writeFile(t, c.MapPath(), s.buildWithout(t, 1, s.b), 0o600)
+		}))
+		b.tunnel(t, ConnectionRemoved)
+		b.failTUN <- struct{}{}
+		b.maps <- s.build(t, 2)
+		if st := b.tunnel(t, ConnectionRetrying); !st.Retrying || !st.KillSwitch.Enforced {
+			t.Errorf("after the failed start: %+v", st)
+		}
+		inPlace(t, host, "down")
+		b.tunnel(t, ConnectionRunning)
+		inPlace(t, host, "up")
+	})
+}
+
 // A device that starts disconnected (after a crash: `thinkpol up
 // -connect=false`) clears what the crashed run left for both of the data
 // plane's owners on the host: the route table's and the overlay's, whose
