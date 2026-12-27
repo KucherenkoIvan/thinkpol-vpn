@@ -8,8 +8,8 @@ repo: thinkpol-vpn
 size: S
 depends_on: []
 refs: [docs/design/routing.md#dns]
-owner: ""
-branch: ""
+owner: agent-dns
+branch: tp-407-silent-resolver
 ---
 
 ## Goal
@@ -29,3 +29,4 @@ In the lab, an exit's first resolver goes silent: a device's names go on being a
 
 ## Log
 - 2026-12-27 created in backlog
+- 2026-12-27 backlog → in-progress — owner: agent-dns, branch: tp-407-silent-resolver
