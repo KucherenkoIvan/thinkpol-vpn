@@ -20,37 +20,37 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/netcfg"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/direct"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/p2p"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/udp"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
-// directWays is what the direct transport (package direct) asks of its data plane: the
+// p2pLinks is what the p2p transport (package p2p) asks of its data plane: the
 // registry gets options, and the runner says what the map in use makes of them.
-type directWays struct {
-	options direct.Options
+type p2pLinks struct {
+	options p2p.Options
 	// opened is nil where nothing but the transport itself keeps to what is allowed:
-	// a worker, whose supervisor does, and a device but on macOS (deviceDirectWays).
+	// a worker, whose supervisor does, and a device but on macOS (deviceP2PLinks).
 	opened *openedWays
 
 	mu  sync.Mutex
-	cur *directPlan // nil: stopped
+	cur *p2pPlan // nil: stopped
 }
 
-type directPlan struct {
+type p2pPlan struct {
 	space     transport.SpaceID
 	section   netmap.Section
-	observers []direct.Observer
-	transport *direct.Transport
+	observers []p2p.Observer
+	transport *p2p.Transport
 	linkUp    func(netmap.NodeID) bool
-	ask       func(ctx context.Context, peer netip.Addr, r direct.Request) (direct.Answer, error)
+	ask       func(ctx context.Context, peer netip.Addr, r p2p.Request) (p2p.Answer, error)
 }
 
-var errNoDirectWays = errors.New("agent: no direct ways here")
+var errNoP2P = errors.New("agent: no p2p links here")
 
-func newDirectWays(log *slog.Logger) *directWays {
-	d := &directWays{options: direct.Options{Log: log}}
-	d.options.Observers = func() []direct.Observer {
+func newP2PLinks(log *slog.Logger) *p2pLinks {
+	d := &p2pLinks{options: p2p.Options{Log: log}}
+	d.options.Observers = func() []p2p.Observer {
 		if p := d.plan(); p != nil {
 			return p.observers
 		}
@@ -60,24 +60,24 @@ func newDirectWays(log *slog.Logger) *directWays {
 	return d
 }
 
-// workerDirectWays are a server's: what allow grants its supervisor enforces, and its
+// workerP2PLinks are a server's: what allow grants its supervisor enforces, and its
 // router isn't asked for a port.
-func workerDirectWays(log *slog.Logger, allow func(ctx context.Context, from uint16, to []netip.AddrPort) (func(), error)) *directWays {
-	d := newDirectWays(log)
-	d.options.Listen = listenDirect(nil)
+func workerP2PLinks(log *slog.Logger, allow func(ctx context.Context, from uint16, to []netip.AddrPort) (func(), error)) *p2pLinks {
+	d := newP2PLinks(log)
+	d.options.Listen = listenP2P(nil)
 	d.options.Allow = allow
 	return d
 }
 
-// deviceDirectWays are bound to the physical network, as the links are. On Linux the
+// deviceP2PLinks are bound to the physical network, as the links are. On Linux the
 // kill switch and the routes know them by the mark, and on Windows the kill switch
 // knows the program; on macOS each address needs a route and a rule, which the runner
 // puts in place (opened).
-func deviceDirectWays(log *slog.Logger, askRouter func() bool) *directWays {
-	d := newDirectWays(log)
+func deviceP2PLinks(log *slog.Logger, askRouter func() bool) *p2pLinks {
+	d := newP2PLinks(log)
 	d.options.Control = physicalControl
-	d.options.Listen = listenDirect(physicalControl)
-	d.options.Network = func() direct.Network { return physicalNetwork(askRouter()) }
+	d.options.Listen = listenP2P(physicalControl)
+	d.options.Network = func() p2p.Network { return physicalNetwork(askRouter()) }
 	o := &openedWays{grants: supervisor.NewGrants(time.Now()), changed: make(chan struct{}, 1), awaited: runtime.GOOS == "darwin"}
 	d.options.Allow = func(ctx context.Context, from uint16, to []netip.AddrPort) (func(), error) {
 		own, err := d.own()
@@ -90,7 +90,7 @@ func deviceDirectWays(log *slog.Logger, askRouter func() bool) *directWays {
 	return d
 }
 
-func listenDirect(control func(network, address string, c syscall.RawConn) error) func(context.Context) (*net.UDPConn, error) {
+func listenP2P(control func(network, address string, c syscall.RawConn) error) func(context.Context) (*net.UDPConn, error) {
 	return func(ctx context.Context) (*net.UDPConn, error) {
 		c, err := (&net.ListenConfig{Control: control}).ListenPacket(ctx, "udp4", ":0")
 		if err != nil {
@@ -100,7 +100,7 @@ func listenDirect(control func(network, address string, c syscall.RawConn) error
 	}
 }
 
-func physicalNetwork(askRouter bool) (n direct.Network) {
+func physicalNetwork(askRouter bool) (n p2p.Network) {
 	r, index, err := netcfg.PhysicalDefault(netcfg.IPv4)
 	if err != nil || !r.Gateway.IsValid() {
 		return n
@@ -121,20 +121,20 @@ func physicalNetwork(askRouter bool) (n direct.Network) {
 	return n
 }
 
-func (d *directWays) plan() *directPlan {
+func (d *p2pLinks) plan() *p2pPlan {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	return d.cur
 }
 
 // follow sets what the ways go by; nil engine: nothing opens until the next.
-func (d *directWays) follow(space netmap.SpaceID, s netmap.Section, reg *transport.Registry, engine *dataplane.Engine, b *blobs.Service) {
+func (d *p2pLinks) follow(space netmap.SpaceID, s netmap.Section, reg *transport.Registry, engine *dataplane.Engine, b *blobs.Service) {
 	if d == nil {
 		return
 	}
-	var p *directPlan
-	if t, ok := reg.Get(direct.Name); ok && engine != nil && b != nil {
-		p = &directPlan{space: transport.SpaceID(space), section: s, transport: t.(*direct.Transport), linkUp: engine.LinkUp, ask: b.AskDirect, observers: observersOf(s, reg)}
+	var p *p2pPlan
+	if t, ok := reg.Get(p2p.Name); ok && engine != nil && b != nil {
+		p = &p2pPlan{space: transport.SpaceID(space), section: s, transport: t.(*p2p.Transport), linkUp: engine.LinkUp, ask: b.AskP2P, observers: observersOf(s, reg)}
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -143,29 +143,29 @@ func (d *directWays) follow(space netmap.SpaceID, s netmap.Section, reg *transpo
 
 // observersOf are the servers' udp endpoints this node dials, without those by the exit
 // interface: they'd see another address than the ways'.
-func observersOf(s netmap.Section, reg *transport.Registry) (out []direct.Observer) {
+func observersOf(s netmap.Section, reg *transport.Registry) (out []p2p.Observer) {
 	for _, l := range dataplane.PathConfigFrom(s, reg, false).Table.Links {
 		for _, e := range l.Endpoints {
 			if e.Transport == udp.Name {
-				out = append(out, direct.Observer{Address: e.Address, Config: e.Config})
+				out = append(out, p2p.Observer{Address: e.Address, Config: e.Config})
 			}
 		}
 	}
 	return out
 }
 
-func isDirect(e netmap.Endpoint) bool { return e.Transport == direct.Name }
+func isP2P(e netmap.Endpoint) bool { return e.Transport == p2p.Name }
 
-func hasDirect(l netmap.Link) bool { return slices.ContainsFunc(l.Endpoints, isDirect) }
+func hasP2P(l netmap.Link) bool { return slices.ContainsFunc(l.Endpoints, isP2P) }
 
-// onlyDirect: the link may well never open, and its traffic has another path.
-func onlyDirect(l netmap.Link) bool {
-	return hasDirect(l) && !slices.ContainsFunc(l.Endpoints, func(e netmap.Endpoint) bool { return !isDirect(e) })
+// onlyP2P: the link may well never open, and its traffic has another path.
+func onlyP2P(l netmap.Link) bool {
+	return hasP2P(l) && !slices.ContainsFunc(l.Endpoints, func(e netmap.Endpoint) bool { return !isP2P(e) })
 }
 
-func onlyDirectPeers(links []netmap.Link) (out []path.NodeID) {
+func onlyP2PPeers(links []netmap.Link) (out []path.NodeID) {
 	for _, l := range links {
-		if onlyDirect(l) {
+		if onlyP2P(l) {
 			out = append(out, path.NodeID(l.Peer))
 		}
 	}
@@ -173,14 +173,14 @@ func onlyDirectPeers(links []netmap.Link) (out []path.NodeID) {
 }
 
 // changed is nil where the runner has nothing to put in place.
-func (d *directWays) changed() <-chan struct{} {
+func (d *p2pLinks) changed() <-chan struct{} {
 	if d == nil || d.opened == nil || !d.opened.awaited {
 		return nil
 	}
 	return d.opened.changed
 }
 
-func (d *directWays) own() ([]netip.Prefix, error) {
+func (d *p2pLinks) own() ([]netip.Prefix, error) {
 	own, err := supervisor.AttachedNetworks()
 	if p := d.plan(); err == nil && p != nil {
 		own = append(own, p.section.Node.IPv4Network)
@@ -190,7 +190,7 @@ func (d *directWays) own() ([]netip.Prefix, error) {
 
 // usable are the peer's addresses this machine may learn. None is no error: the peer
 // may still come by itself.
-func (d *directWays) usable(addrs []netip.AddrPort) ([]netip.AddrPort, error) {
+func (d *p2pLinks) usable(addrs []netip.AddrPort) ([]netip.AddrPort, error) {
 	own, err := d.own()
 	if err != nil {
 		return nil, err
@@ -199,20 +199,20 @@ func (d *directWays) usable(addrs []netip.AddrPort) ([]netip.AddrPort, error) {
 	return out, nil
 }
 
-func (d *directWays) ask(ctx context.Context, peer netip.Addr, r direct.Request) (direct.Answer, error) {
+func (d *p2pLinks) ask(ctx context.Context, peer netip.Addr, r p2p.Request) (p2p.Answer, error) {
 	p := d.plan()
 	if p == nil || !p.reaches(peer) {
-		return direct.Answer{}, direct.ErrNoTunnel
+		return p2p.Answer{}, p2p.ErrNoTunnel
 	}
 	a, err := p.ask(ctx, peer, r)
 	if err != nil {
-		return direct.Answer{}, err
+		return p2p.Answer{}, err
 	}
 	a.Addrs, err = d.usable(a.Addrs)
 	return a, err
 }
 
-func (p *directPlan) reaches(peer netip.Addr) bool {
+func (p *p2pPlan) reaches(peer netip.Addr) bool {
 	for _, x := range p.section.Peers {
 		if slices.Contains(x.Addresses, peer) {
 			return slices.ContainsFunc(x.Paths, func(h netmap.Path) bool { return p.linkUp(h.FirstHop) })
@@ -221,32 +221,32 @@ func (p *directPlan) reaches(peer netip.Addr) bool {
 	return false
 }
 
-// answer is blobs.Options' AnswerDirect.
-func (d *directWays) answer(ctx context.Context, from netmap.NodeID, r direct.Request) (direct.Answer, error) {
+// answer is blobs.Options' AnswerP2P.
+func (d *p2pLinks) answer(ctx context.Context, from netmap.NodeID, r p2p.Request) (p2p.Answer, error) {
 	p := d.plan()
 	if p == nil {
-		return direct.Answer{}, errNoDirectWays
+		return p2p.Answer{}, errNoP2P
 	}
 	var err error
 	if r.Addrs, err = d.usable(r.Addrs); err != nil {
-		return direct.Answer{}, err
+		return p2p.Answer{}, err
 	}
 	return p.transport.Answer(ctx, transport.Identity{Space: p.space, Node: transport.NodeID(from)}, r)
 }
 
-// listener is the one that takes the peers' direct links, if the map has any. Nothing
+// listener is the one that takes the peers' p2p links, if the map has any. Nothing
 // in the map says where: each link has a socket of its own.
-func (d *directWays) listener(s netmap.Section, reg *transport.Registry) []Listener {
-	t, ok := reg.Get(direct.Name)
-	if d == nil || !ok || !slices.ContainsFunc(s.Inbound, func(in netmap.InboundLink) bool { return in.Transport == direct.Name }) {
+func (d *p2pLinks) listener(s netmap.Section, reg *transport.Registry) []Listener {
+	t, ok := reg.Get(p2p.Name)
+	if d == nil || !ok || !slices.ContainsFunc(s.Inbound, func(in netmap.InboundLink) bool { return in.Transport == p2p.Name }) {
 		return nil
 	}
-	return []Listener{{Key: direct.Name, Transport: direct.Name, Open: func(ctx context.Context, peers transport.Peers) (transport.Listener, error) {
+	return []Listener{{Key: p2p.Name, Transport: p2p.Name, Open: func(ctx context.Context, peers transport.Peers) (transport.Listener, error) {
 		return t.Listen(ctx, transport.ListenConfig{}, transport.Admission{Peers: peers})
 	}}}
 }
 
-// openedWays are what a device's direct ways may send to.
+// openedWays are what a device's p2p links may send to.
 type openedWays struct {
 	// changed is signalled for the runner, which puts them in place.
 	changed chan struct{}

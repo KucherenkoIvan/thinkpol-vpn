@@ -387,7 +387,7 @@ func (l *splitLayout) bypassElsewhere() []netip.Addr {
 }
 
 // addScoped adds routes for the sockets bound to a physical interface, the links', the
-// direct ways' and the resolver's: only they use a route scoped to it (RTF_IFSCOPE), so
+// p2p links' and the resolver's: only they use a route scoped to it (RTF_IFSCOPE), so
 // nothing else goes around the tunnel, or another VPN, to that address. Each is by the
 // first of ways that has it. One that is on-link, by a way without a gateway, needs
 // none: its subnet's route is on the interface already.

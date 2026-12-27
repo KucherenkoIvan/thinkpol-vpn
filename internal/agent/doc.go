@@ -462,9 +462,9 @@
 // connect. A server has none, and removes at its start what a device run on
 // the host left: it would refuse the server's traffic.
 //
-// # Direct ways
+// # P2P links
 //
-// The direct transport asks its data plane for five things (directWays): a socket,
+// The p2p transport asks its data plane for five things (p2pLinks): a socket,
 // the servers that can tell it its address, a way to ask the far end (package blobs,
 // only while a path to it is up), the network's gateway, and leave to send to the
 // addresses it learned. On a server the supervisor gives leave. A device checks them by
@@ -475,7 +475,7 @@
 // route and the kill switch's rule in place for each address, and leave waits for them.
 // With the kill switch on and allow-LAN off the router isn't asked for a port.
 //
-// A neighbour with nothing but a direct link that is down doesn't count against
+// A neighbour with nothing but a p2p link that is down doesn't count against
 // the node's health: its traffic has another path.
 //
 // # Events

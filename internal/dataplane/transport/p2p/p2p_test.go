@@ -1,4 +1,4 @@
-package direct
+package p2p
 
 import (
 	"bytes"
@@ -20,7 +20,7 @@ import (
 
 const dialTimeout = 6 * time.Second // the path layer's
 
-var peerSettings = linksettings.DirectSettings(netip.MustParseAddr("10.0.0.2"))
+var peerSettings = linksettings.P2PSettings(netip.MustParseAddr("10.0.0.2"))
 
 func (e *end) dial(ctx context.Context) (transport.Link, error) {
 	ctx, cancel := context.WithTimeout(ctx, dialTimeout)

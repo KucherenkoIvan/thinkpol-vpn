@@ -1,4 +1,4 @@
-package direct
+package p2p
 
 import (
 	"bytes"
@@ -38,7 +38,7 @@ type socket struct {
 func (t *Transport) newSocket(ctx context.Context) (*socket, error) {
 	pc, err := t.open(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("direct: a socket: %w", err)
+		return nil, fmt.Errorf("p2p: a socket: %w", err)
 	}
 	s := &socket{BatchConn: pc, allowed: map[netip.AddrPort]bool{}}
 	s.ctx, s.cancel = context.WithCancel(context.Background())

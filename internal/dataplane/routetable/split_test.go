@@ -357,7 +357,7 @@ func TestDirectUpstreamsGetScopedRoutes(t *testing.T) {
 	}
 }
 
-// A direct way's address gets a route for the physical interface's sockets alone, with
+// A p2p link's address gets a route for the physical interface's sockets alone, with
 // each route scope, and nothing at all elsewhere.
 func TestLearnedAddressesGetScopedRoutes(t *testing.T) {
 	for _, scope := range []routetable.RouteScope{routetable.RouteScopeAll, routetable.RouteScopeOverlay} {
@@ -390,7 +390,7 @@ func TestLearnedAddressesGetScopedRoutes(t *testing.T) {
 // network each server gets a route for them alone; in mode tunnel the endpoints' own
 // routes are enough, but for a server that another interface than the default route's
 // reaches, or beside a VPN that has the default route. The resolver's upstream is a
-// server here, and so is a direct way's far end.
+// server here, and so is a p2p link's far end.
 func TestEndpointsGetScopedRoutes(t *testing.T) {
 	en1, vpn := home(), home()
 	en1.Physical = append([]netcfg.Route{{Dst: pfx("198.51.100.0/24"), Gateway: netip.MustParseAddr("10.0.0.1"), Interface: "en1"}}, en1.Physical...)

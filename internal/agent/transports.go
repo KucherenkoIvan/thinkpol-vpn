@@ -15,7 +15,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/netcfg"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/direct"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/p2p"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/program"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/reality"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/udp"
@@ -28,9 +28,9 @@ type TransportOptions struct {
 	// Options are config.json's options objects by transport name. A name that
 	// isn't the build's is a program's (program.Transport, not attached).
 	Options map[string]json.RawMessage
-	// Direct zero opens no direct way.
-	Direct direct.Options
-	Log    *slog.Logger
+	// P2P zero opens no p2p link.
+	P2P p2p.Options
+	Log *slog.Logger
 }
 
 // physicalControl has a device's links leave by the physical network, around the TUN
@@ -50,10 +50,10 @@ func physicalControl(network, address string, c syscall.RawConn) error {
 
 // Transports is the node's transport registry: every transport a map may name.
 func Transports(o TransportOptions) (*transport.Registry, error) {
-	if o.Direct.Listen == nil {
-		o.Direct.Listen = func(context.Context) (*net.UDPConn, error) { return nil, errNoDirectWays }
+	if o.P2P.Listen == nil {
+		o.P2P.Listen = func(context.Context) (*net.UDPConn, error) { return nil, errNoP2P }
 	}
-	all := []transport.Transport{udp.New(udp.Options{Control: o.Control}), reality.New(reality.Options{Control: o.Control, NotSentAuto: true, Log: o.Log}), direct.New(o.Direct)}
+	all := []transport.Transport{udp.New(udp.Options{Control: o.Control}), reality.New(reality.Options{Control: o.Control, NotSentAuto: true, Log: o.Log}), p2p.New(o.P2P)}
 	names := slices.Sorted(maps.Keys(o.Options))
 	for _, name := range names {
 		if !slices.ContainsFunc(all, func(t transport.Transport) bool { return t.Name() == name }) {

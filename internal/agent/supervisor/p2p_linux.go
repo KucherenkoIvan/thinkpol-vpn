@@ -10,29 +10,29 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/ipc"
 )
 
-// takeDirect passes a worker's request on to serveDirect.
-func (sn *session) takeDirect(m ipc.Message) error {
-	d, err := ipc.DecodeDirect(m)
+// takeP2P passes a worker's request on to serveP2P.
+func (sn *session) takeP2P(m ipc.Message) error {
+	d, err := ipc.DecodeP2P(m)
 	if err != nil {
 		return err
 	}
 	select {
-	case sn.directs <- d:
+	case sn.p2p <- d:
 		return nil
 	default:
-		return errors.New("requests for direct ways come faster than they are served")
+		return errors.New("requests for p2p links come faster than they are served")
 	}
 }
 
-// serveDirect is a goroutine of its own, since SetSpaces holds setMu while it waits
+// serveP2P is a goroutine of its own, since SetSpaces holds setMu while it waits
 // for workers to stop. What the process holds goes with it.
-func (sn *session) serveDirect() {
+func (sn *session) serveP2P() {
 	g := NewGrants(sn.sup.opts.now())
 	sn.w.setGrants(nil, g)
 	defer func() {
 		if sn.w.setGrants(g, nil) {
 			if err := sn.sup.followGrants(sn.w); err != nil {
-				sn.log.Error("taking back a worker's direct ways", "err", err)
+				sn.log.Error("taking back a worker's p2p links", "err", err)
 			}
 		}
 	}()
@@ -40,28 +40,28 @@ func (sn *session) serveDirect() {
 		select {
 		case <-sn.p.gone:
 			return
-		case d := <-sn.directs:
+		case d := <-sn.p2p:
 			if len(d.To) == 0 {
 				if sn.w.dropGrant(g, d.ID) {
 					if err := sn.sup.followGrants(sn.w); err != nil {
-						sn.log.Error("taking back a direct way", "err", err)
+						sn.log.Error("taking back a p2p link", "err", err)
 					}
 				}
 				continue
 			}
-			answer := ipc.Direct{ID: d.ID}
+			answer := ipc.P2P{ID: d.ID}
 			if err := sn.grant(g, d); err != nil {
 				answer.Why = err.Error()
-				sn.log.Debug("a direct way refused", "err", err)
+				sn.log.Debug("a p2p link refused", "err", err)
 			}
-			if m, err := ipc.DirectMessage(answer); err == nil {
+			if m, err := ipc.P2PMessage(answer); err == nil {
 				_ = sn.control.TrySend(m) // a full socket: the worker's attempt times out
 			}
 		}
 	}
 }
 
-func (sn *session) grant(g *Grants, d ipc.Direct) error {
+func (sn *session) grant(g *Grants, d ipc.P2P) error {
 	own, err := AttachedNetworks()
 	if err != nil {
 		return err
@@ -111,7 +111,7 @@ func (w *worker) learned() []Dial {
 	return slices.DeleteFunc(w.grants.Dials(), func(d Dial) bool { return w.dialsByExit(d.Address) })
 }
 
-// dialsByExit: a direct way there would show the other end this machine's own address.
+// dialsByExit: a p2p link there would show the other end this machine's own address.
 // The caller holds w.mu.
 func (w *worker) dialsByExit(to netip.AddrPort) bool {
 	return slices.Contains(w.dials, Dial{Address: netip.AddrPortFrom(to.Addr().Unmap(), to.Port()), Network: "udp", ByExitInterface: true})

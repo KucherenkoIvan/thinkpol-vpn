@@ -21,7 +21,7 @@ const (
 	homeRouterB = "home-router-b" // server-2's
 )
 
-// TestADirectWayBetweenHomes: device-a and server-2 (lab/maps/direct.yaml) are each
+// TestAP2PLinkBetweenHomes: device-a and server-2 (lab/maps/p2p.yaml) are each
 // behind a home router that lets in only what was sent to, with the kill switch on.
 // They find a way to each other, and a download goes by it and not through the relay;
 // nothing else of device-a's gets out to the address that it learned. Cut, the
@@ -30,12 +30,12 @@ const (
 // With one provider for both homes, its NAT doesn't turn the packets of one home to
 // its own address around to the other, so the way opens by the port that device-a's
 // router opens.
-func TestADirectWayBetweenHomes(t *testing.T) {
+func TestAP2PLinkBetweenHomes(t *testing.T) {
 	t.Parallel()
 	for _, providers := range []int{1, 2} {
 		t.Run(fmt.Sprint(providers, " providers"), func(t *testing.T) {
 			t.Parallel()
-			directWayBetweenHomes(t, providers == 1)
+			p2pLinkBetweenHomes(t, providers == 1)
 		})
 	}
 }
@@ -98,7 +98,7 @@ http {
 		router.Interface(outside), dev.IPv4(lab.NetDevices)))
 }
 
-func directWayBetweenHomes(t *testing.T, oneProvider bool) {
+func p2pLinkBetweenHomes(t *testing.T, oneProvider bool) {
 	l := homes(t, oneProvider)
 	routerA, routerB := l.Node(homeRouterA), l.Node(homeRouterB)
 	dev, relay, home, inet := l.Node(lab.DeviceA), l.Node(lab.Server1), l.Node(lab.Server2), l.Node(lab.Internet)
@@ -113,7 +113,7 @@ func directWayBetweenHomes(t *testing.T, oneProvider bool) {
 	inet.Start(t, "socat", "TCP-LISTEN:5001,reuseaddr,fork", fmt.Sprintf("SYSTEM:head -c %d /dev/zero", size))
 	waitListeners(t, inet, 5001, 1)
 
-	space := &m0Space{builder: inet, spec: "/src/lab/maps/direct.yaml", env: []string{"SERVER_1_IPV4=" + relay4.String()}}
+	space := &m0Space{builder: inet, spec: "/src/lab/maps/p2p.yaml", env: []string{"SERVER_1_IPV4=" + relay4.String()}}
 	inet.MustExec(t, "sh", "-ec", `mkdir -p /tmp/m0 && cd /tmp/m0
 		tpol-admin space keygen -out keys >/dev/null
 		thinkpol keygen -out keys server-1 server-2 device-a >/dev/null`)
@@ -128,7 +128,7 @@ func directWayBetweenHomes(t *testing.T, oneProvider bool) {
 	configure(t, dev, settings)
 	sent := routerA.Capture(t, fmt.Sprintf("src host %v and not host %v", dev.IPv4(lab.NetDevices), relay4))
 	startUp(t, dev)
-	waitStatusFor(t, dev, 2*time.Minute, nil, mapApplied(version), activeLink("direct"), health("ok"))
+	waitStatusFor(t, dev, 2*time.Minute, nil, mapApplied(version), activeLink("p2p"), health("ok"))
 
 	relayed := func() int {
 		n, err := strconv.Atoi(strings.TrimSpace(relay.MustExec(t, "cat", "/sys/class/net/"+relay.Interface(lab.NetServers)+"/statistics/rx_bytes")))
@@ -156,23 +156,23 @@ func directWayBetweenHomes(t *testing.T, oneProvider bool) {
 		from uint16
 		to   netip.AddrPort
 	}
-	packets, direct := map[way]int{}, way{}
+	packets, p2p := map[way]int{}, way{}
 	for _, p := range sent.Packets() {
 		if w := (way{p.SrcPort, netip.AddrPortFrom(p.Dst, p.DstPort)}); p.Network == lab.NetDevices && p.Proto == lab.ProtoUDP {
-			if packets[w]++; packets[w] > packets[direct] {
-				direct = w
+			if packets[w]++; packets[w] > packets[p2p] {
+				p2p = w
 			}
 		}
 	}
-	if packets[direct] < 100 {
-		t.Fatalf("no direct way in what device-a sent: %v", packets)
+	if packets[p2p] < 100 {
+		t.Fatalf("no p2p link in what device-a sent: %v", packets)
 	}
 	past := fmt.Sprintf("so-bindtodevice=%s", dev.Interface(lab.NetDevices))
 	others := [][]string{
-		{"ping", "-c", "2", "-W", "1", "-I", dev.Interface(lab.NetDevices), direct.to.Addr().String()},
-		{"sh", "-c", fmt.Sprintf("echo leak | socat - UDP:%v,%s", direct.to, past)},
-		{"sh", "-c", fmt.Sprintf("echo leak | socat - UDP:%v:53,%s", direct.to.Addr(), past)},
-		{"sh", "-c", fmt.Sprintf("echo leak | socat - TCP:%v,connect-timeout=2,%s", direct.to, past)},
+		{"ping", "-c", "2", "-W", "1", "-I", dev.Interface(lab.NetDevices), p2p.to.Addr().String()},
+		{"sh", "-c", fmt.Sprintf("echo leak | socat - UDP:%v,%s", p2p.to, past)},
+		{"sh", "-c", fmt.Sprintf("echo leak | socat - UDP:%v:53,%s", p2p.to.Addr(), past)},
+		{"sh", "-c", fmt.Sprintf("echo leak | socat - TCP:%v,connect-timeout=2,%s", p2p.to, past)},
 	}
 	leak := func() {
 		for _, args := range others {
@@ -190,22 +190,22 @@ func directWayBetweenHomes(t *testing.T, oneProvider bool) {
 	})
 	t.Logf("the relay carries the traffic %v after the cut", time.Since(cut))
 	waitStatus(t, dev, health("ok"), func(st nodeStatus) error {
-		if activeLink("direct")(st) == nil {
-			return errors.New("the direct way is still in use")
+		if activeLink("p2p")(st) == nil {
+			return errors.New("the p2p link is still in use")
 		}
 		return nil
 	})
 	routerB.MustExec(t, "nft", "delete", "table", "inet", "cut")
 	// A minute after an attempt that failed is the next.
 	lab.Eventually(t, 4*time.Minute, downloads)
-	t.Logf("the direct way is back %v after the cut", time.Since(cut))
+	t.Logf("the p2p link is back %v after the cut", time.Since(cut))
 
 	if err := sent.Complete(); err != nil {
 		t.Fatal(err)
 	}
 	leaked := func(packets []lab.Packet) (n int) {
 		for _, p := range packets {
-			if p.Network == lab.NetDevices && p.Dst == direct.to.Addr() && (p.Proto != lab.ProtoUDP || strings.HasPrefix(string(p.Payload), "leak")) {
+			if p.Network == lab.NetDevices && p.Dst == p2p.to.Addr() && (p.Proto != lab.ProtoUDP || strings.HasPrefix(string(p.Payload), "leak")) {
 				n++
 			}
 		}

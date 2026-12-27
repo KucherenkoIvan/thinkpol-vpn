@@ -1,4 +1,4 @@
-package direct
+package p2p
 
 import (
 	"context"
@@ -15,9 +15,9 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/linksettings"
 )
 
-const Name = linksettings.Direct
+const Name = linksettings.P2P
 
-// Request asks the far end for a direct way. It travels inside the tunnel.
+// Request asks the far end for a p2p link. It travels inside the tunnel.
 type Request struct {
 	Secret [32]byte // of this attempt only
 	Addrs  []netip.AddrPort
@@ -64,7 +64,7 @@ type Options struct {
 }
 
 // ErrNoTunnel is Ask's: an attempt that ends with it doesn't count as failed.
-var ErrNoTunnel = errors.New("direct: no way to the far end is open yet")
+var ErrNoTunnel = errors.New("p2p: no way to the far end is open yet")
 
 type Transport struct {
 	o   Options
@@ -115,7 +115,7 @@ func (t *Transport) Overhead(s transport.Shaping) int         { return t.udp.Ove
 func (t *Transport) CheckInbound(pl transport.PeerLink) error { return t.udp.CheckInbound(pl) }
 
 func (t *Transport) CheckEndpoint(endpoint string, cfg transport.DialConfig) error {
-	if _, err := linksettings.ParseDirectDial(endpoint, cfg.Credential, cfg.Settings); err != nil {
+	if _, err := linksettings.ParseP2PDial(endpoint, cfg.Credential, cfg.Settings); err != nil {
 		return err
 	}
 	return t.udp.CheckInbound(transport.PeerLink{Verifier: cfg.Credential, Shaping: cfg.Shaping})

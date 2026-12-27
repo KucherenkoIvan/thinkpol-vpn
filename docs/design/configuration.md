@@ -96,7 +96,7 @@ A server's:
 | `server.egress.dns_upstream` | list of `IP` or `IP:port` | `["192.0.2.53"]` | public resolvers | the exit's resolvers; asked by `server.egress.interface` when that is set, so one on the server's own network then doesn't answer |
 | `transports.reality` | object | `{}` | absent: forbidden | listing it allows `reality` |
 | `transports.udp` | object | `{}` | absent: forbidden | listing it allows `udp` |
-| `transports.direct` | object | `{}` | absent: forbidden | listing it allows `direct`, which the space's admin has to turn on for a link too |
+| `transports.p2p` | object | `{}` | absent: forbidden | listing it allows `p2p`, which the space's admin has to turn on for a link too |
 | `transports.<name>.program` | string | `"/var/lib/thinkpol/plugins/pigeon"` | none | written by `thinkpol plugin add`; makes `<name>`, any name but the built-in ones, a [plugin's](transports.md#transport-plugins) transport: the absolute path of its program, which only root can change, nor any directory it is in. The `-transports` flag lists the built-in ones alone. Linux only, and not with `server.isolation` `supervisor` |
 | `transports.<name>.redial` | `"off"` or object | `"off"` | `{ "min_wait": "2m", "max_attempts_h": 4 }` | core's; only `reality` can tell that a link is degraded: `min_wait` 10 s to 1 h, `max_attempts_h` 1 to 60 |
 | `transports.<name>.wakeup_limit_seconds` | int | `8` | the transport's: 0 for `udp` and `reality` | 0 to 30: how much longer than usual an answer may take before core counts the link as dead, and a dial as failed. A dead link is found that much later. Set it alike at both ends: with different values the end with the lower one closes links the other would keep |

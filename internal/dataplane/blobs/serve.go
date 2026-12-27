@@ -299,8 +299,8 @@ func (s *Service) serveConn(ctx context.Context, c net.Conn) {
 		s.serveWatch(ctx, c, remote, key, q)
 		return
 	}
-	if q, ok := decodeDirectRequest(b); ok {
-		s.serveDirect(ctx, c, key, q)
+	if q, ok := decodeP2PRequest(b); ok {
+		s.serveP2P(ctx, c, key, q)
 		return
 	}
 	req, rest, ok := s.findBlob(c, b)

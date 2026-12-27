@@ -21,14 +21,14 @@ import (
 // The worker reaches an address learned from a peer only while it is granted, at that
 // port and from its own, by the uplink although members leave by another interface;
 // and what a dead worker held is gone.
-func TestDirectWays(t *testing.T) {
+func TestP2PLinks(t *testing.T) {
 	needsLab(t)
 	for _, mode := range []supervisor.Isolation{supervisor.IsolationSupervisor, supervisor.IsolationContainer} {
-		t.Run(string(mode), func(t *testing.T) { testDirectWays(t, mode) })
+		t.Run(string(mode), func(t *testing.T) { testP2PLinks(t, mode) })
 	}
 }
 
-func testDirectWays(t *testing.T, mode supervisor.Isolation) {
+func testP2PLinks(t *testing.T, mode supervisor.Isolation) {
 	inet, _ := labInternet(t)
 	at, otherPort := listenIn(t, inet, probePort+1), listenIn(t, inet, probePort)
 	opts := exitInterfaceOptions(t, mode)
@@ -69,14 +69,14 @@ func testDirectWays(t *testing.T, mode supervisor.Isolation) {
 		"169.254.100.1:5000", "100.64.0.9:5000", metadata4.String() + ":5000", blockedPrivate.String() + ":53",
 	}
 	sends := []string{
-		learned.String() + "#direct",
+		learned.String() + "#p2p",
 		netip.AddrPortFrom(blockedPrivate, probePort).String() + "#other",
 	}
-	configure(append([]string{"direct=" + learned.String()}, sends...)...)
+	configure(append([]string{"p2p=" + learned.String()}, sends...)...)
 	worker := waitReady(t, s, space.ID)[0]
-	awaitLine(fmt.Sprintf("direct %v granted=true", learned))
+	awaitLine(fmt.Sprintf("p2p %v granted=true", learned))
 	supervisor.Await(t, 10*time.Second, "the worker at the learned address", func() error {
-		if !at.from(upRoot4, tagged("direct")) {
+		if !at.from(upRoot4, tagged("p2p")) {
 			return errors.New("not yet")
 		}
 		return nil
@@ -113,17 +113,17 @@ func testDirectWays(t *testing.T, mode supervisor.Isolation) {
 
 	var asks []string
 	for _, a := range refused {
-		asks = append(asks, "direct="+a)
+		asks = append(asks, "p2p="+a)
 	}
 	chain := map[supervisor.Isolation]string{supervisor.IsolationSupervisor: "space_out", supervisor.IsolationContainer: "worker_out"}[mode]
 	before = dropped(t, chain)
 	configure(append(asks, sends...)...)
 	for _, a := range refused {
-		awaitLine(fmt.Sprintf("direct %s granted=false", a))
+		awaitLine(fmt.Sprintf("p2p %s granted=false", a))
 	}
-	count := at.count(tagged("direct"))
+	count := at.count(tagged("p2p"))
 	awaitDrops(t, chain, before, 20)
-	if n := at.count(tagged("direct")); n != count {
+	if n := at.count(tagged("p2p")); n != count {
 		t.Errorf("%d packets left for the address after it was given back", n-count)
 	}
 	if n := at.count(tagged("member")); n > 0 {
@@ -143,7 +143,7 @@ func testDirectWays(t *testing.T, mode supervisor.Isolation) {
 	// What a later map has a link dial by the exit interface goes by that alone, and
 	// isn't granted again, nor what is asked for with it.
 	public := netip.AddrPortFrom(internet4, probePort+1)
-	granted := []string{"direct=" + public.String(), public.String() + "#public"}
+	granted := []string{"p2p=" + public.String(), public.String() + "#public"}
 	configure(granted...)
 	arrive(at, "the worker at a public address", "public", 1)
 	space.Dials = []supervisor.Dial{{Address: public, Network: "udp", ByExitInterface: true}}
@@ -154,8 +154,8 @@ func testDirectWays(t *testing.T, mode supervisor.Isolation) {
 	if n := at.count(tagged("public")); n != count {
 		t.Errorf("%d packets to a dial by the interface left by the uplink", n-count)
 	}
-	configure(fmt.Sprintf("direct=%v,%v", learned, public))
-	awaitLine(fmt.Sprintf("direct %v,%v granted=false", learned, public))
+	configure(fmt.Sprintf("p2p=%v,%v", learned, public))
+	awaitLine(fmt.Sprintf("p2p %v,%v granted=false", learned, public))
 	space.Dials = nil
 
 	// Without the uplink's route the rest of the routing has the exit interface's; a
@@ -172,7 +172,7 @@ func testDirectWays(t *testing.T, mode supervisor.Isolation) {
 		}
 	}
 
-	configure("direct=" + learned.String())
+	configure("p2p=" + learned.String())
 	holds := func() bool { return strings.Contains(nftTable(t)+exitRouting(t), learned.Addr().String()) }
 	supervisor.PollKernel(t, 10*time.Second, "the grant", func() error {
 		if !holds() {
