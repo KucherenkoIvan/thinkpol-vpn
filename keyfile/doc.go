@@ -13,4 +13,6 @@
 // and `tpol-admin space keygen` (thinkpol-admin) a space's. The node reads
 // node.key and space.pub with internal/agent's own reader; the map builder in
 // thinkpol-admin reads the rest.
+//
+//archcheck:ports-only tpol-admin imports it too
 package keyfile
