@@ -37,3 +37,4 @@ A member of the group without root quits with the kill switch on: the internet w
 - 2026-12-27 created in backlog
 - 2026-12-27 backlog → in-progress — owner: agent-quit, branch: tp-373-quit-and-start
 - 2026-12-27 built; the labs haven't run yet: `TestKillSwitchUnderSystemd` (its new part `quit`), `TestServiceUnderSystemd`, `TestServiceUninstallAfterAServerCrash`, `TestRollback*`. launchd and Windows are the owner's device steps.
+- 2026-12-27 in-progress → review — branch: desktop-lab, joined with TP-371 and TP-372. The lab shows every line of "Done when" on Linux (`TestKillSwitchUnderSystemd/quit`, a killed agent in `TestServiceUnderSystemd`) and found no mistake; the quit is now checked for any firewall table of ours. Not checked: launchd and Windows, the owner's device steps

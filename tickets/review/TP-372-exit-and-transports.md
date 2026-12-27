@@ -38,3 +38,4 @@ In the lab, a connected device with two exits switches between them by the call 
 - 2026-12-27 backlog → in-progress — owner: agent-exit, branch: tp-372-exit-and-transports
 - 2026-12-27 built in thinkpol-vpn and thinkpol-admin, both on this branch; `TestAMemberPicksTheExitAndTheTransport` is written and compiles, not yet run in the lab
 - 2026-12-27 one review by two reviewers. `Status.exit` now follows the rules in force, so it is empty where they send the internet around the tunnel; the lab's map names its space, without which no server has a name
+- 2026-12-27 in-progress → review — branch: desktop-lab, joined with TP-371 and TP-373. The lab shows every line of "Done when" (`TestAMemberPicksTheExitAndTheTransport`) and found no mistake

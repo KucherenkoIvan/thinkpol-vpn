@@ -37,3 +37,4 @@ In the lab, a connected device goes from Tunnel to LAN and back, by the call alo
 - 2026-12-27 created in backlog
 - 2026-12-27 backlog → in-progress — owner: agent-mode, branch: tp-371-mode-and-addresses
 - 2026-12-27 built and reviewed; the lab still to run: `TestTheModeAndAddressesChangeByACallAlone` (new), and what this touches: `TestOverlayRoutesLeaveTheRestToAnotherVPN`, `TestKillSwitchUnderSystemd`, `TestAMachineJoinsByALink`, `TestTheAdminAppPublishes`, `TestRouteTableSendsOnlyDirectAroundTheTunnel`, `TestLocalAPI` and the rollback tests
+- 2026-12-27 in-progress → review — branch: desktop-lab, joined with TP-372 and TP-373. The lab shows every line of "Done when" (`TestTheModeAndAddressesChangeByACallAlone`) and found no mistake in the product, one in that test. Not checked: macOS and Windows
