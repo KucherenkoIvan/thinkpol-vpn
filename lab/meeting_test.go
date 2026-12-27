@@ -71,6 +71,10 @@ func TestMachinesMeetWithoutTheirServers(t *testing.T) {
 	for _, p := range up {
 		_ = p.Stop()
 	}
+	for _, n := range []*lab.Node{home, dev} { // DEBUG
+		out, err := execRead(n, 5*time.Second, "cat", "/var/lib/thinkpol/space/p2p.json")
+		t.Log(n.Name, out, err)
+	}
 	again := time.Now()
 	for _, n := range []*lab.Node{home, dev} {
 		startUp(t, n)
@@ -121,7 +125,7 @@ func meetingSpace(t *testing.T, l *lab.Lab, more string) []*lab.Process {
 		space.install(t, n, n.Name, envelope)
 	}
 	configure(t, relay, allowed)
-	configure(t, home, allowed)
+	configure(t, home, allowed, `{"log_level": "debug"}`)
 	configure(t, dev, `{"log_level": "debug", "device": {"defaults": {"kill_switch": true}}}`)
 	startUp(t, relay)
 	up := []*lab.Process{startUp(t, home), startUp(t, dev)}
