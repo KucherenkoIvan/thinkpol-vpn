@@ -1,0 +1,216 @@
+package program_test
+
+import (
+	"context"
+	"errors"
+	"net"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"google.golang.org/grpc"
+
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/program"
+	pluginv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/plugin/v1"
+)
+
+// badPrograms is testdata/bad under each name.
+func badPrograms(t *testing.T, names ...string) map[string]string {
+	t.Helper()
+	built := buildFrom(t, "./testdata/bad", "bad")
+	paths := map[string]string{}
+	for _, name := range names {
+		paths[name] = filepath.Join(filepath.Dir(built), name)
+		if err := os.Link(built, paths[name]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return paths
+}
+
+func TestProgramThatDoesNotServe(t *testing.T) {
+	t.Parallel()
+	want := map[string]program.Reason{
+		"exits": program.NoStart, "talks": program.NoStart, "serves-tcp": program.NoStart, "other-version": program.NoStart,
+		"freezes": program.NoAnswer,
+	}
+	paths := badPrograms(t, "exits", "talks", "serves-tcp", "other-version", "freezes")
+	for name, reason := range want {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			p := newProgram(t, paths[name])
+			err := p.Run(t.Context(), func(program.Dial, *pluginv1.DescribeResponse) error { t.Error("it counted as running"); return nil })
+			var ended *program.EndError
+			if !errors.As(err, &ended) || ended.Reason != reason {
+				t.Fatalf("ended with %v, want reason %s", err, reason)
+			}
+			if left, _ := os.ReadDir(p.Dir); len(left) > 0 {
+				t.Errorf("left %v", left)
+			}
+		})
+	}
+}
+
+// A stop doesn't wait for a program that has still not started.
+func TestStopDuringTheStart(t *testing.T) {
+	t.Parallel()
+	p := newProgram(t, badPrograms(t, "never-starts")["never-starts"])
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	began := time.Now()
+	_ = p.Run(ctx, func(program.Dial, *pluginv1.DescribeResponse) error { t.Error("it counted as running"); return nil })
+	if took := time.Since(began); took > 5*time.Second {
+		t.Errorf("it took %v", took)
+	}
+}
+
+// A stop leaves a program the time to end its links in its own way.
+func TestStopLetsTheLinksEnd(t *testing.T) {
+	t.Parallel()
+	p := newProgram(t, badPrograms(t, "says-goodbye")["says-goodbye"])
+	tr := program.New("tested")
+	goodbye := filepath.Join(t.TempDir(), "goodbye")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	_ = p.Run(ctx, func(dial program.Dial, _ *pluginv1.DescribeResponse) error {
+		defer cancel()
+		c, err := dial()
+		if err == nil {
+			err = tr.Attach(ctx, c)
+		}
+		if err == nil {
+			_, err = tr.Dial(ctx, "", transport.DialConfig{Settings: []byte(goodbye)})
+		}
+		if err != nil {
+			t.Error(err)
+		}
+		return err
+	})
+	if _, err := os.Stat(goodbye); err != nil {
+		t.Error(err)
+	}
+}
+
+// takesOne is a program that takes one call at a time.
+type takesOne struct {
+	pluginv1.UnimplementedTransportServiceServer
+}
+
+func (takesOne) Describe(context.Context, *pluginv1.DescribeRequest) (*pluginv1.DescribeResponse, error) {
+	return &pluginv1.DescribeResponse{}, nil
+}
+
+func (takesOne) Link(stream pluginv1.TransportService_LinkServer) error {
+	_ = stream.Send(&pluginv1.LinkResponse{})
+	<-stream.Context().Done()
+	return nil
+}
+
+func TestDialEndsWhenTheProgramTakesNoMoreCalls(t *testing.T) {
+	t.Parallel()
+	dir, err := os.MkdirTemp("", "tp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	l, err := net.Listen("unix", filepath.Join(dir, "s"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := grpc.NewServer(grpc.MaxConcurrentStreams(1))
+	pluginv1.RegisterTransportServiceServer(s, takesOne{})
+	go func() { _ = s.Serve(l) }()
+	t.Cleanup(s.Stop)
+	c, err := net.Dial("unix", l.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr := program.New("tested")
+	if err := tr.Attach(t.Context(), c); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { tr.Detach(errors.New("done")) })
+	if _, err := tr.Dial(t.Context(), "", transport.DialConfig{}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	if _, err := tr.Dial(ctx, "", transport.DialConfig{}); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("%v, want the dial's own deadline", err)
+	}
+}
+
+// Its links end with it, dials say why until the next start, and then work.
+func TestCrashedProgramIsStartedAgain(t *testing.T) {
+	t.Parallel()
+	p := newProgram(t, badPrograms(t, "crashes")["crashes"])
+	tr := program.New("tested")
+	ctx, cancel := context.WithCancel(t.Context())
+	ups, downs, kept := make(chan struct{}, 8), make(chan error, 8), make(chan struct{})
+	go func() {
+		defer close(kept)
+		p.Keep(ctx, func(dial program.Dial, _ *pluginv1.DescribeResponse) error {
+			c, err := dial()
+			if err == nil {
+				err = tr.Attach(ctx, c)
+			}
+			if err == nil {
+				ups <- struct{}{}
+			}
+			return err
+		}, func(why error) {
+			tr.Detach(why)
+			downs <- why
+		})
+	}()
+	defer func() { cancel(); <-kept }()
+	for range 2 {
+		<-ups
+		l, err := tr.Dial(ctx, "192.0.2.1:1", transport.DialConfig{Credential: []byte("x")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := l.WritePacket([]byte("now")); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := l.ReadPacket(make([]byte, transport.MaxPacketSize)); !errors.Is(err, net.ErrClosed) {
+			t.Fatalf("a link of a crashed program: %v, want net.ErrClosed", err)
+		}
+		var ended *program.EndError
+		if why := <-downs; !errors.As(why, &ended) || ended.Reason != program.Exited {
+			t.Fatalf("down because of %v, want reason %s", why, program.Exited)
+		}
+		if _, err := tr.Dial(ctx, "192.0.2.1:1", transport.DialConfig{}); !errors.As(err, &ended) {
+			t.Fatalf("a dial between two starts: %v, want what ended the program", err)
+		}
+	}
+}
+
+// A flood stops at what core holds of a link nobody reads, and the program still answers.
+func TestFloodIsHeldBack(t *testing.T) {
+	t.Parallel()
+	tr := run(t, badPrograms(t, "floods")["floods"])
+	var links []transport.Link
+	for range 4 {
+		l, err := tr.Dial(t.Context(), "192.0.2.1:1", transport.DialConfig{Credential: []byte("x")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		links = append(links, l)
+	}
+	buf := make([]byte, transport.MaxPacketSize)
+	for _, l := range links { // each link has its share while the ones before it stay unread
+		for range 100 {
+			if _, err := l.ReadPacket(buf); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for _, l := range links {
+		if err := l.Close(); err != nil {
+			t.Error(err)
+		}
+	}
+}

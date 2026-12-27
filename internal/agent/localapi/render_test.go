@@ -29,7 +29,7 @@ func TestTheSplitTunnelLineSaysWhetherItIsEnforced(t *testing.T) {
 			"split tunnel:\toff (unavailable in this space: failing closed)\n"},
 		{"overlay only", &localapiv1.Status{SplitTunnel: "off", SplitTunnelUnavailable: true, DataPlane: &localapiv1.DataPlane{}, RouteScope: localapiv1.RouteScope_ROUTE_SCOPE_OVERLAY},
 			"split tunnel:\toff (doesn't apply: this device routes the overlay alone)\n" +
-				"routes:\toverlay only (the other nodes' addresses; everything else follows the system's routing and resolves direct; no kill switch or IPv6 guard)\n"},
+				"routes:\toverlay only (the other nodes' addresses; everything else follows the system's routing and resolves direct; the kill switch isn't applied and there is no IPv6 guard)\n"},
 		{"all routes", &localapiv1.Status{SplitTunnel: "space", RulesEnforced: true, DataPlane: &localapiv1.DataPlane{}, RouteScope: localapiv1.RouteScope_ROUTE_SCOPE_ALL}, "split tunnel:\tspace\n"},
 	} {
 		var b strings.Builder
@@ -52,5 +52,59 @@ func TestTheStatusOfAMachineInNoSpaceShowsNoSpaceOfZeros(t *testing.T) {
 		if strings.Contains(b.String(), "map version") || strings.Contains(b.String(), st.SpaceId) {
 			t.Errorf("%s:\n%s", problem, b.String())
 		}
+	}
+}
+
+func TestPluginsAreListedWithTheLinksThatUseThem(t *testing.T) {
+	links := func(up ...bool) (ls []*localapiv1.Link) {
+		for _, u := range up {
+			ls = append(ls, &localapiv1.Link{Transport: "pigeon", Up: u}, &localapiv1.Link{Transport: "udp", Up: true})
+		}
+		return ls
+	}
+	st := &localapiv1.Status{
+		Programs: []*localapiv1.TransportProgram{{Transport: "gone", Version: "1", State: "running"}, {Transport: "owl", State: "exited"}, {Transport: "pigeon", Version: "7", State: "running"}},
+		DataPlane: &localapiv1.DataPlane{
+			Peers:     []*localapiv1.Peer{{NodeId: "1", Name: "server"}},
+			Neighbors: []*localapiv1.Neighbor{{NodeId: "1", Links: links(true)}, {NodeId: "2", Links: links(true)}, {NodeId: "3", Links: links(false)}},
+		},
+	}
+	if nodes, known := LinksOver(st, "pigeon"); !known || strings.Join(nodes, " ") != "server 2" {
+		t.Errorf("links over pigeon: %v, %v", nodes, known)
+	}
+	if _, known := LinksOver(&localapiv1.Status{}, "pigeon"); known {
+		t.Error("the links of a worker that isn't ready are known")
+	}
+	row := func(installed map[string]string, st *localapiv1.Status, name string) []string {
+		t.Helper()
+		var b strings.Builder
+		if err := WritePlugins(&b, installed, st); err != nil {
+			t.Fatal(err)
+		}
+		for l := range strings.Lines(b.String()) {
+			if f := strings.Fields(l); f[0] == name {
+				return f
+			}
+		}
+		t.Fatalf("no %s in\n%s", name, b.String())
+		return nil
+	}
+	installed := map[string]string{"owl": "/owl", "pigeon": "/pigeon", "raven": "/raven"}
+	if got := strings.Join(row(installed, st, "pigeon"), " "); got != "pigeon 7 running 2" {
+		t.Error(got)
+	}
+	if got := row(installed, st, "owl"); !strings.Contains(strings.Join(got, " "), "exited") {
+		t.Error(got)
+	}
+	for _, name := range []string{"gone", "raven"} { // not yet as the config says
+		if got := row(installed, st, name); !strings.Contains(strings.Join(got, " "), "restarts") {
+			t.Error(got)
+		}
+	}
+	if got := strings.Join(row(nil, st, "gone"), " "); got != "gone 1 running 0" {
+		t.Errorf("a user who can't read the config: %s", got)
+	}
+	if got := row(installed, nil, "pigeon"); got[len(got)-1] != "unknown" {
+		t.Error(got)
 	}
 }

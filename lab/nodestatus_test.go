@@ -117,6 +117,11 @@ type nodeStatus struct {
 			Item   string `json:"item"`
 			Reason string `json:"reason"`
 		} `json:"not_allowed"`
+		// ProgramsDown are the transports whose program doesn't run.
+		ProgramsDown []struct {
+			Item   string `json:"item"`
+			Reason string `json:"reason"`
+		} `json:"programs_down"`
 	} `json:"health"`
 	Reach *struct {
 		RelaysUp int    `json:"relays_up"`
@@ -158,6 +163,14 @@ type nodeStatus struct {
 	KillSwitch struct {
 		LANSubnets []netip.Prefix `json:"lan_subnets"`
 	} `json:"kill_switch"`
+	Exits []struct {
+		Name string `json:"name"`
+	} `json:"exits"`
+	Exit   string `json:"exit"`
+	Relays []struct {
+		NodeID string `json:"node_id"`
+		Name   string `json:"name"`
+	} `json:"relays"`
 	SchemaVersion int `json:"schema_version"`
 
 	raw string

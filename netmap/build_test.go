@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"errors"
 	"net/netip"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -142,6 +144,7 @@ func TestBuildRejectsInvalidContents(t *testing.T) {
 		{"transport name starts with a digit", entry(func(s *Section) { s.Node.Listeners[0].Transport = "4udp" })},
 		{"long transport name", entry(func(s *Section) { s.Node.Listeners[0].Transport = string(bytes.Repeat([]byte("a"), 33)) })},
 		{"listener without address", entry(func(s *Section) { s.Node.Listeners[0].Address = netip.AddrPort{} })},
+		{"reality listener without address", entry(func(s *Section) { s.Node.Listeners[0] = Listener{Transport: "reality"} })},
 		{"listener port zero", entry(func(s *Section) { s.Node.Listeners[0].Address = netip.MustParseAddrPort("0.0.0.0:0") })},
 		{"listener with a zone", entry(func(s *Section) { s.Node.Listeners[0].Address = netip.MustParseAddrPort("[fe80::1%eth0]:4500") })},
 		{"listener on IPv4-mapped IPv6", entry(func(s *Section) { s.Node.Listeners[0].Address = netip.MustParseAddrPort("[::ffff:192.0.2.1]:4500") })},
@@ -223,6 +226,9 @@ func TestBuildRejectsInvalidContents(t *testing.T) {
 		{"endpoint without address", device(func(s *Section) {
 			s.Links[0] = Link{Peer: s.Links[0].Peer, Endpoints: []Endpoint{{Transport: "udp", Credential: []byte{1}}}}
 		})},
+		{"reality endpoint without address", device(func(s *Section) {
+			s.Links[0] = Link{Peer: s.Links[0].Peer, Endpoints: []Endpoint{{Transport: "reality", Credential: []byte{1}}}}
+		})},
 		{"endpoint to an unspecified address", device(func(s *Section) {
 			s.Links[0] = Link{Peer: s.Links[0].Peer, Endpoints: []Endpoint{{Transport: "udp", Address: netip.MustParseAddrPort("0.0.0.0:4500"), Credential: []byte{1}}}}
 		})},
@@ -246,6 +252,17 @@ func TestBuildRejectsInvalidContents(t *testing.T) {
 			e := s.Links[0].Endpoints[0]
 			e.Shaping = []byte{0x0a, 0x04, 0x08, 0x80, 0x02, 0x08} // buckets: 256, then a truncated size
 			s.Links[0] = Link{Peer: s.Links[0].Peer, Endpoints: []Endpoint{e}}
+		})},
+		{"link of fallbacks only", device(func(s *Section) {
+			s.Links[0].Endpoints = slices.Clone(s.Links[0].Endpoints[:1])
+			s.Links[0].Endpoints[0].FallbackOnly = true
+		})},
+		{"endpoint after a fallback", device(func(s *Section) {
+			es := slices.Clone(s.Links[0].Endpoints)
+			es = append(es, es[1])
+			es[2].Address = netip.MustParseAddrPort("192.0.2.77:443")
+			es[2].FallbackOnly = false
+			s.Links[0].Endpoints = es
 		})},
 		// peers
 		{"peer is self", device(func(s *Section) { s.Peers[0].ID = s.Node.ID })},
@@ -295,6 +312,8 @@ func TestBuildRejectsInvalidContents(t *testing.T) {
 		{"two chains to one exit", device(func(s *Section) { s.Chains = append(s.Chains, Chain{Name: "nl2", Exit: exitID}) })},
 		{"preset domestic without a blob", device(func(s *Section) { s.Presets.Domestic = "de" })},
 		{"preset chain unknown", device(func(s *Section) { s.Presets.Chain = "de" })},
+		{"exit offered is no chain", device(func(s *Section) { s.Presets.Exits = []string{"nl", "de"} })},
+		{"exit offered twice", device(func(s *Section) { s.Presets.Exits = []string{"nl", "nl"} })},
 		{"two geoip blobs with one name", device(func(s *Section) {
 			s.Blobs = append(s.Blobs, BlobRef{Kind: BlobGeoIP, SHA256: testGeoSite.SHA256, Size: testGeoSite.Size, Name: "ru"})
 		})},
@@ -331,6 +350,46 @@ func TestBuildRejectsInvalidContents(t *testing.T) {
 	}
 	if _, err := Build(f.signing, f.contents); err != nil {
 		t.Fatalf("control: the unmodified contents fail: %v", err)
+	}
+}
+
+// A transport that needs no address does without, in a device's map and in a
+// server's, but a wrong address stays wrong. A server hidden from devices that is
+// linked so hides no other.
+func TestATransportMayHaveNoAddress(t *testing.T) {
+	build := func(at string, address netip.AddrPort) error {
+		f := newFixture(t, 2, 2) // 0 entry (ingress on), 1 exit (ingress off), 2 and 3 devices
+		e := Endpoint{Transport: "pigeon", Address: address, Credential: []byte{1}, Settings: []byte("the pigeon's own"), FallbackOnly: true}
+		entry, device := &f.contents.Recipients[0].Section, &f.contents.Recipients[2].Section
+		if at != "endpoint" {
+			entry.Node.Listeners = append(entry.Node.Listeners, Listener{Transport: e.Transport, Address: address, Settings: e.Settings})
+		}
+		if at != "listener" {
+			entry.Links[0].Endpoints = append(entry.Links[0].Endpoints, e)
+			device.Links[0].Endpoints = append(device.Links[0].Endpoints, e)
+		}
+		m, err := Build(f.signing, f.contents)
+		if err != nil {
+			return err
+		}
+		s, err := f.verify(t, m).Open(f.keys[2])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := s.Links[0].Endpoints; at != "listener" && !reflect.DeepEqual(got[len(got)-1], e) {
+			t.Errorf("read %+v, want %+v", got[len(got)-1], e)
+		}
+		return nil
+	}
+	if err := build("both", netip.AddrPort{}); err != nil {
+		t.Error(err)
+	}
+	for _, bad := range []string{"192.0.2.1:0", "[fe80::1%eth0]:4500", "[::ffff:192.0.2.1]:4500"} {
+		for _, at := range []string{"endpoint", "listener"} {
+			if err := build(at, netip.MustParseAddrPort(bad)); !errors.Is(err, ErrInvalidContents) {
+				t.Errorf("%s at %s: %v, want ErrInvalidContents", at, bad, err)
+			}
+		}
 	}
 }
 

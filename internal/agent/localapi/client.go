@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"math"
 	"net"
+	"slices"
 	"syscall"
 	"time"
 
@@ -105,6 +106,12 @@ func (c *Client) Disconnect(ctx context.Context) (*localapiv1.Status, error) {
 	return sanitized(resp).GetStatus(), nil
 }
 
+// Quit returns once traffic goes direct and the service is about to end.
+func (c *Client) Quit(ctx context.Context) error {
+	_, err := c.api.Quit(ctx, &localapiv1.QuitRequest{})
+	return c.explain(err)
+}
+
 func (c *Client) Spaces(ctx context.Context) ([]*localapiv1.Space, error) {
 	resp, err := c.api.ListSpaces(ctx, &localapiv1.ListSpacesRequest{})
 	if err != nil {
@@ -152,19 +159,36 @@ func (c *Client) SetSplitTunnel(ctx context.Context, splitTunnel string) (*local
 	return sanitized(resp).GetStatus(), nil
 }
 
+func (c *Client) SetExit(ctx context.Context, exit string) (*localapiv1.Status, error) {
+	resp, err := c.api.SetExit(ctx, &localapiv1.SetExitRequest{Exit: exit})
+	if err != nil {
+		return nil, c.explain(err)
+	}
+	return sanitized(resp).GetStatus(), nil
+}
+
+func (c *Client) SetTransport(ctx context.Context, nodeID, transport string) (*localapiv1.Status, error) {
+	resp, err := c.api.SetTransport(ctx, &localapiv1.SetTransportRequest{NodeId: nodeID, Transport: transport})
+	if err != nil {
+		return nil, c.explain(err)
+	}
+	return sanitized(resp).GetStatus(), nil
+}
+
 // ConnectOnBoot fails with ErrServerMode on a server.
 func (c *Client) ConnectOnBoot(ctx context.Context) (bool, error) {
-	st, err := c.deviceStatus(ctx)
+	st, err := c.DeviceStatus(ctx)
 	return st.GetConnectOnBoot(), err
 }
 
 // SplitTunnel fails with ErrServerMode on a server.
 func (c *Client) SplitTunnel(ctx context.Context) (string, error) {
-	st, err := c.deviceStatus(ctx)
+	st, err := c.DeviceStatus(ctx)
 	return st.GetSplitTunnel(), err
 }
 
-func (c *Client) deviceStatus(ctx context.Context) (*localapiv1.Status, error) {
+// DeviceStatus fails with ErrServerMode on a server.
+func (c *Client) DeviceStatus(ctx context.Context) (*localapiv1.Status, error) {
 	st, err := c.Status(ctx)
 	if err != nil {
 		return nil, err
@@ -185,7 +209,7 @@ func (c *Client) SetConnectOnBoot(ctx context.Context, on bool) (*localapiv1.Sta
 
 // KillSwitch fails with ErrServerMode on a server.
 func (c *Client) KillSwitch(ctx context.Context) (*localapiv1.KillSwitch, error) {
-	st, err := c.deviceStatus(ctx)
+	st, err := c.DeviceStatus(ctx)
 	return st.GetKillSwitch(), err
 }
 
@@ -203,6 +227,55 @@ func (c *Client) SetAllowLAN(ctx context.Context, on bool) (*localapiv1.Status, 
 		return nil, c.explain(err)
 	}
 	return sanitized(resp).GetStatus(), nil
+}
+
+// RouteScope fails with ErrServerMode on a server.
+func (c *Client) RouteScope(ctx context.Context) (localapiv1.RouteScope, error) {
+	st, err := c.DeviceStatus(ctx)
+	return st.GetRouteScope(), err
+}
+
+func (c *Client) SetRouteScope(ctx context.Context, scope localapiv1.RouteScope) (*localapiv1.Status, error) {
+	resp, err := c.api.SetRouteScope(ctx, &localapiv1.SetRouteScopeRequest{RouteScope: scope})
+	if err != nil {
+		return nil, c.explain(err)
+	}
+	return sanitized(resp).GetStatus(), nil
+}
+
+// AddressRules fails with ErrServerMode on a server.
+func (c *Client) AddressRules(ctx context.Context) ([]*localapiv1.AddressRule, error) {
+	st, err := c.DeviceStatus(ctx)
+	return st.GetAddressRules(), err
+}
+
+func (c *Client) SetAddressRules(ctx context.Context, own []*localapiv1.AddressRule) (*localapiv1.Status, error) {
+	resp, err := c.api.SetAddressRules(ctx, &localapiv1.SetAddressRulesRequest{Rules: own})
+	if err != nil {
+		return nil, c.explain(err)
+	}
+	return sanitized(resp).GetStatus(), nil
+}
+
+// ChangeAddressRule gives prefix another action, or none (unspecified). The rule
+// goes before the first that holds its prefix, so that it decides.
+func ChangeAddressRule(own []*localapiv1.AddressRule, prefix string, a localapiv1.AddressAction) ([]*localapiv1.AddressRule, error) {
+	p, err := parsePrefix(prefix)
+	if err != nil {
+		return nil, &clientError{refusalMsg(ErrBadAddressRule, ""), ErrBadAddressRule}
+	}
+	own = slices.DeleteFunc(slices.Clone(own), func(r *localapiv1.AddressRule) bool { return r.GetPrefix() == p.String() })
+	if a == localapiv1.AddressAction_ADDRESS_ACTION_UNSPECIFIED {
+		return own, nil
+	}
+	at := slices.IndexFunc(own, func(r *localapiv1.AddressRule) bool {
+		o, err := parsePrefix(r.GetPrefix())
+		return err == nil && o.Bits() <= p.Bits() && o.Contains(p.Addr())
+	})
+	if at < 0 {
+		at = len(own)
+	}
+	return slices.Insert(own, at, &localapiv1.AddressRule{Prefix: p.String(), Action: a}), nil
 }
 
 // TailLogs calls fn with the last lines (0: the service's default), then, when
@@ -240,12 +313,14 @@ type clientError struct {
 func (e *clientError) Error() string { return e.msg }
 func (e *clientError) Unwrap() error { return e.err }
 
+const downHint = "`thinkpol start` starts it; if it doesn't stay up, " + agent.ConfigCheckHint
+
 func dialError(path string, err error) error {
 	switch {
 	case errors.Is(err, fs.ErrPermission):
 		return &clientError{fmt.Sprintf("%s (%s)", refusalMsg(ErrPermissionDenied, ""), path), ErrPermissionDenied}
 	case errors.Is(err, fs.ErrNotExist), errors.Is(err, syscall.ECONNREFUSED):
-		return &clientError{fmt.Sprintf("%s (nothing listens at %s): %s", refusalMsg(ErrServiceDown, ""), path, agent.ConfigCheckHint), ErrServiceDown}
+		return &clientError{fmt.Sprintf("%s (nothing listens at %s): %s", refusalMsg(ErrServiceDown, ""), path, downHint), ErrServiceDown}
 	}
 	return fmt.Errorf("connecting to the local API at %s: %w", path, err)
 }
@@ -266,7 +341,7 @@ func (c *Client) explain(err error) error {
 	if st, ok := status.FromError(err); ok {
 		if st.Code() == codes.Unavailable {
 			// It answered Dial and is gone now.
-			return &clientError{refusalMsg(ErrServiceDown, "") + ": " + agent.ConfigCheckHint, ErrServiceDown}
+			return &clientError{refusalMsg(ErrServiceDown, "") + ": " + downHint, ErrServiceDown}
 		}
 		return fmt.Errorf("%s: %s", st.Code(), agent.Sanitize(st.Message()))
 	}

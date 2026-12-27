@@ -57,6 +57,7 @@ func testHost() Host {
 			},
 			Subnets:       func() []netip.Prefix { return nil },
 			NewKillSwitch: (&memKillSwitches{}).new,
+			PassUsers:     func([]uint32) error { return nil },
 		},
 	}
 }
@@ -145,7 +146,7 @@ func TestTransportsMarkSocketsPerMode(t *testing.T) {
 			plat := testPlatform()
 			plat.Transports = asks.transports(reg)
 			cfg := testConfig(s.nodeDir(t, tc.keys, 1))
-			cfg.Mode, cfg.RouteScope = tc.mode, tc.scope
+			cfg.Mode, cfg.Defaults.RouteScope = tc.mode, tc.scope
 			cfg.TransportOptions = map[string]json.RawMessage{"udp": json.RawMessage(`{"max_send_mtu":1400}`)}
 			n, err := Prepare(cfg, Logs{}, plat)
 			if err != nil {
@@ -159,11 +160,18 @@ func TestTransportsMarkSocketsPerMode(t *testing.T) {
 			} else if err != nil {
 				t.Fatal(err)
 			}
-			want := TransportOptions{MarkSockets: tc.mark, Options: cfg.TransportOptions}
+			want := TransportOptions{Options: cfg.TransportOptions}
 			if asks.unloggedCalls() != 0 {
 				t.Error("transports asked for without the node's logger")
 			}
-			if got := asks.got(); !reflect.DeepEqual(got, []TransportOptions{want}) {
+			got := asks.got()
+			for i := range got {
+				if got[i].MarkSockets() != tc.mark {
+					t.Errorf("sockets marked: %v, want %v", !tc.mark, tc.mark)
+				}
+				got[i].MarkSockets = nil
+			}
+			if !reflect.DeepEqual(got, []TransportOptions{want}) {
 				t.Errorf("transports asked %+v", got)
 			}
 		})

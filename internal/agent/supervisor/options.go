@@ -197,6 +197,10 @@ type Options struct {
 	// EgressAllowed are destinations spaces may reach although egressBlocked
 	// holds them (a provider network that is the internet to this node).
 	EgressAllowed []netip.Prefix
+	// ProgramUsers are whom the transports' programs run as (SetProgram). They
+	// reach the internet by the uplink, and what egressBlocked holds only to
+	// answer it. Container mode only.
+	ProgramUsers []uint32
 	// MaxFlowsPerSpace caps a space's connections through the root namespace, so
 	// one space can't fill the node's conntrack table. 0: a quarter of
 	// nf_conntrack_max; negative: no cap.

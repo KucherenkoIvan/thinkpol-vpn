@@ -1442,9 +1442,12 @@ type lineTransport struct {
 	accepting func()
 }
 
-func (lineTransport) Name() string                                     { return "line" }
-func (lineTransport) Dialer() transport.Dialer                         { return nil }
-func (lineTransport) Overhead(transport.Shaping) int                   { return 0 }
+func (lineTransport) Name() string                   { return "line" }
+func (lineTransport) Dialer() transport.Dialer       { return nil }
+func (lineTransport) Overhead(transport.Shaping) int { return 0 }
+func (lineTransport) DefaultTiming() transport.Timing {
+	return transport.Timing{IdleCheckMin: transport.MinIdleCheck, IdleCheckMax: transport.MinIdleCheck}
+}
 func (lineTransport) Configure(json.RawMessage) error                  { return nil }
 func (lineTransport) Network() string                                  { return "tcp" }
 func (lineTransport) CheckEndpoint(string, transport.DialConfig) error { return nil }
@@ -1637,9 +1640,6 @@ func TestStreamsAreHandedOver(t *testing.T) {
 	if _, err := io.ReadFull(conn, buf); err != nil || string(buf) != "welcome" {
 		t.Fatalf("dialer read %q, %v", buf, err)
 	}
-	if c := s.counters(b); c.Streams != 1 {
-		t.Fatalf("space B: %+v", c)
-	}
 
 	probe, err := net.Dial("tcp", address)
 	if err != nil {
@@ -1660,6 +1660,9 @@ func TestStreamsAreHandedOver(t *testing.T) {
 	s.close() // which ends every connection's routing first
 	if len(wa.streams)+len(wb.streams) != 0 {
 		t.Fatal("a probe reached a worker")
+	}
+	if c := s.counters(b); c.Streams != 1 {
+		t.Fatalf("space B: %+v", c)
 	}
 }
 

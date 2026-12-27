@@ -10,6 +10,37 @@ message Preferences {
   optional SplitTunnel split_tunnel = 2;
   optional bool kill_switch = 3;
   optional bool allow_lan = 4;
+  optional RouteScope route_scope = 5;
+  // A chain's name.
+  optional string exit = 6;
+  // The transport that goes first, by the relay's node id in hex.
+  map<string, string> transports = 7;
+  // In order, ahead of the split tunnel's rules. Present, they stand in for
+  // config.json's.
+  AddressRules address_rules = 8;
+}
+
+enum RouteScope {
+  ROUTE_SCOPE_UNSPECIFIED = 0;
+  ROUTE_SCOPE_ALL = 1;
+  ROUTE_SCOPE_OVERLAY = 2;
+}
+
+message AddressRules {
+  repeated AddressRule rules = 1;
+}
+
+message AddressRule {
+  // Canonical text form.
+  string prefix = 1;
+  AddressAction action = 2;
+}
+
+enum AddressAction {
+  ADDRESS_ACTION_UNSPECIFIED = 0;
+  ADDRESS_ACTION_DIRECT = 1;
+  ADDRESS_ACTION_TUNNEL = 2;
+  ADDRESS_ACTION_BLOCK = 3;
 }
 
 enum SplitTunnel {

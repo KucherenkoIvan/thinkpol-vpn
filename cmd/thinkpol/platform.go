@@ -34,6 +34,7 @@ func platform() agent.Platform {
 				SystemUpstreams:   dns.SystemUpstreams,
 				Subnets:           agent.InterfaceSubnets,
 				NewKillSwitch:     newKillSwitch,
+				PassUsers:         firewall.PassUsers,
 				KillSwitchReapply: labKillSwitchReapply(os.Getenv),
 			},
 		},

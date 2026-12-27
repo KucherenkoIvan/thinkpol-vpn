@@ -5,15 +5,16 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"reflect"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/supervisor"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/rules"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/program"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
@@ -40,7 +41,7 @@ func builtinConfig(cf *ConfigFlags) []byte {
 	if cf != nil && cf.byName["mode"].text == string(ModeServer) {
 		return []byte(`{"mode": "server"}`)
 	}
-	return []byte(`{"mode": "tunnel", "transports": {"reality": {}, "udp": {}}}`)
+	return []byte(`{"mode": "tunnel", "transports": {"` + strings.Join(transportNames(), `": {}, "`) + `": {}}}`)
 }
 
 type resolvedConfig struct {
@@ -145,15 +146,36 @@ func (c FileConfig) check(inFile, set map[string]bool) error {
 		errs = append(errs, fmt.Errorf("key %q: a device's; a server's resolvers are server.egress.dns_upstream", "dns.upstream"))
 	}
 	if len(c.Transports.listed()) == 0 {
-		errs = append(errs, fmt.Errorf("key %q: no transport listed: list reality, udp or both (in the file or with -transports)", "transports"))
+		errs = append(errs, fmt.Errorf("key %q: no transport listed: list any of %s (in the file or with -transports)", "transports", strings.Join(transportNames(), ", ")))
+	}
+	for _, name := range slices.Sorted(maps.Keys(c.Transports)) {
+		if i := c.Transports[name].IdleCheck; i.Min > i.Max && i.Max > 0 {
+			errs = append(errs, fmt.Errorf("key %q: min %v is above max %v (what isn't set is the transport's default)", "transports."+name+".idle_check", i.Min, i.Max))
+		}
+	}
+	if programs := c.programs(); len(programs) > 0 {
+		key := "transports." + slices.Min(slices.Collect(maps.Keys(programs))) + ".program"
+		if err := program.Supported(); err != nil {
+			errs = append(errs, fmt.Errorf("key %q: %w", key, err))
+		} else if server && c.Server.Isolation != string(supervisor.IsolationContainer) {
+			errs = append(errs, fmt.Errorf("key %q: a server runs a transport's program only with isolation container", key))
+		}
 	}
 	if server && c.Server.Ingress == nil && c.Server.Relay == nil && c.Server.Egress == nil {
 		errs = append(errs, fmt.Errorf("key %q: a server with no role listed: list ingress, relay or egress (in the file or with -server.roles)", "server"))
 	}
-	if c.Mode == "network" && c.Device.Defaults.KillSwitch {
-		errs = append(errs, fmt.Errorf("key %q: true in network mode, which has no kill switch: it would refuse everything outside the overlay", "device.defaults.kill_switch"))
-	}
 	return errors.Join(errs...)
+}
+
+// programs are the paths by their transports' names.
+func (c FileConfig) programs() map[string]string {
+	programs := map[string]string{}
+	for name, t := range c.Transports {
+		if t.Program != "" {
+			programs[name] = t.Program
+		}
+	}
+	return programs
 }
 
 // configureTransports passes each listed transport's options, unread, to its
@@ -175,12 +197,14 @@ func configureTransports(c FileConfig) (map[string]json.RawMessage, error) {
 }
 
 func (r resolvedConfig) applyTo(cfg *Config) error {
-	cfg.Mode, cfg.RouteScope = ModeDevice, routetable.RouteScopeAll
+	d := r.Device.Defaults
+	cfg.Mode = ModeDevice
+	cfg.Defaults = DeviceSettings{ConnectOnBoot: d.ConnectOnBoot, KillSwitch: d.KillSwitch, AllowLAN: d.AllowLAN, RouteScope: routetable.RouteScopeAll}
 	cfg.Allowed = Allowed{Transports: slices.Sorted(maps.Keys(r.options))}
 	upstreams, allowed := r.DNS.Upstream, []string(nil)
 	switch r.Mode {
 	case "network":
-		cfg.RouteScope = routetable.RouteScopeOverlay
+		cfg.Defaults.RouteScope = routetable.RouteScopeOverlay
 	case string(ModeServer):
 		cfg.Mode, cfg.Isolation = ModeServer, supervisor.Isolation(r.Server.Isolation)
 		cfg.Allowed.Ingress, cfg.Allowed.Relay, cfg.Allowed.Egress = r.Server.Ingress != nil, r.Server.Relay != nil, r.Server.Egress != nil
@@ -197,8 +221,6 @@ func (r resolvedConfig) applyTo(cfg *Config) error {
 		return err
 	}
 	cfg.Interface, cfg.LogLevel, cfg.DNS = r.InterfaceName, r.LogLevel, r.DNS.Enabled
-	d := r.Device.Defaults
-	cfg.Defaults = DeviceSettings{ConnectOnBoot: d.ConnectOnBoot, KillSwitch: d.KillSwitch, AllowLAN: d.AllowLAN}
 	if cfg.Defaults.Rules.SplitTunnel, err = rules.ParseSplitTunnel(d.SplitTunnel); err != nil {
 		return err
 	}
@@ -206,12 +228,15 @@ func (r resolvedConfig) applyTo(cfg *Config) error {
 		return err
 	}
 	cfg.FailClosedAfterCrash = r.Device.FailClosedAfterCrash
-	redial := defaultRealityConfig().Redial
-	if c := r.Transports.Reality; c != nil {
-		redial = c.Redial
+	cfg.RedialInterval = time.Duration(r.LinkRedialIntervalMS) * time.Millisecond
+	cfg.LinkOptions = map[string]path.LinkOptions{}
+	for name, t := range r.Transports {
+		cfg.LinkOptions[name] = path.LinkOptions{
+			Timing:     transport.Timing{WakeupLimit: time.Duration(t.WakeupLimitSeconds) * time.Second, IdleCheckMin: t.IdleCheck.Min, IdleCheckMax: t.IdleCheck.Max},
+			LossRedial: path.LossRedial{Off: t.Redial.Off, MinWait: t.Redial.MinWait, MaxPerHour: t.Redial.MaxAttemptsH},
+		}
 	}
-	cfg.LossRedial = path.LossRedial{Off: redial.Off, MinWait: redial.MinWait, MaxPerHour: redial.MaxAttemptsH}
-	cfg.TransportOptions = r.options
+	cfg.TransportOptions, cfg.Programs = r.options, r.programs()
 	return nil
 }
 
@@ -225,8 +250,4 @@ func parseAll[T any](in []string, parse func(string) (T, error)) ([]T, error) {
 		out = append(out, v)
 	}
 	return out, nil
-}
-
-func defaultRealityConfig() RealityConfig {
-	return *newEntry(reflect.TypeFor[*RealityConfig]()).Interface().(*RealityConfig)
 }

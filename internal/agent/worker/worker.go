@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"net"
 	"net/netip"
 	"sync"
 
@@ -38,8 +39,18 @@ type Session struct {
 	// HandMap gives the supervisor a newer map a peer handed over; the
 	// supervisor checks it itself.
 	HandMap func(envelope []byte) error
+	// Programs delivers each start and end of a transport's program.
+	Programs <-chan Program
 	// Seeds holds each blob before the config whose map names it is delivered.
 	Seeds *Seeds
+}
+
+// Program is one that runs, with a connection to it that the receiver owns, or one
+// that doesn't, with Conn nil and Why.
+type Program struct {
+	Transport string
+	Conn      net.Conn
+	Why       string
 }
 
 // Seeds hold blob seeds by the SHA-256 of their content; the data plane

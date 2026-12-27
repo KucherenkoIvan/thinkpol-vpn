@@ -22,7 +22,9 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/localapi"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/trusteddir/trusteddirtest"
+	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
 // exitNode is a device with status st whose every change fails with err
@@ -42,10 +44,16 @@ func (n *exitNode) change() error { exitNodeChanges.Add(1); return n.err }
 func (n *exitNode) Status() agent.Status                         { return n.st }
 func (n *exitNode) Connect(context.Context) error                { return n.change() }
 func (n *exitNode) Disconnect(context.Context) error             { return n.change() }
+func (n *exitNode) Quit(context.Context) error                   { return n.change() }
 func (n *exitNode) SetSplitTunnel(context.Context, string) error { return n.change() }
+func (n *exitNode) SetExit(context.Context, string) error        { return n.change() }
 func (n *exitNode) SetConnectOnBoot(bool) error                  { return n.change() }
 func (n *exitNode) SetKillSwitch(context.Context, bool) error    { return n.change() }
 func (n *exitNode) SetAllowLAN(context.Context, bool) error      { return n.change() }
+func (n *exitNode) SetRouteScope(context.Context, routetable.RouteScope) error {
+	return n.change()
+}
+func (n *exitNode) SetAddressRules(context.Context, []netmap.Rule) error { return n.change() }
 func (n *exitNode) Join(agent.JoinRequest) (agent.JoinProgress, error) {
 	return agent.JoinProgress{}, n.change()
 }
@@ -148,12 +156,22 @@ func TestEveryCommandExitsBySysexits(t *testing.T) {
 		{path: []string{"connect-on-boot"}},
 		{path: []string{"connect"}, partials: []partial{{err: agent.ErrDNSUnprotected, code: "dns_not_protected"}}},
 		{path: []string{"disconnect"}, partials: []partial{serverMode}},
+		{path: []string{"mode"}},
+		{path: []string{"mode"}, values: []string{"tunnel"}, partials: []partial{serverMode, {err: agent.ErrNoExit, code: "no_exit"}}},
+		{path: []string{"address"}},
+		{path: []string{"address"}, values: []string{"192.0.2.0/24", "block"}, partials: []partial{serverMode,
+			{err: fmt.Errorf("%w: laying out failed", agent.ErrSplitTunnelNotEnforced), code: "split_tunnel_not_enforced"}}},
+		{path: []string{"quit"}, partials: []partial{serverMode, notEnforced(agent.KillSwitchRemoveFailed, removeFailed),
+			{err: &agent.HostNotRestoredError{Left: []string{"dns"}}, code: "host_not_restored"}}},
 		{path: []string{"join"}},
 		{path: []string{"join"}, values: []string{"thinkpol://join/x"}, partials: []partial{serverMode, {err: agent.ErrAlreadyInSpace, code: "already_in_space"}, {err: agent.ErrConfigDiffers, code: "config_differs"}}},
 		{path: []string{"kill-switch"}, values: []string{"on"}, partials: []partial{serverMode, notEnforced(agent.KillSwitchApplyFailed, applyFailed)}},
 		{path: []string{"kill-switch"}, values: []string{"off"}, partials: []partial{notEnforced(agent.KillSwitchRemoveFailed, removeFailed)}},
 		{path: []string{"allow-lan"}, values: []string{"off"}, partials: []partial{serverMode, notEnforced(agent.KillSwitchApplyFailed, applyFailed)}},
 		{path: []string{"connect-on-boot"}, values: []string{"on"}, partials: []partial{serverMode}},
+		{path: []string{"exit"}},
+		{path: []string{"exit"}, values: []string{"de"}, partials: []partial{{err: fmt.Errorf("%w: laying out failed", agent.ErrSplitTunnelNotEnforced), code: "split_tunnel_not_enforced"}}},
+		{path: []string{"transport"}},
 		{path: []string{"split-tunnel"}, values: []string{"off"}, partials: []partial{
 			{err: agent.ErrSplitTunnelUnavailable, code: "split_tunnel_unavailable"},
 			{err: fmt.Errorf("%w: laying out failed", agent.ErrSplitTunnelNotEnforced), code: "split_tunnel_not_enforced"},
@@ -200,6 +218,11 @@ func TestEveryCommandExitsBySysexits(t *testing.T) {
 	}
 	rows = append(rows, exitRow{name: "split-tunnel: no such value", args: []string{"split-tunnel", "-socket", socket(agent.ErrUnknownSplitTunnel, nil), "sometimes"}, code: exitUsage, stderr: `\[unknown_split_tunnel\]`})
 
+	rows = append(rows,
+		exitRow{name: "mode: no such mode", args: []string{"mode", "-socket", ok, "vpn"}, code: exitUsage},
+		exitRow{name: "address: no such way", args: []string{"address", "-socket", ok, "192.0.2.0/24", "sideways"}, code: exitUsage},
+		exitRow{name: "address: a bad prefix", args: []string{"address", "-socket", ok, "192.0.2.300", "block"}, code: exitUsage})
+
 	state, _ := m0Node(t, "device-a")
 	dir := trusteddirtest.TempDir(t)
 	missing := filepath.Join(dir, "missing")
@@ -228,6 +251,11 @@ func TestEveryCommandExitsBySysexits(t *testing.T) {
 		exitRow{name: "config check: success", args: line("config check", at(state, "-no-config")...), code: exitOK},
 		exitRow{name: "config check: bad arguments", args: line("config check", at(state, "now")...), code: exitUsage},
 		exitRow{name: "config check: bad configuration", args: line("config check", at(state)...), code: exitConfig},
+		exitRow{name: "plugin add: bad arguments", args: []string{"plugin", "add"}, code: exitUsage},
+		exitRow{name: "plugin add: missing options", args: []string{"plugin", "add", "-options", "/nonexistent", "/bin/sh"}, code: exitNoInput},
+		exitRow{name: "plugin list: bad arguments", args: []string{"plugin", "list", "now"}, code: exitUsage},
+		exitRow{name: "plugin remove: bad arguments", args: []string{"plugin", "remove"}, code: exitUsage},
+		exitRow{name: "start: bad arguments", args: []string{"start", "now"}, code: exitUsage},
 		exitRow{name: "rollback: bad arguments", args: []string{"rollback", "now"}, code: exitUsage},
 		exitRow{name: "service install: bad arguments", args: []string{"service", "install", "now"}, code: exitUsage},
 		exitRow{name: "service install: a removed flag", args: []string{"service", "install", "-connect-on-boot", "on"}, code: exitUsage, stderr: `thinkpol connect-on-boot \[on\|off\]`},
@@ -256,6 +284,17 @@ func TestEveryCommandExitsBySysexits(t *testing.T) {
 		}
 		t.Cleanup(func() { _ = os.Chmod(taken, 0o700) })
 		rows = append(rows, exitRow{name: "config init: a directory it can't write", args: line("config init", "-config", filepath.Join(taken, "config.json"), "-mode", "tunnel"), code: exitNoPerm, stderr: "permission denied"})
+	}
+	switch remove := []string{"plugin", "remove", "-socket", down, "pigeon"}; {
+	case runtime.GOOS != "linux":
+		rows = append(rows,
+			exitRow{name: "plugin add: not Linux", args: []string{"plugin", "add", "/bin/sh"}, code: exitFailure, stderr: "needs Linux"},
+			exitRow{name: "plugin list: not Linux", args: []string{"plugin", "list", "-socket", down}, code: exitFailure, stderr: "needs Linux"},
+			exitRow{name: "plugin remove: not Linux", args: remove, code: exitFailure, stderr: "needs Linux"})
+	case !root:
+		rows = append(rows,
+			exitRow{name: "plugin add: permission denied", args: []string{"plugin", "add", "/bin/sh"}, code: exitNoPerm, stderr: "as root"},
+			exitRow{name: "plugin remove: permission denied", args: remove, code: exitNoPerm, stderr: "as root"})
 	}
 	// Root (a lab node) would act on the host; an OS without a service
 	// manager refuses as unsupported first.

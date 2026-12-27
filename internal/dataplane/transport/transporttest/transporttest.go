@@ -55,6 +55,9 @@ type Harness struct {
 	// transport that reports links degraded must: a fresh one is dialed beside
 	// the old.
 	KeepsTwo bool
+	// HidesStrangers says the transport deals with strangers itself: they never
+	// reach core's camouflage.
+	HidesStrangers bool
 	// InMemory: nothing the transport waits for is outside the process, so each
 	// test runs in a synctest bubble, on a fake clock.
 	InMemory bool
@@ -289,6 +292,37 @@ func (e *env) connect(pl Peer) (client, server *link) {
 	return client, server
 }
 
+// connectNew is connect for a peer that a change has just added. A transport's
+// program gets the new table a moment after the witness's link closed, and hangs up
+// on the peer until then: dial again.
+func (e *env) connectNew(pl Peer) (client, server *link) {
+	e.t.Helper()
+	deadline := time.Now().Add(wait)
+	for {
+		client = e.dial(pl)
+		_ = client.WritePacket([]byte("hello"))
+		ctx, cancel := context.WithDeadline(context.Background(), deadline)
+		go func() {
+			select {
+			case <-client.err:
+				cancel()
+			case <-ctx.Done():
+			}
+		}()
+		l, id, err := e.listener.Accept(ctx)
+		cancel()
+		if errors.Is(err, context.Canceled) {
+			continue
+		}
+		if err != nil || id != pl.Peer {
+			e.t.Fatalf("accept: %s, %v, want %s", id, err, pl.Peer)
+		}
+		server = watch(e.t, l)
+		server.expect([]byte("hello"))
+		return client, server
+	}
+}
+
 // change replaces the table and waits until the listener has taken it. Listeners
 // may do that in the background, but they close a removed peer's link:
 // witness's, connected until then.
@@ -514,13 +548,18 @@ func testBadCredential(t *testing.T, h Harness) {
 	bad.Peer = good.Peer
 	ctx, cancel := context.WithTimeout(context.Background(), wait)
 	defer cancel()
+	turnedAway := func() {
+		if !h.HidesStrangers {
+			e.camo.Await(t, 1)
+		}
+	}
 	if l, err := h.Dialer.Dial(ctx, e.dialTo, e.dialConfig(bad)); err == nil {
 		probe := watch(t, l)
 		_ = probe.WritePacket([]byte("let me in"))
-		e.camo.Await(t, 1)
+		turnedAway()
 		probe.expectNothing()
 	}
-	e.camo.Await(t, 1)
+	turnedAway()
 	e.expectNoAccept()
 
 	client, server := e.connect(good)
@@ -1356,7 +1395,7 @@ func refuses(t *testing.T, h Harness, s transport.Shaping) {
 	fixed := bad
 	fixed.Shaping = h.Shaping
 	e.change(second, good, fixed)
-	fixedClient, fixedServer := e.connect(fixed)
+	fixedClient, fixedServer := e.connectNew(fixed)
 	fixedServer.write([]byte("accepted"))
 	fixedClient.expect([]byte("accepted"))
 

@@ -2,21 +2,24 @@ package agent
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
 	"slices"
+	"syscall"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/program"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/reality"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/udp"
 )
 
 type TransportOptions struct {
-	MarkSockets bool
-	// Options are config.json's options objects by transport name.
+	// MarkSockets is asked at every dial; nil: never.
+	MarkSockets func() bool
+	// Options are config.json's options objects by transport name. A name that
+	// isn't the build's is a program's (program.Transport, not attached).
 	Options map[string]json.RawMessage
 	Log     *slog.Logger
 }
@@ -30,19 +33,28 @@ type TransportOptions struct {
 func Transports(o TransportOptions) (*transport.Registry, error) {
 	var uo udp.Options
 	ro := reality.Options{NotSentAuto: true, Log: o.Log}
-	if o.MarkSockets {
-		uo.Control = routetable.SocketControl()
+	if control := routetable.SocketControl(); control != nil && o.MarkSockets != nil {
+		uo.Control = func(network, address string, c syscall.RawConn) error {
+			if !o.MarkSockets() {
+				return nil
+			}
+			return control(network, address, c)
+		}
 		ro.Control = uo.Control
 	}
-	reg, err := transport.NewRegistry(udp.New(uo), reality.New(ro))
+	all := []transport.Transport{udp.New(uo), reality.New(ro)}
+	names := slices.Sorted(maps.Keys(o.Options))
+	for _, name := range names {
+		if !slices.ContainsFunc(all, func(t transport.Transport) bool { return t.Name() == name }) {
+			all = append(all, program.New(name))
+		}
+	}
+	reg, err := transport.NewRegistry(all...)
 	if err != nil {
 		return nil, err
 	}
-	for _, name := range slices.Sorted(maps.Keys(o.Options)) {
-		t, ok := reg.Get(name)
-		if !ok {
-			return nil, &TransportConfigError{Name: name, Err: errors.New("no such transport in this build")}
-		}
+	for _, name := range names {
+		t, _ := reg.Get(name)
 		if err := t.Configure(o.Options[name]); err != nil {
 			return nil, &TransportConfigError{Name: name, Err: err}
 		}
@@ -50,8 +62,18 @@ func Transports(o TransportOptions) (*transport.Registry, error) {
 	return reg, nil
 }
 
-// TransportConfigError is a transport's refusal of its options, or options for a
-// transport the build doesn't have.
+// transportNames are the build's transports, sorted.
+func transportNames() []string { return buildTransports().Names() }
+
+func buildTransports() *transport.Registry {
+	reg, err := Transports(TransportOptions{})
+	if err != nil {
+		panic(err) // two of the build's transports share a name
+	}
+	return reg
+}
+
+// TransportConfigError is a transport's refusal of its options.
 type TransportConfigError struct {
 	Name string
 	Err  error

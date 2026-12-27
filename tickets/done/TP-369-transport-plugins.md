@@ -7,9 +7,9 @@ stream: transports
 repo: thinkpol-vpn
 size: L
 depends_on: [TP-368]
-refs: [C2, docs/design/transports.md#plugins-after-the-mvp, docs/design/security.md#threat-model]
-owner: ""
-branch: ""
+refs: [C2, docs/design/transports.md#transport-plugins, docs/design/security.md#threat-model]
+owner: agent-tp-369
+branch: tp-369-transport-programs
 ---
 
 ## Goal
@@ -30,6 +30,10 @@ Somebody writes a transport in the language they like, names the program in the 
 - Servers in supervisor mode: refused the same way.
 - Listeners on the server's shared public port: a plugin dials, or both ends dial a third party.
 - Looking up names for a plugin: thinkpol's resolver may need the very link the plugin carries. It takes addresses from its settings or asks a resolver itself.
+- A program that runs while one process fails to connect to it (a space's worker, or thinkpol itself, on a machine out of files or memory): that process has no link over it until the program's next start.
+- A program that answers `Describe` but hangs on `Listen`: a server's other listeners, and its map changes, wait up to 5 s each time it is tried again. A shorter wait would shut out slow transports.
+- A firewall's own reverse-path check of IPv6 (firewalld has one): it may drop the replies to a program's IPv6 connections. The user turns it off or uses IPv4.
+- After thinkpol is killed hard, a program that also ignores the end of its standard input runs on in two cases: its interpreter has file capabilities, or the kill came in the millisecond in which the program was started. systemd ends it with the service; otherwise it is ended by hand.
 
 ## Done when
 - In the lab two machines talk over the pass-through example, on a bad network, and the transport conformance suite passes against it.
@@ -44,3 +48,6 @@ Somebody writes a transport in the language they like, names the program in the 
 
 ## Log
 - 2026-12-26 created and approved (owner)
+- 2026-12-26 backlog → in-progress — owner: agent-tp-369, branch: tp-369-transport-programs
+- 2026-12-27 in-progress → review: lint, unit tests, both lab tests of programs and the lab runs of firewall, routetable, supervisor and program pass. The lab found nothing in this ticket's code; its tests asked for a destination the rules don't send direct. New: a host's plugin no longer ends the processes of a container's, a machine that asks to join starts no plugins (both reviewers read the first). The pass-through carries 0.4 to 2.3 Gbit/s, by the processor (`BenchmarkPassThrough`)
+- 2026-12-27 review → done, merged: lint, unit tests and the full lab pass

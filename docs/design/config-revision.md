@@ -26,7 +26,7 @@ The rest of the map (peers, keys, revocations, chains) is taken as usual. The st
 
 **A member's failover choice** (TP-325): `failover` in `preferences.pb`, an unknown value read as `dial` ([link-health](link-health.md#what-tp-325-adds), with `links.failover` and `skip_when_degraded`).
 
-**A member's own rules.** `preferences.pb` gets `routing_rules`, a list of `match -> action` ahead of the space's, at most `rules.MaxLocalRules`, with the command that sets them. Until then a device's own rules are `config.json`'s `device.defaults.routing_rules`.
+**A member's own rules.** Built for addresses: `address_rules` and `thinkpol address` (TP-371). Rules by any other match are `config.json`'s `device.defaults.routing_rules`, which the member's stand in for.
 
 **Several spaces on a server.** `space/` can become `spaces/<id>/`.
 

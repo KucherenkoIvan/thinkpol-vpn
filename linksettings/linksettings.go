@@ -17,6 +17,10 @@ const (
 	Reality = "reality"
 )
 
+// NeedsAddress reports whether a transport's endpoints and listeners are an IP
+// and a port. One this package doesn't know may do without.
+func NeedsAddress(transport string) bool { return transport == UDP || transport == Reality }
+
 const (
 	// MinSecretSize is of udp's credential, the secret both ends share.
 	MinSecretSize = 32

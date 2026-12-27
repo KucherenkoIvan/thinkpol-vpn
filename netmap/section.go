@@ -4,10 +4,12 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"slices"
 	"strconv"
 	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/shaping"
+	"github.com/KucherenkoIvan/thinkpol-vpn/linksettings"
 	netmapv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/netmap/v1"
 )
 
@@ -110,7 +112,8 @@ func MayLink(a, b *NodeSettings) bool {
 
 type Listener struct {
 	Transport string
-	// Address may have an unspecified IP: every address of its family.
+	// Address may have an unspecified IP: every address of its family. The
+	// zero value is none, for a transport that needs none.
 	Address netip.AddrPort
 	// Settings are transport-owned, encoded by the transport (camouflage
 	// target, certificate source).
@@ -148,7 +151,8 @@ type Link struct {
 type Endpoint struct {
 	Transport string
 	// Address is never a host name: the controller resolves names, so nodes
-	// never ask DNS at dial time, past the tunnel.
+	// never ask DNS at dial time, past the tunnel. The zero value is none, for a
+	// transport that needs none.
 	Address    netip.AddrPort
 	Credential []byte
 	// Settings are transport-owned, encoded by the transport (certificate pin,
@@ -162,6 +166,8 @@ type Endpoint struct {
 	LinkMTU uint32
 	// Previous is nil for none.
 	Previous *PreviousCredential
+	// FallbackOnly: the device's member may not put it first.
+	FallbackOnly bool
 }
 
 // PreviousCredential is a link's credential before the space's secrets last
@@ -477,10 +483,10 @@ func (s *Section) validateNode() error {
 
 	listeners := make(map[transportAddr]bool, len(n.Listeners))
 	for _, l := range n.Listeners {
-		if err := checkTransport(l.Transport); err != nil {
+		if err := CheckTransport(l.Transport); err != nil {
 			return fmt.Errorf("listener: %w", err)
 		}
-		if err := checkAddrPort(l.Address); err != nil {
+		if err := checkAddrPort(l.Transport, l.Address); err != nil {
 			return fmt.Errorf("listener: %w", err)
 		}
 		if err := checkSettings(l.Settings); err != nil {
@@ -497,6 +503,12 @@ func (s *Section) validateNode() error {
 
 type transportCredential struct{ transport, credential string }
 
+// fallbacksLast: the first endpoint is none, and nothing else follows one.
+func fallbacksLast(endpoints []Endpoint) bool {
+	i := slices.IndexFunc(endpoints, func(e Endpoint) bool { return e.FallbackOnly })
+	return i < 0 || i > 0 && !slices.ContainsFunc(endpoints[i:], func(e Endpoint) bool { return !e.FallbackOnly })
+}
+
 // validateLinks returns the nodes adjacent by a link either way.
 func (s *Section) validateLinks() (map[NodeID]bool, error) {
 	n := &s.Node
@@ -507,11 +519,14 @@ func (s *Section) validateLinks() (map[NodeID]bool, error) {
 			return nil, fmt.Errorf("link to %v: no endpoints", l.Peer)
 		}
 		endpoints := make(map[transportAddr]bool, len(l.Endpoints))
+		if !fallbacksLast(l.Endpoints) {
+			return nil, fmt.Errorf("link to %v: a fallback comes before the other endpoints", l.Peer)
+		}
 		for _, e := range l.Endpoints {
-			if err := checkTransport(e.Transport); err != nil {
+			if err := CheckTransport(e.Transport); err != nil {
 				return nil, fmt.Errorf("link to %v: %w", l.Peer, err)
 			}
-			if err := checkAddrPort(e.Address); err != nil {
+			if err := checkAddrPort(e.Transport, e.Address); err != nil {
 				return nil, fmt.Errorf("link to %v: %w", l.Peer, err)
 			}
 			if e.Address.Addr().IsUnspecified() {
@@ -544,7 +559,7 @@ func (s *Section) validateLinks() (map[NodeID]bool, error) {
 		if !n.AcceptsInbound(in) {
 			return nil, fmt.Errorf("inbound link from %v: a %v's, on a server with ingress off", in.Peer, in.PeerKind)
 		}
-		if err := checkTransport(in.Transport); err != nil {
+		if err := CheckTransport(in.Transport); err != nil {
 			return nil, fmt.Errorf("inbound link from %v: %w", in.Peer, err)
 		}
 		if err := checkCredential(in.Credential); err != nil {
@@ -580,7 +595,7 @@ func (s *Section) validatePlaces(credentials map[transportCredential]bool) error
 		return fmt.Errorf("%d places, at most %d", len(s.Places), MaxPlaces)
 	}
 	for _, p := range s.Places {
-		if err := errors.Join(checkTransport(p.Transport), checkCredential(p.Credential), checkSettings(p.Settings, p.Shaping)); err != nil {
+		if err := errors.Join(CheckTransport(p.Transport), checkCredential(p.Credential), checkSettings(p.Settings, p.Shaping)); err != nil {
 			return fmt.Errorf("place %v: %w", p.Node, err)
 		}
 		if p.Until.Unix() <= 0 {
@@ -660,7 +675,8 @@ func (s *Section) validateBlobs(headerBlobs []BlobRef) error {
 	return nil
 }
 
-func checkTransport(name string) error {
+// CheckTransport is an error for a name no map may give a transport.
+func CheckTransport(name string) error {
 	if name == "" || len(name) > maxTransportName {
 		return fmt.Errorf("transport name %q", name)
 	}
@@ -673,7 +689,12 @@ func checkTransport(name string) error {
 	return nil
 }
 
-func checkAddrPort(a netip.AddrPort) error {
+// checkAddrPort lets a transport this package doesn't know have no address: the
+// transport checks its endpoints itself.
+func checkAddrPort(transport string, a netip.AddrPort) error {
+	if a == (netip.AddrPort{}) && !linksettings.NeedsAddress(transport) {
+		return nil
+	}
 	ip := a.Addr()
 	if !ip.IsValid() || ip.Zone() != "" || ip.Is4In6() || a.Port() == 0 {
 		return fmt.Errorf("address %v is not an IP and a port", a)
@@ -751,8 +772,8 @@ func sectionToProto(s *Section, h *Header) *netmapv1.Section {
 		pl := &netmapv1.Link{Peer: idBytes(l.Peer)}
 		for _, e := range l.Endpoints {
 			pl.Endpoints = append(pl.Endpoints, &netmapv1.Endpoint{
-				Transport: e.Transport, Address: addrPortString(e.Address), Credential: e.Credential, Settings: e.Settings, Shaping: e.Shaping, LinkMtu: e.LinkMTU,
-				Previous: previousToProto(e.Previous),
+				Transport: e.Transport, Address: AddrPortString(e.Address), Credential: e.Credential, Settings: e.Settings, Shaping: e.Shaping, LinkMtu: e.LinkMTU,
+				Previous: previousToProto(e.Previous), FallbackOnly: e.FallbackOnly,
 			})
 		}
 		pb.Links = append(pb.Links, pl)
@@ -793,7 +814,7 @@ func serverToProto(n *NodeSettings) *netmapv1.ServerSettings {
 		Egress:  presence[netmapv1.Egress](n.AllowEgress),
 	}
 	for _, l := range n.Listeners {
-		pb.Listeners = append(pb.Listeners, &netmapv1.Listener{Transport: l.Transport, Address: addrPortString(l.Address), Settings: l.Settings})
+		pb.Listeners = append(pb.Listeners, &netmapv1.Listener{Transport: l.Transport, Address: AddrPortString(l.Address), Settings: l.Settings})
 	}
 	return pb
 }
@@ -921,6 +942,7 @@ func linksFromProto(pbs []*netmapv1.Link) ([]Link, error) {
 			l.Endpoints = append(l.Endpoints, Endpoint{
 				Transport: e.GetTransport(), Address: addr, Credential: e.GetCredential(), Settings: e.GetSettings(), Shaping: e.GetShaping(),
 				LinkMTU: e.GetLinkMtu(), Previous: previousFromProto(e.GetPrevious()),
+				FallbackOnly: e.GetFallbackOnly(),
 			})
 		}
 		links = append(links, l)
@@ -1076,7 +1098,8 @@ func parseAddr(s string) (netip.Addr, error) {
 	return a, nil
 }
 
-func addrPortString(a netip.AddrPort) string {
+// AddrPortString is a in the map's form: empty for no address.
+func AddrPortString(a netip.AddrPort) string {
 	if !a.IsValid() {
 		return ""
 	}

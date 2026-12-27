@@ -30,9 +30,13 @@ func (f *fabric) dialEndpoints(from, to string, transports ...string) {
 	for i, name := range transports {
 		addr := fmt.Sprintf("%s/%d", to, i)
 		secret := []byte("secret " + from + ">" + addr)
-		f.listenAt(to, addr, transport.NewPeerTable(transport.PeerLink{Peer: transport.Identity{Node: id(from)}, Verifier: secret}))
+		tr := f.tr
+		if name == slow {
+			tr = f.slow
+		}
+		f.listenOn(tr, name, to, addr, transport.NewPeerTable(transport.PeerLink{Peer: transport.Identity{Node: id(from)}, Verifier: secret}))
 		link.Endpoints = append(link.Endpoints, path.Endpoint{
-			Transport: name, Dialer: silenceable{f: f, from: from, to: addr}, Address: addr,
+			Transport: name, Dialer: silenceable{f: f, from: from, to: addr, tr: tr}, Address: addr,
 			Config: transport.DialConfig{Credential: secret},
 		})
 	}
@@ -44,7 +48,12 @@ func (f *fabric) dialEndpoints(from, to string, transports ...string) {
 
 func (f *fabric) listenAt(node, addr string, peers transport.Peers) {
 	f.t.Helper()
-	l, err := f.tr.Listen(context.Background(), transport.ListenConfig{Address: addr}, transport.Admission{Peers: peers})
+	f.listenOn(f.tr, memory.Name, node, addr, peers)
+}
+
+func (f *fabric) listenOn(tr *memory.Network, name, node, addr string, peers transport.Peers) {
+	f.t.Helper()
+	l, err := tr.Listen(context.Background(), transport.ListenConfig{Address: addr}, transport.Admission{Peers: peers})
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -52,7 +61,7 @@ func (f *fabric) listenAt(node, addr string, peers transport.Peers) {
 	served := make(chan struct{})
 	go func() {
 		defer close(served)
-		_ = n.Serve(memory.Name, l)
+		_ = n.Serve(name, l)
 	}()
 	f.t.Cleanup(func() {
 		_ = l.Close()
@@ -298,7 +307,7 @@ func TestReplacementsAreLimited(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			inBubble(t, memory.Stream, func(t *testing.T, f *fabric) {
-				f.opts.LossRedial = c.o
+				f.opts.Links = map[string]path.LinkOptions{"one": {LossRedial: c.o}, "other": {LossRedial: path.LossRedial{MinWait: time.Second, MaxPerHour: 60}}}
 				f.verdict = func(string, string, int) transport.Report { return lossy }
 				f.add("A", "B")
 				f.dialEndpoints("A", "B", "one")
@@ -623,7 +632,7 @@ func TestAConnectionReportedDownIsClosed(t *testing.T) {
 // transport has to show.
 func TestHealthIsTheDialingEnds(t *testing.T) {
 	inBubble(t, memory.Stream, func(t *testing.T, f *fabric) {
-		f.opts.LossRedial.Off = true
+		f.opts.Links = map[string]path.LinkOptions{"one": {LossRedial: path.LossRedial{Off: true}}}
 		f.verdict = func(string, string, int) transport.Report { return lossy }
 		f.add("A", "B")
 		f.dialEndpoints("A", "B", "one")
@@ -658,7 +667,7 @@ func TestDialsAreSpread(t *testing.T) {
 	})
 	t.Run("replacements", func(t *testing.T) {
 		inBubble(t, memory.Stream, func(t *testing.T, f *fabric) {
-			f.opts.LossRedial = path.LossRedial{MinWait: 10 * time.Minute, MaxPerHour: 60}
+			f.opts.Links = map[string]path.LinkOptions{"one": {LossRedial: path.LossRedial{MinWait: 10 * time.Minute, MaxPerHour: 60}}}
 			f.verdict = func(string, string, int) transport.Report { return lossy }
 			f.add("A", "B")
 			f.dialEndpoints("A", "B", "one")
@@ -672,5 +681,106 @@ func TestDialsAreSpread(t *testing.T) {
 				t.Errorf("only %d different waits between %d replacements", len(waits), len(tries))
 			}
 		})
+	})
+}
+
+// With a RedialInterval an endpoint is dialed no more often than that, spread,
+// and soon after it is over, whatever became of its last dial. Each endpoint has
+// its own, so the other one takes over at once.
+func TestRedialsKeepTheInterval(t *testing.T) {
+	const interval = 10 * time.Minute
+	run := func(t *testing.T, silent, dies func(addr string) bool) (first, second []dialedLink) {
+		inBubble(t, memory.Stream, func(t *testing.T, f *fabric) {
+			f.opts.RedialInterval = interval
+			f.verdict = func(_, addr string, _ int) transport.Report {
+				if dies(addr) {
+					return transport.Report{Health: transport.Down}
+				}
+				return transport.Report{}
+			}
+			f.add("A", "B")
+			f.dialEndpoints("A", "B", "one", "other")
+			for _, addr := range []string{"B/0", "B/1"} {
+				f.silence("A", addr, silent(addr))
+			}
+			pass(5 * time.Hour)
+			first, second = f.dials("A", "B/0"), f.dials("A", "B/1")
+		})
+		return first, second
+	}
+	keeps := func(t *testing.T, dials []dialedLink) {
+		t.Helper()
+		waits := map[time.Duration]bool{}
+		for i := range dials[1:] {
+			wait := dials[i+1].at.Sub(dials[i].at)
+			waits[wait.Round(time.Second)] = true
+			if wait < interval || wait > interval*5/4+20*time.Second {
+				t.Errorf("dial %d came %v after the one before", i+1, wait)
+			}
+		}
+		if len(dials) < 20 || len(waits) < 10 {
+			t.Errorf("%d dials in 5 hours, %d different waits", len(dials), len(waits))
+		}
+	}
+	none, all := func(string) bool { return false }, func(string) bool { return true }
+	preferred := func(addr string) bool { return addr == "B/0" }
+
+	t.Run("links that die", func(t *testing.T) {
+		first, second := run(t, none, all)
+		keeps(t, first)
+		keeps(t, second)
+		if took := second[0].at.Sub(first[0].at); took > 5*time.Second {
+			t.Errorf("the other endpoint dialed %v after the first", took)
+		}
+	})
+	t.Run("a silent machine", func(t *testing.T) {
+		first, second := run(t, all, none)
+		keeps(t, first)
+		keeps(t, second)
+		if took := second[0].at.Sub(first[0].at); took > 10*time.Second {
+			t.Errorf("the other endpoint dialed %v after the first", took)
+		}
+	})
+	t.Run("a preferred endpoint that dies", func(t *testing.T) {
+		first, second := run(t, none, preferred)
+		keeps(t, first)
+		keeps(t, second)
+		for i, d := range second {
+			if took := d.at.Sub(first[i].at); took < 0 || took > 20*time.Second {
+				t.Errorf("the fallback dialed %v after the preferred endpoint, want as soon as that died", took)
+			}
+		}
+	})
+	t.Run("a silent preferred endpoint", func(t *testing.T) {
+		first, second := run(t, preferred, none)
+		keeps(t, first)
+		if len(second) != 1 {
+			t.Errorf("%d dials of the fallback, want 1", len(second))
+		}
+	})
+}
+
+// The RedialInterval counts from the dial, so a link that outlived it is redialed
+// at once, and it doesn't hold back the replacement of a degraded one.
+func TestTheRedialIntervalHoldsNothingElseBack(t *testing.T) {
+	inBubble(t, memory.Stream, func(t *testing.T, f *fabric) {
+		var degraded atomic.Bool
+		f.verdict = func(string, string, int) transport.Report {
+			if degraded.Load() {
+				return lossy
+			}
+			return transport.Report{}
+		}
+		f.opts.RedialInterval = time.Hour
+		f.add("A", "B")
+		f.dialEndpoints("A", "B", "one")
+		pass(2 * time.Hour)
+		f.cut("A", "B/0")
+		synctest.Wait()
+		if took := f.until("up again", func() bool { return f.isUp("A", "B") }); took > time.Second {
+			t.Errorf("up again after %v, want within a second", took)
+		}
+		degraded.Store(true)
+		f.until("replaced", func() bool { s, _ := f.neighbor("A", "B"); return s.Redials == 1 && s.Up })
 	})
 }

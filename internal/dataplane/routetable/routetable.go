@@ -21,6 +21,8 @@ const (
 	// Mark is on the transports' sockets, so they skip Table.
 	Mark  = 0x7470
 	Table = 0x7470
+	// PriorityUsers looks up the main table for Want.Users' own packets.
+	PriorityUsers = 5297
 	// PriorityLinks looks up the main table, without its default routes, for
 	// lookups bound to a physical interface: the kernel resolving the gateway
 	// of a route given with its device (a DHCP client's default route), and
@@ -75,13 +77,16 @@ type Want struct {
 	// scoped to it unless it is on-link; Linux's sockets carry the mark
 	// instead. The guard exempts DNS to them, hence the ports.
 	Upstreams []netip.AddrPort
+	// Users are whose own packets go around the tunnel, whatever their
+	// destination: the transports' programs. Linux alone has them.
+	Users []uint32
 }
 
 func (w Want) Equal(o Want) bool {
 	return w.RouteScope == o.RouteScope && slices.Equal(bypass(w.Nodes), bypass(o.Nodes)) &&
 		w.TUN == o.TUN && w.IPv6 == o.IPv6 && w.Direct.Equal(o.Direct) &&
 		slices.Equal(bypass(w.Bypass), bypass(o.Bypass)) && slices.Equal(prefixes(w.Overlay), prefixes(o.Overlay)) &&
-		slices.Equal(upstreams(w.Upstreams), upstreams(o.Upstreams))
+		slices.Equal(upstreams(w.Upstreams), upstreams(o.Upstreams)) && slices.Equal(w.Users, o.Users)
 }
 
 func upstreams(aps []netip.AddrPort) []netip.AddrPort {
@@ -166,6 +171,7 @@ func overlaps(p netip.Prefix, among []netip.Prefix) bool {
 
 // PolicyRouting is w as netcfg configuration for Linux, for each family:
 //
+//	rule 5297: uidrange <each of Users> lookup main
 //	rule 5298: oif <every link but the TUN and lo> lookup main suppress_prefixlength 0
 //	rule 5299: to <overlay network> lookup 0x7470
 //	rule 5300: to <trusted on-link subnet> lookup main suppress_prefixlength 0
@@ -191,6 +197,9 @@ func PolicyRouting(w Want, s netcfg.Survey) netcfg.Config {
 	onLink = prefixes(onLink)
 	up := TUNUp(w, s)
 	for _, f := range []netcfg.Family{netcfg.IPv4, netcfg.IPv6} {
+		for _, u := range w.Users {
+			cfg.Rules = append(cfg.Rules, netcfg.Rule{Family: f, Priority: PriorityUsers, UID: u})
+		}
 		for _, l := range s.Links {
 			if l.Name != w.TUN && l.Name != "lo" {
 				cfg.Rules = append(cfg.Rules, netcfg.Rule{Family: f, Priority: PriorityLinks, Oif: l.Name, SuppressDefaultRoutes: true})

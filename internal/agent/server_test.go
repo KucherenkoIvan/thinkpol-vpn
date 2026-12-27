@@ -24,6 +24,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/bubble"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/program"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
@@ -197,6 +198,42 @@ func TestServerServesTheSpaceAndItsListeners(t *testing.T) {
 	})
 }
 
+// A listener and a dial of a program are its own: the supervisor opens no shared
+// listener for it and no way out, serves the others, and the worker opens it.
+func TestAProgramsListenerIsTheWorkers(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := newTestSpace(t)
+		sup := &fakeSupervisor{}
+		_, memory := memoryRegistry(t)
+		shared, _ := memory.Get(memory.Names()[0])
+		reg, err := transport.NewRegistry(shared, program.New("pigeon"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var section netmap.Section
+		at := netip.MustParseAddrPort("192.0.2.9:7000")
+		runServerSpacesIn(t, s, sup, "", func(ss *serverSpaces) { ss.reg = reg }, func(sec *netmap.Section) {
+			sec.Node.Listeners = append(sec.Node.Listeners, netmap.Listener{Transport: "pigeon", Address: at})
+			sec.Links = append(sec.Links, netmap.Link{Endpoints: []netmap.Endpoint{{Transport: "pigeon", Address: at}}})
+			section = *sec
+		})
+		soon(t, func() bool { _, ls, _ := sup.last(); return ls != nil })
+		sp, ls, _ := sup.last()
+		if len(ls) != 1 || ls[0].Transport != shared.Name() {
+			t.Errorf("shared listeners %+v", ls)
+		}
+		for _, d := range sp[0].Dials {
+			if d.Address == at {
+				t.Errorf("the space may dial %v itself", at)
+			}
+		}
+		own := programInbound{SharedInbound(t.Context(), reg, nil), reg}.Listeners(section)
+		if len(own) != 1 || own[0].Transport != "pigeon" {
+			t.Errorf("the worker opens %+v", own)
+		}
+	})
+}
+
 // The worker's config carries what workerUpstreams kept: an upstream the
 // egress refuses isn't sent to the worker as if it were configured.
 func TestTheWorkerConfigCarriesTheUpstreamsTheEgressDidNotRefuse(t *testing.T) {
@@ -220,15 +257,18 @@ func TestTheWorkerConfigCarriesTheUpstreamsTheEgressDidNotRefuse(t *testing.T) {
 	})
 }
 
-// The worker's config carries the loss rule and the transport options of
+// The worker's config carries the link options and the transport options of
 // the node's configuration, reality's coalesce among them, and the
-// worker's data plane and engine take the loss rule from it.
+// worker's data plane and engine take the link options from it.
 func TestTheWorkerConfigCarriesTheLinksSettings(t *testing.T) {
 	s := newTestSpace(t)
 	_, reg := memoryRegistry(t)
-	redial := path.LossRedial{Off: true, MinWait: 5 * time.Minute, MaxPerHour: 2}
+	links := map[string]path.LinkOptions{"reality": {
+		Timing:     transport.Timing{WakeupLimit: 8 * time.Second, IdleCheckMin: time.Minute, IdleCheckMax: 2 * time.Minute},
+		LossRedial: path.LossRedial{Off: true, MinWait: 5 * time.Minute, MaxPerHour: 2},
+	}}
 	cfg := serverConfig(s.nodeDir(t, s.a, 1))
-	cfg.LossRedial = redial
+	cfg.LinkOptions, cfg.RedialInterval = links, time.Minute
 	cfg.TransportOptions = map[string]json.RawMessage{"reality": json.RawMessage(`{"coalesce":true}`), "udp": json.RawMessage(`{"max_send_mtu":1400}`)}
 	n, err := Prepare(cfg, Logs{}, testPlatform())
 	if err != nil {
@@ -249,16 +289,17 @@ func TestTheWorkerConfigCarriesTheLinksSettings(t *testing.T) {
 	if !reflect.DeepEqual(c.TransportOptions, cfg.TransportOptions) {
 		t.Fatalf("the worker config's transport options %q", c.TransportOptions)
 	}
-	if c.LossRedial != redial {
-		t.Fatalf("the worker config's loss rule %+v", c.LossRedial)
+	if !reflect.DeepEqual(c.LinkOptions, links) {
+		t.Fatalf("the worker config's link options %+v", c.LinkOptions)
 	}
 	dp := workerDataPlane(DataPlane{}, c, slog.New(slog.DiscardHandler), worker.NewSeeds(), nil)
-	if dp.LossRedial != redial {
-		t.Fatalf("the worker's data plane's loss rule %+v", dp.LossRedial)
+	if !reflect.DeepEqual(dp.LinkOptions, links) {
+		t.Fatalf("the worker's data plane's link options %+v", dp.LinkOptions)
 	}
 	r := &runner{dp: dp, follow: mapFollower{cur: s.verified(t, 1)}}
-	if got := r.engineConfig(startPorts{}, nil).Path.LossRedial; got != redial {
-		t.Fatalf("the engine's loss rule %+v", got)
+	got := r.engineConfig(startPorts{}, nil).Path
+	if !reflect.DeepEqual(got.Links, links) || got.RedialInterval != time.Minute {
+		t.Fatalf("the engine's link options %+v, redial interval %v", got.Links, got.RedialInterval)
 	}
 }
 

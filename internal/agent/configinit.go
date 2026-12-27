@@ -25,7 +25,7 @@ func BindInitFlags(fs *flag.FlagSet) *ConfigInit {
 	for _, f := range [...]struct{ name, key, help string }{
 		{"mode", "mode", "the new config.json's mode: tunnel, network or server"},
 		{"roles", "server.roles", "the new config.json's server roles, comma-separated: ingress, relay, egress; a server needs them given"},
-		{"transports", "transports", "the new config.json's transports, comma-separated: reality, udp; left out: both, but a server needs them given"},
+		{"transports", "transports", "the new config.json's transports, comma-separated: " + strings.Join(transportNames(), ", ") + "; left out: all, but a server needs them given"},
 		{"isolation", "server.isolation", "the new config.json's server isolation: container (the default, refused outside a container) or supervisor"},
 	} {
 		fs.Var(ci.flags.byName[f.key], f.name, f.help)
@@ -49,18 +49,24 @@ func (ci *ConfigInit) given() bool {
 }
 
 func (ci *ConfigInit) file() ([]byte, Config, error) {
-	var cfg Config
 	data, err := ci.render()
+	if err != nil {
+		return nil, Config{}, &ConfigError{err}
+	}
+	cfg, err := configOf(data)
+	return data, cfg, err
+}
+
+// configOf is what a ConfigFile of data makes of the built-in defaults.
+func configOf(data []byte) (cfg Config, err error) {
+	r, err := resolveConfig(data, nil)
 	if err == nil {
-		var r resolvedConfig
-		if r, err = resolveConfig(data, nil); err == nil {
-			err = r.applyTo(&cfg)
-		}
+		err = r.applyTo(&cfg)
 	}
 	if err != nil {
-		return nil, cfg, &ConfigError{err}
+		return cfg, &ConfigError{err}
 	}
-	return data, cfg, nil
+	return cfg, nil
 }
 
 func (ci *ConfigInit) render() ([]byte, error) {
@@ -70,7 +76,7 @@ func (ci *ConfigInit) render() ([]byte, error) {
 	case !byName["mode"].set:
 		return nil, errors.New("-mode is required: tunnel, network or server")
 	case server && (!byName["server.roles"].set || !byName["transports"].set):
-		return nil, errors.New("a server needs -roles (ingress, relay, egress) and -transports (reality, udp): it does only what its operator lists")
+		return nil, errors.New("a server needs -roles (ingress, relay, egress) and -transports (" + strings.Join(transportNames(), ", ") + "): it does only what its operator lists")
 	}
 	r, err := resolveConfig(builtinConfig(ci.flags), ci.flags)
 	if err != nil {

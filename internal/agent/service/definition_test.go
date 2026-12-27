@@ -69,7 +69,7 @@ func TestTheLaunchdPlistRunsTheAgentAndRestartsIt(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			d := plistDict(t, LaunchdPlist(Definition{Binary: BinaryPath, CrashTrace: tc.crashTrace}))
 			want := map[string]string{
-				"Label": "string:" + Label, "RunAtLoad": "true:", "KeepAlive": "true:",
+				"Label": "string:" + Label, "RunAtLoad": "true:", "KeepAlive": "dict:",
 				"ThrottleInterval": "integer:5", "ExitTimeOut": "integer:60",
 			}
 			if tc.crashTrace != "" {
@@ -82,6 +82,9 @@ func TestTheLaunchdPlistRunsTheAgentAndRestartsIt(t *testing.T) {
 			}
 			if got := strings.Join(d["ProgramArguments"].strings(), " "); got != "string:"+BinaryPath+" string:up string:-service" {
 				t.Errorf("ProgramArguments: %s", got)
+			}
+			if got := strings.Join(d["KeepAlive"].strings(), " "); got != "key:SuccessfulExit false:" {
+				t.Errorf("KeepAlive: %s", got)
 			}
 			if _, ok := d["EnvironmentVariables"]; ok {
 				t.Error("EnvironmentVariables is set")
@@ -126,8 +129,8 @@ func TestTheSystemdUnitRunsTheAgentAndRestartsIt(t *testing.T) {
 			}
 			want := map[string]map[string]string{
 				"[Unit]":    {"StartLimitIntervalSec": "0"},
-				"[Service]": {"ExecStart": BinaryPath + " up -service", "ExecReload": "/bin/kill -HUP $MAINPID", "Restart": "always", "RestartSec": "5", "KillMode": "mixed"},
-				"[Install]": {"WantedBy": "multi-user.target"},
+				"[Service]": {"ExecStart": BinaryPath + " up -service", "ExecReload": "/bin/kill -HUP $MAINPID", "Restart": "always", "RestartPreventExitStatus": "0", "SuccessExitStatus": "143", "RestartSec": "5", "KillMode": "mixed"},
+				"[Install]": {"WantedBy": "multi-user.target", "Also": "thinkpol-start.socket"},
 			}
 			// Appended: truncate: would empty it before the agent reads the
 			// previous run's trace.

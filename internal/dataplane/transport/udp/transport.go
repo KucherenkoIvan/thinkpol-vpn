@@ -26,6 +26,13 @@ const MinSecretSize = linksettings.MinSecretSize
 // PPPoE and mobile networks commonly take.
 const DefaultLinkMTU = 1460
 
+// DefaultTiming's (docs/design/path-liveness.md, owner's decision 2).
+const (
+	DefaultWakeupLimit  = 0
+	DefaultIdleCheckMin = 5 * time.Second
+	DefaultIdleCheckMax = 14 * time.Second
+)
+
 type Options struct {
 	// Control, if set, is called on every socket before it is bound or
 	// connected, e.g. to set a firewall mark so it bypasses the tunnel.
@@ -62,6 +69,10 @@ func New(o Options) *Transport {
 func (t *Transport) Name() string { return Name }
 
 func (t *Transport) Dialer() transport.Dialer { return t }
+
+func (t *Transport) DefaultTiming() transport.Timing {
+	return transport.Timing{WakeupLimit: DefaultWakeupLimit, IdleCheckMin: DefaultIdleCheckMin, IdleCheckMax: DefaultIdleCheckMax}
+}
 
 func (t *Transport) DefaultLinkMTU() int { return DefaultLinkMTU }
 

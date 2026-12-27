@@ -220,7 +220,7 @@
 // transport.WriteControl, and if no answer came by T/2 again, to its
 // siblings too (its neighbor's other links, and the next up candidate of
 // every peer and route on its neighbor), which turn suspect themselves.
-// With no answer within T = 2·[Options.ControlHold] + D + R it closes,
+// With no answer within T = 2·[Options.ControlHold] + D + W + R it closes,
 // sending a close notice the far end obeys, and the dialing end opens
 // another ("Switching").
 // So a link dying under traffic is found within S + R + T of its last
@@ -229,7 +229,7 @@
 // suspect at once.
 //
 // Idle: a link without an answer for I, drawn per wait from its
-// transport's range ([Options.Idle]: 8–24 s on reality, 5–14 s on udp),
+// transport's range ([LinkOptions]: by default 8–24 s on reality, 5–14 s on udp),
 // turns suspect: one exchange per drawn wait, a dead idle link found
 // within I + T. A link is up from its first answer until it closes.
 // [Counters] counts liveness's own frames, probes, replies and close
@@ -250,12 +250,13 @@
 // D is this end's shaping delay (transport.Shaping.MaxDelay), from the
 // dial config or, on an accepted link, the link itself, doubled: the far
 // end's isn't known here and is taken to be the same. Today's transports
-// refuse delay shaping, so D is 0 on them.
+// refuse delay shaping, so it is 0 on them. W is the transport's wakeup limit
+// ([LinkOptions]), 0 by default.
 //
 // A link never answered probes every 2 s, whatever else it writes, and
-// closes after [Options.DialTimeout] (6 s by default). [Node.Neighbors]
+// closes after [Options.DialTimeout] (6 s by default) and the wakeup limit. [Node.Neighbors]
 // lists a dialed node that never gave a link as down once a dial attempt
-// has failed (as with no route) or DialTimeout has passed since the dial
+// has failed (as with no route) or as long has passed since the dial
 // started, whichever comes first, so a dial that
 // never succeeds reads like a link that died; a first dial still waiting
 // for an answer isn't listed before that. The deadline counts from the
@@ -286,6 +287,11 @@
 //     when the link on it closes. It is then left alone for 2 s, doubled
 //     per failure in a row up to 5 minutes; carrying for 5 minutes ends
 //     the row.
+//   - With [Options.RedialInterval] an endpoint is dialed at most once in that
+//     time, whatever became of its last dial: once each had its own, there is
+//     no link to the neighbor until the first one's time is over. Going back
+//     waits for the endpoint in use too. Replacing a degraded link, or one
+//     whose credential ends, doesn't wait.
 //
 // The map may give an endpoint a previous credential with an end
 // ([Endpoint.PreviousUntil]), for a far end still on the map before. A dial
@@ -297,7 +303,7 @@
 //
 // Replacing a degraded link and going back are make before break: both ends
 // send on the new link once it was answered, the old one stays open and
-// reading for 10 s, and if the new one closes in that time the old one carries
+// reading for 10 s (and W), and if the new one closes in that time the old one carries
 // on. A follower that dialed the new link sends there until the leader's packets follow; the
 // leader follows a link it accepted once the follower's packets come on it,
 // if that link is newer or its own is suspect. The neighbor counts as up

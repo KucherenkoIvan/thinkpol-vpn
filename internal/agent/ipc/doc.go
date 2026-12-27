@@ -33,6 +33,7 @@
 //	supervisor → worker  Stream  (listener id, consumed bytes, bytes read from the target; the connection's fd and the target's, if any) per routed connection
 //	supervisor → worker  Counters (JSON SharedCounters) periodically: the space's own shared-listener figures
 //	supervisor → worker  Blob    (a sealed memfd attached) each of the space's blob seeds, once per worker, before the Config that names it
+//	supervisor → worker  Program (JSON Program; a connection to it while it runs) after Ready and whenever a transport's program starts or ends
 //	supervisor → worker  Report  (empty) when the node's status is read; one at a time
 //	worker → supervisor  Report  (JSON, the agent's to read) after each Report
 //	worker → supervisor  Map     (a sealed memfd attached) a newer map a peer handed over, for the supervisor to check

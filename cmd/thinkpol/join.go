@@ -16,7 +16,7 @@ import (
 func init() {
 	register(command{
 		path: "join",
-		args: "[-socket path] [-name name] [-overlay=false] [-tunnel=false] <link> | [-socket path] [-cancel]",
+		args: "[-socket path] [-name name] [-overlay=false] [-tunnel=false] [-kill-switch=false] <link> | [-socket path] [-cancel]",
 		summary: "ask to join a space by a link, and show the six digits to compare with whoever sent it; " +
 			"the service goes on when this command is closed, and `thinkpol join` alone shows how it goes. " +
 			"The same link with other flags changes nothing: -cancel, and ask for a new one",
@@ -29,6 +29,7 @@ func runJoin(ctx context.Context, e env, args []string) error {
 	name := cmd.String("name", "", "ask to be called this in the space, not by the computer's name")
 	overlay := cmd.Bool("overlay", true, "reach the space's machines and be reached by them")
 	tunnel := cmd.Bool("tunnel", true, "send the internet traffic through the space")
+	killSwitch := cmd.Bool("kill-switch", true, "with -tunnel: nothing leaves around the tunnel while it is down")
 	stop := cmd.Bool("cancel", false, "stop joining and forget the link")
 	var link string
 	c, err := cmd.dial(e, args, func(fs *flag.FlagSet) bool {
@@ -53,7 +54,7 @@ func runJoin(ctx context.Context, e env, args []string) error {
 		_, err := fmt.Fprintln(e.stdout, "Not joining any more. To join later, ask for a new link.")
 		return err
 	case link != "":
-		if _, err := c.Join(ctx, &localapiv1.JoinRequest{Link: link, Name: *name, Overlay: *overlay, Tunnel: *tunnel}); err != nil {
+		if _, err := c.Join(ctx, &localapiv1.JoinRequest{Link: link, Name: *name, Overlay: *overlay, Tunnel: *tunnel, KillSwitch: *killSwitch}); err != nil {
 			return printOutcome(ctx, e, c, nil, err)
 		}
 	}

@@ -11,6 +11,13 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/linksettings"
 )
 
+// DefaultTiming's (docs/design/path-liveness.md, owner's decision 2).
+const (
+	DefaultWakeupLimit  = 0
+	DefaultIdleCheckMin = 8 * time.Second
+	DefaultIdleCheckMax = 24 * time.Second
+)
+
 type Options struct {
 	// Control, if set, is called on the adapter's own sockets before they
 	// are bound or connected, e.g. to set a firewall mark so they bypass the
@@ -87,6 +94,10 @@ func (t *Transport) Name() string { return Name }
 func (t *Transport) Network() string { return "tcp" }
 
 func (t *Transport) Dialer() transport.Dialer { return t }
+
+func (t *Transport) DefaultTiming() transport.Timing {
+	return transport.Timing{WakeupLimit: DefaultWakeupLimit, IdleCheckMin: DefaultIdleCheckMin, IdleCheckMax: DefaultIdleCheckMax}
+}
 
 func (t *Transport) Overhead(s transport.Shaping) int {
 	return Overhead + effectiveShaping(s).Padding.Growth()

@@ -50,6 +50,7 @@ type routeTable struct {
 	closed    bool
 	want      *dataplane.RouteTableWant // last given; nil before the first
 	upstreams []netip.AddrPort
+	users     []uint32 // the transports' programs run as
 	// exempted caches GuardFor of the last want with its upstreams: a
 	// country-sized direct set takes a while.
 	exempted *routetable.Exempt
@@ -77,8 +78,25 @@ func (t *routeTable) wantOf(w dataplane.RouteTableWant) routetable.Want {
 	}
 	return routetable.Want{
 		TUN: w.TUN, Overlay: w.Overlay, Direct: w.Direct, Bypass: w.Bypass, IPv6: w.IPv6,
-		Upstreams: t.upstreams,
+		Upstreams: t.upstreams, Users: t.users,
 	}
+}
+
+// SetUsers has the users' packets go around the tunnel, from the first Enforce on.
+func (t *routeTable) SetUsers(ctx context.Context, users []uint32) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.closed || t.scope == routetable.RouteScopeOverlay || slices.Equal(users, t.users) {
+		return nil
+	}
+	t.users = users
+	if t.want == nil {
+		return nil
+	}
+	if err := t.rt.Enforce(ctx, t.wantOf(*t.want)); err != nil {
+		return fmt.Errorf("route table: %w", err)
+	}
+	return nil
 }
 
 // SetDirectUpstreams keeps the direct DNS upstreams reachable from the sockets

@@ -222,6 +222,60 @@ func linkText(l *localapiv1.Link, neighborUp bool) string {
 	return l.GetTransport() + parenthesized(strings.Join(notes, ", "))
 }
 
+// LinksOver are the names of the nodes with a link up over transport. known is false
+// if no data plane says: st is nil, or without its report.
+func LinksOver(st *localapiv1.Status, transport string) (nodes []string, known bool) {
+	names := map[string]string{}
+	for _, p := range st.GetDataPlane().GetPeers() {
+		names[p.GetNodeId()] = p.GetName()
+	}
+	for _, n := range st.GetDataPlane().GetNeighbors() {
+		for _, l := range n.GetLinks() {
+			if l.GetTransport() == transport && l.GetUp() {
+				nodes = append(nodes, cmp.Or(names[n.GetNodeId()], n.GetNodeId()))
+			}
+		}
+	}
+	return nodes, st.GetDataPlane() != nil
+}
+
+// WritePlugins lists the config's plugins, nil if this user may not read it, and the
+// running service's, st nil if none answers.
+func WritePlugins(w io.Writer, installed map[string]string, st *localapiv1.Status) error {
+	running := map[string]*localapiv1.TransportProgram{}
+	for _, p := range st.GetPrograms() {
+		running[p.GetTransport()] = p
+	}
+	all := maps.Clone(running)
+	for name := range installed {
+		all[name] = running[name]
+	}
+	if len(all) == 0 {
+		_, err := fmt.Fprintln(w, "No plugins. `thinkpol plugin add <file>` adds one.")
+		return err
+	}
+	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+	_, _ = fmt.Fprintln(tw, "NAME\tVERSION\tSTATE\tLINKS")
+	for _, name := range slices.Sorted(maps.Keys(all)) {
+		p, state := all[name], all[name].GetState()
+		switch {
+		case st == nil:
+			state = "thinkpol isn't running"
+		case p == nil:
+			state = "added, runs once thinkpol restarts"
+		}
+		if _, in := installed[name]; !in && installed != nil {
+			state += ", removed once thinkpol restarts"
+		}
+		links := "unknown"
+		if nodes, known := LinksOver(st, name); known {
+			links = fmt.Sprint(len(nodes))
+		}
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", name, cmp.Or(p.GetVersion(), "-"), state, links)
+	}
+	return tw.Flush()
+}
+
 func parenthesized(s string) string {
 	if s == "" {
 		return ""
@@ -297,6 +351,10 @@ func problemsWithCauses(h *localapiv1.Health) []string {
 	for _, l := range h.GetNotAllowed() {
 		causes[l.GetReason()] = append(causes[l.GetReason()], l.GetItem())
 	}
+	down := string(agent.ProblemTransportProgramDown)
+	for _, p := range h.GetProgramsDown() {
+		causes[down] = append(causes[down], p.GetItem()+": "+p.GetReason())
+	}
 	var out []string
 	for _, p := range h.GetProblems() {
 		out = append(out, p+parenthesized(strings.Join(causes[p], "; ")))
@@ -353,8 +411,14 @@ func writeDeviceSettings(line func(string, ...any), st *localapiv1.Status) {
 		}
 		line("split tunnel:\t%s", p)
 	}
+	if len(st.GetExits()) > 1 {
+		line("exit:\t%s", cmp.Or(st.GetExit(), "none: the space's rules keep the internet out of the tunnel"))
+	}
 	if st.GetRouteScope() == localapiv1.RouteScope_ROUTE_SCOPE_OVERLAY {
-		line("routes:\toverlay only (the other nodes' addresses; everything else follows the system's routing and resolves direct; no kill switch or IPv6 guard)")
+		line("routes:\toverlay only (the other nodes' addresses; everything else follows the system's routing and resolves direct; the kill switch isn't applied and there is no IPv6 guard)")
+	}
+	if n := len(st.GetAddressRules()); n > 0 {
+		line("address rules:\t%d (thinkpol address lists them)", n)
 	}
 	if st.GetMode() != localapiv1.Mode_MODE_SERVER {
 		line("connect-on-boot:\t%s", onOff(st.GetConnectOnBoot()))
@@ -377,8 +441,6 @@ func KillSwitchText(k *localapiv1.KillSwitch) string {
 	switch {
 	case k.GetError() == string(agent.KillSwitchNotApplied):
 		s += " (not applied yet)"
-	case k.GetError() == string(agent.KillSwitchOverlayRoutes):
-		s += " (not applied: this device routes the overlay alone; turn it off)"
 	case !k.GetEnforced():
 		s += " (not enforced: " + k.GetError() + ", retrying)"
 	case k.GetActive() && !k.GetOn():

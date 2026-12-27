@@ -475,7 +475,7 @@
 // The worker's replies come back over the same socket and leave through
 // the public socket it names, but only to a source address that one of the
 // space's own authenticated, fresh, non-replayed datagrams came from,
-// through that listener, in the last 2 minutes (the address is refreshed
+// through that listener, in the last 11 minutes (the address is refreshed
 // by each such datagram, remembered before the hand-off, since the worker
 // is another process and may answer before the hand-off returns, and kept
 // even when the worker's socket refuses the datagram; expiry is swept

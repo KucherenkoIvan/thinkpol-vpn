@@ -193,7 +193,7 @@ func newFixture(t testing.TB, servers, devices int) *fixture {
 		for _, e := range entries {
 			s.Links = append(s.Links, Link{Peer: ids[e], Endpoints: []Endpoint{
 				{Transport: "udp", Address: netip.MustParseAddrPort(fmt.Sprintf("203.0.113.%d:4500", e+1)), Credential: cred(e, d, "udp"), LinkMTU: 1400, Previous: previous(e, d, "udp", "")},
-				{Transport: "tls", Address: netip.MustParseAddrPort(fmt.Sprintf("[2001:db8::%x]:443", e+1)), Credential: cred(e, d, "tls"), Settings: []byte("pin=sha256:abcd"), Shaping: randomShaping, Previous: previous(e, d, "tls", "pin=sha256:1234")},
+				{Transport: "tls", Address: netip.MustParseAddrPort(fmt.Sprintf("[2001:db8::%x]:443", e+1)), Credential: cred(e, d, "tls"), Settings: []byte("pin=sha256:abcd"), Shaping: randomShaping, Previous: previous(e, d, "tls", "pin=sha256:1234"), FallbackOnly: true},
 			}})
 			s.Peers = append(s.Peers, peer(e, []Path{{FirstHop: ids[e]}}))
 		}
@@ -210,7 +210,7 @@ func newFixture(t testing.TB, servers, devices int) *fixture {
 				{Match{Kind: MatchCIDR, Prefix: netip.MustParsePrefix("2001:db8::/32")}, Block},
 				{Match{Kind: MatchDefault}, ToChain("nl")},
 			}
-			s.Presets = RulePresets{Domestic: "ru", Chain: "nl"}
+			s.Presets = RulePresets{Domestic: "ru", Chain: "nl", Exits: []string{"nl"}}
 		}
 		for o := servers; o < n; o++ {
 			if o != d && isDevice(o) {

@@ -53,7 +53,7 @@ func (r rollbackRefused) Unwrap() error { return r.Err }
 // whatever failed before. The settings of the node cfg locates only
 // word the report.
 func Rollback(p Platform, cfg Config) (*RollbackReport, error) {
-	if err := Supported(ModeDevice, routetable.RouteScopeOverlay); err != nil {
+	if err := Supported(ModeDevice); err != nil {
 		return nil, err
 	}
 	if !IsRoot() {
@@ -109,15 +109,16 @@ func readNextStart(cfg Config) nextStart {
 	if err != nil {
 		return nextStart{err: err}
 	}
+	d := cfg.Defaults.with(st.Preferences)
 	switch {
 	case cfg.Mode == ModeServer:
 		return nextStart{server: true}
 	case modeMismatch(cfg.Mode, st.Section.Node.Kind):
 		return nextStart{idle: true}
-	case cfg.RouteScope == routetable.RouteScopeOverlay:
+	case d.RouteScope == routetable.RouteScopeOverlay:
 		return nextStart{network: true}
 	}
-	return nextStart{killSwitch: cfg.Defaults.with(st.Preferences).KillSwitch}
+	return nextStart{killSwitch: d.KillSwitch}
 }
 
 func (r *RollbackReport) Print(w io.Writer) error {
@@ -183,7 +184,7 @@ func (r *RollbackReport) directLine() string {
 	}
 	why := "the kill switch's toggle is off"
 	if r.next.network {
-		why = "network mode has no kill switch"
+		why = "mode lan has no kill switch"
 	}
 	return direct + ", and stays so at a service's next start in this boot: " + why
 }

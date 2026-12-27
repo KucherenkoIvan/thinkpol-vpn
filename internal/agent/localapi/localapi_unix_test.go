@@ -3,6 +3,7 @@
 package localapi
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -24,6 +25,7 @@ import (
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/KucherenkoIvan/go-kernel/grpckit"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
@@ -33,6 +35,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/router"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/rules"
 	"github.com/KucherenkoIvan/thinkpol-vpn/join"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 	localapiv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/localapi/v1"
@@ -43,6 +46,8 @@ type fakeNode struct {
 	mu         sync.Mutex
 	st         agent.Status
 	connectErr error
+	quitErr    error
+	ended      func()
 	// spacePresetErr is what SetSplitTunnel("space") returns.
 	spacePresetErr error
 	// diag is what Diagnose reports besides the status; host records
@@ -149,6 +154,36 @@ func (n *fakeNode) SetSplitTunnel(_ context.Context, preset string) error {
 	return nil
 }
 
+func (n *fakeNode) SetExit(_ context.Context, exit string) error {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	switch {
+	case n.st.Mode == agent.ModeServer:
+		return agent.ErrServerMode
+	case exit != "" && !slices.Contains(n.st.Exits, exit):
+		return agent.ErrUnknownExit
+	}
+	n.st.Exit = cmp.Or(exit, n.st.Exits[0])
+	return nil
+}
+
+// SetTransport knows relay 1, with a regular transport and a fallback.
+func (n *fakeNode) SetTransport(_ context.Context, relay netmap.NodeID, transport string) error {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	switch {
+	case relay != netmap.NodeID{1}:
+		return agent.ErrUnknownNode
+	case transport == "udp":
+		return agent.ErrFallbackOnly
+	case transport != "reality":
+		return agent.ErrUnknownTransport
+	}
+	n.st.Relays = []agent.RelayStatus{{ID: relay, Name: "entry", Picked: transport,
+		Transports: []agent.RelayTransport{{Name: "reality"}, {Name: "udp", FallbackOnly: true}}}}
+	return nil
+}
+
 func (n *fakeNode) SetConnectOnBoot(on bool) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
@@ -165,10 +200,27 @@ func (n *fakeNode) SetKillSwitch(_ context.Context, on bool) error {
 	if n.st.Mode == agent.ModeServer {
 		return agent.ErrServerMode
 	}
-	if on && n.st.RouteScope == routetable.RouteScopeOverlay {
-		return agent.ErrKillSwitchOverlayRoutes
-	}
 	n.st.KillSwitch.On, n.st.KillSwitch.Active, n.st.KillSwitch.Enforced = on, on, n.toggleErr == nil
+	return n.toggleErr
+}
+
+func (n *fakeNode) SetRouteScope(_ context.Context, scope routetable.RouteScope) error {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.st.Mode == agent.ModeServer {
+		return agent.ErrServerMode
+	}
+	n.st.RouteScope = scope
+	return n.toggleErr
+}
+
+func (n *fakeNode) SetAddressRules(_ context.Context, own []netmap.Rule) error {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.st.Mode == agent.ModeServer {
+		return agent.ErrServerMode
+	}
+	n.st.AddressRules = own
 	return n.toggleErr
 }
 
@@ -204,6 +256,16 @@ func (n *fakeNode) Disconnect(context.Context) error {
 	defer n.mu.Unlock()
 	n.st.Tunnel, n.st.DataPlane = agent.TunnelStopped, nil
 	return nil
+}
+
+// Quit ends the API's server, as the node's adapter does by returning.
+func (n *fakeNode) Quit(context.Context) error {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.quitErr == nil {
+		n.ended()
+	}
+	return n.quitErr
 }
 
 // shortTempDir is a temporary directory short enough for a socket path
@@ -247,6 +309,7 @@ func serveGated(t *testing.T, p, gate Policy) *served {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	s.stop = cancel
+	s.node.ended = cancel
 	srv := NewGRPCServer(ctx, Options{Node: s.node, Logs: s.logs, Log: slog.New(slog.DiscardHandler), Version: testVersion}, p)
 	go func() { s.done <- grpckit.Serve(ctx, srv, l) }()
 	t.Cleanup(func() {
@@ -271,6 +334,42 @@ func dial(t *testing.T, socket string) *Client {
 }
 
 func me() Policy { return Policy{Service: strconv.Itoa(os.Geteuid())} }
+
+// A quit is answered though it ends the server that answers.
+func TestAQuitIsAnswered(t *testing.T) {
+	s := serve(t, me())
+	c := dial(t, s.socket)
+	ctx := context.Background()
+	for _, tc := range []struct {
+		node error
+		want Error
+		said string
+	}{
+		{agent.ErrServerMode, ErrServerMode, ""},
+		{&agent.KillSwitchNotEnforcedError{Reason: agent.KillSwitchRemoveFailed}, ErrKillSwitchNotEnforced, string(agent.KillSwitchRemoveFailed)},
+		{&agent.HostNotRestoredError{Left: []string{"routes", "dns"}}, ErrHostNotRestored, "routes, dns"},
+	} {
+		s.node.mu.Lock()
+		s.node.quitErr = tc.node
+		s.node.mu.Unlock()
+		if err := c.Quit(ctx); !errors.Is(err, tc.want) || !strings.Contains(err.Error(), tc.said) {
+			t.Errorf("got %v, want %v", err, tc.want)
+		}
+	}
+	s.node.mu.Lock()
+	s.node.quitErr = nil
+	s.node.mu.Unlock()
+	if err := c.Quit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-s.done; err != nil {
+		t.Errorf("the server ended with %v", err)
+	}
+	s.done <- nil // for the cleanup
+	if err := c.Quit(ctx); !errors.Is(err, ErrServiceDown) {
+		t.Errorf("once down: %v", err)
+	}
+}
 
 func TestTheCLIControlsTheNode(t *testing.T) {
 	s := serve(t, me())
@@ -320,6 +419,68 @@ func TestTheCLIControlsTheNode(t *testing.T) {
 	}
 	if _, err := c.SetSplitTunnel(ctx, "nope"); !errors.Is(err, ErrUnknownSplitTunnel) {
 		t.Fatalf("got %v, want ErrUnknownSplitTunnel", err)
+	}
+	for _, scope := range []localapiv1.RouteScope{localapiv1.RouteScope_ROUTE_SCOPE_OVERLAY, localapiv1.RouteScope_ROUTE_SCOPE_ALL} {
+		if st, err := c.SetRouteScope(ctx, scope); err != nil || st.GetRouteScope() != scope {
+			t.Fatalf("route scope %s: %v, %v", scope, st, err)
+		}
+		if got, err := c.RouteScope(ctx); err != nil || got != scope {
+			t.Fatalf("the route scope is %s (%v), want %s", got, err, scope)
+		}
+	}
+	if _, err := c.SetRouteScope(ctx, 99); !errors.Is(err, ErrUnknownRouteScope) {
+		t.Fatalf("got %v, want ErrUnknownRouteScope", err)
+	}
+	own := []*localapiv1.AddressRule{
+		{Prefix: "192.0.2.7", Action: localapiv1.AddressAction_ADDRESS_ACTION_TUNNEL},
+		{Prefix: "192.0.2.9/24", Action: localapiv1.AddressAction_ADDRESS_ACTION_DIRECT},
+		{Prefix: "2001:db8::/32", Action: localapiv1.AddressAction_ADDRESS_ACTION_BLOCK},
+	}
+	if _, err := c.SetAddressRules(ctx, own); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := c.AddressRules(ctx); err != nil || !slices.Equal(ruleTexts(got), []string{"192.0.2.7/32 TUNNEL", "192.0.2.0/24 DIRECT", "2001:db8::/32 BLOCK"}) {
+		t.Fatalf("address rules %v, %v", got, err)
+	}
+	for name, bad := range map[string][]*localapiv1.AddressRule{
+		"no prefix":    {{Action: localapiv1.AddressAction_ADDRESS_ACTION_BLOCK}},
+		"not a prefix": {own[0], {Prefix: "example.net", Action: localapiv1.AddressAction_ADDRESS_ACTION_BLOCK}},
+		"no action":    {{Prefix: "192.0.2.0/24"}},
+		"a newer one":  {{Prefix: "192.0.2.0/24", Action: 99}},
+		"a zone":       {{Prefix: "fe80::1%en0", Action: localapiv1.AddressAction_ADDRESS_ACTION_BLOCK}},
+		"IPv4 in IPv6": {{Prefix: "::ffff:192.0.2.0/120", Action: localapiv1.AddressAction_ADDRESS_ACTION_BLOCK}},
+		"far too many": slices.Repeat(own[:1], rules.MaxLocalRules+1),
+	} {
+		if _, err := c.SetAddressRules(ctx, bad); !errors.Is(err, ErrBadAddressRule) {
+			t.Errorf("%s: %v, want ErrBadAddressRule", name, err)
+		}
+	}
+	if got, err := c.AddressRules(ctx); err != nil || len(got) != len(own) {
+		t.Errorf("after the refusals: %v, %v", got, err)
+	}
+	s.node.mu.Lock()
+	s.node.st.Exits, s.node.st.Exit = []string{"nl", "de"}, "nl"
+	s.node.mu.Unlock()
+	if st, err := c.SetExit(ctx, "de"); err != nil || st.GetExit() != "de" || len(st.GetExits()) != 2 || st.GetExits()[1].GetName() != "de" {
+		t.Fatalf("exit: %v, %v", st, err)
+	}
+	if _, err := c.SetExit(ctx, "us"); !errors.Is(err, ErrUnknownExit) {
+		t.Fatalf("got %v, want ErrUnknownExit", err)
+	}
+	relay := netmap.NodeID{1}.String()
+	st, err = c.SetTransport(ctx, relay, "reality")
+	wantRelay := &localapiv1.Relay{NodeId: relay, Name: "entry", Picked: "reality",
+		Transports: []*localapiv1.RelayTransport{{Transport: "reality"}, {Transport: "udp", FallbackOnly: true}}}
+	if err != nil || len(st.GetRelays()) != 1 || !proto.Equal(st.GetRelays()[0], wantRelay) {
+		t.Fatalf("relays %v, %v; want %v", st.GetRelays(), err, wantRelay)
+	}
+	for _, tc := range []struct {
+		node, transport string
+		want            error
+	}{{"nonsense", "reality", ErrUnknownNode}, {relay, "tcp", ErrUnknownTransport}, {relay, "udp", ErrFallbackOnly}} {
+		if _, err := c.SetTransport(ctx, tc.node, tc.transport); !errors.Is(err, tc.want) {
+			t.Fatalf("%s over %s: %v, want %v", tc.node, tc.transport, err, tc.want)
+		}
 	}
 	for _, on := range []bool{true, false} {
 		st, err := c.SetConnectOnBoot(ctx, on)
@@ -407,12 +568,41 @@ func TestTheCLIControlsTheNode(t *testing.T) {
 			t.Errorf("%s on, not enforced: %v, want ErrKillSwitchNotEnforced with its reason", name, err)
 		}
 	}
-	// Turning it on with overlay-only routes is refused by its own code.
-	s.node.mu.Lock()
-	s.node.toggleErr, s.node.st.RouteScope = nil, routetable.RouteScopeOverlay
-	s.node.mu.Unlock()
-	if _, err := c.SetKillSwitch(ctx, true); !errors.Is(err, ErrKillSwitchOverlayRoutes) || !strings.Contains(err.Error(), "overlay alone") {
-		t.Errorf("kill switch on, overlay routes: %v, want ErrKillSwitchOverlayRoutes", err)
+}
+
+func ruleTexts(own []*localapiv1.AddressRule) (out []string) {
+	for _, r := range own {
+		out = append(out, r.GetPrefix()+" "+strings.TrimPrefix(r.GetAction().String(), "ADDRESS_ACTION_"))
+	}
+	return out
+}
+
+// A rule set decides at once: it goes before those that hold it, and after those
+// it holds.
+func TestAChangedAddressRuleDecides(t *testing.T) {
+	const direct, tunnel, block, remove = localapiv1.AddressAction_ADDRESS_ACTION_DIRECT, localapiv1.AddressAction_ADDRESS_ACTION_TUNNEL,
+		localapiv1.AddressAction_ADDRESS_ACTION_BLOCK, localapiv1.AddressAction_ADDRESS_ACTION_UNSPECIFIED
+	var own []*localapiv1.AddressRule
+	for _, step := range []struct {
+		prefix string
+		a      localapiv1.AddressAction
+		want   []string
+	}{
+		{"192.0.2.0/24", direct, []string{"192.0.2.0/24 DIRECT"}},
+		{"192.0.2.7", block, []string{"192.0.2.7/32 BLOCK", "192.0.2.0/24 DIRECT"}},
+		{"0.0.0.0/0", tunnel, []string{"192.0.2.7/32 BLOCK", "192.0.2.0/24 DIRECT", "0.0.0.0/0 TUNNEL"}},
+		{"192.0.2.99/24", tunnel, []string{"192.0.2.7/32 BLOCK", "192.0.2.0/24 TUNNEL", "0.0.0.0/0 TUNNEL"}},
+		{"2001:db8::/32", block, []string{"192.0.2.7/32 BLOCK", "192.0.2.0/24 TUNNEL", "0.0.0.0/0 TUNNEL", "2001:db8::/32 BLOCK"}},
+		{"192.0.2.7/32", remove, []string{"192.0.2.0/24 TUNNEL", "0.0.0.0/0 TUNNEL", "2001:db8::/32 BLOCK"}},
+		{"198.51.100.1", remove, []string{"192.0.2.0/24 TUNNEL", "0.0.0.0/0 TUNNEL", "2001:db8::/32 BLOCK"}},
+	} {
+		var err error
+		if own, err = ChangeAddressRule(own, step.prefix, step.a); err != nil || !slices.Equal(ruleTexts(own), step.want) {
+			t.Fatalf("%s %s: %v, %v; want %v", step.prefix, step.a, ruleTexts(own), err, step.want)
+		}
+	}
+	if _, err := ChangeAddressRule(own, "192.0.2.300", block); !errors.Is(err, ErrBadAddressRule) {
+		t.Errorf("got %v, want ErrBadAddressRule", err)
 	}
 }
 

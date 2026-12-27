@@ -8,8 +8,8 @@ repo: thinkpol-vpn
 size: S
 depends_on: []
 refs: [docs/design/link-health.md#the-endpoint-rule-and-cooldowns, docs/design/configuration.md#configjson]
-owner: ""
-branch: ""
+owner: agent-path
+branch: tp-374-link-redial-interval
 ---
 
 ## Goal
@@ -25,9 +25,16 @@ A link that dies is redialed within seconds, for as long as it takes. On a devic
 ## Won't handle
 - Redialing when a screen turns on or a network changes, and waits that grow for a machine that stays silent: the phone app's own work.
 - An interval per machine, per transport or in the map.
+- Joining by a link: it doesn't wait. It has one endpoint and a person waiting, and an approval near the link's end would be missed for good.
+- A previous credential that is tried only once the other endpoints failed, at an endpoint that already had its dial: it waits for that endpoint's next one.
+- A lossy link on a later endpoint with an interval near an hour: each replacement of it counts as a dial, so the way back to an earlier endpoint opens only once the replacements stop.
 
 ## Done when
 With the interval set, a link that comes up and dies again and again, and a machine that never answers, are each dialed no more often than it says, while the other transport to the same machine takes over at once. Without it nothing changes.
 
 ## Log
 - 2026-12-27 created in backlog
+- 2026-12-27 backlog → in-progress — owner: agent-path, branch: tp-374-link-redial-interval
+- 2026-12-27 review answered (two reviewers). Fixed: the way back to an earlier endpoint could close a working link whose endpoint had no dial left, so it now waits for the endpoint in use too; joining is left out of the interval. Not worth it: the previous credential's wait.
+- 2026-12-27 in-progress → review — `make lint` and `make test` pass; no lab run by the author
+- 2026-12-27 review → done, merged: lint, unit tests and the full lab pass

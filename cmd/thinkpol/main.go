@@ -21,7 +21,7 @@ import (
 func main() {
 	args := os.Args[1:]
 	e := env{stdin: os.Stdin, stdout: os.Stdout, stderr: os.Stderr}
-	// app.RunWith owns SIGINT/SIGTERM for these: a second handler would
+	// app.RunWith owns SIGINT/SIGTERM for most of these: a second handler would
 	// swallow the signal that force-quits a hung shutdown.
 	if c, _, ok := matchCommand(args); ok && c.ownsSignals {
 		if c.path == "up" {

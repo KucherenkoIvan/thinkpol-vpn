@@ -24,7 +24,7 @@ type command struct {
 	args        string // synopsis, e.g. "[-out file] <spec.yaml>"
 	summary     string
 	hidden      bool // left out of the usage listings
-	ownsSignals bool // runs under app.RunWith, which owns SIGINT/SIGTERM
+	ownsSignals bool // its context doesn't end at SIGINT/SIGTERM: app.RunWith takes them, or they kill it
 	run         func(ctx context.Context, e env, args []string) error
 }
 
@@ -157,7 +157,8 @@ func run(ctx context.Context, e env, args []string) int {
 		err := c.run(ctx, e, rest)
 		code := exitCode(err)
 		switch {
-		case code == exitOK, errors.Is(err, errUsagePrinted):
+		// A clean stop says nothing: stderr is the crash trace.
+		case code == exitOK, errors.Is(err, errUsagePrinted), errors.Is(err, errStopped):
 		case errors.Is(err, errUsage):
 			synopsis(e.stderr, c.path)
 		default:

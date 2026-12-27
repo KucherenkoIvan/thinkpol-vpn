@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/KucherenkoIvan/go-kernel/app"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/blobs"
@@ -29,6 +30,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/tun"
 	"github.com/KucherenkoIvan/thinkpol-vpn/join"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
+	preferencesv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/preferences/v1"
 )
 
 // JoinFile, in the data directory, is the link a machine joins by, with the keys
@@ -45,8 +47,7 @@ var (
 	ErrAlreadyInSpace = errors.New("agent: this machine is in a space")
 	ErrNotJoining     = errors.New("agent: not joining a space")
 	ErrBadJoinName    = errors.New("agent: not a name for a machine")
-	// ErrConfigDiffers: config.json has another mode than the join asks for, or
-	// lacks the link's transport.
+	// ErrConfigDiffers: config.json lacks the link's transport.
 	ErrConfigDiffers = errors.New("agent: config.json doesn't fit the join")
 )
 
@@ -72,6 +73,8 @@ type JoinRequest struct {
 	// Name empty is the host's.
 	Name            string
 	Overlay, Tunnel bool
+	// KillSwitch is ignored without Tunnel.
+	KillSwitch bool
 }
 
 type JoinState uint8
@@ -123,6 +126,7 @@ type joinFile struct {
 	Name         string `json:"name,omitempty"`
 	Overlay      bool   `json:"overlay"`
 	Tunnel       bool   `json:"tunnel"`
+	KillSwitch   bool   `json:"kill_switch"`
 	MapKey       string `json:"map_private_key"`
 	WireGuardKey string `json:"wireguard_private_key"`
 	// Kept: the server had the request once, so it may have been approved
@@ -187,7 +191,9 @@ type Newcomer struct {
 	joining *joining // nil: no link
 	// cancel stops the work on joining.
 	cancel  context.CancelFunc
-	changed chan struct{} // closed at the next change of joining
+	changed chan struct{} // closed at the next change of joining, or at a Quit
+	quit    bool
+	stopped chan struct{} // closed once the adapter returned
 }
 
 // PrepareNewcomer's version is this binary's, told to the admin.
@@ -200,10 +206,11 @@ func PrepareNewcomer(cfg Config, logs Logs, plat Platform, version string) (*New
 		logs.Logger = slog.New(slog.DiscardHandler)
 	}
 	n := &Newcomer{
-		none:    &Node{cfg: cfg, logs: logs, plat: plat, report: report{mode: cfg.Mode, routeScope: cfg.RouteScope}},
-		version: version, code: join.Code, cancel: func() {}, changed: make(chan struct{}),
+		none:    &Node{cfg: cfg, logs: logs, plat: plat, report: report{mode: cfg.Mode, routeScope: cfg.Defaults.RouteScope}},
+		version: version, code: join.Code, cancel: func() {}, changed: make(chan struct{}), stopped: make(chan struct{}),
 	}
 	n.none.report.killSwitch = KillSwitchStatus{Error: KillSwitchNotApplied}
+	n.none.report.programsIdle(cfg.Programs)
 	j, err := readJoinFile(cfg.DataDir)
 	if err != nil {
 		return nil, &ConfigError{fmt.Errorf("%s: %w; remove it, and join with a new link", filepath.Join(cfg.DataDir, JoinFile), err)}
@@ -278,7 +285,8 @@ func (n *Newcomer) Join(r JoinRequest) (JoinProgress, error) {
 			return JoinProgress{}, fmt.Errorf("%w: %w", ErrBadJoinName, err)
 		}
 	}
-	if !n.configFits(r, link) {
+	// A config.json that is there stays as its operator wrote it.
+	if cfg := n.none.cfg; !cfg.builtin && !slices.Contains(cfg.Allowed.Transports, link.Server.Transport) {
 		return JoinProgress{}, ErrConfigDiffers
 	}
 	text, err := link.Encode()
@@ -301,7 +309,7 @@ func (n *Newcomer) Join(r JoinRequest) (JoinProgress, error) {
 			f = j.file
 		}
 	}
-	f.Link, f.Name, f.Overlay, f.Tunnel = text, r.Name, r.Overlay, r.Tunnel
+	f.Link, f.Name, f.Overlay, f.Tunnel, f.KillSwitch = text, r.Name, r.Overlay, r.Tunnel, r.KillSwitch
 	j, err := f.open()
 	if err != nil {
 		return JoinProgress{}, err
@@ -311,12 +319,6 @@ func (n *Newcomer) Join(r JoinRequest) (JoinProgress, error) {
 	}
 	n.replaceLocked(j)
 	return j.progress, nil
-}
-
-// configFits: a config.json that is there stays as its operator wrote it.
-func (n *Newcomer) configFits(r JoinRequest, l join.Link) bool {
-	cfg := n.none.cfg
-	return cfg.builtin || r.Tunnel == (cfg.RouteScope != routetable.RouteScopeOverlay) && slices.Contains(cfg.Allowed.Transports, l.Server.Transport)
 }
 
 func (n *Newcomer) replaceLocked(j *joining) {
@@ -364,7 +366,7 @@ func (n *Newcomer) StopJoin() error {
 // Adapters takes the host's agent lock, as [Node.Adapters] does. The adapter
 // returns ErrJoined once a [Node] can take over from the files.
 func (n *Newcomer) Adapters() ([]app.Adapter, error) {
-	if err := Supported(ModeDevice, routetable.RouteScopeOverlay); err != nil {
+	if err := Supported(ModeDevice); err != nil {
 		return nil, err
 	}
 	unlock, err := n.none.plat.LockHost()
@@ -378,28 +380,33 @@ func (n *Newcomer) Adapters() ([]app.Adapter, error) {
 }
 
 func (n *Newcomer) run(ctx context.Context) error {
+	defer close(n.stopped)
 	n.none.logs.Info("this machine is in no space: `thinkpol join <link>` joins one")
 	for {
 		n.mu.Lock()
+		if n.quit {
+			n.mu.Unlock()
+			return ErrQuit
+		}
+		if ctx.Err() != nil { // even if it has just joined: the next start is a node's
+			n.mu.Unlock()
+			return nil
+		}
 		j, changed := n.joining, n.changed
 		if j == nil || j.progress.State.Final() {
 			n.mu.Unlock()
 			select {
 			case <-ctx.Done():
-				return nil
 			case <-changed:
-				continue
 			}
+			continue
 		}
 		work, cancel := context.WithCancel(ctx)
 		n.cancel = cancel
 		n.mu.Unlock()
 		state := n.pursue(work, j)
 		cancel()
-		if ctx.Err() != nil { // even if it has just joined: the next start is a node's
-			return nil
-		}
-		if state == JoinJoined {
+		if state == JoinJoined && ctx.Err() == nil {
 			return ErrJoined
 		}
 	}
@@ -505,7 +512,7 @@ func (n *Newcomer) askServer(ctx context.Context, j *joining, reg *transport.Reg
 	answers, stopped := make(chan join.Answer, 16), make(chan error, 1)
 	go func() {
 		opts := n.none.tuning.path
-		opts.Log, opts.LossRedial = n.none.logs.Logger, n.none.cfg.LossRedial
+		opts.Log, opts.Links = n.none.logs.Logger, n.none.cfg.LinkOptions
 		stopped <- dataplane.AskToJoin(ctx, reg, j.link, ask, opts, func(a join.Answer) {
 			select {
 			case answers <- a:
@@ -625,7 +632,7 @@ func (n *Newcomer) firstMap(ctx context.Context, l join.Link, keys NodeKeys, a j
 	defer cancel()
 	none := n.none
 	r := &runner{dp: DataPlane{
-		Keys: keys, Registry: reg, Interface: none.cfg.Interface, LossRedial: none.cfg.LossRedial, Log: none.logs.Logger,
+		Keys: keys, Registry: reg, Interface: none.cfg.Interface, LinkOptions: none.cfg.LinkOptions, Log: none.logs.Logger,
 		RouteTable: true, RouteScope: routetable.RouteScopeOverlay, Namespace: none.plat.WorkerHost, Device: &none.plat.DeviceHost,
 		tuning: none.tuning,
 	}}
@@ -685,11 +692,14 @@ func checkFirstMap(envelope []byte, l join.Link, keys NodeKeys) (*netmap.Map, er
 func (n *Newcomer) save(j *joining, keys NodeKeys, m *netmap.Map) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	if n.joining != j {
+	if n.joining != j || n.quit {
 		return context.Canceled
 	}
 	cfg, log := n.none.cfg, n.none.logs
 	if err := writeJoinedConfig(cfg.ConfigPath, j.file.Tunnel); err != nil && !errors.Is(err, fs.ErrExist) {
+		return err
+	}
+	if err := savePreferences(cfg.DataDir, j.file); err != nil {
 		return err
 	}
 	if keepsConnect(cfg) {
@@ -715,6 +725,28 @@ func (n *Newcomer) save(j *joining, keys NodeKeys, m *netmap.Map) error {
 	j.progress.State = JoinJoined
 	n.changedLocked()
 	return nil
+}
+
+// savePreferences leaves the member's other choices as they are.
+func savePreferences(dir string, f joinFile) error {
+	d, err := makeTrustedDir(dir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = d.Close() }()
+	p, err := readPreferences(d)
+	if err != nil {
+		return err
+	}
+	p.RouteScope = preferencesv1.RouteScope_ROUTE_SCOPE_OVERLAY.Enum()
+	if f.Tunnel {
+		p.RouteScope, p.KillSwitch = preferencesv1.RouteScope_ROUTE_SCOPE_ALL.Enum(), &f.KillSwitch
+	}
+	data, err := proto.Marshal(p)
+	if err != nil {
+		return err
+	}
+	return d.write(PreferencesFile, data)
 }
 
 func writeTrusted(path string, data []byte) error {
@@ -755,13 +787,17 @@ func (n *Newcomer) Diagnose(ctx context.Context, withHostParts bool) Diagnostics
 	return d
 }
 
-func (*Newcomer) Connect(context.Context) error                { return ErrNoSpace }
-func (*Newcomer) Disconnect(context.Context) error             { return ErrNoSpace }
-func (*Newcomer) SetSplitTunnel(context.Context, string) error { return ErrNoSpace }
-func (*Newcomer) SetConnectOnBoot(bool) error                  { return ErrNoSpace }
-func (*Newcomer) SetKillSwitch(context.Context, bool) error    { return ErrNoSpace }
-func (*Newcomer) SetAllowLAN(context.Context, bool) error      { return ErrNoSpace }
-func (*Newcomer) HandInMap([]byte) (uint64, error)             { return 0, ErrNoSpace }
+func (*Newcomer) Connect(context.Context) error                              { return ErrNoSpace }
+func (*Newcomer) Disconnect(context.Context) error                           { return ErrNoSpace }
+func (*Newcomer) SetSplitTunnel(context.Context, string) error               { return ErrNoSpace }
+func (*Newcomer) SetExit(context.Context, string) error                      { return ErrNoSpace }
+func (*Newcomer) SetTransport(context.Context, netmap.NodeID, string) error  { return ErrNoSpace }
+func (*Newcomer) SetConnectOnBoot(bool) error                                { return ErrNoSpace }
+func (*Newcomer) SetKillSwitch(context.Context, bool) error                  { return ErrNoSpace }
+func (*Newcomer) SetAllowLAN(context.Context, bool) error                    { return ErrNoSpace }
+func (*Newcomer) SetRouteScope(context.Context, routetable.RouteScope) error { return ErrNoSpace }
+func (*Newcomer) SetAddressRules(context.Context, []netmap.Rule) error       { return ErrNoSpace }
+func (*Newcomer) HandInMap([]byte) (uint64, error)                           { return 0, ErrNoSpace }
 
 func (*Newcomer) WatchServers(context.Context, []netmap.NodeID, func(netmap.NodeID, blobs.ServerNews) error) error {
 	return ErrNoSpace

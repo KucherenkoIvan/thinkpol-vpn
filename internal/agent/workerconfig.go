@@ -26,7 +26,8 @@ type WorkerConfig struct {
 	// signed map itself.
 	Allowed          Allowed
 	Interface        string
-	LossRedial       path.LossRedial
+	LinkOptions      map[string]path.LinkOptions
+	RedialInterval   time.Duration
 	TransportOptions map[string]json.RawMessage
 	// The node picks DNSUpstreams (serverSpaces.workerUpstreams); the worker
 	// never falls back to others (docs/design/routing.md "Upstreams").
@@ -38,28 +39,27 @@ type WorkerConfig struct {
 
 // workerConfigVersion changes with the encoding; supervisor and worker are
 // always one build, so a mismatch is a bug, refused.
-const workerConfigVersion = 7
+const workerConfigVersion = 9
 
 // workerConfigJSON is the worker socket's own encoding, not a key file's; it
 // changes with workerConfigVersion only.
 type workerConfigJSON struct {
-	Version      int                        `json:"version"`
-	NodeID       string                     `json:"node-id"`
-	MapKey       string                     `json:"map-key"`
-	WireGuardKey string                     `json:"wireguard-key"`
-	SpaceID      string                     `json:"space-id"`
-	SigningKey   string                     `json:"signing-key"`
-	RecoveryKey  string                     `json:"recovery-key"`
-	Map          []byte                     `json:"map"`
-	Allowed      Allowed                    `json:"allowed"`
-	Interface    string                     `json:"interface"`
-	RedialOff    bool                       `json:"redial-off"`
-	RedialWait   time.Duration              `json:"redial-min-wait"`
-	RedialHourly int                        `json:"redial-max-per-hour"`
-	Options      map[string]json.RawMessage `json:"transport-options"`
-	DNS          bool                       `json:"dns"`
-	DNSUpstreams []netip.AddrPort           `json:"dns-upstreams"`
-	MarkDNS      bool                       `json:"mark-dns"`
+	Version        int                         `json:"version"`
+	NodeID         string                      `json:"node-id"`
+	MapKey         string                      `json:"map-key"`
+	WireGuardKey   string                      `json:"wireguard-key"`
+	SpaceID        string                      `json:"space-id"`
+	SigningKey     string                      `json:"signing-key"`
+	RecoveryKey    string                      `json:"recovery-key"`
+	Map            []byte                      `json:"map"`
+	Allowed        Allowed                     `json:"allowed"`
+	Interface      string                      `json:"interface"`
+	LinkOptions    map[string]path.LinkOptions `json:"link-options"`
+	RedialInterval time.Duration               `json:"redial-interval"`
+	Options        map[string]json.RawMessage  `json:"transport-options"`
+	DNS            bool                        `json:"dns"`
+	DNSUpstreams   []netip.AddrPort            `json:"dns-upstreams"`
+	MarkDNS        bool                        `json:"mark-dns"`
 }
 
 // String keeps the keys out of logs.
@@ -69,23 +69,22 @@ func (c WorkerConfig) String() string {
 
 func (c WorkerConfig) Encode() ([]byte, error) {
 	return json.Marshal(workerConfigJSON{
-		Version:      workerConfigVersion,
-		NodeID:       c.Keys.ID.String(),
-		MapKey:       hex.EncodeToString(c.Keys.Map[:]),
-		WireGuardKey: hex.EncodeToString(c.Keys.WireGuard[:]),
-		SpaceID:      c.Trust.SpaceID.String(),
-		SigningKey:   hex.EncodeToString(c.Trust.SigningKey),
-		RecoveryKey:  hex.EncodeToString(c.Trust.RecoveryKey),
-		Map:          c.Map,
-		Allowed:      c.Allowed,
-		Interface:    c.Interface,
-		RedialOff:    c.LossRedial.Off,
-		RedialWait:   c.LossRedial.MinWait,
-		RedialHourly: c.LossRedial.MaxPerHour,
-		Options:      c.TransportOptions,
-		DNS:          c.DNS,
-		DNSUpstreams: c.DNSUpstreams,
-		MarkDNS:      c.MarkDNS,
+		Version:        workerConfigVersion,
+		NodeID:         c.Keys.ID.String(),
+		MapKey:         hex.EncodeToString(c.Keys.Map[:]),
+		WireGuardKey:   hex.EncodeToString(c.Keys.WireGuard[:]),
+		SpaceID:        c.Trust.SpaceID.String(),
+		SigningKey:     hex.EncodeToString(c.Trust.SigningKey),
+		RecoveryKey:    hex.EncodeToString(c.Trust.RecoveryKey),
+		Map:            c.Map,
+		Allowed:        c.Allowed,
+		Interface:      c.Interface,
+		LinkOptions:    c.LinkOptions,
+		RedialInterval: c.RedialInterval,
+		Options:        c.TransportOptions,
+		DNS:            c.DNS,
+		DNSUpstreams:   c.DNSUpstreams,
+		MarkDNS:        c.MarkDNS,
 	})
 }
 
@@ -129,8 +128,7 @@ func DecodeWorkerConfig(b []byte) (WorkerConfig, error) {
 		return WorkerConfig{}, fmt.Errorf("worker config: bad %w", errors.Join(errs...))
 	}
 	c.Map, c.Allowed, c.Interface = j.Map, j.Allowed, j.Interface
-	c.LossRedial = path.LossRedial{Off: j.RedialOff, MinWait: j.RedialWait, MaxPerHour: j.RedialHourly}
-	c.TransportOptions = j.Options
+	c.LinkOptions, c.RedialInterval, c.TransportOptions = j.LinkOptions, j.RedialInterval, j.Options
 	c.DNS, c.DNSUpstreams, c.MarkDNS = j.DNS, j.DNSUpstreams, j.MarkDNS
 	return c, nil
 }

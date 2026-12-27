@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 	"github.com/KucherenkoIvan/thinkpol-vpn/lists"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
@@ -107,6 +108,9 @@ func endpointsOf(pc PathConfig) []netip.Addr {
 	var out []netip.Addr
 	for _, l := range pc.Table.Links {
 		for _, ep := range l.Endpoints {
+			if _, own := ep.Dialer.(transport.SelfRouted); own {
+				continue
+			}
 			if ap, err := netip.ParseAddrPort(ep.Address); err == nil {
 				out = append(out, ap.Addr().Unmap())
 			}

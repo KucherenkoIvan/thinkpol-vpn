@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"maps"
 	"net"
 	"reflect"
 	"slices"
@@ -41,18 +40,17 @@ type Options struct {
 	// turns suspect: the probes' smoothed round trip plus four deviations,
 	// clamped to it (default 250 ms–1 s); Max until measured.
 	Response Range
-	// Idle is I's range per transport name: a link that got no answer for I
-	// probes. "reality" has 8–24 s by default.
-	Idle map[string]Range
-	// IdleDefault is I's range for transports Idle doesn't list (default
-	// 5–14 s, udp's).
-	IdleDefault Range
+	// Links are by transport name, for the links dialed and accepted alike. A
+	// transport's Timing has I's range: a link that got no answer for I probes.
+	Links map[string]LinkOptions
+	// Idle, for tests, is I's range in place of every transport's own.
+	Idle Range
 	// ControlHold is the longest each end's transport may hold a control
 	// frame (default transport.MaxControlHold). A suspect link waits
 	// T = 2·ControlHold + D + R for an answer before it is closed.
 	ControlHold time.Duration
 	// DialTimeout is how long a dial, and a link that was never answered, may
-	// take (default DefaultDialTimeout).
+	// take, besides the transport's wakeup limit (default DefaultDialTimeout).
 	DialTimeout time.Duration
 	// Rand, for tests, is where every link's draws come from. A Rand that fails
 	// panics.
@@ -62,7 +60,10 @@ type Options struct {
 	FollowFor time.Duration
 	// Between dials of one adjacent node (defaults 250 ms and 5 s).
 	RedialMin, RedialMax time.Duration
-	LossRedial           LossRedial
+	// RedialInterval is the least time between two dials of one endpoint, whether
+	// the first failed or its link died later (default 0). A quarter at random is
+	// added. Replacing a degraded link has [LossRedial]'s limits instead.
+	RedialInterval time.Duration
 	// OnLinks is called each time a link comes up or closes, or a neighbor's
 	// traffic moves to another link, on the goroutine that saw it: it must
 	// neither block nor call into the node.
@@ -96,10 +97,42 @@ type Options struct {
 	Log *slog.Logger
 }
 
-const watchEvery = 500 * time.Millisecond
+// LinkOptions are one transport's.
+type LinkOptions struct {
+	// Timing's fields that aren't set (a WakeupLimit below zero) are
+	// DefaultTiming's, all of them where none is.
+	Timing     transport.Timing
+	LossRedial LossRedial
+	// DefaultTiming is the transport's: a program of its own says it only once it
+	// runs.
+	DefaultTiming func() transport.Timing `json:"-"`
+}
 
-// docs/design/path-liveness.md, owner's decision 2.
-var defaultIdle = map[string]Range{"reality": {8 * time.Second, 24 * time.Second}}
+func (o LinkOptions) timing() transport.Timing {
+	t := o.Timing
+	if o.DefaultTiming == nil {
+		return t
+	}
+	d := o.DefaultTiming()
+	if t == (transport.Timing{}) {
+		return d
+	}
+	if t.WakeupLimit < 0 {
+		t.WakeupLimit = d.WakeupLimit
+	}
+	if t.IdleCheckMin == 0 {
+		t.IdleCheckMin = d.IdleCheckMin
+		if t.IdleCheckMax != 0 {
+			t.IdleCheckMin = min(t.IdleCheckMin, t.IdleCheckMax)
+		}
+	}
+	if t.IdleCheckMax == 0 {
+		t.IdleCheckMax = max(t.IdleCheckMin, d.IdleCheckMax)
+	}
+	return t
+}
+
+const watchEvery = 500 * time.Millisecond
 
 func (o Options) withDefaults() (Options, error) {
 	def := func(d *time.Duration, v time.Duration) {
@@ -114,20 +147,13 @@ func (o Options) withDefaults() (Options, error) {
 	}
 	defRange(&o.Burst, Range{500 * time.Millisecond, 1500 * time.Millisecond})
 	defRange(&o.Response, Range{250 * time.Millisecond, time.Second})
-	defRange(&o.IdleDefault, Range{5 * time.Second, 14 * time.Second})
-	idle := maps.Clone(defaultIdle)
-	maps.Copy(idle, o.Idle)
-	o.Idle = idle
 	def(&o.ControlHold, transport.MaxControlHold)
 	def(&o.DialTimeout, DefaultDialTimeout)
 	def(&o.FollowFor, o.DialTimeout)
 	def(&o.HoldDown, defaultHoldDown)
 	def(&o.RedialMin, 250*time.Millisecond)
 	def(&o.RedialMax, max(5*time.Second, o.RedialMin))
-	def(&o.LossRedial.MinWait, defaultLossRedialMinWait)
-	if o.LossRedial.MaxPerHour <= 0 {
-		o.LossRedial.MaxPerHour = defaultLossRedialsPerHour
-	}
+	def(&o.RedialInterval, 0)
 	if o.HopLimit == 0 {
 		o.HopLimit = DefaultHopLimit
 	}
@@ -137,15 +163,12 @@ func (o Options) withDefaults() (Options, error) {
 	if o.Log == nil {
 		o.Log = slog.New(slog.DiscardHandler)
 	}
-	errs := []error{o.Burst.check("Burst"), o.Response.check("Response"), o.IdleDefault.check("IdleDefault")}
-	for name, r := range o.Idle {
-		errs = append(errs, r.check("Idle["+name+"]"))
-		if r.Min <= o.Burst.Max {
-			errs = append(errs, fmt.Errorf("path: Idle[%s] starts at %v, within Burst's %v", name, r.Min, o.Burst.Max))
+	errs := []error{o.Burst.check("Burst"), o.Response.check("Response")}
+	if o.Idle != (Range{}) {
+		errs = append(errs, o.Idle.check("Idle"))
+		if o.Idle.Min <= o.Burst.Max {
+			errs = append(errs, fmt.Errorf("path: Idle starts at %v, within Burst's %v", o.Idle.Min, o.Burst.Max))
 		}
-	}
-	if o.IdleDefault.Min <= o.Burst.Max {
-		errs = append(errs, fmt.Errorf("path: IdleDefault starts at %v, within Burst's %v", o.IdleDefault.Min, o.Burst.Max))
 	}
 	if o.RedialMax < o.RedialMin {
 		errs = append(errs, fmt.Errorf("path: RedialMax %v is below RedialMin %v", o.RedialMax, o.RedialMin))
@@ -172,7 +195,7 @@ type Endpoint struct {
 	// Transport is the name in the registry.
 	Transport string
 	Dialer    transport.Dialer
-	Address   string
+	Address   string // may be empty (transport.Dialer)
 	Config    transport.DialConfig
 	// Previous, until PreviousUntil (zero: none), is dialed where Config isn't
 	// answered: the far end may still have the map before the credential changed.
@@ -251,7 +274,7 @@ func (n *Node) ID() NodeID { return n.id }
 func (n *Node) now() int64 { return max(int64(time.Since(n.start)), 0) + 1 }
 
 // SetVersion sets the map version the links' probes and replies carry. A link
-// that is up tells a new one within an idle link's wait (Options.Idle), busy or
+// that is up tells a new one within an idle link's wait (I), busy or
 // not.
 func (n *Node) SetVersion(v uint64) {
 	if n.version.Swap(v) == v {
@@ -308,7 +331,7 @@ func (n *Node) Update(t Table) {
 		}
 		var eps []Endpoint
 		for _, e := range l.Endpoints {
-			if e.Dialer != nil && e.Address != "" {
+			if e.Dialer != nil {
 				eps = append(eps, e)
 			}
 		}
@@ -773,7 +796,7 @@ func (n *Node) Neighbors() []NeighborStatus {
 	// A dialed node keeps its neighbor once it had a link (pruning spares
 	// dialed nodes), so what is left never linked since its dial started.
 	for id, d := range dialing {
-		if d.failed.Load() || now-d.started >= int64(n.opts.DialTimeout) {
+		if d.failed.Load() || now-d.started >= int64(n.dialTimeout(d.endpoints[0].Transport)) {
 			out = append(out, NeighborStatus{Node: id, Dialed: true, Redials: d.redials.Load()})
 		}
 	}

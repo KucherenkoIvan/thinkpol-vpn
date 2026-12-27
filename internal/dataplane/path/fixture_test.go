@@ -2,6 +2,7 @@ package path_test
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/hex"
 	"errors"
@@ -24,8 +25,8 @@ import (
 // testOptions close a link silent under traffic within deadBusy (S + R + T),
 // an idle one within deadIdle (I + T; T is 2 s unshaped).
 var testOptions = path.Options{
-	IdleDefault: path.Range{Min: 2 * time.Second, Max: 4 * time.Second},
-	HoldDown:    holdDown,
+	Idle:     path.Range{Min: 2 * time.Second, Max: 4 * time.Second},
+	HoldDown: holdDown,
 }
 
 const (
@@ -72,6 +73,7 @@ func during(d time.Duration, each func()) {
 type fabric struct {
 	t       *testing.T
 	tr      *memory.Network
+	slow    *memory.Network // for the endpoints of the transport "slow"
 	opts    path.Options
 	changed chan struct{} // a node's links changed (path.Options.OnLinks)
 
@@ -365,10 +367,11 @@ func exchange(a, b *rawBind, toB conn.Endpoint, msg []byte) (aHop, bHop string) 
 type silenceable struct {
 	f        *fabric
 	from, to string
+	tr       *memory.Network // nil: the fabric's
 }
 
 func (d silenceable) Dial(ctx context.Context, endpoint string, cfg transport.DialConfig) (transport.Link, error) {
-	l, err := d.f.tr.Dial(ctx, endpoint, cfg)
+	l, err := cmp.Or(d.tr, d.f.tr).Dial(ctx, endpoint, cfg)
 	if err != nil {
 		return nil, err
 	}

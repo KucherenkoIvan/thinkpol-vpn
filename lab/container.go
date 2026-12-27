@@ -11,6 +11,9 @@ import (
 
 func (n *Node) containerName() string { return "thinkpol-lab-" + n.lab.id + "-" + n.Name }
 
+// ProgramsDir is where a test puts the programs of transports: only root can write there.
+const ProgramsDir = "/opt/transports"
+
 // tooMuch matches what a relay's container must not get.
 var tooMuch = regexp.MustCompile(`--privileged|--(pid|ipc|uts|userns|mount|volumes-from)\b|\bhost\b|unconfined|SYS_|--cap-add[ =]ALL|-v /`)
 
@@ -41,7 +44,7 @@ func (n *Node) runContainer(ctx context.Context) error {
 		{"--name thinkpol-relay --restart unless-stopped", "--name " + n.containerName() + " --label " + labelRoot + "=" + root +
 			" -e PATH=" + nodePath + " -v " + bin + ":" + BinDir + ":ro -v " + root + ":" + SrcDir + ":ro"},
 		{"--network thinkpol-relay", "--network container:" + hub},
-		{"-v thinkpol-config:/etc/thinkpol -v thinkpol-data:/var/lib/thinkpol", "--tmpfs /etc/thinkpol --tmpfs /var/lib/thinkpol"},
+		{"-v thinkpol-config:/etc/thinkpol -v thinkpol-data:/var/lib/thinkpol", "--tmpfs /etc/thinkpol --tmpfs /var/lib/thinkpol:exec"},
 		{"-p 443:443/tcp thinkpol thinkpol up", os.Getenv(hubImageEnv) + " sleep infinity"},
 	} {
 		if !strings.Contains(line, r[0]) {

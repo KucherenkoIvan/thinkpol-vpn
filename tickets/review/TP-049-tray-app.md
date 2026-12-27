@@ -9,8 +9,8 @@ size: L
 depends_on: []
 refs: [D2, D3, D4, D7, D9, D10, docs/design/desktop-client.md#the-desktop-app]
 needs_human: macos
-owner: ""
-branch: ""
+owner: agent-mac-app
+branch: tp-049-mac-app
 ---
 
 ## Goal
@@ -41,3 +41,4 @@ On a Mac with the service: every scene of the design can be reached by hand and 
 - 2026-10-10 created in backlog
 - 2026-11-07 TP-139 verdicts noted
 - 2026-12-27 docs: rewritten from the owner's design; the service's side is TP-371 to TP-373
+- 2026-12-27 built in thinkpol-tray and reviewed, tried only against a stand-in of the service; in review until it was tried on a Mac with the real one

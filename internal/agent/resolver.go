@@ -97,15 +97,21 @@ func (r *runner) noUpstream() func() bool {
 // dnsGuard is a device's OS resolver configuration while it should resolve through
 // the node, and why it may not. The status reads it from any goroutine.
 type dnsGuard struct {
+	mu sync.Mutex
 	// supplemental: the OS gets the node's resolver for the space's names
 	// alone (mode network), so no other name is unprotected, and a failure
-	// leaves those alone unresolved.
+	// leaves those alone unresolved. Only the runner's goroutine writes it.
 	supplemental bool
 
-	mu  sync.Mutex
 	on  bool // the OS should resolve through the node now
 	sys dns.System
 	err error // pointing the OS failed
+}
+
+func (g *dnsGuard) scope(s routetable.RouteScope) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.supplemental = s == routetable.RouteScopeOverlay
 }
 
 func (g *dnsGuard) set(on bool, sys dns.System, err error) {

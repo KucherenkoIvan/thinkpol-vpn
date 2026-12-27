@@ -11,6 +11,7 @@ import (
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/rules"
 )
 
 // Error is an expected refusal, sent to clients by its code. Every Error is one of
@@ -61,8 +62,13 @@ var (
 	// ErrKillSwitchNotEnforced: the toggle is stored, but the kill switch isn't
 	// as meant. Its detail is the reason (agent.KillSwitchError).
 	ErrKillSwitchNotEnforced = Error{code: "kill_switch_not_enforced"}
-	// ErrKillSwitchOverlayRoutes: refused with nothing stored.
-	ErrKillSwitchOverlayRoutes = Error{code: "kill_switch_overlay_routes"}
+	ErrUnknownRouteScope     = Error{code: "unknown_route_scope"}
+	// ErrNoExit: refused with nothing stored.
+	ErrNoExit         = Error{code: "no_exit"}
+	ErrBadAddressRule = Error{code: "bad_address_rule"}
+	// ErrHostNotRestored: a Quit left something of the node on the host. Its detail
+	// is what (agent.HostNotRestoredError).
+	ErrHostNotRestored = Error{code: "host_not_restored"}
 	// ErrNoSpace: a control that needs a space, on a machine that is in none.
 	ErrNoSpace        = Error{code: "no_space"}
 	ErrAlreadyInSpace = Error{code: "already_in_space"}
@@ -77,6 +83,10 @@ var (
 	// ErrMapNotNewer: an older map than the node's, or another of its version.
 	ErrMapNotNewer = Error{code: "map_not_newer"}
 	ErrUnknownNode = Error{code: "unknown_node"}
+	// ErrFallbackOnly: the space keeps the transport for when the others fail.
+	ErrFallbackOnly     = Error{code: "fallback_only"}
+	ErrUnknownExit      = Error{code: "unknown_exit"}
+	ErrUnknownTransport = Error{code: "unknown_transport"}
 	// ErrServiceDown: nothing listens at the socket. Found by the client, never
 	// sent.
 	ErrServiceDown = Error{code: "service_down"}
@@ -112,7 +122,10 @@ var refusals = []struct {
 	{ErrDNSUnprotected, codes.FailedPrecondition, "connected, but DNS is not protected: the system may resolve names outside the tunnel; the tunnel stays up", false},
 	{ErrStartFailed, codes.FailedPrecondition, "starting the data plane failed at step %q", true},
 	{ErrKillSwitchNotEnforced, codes.FailedPrecondition, "the setting is kept, but the kill switch is not enforced: %s", true},
-	{ErrKillSwitchOverlayRoutes, codes.FailedPrecondition, "this device routes the overlay alone (config.json's mode \"network\"): a kill switch would refuse everything outside it, so it can't be turned on", false},
+	{ErrUnknownRouteScope, codes.InvalidArgument, "no such mode: tunnel or lan", false},
+	{ErrNoExit, codes.FailedPrecondition, "this space gives this device no way out to the internet, so it can't be in mode tunnel", false},
+	{ErrBadAddressRule, codes.InvalidArgument, fmt.Sprintf("not a rule for addresses: want an address or a prefix like 192.0.2.0/24 (IPv4 as IPv4), and direct, tunnel or block; at most %d", rules.MaxLocalRules), false},
+	{ErrHostNotRestored, codes.FailedPrecondition, "some of what the service changed on this machine couldn't be put back (%s), so it runs on, disconnected: try again", true},
 	{ErrNoSpace, codes.FailedPrecondition, "this machine isn't in a space yet: `thinkpol join <link>` joins one", false},
 	{ErrAlreadyInSpace, codes.FailedPrecondition, "this machine is already in a space. To leave it: `thinkpol service uninstall`, delete " +
 		filepath.Join(agent.DefaultDataDir, agent.SpaceDir) + ", then install thinkpol again as the first time", false},
@@ -120,11 +133,13 @@ var refusals = []struct {
 	{ErrBadLink, codes.InvalidArgument, "this isn't a whole join link: copy it again, from thinkpol:// to its end", false},
 	{ErrNothingAsked, codes.InvalidArgument, "-overlay and -tunnel are both off: leave at least one on", false},
 	{ErrBadName, codes.InvalidArgument, "a name has 1 to 63 lowercase letters, digits and dashes, and starts and ends with a letter or digit", false},
-	{ErrConfigDiffers, codes.FailedPrecondition, "this machine's config.json doesn't fit: -tunnel needs its mode \"tunnel\", -tunnel=false needs \"network\", " +
-		"and the link's transport must be in it. Change or remove " + agent.DefaultConfigPath + ", then restart the service", false},
+	{ErrConfigDiffers, codes.FailedPrecondition, "this machine's config.json doesn't fit: the link's transport must be in it. Change or remove " + agent.DefaultConfigPath + ", then restart the service", false},
 	{ErrMapRefused, codes.FailedPrecondition, "not a map this node can use: another space's, or damaged", false},
 	{ErrMapNotNewer, codes.FailedPrecondition, "the node has a newer map, or another one with the same version", false},
 	{ErrUnknownNode, codes.InvalidArgument, "no such node in this node's map", false},
+	{ErrFallbackOnly, codes.FailedPrecondition, "the space keeps this transport for when the others fail", false},
+	{ErrUnknownExit, codes.InvalidArgument, "the space offers this device no such exit", false},
+	{ErrUnknownTransport, codes.InvalidArgument, "the space has no such transport to this node", false},
 	{ErrServiceDown, codes.Unavailable, "the thinkpol service is not running", false},
 	{ErrServiceNotAnswering, codes.Unavailable, "the thinkpol service is not answering", false},
 	{ErrServiceRestarted, codes.Unavailable, "the thinkpol service came up while diag read the host", false},

@@ -5,13 +5,13 @@ import (
 	"errors"
 	"io/fs"
 	"path/filepath"
+	"reflect"
 	"time"
-
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/reality"
 )
 
 // ConfigFile is the operator's (docs/design/configuration.md "config.json"),
-// written by hand or by `thinkpol config init`, never by the agent.
+// written by hand, by `thinkpol config init` or by `thinkpol plugin`, never by the
+// agent.
 const ConfigFile = "config.json"
 
 const configFileLimit = 64 << 10
@@ -25,26 +25,30 @@ const configFileLimit = 64 << 10
 //     omitzero: a value with no default, or an entry or a section that may
 //     be left out, which `config init` then leaves out: up refuses it empty.
 //   - default: the built-in default, as a flag would give it; every key has
-//     one, empty where the default is "none" or the platform's.
+//     one, empty where the default is "none" or the platform's; none at all
+//     where it is the transport's own (Transport.DefaultTiming).
 //   - enum: the values a string takes. min, max: a number's or a
 //     duration's bounds. check: a named check of a string or of each list
 //     entry (interface, upstream, prefix, rule).
-//   - grant: the list flag that lists the entry (a transport, a server
-//     role): a pointer, nil when neither the file nor that flag lists it.
-//     Listing it is the permission to use it; only the list flags grant.
+//   - grant: the list flag that lists the entry (a server role): a pointer,
+//     nil when neither the file nor that flag lists it. On the map of
+//     transports, every entry's: the names are the build's. Listing one is the
+//     permission to use it; only the list flags grant.
+//   - flag: "-" for a key without one.
 //
 // A list flag is comma-separated. A transport's options object is the
 // plugin's (Transport.Configure): core checks the file down to it and
 // passes it on unread; its flag takes a JSON object whose keys override
 // the file's, key by key.
 type FileConfig struct {
-	Mode          string           `json:"mode" enum:"tunnel,network,server" default:"" help:"tunnel (everything into the tunnel but what the rules send direct), network (only the space's network, beside the host's other routes) or server; required in config.json; with -no-config, tunnel unless given"`
-	InterfaceName string           `json:"interface_name,omitzero" check:"interface" default:"" help:"the overlay TUN's name; left out: the platform's"`
-	LogLevel      string           `json:"log_level" enum:"debug,info,warn,error" default:"info" help:"debug, info, warn or error; logs go to stderr only"`
-	DNS           DNSConfig        `json:"dns"`
-	Device        DeviceConfig     `json:"device,omitzero"`
-	Server        ServerConfig     `json:"server,omitzero"`
-	Transports    TransportsConfig `json:"transports"`
+	Mode                 string           `json:"mode" enum:"tunnel,network,server" default:"" help:"tunnel (everything into the tunnel but what the rules send direct), network (only the space's network, beside the host's other routes) or server; required in config.json; with -no-config, tunnel unless given"`
+	InterfaceName        string           `json:"interface_name,omitzero" check:"interface" default:"" help:"the overlay TUN's name; left out: the platform's"`
+	LogLevel             string           `json:"log_level" enum:"debug,info,warn,error" default:"info" help:"debug, info, warn or error; logs go to stderr only"`
+	LinkRedialIntervalMS int              `json:"link_redial_interval_ms" min:"0" max:"3600000" default:"0" help:"the least time between two dials of one endpoint of a machine, whether the first failed or its link died later, 0 to 3600000 milliseconds; with a large one a machine whose links died stays without one until it is over"`
+	DNS                  DNSConfig        `json:"dns"`
+	Device               DeviceConfig     `json:"device,omitzero"`
+	Server               ServerConfig     `json:"server,omitzero"`
+	Transports           TransportsConfig `json:"transports" grant:"transports"`
 }
 
 type DNSConfig struct {
@@ -62,7 +66,7 @@ type DeviceDefaults struct {
 	ConnectOnBoot bool     `json:"connect_on_boot" default:"false" help:"a device's connect-on-boot until a member sets it"`
 	SplitTunnel   string   `json:"split_tunnel" enum:"space,off,domestic-direct" default:"space" help:"space, off or domestic-direct, until a member sets it"`
 	RoutingRules  []string `json:"routing_rules,omitzero" check:"rule" default:"" help:"a device's own rules ahead of the space's, each 'match -> action'"`
-	KillSwitch    bool     `json:"kill_switch" default:"false" help:"a device's kill switch until a member sets it; refused in network mode"`
+	KillSwitch    bool     `json:"kill_switch" default:"false" help:"a device's kill switch until a member sets it; not applied in network mode"`
 	AllowLAN      bool     `json:"allow_lan" default:"false" help:"whether the private subnets the device is on go direct, past the kill switch too, until a member sets it"`
 }
 
@@ -81,31 +85,63 @@ type EgressConfig struct {
 	DNSUpstream     []string `json:"dns_upstream,omitzero" check:"upstream" default:"" help:"the exit's resolvers, IPs or IP:ports; empty: the public resolvers"`
 }
 
-type TransportsConfig struct {
-	Reality *RealityConfig `json:"reality,omitzero" grant:"transports"`
-	UDP     *UDPConfig     `json:"udp,omitzero" grant:"transports"`
+// TransportsConfig is by the names the build has (transportNames), and by the
+// operator's own for a transport that is a program.
+type TransportsConfig map[string]*TransportConfig
+
+// list adds name's entry, at its defaults, unless it is there.
+func (c *TransportsConfig) list(name string) *TransportConfig {
+	if *c == nil {
+		*c = TransportsConfig{}
+	}
+	if (*c)[name] == nil {
+		(*c)[name] = newTransportConfig(name)
+	}
+	return (*c)[name]
 }
 
 func (c TransportsConfig) listed() map[string]json.RawMessage {
 	options := map[string]json.RawMessage{}
-	if c.Reality != nil {
-		options[reality.Name] = c.Reality.Options
-	}
-	if c.UDP != nil {
-		options["udp"] = c.UDP.Options
+	for name, t := range c {
+		options[name] = t.Options
 	}
 	return options
 }
 
-// RealityConfig's redial is path.LossRedial: reality alone reports a link
-// degraded.
-type RealityConfig struct {
-	Redial  Redial          `json:"redial" default:"on" help:"off, or on: a degraded link redials its endpoint within the limits below"`
-	Options json.RawMessage `json:"options" default:"{}" help:"reality's own options (package reality's doc), a JSON object over the file's, key by key"`
+func newTransportConfig(name string) *TransportConfig {
+	c := newEntry(reflect.TypeFor[*TransportConfig]()).Interface().(*TransportConfig)
+	c.WakeupLimitSeconds = -1 // a program says its own timings once it runs
+	if t, ok := buildTransports().Get(name); ok {
+		d := t.DefaultTiming()
+		c.WakeupLimitSeconds, c.IdleCheck = int(d.WakeupLimit/time.Second), IdleCheck{d.IdleCheckMin, d.IdleCheckMax}
+	}
+	return c
 }
 
-type UDPConfig struct {
-	Options json.RawMessage `json:"options" default:"{}" help:"udp's own options (package udp's doc), a JSON object over the file's, key by key"`
+// TransportConfig's redial is path.LossRedial, for a transport that reports a
+// link degraded: of the built-in ones, reality.
+type TransportConfig struct {
+	// Program makes the entry a transport of the operator's, and has no flag:
+	// what thinkpol runs is the file's alone to say.
+	Program string `json:"program,omitzero" flag:"-" check:"program" default:""`
+	Redial  Redial `json:"redial" default:"on" help:"off, or on: a link its transport reports degraded redials its endpoint within the limits below"`
+	// These two are its transport.Timing: the defaults are the transport's.
+	WakeupLimitSeconds int             `json:"wakeup_limit_seconds" min:"0" max:"30" help:"how much longer than usual an answer may take before the link counts as dead, 0 to 30 seconds; the same at both ends of a link"`
+	IdleCheck          IdleCheck       `json:"idle_check"`
+	Options            json.RawMessage `json:"options" default:"{}" help:"the transport's own options (its package's doc), a JSON object over the file's, key by key"`
+}
+
+// IdleCheck's min isn't above its max (FileConfig.check).
+type IdleCheck struct {
+	Min time.Duration `json:"min" min:"5s" max:"10m0s" help:"the shortest wait before an idle link is checked, 5s to 10m"`
+	Max time.Duration `json:"max" min:"5s" max:"10m0s" help:"the longest wait before an idle link is checked, 5s to 10m"`
+}
+
+func (c IdleCheck) MarshalJSON() ([]byte, error) {
+	return json.Marshal(struct {
+		Min string `json:"min"`
+		Max string `json:"max"`
+	}{c.Min.String(), c.Max.String()})
 }
 
 // Redial is "off" or an object of its limits. In a flag, -<key> takes off or

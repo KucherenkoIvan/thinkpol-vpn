@@ -44,7 +44,7 @@ func subnetsOf(flags net.Flags, addrs []net.Addr) []netip.Prefix {
 // a subnet. IPv6 link-local addresses need no rule: they are used with their
 // interface, and the kill switch lets them out anyway.
 func (n *Node) lan(s netmap.Section) []netip.Prefix {
-	if n.cfg.RouteScope == routetable.RouteScopeOverlay || !n.settings().AllowLAN {
+	if d := n.settings(); d.RouteScope == routetable.RouteScopeOverlay || !d.AllowLAN {
 		return nil
 	}
 	var out []netip.Prefix

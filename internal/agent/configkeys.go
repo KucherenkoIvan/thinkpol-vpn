@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"maps"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strconv"
@@ -22,7 +23,10 @@ type configKey struct {
 	path  string // dns.upstream
 	flag  string // the path in kebab-case
 	field reflect.StructField
-	index []int // from FileConfig, for reflect.Value.FieldByIndexErr
+	def   string // as its flag's text; a transport's timings are its own
+	index []int  // from FileConfig or the transport's entry, for reflect.Value.FieldByIndexErr
+	// transport is the name whose entry the key is in, if it is in one.
+	transport string
 	// entry is the listed entry the key belongs to (transports.reality),
 	// grant the list flag that lists it; both empty outside one.
 	entry, grant string
@@ -32,7 +36,7 @@ type grantEntry struct {
 	flag string // the list flag: transports, server.roles
 	name string // reality, egress
 	path string // transports.reality, server.egress
-	// from FileConfig
+	// from FileConfig: the entry's pointer, or the map that name is a key of
 	index []int
 }
 
@@ -49,16 +53,24 @@ func configKeys() []configKey { keys, _ := walkedConfig(); return keys }
 func grantEntries() []grantEntry { _, entries := walkedConfig(); return entries }
 
 func walkConfig() (keys []configKey, entries []grantEntry) {
-	var walk func(t reflect.Type, at []int, prefix, entry, grant string)
-	walk = func(t reflect.Type, at []int, prefix, entry, grant string) {
+	var walk func(t reflect.Type, at []int, prefix, entry, grant, transport string)
+	walk = func(t reflect.Type, at []int, prefix, entry, grant, transport string) {
 		for i := range t.NumField() {
 			f := t.Field(i)
 			name := jsonName(f)
-			if name == "" || name == "-" {
+			if name == "" || name == "-" || f.Tag.Get("flag") == "-" {
 				continue
 			}
 			path, index := joinKey(prefix, name), append(slices.Clone(at), i)
 			e, g := entry, grant
+			if f.Type.Kind() == reflect.Map {
+				for _, name := range transportNames() {
+					ep, lg := joinKey(path, name), f.Tag.Get("grant")
+					entries = append(entries, grantEntry{flag: lg, name: name, path: ep, index: index})
+					walk(f.Type.Elem().Elem(), nil, ep, ep, lg, name)
+				}
+				continue
+			}
 			if lg, ok := f.Tag.Lookup("grant"); ok {
 				e, g = path, lg
 				entries = append(entries, grantEntry{flag: lg, name: name, path: path, index: index})
@@ -68,14 +80,18 @@ func walkConfig() (keys []configKey, entries []grantEntry) {
 				ft = ft.Elem()
 			}
 			if !isSection(ft) || ft == redialType {
-				keys = append(keys, configKey{path: path, flag: flagName(path), field: f, index: index, entry: e, grant: g})
+				def := f.Tag.Get("default")
+				if _, given := f.Tag.Lookup("default"); !given {
+					def = fmt.Sprint(reflect.ValueOf(newTransportConfig(transport)).Elem().FieldByIndex(index))
+				}
+				keys = append(keys, configKey{path: path, flag: flagName(path), field: f, def: def, index: index, entry: e, grant: g, transport: transport})
 			}
 			if isSection(ft) {
-				walk(ft, index, path, e, g)
+				walk(ft, index, path, e, g, transport)
 			}
 		}
 	}
-	walk(reflect.TypeFor[FileConfig](), nil, "", "", "")
+	walk(reflect.TypeFor[FileConfig](), nil, "", "", "", "")
 	return keys, entries
 }
 
@@ -113,8 +129,8 @@ func applyDefaults(v reflect.Value, prefix string) {
 		path := joinKey(prefix, name)
 		def := f.Tag.Get("default")
 		switch {
-		case f.Type.Kind() == reflect.Pointer:
-			// A listed entry: nil until listed.
+		case f.Type.Kind() == reflect.Pointer || f.Type.Kind() == reflect.Map:
+			// Listed entries: nil until listed.
 		case isSection(f.Type):
 			applyDefaults(fv, path)
 		case def == "" && f.Type.Kind() != reflect.Bool:
@@ -208,6 +224,11 @@ func checkString(f reflect.StructField, s string) error {
 	case "rule":
 		_, err := netmap.ParseRule(s)
 		return err
+	case "program":
+		if !filepath.IsAbs(s) || filepath.Clean(s) != s {
+			return fmt.Errorf("%q: want the program's absolute path", s)
+		}
+		return nil
 	case "":
 		return nil
 	default:
@@ -337,6 +358,14 @@ func decodeSection(v reflect.Value, obj map[string]json.RawMessage, prefix strin
 		var err error
 		redial, isRedial := fv.Addr().Interface().(*Redial)
 		switch {
+		case f.Type.Kind() == reflect.Map:
+			if sub, err = jsonObject(raw); err != nil {
+				return fmt.Errorf("key %q: %w", path, err)
+			}
+			if err := decodeTransports(fv.Addr().Interface().(*TransportsConfig), sub, path, set); err != nil {
+				return err
+			}
+			continue
 		case f.Type.Kind() == reflect.Pointer:
 			if sub, err = jsonObject(raw); err != nil {
 				return fmt.Errorf("key %q: %w", path, err)
@@ -366,6 +395,28 @@ func decodeSection(v reflect.Value, obj map[string]json.RawMessage, prefix strin
 			continue
 		}
 		if err := decodeSection(fv, sub, path, set); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func decodeTransports(c *TransportsConfig, obj map[string]json.RawMessage, prefix string, set map[string]bool) error {
+	names := transportNames()
+	for _, name := range slices.Sorted(maps.Keys(obj)) {
+		path := joinKey(prefix, name)
+		sub, err := jsonObject(obj[name])
+		if err != nil {
+			return fmt.Errorf("key %q: %w", path, err)
+		}
+		switch _, program := sub["program"]; {
+		case !program && !slices.Contains(names, name):
+			return fmt.Errorf("unknown key %q: this build has %s, and any other needs its %q", path, strings.Join(names, ", "), "program")
+		case program && slices.Contains(names, name):
+			return fmt.Errorf("key %q: %s is built in: give the program's transport another name", path+".program", name)
+		}
+		set[path] = true
+		if err := decodeSection(reflect.ValueOf(c.list(name)).Elem(), sub, path, set); err != nil {
 			return err
 		}
 	}
@@ -403,7 +454,7 @@ func BindConfigFlags(fs *flag.FlagSet) *ConfigFlags {
 		fs.Lookup(name).DefValue = def
 	}
 	for _, k := range configKeys() {
-		add(k.flag, "config.json's "+k.path+": "+k.field.Tag.Get("help"), k.field.Tag.Get("default"), k.field.Type.Kind() == reflect.Bool)
+		add(k.flag, "config.json's "+k.path+": "+k.field.Tag.Get("help"), k.def, k.field.Type.Kind() == reflect.Bool)
 	}
 	lists := map[string][]string{}
 	var order []string
@@ -433,7 +484,12 @@ func (cf *ConfigFlags) apply(c *FileConfig, set map[string]bool) error {
 			return err
 		}
 		ev := reflect.ValueOf(c).Elem().FieldByIndex(e.index)
+		tc, isTransport := ev.Addr().Interface().(*TransportsConfig)
 		switch {
+		case isTransport && listed[e.name]:
+			tc.list(e.name)
+		case isTransport:
+			delete(*tc, e.name)
 		case listed[e.name] && ev.IsNil():
 			ev.Set(newEntry(ev.Type()))
 		case !listed[e.name]:
@@ -456,9 +512,17 @@ func (cf *ConfigFlags) apply(c *FileConfig, set map[string]bool) error {
 
 func (cf *ConfigFlags) applyKey(c *FileConfig, k configKey, text string, set map[string]bool) error {
 	root := reflect.ValueOf(c).Elem()
+	notListed := fmt.Errorf("%s isn't listed: list it in config.json or with -%s", k.entry, k.grant)
+	if k.transport != "" {
+		t := c.Transports[k.transport]
+		if t == nil {
+			return notListed
+		}
+		root = reflect.ValueOf(t).Elem()
+	}
 	fv, err := root.FieldByIndexErr(k.index)
-	if err != nil { // through the nil pointer of an entry not listed
-		return fmt.Errorf("%s isn't listed: list it in config.json or with -%s", k.entry, k.grant)
+	if err != nil { // through the nil pointer of a role not listed
+		return notListed
 	}
 	switch k.field.Type {
 	case redialType:

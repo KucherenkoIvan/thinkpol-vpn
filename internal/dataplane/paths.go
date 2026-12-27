@@ -3,6 +3,7 @@ package dataplane
 import (
 	"fmt"
 	"math"
+	"net/netip"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
@@ -16,6 +17,18 @@ type PathConfig struct {
 	// (0: none); nil for a link with none set.
 	LinkMTU map[path.NodeID][]int
 	Skipped []SkipDetail
+}
+
+// linkOptions are given, for every transport, with its own default timing.
+func linkOptions(reg *transport.Registry, given map[string]path.LinkOptions) map[string]path.LinkOptions {
+	all := map[string]path.LinkOptions{}
+	for _, name := range reg.Names() {
+		o := given[name]
+		t, _ := reg.Get(name)
+		o.DefaultTiming = t.DefaultTiming
+		all[name] = o
+	}
+	return all
 }
 
 // PathConfigFrom skips what only the map builder rules out: the map's reader
@@ -130,7 +143,8 @@ func pathEndpoint(e netmap.Endpoint, reg *transport.Registry) (path.Endpoint, Re
 	if !ok {
 		return path.Endpoint{}, ReasonUnknownTransport, fmt.Errorf("unknown transport %q", e.Transport)
 	}
-	if !e.Address.IsValid() || e.Address.Port() == 0 || e.Address.Addr().IsUnspecified() {
+	// With no address at all, the transport's own check decides.
+	if a := e.Address; a != (netip.AddrPort{}) && (!a.IsValid() || a.Port() == 0 || a.Addr().IsUnspecified()) {
 		return path.Endpoint{}, ReasonUnusableAddress, fmt.Errorf("unusable address %q", e.Address)
 	}
 	shaping, err := transport.ParseShaping(e.Shaping)
@@ -140,7 +154,7 @@ func pathEndpoint(e netmap.Endpoint, reg *transport.Registry) (path.Endpoint, Re
 	ep := path.Endpoint{
 		Transport: e.Transport,
 		Dialer:    tr.Dialer(),
-		Address:   e.Address.String(),
+		Address:   netmap.AddrPortString(e.Address),
 		Config:    transport.DialConfig{Credential: e.Credential, Settings: e.Settings, Shaping: shaping},
 	}
 	if err := tr.CheckEndpoint(ep.Address, ep.Config); err != nil {

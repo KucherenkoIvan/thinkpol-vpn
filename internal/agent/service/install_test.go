@@ -57,6 +57,11 @@ type fakeHost struct {
 	// bootstrapEIO: bootstraps refused with launchd's EIO before one is
 	// taken; bootstrapEIOLoaded: ones that say EIO but load the job.
 	bootstrapEIO, bootstrapEIOLoaded int
+	// startSocket is the group's start socket: the files its manager last read
+	// (nil: none), and listening from them.
+	startLoaded, startListening []byte
+	// quit: launchd has the daemon loaded, but it ended by a member's quit.
+	quit bool
 	// oldSystemd: a systemd that doesn't load a unit file for a stop.
 	oldSystemd bool
 	// printFailsAfterEIO: print starts failing once a bootstrap was
@@ -72,7 +77,24 @@ type fakeHost struct {
 // deviceDefinition what install writes for a device on it.
 const testCrashTrace = "/var/lib/thinkpol/crash-trace"
 
-var deviceDefinition = Definition{Binary: BinaryPath, CrashTrace: testCrashTrace}
+var deviceDefinition = Definition{Binary: BinaryPath, CrashTrace: testCrashTrace, GroupID: testGID}
+
+const testGID = "387"
+
+// startFiles is what the host's managers have of the start socket on disk.
+func (h *fakeHost) startFiles(paths ...string) []byte {
+	var all []byte
+	for _, p := range paths {
+		data, err := os.ReadFile(filepath.Join(h.root, p))
+		if err != nil {
+			return nil
+		}
+		all = append(all, data...)
+	}
+	return all
+}
+
+func (h *fakeHost) socketUnits() []byte { return h.startFiles(startSocketPath, startServicePath) }
 
 func newFakeHost(t *testing.T) *fakeHost {
 	root, err := filepath.EvalSymlinks(t.TempDir())
@@ -142,7 +164,15 @@ func (h *fakeHost) systemctl(args []string) (string, error) {
 	}
 	switch {
 	case slices.Equal(args, []string{"daemon-reload"}):
-		h.unitLoaded = h.unitFile()
+		h.unitLoaded, h.startLoaded = h.unitFile(), h.socketUnits()
+	case slices.Equal(args, []string{"restart", startSocketUnit}) && h.startLoaded != nil && h.hasGroup(Group):
+		h.startListening = h.startLoaded
+	case slices.Equal(args, []string{"stop", startSocketUnit}) && h.startLoaded == nil:
+		return "", fmt.Errorf("systemctl %v: %w", args, exitError(h.t, 5))
+	case slices.Equal(args, []string{"stop", startSocketUnit}):
+		h.startListening = nil
+	case slices.Equal(args, []string{"start", "--job-mode=fail", UnitName}) && h.unitLoaded != nil:
+		h.unitRunning = h.unitLoaded
 	case slices.Equal(args, []string{"enable", UnitName}) && h.unitLoaded != nil:
 		h.enabled = true
 	case slices.Equal(args, []string{"restart", UnitName}) && h.unitLoaded != nil:
@@ -185,7 +215,28 @@ func exitError(t *testing.T, code int) error {
 }
 
 func (h *fakeHost) launchctl(args []string) (string, error) {
+	target := target(Label)
 	switch {
+	case args[len(args)-1] == "system/"+startLabel || args[len(args)-1] == startPlistPath:
+		switch verb := args[0]; {
+		case verb == "print" && h.printFails:
+			return "", fmt.Errorf("%w: Operation not permitted", exitError(h.t, 1))
+		case verb == "print" && h.startListening != nil, verb == "enable":
+		case verb == "print":
+			return "", exitError(h.t, 113)
+		case verb == "bootout" && h.startListening != nil:
+			h.startListening = nil
+		case verb == "bootstrap" && h.startListening == nil:
+			h.startListening = h.startFiles(startPlistPath)
+		default:
+			return "", fmt.Errorf("launchctl %v: refused", args)
+		}
+	case slices.Equal(args, []string{"kickstart", target}) && h.loaded && h.quit:
+		h.quit = false
+	case slices.Equal(args, []string{"kickstart", target}) && h.loaded:
+		return "", exitError(h.t, alreadyRunning)
+	case slices.Equal(args, []string{"kickstart", target}):
+		return "", exitError(h.t, 113)
 	case slices.Equal(args, []string{"print", target}) && h.printFails:
 		return "launchctl: Operation not permitted", fmt.Errorf("launchctl print: %w: Operation not permitted", exitError(h.t, 1))
 	case slices.Equal(args, []string{"print", target}):
@@ -248,6 +299,7 @@ func (h *fakeHost) group(tool string, args []string) (string, error) {
 	case tool == "dseditgroup" && args[1] == "create" && !exists:
 		h.groups[name] = nil
 	case tool == "dseditgroup" && args[1] == "read" && exists:
+		return "dsAttrTypeStandard:RecordType -\n\t\tdsRecTypeStandard:Groups\ndsAttrTypeStandard:PrimaryGroupID -\n\t\t" + testGID + "\ndsAttrTypeStandard:RealName -\n\t\t" + name + "\n", nil
 	case tool == "dseditgroup" && args[1] == "checkmember" && slices.Contains(members, args[3]):
 	case tool == "usermod" && slices.Equal(args[:2], []string{"-a", "-G"}) && h.hasGroup(args[2]):
 		if !slices.Contains(h.groups[args[2]], args[3]) {
@@ -389,7 +441,7 @@ func TestUninstallLeavesNothingOfTheService(t *testing.T) {
 			if err := in.Uninstall(ctx, false); err != nil {
 				t.Fatal(err)
 			}
-			for _, p := range []string{sys.DefinitionPath(), BinaryPath, shortPath, PreviousPath, journalPath, asidePath, "/run/thinkpol-api", "/run/thinkpol/agent.lock",
+			for _, p := range []string{sys.DefinitionPath(), startSocketPath, startServicePath, startPlistPath, launchdStartsAt, BinaryPath, shortPath, PreviousPath, journalPath, asidePath, "/run/thinkpol-api", "/run/thinkpol/agent.lock",
 				"/run/thinkpol/" + agent.ConnectRecordFile, "/run/thinkpol/netcfg/overlay.lock", testCrashTrace} {
 				if _, _, ok := h.file(p); ok {
 					t.Errorf("%s is left", p)
@@ -408,11 +460,11 @@ func TestUninstallLeavesNothingOfTheService(t *testing.T) {
 				t.Errorf("ClearHost ran %d times, %d under the lock", h.cleared, h.heldWhileCleared)
 			}
 			// The group stays: it may be older than the service.
-			if !h.hasGroup(Group) || h.loaded || h.overridden || h.unitRunning != nil || h.enabled || h.unitLoaded != nil || h.service != nil {
+			if !h.hasGroup(Group) || h.startListening != nil || h.loaded || h.overridden || h.unitRunning != nil || h.enabled || h.unitLoaded != nil || h.service != nil {
 				t.Fatalf("group %v, launchd loaded %v override %v, systemd running %q enabled %v loaded %q",
 					h.groups, h.loaded, h.overridden, h.unitRunning, h.enabled, h.unitLoaded)
 			}
-			if err := in.installed(); !errors.Is(err, ErrNotInstalled) {
+			if err := in.installed(testGID); !errors.Is(err, ErrNotInstalled) {
 				t.Fatalf("the definition after uninstall: %v", err)
 			}
 			// Uninstalling again finds nothing to do.
@@ -627,7 +679,7 @@ func TestUninstallStopsOnAFailedClearAndForceCompletesIt(t *testing.T) {
 			if !strings.Contains(out.String(), "warning: left on the host") || !strings.Contains(out.String(), stuck.Error()) {
 				t.Errorf("what is left on the host isn't reported:\n%s", out)
 			}
-			if err := in.installed(); !errors.Is(err, ErrNotInstalled) {
+			if err := in.installed(testGID); !errors.Is(err, ErrNotInstalled) {
 				t.Fatalf("the definition after a forced uninstall: %v", err)
 			}
 
@@ -855,7 +907,7 @@ func TestADefinitionChangedByHandIsReported(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(h.root, UnitPath), edited, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := in.installed(); !errors.Is(err, ErrDefinitionChanged) || !strings.Contains(err.Error(), "or written by another version") {
+	if err := in.installed(testGID); !errors.Is(err, ErrDefinitionChanged) || !strings.Contains(err.Error(), "or written by another version") {
 		t.Fatalf("got %v", err)
 	}
 	// Installed over it: anew, with a warning.
@@ -890,7 +942,7 @@ func TestOnlyADevicesDefinitionKeepsACrashTrace(t *testing.T) {
 			if err := in.Install(ctx, Options{}); err != nil {
 				t.Fatal(err)
 			}
-			def, _, _ := h.file(sys.DefinitionPath())
+			def, _ := sys.Installed(h.root)
 			if !bytes.Equal(def, sys.Render(deviceDefinition)) || !bytes.Contains(def, []byte(testCrashTrace)) {
 				t.Fatalf("a device's definition:\n%s", def)
 			}
@@ -908,8 +960,8 @@ func TestOnlyADevicesDefinitionKeepsACrashTrace(t *testing.T) {
 			if err := in.Install(ctx, Options{}); err != nil {
 				t.Fatal(err)
 			}
-			def, _, _ = h.file(sys.DefinitionPath())
-			if !bytes.Equal(def, sys.Render(Definition{Binary: BinaryPath})) || bytes.Contains(def, []byte(testCrashTrace)) {
+			def, _ = sys.Installed(h.root)
+			if !bytes.Equal(def, sys.Render(Definition{Binary: BinaryPath, GroupID: testGID})) || bytes.Contains(def, []byte(testCrashTrace)) {
 				t.Fatalf("a server's definition:\n%s", def)
 			}
 			if _, _, ok := h.file(testCrashTrace); ok || h.traceAtStart != nil {
@@ -925,7 +977,7 @@ func TestOnlyADevicesDefinitionKeepsACrashTrace(t *testing.T) {
 			if err := in.Install(ctx, Options{}); err != nil {
 				t.Fatal(err)
 			}
-			if def, _, _ = h.file(sys.DefinitionPath()); !bytes.Equal(def, sys.Render(deviceDefinition)) || strings.Contains(out.String(), "warning: ") {
+			if def, _ = sys.Installed(h.root); !bytes.Equal(def, sys.Render(deviceDefinition)) || strings.Contains(out.String(), "warning: ") {
 				t.Fatalf("a device's definition again:\n%s\nsaid\n%s", def, out)
 			}
 		})

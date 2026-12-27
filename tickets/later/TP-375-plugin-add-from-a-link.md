@@ -7,7 +7,7 @@ stream: transports
 repo: thinkpol-vpn
 size: S
 depends_on: [TP-360, TP-370]
-refs: [D8, docs/design/transports.md#plugins-after-the-mvp]
+refs: [D8, docs/design/transports.md#transport-plugins]
 owner: ""
 branch: ""
 ---

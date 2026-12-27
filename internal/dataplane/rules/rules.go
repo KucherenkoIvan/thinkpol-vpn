@@ -65,13 +65,45 @@ func PresetRules(p SplitTunnel, space []netmap.Rule, s netmap.RulePresets) ([]ne
 	return []netmap.Rule{local, domestic, tunnel}, nil
 }
 
+// ToExit, in Local's Rules, is through the device's Exit; without one it blocks.
+var ToExit = netmap.ToChain("")
+
+// Exit is the chain that carries what no other rule names, under the base rules
+// (the space's or a preset's): their default rule's, else the presets', else "".
+func Exit(base []netmap.Rule, s netmap.RulePresets) string {
+	for _, r := range base {
+		if r.Match.Kind == netmap.MatchDefault && r.Action.Kind == netmap.ActionChain {
+			return r.Action.Chain
+		}
+	}
+	return s.Chain
+}
+
 // Local is a device's own choice of rules, never in the map. Rules go
 // ahead of the split tunnel's.
 type Local struct {
 	SplitTunnel SplitTunnel
-	Rules       []netmap.Rule
+	// Exit is the chain picked in place of the usual one; empty for none.
+	Exit  string
+	Rules []netmap.Rule
 	// LAN are the subnets allow-LAN sends direct, ahead of every rule.
 	LAN []netip.Prefix
+}
+
+// WithExit puts the exit a device picked in place of the usual one, in the default
+// rule and the presets. One the map doesn't offer changes nothing.
+func WithExit(space []netmap.Rule, presets netmap.RulePresets, exit string) ([]netmap.Rule, netmap.RulePresets) {
+	if !slices.Contains(presets.Exits, exit) {
+		return space, presets
+	}
+	presets.Chain = exit
+	space = slices.Clone(space)
+	for i, r := range space {
+		if r.Match.Kind == netmap.MatchDefault && r.Action.Kind == netmap.ActionChain {
+			space[i].Action.Chain = exit
+		}
+	}
+	return space, presets
 }
 
 const MaxLocalRules = 1024
@@ -105,20 +137,27 @@ type Entry struct {
 // Effective is a device's rule list in order. For a preset the map can't build
 // it returns PresetRules' fail-closed rules and ErrSplitTunnelUnavailable.
 func Effective(space []netmap.Rule, presets netmap.RulePresets, l Local) ([]Entry, error) {
+	base, err := PresetRules(l.SplitTunnel, space, presets)
+	if len(base) == 0 { // everything is direct, and one rule alone would block the rest
+		if len(l.Rules) == 0 {
+			return nil, err
+		}
+		base = []netmap.Rule{{Match: netmap.Match{Kind: netmap.MatchDefault}, Action: netmap.Direct}}
+	}
+	exit := netmap.ToChain(Exit(base, presets)) // Compile blocks one without a name
 	var entries []Entry
 	for i, r := range l.Rules {
+		if r.Action == ToExit {
+			r.Action = exit
+		}
 		entries = append(entries, Entry{Rule: r, Origin: OriginLocal, Index: i})
 	}
 	origin := OriginPreset
 	if l.SplitTunnel == SplitTunnelSpace {
 		origin = OriginSpace
 	}
-	base, err := PresetRules(l.SplitTunnel, space, presets)
 	for i, r := range base {
 		entries = append(entries, Entry{Rule: r, Origin: origin, Index: i})
-	}
-	if len(entries) == 0 {
-		return nil, err // everything is direct already, and one rule would block the rest
 	}
 	var lan []Entry
 	for _, p := range l.LAN {

@@ -151,7 +151,7 @@ func startWorkerNode(t *testing.T, s *testSpace, reg *transport.Registry, tn *bl
 	base := a.dataPlane(reg, NodeKeys{}, nil)
 	base.tuning.blobOptions = blobs.Options{Limits: fastBlobs}
 	if idle != (path.Range{}) {
-		base.tuning.path.IdleDefault = idle
+		base.tuning.path.Idle = idle
 	}
 	base.Namespace.BlobNet = blobs.Net{Listen: tn.Listen, Dial: tn.Dial}
 	dp := workerDataPlane(base, config, base.Log, worker.NewSeeds(), func(b []byte) error { handed <- b; return nil })
@@ -241,7 +241,7 @@ func TestADeviceBusyFromItsStartTakesTheNewerMap(t *testing.T) {
 
 		b := newRunningNode()
 		dp := b.dataPlane(reg, s.b, s.verified(t, 1))
-		dp.tuning.path.IdleDefault = idle
+		dp.tuning.path.Idle = idle
 		taken := make(chan []byte, 8)
 		dp.Blobs = blobs.NewOnNet(blobs.Options{Log: dp.Log, Limits: fastBlobs, TakeMap: func(b []byte) error { taken <- b; return nil }},
 			blobs.Net{Listen: tn.Listen, Dial: tn.Dial})

@@ -4,8 +4,9 @@
 // Linux; TP-078: a pf anchor on macOS; TP-334: the Windows Filtering
 // Platform), and the kill switch ([KillSwitch], TP-048: nftables on Linux, a
 // pf anchor on macOS; TP-076: the Windows Filtering Platform), which the
-// agent applies on its own. Desktop-only: it imports routetable, never the
-// other way round.
+// agent applies on its own. On Linux [PassUsers] lets the programs of
+// transports past both, by their users, while they run. Desktop-only: it
+// imports routetable, never the other way round.
 //
 // # The leak guard
 //

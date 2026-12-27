@@ -3,12 +3,15 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"regexp"
 	"sync"
 	"testing"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
+	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
 // settingNode is a device that keeps the kill switch and connect-on-boot
@@ -28,6 +31,20 @@ func (n *settingNode) SetKillSwitch(_ context.Context, on bool) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	n.st.KillSwitch.On, n.st.KillSwitch.Active = on, on
+	return nil
+}
+
+func (n *settingNode) SetRouteScope(_ context.Context, scope routetable.RouteScope) error {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.st.RouteScope = scope
+	return nil
+}
+
+func (n *settingNode) SetAddressRules(_ context.Context, own []netmap.Rule) error {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.st.AddressRules = own
 	return nil
 }
 
@@ -61,5 +78,90 @@ func TestASettingIsShownWithNoValueAndSetWithOne(t *testing.T) {
 				t.Errorf("%s after %s: exit %d, printed %q, want %q\n%s", c.setting, value, code, stdout, c.shown[value], stderr)
 			}
 		}
+	}
+}
+
+func TestTheModeIsShownAndSet(t *testing.T) {
+	node := &settingNode{exitNode: exitNode{st: connectedDevice(t).st}}
+	socket := serveStatus(t, node)
+	for mode, scope := range map[string]routetable.RouteScope{"tunnel": routetable.RouteScopeAll, "lan": routetable.RouteScopeOverlay} {
+		if code, _, stderr := runCLI(t, "mode", "-socket", socket, mode); code != exitOK || node.Status().RouteScope != scope {
+			t.Errorf("mode %s: exit %d, route scope %q\n%s", mode, code, node.Status().RouteScope, stderr)
+		}
+		if code, stdout, _ := runCLI(t, "mode", "-socket", socket); code != exitOK || stdout != "mode: "+mode+"\n" {
+			t.Errorf("after mode %s: exit %d, %q", mode, code, stdout)
+		}
+	}
+}
+
+func TestAddressRulesAreChangedOneAtATimeAndListed(t *testing.T) {
+	socket := serveStatus(t, &settingNode{exitNode: exitNode{st: connectedDevice(t).st}})
+	for _, step := range []struct {
+		args []string
+		want string
+	}{
+		{nil, ""},
+		{[]string{"192.0.2.0/24", "direct"}, "192.0.2.0/24 direct\n"},
+		{[]string{"192.0.2.7", "tunnel"}, "192.0.2.7/32 tunnel\n192.0.2.0/24 direct\n"},
+		{[]string{"192.0.2.0/24", "block"}, "192.0.2.7/32 tunnel\n192.0.2.0/24 block\n"},
+		{nil, "192.0.2.7/32 tunnel\n192.0.2.0/24 block\n"},
+		{[]string{"192.0.2.7", "remove"}, "192.0.2.0/24 block\n"},
+		{[]string{"192.0.2.0/24", "remove"}, ""},
+	} {
+		if code, stdout, stderr := runCLI(t, append([]string{"address", "-socket", socket}, step.args...)...); code != exitOK || stdout != step.want {
+			t.Errorf("address %v: exit %d, %q, want %q\n%s", step.args, code, stdout, step.want, stderr)
+		}
+	}
+}
+
+func (n *settingNode) SetExit(_ context.Context, exit string) error {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.st.Exit = cmp.Or(exit, n.st.Exits[0])
+	return nil
+}
+
+func (n *settingNode) SetTransport(_ context.Context, relay netmap.NodeID, transport string) error {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	for i, r := range n.st.Relays {
+		if r.ID == relay {
+			n.st.Relays[i].Picked = transport
+			return nil
+		}
+	}
+	return agent.ErrUnknownNode
+}
+
+func TestTheExitAndTheTransportsArePickedByName(t *testing.T) {
+	node := &settingNode{exitNode: exitNode{st: connectedDevice(t).st}}
+	node.st.Exits, node.st.Exit = []string{"nl", "de"}, "nl"
+	node.st.Relays = []agent.RelayStatus{
+		{ID: netmap.NodeID{1}, Name: "entry", Transports: []agent.RelayTransport{{Name: "reality"}, {Name: "udp"}, {Name: "xhttp", FallbackOnly: true}}},
+		{ID: netmap.NodeID{2}, Name: "other", Transports: []agent.RelayTransport{{Name: "udp"}}},
+	}
+	socket := serveStatus(t, node)
+	for _, c := range []struct {
+		set  []string
+		show string
+		want string
+	}{
+		{nil, "exit", "* nl\n  de\n"},
+		{[]string{"exit", "-socket", socket, "de"}, "exit", "  nl\n* de\n"},
+		{[]string{"exit", "-socket", socket, "-auto"}, "exit", "* nl\n  de\n"},
+		{[]string{"transport", "-socket", socket, "entry", "udp"}, "transport", "entry: reality, udp (picked), xhttp (fallback only)\nother: udp\n"},
+		{[]string{"transport", "-socket", socket, "entry", "auto"}, "transport", "entry: reality, udp, xhttp (fallback only)\nother: udp\n"},
+	} {
+		if c.set != nil {
+			if code, stdout, stderr := runCLI(t, c.set...); code != exitOK {
+				t.Errorf("%v: exit %d\n%s%s", c.set, code, stdout, stderr)
+			}
+		}
+		if code, stdout, stderr := runCLI(t, c.show, "-socket", socket); code != exitOK || stdout != c.want {
+			t.Errorf("%s after %v: exit %d, printed %q, want %q\n%s", c.show, c.set, code, stdout, c.want, stderr)
+		}
+	}
+	if code, _, stderr := runCLI(t, "transport", "-socket", socket, "nowhere", "udp"); code != exitUsage || !regexp.MustCompile(`\[unknown_node\]`).MatchString(stderr) {
+		t.Errorf("a server that isn't there: exit %d, %s", code, stderr)
 	}
 }

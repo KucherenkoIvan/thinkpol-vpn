@@ -9,7 +9,8 @@ import (
 )
 
 type ListenConfig struct {
-	// Address is an IP literal and port.
+	// Address is an IP literal and port, or empty: whether the transport can do
+	// without is its own to say.
 	Address string
 	// Settings is the transport's own settings message.
 	Settings []byte
@@ -34,6 +35,8 @@ type Transport interface {
 	// a server's firewall opens for them.
 	Network() string
 	Dialer() Dialer
+	// DefaultTiming holds where the config sets no other.
+	DefaultTiming() Timing
 	Listen(ctx context.Context, cfg ListenConfig, admission Admission) (Listener, error)
 	// CheckEndpoint, like CheckInbound, also refuses shaping that is invalid or
 	// that the adapter can't honour.
@@ -61,6 +64,13 @@ type SendMTULimiter interface {
 	MaxSendMTU() int
 }
 
+// SelfRouted is a transport whose connections aren't the machine's to route: what
+// carries them has a way around the tunnel of its own, so routes and firewall open its
+// endpoints to nobody.
+type SelfRouted interface {
+	SelfRouted()
+}
+
 type Registry struct {
 	byName map[string]Transport
 }
@@ -70,6 +80,9 @@ func NewRegistry(transports ...Transport) (*Registry, error) {
 	for _, t := range transports {
 		if _, dup := r.byName[t.Name()]; dup {
 			return nil, fmt.Errorf("transport: %q registered twice", t.Name())
+		}
+		if err := t.DefaultTiming().check(); err != nil {
+			return nil, fmt.Errorf("transport: %q: %w", t.Name(), err)
 		}
 		r.byName[t.Name()] = t
 	}

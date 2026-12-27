@@ -75,7 +75,8 @@ func TestConfigLayout(t *testing.T) {
 			netip.MustParseAddr("2001:db8::1"),
 			netip.MustParseAddr("2001:db8::1"),
 		},
-		IPv6: true,
+		IPv6:  true,
+		Users: []uint32{2000310000},
 	}
 	survey := up(
 		"192.168.1.0/24", "fe80::/64", "2001:db8:1::/64",
@@ -109,11 +110,13 @@ func TestConfigLayout(t *testing.T) {
 		t.Errorf("routes:\n got %q\nwant %q", got, want)
 	}
 	wantRules := []string{
+		"IPv4 rule 5297 uid 2000310000 table 0",
 		"IPv4 rule 5298 oif eth0 table 0 suppress_prefixlength 0",
 		"IPv4 rule 5298 oif wlan0 table 0 suppress_prefixlength 0",
 		"IPv4 rule 5299 to 100.64.0.0/10 table 29808",
 		"IPv4 rule 5300 to 192.168.1.0/24 table 0 suppress_prefixlength 0",
 		"IPv4 rule 5301 not fwmark 0x7470 table 29808",
+		"IPv6 rule 5297 uid 2000310000 table 0",
 		"IPv6 rule 5298 oif eth0 table 0 suppress_prefixlength 0",
 		"IPv6 rule 5298 oif wlan0 table 0 suppress_prefixlength 0",
 		"IPv6 rule 5299 to fd12:3456:789a::/48 table 29808",

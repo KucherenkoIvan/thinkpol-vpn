@@ -35,7 +35,7 @@ import (
 // (live-agent); with the switch off the "off" preset holds it
 // across a crash (the crash posture), a disconnect removes it, config.json
 // opts out of it, and uninstall removes the switch after all that
-// (crash-posture).
+// (crash-posture); a member's quit leaves nothing of it (quit).
 func TestKillSwitchUnderSystemd(t *testing.T) {
 	t.Parallel()
 	for _, part := range []struct {
@@ -46,6 +46,7 @@ func TestKillSwitchUnderSystemd(t *testing.T) {
 		{"crash-and-stop", killSwitchCrashAndStop},
 		{"live-agent", killSwitchLiveAgent},
 		{"crash-posture", killSwitchCrashPosture},
+		{"quit", quitAndStart},
 	} {
 		t.Run(part.name, func(t *testing.T) {
 			t.Parallel()

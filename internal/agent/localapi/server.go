@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"math"
+	"strings"
 	"sync"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/logring"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/blobs"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/join"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 	localapiv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/localapi/v1"
@@ -27,15 +29,21 @@ type Node interface {
 	Connect(ctx context.Context) error
 	Disconnect(ctx context.Context) error
 	SetSplitTunnel(ctx context.Context, splitTunnel string) error
+	SetExit(ctx context.Context, exit string) error
+	SetTransport(ctx context.Context, relay netmap.NodeID, transport string) error
 	SetConnectOnBoot(on bool) error
 	SetKillSwitch(ctx context.Context, on bool) error
 	SetAllowLAN(ctx context.Context, on bool) error
+	SetRouteScope(ctx context.Context, scope routetable.RouteScope) error
+	SetAddressRules(ctx context.Context, own []netmap.Rule) error
 	Diagnose(ctx context.Context, host bool) agent.Diagnostics
 	Join(r agent.JoinRequest) (agent.JoinProgress, error)
 	JoinProgress() (p agent.JoinProgress, changed <-chan struct{}, err error)
 	StopJoin() error
 	HandInMap(envelope []byte) (uint64, error)
 	WatchServers(ctx context.Context, servers []netmap.NodeID, got func(netmap.NodeID, blobs.ServerNews) error) error
+	// Quit returns once the node has ended, which stops this API.
+	Quit(ctx context.Context) error
 }
 
 type Options struct {
@@ -192,52 +200,60 @@ func (s *server) Disconnect(ctx context.Context, _ *localapiv1.DisconnectRequest
 	return &localapiv1.DisconnectResponse{Status: s.status()}, nil
 }
 
+func (s *server) Quit(ctx context.Context, _ *localapiv1.QuitRequest) (*localapiv1.QuitResponse, error) {
+	if err := s.node.Quit(ctx); err != nil {
+		return nil, nodeError(err)
+	}
+	return &localapiv1.QuitResponse{}, nil
+}
+
+// nodeErrors are the node's errors that say nothing more than their code.
+var nodeErrors = []struct {
+	node error
+	code Error
+}{
+	{agent.ErrServerMode, ErrServerMode},
+	{agent.ErrNoSpace, ErrNoSpace},
+	{agent.ErrAlreadyInSpace, ErrAlreadyInSpace},
+	{agent.ErrNotJoining, ErrNotJoining},
+	{join.ErrLink, ErrBadLink},
+	{join.ErrNothingAsked, ErrNothingAsked},
+	{agent.ErrBadJoinName, ErrBadName},
+	{agent.ErrConfigDiffers, ErrConfigDiffers},
+	{agent.ErrNoExit, ErrNoExit},
+	{agent.ErrNotRunning, ErrNotRunning},
+	{agent.ErrUnknownSplitTunnel, ErrUnknownSplitTunnel},
+	{agent.ErrUnknownExit, ErrUnknownExit},
+	{agent.ErrUnknownTransport, ErrUnknownTransport},
+	{agent.ErrFallbackOnly, ErrFallbackOnly},
+	{agent.ErrSplitTunnelNotEnforced, ErrSplitTunnelNotEnforced},
+	{agent.ErrSplitTunnelIncomplete, ErrSplitTunnelIncomplete},
+	{agent.ErrSplitTunnelUnavailable, ErrSplitTunnelUnavailable},
+	{agent.ErrMapRefused, ErrMapRefused},
+	{netmap.ErrNotNewer, ErrMapNotNewer},
+	{agent.ErrUnknownNode, ErrUnknownNode},
+}
+
 // nodeError tells a failed start only by its step: the detail went to the node's
 // log.
 func nodeError(err error) error {
+	for _, e := range nodeErrors {
+		if errors.Is(err, e.node) {
+			return e.code
+		}
+	}
 	var se *agent.StartError
 	var ne *agent.KillSwitchNotEnforcedError
+	var left *agent.HostNotRestoredError
 	switch {
-	case errors.Is(err, agent.ErrServerMode):
-		return ErrServerMode
-	case errors.Is(err, agent.ErrNoSpace):
-		return ErrNoSpace
-	case errors.Is(err, agent.ErrAlreadyInSpace):
-		return ErrAlreadyInSpace
-	case errors.Is(err, agent.ErrNotJoining):
-		return ErrNotJoining
-	case errors.Is(err, join.ErrLink):
-		return ErrBadLink
-	case errors.Is(err, join.ErrNothingAsked):
-		return ErrNothingAsked
-	case errors.Is(err, agent.ErrBadJoinName):
-		return ErrBadName
-	case errors.Is(err, agent.ErrConfigDiffers):
-		return ErrConfigDiffers
-	case errors.Is(err, agent.ErrKillSwitchOverlayRoutes):
-		return ErrKillSwitchOverlayRoutes
-	case errors.Is(err, agent.ErrNotRunning):
-		return ErrNotRunning
-	case errors.Is(err, agent.ErrUnknownSplitTunnel):
-		return ErrUnknownSplitTunnel
-	case errors.Is(err, agent.ErrSplitTunnelNotEnforced):
-		return ErrSplitTunnelNotEnforced
-	case errors.Is(err, agent.ErrSplitTunnelIncomplete):
-		return ErrSplitTunnelIncomplete
-	case errors.Is(err, agent.ErrSplitTunnelUnavailable):
-		return ErrSplitTunnelUnavailable
 	case errors.Is(err, agent.ErrDNSUnprotected):
 		return dnsUnprotected(dns.Causes(err))
-	case errors.Is(err, agent.ErrMapRefused):
-		return ErrMapRefused
-	case errors.Is(err, netmap.ErrNotNewer):
-		return ErrMapNotNewer
-	case errors.Is(err, agent.ErrUnknownNode):
-		return ErrUnknownNode
 	case errors.As(err, &se):
 		return startFailed(se.Step)
 	case errors.As(err, &ne):
 		return killSwitchNotEnforced(ne.Reason)
+	case errors.As(err, &left):
+		return ErrHostNotRestored.withDetail(strings.Join(left.Left, ", "))
 	}
 	return err
 }
@@ -251,7 +267,7 @@ func (s *server) ListSpaces(context.Context, *localapiv1.ListSpacesRequest) (*lo
 }
 
 func (s *server) Join(_ context.Context, req *localapiv1.JoinRequest) (*localapiv1.JoinResponse, error) {
-	p, err := s.node.Join(agent.JoinRequest{Link: req.GetLink(), Name: req.GetName(), Overlay: req.GetOverlay(), Tunnel: req.GetTunnel()})
+	p, err := s.node.Join(agent.JoinRequest{Link: req.GetLink(), Name: req.GetName(), Overlay: req.GetOverlay(), Tunnel: req.GetTunnel(), KillSwitch: req.GetKillSwitch()})
 	if err != nil {
 		return nil, nodeError(err)
 	}
@@ -294,6 +310,22 @@ func (s *server) SetSplitTunnel(ctx context.Context, req *localapiv1.SetSplitTun
 	return &localapiv1.SetSplitTunnelResponse{Status: s.status()}, nil
 }
 
+func (s *server) SetExit(ctx context.Context, req *localapiv1.SetExitRequest) (*localapiv1.SetExitResponse, error) {
+	if err := s.node.SetExit(ctx, req.GetExit()); err != nil {
+		return nil, nodeError(err)
+	}
+	return &localapiv1.SetExitResponse{Status: s.status()}, nil
+}
+
+func (s *server) SetTransport(ctx context.Context, req *localapiv1.SetTransportRequest) (*localapiv1.SetTransportResponse, error) {
+	// An id that doesn't parse is the zero one, no node's.
+	relay, _ := netmap.ParseNodeID(req.GetNodeId())
+	if err := s.node.SetTransport(ctx, relay, req.GetTransport()); err != nil {
+		return nil, nodeError(err)
+	}
+	return &localapiv1.SetTransportResponse{Status: s.status()}, nil
+}
+
 func (s *server) SetConnectOnBoot(_ context.Context, req *localapiv1.SetConnectOnBootRequest) (*localapiv1.SetConnectOnBootResponse, error) {
 	if err := s.node.SetConnectOnBoot(req.GetOn()); err != nil {
 		return nil, nodeError(err)
@@ -313,6 +345,32 @@ func (s *server) SetAllowLAN(ctx context.Context, req *localapiv1.SetAllowLANReq
 		return nil, nodeError(err)
 	}
 	return &localapiv1.SetAllowLANResponse{Status: s.status()}, nil
+}
+
+func (s *server) SetRouteScope(ctx context.Context, req *localapiv1.SetRouteScopeRequest) (*localapiv1.SetRouteScopeResponse, error) {
+	scope := routetable.RouteScopeAll
+	switch req.GetRouteScope() {
+	case localapiv1.RouteScope_ROUTE_SCOPE_ALL:
+	case localapiv1.RouteScope_ROUTE_SCOPE_OVERLAY:
+		scope = routetable.RouteScopeOverlay
+	default:
+		return nil, ErrUnknownRouteScope
+	}
+	if err := s.node.SetRouteScope(ctx, scope); err != nil {
+		return nil, nodeError(err)
+	}
+	return &localapiv1.SetRouteScopeResponse{Status: s.status()}, nil
+}
+
+func (s *server) SetAddressRules(ctx context.Context, req *localapiv1.SetAddressRulesRequest) (*localapiv1.SetAddressRulesResponse, error) {
+	own, err := addressRules(req.GetRules())
+	if err != nil {
+		return nil, err
+	}
+	if err := s.node.SetAddressRules(ctx, own); err != nil {
+		return nil, nodeError(err)
+	}
+	return &localapiv1.SetAddressRulesResponse{Status: s.status()}, nil
 }
 
 func (s *server) HandInMap(_ context.Context, req *localapiv1.HandInMapRequest) (*localapiv1.HandInMapResponse, error) {

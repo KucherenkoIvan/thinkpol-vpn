@@ -38,7 +38,7 @@ func TestMain(m *testing.M) {
 var fast = path.Options{
 	Burst:       path.Range{Min: 30 * time.Millisecond, Max: 60 * time.Millisecond},
 	Response:    path.Range{Min: 20 * time.Millisecond, Max: 40 * time.Millisecond},
-	IdleDefault: path.Range{Min: 100 * time.Millisecond, Max: 200 * time.Millisecond},
+	Idle:        path.Range{Min: 100 * time.Millisecond, Max: 200 * time.Millisecond},
 	ControlHold: 40 * time.Millisecond,
 	DialTimeout: 150 * time.Millisecond,
 	RedialMin:   10 * time.Millisecond,

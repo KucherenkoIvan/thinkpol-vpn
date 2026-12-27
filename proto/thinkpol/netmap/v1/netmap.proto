@@ -185,6 +185,10 @@ message RulePresets {
   // A geoip blob name, e.g. a country code.
   string domestic = 1;
   string chain = 2;
+  // The section's chains the device's member may put in place of `chain`,
+  // there and in the default rule, `chain` itself first; empty where the
+  // device has no way out.
+  repeated string exits = 3;
 }
 
 message NodeSettings {
@@ -231,7 +235,7 @@ message Egress {}
 message Listener {
   string transport = 1;
   // ip:port to bind, canonical text form; an unspecified IP (0.0.0.0, ::)
-  // binds every address of that family.
+  // binds every address of that family. Empty for a transport that needs none.
   string address = 2;
   // Transport-owned settings (camouflage target, certificate source, …),
   // encoded by the transport.
@@ -273,6 +277,7 @@ message Endpoint {
   string transport = 1;
   // ip:port to dial, canonical text form. Never a host name: the controller
   // resolves names, so nodes never ask DNS at dial time, past the tunnel.
+  // Empty for a transport that needs none.
   string address = 2;
   // Transport-specific credential for this link.
   bytes credential = 3;
@@ -288,6 +293,9 @@ message Endpoint {
   // What to dial the same address with while the far end still has the map
   // before the credential changed.
   PreviousCredential previous = 7;
+  // The device's member may not put it first. It comes after the endpoints
+  // that aren't.
+  bool fallback_only = 8;
 }
 
 // PreviousCredential is what a link's credential was before the latest

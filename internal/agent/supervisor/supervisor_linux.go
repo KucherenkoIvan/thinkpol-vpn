@@ -47,6 +47,9 @@ type Supervisor struct {
 	workers map[netmap.SpaceID]*worker
 	slots   map[int]bool
 	closed  bool
+	// programs are by transport, each with the programChanges it came with.
+	programs       map[string]programState
+	programChanges uint64
 	waysOut
 	// routeErr is why the members' traffic isn't routed to exit.
 	routeErr error
@@ -93,7 +96,7 @@ func New(opts Options) (*Supervisor, error) {
 	s := &Supervisor{
 		opts: opts, log: opts.Log, root: root,
 		shared:  newShared(opts.Transports, opts.FairShare, opts.Log, opts.now),
-		workers: map[netmap.SpaceID]*worker{}, slots: map[int]bool{},
+		workers: map[netmap.SpaceID]*worker{}, slots: map[int]bool{}, programs: map[string]programState{},
 		forwarding: rootForwarding{sys: opts.sysctls},
 		maxFlows:   maxFlows(opts.MaxFlowsPerSpace, opts.sysctls),
 		watchDone:  make(chan struct{}),

@@ -1,8 +1,10 @@
 package localapi
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
+	"net/netip"
 	"slices"
 	"time"
 
@@ -12,6 +14,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/rules"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 	localapiv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/localapi/v1"
@@ -29,10 +32,14 @@ func statusProto(st agent.Status, version string) *localapiv1.Status {
 		Removed:     st.Removed,
 		Tunnel:      tunnelProto(st.Tunnel),
 		Retrying:    st.Retrying,
-		Health:      &localapiv1.Health{Level: healthProto(h.Level), Problems: problemCodes(h.Problems), DnsCauses: dnsCauses(st), NotAllowed: notAllowed(st)},
+		Health:      &localapiv1.Health{Level: healthProto(h.Level), Problems: problemCodes(h.Problems), DnsCauses: dnsCauses(st), NotAllowed: notAllowed(st), ProgramsDown: programsDown(st)},
 		SplitTunnel: st.SplitTunnel, RulesEnforced: st.RulesEnforced, SplitTunnelUnavailable: st.SplitTunnelUnavailable,
 		ConnectOnBoot: st.ConnectOnBoot, RouteScope: routeScopeProto(st.RouteScope), LastRunCrashed: st.LastRunCrashed, LastRunUnreadable: st.LastRunUnreadable,
-		AgentVersion: version, DataPlaneError: string(st.DataPlaneError),
+		AgentVersion: version, DataPlaneError: string(st.DataPlaneError), Programs: programs(st),
+		SpaceName: st.SpaceName,
+	}
+	for _, r := range st.AddressRules {
+		out.AddressRules = append(out.AddressRules, &localapiv1.AddressRule{Prefix: r.Match.Prefix.String(), Action: addressActions[r.Action]})
 	}
 	if r := st.Reach(); r != nil {
 		out.Reach = &localapiv1.Reach{RelaysUp: uint32(r.Up), Relays: uint32(r.Total), Via: r.Via}
@@ -42,6 +49,17 @@ func statusProto(st agent.Status, version string) *localapiv1.Status {
 		out.KillSwitch = &localapiv1.KillSwitch{On: k.On, AllowLan: k.AllowLAN, Active: k.Active, Enforced: k.Enforced, Error: string(k.Error)}
 		for _, p := range k.LAN {
 			out.KillSwitch.LanSubnets = append(out.KillSwitch.LanSubnets, p.String())
+		}
+		out.Exit = st.Exit
+		for _, name := range st.Exits {
+			out.Exits = append(out.Exits, &localapiv1.Exit{Name: name})
+		}
+		for _, r := range st.Relays {
+			rp := &localapiv1.Relay{NodeId: idString(r.ID), Name: r.Name, Picked: r.Picked}
+			for _, t := range r.Transports {
+				rp.Transports = append(rp.Transports, &localapiv1.RelayTransport{Transport: t.Name, FallbackOnly: t.FallbackOnly})
+			}
+			out.Relays = append(out.Relays, rp)
 		}
 	}
 	if dp := st.DataPlane; dp != nil {
@@ -256,6 +274,49 @@ func routeScopeProto(r routetable.RouteScope) localapiv1.RouteScope {
 	return localapiv1.RouteScope_ROUTE_SCOPE_UNSPECIFIED
 }
 
+var addressActions = map[netmap.Action]localapiv1.AddressAction{
+	netmap.Direct: localapiv1.AddressAction_ADDRESS_ACTION_DIRECT,
+	rules.ToExit:  localapiv1.AddressAction_ADDRESS_ACTION_TUNNEL,
+	netmap.Block:  localapiv1.AddressAction_ADDRESS_ACTION_BLOCK,
+}
+
+func addressRules(in []*localapiv1.AddressRule) ([]netmap.Rule, error) {
+	if len(in) > rules.MaxLocalRules {
+		return nil, ErrBadAddressRule
+	}
+	var out []netmap.Rule
+	for _, r := range in {
+		p, err := parsePrefix(r.GetPrefix())
+		if err != nil {
+			return nil, ErrBadAddressRule
+		}
+		rule := netmap.Rule{Match: netmap.Match{Kind: netmap.MatchCIDR, Prefix: p}}
+		for a, v := range addressActions {
+			if v == r.GetAction() {
+				rule.Action = a
+			}
+		}
+		if rule.Action == (netmap.Action{}) {
+			return nil, ErrBadAddressRule
+		}
+		out = append(out, rule)
+	}
+	return out, nil
+}
+
+// parsePrefix takes an address too, and drops host bits.
+func parsePrefix(s string) (netip.Prefix, error) {
+	if a, err := netip.ParseAddr(s); err == nil && a.Zone() == "" {
+		s = netip.PrefixFrom(a, a.BitLen()).String()
+	}
+	p, err := netip.ParsePrefix(s)
+	if err != nil {
+		return p, err
+	}
+	m, err := netmap.ParseMatch("cidr:" + p.Masked().String())
+	return m.Prefix, err
+}
+
 func ModeOf(m localapiv1.Mode) agent.Mode {
 	if m == localapiv1.Mode_MODE_SERVER {
 		return agent.ModeServer
@@ -308,6 +369,28 @@ func notAllowed(st agent.Status) []*localapiv1.Skip {
 	var out []*localapiv1.Skip
 	for _, l := range st.LeftOut {
 		out = append(out, &localapiv1.Skip{Item: l.What, Reason: string(l.Why)})
+	}
+	return out
+}
+
+func programsDown(st agent.Status) []*localapiv1.Skip {
+	var out []*localapiv1.Skip
+	for _, p := range st.Programs {
+		if p.Down != "" {
+			out = append(out, &localapiv1.Skip{Item: p.Transport, Reason: string(p.Down)})
+		}
+	}
+	return out
+}
+
+func programs(st agent.Status) []*localapiv1.TransportProgram {
+	var out []*localapiv1.TransportProgram
+	for _, p := range st.Programs {
+		state := cmp.Or(string(p.Down), "not_running")
+		if p.Running {
+			state = "running"
+		}
+		out = append(out, &localapiv1.TransportProgram{Transport: p.Transport, Version: p.Version, State: state})
 	}
 	return out
 }

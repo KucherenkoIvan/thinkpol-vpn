@@ -54,7 +54,7 @@ const sentCounters = "tp296"
 // its own in main on a node address keeps that address (the start isn't
 // refused). The route table's routes in main follow the nodes: none are
 // left after a mode switch, a node leaving or a stop. The kill switch
-// can't be turned on, there is no leak guard, and a stop leaves the other
+// is kept, never applied, there is no leak guard, and a stop leaves the other
 // VPN's routes as they were.
 func TestOverlayRoutesLeaveTheRestToAnotherVPN(t *testing.T) {
 	t.Parallel()
@@ -198,12 +198,12 @@ func TestOverlayRoutesLeaveTheRestToAnotherVPN(t *testing.T) {
 		t.Errorf("the IPv6 leak guard is in place:\n%s", res.Stdout)
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	defer cancel()
-	res, err := dev.Exec(ctx, "thinkpol", "kill-switch", "on")
-	if err == nil || res.ExitCode != 1 || !strings.Contains(res.Stderr, "[kill_switch_overlay_routes]") {
-		t.Errorf("kill-switch on: exit %d, stderr %q", res.ExitCode, res.Stderr)
+	dev.MustExec(t, "thinkpol", "kill-switch", "on")
+	if res, err := dev.Exec(context.Background(), "nft", "list", "table", "inet", "thinkpol-killswitch"); err == nil {
+		t.Errorf("the kill switch is in place:\n%s", res.Stdout)
 	}
+	ping(t, dev, link4)
+	dev.MustExec(t, "thinkpol", "kill-switch", "off")
 
 	// A crash takes the TUN along: the node addresses stay unreachable,
 	// whatever the other VPN routes around them or on one of them.

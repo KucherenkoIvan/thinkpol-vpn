@@ -24,6 +24,7 @@ import (
 //	<data>/preferences.pb  the member's choices on a device (PreferencesFile)
 //	<data>/join.json       a link this machine joins its space by, until it has (JoinFile)
 //	<data>/crash-trace     a device's service's stderr: its last run's crash (CrashTraceFile)
+//	<data>/plugins/        the transports' programs that `thinkpol plugin add` installed (PluginDir)
 //	<cache>/blobs/  a device's lists, each in a file named by its SHA-256 (hex)
 //
 // `thinkpol up` writes only map.bin (a newer map from a peer; elsewhere if
@@ -37,7 +38,8 @@ import (
 // could replace space.pub would decide which maps the node takes, and whoever could
 // replace map.bin could put back an older signed map, which the node takes at its
 // next start and runs until a peer hands it the newer one (a running node refuses
-// anything older than what it has, a starting one has only the file). Nobody else may read the files, space/ or blobs/.
+// anything older than what it has, a starting one has only the file). Nobody else may read the files,
+// space/ or blobs/; plugins/ everybody may.
 const (
 	SpaceDir    = "space"
 	NodeKeyFile = "node.key"
@@ -157,7 +159,7 @@ func LoadState(cfg Config) (State, error) {
 // namesIn is what belongs in the data directory: on Windows the other places do
 // too.
 func (c Config) namesIn(dataDir string) []string {
-	names := []string{SpaceDir, PreferencesFile, CrashTraceFile, JoinFile}
+	names := []string{SpaceDir, PreferencesFile, CrashTraceFile, JoinFile, PluginDir}
 	for _, p := range []string{c.ConfigPath, c.CacheDir, HostLockDir()} {
 		if filepath.Dir(p) == dataDir {
 			names = append(names, filepath.Base(p))

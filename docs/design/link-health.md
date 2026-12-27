@@ -10,6 +10,7 @@ How a node judges its links and when it moves to another connection. Approved (o
 type Transport interface {
 	Name() string
 	Configure(options json.RawMessage) error // transports.<name>.options; the plugin validates
+	DefaultTiming() Timing // wakeup_limit_seconds and idle_check where the config sets none
 	Dialer() Dialer
 	Listen(ctx context.Context, cfg ListenConfig, a Admission) (Listener, error)
 }
@@ -24,8 +25,9 @@ type Link interface {
 
 - Core asks the health of the link it dialed and that carries the traffic, every 2 s; never an accepted link's.
 - `reality` reports `degraded: loss` ([when](path-liveness.md#loss)), `udp` nothing: it can't see its loss. Neither reports `down` (RR75).
-- Every call is a small message, so it can cross a process boundary later.
-- Where core still knows its transports: the idle range is a table keyed by the name `reality`, and core acts on the unsent bound a link returns.
+- Every call is a small message: a transport may be [a program of its own](transports.md#transport-plugins).
+- **An endpoint or a listener may have no address:** the transport's `CheckEndpoint` and `Listen` decide; `udp` and `reality` refuse.
+- Where core still knows its transports: core acts on the unsent bound a link returns, and the map's check, which has no transports to ask, knows `udp` and `reality` by name (`linksettings.NeedsAddress`): only others may leave an address out.
 
 ## The endpoint rule and cooldowns
 
@@ -34,13 +36,14 @@ One loop per neighbour, on the dialing end:
 | The connection that carries | The loop |
 |---|---|
 | closed, or `down` | dials the next endpoint in the map's order that isn't cooling down |
-| `degraded` | opens a fresh one to the same endpoint, moves the traffic once it was answered, and closes the old one 10 s later. At most 4 times an hour, at least 2 minutes apart, spread (`redial`), and only while the connection still reads `degraded` |
+| `degraded` | opens a fresh one to the same endpoint, moves the traffic once it was answered, and closes the old one 10 s later, plus the new one's `wakeup_limit_seconds`. At most 4 times an hour, at least 2 minutes apart, spread (`redial`), and only while the connection still reads `degraded` |
 | on a later endpoint | tries the earlier ones of other transports that aren't cooling down, and moves back the same way |
 
 - **An endpoint that failed cools down** for 2 s, doubled for each failure in a row, up to 5 minutes, spread ±25 %. A failure is a dial that failed while another connection carried, or a connection that closed; an endpoint whose connection carried for 5 minutes starts over. So a censor that lets a connection up and kills it under traffic can't keep the link swinging.
-- **A new connection isn't compared with the old one.** If it is as lossy, it stays until the next try (RR73). If it closes in its first 10 s, the old one, still open, carries on.
+- **A new connection isn't compared with the old one.** If it is as lossy, it stays until the next try (RR73). If it closes in that time, the old one, still open, carries on.
 - **Known limit: a connection that moved on to an endpoint of its own transport stays there** until it dies. Going back can't be make before break: a `udp` listener keeps one link per credential.
-- A map edit that changes the neighbour's endpoints reconnects, and starts the cooldowns and counts over.
+- **`link_redial_interval_ms` caps how often an endpoint is dialed** (0, no cap, by default): at most once in that time, counted from the start of its last dial, also when nothing carries. Each endpoint has its own count, so another one takes over at once. The cost of a large value: once every endpoint had its dial, there is no link to that machine until the first one's time is over. Going back to an earlier endpoint also waits until the one in use may be dialed again, or nothing could take over if the earlier one died. Replacing a `degraded` connection doesn't wait.
+- A map edit that changes the neighbour's endpoints reconnects, and starts the cooldowns, intervals and counts over.
 
 ## Configuration
 
@@ -48,9 +51,12 @@ In `config.json` only; nothing of it is in the map. Core checks the file down to
 
 | Key | Type | Example | Default | Bounds, notes |
 |---|---|---|---|---|
-| `transports.reality.redial` | `"off"` or object | `"off"` | `{ "min_wait": "2m", "max_attempts_h": 4 }` | `reality` alone reports `degraded` |
+| `link_redial_interval_ms` | int | `600000` | `0` | 0 to 3600000 ([configuration](configuration.md#configjson)) |
+| `transports.<name>.redial` | `"off"` or object | `"off"` | `{ "min_wait": "2m", "max_attempts_h": 4 }` | `reality` alone reports `degraded` |
 | `….redial.min_wait` | duration | `"5m"` | `"2m"` | 10 s to 1 h |
 | `….redial.max_attempts_h` | int | `2` | `4` | 1 to 60, per neighbour |
+| `transports.<name>.wakeup_limit_seconds` | int | `8` | the transport's | 0 to 30 ([configuration](configuration.md)) |
+| `transports.<name>.idle_check` | object | `{ "min": "1m", "max": "2m" }` | the transport's | 5 s to 10 min |
 | `transports.<name>.options` | object | `{}` | `{}` | the plugin's own keys |
 | `reality` `options.connect_timeout` | duration | `"3s"` | `"2s"` | 500 ms to under 6 s |
 | `reality` `options.unsent_limit_bytes` | `"auto"` or int | `"auto"` | `"auto"` | 0 (the kernel's), or 4096–4194304 |

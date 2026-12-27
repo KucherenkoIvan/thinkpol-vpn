@@ -2,8 +2,9 @@
 // authentication, framing and traffic shape (docs/design/overlay.md "Data plane",
 // docs/design/transports.md "Transports own traffic shape"). Each transport is an adapter in its own
 // subpackage, transport/<name>; transport/transporttest is the conformance
-// suite every adapter passes, and transport/memory is an in-process adapter
-// for tests of the layers above.
+// suite every adapter passes, transport/program is the adapter to a program
+// of somebody's own, and transport/memory is an in-process one for tests of
+// the layers above.
 //
 // # Links
 //
@@ -59,10 +60,10 @@
 // # Dialing and listening
 //
 // A [Dialer] opens a link to an endpoint with the [DialConfig] the map gives
-// for that link. Endpoints are IP literals: the controller resolves names,
-// nodes never do at dial time. Dial may return before the far end has seen
-// anything (datagram transports have no handshake); a dial with a
-// credential the far end doesn't accept either fails or yields a link that
+// for that link. Endpoints are IP literals, or empty (below): the controller
+// resolves names, nodes never do at dial time. Dial may return before the far
+// end has seen anything (datagram transports have no handshake); a dial with
+// a credential the far end doesn't accept either fails or yields a link that
 // never delivers.
 //
 // A [Listener] accepts links from the peers in its [Peers] table and reports
@@ -108,12 +109,14 @@
 // root and checks every entry with the [Transport]'s CheckEndpoint and
 // CheckInbound before using it.
 //
-// Endpoints and listener addresses in the map are IP literals: the
-// controller resolves names, and nodes never ask DNS at dial time, past
-// the tunnel. Transports may rely on clocks: nodes' clocks must agree
-// within five minutes ([MaxClockSkew]), and a transport that seals a send
-// time checks it with [FreshUnix] (udp drops datagrams sealed further than
-// that from its own clock), or with [FreshWithin] for a narrower window.
+// Endpoints and listener addresses in the map are IP literals: the controller
+// resolves names, and nodes never ask DNS at dial time, past the tunnel. A
+// transport that finds its way by its settings alone has none; its own check
+// decides, and udp and reality refuse. Transports may rely on clocks: nodes'
+// clocks must agree within five minutes ([MaxClockSkew]), and a transport
+// that seals a send time checks it with [FreshUnix] (udp drops datagrams
+// sealed further than that from its own clock), or with [FreshWithin] for a
+// narrower window.
 //
 // # Traffic shape
 //
