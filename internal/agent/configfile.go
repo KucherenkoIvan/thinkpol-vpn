@@ -41,13 +41,14 @@ const configFileLimit = 64 << 10
 // passes it on unread; its flag takes a JSON object whose keys override
 // the file's, key by key.
 type FileConfig struct {
-	Mode          string           `json:"mode" enum:"tunnel,network,server" default:"" help:"tunnel (everything into the tunnel but what the rules send direct), network (only the space's network, beside the host's other routes) or server; required in config.json; with -no-config, tunnel unless given"`
-	InterfaceName string           `json:"interface_name,omitzero" check:"interface" default:"" help:"the overlay TUN's name; left out: the platform's"`
-	LogLevel      string           `json:"log_level" enum:"debug,info,warn,error" default:"info" help:"debug, info, warn or error; logs go to stderr only"`
-	DNS           DNSConfig        `json:"dns"`
-	Device        DeviceConfig     `json:"device,omitzero"`
-	Server        ServerConfig     `json:"server,omitzero"`
-	Transports    TransportsConfig `json:"transports" grant:"transports"`
+	Mode                 string           `json:"mode" enum:"tunnel,network,server" default:"" help:"tunnel (everything into the tunnel but what the rules send direct), network (only the space's network, beside the host's other routes) or server; required in config.json; with -no-config, tunnel unless given"`
+	InterfaceName        string           `json:"interface_name,omitzero" check:"interface" default:"" help:"the overlay TUN's name; left out: the platform's"`
+	LogLevel             string           `json:"log_level" enum:"debug,info,warn,error" default:"info" help:"debug, info, warn or error; logs go to stderr only"`
+	LinkRedialIntervalMS int              `json:"link_redial_interval_ms" min:"0" max:"3600000" default:"0" help:"the least time between two dials of one endpoint of a machine, whether the first failed or its link died later, 0 to 3600000 milliseconds; with a large one a machine whose links died stays without one until it is over"`
+	DNS                  DNSConfig        `json:"dns"`
+	Device               DeviceConfig     `json:"device,omitzero"`
+	Server               ServerConfig     `json:"server,omitzero"`
+	Transports           TransportsConfig `json:"transports" grant:"transports"`
 }
 
 type DNSConfig struct {

@@ -592,21 +592,22 @@ func (n *Node) run(ctx context.Context, reg *transport.Registry, maps chan []byt
 	users := newProgramUsers(n.cfg, n.plat.DeviceHost, n.routesAll)
 	defer runPrograms(ctx, n.cfg.Programs, n.logs.Logger, &n.report, users, attachedPrograms{reg})()
 	dp := DataPlane{
-		Keys:         n.state.Keys,
-		Map:          n.state.Map,
-		Maps:         maps,
-		Allowed:      n.cfg.Allowed,
-		Registry:     reg,
-		Inbound:      DirectInbound(reg),
-		Interface:    n.cfg.Interface,
-		LinkOptions:  n.cfg.LinkOptions,
-		Log:          log,
-		Blobs:        n.blobs,
-		DNS:          n.cfg.DNS,
-		DNSUpstreams: n.cfg.DNSUpstreams,
-		RouteTable:   true,
-		Namespace:    n.plat.WorkerHost,
-		Device:       &n.plat.DeviceHost,
+		Keys:           n.state.Keys,
+		Map:            n.state.Map,
+		Maps:           maps,
+		Allowed:        n.cfg.Allowed,
+		Registry:       reg,
+		Inbound:        DirectInbound(reg),
+		Interface:      n.cfg.Interface,
+		LinkOptions:    n.cfg.LinkOptions,
+		RedialInterval: n.cfg.RedialInterval,
+		Log:            log,
+		Blobs:          n.blobs,
+		DNS:            n.cfg.DNS,
+		DNSUpstreams:   n.cfg.DNSUpstreams,
+		RouteTable:     true,
+		Namespace:      n.plat.WorkerHost,
+		Device:         &n.plat.DeviceHost,
 
 		report:        &n.report,
 		conn:          &n.conn,
@@ -910,7 +911,7 @@ func (n *Node) takeWorkersMap(space netmap.SpaceID, envelope []byte) error {
 func (n *Node) serverSpaces(sup spaceServer, reg *transport.Registry) *serverSpaces {
 	return &serverSpaces{
 		sup: sup, reg: reg, trust: n.state.Trust,
-		iface: n.cfg.Interface, linkOptions: n.cfg.LinkOptions,
+		iface: n.cfg.Interface, linkOptions: n.cfg.LinkOptions, redialInterval: n.cfg.RedialInterval,
 		transportOptions: n.cfg.TransportOptions,
 		dns:              n.cfg.DNS, dnsUpstreams: n.cfg.DNSUpstreams, egressAllowed: n.cfg.EgressAllowed,
 		markDNS:    n.cfg.EgressInterface != "",
@@ -947,6 +948,7 @@ type serverSpaces struct {
 	trust            netmap.Trust
 	iface            string
 	linkOptions      map[string]path.LinkOptions
+	redialInterval   time.Duration
 	transportOptions map[string]json.RawMessage
 	retryAfter       time.Duration
 	// after nil is time.After; tests move a fake clock with it.
@@ -996,7 +998,7 @@ func (s *serverSpaces) apply() error {
 	e := s.sup.Egress()
 	config, err := WorkerConfig{
 		Keys: s.follow.keys, Trust: s.trust, Map: s.follow.cur.Bytes(), Allowed: s.follow.allowed, Interface: s.iface,
-		LinkOptions: s.linkOptions, TransportOptions: s.transportOptions,
+		LinkOptions: s.linkOptions, RedialInterval: s.redialInterval, TransportOptions: s.transportOptions,
 		DNS: s.dns, DNSUpstreams: s.workerUpstreams(e), MarkDNS: s.markDNS,
 	}.Encode()
 	if err != nil {

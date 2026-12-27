@@ -44,8 +44,9 @@ type DataPlane struct {
 	// Interface empty is tun.DefaultName. On macOS the kernel may pick the
 	// name ("utun" is the next free utunN), so the data plane goes by the
 	// TUN's own name once it exists.
-	Interface   string
-	LinkOptions map[string]path.LinkOptions
+	Interface      string
+	LinkOptions    map[string]path.LinkOptions
+	RedialInterval time.Duration
 	// Log may get quotes of the map at debug level: keep it local (stderr and
 	// the in-memory ring).
 	Log *slog.Logger
@@ -406,7 +407,7 @@ func (r *runner) engineConfig(p startPorts, resolver *dns.Server) dataplane.Engi
 		Rules:        r.dp.Rules,
 		TableFault:   r.dp.tuning.tableFault,
 	}
-	cfg.Path.Links = r.dp.LinkOptions
+	cfg.Path.Links, cfg.Path.RedialInterval = r.dp.LinkOptions, r.dp.RedialInterval
 	if p.ifc != nil {
 		cfg.Interface = overlayInterface{c: p.ifc, scope: r.dp.RouteScope}
 	}

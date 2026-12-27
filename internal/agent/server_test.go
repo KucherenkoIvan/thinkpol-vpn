@@ -268,7 +268,7 @@ func TestTheWorkerConfigCarriesTheLinksSettings(t *testing.T) {
 		LossRedial: path.LossRedial{Off: true, MinWait: 5 * time.Minute, MaxPerHour: 2},
 	}}
 	cfg := serverConfig(s.nodeDir(t, s.a, 1))
-	cfg.LinkOptions = links
+	cfg.LinkOptions, cfg.RedialInterval = links, time.Minute
 	cfg.TransportOptions = map[string]json.RawMessage{"reality": json.RawMessage(`{"coalesce":true}`), "udp": json.RawMessage(`{"max_send_mtu":1400}`)}
 	n, err := Prepare(cfg, Logs{}, testPlatform())
 	if err != nil {
@@ -297,8 +297,9 @@ func TestTheWorkerConfigCarriesTheLinksSettings(t *testing.T) {
 		t.Fatalf("the worker's data plane's link options %+v", dp.LinkOptions)
 	}
 	r := &runner{dp: dp, follow: mapFollower{cur: s.verified(t, 1)}}
-	if got := r.engineConfig(startPorts{}, nil).Path.Links; !reflect.DeepEqual(got, links) {
-		t.Fatalf("the engine's link options %+v", got)
+	got := r.engineConfig(startPorts{}, nil).Path
+	if !reflect.DeepEqual(got.Links, links) || got.RedialInterval != time.Minute {
+		t.Fatalf("the engine's link options %+v, redial interval %v", got.Links, got.RedialInterval)
 	}
 }
 
