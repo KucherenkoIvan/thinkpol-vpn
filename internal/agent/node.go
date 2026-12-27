@@ -705,7 +705,7 @@ func (n *Node) startKillSwitch(ctx context.Context, reg *transport.Registry) {
 	}
 	v := killSwitchView{meantUp: !n.conn.stopped()}
 	if !n.state.Removed {
-		v.entries = entries(n.state.Section, reg)
+		v.endpoints = dataplane.DialedEndpoints(n.state.Section, reg, false)
 	}
 	v.lan = n.lan(n.state.Section)
 	n.enforceKillSwitch(ctx, v)
@@ -1057,7 +1057,7 @@ func (s *serverSpaces) apply() error {
 	space := supervisor.Space{
 		ID: id, Config: config, Inbound: inbound.Links, Seeds: seeds,
 		Networks: []netip.Prefix{s.follow.section.Node.IPv4Network, s.follow.section.Node.IPv6Network},
-		Egress:   supervisor.EgressGrant{IPv4: allow, IPv6: allow}, Dials: dials(s.follow.section, s.reg, s.exitInterface),
+		Egress:   supervisor.EgressGrant{IPv4: allow, IPv6: allow}, Dials: workerDials(s.follow.section, s.reg, s.exitInterface),
 	}
 	if err := s.sup.SetSpaces([]supervisor.Space{space}); err != nil {
 		return fmt.Errorf("serving space %v: %w", id, err)
@@ -1088,22 +1088,12 @@ func (s *serverSpaces) egressAttrs(e supervisor.EgressInfo) []any {
 	return []any{"uplink", e.Uplink, "egress_ipv4", onOff(e.IPv4), "egress_ipv6", onOff(e.IPv6)}
 }
 
-// dials are the endpoints the section's links dial, and who outside the space helps
-// p2p links to open: the worker reaches them out
-// of its namespace whatever the egress. A program dials its own.
-func dials(section netmap.Section, reg *transport.Registry, exitInterface bool) []supervisor.Dial {
+// workerDials are the endpoints of the section's links, and who outside the space helps
+// p2p links to open: the worker reaches them out of its namespace whatever the egress.
+func workerDials(section netmap.Section, reg *transport.Registry, exitInterface bool) []supervisor.Dial {
 	var out []supervisor.Dial
-	for _, l := range section.Links {
-		for _, e := range l.Endpoints {
-			t, ok := reg.Get(e.Transport)
-			if !ok || isProgram(reg, e.Transport) || e.ByExitInterface && !exitInterface || !e.Address.IsValid() || e.Address.Port() == 0 {
-				continue
-			}
-			d := supervisor.Dial{Address: netip.AddrPortFrom(e.Address.Addr().Unmap(), e.Address.Port()), Network: t.Network(), ByExitInterface: e.ByExitInterface}
-			if !slices.Contains(out, d) {
-				out = append(out, d)
-			}
-		}
+	for _, e := range dataplane.DialedEndpoints(section, reg, exitInterface) {
+		out = append(out, supervisor.Dial{Address: e.Address, Network: e.Network, ByExitInterface: e.ByExitInterface})
 	}
 	outside := outsideOf(section)
 	for _, a := range outside.STUN {

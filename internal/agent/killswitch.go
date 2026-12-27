@@ -9,12 +9,11 @@ import (
 	"slices"
 	"time"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/firewall"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/rules"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 	"github.com/KucherenkoIvan/thinkpol-vpn/lists"
-	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 	preferencesv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/preferences/v1"
 )
 
@@ -107,7 +106,7 @@ type killSwitchView struct {
 	// up, nil while it is down; tun is its TUN.
 	connected *routetable.Exempt
 	tun       string
-	entries   []netip.AddrPort
+	endpoints []dataplane.DialedEndpoint
 	// learned are for connected only.
 	learned []firewall.LearnedWay
 	// lan is Node.lan, empty without allow-LAN.
@@ -133,10 +132,10 @@ func (s killSwitchSettings) active(meantUp bool) bool {
 // is spared, or its link couldn't come up.
 func (s killSwitchSettings) rules(v killSwitchView) firewall.KillSwitchRules {
 	var eb, db, ab lists.Builder
-	for _, e := range v.entries {
-		a := e.Addr()
-		_ = eb.AddPrefix(netip.PrefixFrom(a, a.BitLen())) // unmapped, valid
-		if !s.marked && (e.Port() == 53 || e.Port() == 853) {
+	for _, e := range v.endpoints {
+		a, port := e.Address.Addr(), e.Address.Port()
+		_ = eb.AddPrefix(netip.PrefixFrom(a, a.BitLen()))
+		if !s.marked && (port == 53 || port == 853) {
 			_ = db.AddPrefix(netip.PrefixFrom(a, a.BitLen()))
 		}
 	}
@@ -160,22 +159,6 @@ func (s killSwitchSettings) rules(v killSwitchView) firewall.KillSwitchRules {
 		r.TUN, r.Direct, r.Upstreams, r.Learned = v.tun, v.connected.Direct, slices.Clone(v.connected.Upstreams), v.learned
 	}
 	return r
-}
-
-func entries(section netmap.Section, reg *transport.Registry) []netip.AddrPort {
-	var out []netip.AddrPort
-	for _, l := range section.Links {
-		for _, e := range l.Endpoints {
-			if isProgram(reg, e.Transport) {
-				continue
-			}
-			a := e.Address.Addr().Unmap().WithZone("")
-			if ap := netip.AddrPortFrom(a, e.Address.Port()); a.IsValid() && !slices.Contains(out, ap) {
-				out = append(out, ap)
-			}
-		}
-	}
-	return out
 }
 
 // killSwitchKeeper is used only on the goroutine that runs the node; what it

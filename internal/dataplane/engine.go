@@ -353,7 +353,7 @@ func (e *Engine) apply(ctx context.Context, s netmap.Section, mtu int) (Step, er
 	e.tracing.mark(StepRules, nil)
 	return e.routes.around(ctx, e.ruleTable.Direct(), func() (Step, error) {
 		e.overlay, e.paths = &oc, pc.Peers
-		e.endpoints, e.nodes = endpointsOf(pc), nodesOf(s, oc)
+		e.endpoints, e.nodes = bypassOf(pc.dialedEndpoints(e.cfg.Registry)), nodesOf(s, oc)
 		return e.carry(ctx, s.Node, oc)
 	}, e.routeTableWant, e.tracing)
 }

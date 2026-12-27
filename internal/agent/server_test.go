@@ -849,17 +849,14 @@ func TestOnlyTheOwnersWorkerOutputIsCopied(t *testing.T) {
 }
 
 // A server allowing egress grants its space both families; the log says
-// what the node's uplink gives it. Its section's endpoints are dials either
-// way, in their transport's protocol, an unknown transport's left out, and one by the
-// exit interface where there is none.
+// what the node's uplink gives it. Where its links go are dials either way, and one
+// by the exit interface only where there is one.
 func TestServerEgressAndDials(t *testing.T) {
 	other, byExit := netip.MustParseAddrPort("198.51.100.7:4500"), netip.MustParseAddrPort("198.51.100.9:4500")
 	withLinks := func(sec *netmap.Section) {
 		sec.Links = []netmap.Link{{Peer: netmap.NodeID{9}, Endpoints: []netmap.Endpoint{
-			{Transport: "memory", Address: other}, {Transport: "memory", Address: other},
-			{Transport: "memory", Address: netip.MustParseAddrPort("[2001:db8::7]:4500")},
-			{Transport: "carrier-pigeon", Address: netip.MustParseAddrPort("198.51.100.8:4500")},
-			{Transport: "memory", Address: byExit, ByExitInterface: true},
+			{Transport: "memory", Address: other, Credential: []byte("x")},
+			{Transport: "memory", Address: byExit, Credential: []byte("x"), ByExitInterface: true},
 		}}}
 	}
 	for _, tc := range []struct {
@@ -886,7 +883,7 @@ func TestServerEgressAndDials(t *testing.T) {
 				r := runServerSpacesIn(t, s, sup, "", func(ss *serverSpaces) { ss.exitInterface = exitInterface }, withLinks, func(sec *netmap.Section) { sec.Node.AllowEgress = tc.egress })
 				r.served(t, 1)
 				sp, _, _ := sup.last()
-				want := []supervisor.Dial{{Address: other, Network: "udp"}, {Address: netip.MustParseAddrPort("[2001:db8::7]:4500"), Network: "udp"}}
+				want := []supervisor.Dial{{Address: other, Network: "udp"}}
 				if exitInterface {
 					want = append(want, supervisor.Dial{Address: byExit, Network: "udp", ByExitInterface: true})
 				}

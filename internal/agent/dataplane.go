@@ -507,7 +507,7 @@ func (r *runner) keepKillSwitch(ctx context.Context, meantUp, due bool) {
 	}
 	v := killSwitchView{meantUp: meantUp, tun: r.tun, lan: r.dp.Rules.LAN, due: due}
 	if !r.follow.out() {
-		v.entries = entries(r.follow.section, r.dp.Registry)
+		v.endpoints = dataplane.DialedEndpoints(r.follow.section, r.dp.Registry, false)
 	}
 	if r.engine != nil && r.routes != nil {
 		if e, ok := r.routes.exempt(); ok {
@@ -654,7 +654,7 @@ func (r *runner) changeScope(ctx context.Context, scope routetable.RouteScope) e
 		return nil
 	}
 	if r.dp.killSwitch != nil {
-		r.dp.killSwitch(ctx, killSwitchView{changing: true, due: true, entries: entries(r.follow.section, r.dp.Registry), lan: r.dp.lan(r.follow.section)})
+		r.dp.killSwitch(ctx, killSwitchView{changing: true, due: true, endpoints: dataplane.DialedEndpoints(r.follow.section, r.dp.Registry, false), lan: r.dp.lan(r.follow.section)})
 	}
 	if err := r.conn.resume(); err != nil {
 		logRefused(r.dp.Log, err)
