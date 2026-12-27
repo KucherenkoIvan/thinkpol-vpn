@@ -143,7 +143,7 @@ What the member chose on this device: binary protobuf, written whole and atomica
 | `connect_on_boot` | `thinkpol connect-on-boot on\|off` | off (PRD D5) |
 | `split_tunnel` | `thinkpol split-tunnel space\|off\|domestic-direct` | `space` |
 | `exit` | `thinkpol exit <name>` | the space's choice |
-| `transport_choices` | `thinkpol transport <server> auto\|off\|<transport>...` | automatic |
+| `transport_choices` | `thinkpol transport <server> automatic\|off\|<transport>...` | automatic |
 | `kill_switch` | `thinkpol kill-switch on\|off`; `thinkpol quit` turns it off | off (PRD D4) |
 | `allow_lan` | `thinkpol allow-lan on\|off` | off |
 | `route_scope` | `thinkpol mode tunnel\|lan`, joining | `config.json`'s `mode`: `tunnel` everything, `network` (the CLI's `lan`) the overlay alone |
@@ -168,7 +168,7 @@ What the member chose on this device: binary protobuf, written whole and atomica
 | `address` | as `split-tunnel` |
 | `mode` | at once: a connected device goes down and comes back in the other mode, with the kill switch in place meanwhile whatever its toggle, so other connections, the LAN's too without allow-LAN, break. A start that fails is `start_failed`, and retried; the mode stays chosen, and the kill switch is as the new mode and its toggle have it |
 | `exit` | as `split-tunnel`, with the same codes. One the space no longer offers gives way to the space's choice until it is back |
-| `transport` | at once: the link breaks for a moment, as when a new map changes it |
+| `transport` | at once: the link in use carries on until the first of the order answers, or closes if its transport isn't in the order. Turning off the last server that is on disconnects |
 | `connect-on-boot` | at the next boot |
 | `kill-switch`, `allow-lan` | at once |
 

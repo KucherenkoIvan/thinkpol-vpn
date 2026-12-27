@@ -141,7 +141,7 @@ func TestTheExitAndTheTransportsArePickedByName(t *testing.T) {
 		{ID: netmap.NodeID{2}, Name: "other", Transports: []agent.RelayTransport{{Name: "udp"}}},
 	}
 	socket := serveStatus(t, node)
-	const offered = "; the space's order: reality, udp, xhttp (fallback only)\nother: auto; the space's order: udp\n"
+	const offered = "; the space's order: reality, udp, xhttp (fallback only)\nother: automatic; the space's order: udp\n"
 	for _, c := range []struct {
 		set  []string
 		show string
@@ -152,7 +152,7 @@ func TestTheExitAndTheTransportsArePickedByName(t *testing.T) {
 		{[]string{"exit", "-socket", socket, "-auto"}, "exit", "* nl\n  de\n"},
 		{[]string{"transport", "-socket", socket, "entry", "udp", "reality"}, "transport", "entry: udp, reality" + offered},
 		{[]string{"transport", "-socket", socket, "entry", "off"}, "transport", "entry: off" + offered},
-		{[]string{"transport", "-socket", socket, "entry", "auto"}, "transport", "entry: auto" + offered},
+		{[]string{"transport", "-socket", socket, "entry", "automatic"}, "transport", "entry: automatic" + offered},
 	} {
 		if c.set != nil {
 			if code, stdout, stderr := runCLI(t, c.set...); code != exitOK {

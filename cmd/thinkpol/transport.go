@@ -14,9 +14,9 @@ import (
 func init() {
 	register(command{
 		path: "transport",
-		args: "[-socket path] [<server> auto|off|<transport>...]",
+		args: "[-socket path] [<server> automatic|off|<transport>...]",
 		summary: "show how each server this device links to is reached, or set it: the transports to try, in this order " +
-			"and no others; auto, the space's order; off, no link to it (the last one off disconnects)",
+			"and no others; automatic, the space's order; off, no link to it (the last one off disconnects)",
 		run: runTransport,
 	})
 }
@@ -48,7 +48,7 @@ func runTransport(ctx context.Context, e env, args []string) error {
 			}
 			order = append(order, text)
 		}
-		choice := cmp.Or(strings.Join(r.GetChoice().GetOrder(), ", "), "auto")
+		choice := cmp.Or(strings.Join(r.GetChoice().GetOrder(), ", "), "automatic")
 		if r.GetChoice().GetOff() {
 			choice = "off"
 		}
@@ -63,7 +63,7 @@ func runTransport(ctx context.Context, e env, args []string) error {
 	switch picked := cmd.Args()[1:]; {
 	case slices.Equal(picked, []string{"off"}):
 		choice.Off = true
-	case !slices.Equal(picked, []string{"auto"}):
+	case !slices.Equal(picked, []string{"automatic"}):
 		choice.Order = picked
 	}
 	st, err = c.SetTransports(ctx, server, choice)
