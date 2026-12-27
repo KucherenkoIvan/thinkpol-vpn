@@ -16,11 +16,11 @@ import (
 
 // adminMachine is what the page shows of a machine reached over SSH.
 type adminMachine struct {
-	Node, Stage, Says, Card, Address string
-	CanSetUp                         bool
-	Allows                           []string
-	PortCheck, SiteCheck             struct{ State, Says string }
-	Steps                            []struct{ Name, State, Says string }
+	Node, SSH, Stage, Says, Card, Address string
+	CanSetUp                              bool
+	Allows                                []string
+	PortCheck, SiteCheck                  struct{ State, Says string }
+	Steps                                 []struct{ Name, State, Says string }
 }
 
 // cutSSH runs what ssh asks for. While /run/cut is there, the connection breaks during
@@ -38,26 +38,19 @@ kill -9 $PPID
 // TestAMachineIsSetUpOverSSH: from the admin's app alone, a bare machine with an SSH
 // server becomes a node that a device reaches the internet through. While it is set up
 // the connection breaks once during each of the commands. Then it is set up again,
-// which changes nothing, and stops relaying. Its addresses, the site's and the
-// internet's are documentation ones: a node refuses private ones, as the lab's are.
+// which changes nothing, and stops relaying. Another machine becomes a member that
+// shares its network. The first one's addresses, the site's and the internet's are
+// documentation ones: a node refuses private ones, as the lab's are.
 func TestAMachineIsSetUpOverSSH(t *testing.T) {
 	t.Parallel()
 	const bare, bareAddr, internetAddr = "rented", "203.0.113.5", "203.0.113.80"
-	l := lab.Start(t, lab.Upstream().
-		With(lab.NodeSpec{Name: bare, Networks: []string{lab.NetServers}, Gateway: lab.Router, Systemd: true}).
-		Only(lab.Router, lab.Server1, lab.DeviceA, lab.DeviceB, lab.Internet, lab.Camouflage, bare))
-	admin, device, machine, internet := l.Node(lab.DeviceA), l.Node(lab.DeviceB), l.Node(bare), l.Node(lab.Internet)
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
-	defer cancel()
-	if err := machine.WaitBooted(ctx); err != nil {
-		t.Fatal(err)
+	const home = "at-home"
+	withSystemd := func(name string) lab.NodeSpec {
+		return lab.NodeSpec{Name: name, Networks: []string{lab.NetServers}, Gateway: lab.Router, Systemd: true}
 	}
-	t.Cleanup(func() {
-		if t.Failed() {
-			res, _ := execResult(machine, execTimeout, "journalctl", "--no-pager", "-n", "200", "-o", "short-precise")
-			t.Logf("%s's journal:\n%s", bare, res.Stdout)
-		}
-	})
+	l := lab.Start(t, lab.Upstream().With(withSystemd(bare), withSystemd(home)).
+		Only(lab.Router, lab.Server1, lab.DeviceA, lab.DeviceB, lab.Internet, lab.Camouflage, bare, home))
+	admin, device, machine, internet := l.Node(lab.DeviceA), l.Node(lab.DeviceB), l.Node(bare), l.Node(lab.Internet)
 	for name, addr := range map[string]string{lab.Router: "203.0.113.254", bare: bareAddr, lab.Internet: internetAddr} {
 		n := l.Node(name)
 		n.MustExec(t, "ip", "addr", "add", addr+"/24", "dev", n.Interface(lab.NetServers))
@@ -69,14 +62,11 @@ func TestAMachineIsSetUpOverSSH(t *testing.T) {
 	machine.MustExec(t, "sh", "-ec", "echo "+internetAddr+" "+lab.CamouflageAltName+" >>/etc/hosts")
 
 	admin.MustExec(t, "sh", "-ec", `mkdir -p /tmp/ssh && ssh-keygen -q -t ed25519 -N '' -f /tmp/ssh/key
-		printf 'Host %s\n HostName %s\n User root\n IdentityFile /tmp/ssh/key\n' "$@" >/tmp/ssh/config`, "sh", bare, bareAddr)
-	machine.WriteFile(t, "/root/.ssh/authorized_keys", []byte(admin.MustExec(t, "cat", "/tmp/ssh/key.pub")))
-	machine.WriteFile(t, "/usr/local/sbin/cut-ssh", []byte(cutSSH))
-	machine.WriteFile(t, "/etc/ssh/sshd_config.d/lab.conf", []byte("ForceCommand /usr/local/sbin/cut-ssh\n"))
-	machine.MustExec(t, "sh", "-ec", `chmod 700 /root /root/.ssh /usr/local/sbin/cut-ssh
-		chown -R root:root /root
-		mkdir -p /var/log/journal && systemctl restart systemd-journald # it keeps its log on disk, as many do
-		systemctl start ssh`)
+		printf 'Host %s\n HostName %s\n User root\n IdentityFile /tmp/ssh/key\n' "$@" >/tmp/ssh/config`,
+		"sh", bare, bareAddr, home, l.Node(home).IPv4(lab.NetServers).String())
+	for _, name := range []string{bare, home} {
+		startSSH(t, admin, l.Node(name))
+	}
 
 	space := &m0Space{builder: admin, spec: "spec.yaml", env: []string{
 		"SERVER_1_IPV4=" + l.Node(lab.Server1).IPv4(lab.NetServers).String(), "SERVER_2_IPV4=192.0.2.2",
@@ -94,10 +84,18 @@ func TestAMachineIsSetUpOverSSH(t *testing.T) {
 	waitStatus(t, admin, mapApplied(version), linkUp)
 
 	app := openAdminApp(t, admin, "/tmp/m0", "-ssh-config", "/tmp/ssh/config")
-	see := func(want string, is func(adminMachine) bool) adminMachine {
+	host := bare
+	see := func(want string, is func(adminMachine) bool) (m adminMachine) {
 		t.Helper()
-		v := app.see(t, 3*time.Minute, want, func(v adminView) bool { return len(v.Machines) == 1 && is(v.Machines[0]) })
-		return v.Machines[0]
+		app.see(t, 3*time.Minute, want, func(v adminView) bool {
+			i := slices.IndexFunc(v.Machines, func(m adminMachine) bool { return m.SSH == host || m.SSH == "" })
+			if i < 0 || !is(v.Machines[i]) {
+				return false
+			}
+			m = v.Machines[i]
+			return true
+		})
+		return m
 	}
 	resting := func(m adminMachine) bool { return m.Stage != "connecting" && m.Stage != "setting-up" }
 	do := func(what, to string) {
@@ -105,14 +103,18 @@ func TestAMachineIsSetUpOverSSH(t *testing.T) {
 		app.do(t, map[string]string{"do": what, "on": see("the machine", func(adminMachine) bool { return true }).Node, "to": to})
 	}
 
-	app.do(t, map[string]string{"do": "add-machine"})
-	do("connect", bare)
-	key := see("its key", func(m adminMachine) bool { return m.Stage == "new-key" }).Says
-	if real := machine.MustExec(t, "sh", "-c", "cat /etc/ssh/ssh_host_*_key.pub | while read -r k; do echo \"$k\" | ssh-keygen -lf -; done"); !strings.Contains(real, key) {
-		t.Fatalf("the app shows %s of\n%s", key, real)
+	add := func() adminMachine {
+		t.Helper()
+		app.do(t, map[string]string{"do": "add-machine"})
+		do("connect", host)
+		key := see("its key", func(m adminMachine) bool { return m.Stage == "new-key" }).Says
+		if real := l.Node(host).MustExec(t, "sh", "-c", "cat /etc/ssh/ssh_host_*_key.pub | while read -r k; do echo \"$k\" | ssh-keygen -lf -; done"); !strings.Contains(real, key) {
+			t.Fatalf("the app shows %s of\n%s", key, real)
+		}
+		do("accept-key", key)
+		return see("what it found", func(m adminMachine) bool { return m.Stage == "found" })
 	}
-	do("accept-key", key)
-	if m := see("what it found", func(m adminMachine) bool { return m.Stage == "found" }); m.Address != bareAddr {
+	if m := add(); m.Address != bareAddr {
 		t.Errorf("found %+v", m)
 	}
 	for _, name := range []string{"ingress", "relay", "egress"} {
@@ -164,7 +166,7 @@ func TestAMachineIsSetUpOverSSH(t *testing.T) {
 		do("set-up", "")
 	}
 	for name, was := range cut {
-		if !was {
+		if !was && !strings.HasPrefix(name, "Answers as ") { // that isn't asked over SSH
 			t.Errorf("it was never cut off at %q", name)
 		}
 	}
@@ -214,6 +216,52 @@ func TestAMachineIsSetUpOverSSH(t *testing.T) {
 	if m := see("another machine there", func(m adminMachine) bool { return m.Stage == "refused" }); m.Says != "its host key has changed" {
 		t.Errorf("%+v", m)
 	}
+
+	// One at home shares its network, so it is a member, and connects.
+	host = home
+	add()
+	do("switch", "lan")
+	do("set-up", "")
+	m = see("it set up", func(m adminMachine) bool { return m.Card == "ready" })
+	app.do(t, map[string]string{"do": "pull", "layer": "network", "on": m.Node, "to": named(lab.Server1)})
+	app.do(t, map[string]string{"do": "publish"})
+	if m := see("an end of its first map", brought); m.Card != "" {
+		t.Fatalf("%+v", m)
+	}
+	member := l.Node(home)
+	waitStatus(t, member, linkUp)
+	// As if it had gone down before it was told to connect.
+	member.MustExec(t, "sh", "-ec", "/usr/local/bin/thinkpol connect-on-boot off && /usr/local/bin/thinkpol disconnect")
+	do("set-up", "")
+	if m := see("an end of it", brought); m.Card != "" {
+		t.Fatalf("%+v", m)
+	}
+	member.MustExec(t, "systemctl", "restart", "thinkpol.service")
+	waitStatus(t, member, linkUp)
+}
+
+// startSSH gives a machine that keeps its log on disk, as many do, an SSH server that
+// the admin's key opens.
+func startSSH(t *testing.T, admin, machine *lab.Node) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	if err := machine.WaitBooted(ctx); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if t.Failed() {
+			res, _ := execResult(machine, execTimeout, "journalctl", "--no-pager", "-n", "200", "-o", "short-precise")
+			t.Logf("%s's journal:\n%s", machine.Name, res.Stdout)
+		}
+	})
+	machine.WriteFile(t, "/root/.ssh/authorized_keys", []byte(admin.MustExec(t, "cat", "/tmp/ssh/key.pub")))
+	machine.WriteFile(t, "/usr/local/sbin/cut-ssh", []byte(cutSSH))
+	machine.WriteFile(t, "/etc/ssh/sshd_config.d/lab.conf", []byte("ForceCommand /usr/local/sbin/cut-ssh\n"))
+	machine.MustExec(t, "sh", "-ec", `chmod 700 /root /root/.ssh /usr/local/sbin/cut-ssh
+		chown -R root:root /root
+		mkdir -p /var/log/journal && systemctl restart systemd-journald
+		systemctl start ssh`)
 }
 
 func changedLines(before, after string) string {
