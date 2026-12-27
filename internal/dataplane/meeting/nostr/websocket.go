@@ -178,6 +178,6 @@ func (w *websocket) write(op byte, p []byte) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	_ = w.SetWriteDeadline(time.Now().Add(writeIn))
-	_, err := w.Conn.Write(b)
+	_, err := w.Write(b)
 	return err
 }

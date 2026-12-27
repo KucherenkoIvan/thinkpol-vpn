@@ -46,6 +46,20 @@ func TestBuildRejectsInvalidContents(t *testing.T) {
 	exitDialed := f.contents.Recipients[0].Section.Links[0].Endpoints[0].Address // the entry dials the exit there
 	lowOrder := mustKey(t, "e0eb7a7c3b41b8ae1656e3faf19fc46ada098deb9c32b1fd866205165f49b800")
 
+	relay := func(mutate func(r *NostrRelay)) func(*Contents) {
+		return device(func(s *Section) {
+			s.Outside.Relays = slices.Clone(s.Outside.Relays)
+			mutate(&s.Outside.Relays[0])
+		})
+	}
+	stun := func(servers ...string) func(*Contents) {
+		return device(func(s *Section) {
+			s.Outside.STUN = nil
+			for _, a := range servers {
+				s.Outside.STUN = append(s.Outside.STUN, netip.MustParseAddrPort(a))
+			}
+		})
+	}
 	tests := []struct {
 		name   string
 		mutate mutation
@@ -328,6 +342,20 @@ func TestBuildRejectsInvalidContents(t *testing.T) {
 		{"peer name too long", device(func(s *Section) { s.Peers[0].Name = strings.Repeat("a", 64) })},
 		{"two peers with one name", device(func(s *Section) { s.Peers[1].Name = s.Peers[0].Name })},
 		{"a peer with the node's name", device(func(s *Section) { s.Peers[0].Name = s.Node.Name })},
+		// outside
+		{"a relay without TLS", relay(func(r *NostrRelay) { r.URL = "ws://relay.example.net" })},
+		{"a relay without a host", relay(func(r *NostrRelay) { r.URL = "wss://:443" })},
+		{"a relay without an address", relay(func(r *NostrRelay) { r.Address = netip.AddrPort{} })},
+		{"a relay twice", device(func(s *Section) { s.Outside.Relays = slices.Repeat(s.Outside.Relays, 2) })},
+		{"a STUN server without a port", stun("203.0.113.200:0")},
+		{"a STUN server on IPv6", stun("[2001:db8::1]:3478")},
+		{"a STUN server twice", stun("203.0.113.200:3478", "203.0.113.200:3478")},
+		{"too many STUN servers", device(func(s *Section) {
+			s.Outside.STUN = nil
+			for i := range uint16(maxOutside + 1) {
+				s.Outside.STUN = append(s.Outside.STUN, netip.AddrPortFrom(netip.MustParseAddr("203.0.113.200"), 1+i))
+			}
+		})},
 		// size
 		{"section too large", device(func(s *Section) {
 			for i := range 1100 {

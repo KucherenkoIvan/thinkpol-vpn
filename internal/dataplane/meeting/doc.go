@@ -4,9 +4,10 @@
 // # The notes
 //
 // A machine that asks leaves a request at up to three boards at a time, others when
-// one fails or nobody answers, and awaits the answer there ([Ask]). A machine that
+// one fails or nobody answers, and awaits the answer there ([Meeting.Ask]). A machine that
 // listens has connections to three boards ([Meeting.Listen]); it makes one answer, and
-// leaves it at all three.
+// leaves it at all three. So they meet if the one that asks reaches one of the three the
+// other is at.
 //
 // Both ends have what they need from the map: their WireGuard keys. From the static
 // X25519 of the two, HKDF makes, for each direction, a key that seals requests
@@ -20,6 +21,7 @@
 //
 // # What a board, or who reads all its notes, can do
 //
+//   - It sees that these are thinkpol's notes: their kind and length say so.
 //   - It learns which addresses left and read notes, when, and that two of them belong
 //     together. One machine's notes to one other have the same name for a day; nothing
 //     ties one day's to the next but the address they come from.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"math/rand/v2"
+	"net/netip"
 	"slices"
 	"sync"
 	"time"
@@ -20,16 +21,30 @@ const (
 	lasted   = time.Minute
 )
 
-// Peer is a machine that may ask this one.
-type Peer struct {
-	ID  netmap.NodeID
-	Key netmap.WireGuardKey
+// Plan is where to meet whom.
+type Plan struct {
+	Boards []Board // both ends have the same, in one order
+	Peers  []Peer
 }
 
-// Meeting is this machine as others ask it. One lives as long as the process: it knows
-// which requests it took.
+type Peer struct {
+	ID        netmap.NodeID
+	Key       netmap.WireGuardKey
+	Addresses []netip.Addr
+}
+
+func (p Plan) at(a netip.Addr) (Peer, bool) {
+	i := slices.IndexFunc(p.Peers, func(p Peer) bool { return slices.Contains(p.Addresses, a) })
+	if i < 0 {
+		return Peer{}, false
+	}
+	return p.Peers[i], true
+}
+
+// Meeting is a direct.Courier. A process has one: it knows which requests it took.
 type Meeting struct {
 	own    netmap.WireGuardPrivateKey
+	plan   func() Plan
 	answer func(ctx context.Context, from netmap.NodeID, r direct.Request) (direct.Answer, error)
 	log    *slog.Logger
 
@@ -38,8 +53,9 @@ type Meeting struct {
 	latest map[netmap.WireGuardKey]time.Time // the time of the last request taken
 }
 
-func New(own netmap.WireGuardPrivateKey, log *slog.Logger, answer func(ctx context.Context, from netmap.NodeID, r direct.Request) (direct.Answer, error)) *Meeting {
-	return &Meeting{own: own, answer: answer, log: log, latest: map[netmap.WireGuardKey]time.Time{},
+// New's plan is for Ask, and answer for Listen.
+func New(own netmap.WireGuardPrivateKey, plan func() Plan, answer func(ctx context.Context, from netmap.NodeID, r direct.Request) (direct.Answer, error), log *slog.Logger) *Meeting {
+	return &Meeting{own: own, plan: plan, answer: answer, log: log, latest: map[netmap.WireGuardKey]time.Time{},
 		start: transport.StartedAt(time.Now(), func(start, now time.Time) time.Duration { return now.Sub(start) }),
 	}
 }
@@ -58,10 +74,10 @@ type listened struct {
 	keys keys
 }
 
-// Listen answers the peers' requests at three of the boards, until ctx ends.
-func (m *Meeting) Listen(ctx context.Context, boards []Board, peers []Peer) {
+// Listen answers the requests of at's peers at three of its boards, until ctx ends.
+func (m *Meeting) Listen(ctx context.Context, at Plan) {
 	l := &listening{Meeting: m, ctx: ctx, conns: map[Conn]bool{}}
-	for _, p := range peers {
+	for _, p := range at.Peers {
 		k, err := requestKeys(m.own, p.Key, p.Key, m.own.Public())
 		if err != nil {
 			m.log.Warn("a peer can't be listened for", "peer", p.ID, "err", err)
@@ -72,12 +88,12 @@ func (m *Meeting) Listen(ctx context.Context, boards []Board, peers []Peer) {
 	if len(l.peers) == 0 {
 		return
 	}
-	free := make(chan Board, len(boards))
-	for _, b := range boards {
+	free := make(chan Board, len(at.Boards))
+	for _, b := range at.Boards {
 		free <- b
 	}
 	var all sync.WaitGroup
-	for range min(atOnce, len(boards)) {
+	for range min(atOnce, len(at.Boards)) {
 		all.Go(func() { l.keep(free) })
 	}
 	all.Wait()

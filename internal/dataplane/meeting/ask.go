@@ -4,11 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/netip"
 	"slices"
 	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/direct"
-	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
 // moreAfter is longer than the far end takes to answer: then it listens elsewhere.
@@ -16,13 +16,25 @@ const moreAfter = 5 * time.Second
 
 var errNoBoards = errors.New("meeting: no boards")
 
+// Ready: whether anybody answers shows only at the boards.
+func (m *Meeting) Ready(peer netip.Addr) bool {
+	p := m.plan()
+	_, ok := p.at(peer)
+	return ok && len(p.Boards) > 0
+}
+
 // Ask leaves r for peer at the boards, in their order, and returns its answer.
-func Ask(ctx context.Context, boards []Board, own netmap.WireGuardPrivateKey, peer netmap.WireGuardKey, r direct.Request) (direct.Answer, error) {
-	k, err := requestKeys(own, peer, own.Public(), peer)
+func (m *Meeting) Ask(ctx context.Context, peer netip.Addr, r direct.Request) (direct.Answer, error) {
+	plan := m.plan()
+	to, ok := plan.at(peer)
+	if !ok {
+		return direct.Answer{}, fmt.Errorf("meeting: %v is no peer", peer)
+	}
+	k, err := requestKeys(m.own, to.Key, m.own.Public(), to.Key)
 	if err != nil {
 		return direct.Answer{}, err
 	}
-	now := time.Now()
+	boards, now := plan.Boards, time.Now()
 	a := asking{
 		name: k.nameAt(now), note: k.sealNote(note{kind: request, at: now, secret: r.Secret, addrs: r.Addrs}),
 		keys: k.answerKeys(r.Secret), answer: make(chan direct.Answer, len(boards)),

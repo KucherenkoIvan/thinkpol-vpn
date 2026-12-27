@@ -49,6 +49,8 @@ type Section struct {
 	// SpaceName makes the zones of the space's overlay names ([Zones]). In
 	// devices' sections only: a server's holds no member names.
 	SpaceName string
+	// Outside is for nodes with a direct link only.
+	Outside Outside
 }
 
 type NodeKind uint8
@@ -456,7 +458,7 @@ func (s *Section) validate(headerBlobs []BlobRef) error {
 	if err := s.validateBlobs(headerBlobs); err != nil {
 		return err
 	}
-	if err := s.validateNames(); err != nil {
+	if err := errors.Join(s.validateNames(), s.Outside.validate()); err != nil {
 		return err
 	}
 	return s.validateRules()
@@ -795,6 +797,7 @@ func sectionToProto(s *Section, h *Header) *netmapv1.Section {
 		pb.Routes = append(pb.Routes, &netmapv1.Route{Destination: idBytes(r.Destination), NextHops: idsBytes(r.NextHops), Follow: presence[netmapv1.Follow](r.Follow)})
 	}
 	rulesToProto(s, pb)
+	outsideToProto(s.Outside, pb)
 	return pb
 }
 
@@ -861,6 +864,9 @@ func sectionFromProto(pb *netmapv1.Section) (Section, error) {
 		return s, err
 	}
 	if err := rulesFromProto(pb, &s); err != nil {
+		return s, err
+	}
+	if s.Outside, err = outsideFromProto(pb); err != nil {
 		return s, err
 	}
 	return s, nil
