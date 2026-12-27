@@ -27,7 +27,7 @@ func (s *testSpace) withSecond(t *testing.T, version uint64, fallback bool) []by
 	return s.buildBoth(t, version, func(a, b *netmap.Section) {
 		at := netip.MustParseAddrPort("192.0.2.1:443")
 		a.Node.Listeners = append(a.Node.Listeners, netmap.Listener{Transport: "second", Address: at})
-		a.Inbound = append(a.Inbound, netmap.InboundLink{Peer: s.b.ID, PeerKind: netmap.NodeDevice, Transport: "second", Credential: s.secret})
+		a.Inbound = append(a.Inbound, netmap.InboundLink{Peer: s.b.ID, Transport: "second", Credential: s.secret})
 		b.Links[0].Endpoints = append(b.Links[0].Endpoints, netmap.Endpoint{Transport: "second", Address: at, Credential: s.secret, FallbackOnly: fallback})
 	})
 }
@@ -109,7 +109,7 @@ func TestOnlyThePickedTransportsAreTried(t *testing.T) {
 		}
 		shows := func(order ...string) {
 			t.Helper()
-			if got := b.node.Status().Relays; len(got) != 1 || got[0].Choice.Off || !slices.Equal(got[0].Choice.Order, order) {
+			if got := b.node.Status().EntryNodes; len(got) != 1 || got[0].Choice.Off || !slices.Equal(got[0].Choice.Order, order) {
 				t.Errorf("relays %+v, want the order %v", got, order)
 			}
 		}
@@ -191,7 +191,7 @@ func TestARelayIsTurnedOff(t *testing.T) {
 		off := func(want ...netmap.NodeID) {
 			t.Helper()
 			var got []netmap.NodeID
-			for _, r := range b.node.Status().Relays {
+			for _, r := range b.node.Status().EntryNodes {
 				if r.Choice.Off {
 					got = append(got, r.ID)
 				}
@@ -239,17 +239,17 @@ func TestTheAddressesBehindARelayThatIsOffStayInTheTunnel(t *testing.T) {
 		s := newTestSpace(t)
 		_, reg := memoryRegistry(t)
 		startNode(t, reg, s.a, s.verified(t, 1))
-		scope := newOverlayScope()
-		b := startDevice(t, s, reg, true, scope.opt())
+		lan := newOverlayAlone()
+		b := startDevice(t, s, reg, true, lan.opt())
 		b.maps <- s.withGone(t, 2)
 		b.applied(t, 2)
 		if err := b.node.SetTransports(context.Background(), gone, TransportChoice{Off: true}); err != nil {
 			t.Fatal(err)
 		}
 		soon(t, func() bool { return len(neighborsOf(b.node.Status())) == 1 })
-		scope.table.mu.Lock()
-		defer scope.table.mu.Unlock()
-		nodes := scope.table.wants[len(scope.table.wants)-1].Nodes
+		lan.table.mu.Lock()
+		defer lan.table.mu.Unlock()
+		nodes := lan.table.wants[len(lan.table.wants)-1].Nodes
 		v4, v6 := overlay(9)
 		if !slices.Contains(nodes, v4) || !slices.Contains(nodes, v6) {
 			t.Errorf("the tunnel takes %v, want %v and %v among them", nodes, v4, v6)
@@ -289,7 +289,7 @@ func TestAnotherDeviceIsNoRelay(t *testing.T) {
 		b.maps <- s.withGone(t, 2, func(p *netmap.Peer) { p.Sleeps = true })
 		b.applied(t, 2)
 		b.carries(t, memory.Name)
-		if got := b.node.Status().Relays; len(got) != 1 || got[0].ID != s.a.ID {
+		if got := b.node.Status().EntryNodes; len(got) != 1 || got[0].ID != s.a.ID {
 			t.Errorf("relays %+v", got)
 		}
 		off := TransportChoice{Off: true}
@@ -299,8 +299,8 @@ func TestAnotherDeviceIsNoRelay(t *testing.T) {
 		if err := b.node.SetTransports(context.Background(), s.a.ID, off); err != nil {
 			t.Fatal(err)
 		}
-		if st := b.node.Status(); st.Connection != ConnectionStopped || st.Relays[0].Choice.Off {
-			t.Errorf("without a relay the tunnel is %v, relays %+v", st.Connection, st.Relays)
+		if st := b.node.Status(); st.Connection != ConnectionStopped || st.EntryNodes[0].Choice.Off {
+			t.Errorf("without a relay the tunnel is %v, relays %+v", st.Connection, st.EntryNodes)
 		}
 	})
 }
@@ -322,10 +322,10 @@ func TestTurningOneOffLeavesTheOtherOn(t *testing.T) {
 			t.Fatal(err)
 		}
 		st := b.node.Status()
-		if st.Connection != ConnectionRunning || len(st.Relays) != 2 {
-			t.Fatalf("tunnel %v, relays %+v", st.Connection, st.Relays)
+		if st.Connection != ConnectionRunning || len(st.EntryNodes) != 2 {
+			t.Fatalf("tunnel %v, relays %+v", st.Connection, st.EntryNodes)
 		}
-		for _, r := range st.Relays {
+		for _, r := range st.EntryNodes {
 			if r.Choice.Off != (r.ID == gone) {
 				t.Errorf("relay %v: off is %v", r.ID, r.Choice.Off)
 			}
@@ -387,7 +387,7 @@ func TestAPickOfTheFirstTransportIsTriedAtOnce(t *testing.T) {
 // nodes behind a.
 func (s *testSpace) withExits(t *testing.T, version uint64, exits ...string) []byte {
 	return s.buildBoth(t, version, func(a, b *netmap.Section) {
-		a.Node.AllowEgress = true
+		a.Node.Egress = true
 		b.Chains = []netmap.Chain{{Name: "nl", ExitNode: s.a.ID}}
 		for i, name := range []string{"de", "us"} {
 			id := exitID(name)
@@ -481,8 +481,8 @@ func TestAPickedExitIsTheDevices(t *testing.T) {
 
 		b.maps <- s.buildWithout(t, 5, s.b)
 		b.tunnel(t, ConnectionRemoved)
-		if st := b.node.Status(); len(st.Exits) != 0 || len(st.Relays) != 0 {
-			t.Errorf("removed, but offers %v and links to %v", st.Exits, st.Relays)
+		if st := b.node.Status(); len(st.Exits) != 0 || len(st.EntryNodes) != 0 {
+			t.Errorf("removed, but offers %v and links to %v", st.Exits, st.EntryNodes)
 		}
 	})
 }
@@ -501,7 +501,7 @@ func TestTheExitInUseIsTheRules(t *testing.T) {
 		{"the space's rules name another", "space", "", netmap.ToChain("de"), "de"},
 		{"picked over the space's rules", "space", "us", netmap.ToChain("de"), "us"},
 	} {
-		p := report{mode: ModeDevice, chosen: ruleChoice{c.splitTunnel, c.picked}, section: netmap.Section{
+		p := report{chosen: ruleChoice{c.splitTunnel, c.picked}, section: netmap.Section{
 			Rules:   []netmap.Rule{{Match: netmap.Match{Kind: netmap.MatchDefault}, Action: c.byDefault}},
 			Presets: netmap.RulePresets{Chain: "nl", Exits: []string{"nl", "us"}},
 		}}

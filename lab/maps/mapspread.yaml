@@ -4,21 +4,20 @@
 
 nodes:
   - name: server-1
-    kind: server
+    lan: false
+    tunnel: false
     endpoints:
       - udp://${SERVER_1_IPV4}:4500
     ingress: true
   - name: server-2
-    kind: server
+    lan: false
+    tunnel: false
     endpoints:
       - udp://${SERVER_2_IPV4}:4500
     ingress: true
   - name: device-a
-    kind: device
   - name: device-b
-    kind: device
   - name: device-c
-    kind: device
 
 paths:
   - [device-a, server-1]

@@ -12,7 +12,7 @@ func init() {
 	register(command{
 		path: "config check",
 		args: "[-config file] [up's flags]",
-		summary: "read config.json and the flags as up would, and exit 78 on what up refuses in them; run it where the node runs (a container's server: in its container). " +
+		summary: "read config.json and the flags as up would, and exit 78 on what up refuses in them; run it where the node runs (in its container, if it has one). " +
 			"Not checked: the keys, the map, preferences.pb, and the rest of the host (capabilities, sysctls, ports, another agent)",
 		run: runConfigCheck,
 	})
@@ -20,7 +20,7 @@ func init() {
 
 // Variables so that tests can fake the host.
 var (
-	supportedMode = agent.Supported
+	supported     = agent.Supported
 	checkConfined = supervisor.CheckConfined
 )
 
@@ -29,7 +29,7 @@ func runConfigCheck(_ context.Context, e env, args []string) error {
 	if err != nil {
 		return err
 	}
-	if err := supportedMode(cfg.Mode); err != nil {
+	if err := supported(cfg.ClosedOff()); err != nil {
 		return &agent.ConfigError{Err: err}
 	}
 	if err := agent.CheckIsolation(cfg, checkConfined); err != nil {

@@ -163,8 +163,8 @@ func TestOverlayRoutesLeaveTheRestToAnotherVPN(t *testing.T) {
 	up := startUp(t, dev, "-mode", "lan")
 	waitLog(t, srv, workerApplied(v1))
 	st := waitStatus(t, dev, mapApplied(v1), routeTableEnforced, linkUp)
-	if st.RouteScope != "lan" {
-		t.Errorf("status route_scope %q, want lan", st.RouteScope)
+	if st.Mode != "lan" {
+		t.Errorf("status mode %q, want lan", st.Mode)
 	}
 	waitLog(t, up, `mode lan`)
 	ping(t, dev, s4)

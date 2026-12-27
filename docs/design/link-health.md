@@ -73,7 +73,7 @@ Not built, its keys included; everything is off by default.
 |---|---|---|---|---|
 | `links.failover` | enum | `"warm"` | `"dial"` | `dial`, `probe`, `warm` |
 | `transports.<name>.skip_when_degraded` | bool | `true` | `false` | below |
-| `preferences.pb` `failover`, `device.defaults.failover` | enum | `warm` | unset: `links.failover` | `dial`, `probe`, `warm`; capped as below |
+| `preferences.pb` `failover`, `defaults.failover` | enum | `warm` | unset: `links.failover` | `dial`, `probe`, `warm`; capped as below |
 
 ### Failover modes
 

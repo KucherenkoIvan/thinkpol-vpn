@@ -18,7 +18,7 @@ import (
 )
 
 const (
-	Format = 1
+	Format = 2
 	// MaxEnvelopeSize keeps a gossiped envelope from making a node allocate
 	// without limit.
 	MaxEnvelopeSize = 16 << 20
@@ -34,8 +34,8 @@ const (
 var (
 	ErrMalformed    = errors.New("netmap: malformed map")
 	ErrBadSignature = errors.New("netmap: bad signature")
-	// ErrUnsupportedFormat: the envelope or the node's section needs a newer
-	// reader, or the section is from a builder older than MinSectionReader.
+	// ErrUnsupportedFormat: the envelope is of another format than this node's, or
+	// its section needs a newer reader.
 	ErrUnsupportedFormat = errors.New("netmap: unsupported map format")
 	ErrNotRecipient      = errors.New("netmap: no section for this node key")
 	ErrOtherSpace        = errors.New("netmap: map of another space")
@@ -191,15 +191,14 @@ type Recipient struct {
 	Section Section
 }
 
-// hiddenFromDevices is Build's check across sections that a server with
-// ingress off stays out of devices' reach. An inbound link's peer kind must be
-// its peer's own, so a device can't pass for a server; and no device may dial
-// an IP such a server listens on or is dialed at, whatever node id the link
-// names, so its address can't reach a device under another id.
+// hiddenStayHidden is Build's check across sections of who is linked with whom
+// ([MayLink], [WithoutIngress]). No node without ingress, relay and egress may dial
+// an IP a hidden node listens on or is dialed at, whatever node id the link names,
+// so its address can't reach such a node under another id.
 //
 // A node outside the map (a shared node, used through a hosting grant) is
 // checked by the builder of the map that has it.
-func hiddenFromDevices(recipients []Recipient) error {
+func hiddenStayHidden(recipients []Recipient) error {
 	nodes := make(map[NodeID]*NodeSettings, len(recipients))
 	for i := range recipients {
 		n := &recipients[i].Section.Node
@@ -207,7 +206,7 @@ func hiddenFromDevices(recipients []Recipient) error {
 	}
 	addrs := make(map[netip.Addr]bool)
 	for _, r := range recipients {
-		if n := &r.Section.Node; n.HiddenFromDevices() {
+		if n := &r.Section.Node; n.Hidden() {
 			for _, l := range n.Listeners {
 				if !l.Address.Addr().IsUnspecified() {
 					addrs[l.Address.Addr()] = true
@@ -215,7 +214,7 @@ func hiddenFromDevices(recipients []Recipient) error {
 			}
 		}
 		for _, l := range r.Section.Links {
-			if to, ok := nodes[l.Peer]; ok && to.HiddenFromDevices() {
+			if to, ok := nodes[l.Peer]; ok && to.Hidden() {
 				for _, e := range l.Endpoints {
 					addrs[e.Address.Addr()] = true
 				}
@@ -225,15 +224,15 @@ func hiddenFromDevices(recipients []Recipient) error {
 	for i, r := range recipients {
 		n := &r.Section.Node
 		for _, l := range r.Section.Links {
-			if to, ok := nodes[l.Peer]; ok && !MayLink(n, to) {
-				return fmt.Errorf("recipient %d: a %v links to %v, a %v: no links between devices and servers with ingress off", i, n.Kind, l.Peer, to.Kind)
+			if to, ok := nodes[l.Peer]; ok && !MayLink(n.Switches, to.Switches) {
+				return fmt.Errorf("recipient %d: linked with %v: %s", i, l.Peer, hiddenRule)
 			}
-			if n.Kind != NodeDevice {
+			if n.ingressRelayOrEgress() {
 				continue
 			}
 			for _, e := range l.Endpoints {
 				if e.Address.IsValid() && addrs[e.Address.Addr()] {
-					return fmt.Errorf("recipient %d: a device dials %v, an address of a server with ingress off", i, e.Address)
+					return fmt.Errorf("recipient %d: dials %v, a hidden node's address: %s", i, e.Address, hiddenRule)
 				}
 			}
 		}
@@ -241,24 +240,26 @@ func hiddenFromDevices(recipients []Recipient) error {
 			from, ok := nodes[in.Peer]
 			switch {
 			case !ok:
-			case from.Kind != in.PeerKind:
-				return fmt.Errorf("recipient %d: inbound link from %v as a %v, which is a %v", i, in.Peer, in.PeerKind, from.Kind)
-			case !MayLink(n, from):
-				return fmt.Errorf("recipient %d: a %v accepts %v, a %v: no links between devices and servers with ingress off", i, n.Kind, in.Peer, from.Kind)
+			case !MayLink(n.Switches, from.Switches):
+				return fmt.Errorf("recipient %d: linked with %v: %s", i, in.Peer, hiddenRule)
+			case in.WithoutIngress && !WithoutIngress(from.Switches, n.Switches, in.Transport):
+				return fmt.Errorf("recipient %d: the inbound link from %v needs ingress and says it doesn't", i, in.Peer)
 			}
 		}
 	}
 	return nil
 }
 
-// placesAreNobodys: a place is on one server, and its id nobody's in the map: not
-// even another server may know it as a peer yet.
+const hiddenRule = "a node that relays or lets traffic out with ingress off is linked only with nodes with ingress, relay or egress on"
+
+// placesAreNobodys: a place is on one node, and its id nobody's in the map: not
+// even another node may know it as a peer yet.
 func placesAreNobodys(recipients []Recipient) error {
 	places := make(map[NodeID]bool)
 	for i, r := range recipients {
 		for _, p := range r.Section.Places {
 			if places[p.Node] {
-				return fmt.Errorf("recipient %d: place %v is on another server too", i, p.Node)
+				return fmt.Errorf("recipient %d: place %v is on another node too", i, p.Node)
 			}
 			places[p.Node] = true
 		}
@@ -291,7 +292,7 @@ func Build(signingKey ed25519.PrivateKey, c Contents) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := hiddenFromDevices(c.Recipients); err != nil {
+	if err := hiddenStayHidden(c.Recipients); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrInvalidContents, err)
 	}
 	if err := placesAreNobodys(c.Recipients); err != nil {
@@ -552,8 +553,6 @@ func (m *Map) Open(key NodePrivateKey) (Section, error) {
 		return Section{}, fmt.Errorf("%w: section without a reader version", ErrMalformed)
 	case needs > SectionReader:
 		return Section{}, fmt.Errorf("%w: section needs reader %d, this node reads %d", ErrUnsupportedFormat, needs, SectionReader)
-	case needs < MinSectionReader:
-		return Section{}, fmt.Errorf("%w: section from a reader-%d builder; this node reads %d", ErrUnsupportedFormat, needs, SectionReader)
 	}
 	var pb netmapv1.Section
 	if err := proto.Unmarshal(content, &pb); err != nil {

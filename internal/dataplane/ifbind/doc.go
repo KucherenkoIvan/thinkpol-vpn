@@ -26,6 +26,6 @@
 // primary interface has no scoped default route of its own, so for
 // anything else the kernel answers EHOSTUNREACH (seen on a device:
 // `ping -b en0` to a tunneled address). That is why route-table
-// enforcement gives each direct DNS upstream a host route scoped to the
-// physical interface.
+// enforcement gives each direct DNS upstream a host route scoped to
+// the physical interface.
 package ifbind

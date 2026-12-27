@@ -3,29 +3,32 @@
 
 nodes:
   - name: server-ru1
-    kind: server
+    lan: false
+    tunnel: false
     endpoints:
       - udp://${RU1_IPV4}:4500
     ingress: true
     relay: true
   - name: server-ru2
-    kind: server
+    lan: false
+    tunnel: false
     endpoints:
       - udp://${RU2_IPV4}:4500
     ingress: true
     relay: true
   - name: server-mid
-    kind: server
+    lan: false
+    tunnel: false
     endpoints:
       - udp://${MID_IPV4}:4500
     relay: true
   - name: server-nl
-    kind: server
+    lan: false
+    tunnel: false
     endpoints:
       - udp://${NL_IPV4}:4500
     egress: true
   - name: device-a
-    kind: device
 
 paths:
   - [device-a, [server-ru1, server-ru2], server-mid, server-nl]

@@ -10,7 +10,7 @@ Each level narrows the one above it, never widens it (owner, 2026-11-07).
 |---|---|---|---|
 | Network (the space) | the admin | the signed map, of which a node opens only its own section ([control plane](control-plane.md#the-signed-map)) | everything the space decides |
 | Node | the node's owner, as root | `config.json` | how this machine runs: nothing about members, no history (PRD S1) |
-| Device | a member of the access group, through the local API | `preferences.pb` | the member's choices on this device |
+| Member | a member of the access group, through the local API | `preferences.pb` | the member's choices on this node; none where it runs [closed off](glossary.md#the-space) |
 
 The map can only narrow what the node allows (owner, 2026-10-18): what it asks beyond `config.json` is rejected and reported, and the rest is taken ([Map against config](config-revision.md#map-against-config-d1)).
 
@@ -21,15 +21,15 @@ Each is wiped for its own reason, and wiping one never touches another.
 | Kind | Files | Linux | macOS | Written by | Wiping it means |
 |---|---|---|---|---|---|
 | Config | `config.json` | `/etc/thinkpol/` | `/private/etc/thinkpol/` | the node's owner: by hand, `config init`, `plugin add` or `remove`, or `service install`; the agent only as it joins a space by a join link and finds none | no start until there is a new one |
-| Space | `node.key`, `space.pub`, `map.bin`, a server's `seeds/`, and `p2p.json`: how p2p links were last reached, used for a day, the node's own to write | `/var/lib/thinkpol/space/` | `/private/var/lib/thinkpol/space/` | whoever provisions the node, or the service as it [joins by a link](control-plane.md#a-device-joins-by-a-link) | leaving the space |
+| Space | `node.key`, `space.pub`, `map.bin`, `seeds/` on a node that runs closed off, and `p2p.json`: how p2p links were last reached, used for a day, the node's own to write | `/var/lib/thinkpol/space/` | `/private/var/lib/thinkpol/space/` | whoever provisions the node, or the service as it [joins by a link](control-plane.md#a-device-joins-by-a-link) | leaving the space |
 | Preferences | `preferences.pb` | `/var/lib/thinkpol/` | `/private/var/lib/thinkpol/` | the service | every choice back to its default |
-| Cache, a device's only | `blobs/` | `/var/cache/thinkpol/` | `/private/var/db/thinkpol-cache/` | the agent | nothing: fetched again from peers |
+| Cache, none on a node that runs closed off | `blobs/` | `/var/cache/thinkpol/` | `/private/var/db/thinkpol-cache/` | the agent | nothing: fetched again from peers |
 
 - **Flags move them:** `-config` (the file), `-data` (the directory of `space/` and `preferences.pb`), `-cache` and `-map` (default `<data>/space/map.bin`). The service runs on the defaults.
 - **`plugins/`**, in the data directory, has the [plugins'](transports.md#transport-plugins) programs that `thinkpol plugin add` installed. Their users have to get there, so the data directory is then 0711 and `plugins/` 0755; each other file and directory stays its owner's alone.
 - **`crash-trace`**, a device service's stderr with its last run's crash, is in the data directory too. It isn't in a log directory: PRD S2 allows a device no log but this one, and `/var/log` is group-writable on Ubuntu.
 - **`join.json`**, in the data directory from `thinkpol join <join link>` until the first map is saved or the joining is cancelled, holds the link and the keys the machine made for it.
-- **A server caches nothing on disk,** so a seized one exposes no list beyond the seeds it was given (owner, 2026-12-11). What its workers fetch stays in their memory.
+- **A node that runs closed off caches nothing on disk,** so a seized one exposes no list beyond the seeds it was given (owner, 2026-12-11). What its workers fetch stays in their memory.
 - **Per-boot records** (locks, the connect choice, macOS's route records) are in `/run/thinkpol/`, or `/private/var/db/thinkpol/`. Nobody wipes them by hand.
 
 **One check for all.** Every place and file belongs to root (or the node's user), is writable by nobody else and is never a symlink, and so is every directory on the way from `/`. Nobody else may read a file, `space/`, `seeds/` or `blobs/` either (files 0600, directories 0700; owner, 2026-12-11). A failed check exits 78 naming the path; a list's own file that fails it is only not used. The one exception is `crash-trace`, which the service manager creates: the agent makes it 0600. A `space.key` or `recovery.key` in the data directory or `space/` is refused, as it can sign the space's maps; another unexpected name is reported and not used.
@@ -39,65 +39,62 @@ Each is wiped for its own reason, and wiping one never touches another.
 A setting comes from the first of these that has it: a flag on `up`, `config.json`, the built-in default. Nothing is read from the environment, and a node says nothing about a variable it finds there (owner, 2026-12-13).
 
 - **Every key of `config.json` has a flag** named after its path in kebab-case: `-dns.upstream`, `-transports.reality.redial.min-wait`. Lists are comma-separated. `thinkpol up -h` lists each with its default.
-- **Only a listing grants.** A transport or a server role is allowed by its key in the file, or by `-transports reality,udp` and `-server.roles relay,egress`, which replace the file's list. A sub-key flag of an entry neither lists exits 78.
+- **Only a listing grants.** A transport, ingress, relay or egress is allowed by its key in the file, or by `-transports reality,udp` and `-allow relay,egress`, which replace the file's list. A sub-key flag of an entry neither lists exits 78.
 - **A transport's `options` are its plugin's,** which checks them. Their one flag, `-transports.<name>.options`, takes a JSON object whose keys go over the file's.
 - **Where the files are and how the node is run** are flags only, never in the file: the four above, `-api-socket`, `-api-group`, `-service`, `-connect`.
 - **A bad value in the file stops `up`** even when a flag overrides it.
 
-**No `config.json` exits 78,** unless the machine is in no space yet: then `up` waits for `thinkpol join <join link>`, and joining writes the file, mode `tunnel`, or `lan` when the tunnel wasn't asked for. A file that is there stays as it is: the mode and the kill switch asked for go into the member's [preferences](#preferencespb), and a link whose transport it doesn't list is refused (`config_differs`). `up -no-config` runs without one on purpose: the flags over the defaults, a device in mode `tunnel` with both transports; with `-mode server` the roles and the transports still have to be given. It is refused beside a file.
+**No `config.json` exits 78,** unless the machine is in no space yet: then `up` waits for `thinkpol join <join link>`, and joining writes the file, mode `tunnel`, or `lan` when the tunnel wasn't asked for. A file that is there stays as it is: the mode and the kill switch asked for go into the member's [preferences](#preferencespb), and a link whose transport it doesn't list is refused (`config_differs`). `up -no-config` runs without one on purpose: the flags over the defaults, in mode `tunnel` with every transport; with `-isolation` the transports still have to be given. It is refused beside a file.
 
-**`thinkpol config init -mode tunnel|lan|server`** writes a file with every key that has a default, and never over one. A server needs `-roles` and `-transports`, and on a bare host `-isolation supervisor`. `service install` takes the same flags and passes them on when there is no file. **`thinkpol config check`** exits 78 on what `up` would refuse in the file and the flags; it doesn't check the other places or the rest of the host.
+**`thinkpol config init -mode tunnel|lan`**, or **`-isolation container|supervisor`** for a node that runs closed off, writes a file with every key that has a default, and never over one. It allows ingress, relay and egress only by `-allow`. With `-isolation` it needs `-transports`, and a bare host takes only `supervisor`. `service install` takes the same flags and passes them on when there is no file. **`thinkpol config check`** exits 78 on what `up` would refuse in the file and the flags; it doesn't check the other places or the rest of the host.
 
-**`thinkpol plugin add <program>` and `plugin remove <name>`** change one transport's entry and leave the rest of the file as it is ([plugins](transports.md#transport-plugins)). A file that `up` would refuse isn't written: the last transport can't be removed, and a server in supervisor mode gets no plugin.
+**`thinkpol plugin add <program>` and `plugin remove <name>`** change one transport's entry and leave the rest of the file as it is ([plugins](transports.md#transport-plugins)). A file that `up` would refuse isn't written: the last transport can't be removed, and a node with isolation `supervisor` gets no plugin.
 
 ## config.json
 
-A device's:
+A member's:
 
 ```json
 {
   "mode": "tunnel",
   "dns": { "upstream": ["192.0.2.53"] },
-  "device": { "defaults": { "kill_switch": true, "split_tunnel": "domestic-direct" } },
+  "defaults": { "kill_switch": true, "split_tunnel": "domestic-direct" },
   "transports": { "reality": {}, "udp": {} }
 }
 ```
 
-A server's:
+One that runs closed off:
 
 ```json
 {
-  "mode": "server",
-  "server": {
-    "isolation": "container",
-    "relay": {},
-    "egress": { "dns_upstream": ["192.0.2.53"] }
-  },
+  "isolation": "container",
+  "relay": {},
+  "egress": { "dns_upstream": ["192.0.2.53"] },
   "transports": { "reality": {} }
 }
 ```
 
 | Key | Type | Example | Default | Bounds, notes |
 |---|---|---|---|---|
-| `mode` | enum | `"tunnel"` | none: required in a file | `tunnel`: everything into the tunnel but what the rules send direct. `lan`: only what goes to the space's nodes, beside whatever else the host runs (below). `server`. The map never changes it; a device's member chooses between the first two over it (`thinkpol mode`) |
+| `mode` | enum | `"tunnel"` | none: a file has it or `isolation`, never both | `tunnel`: everything into the tunnel but what the rules send direct. `lan`: only what goes to the space's nodes, beside whatever else the host runs (below). The map never changes it; the member chooses over it (`thinkpol mode`) |
+| `isolation` | enum | `"container"` | none | the node runs closed off and only serves; the map never changes it. `container`: the container the agent runs in isolates its one space; least rights; refused on a bare host (`/proc/sys/net` writable, or the host's network namespace). `supervisor`: the supervisor builds namespaces per space; several spaces; needs SYS_ADMIN |
+| `ingress` | object | `{}` | absent: forbidden | the map may turn ingress on; allowed by being listed, for any node; no keys yet |
+| `relay` | object | `{}` | absent: forbidden | as above |
+| `egress` | object | `{}` | absent: forbidden | as above, with the three keys below |
+| `egress.interface` | string | `"wg0"` | the default route's | what members' internet traffic and the exit node's DNS questions for them leave by, for every space, and the links to other nodes that the map sends by it (`by_egress_interface`); the node's other links keep the default route. Missing, down or without an address: members have no internet, and those links are down ([server-agent](server-agent.md)). The agent neither creates nor configures it |
+| `egress.private_prefixes` | list of prefixes | `["192.0.2.0/24"]` | none | private ranges the exit node may still reach; no zone, no 4-in-6 |
+| `egress.dns_upstream` | list of `IP` or `IP:port` | `["192.0.2.53"]` | public resolvers | the exit node's resolvers; asked by `egress.interface` when that is set, so one on the node's own network then doesn't answer |
 | `interface_name` | string | `"tp0"` | the platform's | 1–15 printable ASCII, no `/`, `:` or space, not `.` or `..` |
 | `log_level` | enum | `"info"` | `"info"` | `debug`, `info`, `warn`, `error` |
 | `link_redial_interval_ms` | int | `600000` | `0` | 0 to 3600000: an endpoint of another node is dialed at most once in that time (up to a quarter more, at random), counted from the start of its last dial, whether that failed or its link died later. On Linux, Android and macOS the time a machine is suspended doesn't count. With a large value, a node whose endpoints all had their dial has no link until the time is over, even if it answers again sooner, and a link that moved to another transport goes back later. Replacing a degraded link has its own limits (`redial`), and joining by a link doesn't wait |
-| `dns.enabled` | bool | `true` | `true` | the node's resolver: in `tunnel` the OS resolves through it; in `lan` only the space's names; an exit node serves devices with it |
-| `dns.upstream` | list of `IP` or `IP:port` | `["192.0.2.53"]` | what the OS used | a device's only, refused on a server (an exit node's is `server.egress.dns_upstream`) |
-| `device.fail_closed_after_crash` | bool | `true` | `true` | after a crash, with split tunnel `off` or `domestic-direct`, nothing but the entry nodes gets out until the device connects again ([security](security.md#kill-switch)); with `space` only the kill switch does that; holds nothing in `lan` |
-| `device.defaults.<preference>` | the preference's type | `"kill_switch": true` | the built-in default | the choice a member hasn't made, for any [preference](#preferencespb) but `exit` and `transport_choices`, and `routing_rules`, a list of `"match -> action"` ahead of the space's; each optional |
-| `server.isolation` | enum | `"container"` | `"container"` | `container`: the container the agent runs in isolates its one space; least rights; refused on a bare host (`/proc/sys/net` writable, or the host's network namespace). `supervisor`: the supervisor builds namespaces per space; several spaces; needs SYS_ADMIN |
-| `server.ingress` | object | `{}` | absent: forbidden | the role is allowed by being listed; no keys yet |
-| `server.relay` | object | `{}` | absent: forbidden | as above; relaying is explicit, no longer implied |
-| `server.egress` | object | `{}` | absent: forbidden | as above, with the three keys below |
-| `server.egress.interface` | string | `"wg0"` | the default route's | what members' internet traffic and the exit node's DNS questions for them leave by, for every space, and the links to other servers that the map sends by it (`by_egress_interface`); the node's other links keep the default route. Missing, down or without an address: members have no internet, and those links are down ([server-agent](server-agent.md)). The agent neither creates nor configures it |
-| `server.egress.private_prefixes` | list of prefixes | `["192.0.2.0/24"]` | none | private ranges the exit node may still reach; no zone, no 4-in-6 |
-| `server.egress.dns_upstream` | list of `IP` or `IP:port` | `["192.0.2.53"]` | public resolvers | the exit node's resolvers; asked by `server.egress.interface` when that is set, so one on the server's own network then doesn't answer |
+| `dns.enabled` | bool | `true` | `true` | the node's resolver: in `tunnel` the OS resolves through it; in `lan` only the space's names; an exit node answers members with it |
+| `dns.upstream` | list of `IP` or `IP:port` | `["192.0.2.53"]` | what the OS used | refused with `isolation` (an exit node's is `egress.dns_upstream`) |
+| `fail_closed_after_crash` | bool | `true` | `true` | after a crash, with split tunnel `off` or `domestic-direct`, nothing but the entry nodes gets out until the node connects again ([security](security.md#kill-switch)); with `space` only the kill switch does that; holds nothing in `lan` |
+| `defaults.<preference>` | the preference's type | `"kill_switch": true` | the built-in default | the choice a member hasn't made, for any [preference](#preferencespb) but `exit` and `transport_choices`, and `routing_rules`, a list of `"match -> action"` ahead of the space's; each optional |
 | `transports.reality` | object | `{}` | absent: forbidden | listing it allows `reality` |
 | `transports.udp` | object | `{}` | absent: forbidden | listing it allows `udp` |
 | `transports.p2p` | object | `{}` | absent: forbidden | listing it allows `p2p`, which the space's admin has to turn on for a link too |
-| `transports.<name>.program` | string | `"/var/lib/thinkpol/plugins/pigeon"` | none | written by `thinkpol plugin add`; makes `<name>`, any name but the built-in ones, a [plugin's](transports.md#transport-plugins) transport: the absolute path of its program, which only root can change, nor any directory it is in. The `-transports` flag lists the built-in ones alone. Linux only, and not with `server.isolation` `supervisor` |
+| `transports.<name>.program` | string | `"/var/lib/thinkpol/plugins/pigeon"` | none | written by `thinkpol plugin add`; makes `<name>`, any name but the built-in ones, a [plugin's](transports.md#transport-plugins) transport: the absolute path of its program, which only root can change, nor any directory it is in. The `-transports` flag lists the built-in ones alone. Linux only, and not with `isolation` `supervisor` |
 | `transports.<name>.redial` | `"off"` or object | `"off"` | `{ "min_wait": "2m", "max_attempts_h": 4 }` | core's; only `reality` can tell that a link is degraded: `min_wait` 10 s to 1 h, `max_attempts_h` 1 to 60 |
 | `transports.<name>.wakeup_limit_seconds` | int | `8` | the transport's: 0 for `udp` and `reality` | 0 to 30: how much longer than usual an answer may take before core counts the link as dead, and a dial as failed. A dead link is found that much later. Set it alike at both ends: with different values the end with the lower one closes links the other would keep |
 | `transports.<name>.idle_check` | object | `{ "min": "1m", "max": "2m" }` | the transport's: `{ "min": "5s", "max": "14s" }` for `udp`, `{ "min": "8s", "max": "24s" }` for `reality` | an idle link is checked after a wait drawn from this range: each 5 s to 10 min, `min` not above `max`. A dead idle link is found that much later. Set it alike at both ends: with different values the link is checked as often as the shorter range says. `udp` behind a NAT needs a check before the NAT forgets the mapping |
@@ -108,7 +105,7 @@ A server's:
 | `transports.reality.options.coalesce` | bool | `false` | `true` | writes queued frames as full records (TP-304) |
 | `transports.udp.options.max_send_mtu` | int | `1420` | 0: no cap | 0, or 756–65535, IPv6 terms (an IPv4 path MTU plus 20). A cap on what the map gives the link, else on 1460: it never raises either (the map's `link_mtu` does). Caps the outer datagrams of `udp` links only, and only what this node sends (RR70) |
 
-**Refused at start (exit 78):** a section of the other mode, no transport listed or one this build doesn't have, a server with no role.
+**Refused at start (exit 78):** both `mode` and `isolation` or neither, a member's key (`defaults`, `fail_closed_after_crash`, `dns.upstream`) beside `isolation`, no transport listed or one this build doesn't have.
 
 **Mode `lan`** takes only the space's own network into the tunnel ([routing](routing.md)): the rules and the split tunnel route nothing, and there is no kill switch or IPv6 guard. A `kill_switch` that is on is kept there and not applied, which is no problem.
 
@@ -116,7 +113,7 @@ What the link settings do: [link-health](link-health.md#configuration).
 
 ## The space directory
 
-The three files are the node's membership; a server's seeds (its space's lists, provisioned by the admin, each file named by its SHA-256) are part of what the admin gave it. Key files are text, one `field: value` a line. Keygen's admin-side files are written the same way:
+The three files are the node's membership; the seeds of a node that runs closed off (its space's lists, provisioned by the admin, each file named by its SHA-256) are part of what the admin gave it. Key files are text, one `field: value` a line. Keygen's admin-side files are written the same way:
 
 | File | Field | Value |
 |---|---|---|
@@ -136,7 +133,7 @@ Keys are made on the node, never copied off it, and never go in the other files 
 
 ## preferences.pb
 
-What the member chose on this device: binary protobuf, written whole and atomically by the service, and by nothing else. A choice the member hasn't made is `config.json`'s `device.defaults`, else the built-in default.
+What the member chose on this node: binary protobuf, written whole and atomically by the service, and by nothing else. A choice the member hasn't made is `config.json`'s `defaults`, else the built-in default.
 
 | Field | Set by | Built-in default |
 |---|---|---|
@@ -146,12 +143,12 @@ What the member chose on this device: binary protobuf, written whole and atomica
 | `transport_choices` | `thinkpol transport <server> automatic\|off\|<transport>...` | automatic |
 | `kill_switch` | `thinkpol kill-switch on\|off`; `thinkpol quit` turns it off | off (PRD D4) |
 | `allow_local_network` | `thinkpol local-network on\|off` | off |
-| `route_scope` | `thinkpol mode tunnel\|lan`, joining | `config.json`'s `mode`: `tunnel` everything, `lan` only what goes to the space's nodes |
+| `mode` | `thinkpol mode tunnel\|lan`, joining | `config.json`'s `mode`: `tunnel` everything, `lan` only what goes to the space's nodes |
 | `address_rules` | `thinkpol address <prefix> direct\|tunnel\|block\|remove` | none |
 
 - **`split_tunnel`:** `space` is what the space's rules say. `off` sends everything but the local ranges into the tunnel. `domestic-direct` is `off` with the space's domestic list going direct: the home country's, also for a member travelling abroad, which is a known limitation.
-- **`address_rules`** go ahead of the split tunnel, the first that matches decides. Once the member has set one, the list stands in for `config.json`'s `device.defaults.routing_rules`, empty too. `tunnel` is the exit in use: the chain of the split tunnel's default rule, else the presets'; without one it blocks. In a space without rules what no rule names stays direct.
-- **A newer binary's choices survive an older one:** the service edits the message as it read it, so a field it doesn't know stays in the file. A `split_tunnel` it doesn't know runs as `off`, with nothing around the tunnel; an unknown `route_scope` is everything, an unknown address action blocks.
+- **`address_rules`** go ahead of the split tunnel, the first that matches decides. Once the member has set one, the list stands in for `config.json`'s `defaults.routing_rules`, empty too. `tunnel` is the exit in use: the chain of the split tunnel's default rule, else the presets'; without one it blocks. In a space without rules what no rule names stays direct.
+- **A newer binary's choices survive an older one:** the service edits the message as it read it, so a field it doesn't know stays in the file. A `split_tunnel` it doesn't know runs as `off`, with nothing around the tunnel; an unknown `mode` is `tunnel`, an unknown address action blocks.
 - **A file that doesn't decode stops the start** (78): read as no choices, it could turn the kill switch off. Removing it puts every choice back to its default.
 
 ## File formats

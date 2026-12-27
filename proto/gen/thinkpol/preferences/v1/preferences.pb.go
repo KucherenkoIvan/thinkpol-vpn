@@ -21,6 +21,8 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+// The mode. Its type keeps its old name: with another, buf breaking wants another field
+// number, and the member's stored mode would be lost.
 type RouteScope int32
 
 const (
@@ -177,7 +179,7 @@ func (SplitTunnel) EnumDescriptor() ([]byte, []int) {
 	return file_thinkpol_preferences_v1_preferences_proto_rawDescGZIP(), []int{2}
 }
 
-// Preferences is a device's preferences.pb: the member's choices, each unset
+// Preferences is preferences.pb: the member's choices, each unset
 // until the member makes it (docs/design/configuration.md "preferences.pb").
 type Preferences struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -186,13 +188,13 @@ type Preferences struct {
 	SplitTunnel       *SplitTunnel `protobuf:"varint,2,opt,name=split_tunnel,json=splitTunnel,proto3,enum=thinkpol.preferences.v1.SplitTunnel,oneof" json:"split_tunnel,omitempty"`
 	KillSwitch        *bool        `protobuf:"varint,3,opt,name=kill_switch,json=killSwitch,proto3,oneof" json:"kill_switch,omitempty"`
 	AllowLocalNetwork *bool        `protobuf:"varint,4,opt,name=allow_local_network,json=allowLocalNetwork,proto3,oneof" json:"allow_local_network,omitempty"`
-	RouteScope        *RouteScope  `protobuf:"varint,5,opt,name=route_scope,json=routeScope,proto3,enum=thinkpol.preferences.v1.RouteScope,oneof" json:"route_scope,omitempty"`
+	Mode              *RouteScope  `protobuf:"varint,5,opt,name=mode,proto3,enum=thinkpol.preferences.v1.RouteScope,oneof" json:"mode,omitempty"`
 	// A chain's name.
 	Exit *string `protobuf:"bytes,6,opt,name=exit,proto3,oneof" json:"exit,omitempty"`
 	// In order, ahead of the split tunnel's rules. Present, they stand in for
 	// config.json's.
 	AddressRules *AddressRules `protobuf:"bytes,8,opt,name=address_rules,json=addressRules,proto3" json:"address_rules,omitempty"`
-	// By the relay's node id in hex; none for automatic.
+	// By the entry node's id in hex; none for automatic.
 	TransportChoices map[string]*TransportChoice `protobuf:"bytes,9,rep,name=transport_choices,json=transportChoices,proto3" json:"transport_choices,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	unknownFields    protoimpl.UnknownFields
 	sizeCache        protoimpl.SizeCache
@@ -256,9 +258,9 @@ func (x *Preferences) GetAllowLocalNetwork() bool {
 	return false
 }
 
-func (x *Preferences) GetRouteScope() RouteScope {
-	if x != nil && x.RouteScope != nil {
-		return *x.RouteScope
+func (x *Preferences) GetMode() RouteScope {
+	if x != nil && x.Mode != nil {
+		return *x.Mode
 	}
 	return RouteScope_ROUTE_SCOPE_UNSPECIFIED
 }
@@ -438,15 +440,14 @@ var File_thinkpol_preferences_v1_preferences_proto protoreflect.FileDescriptor
 
 const file_thinkpol_preferences_v1_preferences_proto_rawDesc = "" +
 	"\n" +
-	")thinkpol/preferences/v1/preferences.proto\x12\x17thinkpol.preferences.v1\"\xd7\x05\n" +
+	")thinkpol/preferences/v1/preferences.proto\x12\x17thinkpol.preferences.v1\"\xc3\x05\n" +
 	"\vPreferences\x12+\n" +
 	"\x0fconnect_on_boot\x18\x01 \x01(\bH\x00R\rconnectOnBoot\x88\x01\x01\x12L\n" +
 	"\fsplit_tunnel\x18\x02 \x01(\x0e2$.thinkpol.preferences.v1.SplitTunnelH\x01R\vsplitTunnel\x88\x01\x01\x12$\n" +
 	"\vkill_switch\x18\x03 \x01(\bH\x02R\n" +
 	"killSwitch\x88\x01\x01\x123\n" +
-	"\x13allow_local_network\x18\x04 \x01(\bH\x03R\x11allowLocalNetwork\x88\x01\x01\x12I\n" +
-	"\vroute_scope\x18\x05 \x01(\x0e2#.thinkpol.preferences.v1.RouteScopeH\x04R\n" +
-	"routeScope\x88\x01\x01\x12\x17\n" +
+	"\x13allow_local_network\x18\x04 \x01(\bH\x03R\x11allowLocalNetwork\x88\x01\x01\x12<\n" +
+	"\x04mode\x18\x05 \x01(\x0e2#.thinkpol.preferences.v1.RouteScopeH\x04R\x04mode\x88\x01\x01\x12\x17\n" +
 	"\x04exit\x18\x06 \x01(\tH\x05R\x04exit\x88\x01\x01\x12J\n" +
 	"\raddress_rules\x18\b \x01(\v2%.thinkpol.preferences.v1.AddressRulesR\faddressRules\x12g\n" +
 	"\x11transport_choices\x18\t \x03(\v2:.thinkpol.preferences.v1.Preferences.TransportChoicesEntryR\x10transportChoices\x1am\n" +
@@ -456,8 +457,8 @@ const file_thinkpol_preferences_v1_preferences_proto_rawDesc = "" +
 	"\x10_connect_on_bootB\x0f\n" +
 	"\r_split_tunnelB\x0e\n" +
 	"\f_kill_switchB\x16\n" +
-	"\x14_allow_local_networkB\x0e\n" +
-	"\f_route_scopeB\a\n" +
+	"\x14_allow_local_networkB\a\n" +
+	"\x05_modeB\a\n" +
 	"\x05_exitJ\x04\b\a\x10\b\"9\n" +
 	"\x0fTransportChoice\x12\x10\n" +
 	"\x03off\x18\x01 \x01(\bR\x03off\x12\x14\n" +
@@ -510,7 +511,7 @@ var file_thinkpol_preferences_v1_preferences_proto_goTypes = []any{
 }
 var file_thinkpol_preferences_v1_preferences_proto_depIdxs = []int32{
 	2, // 0: thinkpol.preferences.v1.Preferences.split_tunnel:type_name -> thinkpol.preferences.v1.SplitTunnel
-	0, // 1: thinkpol.preferences.v1.Preferences.route_scope:type_name -> thinkpol.preferences.v1.RouteScope
+	0, // 1: thinkpol.preferences.v1.Preferences.mode:type_name -> thinkpol.preferences.v1.RouteScope
 	5, // 2: thinkpol.preferences.v1.Preferences.address_rules:type_name -> thinkpol.preferences.v1.AddressRules
 	7, // 3: thinkpol.preferences.v1.Preferences.transport_choices:type_name -> thinkpol.preferences.v1.Preferences.TransportChoicesEntry
 	6, // 4: thinkpol.preferences.v1.AddressRules.rules:type_name -> thinkpol.preferences.v1.AddressRule

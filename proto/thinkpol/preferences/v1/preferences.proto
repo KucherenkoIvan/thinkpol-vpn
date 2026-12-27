@@ -2,7 +2,7 @@ syntax = "proto3";
 
 package thinkpol.preferences.v1;
 
-// Preferences is a device's preferences.pb: the member's choices, each unset
+// Preferences is preferences.pb: the member's choices, each unset
 // until the member makes it (docs/design/configuration.md "preferences.pb").
 message Preferences {
   optional bool connect_on_boot = 1;
@@ -10,14 +10,14 @@ message Preferences {
   optional SplitTunnel split_tunnel = 2;
   optional bool kill_switch = 3;
   optional bool allow_local_network = 4;
-  optional RouteScope route_scope = 5;
+  optional RouteScope mode = 5;
   // A chain's name.
   optional string exit = 6;
   reserved 7;
   // In order, ahead of the split tunnel's rules. Present, they stand in for
   // config.json's.
   AddressRules address_rules = 8;
-  // By the relay's node id in hex; none for automatic.
+  // By the entry node's id in hex; none for automatic.
   map<string, TransportChoice> transport_choices = 9;
 }
 
@@ -27,6 +27,8 @@ message TransportChoice {
   repeated string order = 2;
 }
 
+// The mode. Its type keeps its old name: with another, buf breaking wants another field
+// number, and the member's stored mode would be lost.
 enum RouteScope {
   ROUTE_SCOPE_UNSPECIFIED = 0;
   ROUTE_SCOPE_TUNNEL = 1;

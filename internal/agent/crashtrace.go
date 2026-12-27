@@ -12,7 +12,7 @@ import (
 	"unicode/utf8"
 )
 
-// CrashTraceFile, in the data directory, is where a device's service sends
+// CrashTraceFile, in the data directory, is where the service of a node that doesn't run closed off sends
 // the agent's stderr (PRD S2's one exception; package service, "The
 // definitions"). A server's service names none.
 const CrashTraceFile = "crash-trace"
@@ -49,8 +49,8 @@ type CrashTrace struct {
 	stderr  *os.File
 	file    os.FileInfo
 	emptied bool
-	// device: the node is known to be a device (KeepOnlyOnADevice).
-	device bool
+	// keeps: the node is known not to run closed off (DropIfClosedOff).
+	keeps bool
 }
 
 // TakeCrashTrace reads what the runs before left in the trace file at path when
@@ -122,37 +122,38 @@ func (ct *CrashTrace) Release() error {
 	return nil
 }
 
-// KeepOnlyOnADevice detaches stderr from the trace file unless the config.json
-// at cfg.ConfigPath says the node is a device, or the machine is in no space yet,
-// and it doesn't run in server mode: a server keeps no trace (PRD S2). A mode given only by a flag, or
-// by -no-config, isn't enough: the service's next start isn't given it. Call it
-// as soon as cfg is read, before anything that can fail or panic, or a server
-// under a device's definition adds each failed start's error to the file.
-func (ct *CrashTrace) KeepOnlyOnADevice(cfg Config) error {
+// DropIfClosedOff detaches stderr from the trace file unless the config.json at
+// cfg.ConfigPath says the node doesn't run closed off, or the machine is in no space
+// yet, and this run doesn't either: a node that runs closed off keeps no trace (PRD S2).
+// A mode given only by a flag, or by -no-config, isn't enough: the service's next start
+// isn't given it. Call it as soon as cfg is read, before anything that can fail or
+// panic, or such a node under a definition with a trace file adds each failed start's
+// error to it.
+func (ct *CrashTrace) DropIfClosedOff(cfg Config) error {
 	if ct == nil || !ct.Tracing {
 		return nil
 	}
-	ct.device = cfg.Mode != ModeServer && knownDevice(cfg)
-	if ct.device {
+	ct.keeps = !cfg.ClosedOff() && knownNotClosedOff(cfg)
+	if ct.keeps {
 		return nil
 	}
 	return ct.Detach()
 }
 
-// Detach points stderr at the null device and removes the trace file. On a
-// device the file is made anew instead, so the service manager's next start
-// doesn't create it with its own mode. On a server the service's next start
-// opens a new file, and detaches again, until the service is installed anew
-// with a server's definition.
-func (ct *CrashTrace) Detach() error { return ct.detach(ct.device) }
+// Detach points stderr at the null device and removes the trace file. Where
+// a trace is kept the file is made anew instead, so the service manager's next start
+// doesn't create it with its own mode. On a node that runs closed off the service's
+// next start opens a new file, and detaches again, until the service is installed anew
+// with a definition that has none.
+func (ct *CrashTrace) Detach() error { return ct.detach(ct.keeps) }
 
-func (ct *CrashTrace) detach(device bool) error {
+func (ct *CrashTrace) detach(keeps bool) error {
 	if ct == nil || !ct.Tracing {
 		return nil
 	}
 	ct.Tracing = false
 	var errs []error
-	if !device {
+	if !keeps {
 		// A file Remove can't remove (an append-only flag, a read-only file
 		// system) must not keep the trace either.
 		if err := ct.stderr.Truncate(0); err != nil {
@@ -161,7 +162,7 @@ func (ct *CrashTrace) detach(device bool) error {
 	}
 	errs = append(errs, detachStderr(ct.stderr))
 	if fi, err := os.Lstat(ct.path); err == nil && os.SameFile(fi, ct.file) {
-		if device {
+		if keeps {
 			errs = append(errs, CreateCrashTrace(ct.path))
 		} else if err := os.Remove(ct.path); err != nil {
 			errs = append(errs, err)
@@ -215,7 +216,7 @@ func CreateCrashTrace(path string) error {
 }
 
 // CleanStop drops a clean stop's cancellation, so its service's stderr (a
-// device's trace) gets nothing.
+// node's trace) gets nothing.
 func CleanStop(err error) error {
 	if err != nil && onlyCanceled(err) {
 		return nil

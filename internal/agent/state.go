@@ -66,6 +66,8 @@ type State struct {
 	// rejected is what Prepare cut from Section (Allowed.narrow); LoadState
 	// cuts nothing.
 	rejected []Rejected
+	// mismatch is Prepare's too (isolationMismatch).
+	mismatch bool
 	// mapFile is what was read at MapPath, for noticing a change.
 	MapPath string
 	mapFile os.FileInfo
@@ -96,7 +98,7 @@ func LoadState(cfg Config) (State, error) {
 		return st, err
 	}
 	lists := cfg.seedDir()
-	if cfg.Mode == ModeDevice {
+	if !cfg.ClosedOff() {
 		lists = cfg.blobDir()
 	}
 	// Checked here for the node's owner to hear of it: a running node only logs a
@@ -129,33 +131,38 @@ func LoadState(cfg Config) (State, error) {
 		return st, err
 	}
 
-	mapPath, own := cfg.MapPath(), filepath.Join(cfg.spaceDir(), MapFileName)
+	own := filepath.Join(cfg.spaceDir(), MapFileName)
 	if _, err := os.Lstat(own); err == nil {
-		st.OwnMapUnused = !samePath(own, mapPath)
+		st.OwnMapUnused = !samePath(own, cfg.MapPath())
 	}
-	st.MapPath = mapPath
-	envelope, fi, err := readMap(mapPath)
+	err = st.openMap(cfg.MapPath())
+	return st, err
+}
+
+// openMap's errors are for a start: a running node that refuses such a map keeps its
+// own and needs just a map it reads.
+func (st *State) openMap(path string) error {
+	st.MapPath = path
+	envelope, fi, err := readMap(path)
 	if err != nil {
-		return st, err
+		return err
 	}
 	st.mapFile = fi
-	if st.Map, err = netmap.Verify(envelope, st.Trust); err != nil {
-		return st, fmt.Errorf("%s is not a valid map of space %v: %w", mapPath, st.Trust.SpaceID, err)
+	if st.Map, err = netmap.Verify(envelope, st.Trust); err == nil {
+		st.Section, err = openSection(st.Map, st.Keys)
+	} else if !errors.Is(err, netmap.ErrUnsupportedFormat) {
+		return fmt.Errorf("%s is not a valid map of space %v: %w", path, st.Trust.SpaceID, err)
 	}
-	st.Section, err = openSection(st.Map, st.Keys)
-	if errors.Is(err, netmap.ErrNotRecipient) {
+	switch {
+	case errors.Is(err, netmap.ErrNotRecipient):
 		st.Removed = true
-		return st, nil
+		return nil
+	case errors.Is(err, netmap.ErrUnsupportedFormat):
+		return fmt.Errorf("%s: %w; the map and this binary are from releases that can't read each other's maps: stop the node, replace the binary and the map together, start it", path, err)
+	case err != nil:
+		return fmt.Errorf("%s: %w", path, err)
 	}
-	if errors.Is(err, netmap.ErrUnsupportedFormat) {
-		// Said at a start only: a running node that refuses such a map
-		// keeps its own and needs just a map it reads.
-		return st, fmt.Errorf("%s: %w; the map and this binary are from releases that can't read each other's maps: stop the node, replace the binary and the map together, start it", mapPath, err)
-	}
-	if err != nil {
-		return st, fmt.Errorf("%s: %w", mapPath, err)
-	}
-	return st, nil
+	return nil
 }
 
 // namesIn is what belongs in the data directory: on Windows the other places do

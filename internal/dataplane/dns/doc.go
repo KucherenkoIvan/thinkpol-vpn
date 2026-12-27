@@ -112,7 +112,7 @@
 // or not at all.
 //
 // Every exit (a server that allows egress) runs that resolver for the
-// space's overlay, asking its own upstream: `server.egress.dns_upstream`, else the
+// space's overlay, asking its own upstream: `egress.dns_upstream`, else the
 // well-known public resolvers, Quad9 then Cloudflare over IPv4, then both
 // over IPv6, port 53. When the uplink carries only one family, that
 // family's go first, as of the last map applied: a later map's order and
@@ -122,8 +122,8 @@
 // refuses, and widening it would open the provider's private network,
 // metadata services included, to every space. An upstream the worker's
 // egress refuses is not asked; on an exit node it is named in health
-// (`dns_upstream_refused`) and in the log, with a hint (`server.egress.dns_upstream`,
-// or `server.egress.private_prefixes` where allowing it is worth it), while a server
+// (`dns_upstream_refused`) and in the log, with a hint (`egress.dns_upstream`,
+// or `egress.private_prefixes` where allowing it is worth it), while a server
 // whose section allows no egress reports nothing: it is not an exit node, and
 // no device asks its resolver. With none left, tunnel-bound names fail.
 //

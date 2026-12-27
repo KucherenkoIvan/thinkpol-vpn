@@ -80,19 +80,18 @@ func m0Node(t *testing.T, node string) (dir, keys string) {
 }
 
 // `thinkpol up` reads what `keygen` and `tpol-admin map build` write, and
-// runs each node in its own mode: with -no-config and no -mode, a
-// device, even the node the map makes a server.
-func TestUpRunsANodeAsADeviceUnlessToldOtherwise(t *testing.T) {
+// runs closed off only the node that is told to, whatever the map has it do.
+func TestUpRunsANodeClosedOffOnlyWhenToldTo(t *testing.T) {
 	for _, tc := range []struct {
 		name, node, file string
 		args             []string
-		want             agent.Mode
+		closedOff        bool
 	}{
-		{"a server, no mode", "server-1", "", []string{"-no-config"}, agent.ModeDevice},
-		{"a device, no mode", "device-a", "", []string{"-no-config"}, agent.ModeDevice},
-		{"a device by its config.json", "device-a", deviceSampleConfig, nil, agent.ModeDevice},
-		{"a server by its config.json", "server-1", serverSampleConfig, nil, agent.ModeServer},
-		{"a server by its flags", "server-1", "", []string{"-no-config", "-mode", "server", "-server.roles", "relay", "-transports", "udp"}, agent.ModeServer},
+		{"a server, no mode", "server-1", "", []string{"-no-config"}, false},
+		{"a device, no mode", "device-a", "", []string{"-no-config"}, false},
+		{"a device by its config.json", "device-a", deviceSampleConfig, nil, false},
+		{"a server by its config.json", "server-1", serverSampleConfig, nil, true},
+		{"a server by its flags", "server-1", "", []string{"-no-config", "-isolation", "container", "-allow", "relay", "-transports", "udp"}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			node, _ := m0Node(t, tc.node)
@@ -107,8 +106,8 @@ func TestUpRunsANodeAsADeviceUnlessToldOtherwise(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if n.Mode() != tc.want {
-				t.Errorf("runs in %s mode, want %s", n.Mode(), tc.want)
+			if got := n.Status().ClosedOff(); got != tc.closedOff {
+				t.Errorf("runs closed off: %v", got)
 			}
 		})
 	}
@@ -135,16 +134,16 @@ func TestUpRefusesAnUnsupportedHost(t *testing.T) {
 	}
 	nodes, refusal := []string{"server-1", "device-a"}, "no data plane on "+runtime.GOOS
 	if runtime.GOOS == "darwin" {
-		// A device runs on macOS (as root, on the real network: never
-		// here); a server refuses before touching anything.
-		nodes, refusal = []string{"server-1"}, "server mode needs Linux"
+		// A member's node runs on macOS (as root, on the real network: never
+		// here); one that runs closed off refuses before touching anything.
+		nodes, refusal = []string{"server-1"}, "isolation needs Linux"
 	}
 	for _, node := range nodes {
 		dir, keys := m0Node(t, node)
 		args := append([]string{"up"}, at(dir, "-no-config")...)
 		if node == "server-1" {
-			// Without it, a device: one that would run here.
-			args = append(args, "-mode", "server", "-server.roles", "relay", "-transports", "udp")
+			// Without it, one that would run here.
+			args = append(args, "-isolation", "container", "-allow", "relay", "-transports", "udp")
 		}
 		code, stdout, stderr := runCLI(t, args...)
 		if code != 1 || !strings.Contains(stderr, refusal) {
@@ -217,8 +216,8 @@ func TestUpRefusesBadFlags(t *testing.T) {
 		code int
 		want string
 	}{
-		"a mode of earlier builds":                    {[]string{"-mode", "auto"}, exitConfig, `flag -mode: "auto": want tunnel, lan, server`},
-		"a server without roles":                      {[]string{"-mode", "server", "-transports", "udp"}, exitConfig, "a server with no role listed"},
+		"a mode of earlier builds":                    {[]string{"-mode", "auto"}, exitConfig, `flag -mode: "auto": want tunnel, lan`},
+		"a mode beside an isolation":                  {[]string{"-mode", "lan", "-isolation", "supervisor", "-transports", "udp"}, exitConfig, "isolation"},
 		"a device disconnected without the local API": {[]string{"-connect=false", "-api-socket", ""}, exitConfig, "needs the local API"},
 		"a relative API socket":                       {nil, exitConfig, `API socket "api.sock": want an absolute path`},
 		"an old setting flag":                         {[]string{"-link-mtu", "1400"}, exitUsage, "-link-mtu"},

@@ -54,13 +54,13 @@ func osResolvConf(resolver netip.Addr) []byte {
 	return []byte("nameserver " + resolver.String() + "\nsearch direct.test\noptions timeout:2 attempts:3\n")
 }
 
-// startServerExit starts server as a server-mode exit: its resolver runs
+// startServerExit starts server as an exit that runs closed off: its resolver runs
 // in the worker and asks upstream's :5353. The lab's addresses are
 // private, which the worker's egress refuses unless egressAllowed covers
 // them; the zero Prefix covers none.
 func startServerExit(t *testing.T, server *lab.Node, upstream netip.Addr, version string, egressAllowed netip.Prefix) *lab.Process {
 	t.Helper()
-	over := []string{fmt.Sprintf(`{"server": {"egress": {"dns_upstream": ["%s:5353"]}}}`, upstream)}
+	over := []string{fmt.Sprintf(`{"egress": {"dns_upstream": ["%s:5353"]}}`, upstream)}
 	if egressAllowed.IsValid() {
 		over = append(over, egressTo(egressAllowed))
 	}

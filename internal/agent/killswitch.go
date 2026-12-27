@@ -50,7 +50,7 @@ const (
 	KillSwitchRemoveFailed KillSwitchError = "remove_failed"
 	KillSwitchUnsupported  KillSwitchError = "unsupported"
 	// The node hasn't put it as meant yet: it hasn't started, or waits as a
-	// server's section in device mode, leaving the host as it is.
+	// section that needs a closed off node on one that isn't, leaving the host as it is.
 	KillSwitchNotApplied KillSwitchError = "not_applied"
 )
 
@@ -89,7 +89,7 @@ func (k *killSwitchKeeper) warnLeftInPlace() {
 type killSwitchSettings struct {
 	on, allowLocalNetwork, failClosed bool
 	splitTunnel                       rules.SplitTunnel
-	routeScope                        routetable.RouteScope
+	mode                              routetable.Mode
 	// marked: the links' sockets pass the kill switch by their mark (Linux),
 	// before its DNS refusals; without it (macOS) DNS to an entry node that serves
 	// its transport on a DNS port must be let through.
@@ -114,14 +114,14 @@ type killSwitchView struct {
 	// due: put it as meant now, not waiting for the re-apply period.
 	due bool
 	// changing: the data plane is about to go down and come back with another
-	// route scope. Whatever the settings, nothing leaves until it did.
+	// mode. Whatever the settings, nothing leaves until it did.
 	changing bool
 }
 
 // active: with the toggle off, a device whose split tunnel isn't the space's still
 // fails closed after a crash (PRD D4, "Crash posture").
 func (s killSwitchSettings) active(meantUp bool) bool {
-	return s.routeScope != routetable.RouteScopeLAN && (s.on || s.failClosed && meantUp && s.splitTunnel != rules.SplitTunnelSpace)
+	return s.mode != routetable.ModeLAN && (s.on || s.failClosed && meantUp && s.splitTunnel != rules.SplitTunnelSpace)
 }
 
 // rules are the kill switch's rules for v. Down, DNS to the local network is refused even
@@ -295,7 +295,7 @@ func (s killSwitchSettings) notApplied() KillSwitchStatus {
 func (n *Node) killSwitchSettings() killSwitchSettings {
 	d := n.settings()
 	return killSwitchSettings{on: d.KillSwitch, allowLocalNetwork: d.AllowLocalNetwork, failClosed: n.cfg.FailClosedAfterCrash, splitTunnel: d.Rules.SplitTunnel,
-		marked: linksMarked, routeScope: d.RouteScope}
+		marked: linksMarked, mode: d.Mode}
 }
 
 // enforceKillSwitch is called only by the goroutine that runs a device.
@@ -336,8 +336,8 @@ func (n *Node) SetAllowLocalNetwork(ctx context.Context, on bool) error {
 }
 
 func (n *Node) setToggle(ctx context.Context, set func(*preferencesv1.Preferences), msg, key string, on bool) error {
-	if n.Mode() == ModeServer {
-		return ErrServerMode
+	if n.closedOff() {
+		return ErrClosedOff
 	}
 	n.settingsMu.Lock()
 	err := n.setPreference(set)

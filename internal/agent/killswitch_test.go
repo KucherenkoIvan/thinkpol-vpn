@@ -22,7 +22,6 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/rules"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 	"github.com/KucherenkoIvan/thinkpol-vpn/lists"
-	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
 // The kill switch is in place while its toggle is on, or under the crash
@@ -712,8 +711,8 @@ func TestAToggleWhileTheMapMakesADeviceAServerIsNotApplied(t *testing.T) {
 		}
 		inPlace(t, host, "down")
 
-		b.maps <- s.buildBoth(t, 2, func(a, b *netmap.Section) { b.Node.Kind, a.Inbound[0].PeerKind = netmap.NodeServer, netmap.NodeServer })
-		soon(t, func() bool { return b.node.Status().ModeMismatch })
+		b.maps <- s.buildBoth(t, 2, bRelays)
+		soon(t, func() bool { return b.node.Status().IsolationMismatch })
 		for _, on := range []bool{false, true, false} {
 			err := b.node.SetKillSwitch(ctx, on)
 			var ne *KillSwitchNotEnforcedError
@@ -737,7 +736,7 @@ func TestAToggleWhileTheMapMakesADeviceAServerIsNotApplied(t *testing.T) {
 // A map that moves a waiting device into or out of mismatch brings the
 // kill switch's status along with it, not at the next re-apply
 // (killSwitchReapply): Status never shows the mismatch and a kill switch
-// status from the other role together.
+// status from before it together.
 func TestTheKillSwitchStatusFollowsAMismatchAtOnce(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := newTestSpace(t)
@@ -753,14 +752,14 @@ func TestTheKillSwitchStatusFollowsAMismatchAtOnce(t *testing.T) {
 		}
 		inPlace(t, host, "down")
 
-		b.maps <- s.buildBoth(t, 2, func(a, b *netmap.Section) { b.Node.Kind, a.Inbound[0].PeerKind = netmap.NodeServer, netmap.NodeServer })
-		soon(t, func() bool { return b.node.Status().ModeMismatch })
+		b.maps <- s.buildBoth(t, 2, bRelays)
+		soon(t, func() bool { return b.node.Status().IsolationMismatch })
 		if st := b.node.Status().KillSwitch; st.Enforced || st.Error != KillSwitchNotApplied {
 			t.Fatalf("made a server: kill switch %+v, want not applied", st)
 		}
 
 		b.maps <- s.buildWithout(t, 3, s.b)
-		soon(t, func() bool { st := b.node.Status(); return st.Removed && !st.ModeMismatch })
+		soon(t, func() bool { st := b.node.Status(); return st.Removed && !st.IsolationMismatch })
 		if st := b.node.Status().KillSwitch; !st.Enforced || st.Error != "" || !st.On {
 			t.Fatalf("removed again: kill switch %+v, want on and enforced", st)
 		}
@@ -1061,7 +1060,7 @@ func TestADisconnectTheCallerAbandonsLeavesTheNodesChoiceRecorded(t *testing.T) 
 // kill switch would refuse the server's traffic.
 func TestAServerStartRemovesWhatADeviceRunLeft(t *testing.T) {
 	s := newTestSpace(t)
-	for name, id := range map[string]NodeKeys{"a server's section": s.a, "a device's section": s.b} {
+	for name, id := range map[string]NodeKeys{"a closed off node's section": s.a, "a member's section": s.b} {
 		t.Run(name, func(t *testing.T) {
 			host := &memKillSwitches{}
 			host.put(&firewall.KillSwitchRules{Mark: routetable.Mark, Allow: mustSet(t, "203.0.113.50/32")})

@@ -60,7 +60,7 @@ func TestOnlyANewerMapOfTheSpaceIsSaved(t *testing.T) {
 		"older than the one just copied in":      {s.build(t, 4), v3, false},
 		"another space's":                        {v2, other.build(t, 3), false},
 		"another signer's":                       {v2, forged.build(t, 3), false},
-		"from a release this one doesn't read":   {v2, s.buildReaderOne(t, 3, s.b), false},
+		"from a release this one doesn't read":   {v2, s.buildNewerReader(t, 3, s.b), false},
 		"no map":                                 {v2, []byte("no map"), false},
 		"empty":                                  {v2, nil, false},
 		"a newer one with something added to it": {v2, append(bytes.Clone(v3), 0), false},
@@ -116,7 +116,7 @@ func TestTheSupervisorsNodeChecksAWorkersMap(t *testing.T) {
 	}{
 		"newer":                                 {s.id, s.build(t, 3), true, false},
 		"not newer":                             {s.id, s.build(t, 2), false, false},
-		"one this release doesn't read":         {s.id, s.buildReaderOne(t, 3, s.b), false, false},
+		"one this release doesn't read":         {s.id, s.buildNewerReader(t, 3, s.b), false, false},
 		"rubbish":                               {s.id, []byte("rubbish"), false, true},
 		"another space's worker":                {other.id, s.build(t, 3), false, true},
 		"another space's worker, its own map":   {other.id, other.build(t, 3), false, true},

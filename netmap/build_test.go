@@ -95,7 +95,6 @@ func TestBuildRejectsInvalidContents(t *testing.T) {
 		{"too many sections", func(c *Contents) { c.Recipients = make([]Recipient, maxSections+1) }},
 		// node settings
 		{"zero node id", entry(func(s *Section) { s.Node.ID = NodeID{} })},
-		{"unknown kind", entry(func(s *Section) { s.Node.Kind = 7 })},
 		{"IPv4 network outside CGNAT", entry(func(s *Section) { s.Node.IPv4Network = netip.MustParsePrefix("10.0.0.0/8") })},
 		{"IPv4 network wider than CGNAT", entry(func(s *Section) { s.Node.IPv4Network = netip.MustParsePrefix("100.0.0.0/8") })},
 		{"IPv4 network not masked", entry(func(s *Section) { s.Node.IPv4Network = netip.MustParsePrefix("100.100.0.1/16") })},
@@ -106,49 +105,48 @@ func TestBuildRejectsInvalidContents(t *testing.T) {
 		{"no IPv6 network", entry(func(s *Section) { s.Node.IPv6Network = netip.Prefix{} })},
 		{"address outside network", entry(func(s *Section) { s.Node.IPv4 = netip.MustParseAddr("100.101.0.1") })},
 		{"no IPv6 address", entry(func(s *Section) { s.Node.IPv6 = netip.Addr{} })},
-		{"device allows ingress", device(func(s *Section) { s.Node.AllowIngress = true })},
-		{"device allows egress", device(func(s *Section) { s.Node.AllowEgress = true })},
-		{"device listens", device(func(s *Section) {
+		// what can't run yet
+		{"LAN on a relay", entry(func(s *Section) { s.Node.LAN = true })},
+		{"tunnel on an exit node", exit(func(s *Section) { s.Node.Tunnel = true })},
+		{"relay on a member's node", device(func(s *Section) { s.Node.Relay = true })},
+		{"egress on a member's node", device(func(s *Section) { s.Node.Egress = true })},
+		{"rules with tunnel off", device(func(s *Section) { s.Node.Tunnel = false })},
+		{"a member's node listens", device(func(s *Section) {
 			s.Node.Listeners = []Listener{{Transport: "udp", Address: netip.MustParseAddrPort("[::]:51820")}}
 		})},
-		// a server with ingress off: no link with a device either way, no
-		// spoofed peer kind, its address under no other id
-		{"device links to a server with ingress off", entry(func(s *Section) { s.Node.AllowIngress = false })},
+		// a hidden node: no link with a device either way, nobody passes for
+		// another, its address under no other id
+		{"device links to a relay whose ingress goes off", entry(func(s *Section) { s.Node.Ingress = false })},
 		{"device dials by an egress interface", device(func(s *Section) {
 			e := s.Links[0].Endpoints[0]
 			e.ByEgressInterface = true
 			s.Links[0] = Link{Peer: s.Links[0].Peer, Endpoints: []Endpoint{e}}
 		})},
-		{"device dials a server with ingress off", device(func(s *Section) {
+		{"device dials a hidden node", device(func(s *Section) {
 			s.Links = append(s.Links, Link{Peer: exitID, Endpoints: []Endpoint{
 				{Transport: "udp", Address: netip.MustParseAddrPort("192.0.2.99:4500"), Credential: []byte("the exit's secret")},
 			}})
 		})},
-		{"server with ingress off lists a device's inbound link", exit(func(s *Section) {
-			s.Inbound = append(s.Inbound, InboundLink{Peer: deviceID, PeerKind: NodeDevice, Transport: "udp", Credential: []byte("a device's secret")})
+		{"a hidden node lists a device's inbound link", exit(func(s *Section) {
+			s.Inbound = append(s.Inbound, InboundLink{Peer: deviceID, Transport: "udp", Credential: []byte("a device's secret")})
 		})},
-		{"server with ingress off dials a device", exit(func(s *Section) {
+		{"a hidden node dials a device", exit(func(s *Section) {
 			s.Links = append(s.Links, Link{Peer: deviceID, Endpoints: []Endpoint{
 				{Transport: "udp", Address: netip.MustParseAddrPort("192.0.2.30:51820"), Credential: []byte("a device's secret")},
 			}})
 		})},
-		{"device accepts a server with ingress off", device(func(s *Section) {
-			s.Inbound = append(s.Inbound, InboundLink{Peer: exitID, PeerKind: NodeServer, Transport: "udp", Credential: []byte("the exit's secret")})
+		{"device accepts a hidden node", device(func(s *Section) {
+			s.Inbound = append(s.Inbound, InboundLink{Peer: exitID, WithoutIngress: true, Transport: "udp", Credential: []byte("the exit's secret")})
 		})},
-		{"device passes for a server", exit(func(s *Section) {
-			s.Inbound = append(s.Inbound, InboundLink{Peer: deviceID, PeerKind: NodeServer, Transport: "udp", Credential: []byte("a device's secret")})
+		{"device passes for a node that needs no ingress", exit(func(s *Section) {
+			s.Inbound = append(s.Inbound, InboundLink{Peer: deviceID, WithoutIngress: true, Transport: "udp", Credential: []byte("a device's secret")})
 		})},
-		{"server passes for a device", entry(func(s *Section) {
-			s.Inbound = append(s.Inbound, InboundLink{
-				Peer: exitID, PeerKind: NodeDevice, Transport: "tls", Credential: []byte("the exit's tls secret"),
-			})
-		})},
-		{"device dials where others dial a server with ingress off", device(func(s *Section) {
+		{"device dials where others dial a hidden node", device(func(s *Section) {
 			e := s.Links[0].Endpoints[0]
 			e.Address = netip.AddrPortFrom(exitDialed.Addr(), 9999) // the IP, under the entry's id
 			s.Links[0] = Link{Peer: s.Links[0].Peer, Endpoints: []Endpoint{e}}
 		})},
-		{"device dials where a server with ingress off listens", func(c *Contents) {
+		{"device dials where a hidden node listens", func(c *Contents) {
 			exit(func(s *Section) {
 				s.Node.Listeners[0].Address = netip.MustParseAddrPort("198.51.100.77:4500")
 			})(c)
@@ -174,7 +172,6 @@ func TestBuildRejectsInvalidContents(t *testing.T) {
 		{"inbound repeated", entry(func(s *Section) { s.Inbound = append(s.Inbound, s.Inbound[0]) })},
 		{"inbound without credential", entry(func(s *Section) { s.Inbound[0].Credential = nil })},
 		{"inbound credential too long", entry(func(s *Section) { s.Inbound[0].Credential = make([]byte, maxCredential+1) })},
-		{"inbound peer kind unknown", entry(func(s *Section) { s.Inbound[0].PeerKind = 0 })},
 		{"inbound settings too long", entry(func(s *Section) { s.Inbound[0].Settings = make([]byte, maxSettings+1) })},
 		{"inbound shaping too long", entry(func(s *Section) { s.Inbound[0].Shaping = make([]byte, maxSettings+1) })},
 		{"inbound shaping undecodable", entry(func(s *Section) { s.Inbound[0].Shaping = []byte("pad=buckets") })},
@@ -194,9 +191,10 @@ func TestBuildRejectsInvalidContents(t *testing.T) {
 		{"inbound credential shared", entry(func(s *Section) { s.Inbound[3].Credential = s.Inbound[1].Credential })},
 		// places
 		{"place on a device", device(func(s *Section) { s.Places = f.contents.Recipients[0].Section.Places })},
-		{"place on a server with ingress off", exit(func(s *Section) {
+		{"place on a node with ingress off", exit(func(s *Section) {
 			s.Places = []Place{{Node: NodeID{7}, Transport: "udp", Credential: []byte("its secret"), Until: time.Unix(1, 0)}}
 		})},
+		{"place on a member's node with ingress on", device(func(s *Section) { s.Node.Ingress, s.Places = true, f.contents.Recipients[0].Section.Places })},
 		{"place for self", entry(func(s *Section) { s.Places[0].Node = entryID })},
 		{"place for nobody", entry(func(s *Section) { s.Places[0].Node = NodeID{} })},
 		{"place for a device of the map", entry(func(s *Section) { s.Places[0].Node = deviceID })},
@@ -211,7 +209,7 @@ func TestBuildRejectsInvalidContents(t *testing.T) {
 		{"two places for one machine", entry(func(s *Section) { s.Places[1].Node = s.Places[0].Node })},
 		{"places for one machine on two servers", func(c *Contents) {
 			place := f.contents.Recipients[0].Section.Places[0]
-			exit(func(s *Section) { s.Node.AllowIngress = true; s.Places = []Place{place} })(c)
+			exit(func(s *Section) { s.Node.Ingress = true; s.Places = []Place{place} })(c)
 		}},
 		{"place without a transport", entry(func(s *Section) { s.Places[0].Transport = "" })},
 		{"place without a credential", entry(func(s *Section) { s.Places[0].Credential = nil })},
@@ -325,7 +323,7 @@ func TestBuildRejectsInvalidContents(t *testing.T) {
 		{"chain exit is the node", device(func(s *Section) { s.Chains[0].ExitNode = s.Node.ID })},
 		{"chain exit without egress", func(c *Contents) {
 			c.Recipients = append([]Recipient(nil), c.Recipients...)
-			c.Recipients[1].Section.Node.AllowEgress = false
+			c.Recipients[1].Section.Node.Egress = false
 		}},
 		{"chain exit is a device", device(func(s *Section) { s.Chains[0].ExitNode = f.contents.Recipients[3].Section.Node.ID })},
 		{"two chains to one exit", device(func(s *Section) { s.Chains = append(s.Chains, Chain{Name: "nl2", ExitNode: exitID}) })},
@@ -337,9 +335,9 @@ func TestBuildRejectsInvalidContents(t *testing.T) {
 			s.Blobs = append(s.Blobs, BlobRef{Kind: BlobGeoIP, SHA256: testGeoSite.SHA256, Size: testGeoSite.Size, Name: "ru"})
 		})},
 		// names
-		{"names in a server's section", exit(func(s *Section) { s.SpaceName = "home" })},
-		{"a server named in its own section", entry(func(s *Section) { s.Node.Name = "entry" })},
-		{"a peer named in a server's section", entry(func(s *Section) { s.Peers[0].Name = "a-device" })},
+		{"names for a node with LAN and tunnel off", exit(func(s *Section) { s.SpaceName = "home" })},
+		{"a node with LAN and tunnel off learns its name", entry(func(s *Section) { s.Node.Name = "entry" })},
+		{"a node with LAN and tunnel off learns a peer's name", entry(func(s *Section) { s.Peers[0].Name = "a-device" })},
 		{"names without a space name", device(func(s *Section) { s.SpaceName = "" })},
 		{"space name not a label", device(func(s *Section) { s.SpaceName = "home.lan" })},
 		{"node name not a label", device(func(s *Section) { s.Node.Name = "Laptop" })},
@@ -386,9 +384,9 @@ func TestBuildRejectsInvalidContents(t *testing.T) {
 	}
 }
 
-// A transport that needs no address does without, in a device's map and in a
-// server's, but a wrong address stays wrong. A server hidden from devices that is
-// linked so hides no other.
+// A transport that needs no address does without, in a device's map and in an
+// entry node's, but a wrong address stays wrong. A hidden node that is linked so hides
+// no other.
 func TestATransportMayHaveNoAddress(t *testing.T) {
 	build := func(at string, address netip.AddrPort) error {
 		f := newFixture(t, 2, 2) // 0 entry (ingress on), 1 exit (ingress off), 2 and 3 devices
@@ -457,25 +455,16 @@ func TestCheckSettingsDecodesShaping(t *testing.T) {
 	}
 }
 
-// A server with ingress off accepts only servers: Build keeps devices'
-// links out of its section, and the node checks anyway (for maps it
-// can't trust that far, a guest space's). The settings survive the trip.
-func TestIngressOffAcceptsOnlyServers(t *testing.T) {
-	server := InboundLink{Peer: NodeID{2}, PeerKind: NodeServer}
-	device := InboundLink{Peer: NodeID{3}, PeerKind: NodeDevice}
-	for _, tc := range []struct {
-		node NodeSettings
-		in   InboundLink
-		want bool
-	}{
-		{NodeSettings{Kind: NodeServer}, server, true},
-		{NodeSettings{Kind: NodeServer}, device, false},
-		{NodeSettings{Kind: NodeServer}, InboundLink{PeerKind: 9}, false},
-		{NodeSettings{Kind: NodeServer, AllowIngress: true}, device, true},
-		{NodeSettings{Kind: NodeDevice}, device, true},
-	} {
-		if got := tc.node.AcceptsInbound(tc.in); got != tc.want {
-			t.Errorf("%v (ingress %v) accepts a link from a %v: %v, want %v", tc.node.Kind, tc.node.AllowIngress, tc.in.PeerKind, got, tc.want)
+// Build keeps what needs ingress out of the section of a node without it, and the node
+// checks anyway (for maps it can't trust that far, a guest space's). The switches
+// survive the trip.
+func TestIngressOffRefusesLinksThatNeedIt(t *testing.T) {
+	for _, ingress := range []bool{false, true} {
+		for _, without := range []bool{false, true} {
+			n := NodeSettings{Switches: Switches{Ingress: ingress}}
+			if got := n.AcceptsInbound(InboundLink{WithoutIngress: without}); got != (ingress || without) {
+				t.Errorf("ingress %v, a link that needs none %v: accepted %v", ingress, without, got)
+			}
 		}
 	}
 
@@ -486,9 +475,34 @@ func TestIngressOffAcceptsOnlyServers(t *testing.T) {
 		if err != nil {
 			t.Fatalf("recipient %d: %v", i, err)
 		}
-		want := f.contents.Recipients[i].Section.Node
-		if got.Node.AllowIngress != want.AllowIngress || got.Node.AllowEgress != want.AllowEgress || got.Node.AllowRelay != want.AllowRelay || got.MinReader != MinSectionReader {
-			t.Errorf("recipient %d: settings %+v, reader %d; want %+v, reader %d", i, got.Node, got.MinReader, want, MinSectionReader)
+		if want := f.contents.Recipients[i].Section.Node.Switches; got.Node.Switches != want {
+			t.Errorf("recipient %d: %+v, want %+v", i, got.Node.Switches, want)
 		}
+	}
+}
+
+// Two members' nodes link by p2p with ingress off, and with it on.
+func TestP2PBetweenNodesThatTalkNeedsNoIngress(t *testing.T) {
+	for _, tc := range []struct {
+		name             string
+		ingress, without bool
+		transport        string
+		ok               bool
+	}{
+		{"off", false, true, "p2p", true},
+		{"on", true, true, "p2p", true},
+		{"by another transport", false, false, "pigeon", false},
+		{"by another transport that says it needs none", false, true, "pigeon", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t, 1, 2)
+			a, b := &f.contents.Recipients[1].Section, &f.contents.Recipients[2].Section
+			b.Node.Ingress = tc.ingress
+			a.Links = append(a.Links, Link{Peer: b.Node.ID, Endpoints: []Endpoint{{Transport: tc.transport, Credential: []byte{1}}}})
+			b.Inbound = append(b.Inbound, InboundLink{Peer: a.Node.ID, Transport: tc.transport, Credential: []byte{1}, WithoutIngress: tc.without})
+			if _, err := Build(f.signing, f.contents); (err == nil) != tc.ok {
+				t.Errorf("err = %v", err)
+			}
+		})
 	}
 }

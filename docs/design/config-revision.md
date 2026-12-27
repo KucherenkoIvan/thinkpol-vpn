@@ -12,21 +12,21 @@ A node applies the intersection of its map and its `config.json`, at start and w
 |---|---|---|
 | an endpoint on a transport | doesn't list it | skipped (`transport_not_allowed`, naming the link); a link left with none is down |
 | a listener on a transport | doesn't list it | not opened (`transport_not_allowed`, naming the listener) |
-| `ingress` | doesn't list it | not taken (`role_not_allowed`): only servers' inbound links are accepted, as with ingress off |
+| `ingress` | doesn't list it | not taken (`switch_not_allowed`): only links the map marks as needing none are accepted, as with ingress off |
 | `relay` | doesn't list it | not taken: its routes are not installed, the node forwards nothing |
 | `egress` | doesn't list it | not taken: the node is no exit node |
-| a `server` part | `mode` isn't `server` | `mode_mismatch`: the node runs nothing of the map; `mode` never comes from the map |
-| no `server` part | `mode` is `server` | the same |
+| relay, egress or a listener | has no `isolation` | `isolation_mismatch`: the node runs nothing of the map; `isolation` never comes from the map |
+| LAN or tunnel | has `isolation` | the same |
 
-The rest of the map (peers, keys, revocations, chains) is taken as usual. The status names each rejected thing beside its code: `role_not_allowed (relay)`, `transport_not_allowed (link to server-1 over udp; reality listener)`.
+The rest of the map (peers, keys, revocations, chains) is taken as usual. The status names each rejected thing beside its code: `switch_not_allowed (relay)`, `transport_not_allowed (link to server-1 over udp; reality listener)`.
 
-**One function applies it** (`Allowed.narrow` in `agent`), to the map's section before anything reads it. A server's worker verifies and runs the signed map itself, so `WorkerConfig` carries the allowed transports and roles and the worker narrows the section too.
+**One function applies it** (`Allowed.narrow` in `agent`), to the map's section before anything reads it. A worker verifies and runs the signed map itself, so `WorkerConfig` carries the allowed transports and switches and the worker narrows the section too.
 
 ## Still to build
 
 **A member's failover choice** (TP-325): `failover` in `preferences.pb`, an unknown value read as `dial` ([link-health](link-health.md#what-tp-325-adds), with `links.failover` and `skip_when_degraded`).
 
-**A member's own rules.** Built for addresses: `address_rules` and `thinkpol address` (TP-371). Rules by any other match are `config.json`'s `device.defaults.routing_rules`, which the member's stand in for.
+**A member's own rules.** Built for addresses: `address_rules` and `thinkpol address` (TP-371). Rules by any other match are `config.json`'s `defaults.routing_rules`, which the member's stand in for.
 
 **Several spaces on a server.** `space/` can become `spaces/<id>/`.
 
@@ -43,6 +43,8 @@ Approved (Q7); built with M5, with ACLs for SYSTEM and Administrators only ([win
 | runtime | records under `%ProgramData%\thinkpol\run\`, keyed by boot |
 
 ## Decided (the owner, 2026-12-11)
+
+In the words of that day: since TP-395 (2026-12-27) `isolation` stands for `mode: server`, and `-allow` for `-roles`.
 
 - **No backwards compatibility:** no migration, no aliases, no old names read, no two-step map rollout (Q2, Q5).
 - **Q3:** `mode` is required.

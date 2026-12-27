@@ -235,7 +235,7 @@ func TestConnectOnBootIsTheDevicesToggle(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := a.SetConnectOnBoot(true); !errors.Is(err, ErrServerMode) {
+		if err := a.SetConnectOnBoot(true); !errors.Is(err, ErrClosedOff) {
 			t.Fatalf("a server: %v", err)
 		}
 	})

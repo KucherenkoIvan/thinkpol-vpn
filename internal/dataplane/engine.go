@@ -68,13 +68,13 @@ type EngineConfig struct {
 	// reference Blobs doesn't have yet: rules keep using the previous list until
 	// its successor is verified. Called with the engine locked, like Blobs.
 	StandIn func(kind netmap.BlobKind, name string) (netmap.BlobRef, []byte, bool)
-	// Rules is the device's own choice, until SetRules replaces it.
+	// Rules is the member's own choice, until SetRules replaces it.
 	Rules rules.Local
-	// Forward lets the node be its space's exit when its section allows egress:
-	// packets for outside the overlay go to the TUN, for the network stack to
-	// forward and NAT. Set it only where that stack does it safely: a server's
-	// worker, whose namespace the supervisor's tables confine.
-	Forward bool
+	// ClosedOff: the node runs in a worker, whose namespace the supervisor's tables
+	// confine. So its network stack may safely forward and NAT, and the node is its
+	// space's exit when its section allows egress: packets for outside the overlay go
+	// to the TUN. And nobody works on the machine, so it needs no resolver of its own.
+	ClosedOff bool
 	// EgressInterface: an endpoint with ByEgressInterface leaves by an interface of its
 	// own here. Without it such an endpoint is skipped.
 	EgressInterface bool
@@ -139,7 +139,7 @@ type Engine struct {
 	ipv6Off  error
 	local    []netip.Addr
 	networks []netip.Prefix
-	exit     bool // the section allows egress and cfg.Forward is set
+	exit     bool // the section allows egress and cfg.ClosedOff is set
 	skipped  []Skip
 	lastErr  Step
 	// tracing is nil between Applies.
@@ -169,7 +169,6 @@ type Engine struct {
 	nameRules *rules.Names
 
 	// What the resolver needs of the last section.
-	kind      netmap.NodeKind
 	egress    bool
 	spaceName string
 	ownName   string
@@ -325,7 +324,7 @@ func (e *Engine) apply(ctx context.Context, s netmap.Section, mtu int) (Step, er
 		e.tracing.mark(StepSection, err)
 		return StepSection, err
 	}
-	e.kind, e.egress, e.spaceName, e.ownName = s.Node.Kind, s.Node.AllowEgress, s.SpaceName, s.Node.Name
+	e.egress, e.spaceName, e.ownName = s.Node.Egress, s.SpaceName, s.Node.Name
 	e.peerNames = make(map[netmap.NodeID]string, len(s.Peers))
 	for _, p := range s.Peers {
 		e.peerNames[p.ID] = p.Name
@@ -399,7 +398,7 @@ func (e *Engine) carry(ctx context.Context, node netmap.NodeSettings, oc Overlay
 		e.ifc = &ifc
 	}
 	e.mtu, e.ipv6Off, e.local, e.networks = oc.MTU, oc.IPv6Off, oc.Local, oc.Networks
-	e.exit = e.cfg.Forward && node.Kind == netmap.NodeServer && node.AllowEgress
+	e.exit = e.cfg.ClosedOff && node.Egress
 	err = e.devices.add(want, e.paths, oc.MTU)
 	e.tracing.mark(StepDevices, err)
 	if err != nil {
@@ -418,9 +417,9 @@ func (e *Engine) carry(ctx context.Context, node netmap.NodeSettings, oc Overlay
 const reflectLocal = runtime.GOOS == "darwin"
 
 func (e *Engine) table() router.Table {
-	// A device never forwards the OS's traffic: only its own addresses
-	// may speak through it.
-	t := router.Table{Overlay: e.networks, Local: e.local, ReflectLocal: reflectLocal, LocalSourcesOnly: e.kind == netmap.NodeDevice}
+	// A node that isn't closed off never forwards the OS's traffic: only its own
+	// addresses may speak through it.
+	t := router.Table{Overlay: e.networks, Local: e.local, ReflectLocal: reflectLocal, LocalSourcesOnly: !e.cfg.ClosedOff}
 	egresses := make(map[string]*router.Egress, e.devices.len())
 	for name, d := range e.devices.all() {
 		egresses[name] = d.egress
@@ -433,7 +432,7 @@ func (e *Engine) table() router.Table {
 	if e.rules != nil {
 		t.Rules = e.rules(egresses)
 	}
-	// The space's devices and servers are the overlay device's peers;
+	// The space's nodes are the overlay device's peers;
 	// a chain's exit device carries replies from its exit, never
 	// traffic for this node to forward.
 	if d := e.devices.get(OverlayDevice); e.exit && d != nil {

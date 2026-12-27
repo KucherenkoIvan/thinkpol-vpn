@@ -162,7 +162,7 @@ func runServerSpacesIn(t *testing.T, s *testSpace, sup *fakeSupervisor, seedDir 
 		follow: mapFollower{
 			log:  slog.New(slog.NewTextHandler(r.log, nil)),
 			keys: s.a, report: &r.report, cur: m, section: section,
-			removedMsg: serverRemovedMsg, mode: ModeServer, allowed: everything,
+			removedMsg: serverRemovedMsg, closedOff: true, allowed: everything,
 		},
 	}
 	ss.seedDir = seedDir
@@ -311,7 +311,7 @@ func TestServerWithIngressOffAcceptsNoDevice(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := newTestSpace(t)
 		sup := &fakeSupervisor{}
-		r := runServerSpaces(t, s, sup, func(sec *netmap.Section) { sec.Node.AllowIngress = false })
+		r := runServerSpaces(t, s, sup, func(sec *netmap.Section) { sec.Node.Ingress = false })
 		r.served(t, 1)
 		if sp, _, _ := sup.last(); len(sp) != 1 || len(sp[0].Inbound["memory"]) != 0 {
 			t.Fatalf("spaces %+v: the device's link is accepted", sp)
@@ -337,7 +337,7 @@ func TestServerSaysAppliedOnceItsListenersServe(t *testing.T) {
 		sup := &fakeSupervisor{hold: make(chan struct{}), holding: make(chan struct{}, 8)}
 		r := runServerSpacesIn(t, s, sup, "", func(ss *serverSpaces) {
 			// As New makes it: the map read from disk.
-			ss.report.mode, ss.report.version = ModeServer, 1
+			ss.report.isolation, ss.report.version = supervisor.IsolationContainer, 1
 		})
 		t.Cleanup(func() { close(sup.hold) }) // before the server's: it may be held
 		applied := func(version int) bool {
@@ -403,7 +403,7 @@ func TestServerConnectionSaysWhetherItsListenersServe(t *testing.T) {
 		sup := &fakeSupervisor{failLists: 1}
 		retry := make(chan time.Time)
 		r := runServerSpacesIn(t, s, sup, "", func(ss *serverSpaces) {
-			ss.report.mode = ModeServer
+			ss.report.isolation = supervisor.IsolationContainer
 			ss.after = func(time.Duration) <-chan time.Time { return retry }
 		}, second)
 		failNext := func(served int) {
@@ -509,7 +509,7 @@ func TestTheEgressLineSaysWhatTheTablesEnforce(t *testing.T) {
 			{Uplink: "eth0", IPv6: true}, {Uplink: "eth9", IPv4: true},
 		}}
 		r := runServerSpacesIn(t, s, sup, "", func(ss *serverSpaces) { ss.dns = true },
-			func(sec *netmap.Section) { sec.Node.AllowEgress = true })
+			func(sec *netmap.Section) { sec.Node.Egress = true })
 		soon(t, func() bool {
 			return logMatches(r.log.String(), `msg="map applied" .*uplink=eth9 .*egress_ipv4=on .*egress_ipv6=off`)
 		})
@@ -534,7 +534,7 @@ func TestAnUplinkFoundBySetSpacesIsNotWarnedAbout(t *testing.T) {
 			{Err: supervisor.EgressNoDefaultRoute}, {Uplink: "eth9", IPv4: true},
 		}}
 		r := runServerSpacesIn(t, s, sup, "", func(ss *serverSpaces) { ss.dns = true },
-			func(sec *netmap.Section) { sec.Node.AllowEgress = true })
+			func(sec *netmap.Section) { sec.Node.Egress = true })
 		r.served(t, 1)
 		if !logMatches(r.log.String(), `msg="map applied" .*uplink=eth9 `) {
 			t.Errorf("the map applied line doesn't name the tables' uplink:\n%s", r.log.String())
@@ -578,7 +578,7 @@ func TestRejoiningTheSpaceLogsTheRefusedUpstreamsAgain(t *testing.T) {
 		r := runServerSpacesIn(t, s, sup, "", func(ss *serverSpaces) {
 			ss.dns = true
 			ss.dnsUpstreams = []netip.AddrPort{netip.MustParseAddrPort("192.168.1.53:53")}
-			ss.follow.section.Node.AllowEgress = true
+			ss.follow.section.Node.Egress = true
 		})
 		soon(t, func() bool { _, _, n := sup.last(); return n == 1 })
 		if n := strings.Count(r.log.String(), "refuses the upstream"); n != 1 {
@@ -586,7 +586,7 @@ func TestRejoiningTheSpaceLogsTheRefusedUpstreamsAgain(t *testing.T) {
 		}
 		r.maps <- s.buildWithout(t, 2, s.a)
 		soon(t, func() bool { _, _, n := sup.last(); return n == 2 })
-		r.maps <- s.buildEditing(t, 3, s.a, func(sec *netmap.Section) { sec.Node.AllowEgress = true })
+		r.maps <- s.buildEditing(t, 3, s.a, func(sec *netmap.Section) { sec.Node.Egress = true })
 		r.served(t, 3)
 		if n := strings.Count(r.log.String(), "refuses the upstream"); n != 2 {
 			t.Errorf("after rejoining the refused upstream was logged %d times, want twice", n)
@@ -676,7 +676,7 @@ func TestServeSpace(t *testing.T) {
 			n.applied(t, 1)
 			asked <- struct{}{}
 			sup := stubWorkerReporter{workers: []supervisor.WorkerInfo{{Space: s.id, Ready: true}}, reports: map[netmap.SpaceID][]byte{s.id: <-reports}}
-			st := (&report{mode: ModeServer, space: s.id, workers: sup}).status()
+			st := (&report{isolation: supervisor.IsolationContainer, space: s.id, workers: sup}).status()
 			if st.DataPlane == nil || st.DataPlane.MTU == 0 || len(st.DataPlane.Peers) != 1 || st.DataPlane.Peers[0].ID != s.b.ID {
 				t.Errorf("status %+v, data plane %+v", st, st.DataPlane)
 			}
@@ -756,7 +756,7 @@ func TestServeSpace(t *testing.T) {
 		// upstreams are what the supervisor's egress allowed.
 		config := func(version uint64, ups ...netip.AddrPort) []byte {
 			b, err := WorkerConfig{Keys: s.a, Trust: s.trust(), Allowed: everything, DNS: true, DNSUpstreams: ups,
-				Map: s.buildEditing(t, version, s.a, func(sec *netmap.Section) { sec.Node.AllowEgress = true })}.Encode()
+				Map: s.buildEditing(t, version, s.a, func(sec *netmap.Section) { sec.Node.Egress = true })}.Encode()
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -918,7 +918,7 @@ func TestServerEgressAndDials(t *testing.T) {
 				s := newTestSpace(t)
 				sup := &fakeSupervisor{egress: tc.info}
 				egressInterface := tc.info.Interface != ""
-				r := runServerSpacesIn(t, s, sup, "", func(ss *serverSpaces) { ss.egressInterface = egressInterface }, withLinks, func(sec *netmap.Section) { sec.Node.AllowEgress = tc.egress })
+				r := runServerSpacesIn(t, s, sup, "", func(ss *serverSpaces) { ss.egressInterface = egressInterface }, withLinks, func(sec *netmap.Section) { sec.Node.Egress = tc.egress })
 				r.served(t, 1)
 				sp, _, _ := sup.last()
 				want := []supervisor.Dial{{Address: other, Network: "udp"}}
@@ -936,13 +936,13 @@ func TestServerEgressAndDials(t *testing.T) {
 	}
 }
 
-// The "map applied" line names every role a server's section gives it,
+// The "map applied" line names every switch a section turns on,
 // relay included.
 func TestMapAppliedLogsTheServersRoles(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := newTestSpace(t)
 		r := runServerSpaces(t, s, &fakeSupervisor{}, func(sec *netmap.Section) {
-			sec.Node.AllowIngress, sec.Node.AllowRelay, sec.Node.AllowEgress = false, true, false
+			sec.Node.Ingress, sec.Node.Relay, sec.Node.Egress = false, true, false
 		})
 		r.served(t, 1)
 		if !strings.Contains(r.log.String(), "ingress=off relay=on egress=off") {
@@ -992,7 +992,7 @@ func TestServerWithoutListenersServesUntilRemoved(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := newTestSpace(t)
 		none := func(sec *netmap.Section) { sec.Node.Listeners = nil }
-		r := runServerSpacesIn(t, s, &fakeSupervisor{}, "", func(ss *serverSpaces) { ss.report.mode = ModeServer }, none)
+		r := runServerSpacesIn(t, s, &fakeSupervisor{}, "", func(ss *serverSpaces) { ss.report.isolation = supervisor.IsolationContainer }, none)
 		r.statusReads(t, "no listener listed", Status{Connection: ConnectionServing, MapVersion: 1}, HealthOK)
 		r.maps <- s.buildWithout(t, 2, s.a)
 		r.statusReads(t, "out of its space", Status{Connection: ConnectionRemoved, MapVersion: 2, Removed: true}, HealthDown, ProblemRemoved)

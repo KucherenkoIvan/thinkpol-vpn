@@ -21,17 +21,18 @@ lists:
 
 nodes:
   - name: server-1
-    kind: server
+    lan: false
+    tunnel: false
     ingress: true
     endpoints:
       - udp://${SERVER_1_IPV4}:4500
   - name: server-2
-    kind: server
+    lan: false
+    tunnel: false
     ingress: true
     endpoints:
       - udp://${SERVER_2_IPV4}:4500
   - name: device-a
-    kind: device
     lists: [ru]
 
 paths:

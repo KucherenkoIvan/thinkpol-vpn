@@ -143,7 +143,7 @@ func TestADeviceConnectsAndDisconnects(t *testing.T) {
 
 		// Started disconnected: nothing runs, the maps are followed.
 		st := b.tunnel(t, ConnectionStopped)
-		if st.DataPlane != nil || st.Mode != ModeDevice || st.Space != s.id || st.MapVersion != 1 {
+		if st.DataPlane != nil || st.ClosedOff() || st.Space != s.id || st.MapVersion != 1 {
 			t.Fatalf("status %+v", st)
 		}
 		if h := st.Health(); h.Level != HealthDown || !slices.Equal(h.Problems, []Problem{ProblemStopped}) {
@@ -292,7 +292,7 @@ func TestARemovedDeviceConnectsOnceBack(t *testing.T) {
 			writeFile(t, c.MapPath(), s.buildWithout(t, 1, s.b), 0o600)
 		}})
 		ctx := context.Background()
-		if st := b.node.Status(); !st.Removed || st.Mode != ModeDevice {
+		if st := b.node.Status(); !st.Removed || st.ClosedOff() {
 			t.Fatalf("status %+v", st)
 		}
 		if err := b.node.Connect(ctx); err != nil {
@@ -303,7 +303,7 @@ func TestARemovedDeviceConnectsOnceBack(t *testing.T) {
 		}
 		b.maps <- s.build(t, 2)
 		st := b.tunnel(t, ConnectionRunning)
-		if st.Mode != ModeDevice || st.Removed || st.MapVersion != 2 {
+		if st.ClosedOff() || st.Removed || st.MapVersion != 2 {
 			t.Fatalf("status %+v", st)
 		}
 		b4, _ := overlay(2)
@@ -494,13 +494,13 @@ func TestAServerRefusesConnect(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, f := range []func(context.Context) error{n.Connect, n.Disconnect} {
-		if err := f(context.Background()); !errors.Is(err, ErrServerMode) {
-			t.Fatalf("got %v, want ErrServerMode", err)
+		if err := f(context.Background()); !errors.Is(err, ErrClosedOff) {
+			t.Fatalf("got %v, want ErrClosedOff", err)
 		}
 	}
 	// Not running, it reads like a device not running.
-	if st := n.Status(); st.Connection != ConnectionStopped || st.Mode != ModeServer {
-		t.Fatalf("tunnel %v, mode %v; want %v, %v", st.Connection, st.Mode, ConnectionStopped, ModeServer)
+	if st := n.Status(); st.Connection != ConnectionStopped || !st.ClosedOff() {
+		t.Fatalf("connection %v, closed off %v; want %v, closed off", st.Connection, st.ClosedOff(), ConnectionStopped)
 	}
 }
 
@@ -518,7 +518,7 @@ func (stubWorkerReporter) Egress() supervisor.EgressInfo        { return supervi
 func TestWorkerLastExitInStatus(t *testing.T) {
 	space := netmap.SpaceID{0x01}
 	st := (&report{
-		mode: ModeServer,
+		isolation: supervisor.IsolationContainer,
 		workers: stubWorkerReporter{workers: []supervisor.WorkerInfo{{Space: space, Ready: false, Starts: 1,
 			LastExit: "start: no such file", LastExitReason: supervisor.ExitSpawnFailed}}},
 	}).status()
@@ -558,7 +558,7 @@ func TestAServersDataPlaneIsItsWorkersReport(t *testing.T) {
 		if tc.report != nil {
 			sup.reports = map[netmap.SpaceID][]byte{tc.space: tc.report}
 		}
-		st := (&report{mode: ModeServer, space: own, workers: sup}).status()
+		st := (&report{isolation: supervisor.IsolationContainer, space: own, workers: sup}).status()
 		mtu := 0
 		if st.DataPlane != nil {
 			mtu = st.DataPlane.MTU
@@ -587,7 +587,7 @@ func TestAWorkersReportKeepsEverythingItSays(t *testing.T) {
 	}
 	space := netmap.SpaceID{1}
 	sup := stubWorkerReporter{workers: []supervisor.WorkerInfo{{Space: space, Ready: true}}, reports: map[netmap.SpaceID][]byte{space: b}}
-	if got := (&report{mode: ModeServer, space: space, workers: sup}).status().DataPlane; !reflect.DeepEqual(got, &want) {
+	if got := (&report{isolation: supervisor.IsolationContainer, space: space, workers: sup}).status().DataPlane; !reflect.DeepEqual(got, &want) {
 		t.Errorf("got  %+v\nwant %+v", got, want)
 	}
 }
@@ -613,7 +613,7 @@ func TestReachCountsTheRelaysThatAnswer(t *testing.T) {
 		"through one without name": {device(true, true, relay2), &Reach{2, 2, relay2.String()}},
 		"none answers":             {device(false, false, netmap.NodeID{}), &Reach{0, 2, ""}},
 		"none dialed out yet":      {Status{Connection: ConnectionRunning, DataPlane: &dataplane.Status{}}, &Reach{}},
-		"only the overlay routed":  {Status{Connection: ConnectionRunning, RouteScope: routetable.RouteScopeLAN, DataPlane: device(true, true, relay1).DataPlane}, &Reach{2, 2, ""}},
+		"only the overlay routed":  {Status{Connection: ConnectionRunning, Mode: routetable.ModeLAN, DataPlane: device(true, true, relay1).DataPlane}, &Reach{2, 2, ""}},
 		"another device in reach": {func() Status {
 			st := device(false, true, relay2)
 			st.DataPlane.Neighbors = append(st.DataPlane.Neighbors, path.NeighborStatus{Node: path.NodeID{9}, Up: true})
@@ -621,7 +621,7 @@ func TestReachCountsTheRelaysThatAnswer(t *testing.T) {
 			return st
 		}(), &Reach{1, 2, relay2.String()}},
 		"stopped":                {Status{Connection: ConnectionStopped}, nil},
-		"a server's come and go": {Status{Mode: ModeServer, DataPlane: device(true, true, relay1).DataPlane}, nil},
+		"a server's come and go": {Status{Isolation: supervisor.IsolationContainer, DataPlane: device(true, true, relay1).DataPlane}, nil},
 	} {
 		if got := tc.st.Reach(); !reflect.DeepEqual(got, tc.want) {
 			t.Errorf("%s: %+v, want %+v", name, got, tc.want)
@@ -632,7 +632,7 @@ func TestReachCountsTheRelaysThatAnswer(t *testing.T) {
 func TestWhatSleepsIsNoRelayNorDown(t *testing.T) {
 	relay, phone := netmap.NodeID{1}, netmap.NodeID{2}
 	s := netmap.Section{Peers: []netmap.Peer{{ID: relay}, {ID: phone, Sleeps: true}}, Links: []netmap.Link{{Peer: phone}, {Peer: relay}}}
-	if got := relays(s, nil); len(got) != 1 || got[0].ID != relay {
+	if got := entryNodes(s, nil); len(got) != 1 || got[0].ID != relay {
 		t.Errorf("relays %+v", got)
 	}
 	down := []path.NeighborStatus{{Node: path.NodeID(phone)}, {Node: path.NodeID(relay)}}
@@ -703,18 +703,18 @@ func TestHealth(t *testing.T) {
 		{"a rule naming a chain the device doesn't have", Status{Connection: ConnectionRunning, DataPlane: &dataplane.Status{
 			Rules: dataplane.RuleStatus{Skipped: []rules.Skip{{Origin: rules.OriginLocal, Reason: rules.ReasonNoChain}}}}},
 			Health{HealthDegraded, []Problem{ProblemRuleChain}}},
-		{"the same with only the overlay routed", Status{Connection: ConnectionRunning, RouteScope: routetable.RouteScopeLAN, DataPlane: &dataplane.Status{
+		{"the same with only the overlay routed", Status{Connection: ConnectionRunning, Mode: routetable.ModeLAN, DataPlane: &dataplane.Status{
 			Rules: dataplane.RuleStatus{Skipped: []rules.Skip{{Origin: rules.OriginLocal, Reason: rules.ReasonNoChain}}}}}, Health{}},
 		{"server", Status{Connection: ConnectionServing, Workers: []WorkerStatus{{Ready: true, Starts: 1}}}, Health{}},
 		{"server worker down", Status{Connection: ConnectionServing, Workers: []WorkerStatus{{Ready: true, Starts: 3}, {}},
 			PublicListeners: []PublicListenerStatus{{Refused: 1}}},
 			Health{HealthDown, []Problem{ProblemWorkerDown, ProblemWorkerRestarts, ProblemLinksRefused}}},
-		{"server with a device off", Status{Mode: ModeServer, Connection: ConnectionServing, DataPlane: &dataplane.Status{Neighbors: []path.NeighborStatus{up, down}}}, Health{}},
-		{"server whose worker can't apply the map", Status{Mode: ModeServer, Connection: ConnectionServing, DataPlane: &dataplane.Status{LastApplyError: dataplane.StepRouter}},
+		{"server with a device off", Status{Isolation: supervisor.IsolationContainer, Connection: ConnectionServing, DataPlane: &dataplane.Status{Neighbors: []path.NeighborStatus{up, down}}}, Health{}},
+		{"server whose worker can't apply the map", Status{Isolation: supervisor.IsolationContainer, Connection: ConnectionServing, DataPlane: &dataplane.Status{LastApplyError: dataplane.StepRouter}},
 			Health{HealthDegraded, []Problem{ProblemApplyFailed}}},
 		{"most names unanswered", Status{Connection: ConnectionRunning, DataPlane: &dataplane.Status{NamesUnanswered: true}},
 			Health{HealthDegraded, []Problem{ProblemDNSNoAnswer}}},
-		{"server whose worker's names are mostly unanswered", Status{Mode: ModeServer, Connection: ConnectionServing, DataPlane: &dataplane.Status{NamesUnanswered: true}},
+		{"server whose worker's names are mostly unanswered", Status{Isolation: supervisor.IsolationContainer, Connection: ConnectionServing, DataPlane: &dataplane.Status{NamesUnanswered: true}},
 			Health{HealthDegraded, []Problem{ProblemDNSNoAnswer}}},
 		{"server whose egress interface is down", Status{Connection: ConnectionServing, Egress: &supervisor.EgressInfo{Interface: "exit0", Err: supervisor.EgressInterfaceDown}},
 			Health{HealthDegraded, []Problem{ProblemEgressInterface}}},
@@ -803,7 +803,7 @@ func TestSplitTunnelIsStoredByTheService(t *testing.T) {
 		}
 		wantSplitTunnel(t, b.node, "space")
 		// A server has no rules of its own.
-		if a, err := Prepare(serverConfig(s.nodeDir(t, s.a, 1)), Logs{}, testPlatform()); err != nil || !errors.Is(a.SetSplitTunnel(ctx, "off"), ErrServerMode) {
+		if a, err := Prepare(serverConfig(s.nodeDir(t, s.a, 1)), Logs{}, testPlatform()); err != nil || !errors.Is(a.SetSplitTunnel(ctx, "off"), ErrClosedOff) {
 			t.Fatalf("server: %v", err)
 		}
 	})
@@ -1420,7 +1420,6 @@ func TestADeviceStartingDisconnectedNeedsTheAPI(t *testing.T) {
 	if _, err := Prepare(cfg, Logs{}, testPlatform()); err == nil || !strings.Contains(err.Error(), "local API") {
 		t.Fatalf("got %v", err)
 	}
-	cfg.Mode = ModeDevice
 	if err := cfg.Validate(); err == nil {
 		t.Fatal("Check took it")
 	}
@@ -1446,33 +1445,32 @@ func (h *hostTouches) count(plat *Platform) {
 	plat.RestoreDNS = func() error { h.n.Add(1); return nil }
 }
 
-// On the built-in defaults, a node whose map
-// makes it an exit (and a server devices link to) runs in device mode,
-// which runs no server's section (PRD A4): it opens no listener, so the
+// On the built-in defaults, a node whose map turns on ingress and egress, with a
+// listener, doesn't run closed off, so it runs nothing of that map (PRD A4): it opens no listener, so the
 // device that links to it gets no link and nothing is relayed or
 // forwarded, and it leaves the host alone: no TUN, route, resolver or
 // clean-up. Its status and log say why and what to set.
-func TestAServerWithNoModeSetRunsNothing(t *testing.T) {
+func TestANodeAskedToServeWithoutIsolationRunsNothing(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := newTestSpace(t)
 		net, reg := memoryRegistry(t)
 		var host hostTouches
 		a := startDevice(t, s, reg, true, deviceOpt{prepare: func(c *Config, plat *Platform) {
 			dir := s.nodeDir(t, s.a, 1)
-			writeFile(t, located(dir).MapPath(), s.buildEditing(t, 1, s.a, func(sec *netmap.Section) { sec.Node.AllowEgress = true }), 0o600)
+			writeFile(t, located(dir).MapPath(), s.buildEditing(t, 1, s.a, func(sec *netmap.Section) { sec.Node.Egress = true }), 0o600)
 			loaded := DefaultConfig()
 			at := located(dir)
 			loaded.ConfigPath, loaded.NoConfig = at.ConfigPath, true
 			if err := ApplySettings(&loaded, configFlags(t)); err != nil {
 				t.Fatal(err)
 			}
-			c.DataDir, c.Mode = at.DataDir, loaded.Mode
+			c.DataDir, c.Isolation = at.DataDir, loaded.Isolation
 			host.count(plat)
 		}})
 		var st Status
-		soon(t, func() bool { st = a.node.Status(); return st.ModeMismatch })
-		if h := st.Health(); st.Mode != ModeDevice || st.DataPlane != nil || st.Listeners != 0 || st.Removed ||
-			h.Level != HealthDown || !slices.Equal(h.Problems, []Problem{ProblemModeMismatch}) {
+		soon(t, func() bool { st = a.node.Status(); return st.IsolationMismatch })
+		if h := st.Health(); st.ClosedOff() || st.DataPlane != nil || st.Listeners != 0 || st.Removed ||
+			h.Level != HealthDown || !slices.Equal(h.Problems, []Problem{ProblemIsolationMismatch}) {
 			t.Fatalf("status %+v, health %+v", st, h)
 		}
 		soon(t, func() bool { return strings.Contains(a.log.String(), `in config.json and restart`) })
@@ -1493,7 +1491,7 @@ func TestAServerWithNoModeSetRunsNothing(t *testing.T) {
 }
 
 // A device the map makes a server stops its data plane, as on a removal,
-// says so (mode_mismatch) and what to set, and starts again once the map makes it a device again.
+// says so (isolation_mismatch) and what to set, and starts again once the map asks for a device again.
 func TestADeviceTheMapMakesAServerStops(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := newTestSpace(t)
@@ -1501,11 +1499,11 @@ func TestADeviceTheMapMakesAServerStops(t *testing.T) {
 		startNode(t, reg, s.a, s.verified(t, 1))
 		b := startDevice(t, s, reg, true)
 		b.tunnel(t, ConnectionRunning)
-		b.maps <- s.buildBoth(t, 2, func(a, b *netmap.Section) { b.Node.Kind, a.Inbound[0].PeerKind = netmap.NodeServer, netmap.NodeServer })
+		b.maps <- s.buildBoth(t, 2, bRelays)
 		var st Status
-		soon(t, func() bool { st = b.node.Status(); return st.ModeMismatch })
+		soon(t, func() bool { st = b.node.Status(); return st.IsolationMismatch })
 		if h := st.Health(); st.DataPlane != nil || st.Listeners != 0 || st.Connection != ConnectionRemoved || st.MapVersion != 2 ||
-			!slices.Equal(h.Problems, []Problem{ProblemModeMismatch}) {
+			!slices.Equal(h.Problems, []Problem{ProblemIsolationMismatch}) {
 			t.Fatalf("status %+v, health %+v", st, h)
 		}
 		if !strings.Contains(b.log.String(), `in config.json and restart`) {
@@ -1513,14 +1511,14 @@ func TestADeviceTheMapMakesAServerStops(t *testing.T) {
 		}
 		b.maps <- s.build(t, 3)
 		st = b.tunnel(t, ConnectionRunning)
-		if st.ModeMismatch || st.DataPlane == nil || slices.Contains(st.Health().Problems, ProblemModeMismatch) {
+		if st.IsolationMismatch || st.DataPlane == nil || slices.Contains(st.Health().Problems, ProblemIsolationMismatch) {
 			t.Fatalf("status %+v", st)
 		}
 	})
 }
 
-// A device-mode node that starts on a map making it a server runs once a
-// map makes it a device, and only then puts back what a crashed run left
+// A node without isolation that starts on a map asking for what needs it runs once a
+// map doesn't, and only then puts back what a crashed run left
 // on the host, once: the resolver configuration, and the routing when it
 // starts disconnected (connecting takes that over).
 func TestADeviceStartedAsAServerRunsOnceTheMapMakesItADevice(t *testing.T) {
@@ -1540,7 +1538,7 @@ func TestADeviceStartedAsAServerRunsOnceTheMapMakesItADevice(t *testing.T) {
 				var restored, overlayCut, tableCut atomic.Int32
 				b := startDevice(t, s, reg, tc.connect, deviceOpt{prepare: func(c *Config, plat *Platform) {
 					writeFile(t, c.MapPath(), s.buildBoth(t, 1, func(a, b *netmap.Section) {
-						b.Node.Kind, a.Inbound[0].PeerKind = netmap.NodeServer, netmap.NodeServer
+						bRelays(a, b)
 					}), 0o600)
 					plat.RestoreDNS = func() error { restored.Add(1); return nil }
 					plat.ClearConfig = func(o netcfg.Owner) error {
@@ -1551,7 +1549,7 @@ func TestADeviceStartedAsAServerRunsOnceTheMapMakesItADevice(t *testing.T) {
 					}
 					plat.ClearRouteTable = func(routetable.Guard) error { tableCut.Add(1); return nil }
 				}})
-				soon(t, func() bool { return b.node.Status().ModeMismatch })
+				soon(t, func() bool { return b.node.Status().IsolationMismatch })
 				if n := restored.Load() + overlayCut.Load() + tableCut.Load(); n != 0 {
 					t.Fatalf("the host was touched %d times while mismatched", n)
 				}
@@ -1559,7 +1557,7 @@ func TestADeviceStartedAsAServerRunsOnceTheMapMakesItADevice(t *testing.T) {
 				b.maps <- s.build(t, 2)
 				var st Status
 				soon(t, func() bool { st = b.node.Status(); return st.MapVersion == 2 && st.Connection == tc.want })
-				if st.ModeMismatch || slices.Contains(st.Health().Problems, ProblemModeMismatch) {
+				if st.IsolationMismatch || slices.Contains(st.Health().Problems, ProblemIsolationMismatch) {
 					t.Fatalf("status %+v", st)
 				}
 				if tc.connect && st.DataPlane == nil {

@@ -261,13 +261,13 @@ func TestWorkerConfigRoundTrip(t *testing.T) {
 	}
 }
 
-// A map from a reader-1 builder stops a start, which says how to move the
-// node across; a running node refuses it without that advice: it keeps its
-// map and needs only one from a current builder.
-func TestAReaderOneMapIsRefused(t *testing.T) {
-	const refused, advice = "map version 2: netmap: unsupported map format: section from a reader-1 builder", "stop the node, replace the binary and the map together"
+// A map of an older format, from before the switches, stops a start, which says how to
+// move the node across; a running node refuses it without that advice: it keeps its map
+// and needs only one from a current builder.
+func TestAMapOfAnOlderFormatIsRefused(t *testing.T) {
+	const refused, advice = "netmap: unsupported map format: format 1, this node reads 2", "stop the node, replace the binary and the map together"
 	s := newTestSpace(t)
-	env := s.buildReaderOne(t, 2, s.b)
+	env := s.buildFormatOne(t, 2)
 
 	dir := s.nodeDir(t, s.b, 1)
 	writeFile(t, located(dir).MapPath(), env, 0o600)

@@ -50,11 +50,11 @@ func TestTheEgressRefusesWhatTheIsolationDropsUnlessAllowed(t *testing.T) {
 }
 
 // The addresses the refusal hint never suggests opening with
-// server.egress.private_prefixes: the metadata services (each routed its own way, none
+// egress.private_prefixes: the metadata services (each routed its own way, none
 // of them link-local), the never-routable ranges, and the local ones.
 // Nothing stops a node's owner from allowing any of them anyway; the test
 // only pins what the hint suggests. A private network stays openable by
-// server.egress.private_prefixes.
+// egress.private_prefixes.
 func TestEgressNotWorthAllowing(t *testing.T) {
 	for _, a := range []string{
 		"fd00:ec2::254", "168.63.129.16", "100.100.100.200",

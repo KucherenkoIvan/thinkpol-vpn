@@ -179,7 +179,7 @@ func TestDNSFollowsTheRules(t *testing.T) {
 }
 
 // TestDNSFollowsTheRulesOnAServerExit is the R4 leak check with the exit
-// running as a server: its resolver asks its upstream on the internet
+// running closed off: its resolver asks its upstream on the internet
 // node, and the foreign resolver sees the queries from the exit's own
 // address. device-a resolves tunnel-bound names through it and leaks
 // nothing; the domestic resolver is never asked a tunnel or overlay name.
@@ -277,7 +277,7 @@ func TestASilentUpstreamDoesNotStopNames(t *testing.T) {
 	space, v1 := buildDNSMap(t, inet, server, devA)
 	s4, _ := space.overlay(1)
 	a4, _ := space.overlay(2)
-	configure(t, server, fmt.Sprintf(`{"server": {"egress": {"dns_upstream": ["%s:5353", "%[1]s:5354"]}}}`, inetIP),
+	configure(t, server, fmt.Sprintf(`{"egress": {"dns_upstream": ["%s:5353", "%[1]s:5354"]}}`, inetIP),
 		egressTo(netip.PrefixFrom(inetIP, 24).Masked()))
 	exit := startUp(t, server)
 	waitLog(t, exit, workerApplied(v1))

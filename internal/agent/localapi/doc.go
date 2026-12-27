@@ -8,7 +8,7 @@
 // # What it serves
 //
 //   - GetStatus, and WatchStatus as a stream: the node's mode and
-//     tunnel, which of a device's relays answer, its space and map
+//     tunnel, which of its entry nodes answer, its space and map
 //     version, whether it was removed from the space, its health and
 //     problems, its split tunnel and connect-on-boot (the JSON schema's
 //     version is the CLI's, in its JSON only: "JSON" below); a running
@@ -22,8 +22,8 @@
 //     ([agent.Node.Quit]).
 //   - ListSpaces: the enrolled spaces (one per node until a device enrolls
 //     in several, TP-049).
-//   - SetSplitTunnel, SetRouteScope, SetExit, SetAddressRules and SetTransports:
-//     what goes into the tunnel, and by what ([agent.Node.SetRouteScope],
+//   - SetSplitTunnel, SetMode, SetExit, SetAddressRules and SetTransports:
+//     what goes into the tunnel, and by what ([agent.Node.SetMode],
 //     [agent.Node.SetAddressRules]).
 //   - TailLogs: the agent's in-memory log, its last lines and then, if
 //     asked, what follows.
@@ -46,7 +46,7 @@
 // ([agent.ConnectRecord]). A server
 // serves its spaces whenever it runs: it reports its workers and public
 // listeners and refuses Connect, Disconnect, Quit, SetSplitTunnel,
-// SetRouteScope, SetExit, SetAddressRules, SetTransports, SetConnectOnBoot,
+// SetMode, SetExit, SetAddressRules, SetTransports, SetConnectOnBoot,
 // SetKillSwitch and SetAllowLocalNetwork.
 //
 // SetKillSwitch and SetAllowLocalNetwork set a device's kill switch toggles
@@ -118,7 +118,7 @@
 // the service's own user may do everything; members of the group see the
 // status and the spaces, control the node (Connect, Disconnect, Quit), join a space where
 // the machine is in none (Join, WatchJoin, StopJoin), set the member's toggles
-// (SetSplitTunnel, SetRouteScope, SetExit, SetAddressRules, SetTransports,
+// (SetSplitTunnel, SetMode, SetExit, SetAddressRules, SetTransports,
 // SetConnectOnBoot, SetKillSwitch, SetAllowLocalNetwork), hand in a map,
 // watch servers and take the diagnostics without their host parts; the
 // log is root's only, because its debug lines may quote the map. A call
@@ -375,8 +375,8 @@
 //     older than the CLI, a field that service never sends reads as its
 //     zero value under the CLI's version;
 //   - an enum value in lower snake_case without its type's prefix, as the
-//     text view spells it: `running`, `device`, `ok`, not protojson's
-//     `CONNECTION_STATE_RUNNING`, `MODE_DEVICE`, `HEALTH_LEVEL_OK`; the zero
+//     text view spells it: `running`, `tunnel`, `ok`, not protojson's
+//     `CONNECTION_STATE_RUNNING`, `MODE_TUNNEL`, `HEALTH_LEVEL_OK`; the zero
 //     value is `unspecified`. Every enum field the schema has is spelled
 //     so, nested, in a list or as a map's value, so a new enum follows it
 //     with no code. A value the CLI's schema doesn't know (a newer
@@ -402,12 +402,15 @@
 // bump. Counters' names (`data_plane.counters`) may come and go: a reader
 // takes a missing one as 0. A link's `diag` keys are its transport's:
 // renaming a built-in transport's key bumps it, adding one doesn't.
-// Version 7 renamed `tunnel` to `connection`, `programs` to `plugins`,
+// Version 8 renamed `route_scope` to `mode` and put `isolation` where `mode` was,
+// renamed `relays` and `relays_up` to `entry_nodes` and `entry_nodes_up`, and the
+// problems `mode_mismatch` and `role_not_allowed` to `isolation_mismatch` and
+// `switch_not_allowed`; version 7 renamed `tunnel` to `connection`, `programs` to `plugins`,
 // `kill_switch.allow_lan` and `lan_subnets` to `allow_local_network` and
 // `local_network_subnets`, a public listener's `rejected` and
 // `links_rejected` to `refused` and `links_refused`, in health
 // `programs_down` to `plugins_down` and `not_allowed` to `rejected`,
-// `route_scope`'s values to `tunnel` and `lan`, and the problems
+// `mode`'s values to `tunnel` and `lan`, and the problems
 // `transport_program_down` and `exit_no_handshake` to `transport_plugin_down`
 // and `exit_node_no_handshake`; version 6 renamed `rule_preset` and `rule_preset_unavailable` to
 // `split_tunnel` and `split_tunnel_unavailable`, with new values (and the

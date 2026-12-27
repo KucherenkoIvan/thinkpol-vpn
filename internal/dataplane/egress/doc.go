@@ -2,7 +2,7 @@
 // uplink the root namespace's default routes use, and the families it
 // carries. Linux-only, and not on Android.
 //
-// # Egress on a server
+// # Egress
 //
 // A node whose section allows egress is its space's exit through Linux's
 // own forwarding and nftables NAT (masquerade, NAT66 for IPv6), in two
@@ -11,11 +11,11 @@
 // masquerades the transit ranges out of the uplink to the node's public
 // address. Both are the supervisor's tables (package supervisor, under
 // "Egress"). Only a worker is an exit node: its engine writes what peers send
-// for the internet to its TUN (dataplane.EngineConfig.Forward makes the
+// for the internet to its TUN (dataplane.EngineConfig.ClosedOff makes the
 // overlay device one of router.Table's Forward egresses, relaxing the
 // Local check for destinations outside the overlay networks; other overlay
-// destinations are still dropped), while a node in device mode never sets
-// Forward and never forwards, whatever its section says. A userspace
+// destinations are still dropped), while a node that isn't closed off never
+// sets ClosedOff and never forwards, whatever its section says. A userspace
 // TCP/IP stack is a later alternative.
 //
 // # The uplink
@@ -33,7 +33,7 @@
 // # A named interface
 //
 // [FindInterface] takes the way out the server's owner named instead
-// (`server.egress.interface`), such as a VPN provider's WireGuard device. It
+// (`egress.interface`), such as a VPN provider's WireGuard device. It
 // must be up, point-to-point or without ARP (a default route on it needs no
 // gateway), and have an address; its families are its addresses', private and
 // unique local ones included. The members' traffic then leaves by it, and the

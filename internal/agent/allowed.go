@@ -33,16 +33,16 @@ func (a Allowed) narrow(s netmap.Section) (netmap.Section, []Rejected) {
 			out = append(out, l)
 		}
 	}
-	role := func(name string, asked *bool, allowed bool) {
+	turn := func(name string, asked *bool, allowed bool) {
 		if *asked && !allowed {
 			*asked = false
-			leave(ProblemRoleNotAllowed, name)
+			leave(ProblemSwitchNotAllowed, name)
 		}
 	}
-	role("ingress", &s.Node.AllowIngress, a.Ingress)
-	role("relay", &s.Node.AllowRelay, a.Relay)
-	role("egress", &s.Node.AllowEgress, a.Egress)
-	if !s.Node.AllowRelay {
+	turn("ingress", &s.Node.Ingress, a.Ingress)
+	turn("relay", &s.Node.Relay, a.Relay)
+	turn("egress", &s.Node.Egress, a.Egress)
+	if !s.Node.Relay {
 		s.Routes = nil
 	}
 
@@ -79,8 +79,12 @@ func (a Allowed) narrow(s netmap.Section) (netmap.Section, []Rejected) {
 	return s, out
 }
 
-// modeMismatch: a device never runs a server's section (PRD A4), nor a server a
-// device's. Kind 0 is a node the map has no section for.
-func modeMismatch(mode Mode, kind netmap.NodeKind) bool {
-	return mode == ModeDevice && kind == netmap.NodeServer || mode == ModeServer && kind == netmap.NodeDevice
+// isolationMismatch: s is not for a node that runs closed off, or doesn't, as this one
+// (PRD A4). Ask before narrow cuts what config.json doesn't allow: a map that asks a
+// member's machine to serve is a mistake to say, not one to run the rest of.
+func isolationMismatch(closedOff bool, s netmap.Section) bool {
+	if closedOff {
+		return s.Node.LANOrTunnel()
+	}
+	return s.Node.Relay || s.Node.Egress || len(s.Node.Listeners) > 0
 }

@@ -352,7 +352,7 @@ func (h *fakeHost) installer(sys System) (Installer, *bytes.Buffer) {
 	var out bytes.Buffer
 	return Installer{
 		rename: h.rename, remove: h.remove,
-		Root: h.root, System: h.system(sys), Run: h.run, Executable: exe, Prepare: func(*agent.ConfigInit) (agent.Mode, string, error) { return agent.ModeDevice, "", nil },
+		Root: h.root, System: h.system(sys), Run: h.run, Executable: exe, Prepare: func(*agent.ConfigInit) (bool, string, error) { return false, "", nil },
 		CrashTrace: testCrashTrace,
 		LockHost:   h.lock,
 		ClearHost: func() ([]string, error) {
@@ -786,7 +786,7 @@ func TestLaunchdWaitsForTheDaemonToGo(t *testing.T) {
 func TestInstallRefusesBeforeChangingAnything(t *testing.T) {
 	for name, change := range map[string]func(*fakeHost, *Installer){
 		"a node that can't run": func(_ *fakeHost, in *Installer) {
-			in.Prepare = func(*agent.ConfigInit) (agent.Mode, string, error) { return "", "", errors.New("no node.key") }
+			in.Prepare = func(*agent.ConfigInit) (bool, string, error) { return false, "", errors.New("no node.key") }
 		},
 		"a host without systemd": func(h *fakeHost, _ *Installer) {
 			if err := os.Remove(filepath.Join(h.root, "run/systemd/system")); err != nil {
@@ -956,7 +956,7 @@ func TestOnlyADevicesDefinitionKeepsACrashTrace(t *testing.T) {
 				t.Fatal(err)
 			}
 			h.crashOnStop = true
-			in.Prepare = func(*agent.ConfigInit) (agent.Mode, string, error) { return agent.ModeServer, "", nil }
+			in.Prepare = func(*agent.ConfigInit) (bool, string, error) { return true, "", nil }
 			if err := in.Install(ctx, Options{}); err != nil {
 				t.Fatal(err)
 			}
@@ -972,7 +972,7 @@ func TestOnlyADevicesDefinitionKeepsACrashTrace(t *testing.T) {
 			}
 			h.crashOnStop = false
 
-			in.Prepare = func(*agent.ConfigInit) (agent.Mode, string, error) { return agent.ModeDevice, "", nil }
+			in.Prepare = func(*agent.ConfigInit) (bool, string, error) { return false, "", nil }
 			out.Reset()
 			if err := in.Install(ctx, Options{}); err != nil {
 				t.Fatal(err)
@@ -984,38 +984,34 @@ func TestOnlyADevicesDefinitionKeepsACrashTrace(t *testing.T) {
 	}
 }
 
-// A server that config.json isolates by its container, said or by default,
+// A node that config.json isolates by its container
 // is refused before anything changes: the host's service manager never
 // runs it in one. The installed service stays as it was.
-func TestInstallRefusesAServerOfAContainer(t *testing.T) {
-	for name, isolation := range map[string]string{"said": `"isolation": "container", `, "by default": ""} {
-		t.Run(name, func(t *testing.T) {
-			h := newFakeHost(t)
-			in, _ := h.installer(Systemd{})
-			ctx := context.Background()
-			if err := in.Install(ctx, Options{}); err != nil {
-				t.Fatal(err)
-			}
-			unit := h.unitRunning
-			dir := trusteddirtest.TempDir(t)
-			cfg := agent.Config{ConfigPath: filepath.Join(dir, agent.ConfigFile), DataDir: dir, CacheDir: dir}
-			file := `{"mode": "server", "server": {` + isolation + `"relay": {}}, "transports": {"udp": {}}}`
-			if err := os.WriteFile(cfg.ConfigPath, []byte(file), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			in.Prepare = func(init *agent.ConfigInit) (agent.Mode, string, error) { return agent.PrepareService(cfg, init) }
-			in.Run = func(_ context.Context, tool string, args ...string) (string, error) {
-				t.Errorf("ran %s %v", tool, args)
-				return "", nil
-			}
-			err := in.Install(ctx, Options{User: "alice"})
-			if err == nil || !strings.Contains(err.Error(), `key "server.isolation"`) {
-				t.Errorf("install: %v, want the isolation refused", err)
-			}
-			if now, _, _ := h.file(UnitPath); !bytes.Equal(now, unit) || !bytes.Equal(h.unitRunning, unit) {
-				t.Errorf("the installed service changed: on disk\n%s\nrunning\n%s", now, h.unitRunning)
-			}
-		})
+func TestInstallRefusesANodeOfAContainer(t *testing.T) {
+	h := newFakeHost(t)
+	in, _ := h.installer(Systemd{})
+	ctx := context.Background()
+	if err := in.Install(ctx, Options{}); err != nil {
+		t.Fatal(err)
+	}
+	unit := h.unitRunning
+	dir := trusteddirtest.TempDir(t)
+	cfg := agent.Config{ConfigPath: filepath.Join(dir, agent.ConfigFile), DataDir: dir, CacheDir: dir}
+	file := `{"isolation": "container", "relay": {}, "transports": {"udp": {}}}`
+	if err := os.WriteFile(cfg.ConfigPath, []byte(file), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	in.Prepare = func(init *agent.ConfigInit) (bool, string, error) { return agent.PrepareService(cfg, init) }
+	in.Run = func(_ context.Context, tool string, args ...string) (string, error) {
+		t.Errorf("ran %s %v", tool, args)
+		return "", nil
+	}
+	err := in.Install(ctx, Options{User: "alice"})
+	if err == nil || !strings.Contains(err.Error(), `key "isolation"`) {
+		t.Errorf("install: %v, want the isolation refused", err)
+	}
+	if now, _, _ := h.file(UnitPath); !bytes.Equal(now, unit) || !bytes.Equal(h.unitRunning, unit) {
+		t.Errorf("the installed service changed: on disk\n%s\nrunning\n%s", now, h.unitRunning)
 	}
 }
 

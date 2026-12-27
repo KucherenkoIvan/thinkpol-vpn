@@ -53,17 +53,16 @@ type DataPlane struct {
 	Log *slog.Logger
 	// StatusAttrs, if set, adds to the periodic debug status line.
 	StatusAttrs func() []any
-	// Forward makes the node its space's exit when its section allows egress:
-	// set in a server's worker, whose namespace forwards and NATs, never on a
-	// device.
-	Forward bool
+	// ClosedOff makes the node its space's exit when its section turns egress on:
+	// set in a worker, whose namespace forwards and NATs, never outside one.
+	ClosedOff bool
 	// RouteTable enforces the rules in the OS routing table (a device). The
 	// transports' sockets must then go around the TUN (TransportOptions.RoutesAll).
 	RouteTable bool
-	// RouteScope is what the route table takes into the TUN. With
-	// RouteScopeLAN there is no leak guard, every name outside the space
+	// Mode is what the route table takes into the TUN. With
+	// ModeLAN there is no leak guard, every name outside the space
 	// resolves direct, and the direct upstreams' sockets aren't marked or bound.
-	RouteScope routetable.RouteScope
+	Mode routetable.Mode
 	// Blobs, if set, holds and fetches the lists the map names. ServeBlobs (a
 	// server's worker) also serves them, and holds the header's whole set to
 	// pass on.
@@ -170,22 +169,20 @@ func RunDataPlane(ctx context.Context, dp DataPlane) error {
 	if err != nil {
 		return err
 	}
-	mode := ModeServer
-	if dp.Device != nil {
-		mode = ModeDevice
-	}
+	closedOff := dp.Device == nil
+	mismatch := isolationMismatch(closedOff, section)
 	section, rejected := dp.Allowed.narrow(section)
 	r := &runner{
 		dp: dp, maps: dp.Maps, conn: dp.conn, guard: &dnsGuard{}, tun: dp.Interface,
 		follow: mapFollower{
 			log: dp.Log, keys: dp.Keys, report: dp.report, cur: dp.Map, section: section,
 			removedMsg: "the data plane stops until a map includes it again",
-			allowed:    dp.Allowed, rejected: rejected, mode: mode,
+			allowed:    dp.Allowed, rejected: rejected, closedOff: closedOff, mismatch: mismatch,
 		},
 	}
-	if r.follow.check(); r.follow.mismatch {
+	if r.follow.say(false); mismatch {
 		// Node.run waits these out (awaitSection) before it gets here.
-		return fmt.Errorf("agent: %s mode runs no %s's section", mode, section.Node.Kind)
+		return errors.New("agent: the section doesn't fit how this node runs")
 	}
 	if dp.Blobs != nil {
 		r.blobsChanged = dp.Blobs.Subscribe()
@@ -223,7 +220,7 @@ type connectRequest struct {
 	done chan<- error
 }
 
-// rulesRequest changes a device's own rules, its route scope or, with relay,
+// rulesRequest changes a device's own rules, its mode or, with entry,
 // which of its transports are tried, if any. The goroutine that runs the device calls
 // take once it has the request (a stopped node's caller calls it instead): take
 // stores the choice and returns what the device now runs with, or fails having
@@ -231,7 +228,7 @@ type connectRequest struct {
 // said.
 type rulesRequest struct {
 	take  func() (DeviceSettings, error)
-	relay netmap.NodeID
+	entry netmap.NodeID
 	done  chan<- error
 }
 
@@ -285,7 +282,7 @@ const tunMTU = 1420
 
 // start fails with a *StartError, having undone what it set up, last first.
 func (r *runner) start(ctx context.Context) error {
-	r.guard.scope(r.dp.RouteScope)
+	r.guard.setMode(r.dp.Mode)
 	r.followLocalNetwork()
 	var undo undoStack
 	ports, err := r.openPorts(&undo)
@@ -375,7 +372,7 @@ func (r *runner) openPorts(undo *undoStack) (startPorts, error) {
 		// None for the node addresses alone, whose device's IPv6 goes around
 		// the tunnel.
 		guard, stale := r.dp.Device.NewGuard(), routetable.Guard(nil)
-		if r.dp.RouteScope == routetable.RouteScopeLAN {
+		if r.dp.Mode == routetable.ModeLAN {
 			guard, stale = nil, guard
 		}
 		rt, err := r.dp.Device.NewRouteTable(r.dp.Log, guard)
@@ -390,7 +387,7 @@ func (r *runner) openPorts(undo *undoStack) (startPorts, error) {
 				r.dp.Log.Warn("removing a previous run's IPv6 leak guard failed", "err", err)
 			}
 		}
-		routes := newRouteTable(rt, r.dp.RouteScope)
+		routes := newRouteTable(rt, r.dp.Mode)
 		r.dp.programUsers.follow(routes, r.dp.Log)
 		p.routes = routes
 		undo.push(func() { _ = routes.Close() })
@@ -409,7 +406,7 @@ func (r *runner) engineConfig(p startPorts, resolver *dns.Server) dataplane.Engi
 		TUN:          p.tun,
 		Path:         r.dp.tuning.path,
 		Log:          r.dp.Log,
-		Forward:      r.dp.Forward,
+		ClosedOff:    r.dp.ClosedOff,
 		Rules:        r.dp.Rules,
 		TableFault:   r.dp.tuning.tableFault,
 
@@ -417,13 +414,13 @@ func (r *runner) engineConfig(p startPorts, resolver *dns.Server) dataplane.Engi
 	}
 	cfg.Path.Links, cfg.Path.RedialInterval = r.dp.LinkOptions, r.dp.RedialInterval
 	if p.ifc != nil {
-		cfg.Interface = overlayInterface{c: p.ifc, scope: r.dp.RouteScope}
+		cfg.Interface = overlayInterface{c: p.ifc, mode: r.dp.Mode}
 	}
 	if p.routes != nil {
 		cfg.RouteTable = p.routes
 	}
 	if resolver != nil {
-		cfg.DNS = dnsResolver{s: resolver, listen: r.dp.tuning.dnsListen, scope: r.dp.RouteScope}
+		cfg.DNS = dnsResolver{s: resolver, listen: r.dp.tuning.dnsListen, mode: r.dp.Mode}
 	}
 	if b := r.dp.Blobs; b != nil {
 		cfg.Path.OnUp = b.AskAgain
@@ -624,11 +621,11 @@ func (r *runner) takeRules(ctx context.Context, req rulesRequest) error {
 	s.Rules.LocalNetwork = r.dp.Rules.LocalNetwork
 	r.dp.Rules, r.dp.Transports = s.Rules, s.Transports
 	switch {
-	case s.RouteScope != r.dp.RouteScope:
-		err = r.changeScope(ctx, s.RouteScope)
+	case s.Mode != r.dp.Mode:
+		err = r.changeMode(ctx, s.Mode)
 	case r.engine == nil:
-	case req.relay != (netmap.NodeID{}):
-		r.apply(ctx, req.relay) // logged, retried and in the status
+	case req.entry != (netmap.NodeID{}):
+		r.apply(ctx, req.entry) // logged, retried and in the status
 	default:
 		r.dp.report.set(func(p *report) { p.switching = choiceOf(s.Rules) })
 		err = r.layOutRules()
@@ -644,13 +641,13 @@ func (r *runner) takeRules(ctx context.Context, req rulesRequest) error {
 	return err
 }
 
-// changeScope brings a data plane that is meant up down and up again. The kill
+// changeMode brings a data plane that is meant up down and up again. The kill
 // switch, whatever its toggle, refuses everything meanwhile: with the tunnel's
 // routes gone, traffic for the space's machines too would leave in the clear.
-// After a start that fails it is as meant for the new scope.
-func (r *runner) changeScope(ctx context.Context, scope routetable.RouteScope) error {
+// After a start that fails it is as meant for the new mode.
+func (r *runner) changeMode(ctx context.Context, mode routetable.Mode) error {
 	if r.conn.stopped() || r.follow.out() {
-		r.dp.RouteScope = scope
+		r.dp.Mode = mode
 		return nil
 	}
 	if r.dp.killSwitch != nil {
@@ -662,7 +659,7 @@ func (r *runner) changeScope(ctx context.Context, scope routetable.RouteScope) e
 	}
 	r.stop()
 	r.updateBlobs()
-	r.dp.RouteScope = scope
+	r.dp.Mode = mode
 	return r.startResumed(ctx)
 }
 
@@ -776,7 +773,7 @@ func (r *runner) connect(ctx context.Context, connect bool) error {
 		}
 		if r.conn.state == ConnectionRemoved {
 			if r.follow.mismatch {
-				r.dp.Log.Warn("connecting once the map makes this node a device; " + modeMismatchMsg)
+				r.dp.Log.Warn("connecting once the map fits how this node runs: " + needsIsolationMsg)
 			} else {
 				r.dp.Log.Info("connecting once a map includes this node")
 			}
@@ -889,7 +886,7 @@ func (r *runner) startResumed(ctx context.Context) error {
 }
 
 // A successful Apply also lays out rules whose layout failed (rulesPending). picked
-// is the relay whose transports were just picked, if any were.
+// is the entry node whose transports were just picked, if any were.
 func (r *runner) apply(ctx context.Context, picked netmap.NodeID) {
 	r.followP2P(r.engine)
 	if err := r.engine.ApplyPicked(ctx, r.dialed(), picked); err != nil {
@@ -968,8 +965,8 @@ func (r *runner) applied() {
 	} else {
 		attrs = append(attrs, "ipv6_off", st.IPv6Off)
 	}
-	if n := r.follow.section.Node; n.Kind == netmap.NodeServer {
-		attrs = append(attrs, serverSettings(n)...)
+	if n := r.follow.section.Node; r.follow.closedOff {
+		attrs = append(attrs, switchAttrs(n)...)
 		attrs = append(attrs, "exit", onOff(st.Exit))
 	}
 	if st.RouteTable.Enforced {
@@ -978,8 +975,8 @@ func (r *runner) applied() {
 	r.dp.Log.Info("map applied", attrs...)
 }
 
-func serverSettings(n netmap.NodeSettings) []any {
-	return []any{"ingress", onOff(n.AllowIngress), "relay", onOff(n.AllowRelay), "egress", onOff(n.AllowEgress)}
+func switchAttrs(n netmap.NodeSettings) []any {
+	return []any{"ingress", onOff(n.Ingress), "relay", onOff(n.Relay), "egress", onOff(n.Egress)}
 }
 
 func onOff(on bool) string {

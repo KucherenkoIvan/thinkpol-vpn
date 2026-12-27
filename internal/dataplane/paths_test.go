@@ -21,21 +21,20 @@ func nid(b byte) netmap.NodeID { return netmap.NodeID{b} }
 
 func pid(b byte) path.NodeID { return path.NodeID{b} }
 
-// Of the two ends of a fastest path the device picks and the server follows.
-func TestTheDevicePicksTheFastestPath(t *testing.T) {
-	for kind, want := range map[netmap.NodeKind]path.Peer{netmap.NodeDevice: {Fastest: true}, netmap.NodeServer: {Follow: true}} {
-		c := dataplane.PathConfigFrom(netmap.Section{
-			Node:    netmap.NodeSettings{ID: nid(1), Kind: kind, AllowIngress: true},
-			Inbound: []netmap.InboundLink{{Peer: nid(2), PeerKind: netmap.NodeServer}},
-			Peers:   []netmap.Peer{{ID: nid(3), Paths: []netmap.Path{{FirstHop: nid(2)}}, Fastest: true}},
-			Routes:  []netmap.Route{{Destination: nid(3), NextHops: []netmap.NodeID{nid(2)}, Follow: true}},
-		}, nil, false)
-		if len(c.Peers) != 1 || c.Peers[0].Fastest != want.Fastest || c.Peers[0].Follow != want.Follow {
-			t.Errorf("%v: peers %+v, want %+v", kind, c.Peers, want)
-		}
-		if len(c.Table.Routes) != 1 || !c.Table.Routes[0].Follow {
-			t.Errorf("%v: routes %+v, want one that follows", kind, c.Table.Routes)
-		}
+// Of the two ends of a fastest path one picks, and the other and the relays follow.
+func TestTheMapSaysWhoPicksTheFastestPath(t *testing.T) {
+	hop := []netmap.Path{{FirstHop: nid(2)}}
+	c := dataplane.PathConfigFrom(netmap.Section{
+		Node:    netmap.NodeSettings{ID: nid(1)},
+		Inbound: []netmap.InboundLink{{Peer: nid(2), WithoutIngress: true}},
+		Peers:   []netmap.Peer{{ID: nid(3), Paths: hop, Fastest: true}, {ID: nid(4), Paths: hop, Follow: true}},
+		Routes:  []netmap.Route{{Destination: nid(3), NextHops: []netmap.NodeID{nid(2)}, Follow: true}},
+	}, nil, false)
+	if len(c.Peers) != 2 || !c.Peers[0].Fastest || c.Peers[0].Follow || c.Peers[1].Fastest || !c.Peers[1].Follow {
+		t.Errorf("peers %+v", c.Peers)
+	}
+	if len(c.Table.Routes) != 1 || !c.Table.Routes[0].Follow {
+		t.Errorf("routes %+v, want one that follows", c.Table.Routes)
 	}
 }
 
@@ -46,7 +45,7 @@ func TestLinksToWhatSleepsAreOnDemand(t *testing.T) {
 	}
 	eps := []netmap.Endpoint{{Transport: "udp", Address: netip.MustParseAddrPort("192.0.2.1:4500"), Credential: bytes.Repeat([]byte{7}, udp.MinSecretSize)}}
 	c := dataplane.PathConfigFrom(netmap.Section{
-		Node:  netmap.NodeSettings{ID: nid(1), Kind: netmap.NodeDevice},
+		Node:  netmap.NodeSettings{ID: nid(1)},
 		Links: []netmap.Link{{Peer: nid(2), Endpoints: eps}, {Peer: nid(3), Endpoints: eps}, {Peer: nid(4), Endpoints: eps}},
 		Peers: []netmap.Peer{{ID: nid(2)}, {ID: nid(3), Sleeps: true}},
 	}, reg, false)
@@ -78,7 +77,7 @@ func TestPathConfigSkipsWhatItCannotUse(t *testing.T) {
 
 	const self, relay, entry, device, stranger, nowhere = 1, 2, 3, 4, 5, 6
 	s := netmap.Section{
-		Node: netmap.NodeSettings{ID: nid(self)},
+		Node: netmap.NodeSettings{ID: nid(self), Switches: netmap.Switches{Ingress: true}},
 		Links: []netmap.Link{
 			{Peer: nid(relay), Endpoints: []netmap.Endpoint{
 				with(func(e *netmap.Endpoint) { e.Transport = "carrier-pigeon" }),
@@ -170,7 +169,7 @@ func TestAnEndpointByTheEgressInterface(t *testing.T) {
 		return netmap.Endpoint{Transport: name, Address: netip.MustParseAddrPort(address), Credential: secret, ByEgressInterface: byExit}
 	}
 	s := netmap.Section{
-		Node: netmap.NodeSettings{ID: nid(1), Kind: netmap.NodeServer},
+		Node: netmap.NodeSettings{ID: nid(1)},
 		Links: []netmap.Link{{Peer: nid(2), Endpoints: []netmap.Endpoint{
 			at("192.0.2.1:7000", "pigeon", true), at("192.0.2.1:4500", "udp", true), at("192.0.2.1:4501", "udp", false),
 		}}},

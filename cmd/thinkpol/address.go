@@ -15,7 +15,7 @@ func init() {
 		args: "[-socket path] [<address or prefix> direct|tunnel|block|remove]",
 		summary: "list this device's own rules for addresses, or change one: around the tunnel (direct), through the exit in use (tunnel), or nowhere (block), " +
 			"whatever the split tunnel says; the first that matches decides, and a new one goes before those that hold it. " +
-			"Once one is set, they stand in for config.json's device.defaults.routing_rules",
+			"Once one is set, they stand in for config.json's defaults.routing_rules",
 		run: runAddress,
 	})
 }

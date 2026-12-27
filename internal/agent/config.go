@@ -14,29 +14,18 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
 )
 
-type Mode string
-
-const (
-	// ModeDevice runs one space's engine in-process, on the node's own TUN
-	// and sockets.
-	ModeDevice Mode = "device"
-	// ModeServer runs a supervisor that owns the public listeners and one
-	// sandboxed worker per space (docs/design/server-agent.md "Server agent").
-	ModeServer Mode = "server"
-)
-
 // Config is how the node is located and run (the fields with flag: and help:
 // tags, bound by config.BindFlags) and its settings, which ApplySettings
 // carries over from FileConfig, the one place they are named, bounded and
 // defaulted.
 type Config struct {
 	ConfigPath string `flag:"config" help:"the node owner's settings, config.json"`
-	DataDir    string `flag:"data" help:"the data directory: space/ (node.key, space.pub, map.bin, a server's seeds/), preferences.pb and crash-trace"`
-	CacheDir   string `flag:"cache" help:"a device's cache, fetched again when it is gone; a server keeps none"`
+	DataDir    string `flag:"data" help:"the data directory: space/ (node.key, space.pub, map.bin, seeds/ where it runs closed off), preferences.pb and crash-trace"`
+	CacheDir   string `flag:"cache" help:"the cache, fetched again when it is gone; a node that runs closed off keeps none"`
 	MapFile    string `flag:"map" help:"the map file, if not space/map.bin in the data directory"`
 	NoConfig   bool   `flag:"no-config" help:"run on the built-in defaults (mode tunnel, both transports) with no config.json; refused if there is one"`
-	// Connect is not read with Service, or on a server, which always serves
-	// its spaces.
+	// Connect is not read with Service, or by a node that runs closed off, which
+	// always serves its spaces.
 	Connect bool `flag:"connect" help:"a device connects when it starts; otherwise it waits for thinkpol connect (not read with -service)"`
 	// Service: the device keeps its connect choice for the boot
 	// (ConnectRecord), and its connect-on-boot (DeviceSettings) decides the
@@ -48,15 +37,12 @@ type Config struct {
 	// the local API.
 	APIGroup string `flag:"api-group" help:"the group whose members may use the local API besides root (on Windows, administrators)"`
 
-	// Mode is the node's own: the map's node kind never picks it (PRD A4: a
-	// node forwards nothing unless its owner runs it as a server).
-	// config.json's tunnel and lan are ModeDevice, told apart by
-	// Defaults.RouteScope.
-	Mode Mode
-	// Isolation is a server's: supervisor gives each worker namespaces of its
-	// own; container takes the container the server runs in as its one space's
-	// isolation, needing no SYS_ADMIN (docs/design/server-agent.md "Container
-	// mode").
+	// Isolation says that the node runs closed off (ClosedOff), and how: supervisor
+	// gives each worker namespaces of its own; container takes the container the
+	// agent runs in as its one space's isolation, needing no SYS_ADMIN
+	// (docs/design/server-agent.md "Container mode"). Empty: the node runs one
+	// space's engine in-process, on the machine's own TUN and sockets. The node's
+	// owner says it, never the map (PRD A4).
 	Isolation supervisor.Isolation
 	// Logs go to stderr and an in-memory ring, never to a file (PRD S2).
 	LogLevel string
@@ -93,12 +79,16 @@ type Config struct {
 	TransportOptions map[string]json.RawMessage
 	// Programs are the paths of the transports that are programs of their own.
 	Programs map[string]string
-	// Allowed are the transports and roles config.json lists.
+	// Allowed are the transports and switches config.json lists.
 	Allowed Allowed
 	// builtin: there is no config.json, and the machine is in no space yet, so
 	// it runs on the defaults until joining one writes it.
 	builtin bool
 }
+
+// ClosedOff: a supervisor owns the public listeners and runs one sandboxed worker per
+// space (docs/design/server-agent.md "Server agent"), and the node only serves.
+func (c Config) ClosedOff() bool { return c.Isolation != "" }
 
 func DefaultConfig() Config {
 	return Config{ConfigPath: DefaultConfigPath, DataDir: DefaultDataDir, CacheDir: DefaultCacheDir, Connect: true, APISocket: DefaultAPISocket(), APIGroup: "thinkpol"}
@@ -153,13 +143,10 @@ func (c Config) Validate() error {
 	if c.DataDir == "" || c.CacheDir == "" {
 		errs = append(errs, errors.New("no data or cache directory"))
 	}
-	if c.Mode != ModeDevice && c.Mode != ModeServer {
-		errs = append(errs, fmt.Errorf("mode %q: want %s or %s", c.Mode, ModeDevice, ModeServer))
-	}
 	if c.Service && c.APISocket == "" {
 		errs = append(errs, errors.New("the service keeps the device's connect choice, which only the local API changes: set an API socket"))
 	}
-	if c.Mode == ModeDevice && !c.Connect && c.APISocket == "" {
+	if !c.ClosedOff() && !c.Connect && c.APISocket == "" {
 		errs = append(errs, errors.New("a device that starts disconnected needs the local API to connect: set an API socket"))
 	}
 	if c.APISocket != "" && !filepath.IsAbs(c.APISocket) {

@@ -16,17 +16,17 @@ import (
 
 // The engine's ports over the host's adapters, which know nothing of the engine.
 
-// overlayInterface, with RouteScopeLAN, makes the TUN's addresses host
+// overlayInterface, with ModeLAN, makes the TUN's addresses host
 // routes (/32, /128): otherwise a network of theirs is routed into it (on macOS
 // the utun's halves, on Linux the kernel's prefix route).
 type overlayInterface struct {
-	c     netcfg.Configurator
-	scope routetable.RouteScope
+	c    netcfg.Configurator
+	mode routetable.Mode
 }
 
 func (o overlayInterface) Apply(ctx context.Context, c dataplane.InterfaceConfig) error {
 	addrs := c.Addrs
-	if o.scope == routetable.RouteScopeLAN {
+	if o.mode == routetable.ModeLAN {
 		addrs = make([]netip.Prefix, len(c.Addrs))
 		for i, p := range c.Addrs {
 			addrs[i] = netip.PrefixFrom(p.Addr(), p.Addr().BitLen())
@@ -41,8 +41,8 @@ func (o overlayInterface) Close() error { return o.c.Close() }
 // routeTable adds what the engine doesn't know: the resolver's direct upstreams
 // (macOS's scoped routes, and the leak guard's exemption).
 type routeTable struct {
-	rt    RouteEnforcer
-	scope routetable.RouteScope
+	rt   RouteEnforcer
+	mode routetable.Mode
 
 	// mu orders Enforce, SetDirectUpstreams and Close: every Enforce
 	// carries the upstreams of its time.
@@ -59,8 +59,8 @@ type routeTable struct {
 
 var errRouteTableClosed = errors.New("route table closed")
 
-func newRouteTable(rt RouteEnforcer, scope routetable.RouteScope) *routeTable {
-	return &routeTable{rt: rt, scope: scope}
+func newRouteTable(rt RouteEnforcer, mode routetable.Mode) *routeTable {
+	return &routeTable{rt: rt, mode: mode}
 }
 
 func (t *routeTable) Enforce(ctx context.Context, w dataplane.RouteTableWant) error {
@@ -74,8 +74,8 @@ func (t *routeTable) Enforce(ctx context.Context, w dataplane.RouteTableWant) er
 }
 
 func (t *routeTable) wantOf(w dataplane.RouteTableWant) routetable.Want {
-	if t.scope == routetable.RouteScopeLAN {
-		return routetable.Want{RouteScope: t.scope, TUN: w.TUN, Nodes: w.Nodes, IPv6: w.IPv6, Bypass: w.Bypass, Learned: t.learned}
+	if t.mode == routetable.ModeLAN {
+		return routetable.Want{Mode: t.mode, TUN: w.TUN, Nodes: w.Nodes, IPv6: w.IPv6, Bypass: w.Bypass, Learned: t.learned}
 	}
 	return routetable.Want{
 		TUN: w.TUN, Overlay: w.Overlay, Direct: w.Direct, Bypass: w.Bypass, IPv6: w.IPv6,
@@ -87,7 +87,7 @@ func (t *routeTable) wantOf(w dataplane.RouteTableWant) routetable.Want {
 func (t *routeTable) SetUsers(ctx context.Context, users []uint32) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.closed || t.scope == routetable.RouteScopeLAN || slices.Equal(users, t.users) {
+	if t.closed || t.mode == routetable.ModeLAN || slices.Equal(users, t.users) {
 		return nil
 	}
 	t.users = users
@@ -198,20 +198,20 @@ func (t *routeTable) Close() error {
 }
 
 // dnsResolver is the engine's Resolver; a valid listen replaces where it listens
-// and whom it answers. With RouteScopeLAN every name outside the space
+// and whom it answers. With ModeLAN every name outside the space
 // resolves direct, whatever the rules say: they route nothing there, so a name
 // they send to an exit node or block would only fail.
 type dnsResolver struct {
 	s      *dns.Server
 	listen netip.Addr
-	scope  routetable.RouteScope
+	mode   routetable.Mode
 }
 
 func (r dnsResolver) Update(c dataplane.ResolverConfig) { r.s.Update(r.config(c)) }
 func (r dnsResolver) Unanswered() bool                  { return r.s.Unanswered() }
 
 func (r dnsResolver) config(c dataplane.ResolverConfig) dns.Config {
-	if r.scope == routetable.RouteScopeLAN {
+	if r.mode == routetable.ModeLAN {
 		c.Route, c.RouteAddr = nil, nil // nil: direct
 	}
 	d := dnsConfig(c)

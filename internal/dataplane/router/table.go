@@ -38,8 +38,8 @@ type Table struct {
 	// into the utun, so without this the node's processes never reach a
 	// service on its overlay address (its resolver).
 	ReflectLocal bool
-	// LocalSourcesOnly is for a node that never forwards the OS's traffic, a
-	// device. IPv6 link-local sources are dropped always; an IPv4 one is the
+	// LocalSourcesOnly is for a node that never forwards the OS's traffic, one
+	// that isn't closed off. IPv6 link-local sources are dropped always; an IPv4 one is the
 	// exit's root namespace, telling a member that its packet is too long
 	// (supervisor.DefaultTransitIPv4).
 	LocalSourcesOnly bool

@@ -19,12 +19,11 @@ import (
 )
 
 // ApplySettings takes each setting from its flag if given, else the
-// ConfigFile, else the built-in default. A device in no space yet needs no
-// ConfigFile.
+// ConfigFile, else the built-in default. A machine in no space yet needs no
+// ConfigFile, unless it is to run closed off.
 func ApplySettings(cfg *Config, cf *ConfigFlags) error {
 	r, err := readSettings(cfg.ConfigPath, cfg.NoConfig, cf)
-	server := cf != nil && cf.byName["mode"].text == string(ModeServer)
-	if errors.As(err, new(noConfigError)) && !server && cfg.outsideSpace() {
+	if errors.As(err, new(noConfigError)) && !cf.closedOff() && cfg.outsideSpace() {
 		cfg.builtin = true
 		r, err = readSettings(cfg.ConfigPath, true, cf)
 	}
@@ -34,12 +33,11 @@ func ApplySettings(cfg *Config, cf *ConfigFlags) error {
 	return r.applyTo(cfg)
 }
 
-// builtinConfig is what -no-config runs on and `config init` starts from. A
-// server still has to be given its transports and roles: a machine forwards
-// nothing unless its owner said so.
+// builtinConfig is what -no-config runs on and `config init` starts from. A node
+// that runs closed off still has to be given its transports.
 func builtinConfig(cf *ConfigFlags) []byte {
-	if cf != nil && cf.byName["mode"].text == string(ModeServer) {
-		return []byte(`{"mode": "server"}`)
+	if cf.closedOff() {
+		return []byte(`{"isolation": "` + string(supervisor.IsolationContainer) + `"}`) // the flag says which
 	}
 	return []byte(`{"mode": "tunnel", "transports": {"` + strings.Join(transportNames(), `": {}, "`) + `": {}}}`)
 }
@@ -56,7 +54,7 @@ func (e noConfigError) Error() string {
 	if e.path != DefaultConfigPath {
 		at = " -config " + e.path
 	}
-	return fmt.Sprintf("no %s: write one with `thinkpol config init%s -mode tunnel|lan|server`, or run on the built-in defaults with `thinkpol up%s -no-config`",
+	return fmt.Sprintf("no %s: write one with `thinkpol config init%s -mode tunnel|lan`, with -isolation supervisor|container in place of -mode on a node that only serves, or run on the built-in defaults with `thinkpol up%s -no-config`",
 		e.path, at, at)
 }
 
@@ -81,14 +79,14 @@ func readSettings(path string, noConfig bool, cf *ConfigFlags) (resolvedConfig, 
 	return r, nil
 }
 
-// CheckIsolation refuses a server isolated by its container where confined
+// CheckIsolation refuses a node isolated by its container where confined
 // (supervisor.CheckConfined) says there is none.
 func CheckIsolation(cfg Config, confined func() error) error {
-	if cfg.Mode != ModeServer || cfg.Isolation != supervisor.IsolationContainer {
+	if cfg.Isolation != supervisor.IsolationContainer {
 		return nil
 	}
 	if err := confined(); err != nil {
-		return &ConfigError{fmt.Errorf("key %q: %w", "server.isolation", err)}
+		return &ConfigError{fmt.Errorf("key %q: %w", "isolation", err)}
 	}
 	return nil
 }
@@ -124,9 +122,6 @@ func resolveConfig(data []byte, cf *ConfigFlags) (resolvedConfig, error) {
 // check's inFile are the keys the file holds, set those the file or a flag set.
 func (c FileConfig) check(inFile, set map[string]bool) error {
 	var errs []error
-	if !inFile["mode"] {
-		errs = append(errs, fmt.Errorf("key %q: required in %s", "mode", ConfigFile))
-	}
 	anySet := func(prefix string) bool {
 		for k, ok := range set {
 			if ok && (k == prefix || strings.HasPrefix(k, prefix+".")) {
@@ -135,15 +130,22 @@ func (c FileConfig) check(inFile, set map[string]bool) error {
 		}
 		return false
 	}
-	server := c.Mode == string(ModeServer)
+	closedOff := c.Isolation != ""
 	switch {
-	case server && anySet("device"):
-		errs = append(errs, fmt.Errorf("key %q: a device's section, and the mode is %s", "device", c.Mode))
-	case !server && c.Mode != "" && anySet("server"):
-		errs = append(errs, fmt.Errorf("key %q: a server's section, and the mode is %s", "server", c.Mode))
+	case !inFile["mode"] && !inFile["isolation"]:
+		errs = append(errs, fmt.Errorf("key %q: required in %s, or %q for a node that runs closed off", "mode", ConfigFile, "isolation"))
+	case set["mode"] && closedOff:
+		errs = append(errs, fmt.Errorf("key %q: not with %q: a node that runs closed off only serves", "mode", "isolation"))
 	}
-	if server && set["dns.upstream"] {
-		errs = append(errs, fmt.Errorf("key %q: a device's; a server's resolvers are server.egress.dns_upstream", "dns.upstream"))
+	if closedOff {
+		for _, key := range []string{"defaults", "fail_closed_after_crash"} {
+			if anySet(key) {
+				errs = append(errs, fmt.Errorf("key %q: not with %q: a node that runs closed off has no member", key, "isolation"))
+			}
+		}
+		if set["dns.upstream"] {
+			errs = append(errs, fmt.Errorf("key %q: not with %q: an exit node's resolvers are egress.dns_upstream", "dns.upstream", "isolation"))
+		}
 	}
 	if len(c.Transports.listed()) == 0 {
 		errs = append(errs, fmt.Errorf("key %q: no transport listed: list any of %s (in the file or with -transports)", "transports", strings.Join(transportNames(), ", ")))
@@ -157,12 +159,9 @@ func (c FileConfig) check(inFile, set map[string]bool) error {
 		key := "transports." + slices.Min(slices.Collect(maps.Keys(programs))) + ".program"
 		if err := program.Supported(); err != nil {
 			errs = append(errs, fmt.Errorf("key %q: %w", key, err))
-		} else if server && c.Server.Isolation != string(supervisor.IsolationContainer) {
-			errs = append(errs, fmt.Errorf("key %q: a server runs a transport's program only with isolation container", key))
+		} else if c.Isolation == string(supervisor.IsolationSupervisor) {
+			errs = append(errs, fmt.Errorf("key %q: a node that runs closed off runs a transport's program only with isolation container", key))
 		}
-	}
-	if server && c.Server.Ingress == nil && c.Server.Relay == nil && c.Server.Egress == nil {
-		errs = append(errs, fmt.Errorf("key %q: a server with no role listed: list ingress, relay or egress (in the file or with -server.roles)", "server"))
 	}
 	return errors.Join(errs...)
 }
@@ -197,20 +196,18 @@ func configureTransports(c FileConfig) (map[string]json.RawMessage, error) {
 }
 
 func (r resolvedConfig) applyTo(cfg *Config) error {
-	d := r.Device.Defaults
-	cfg.Mode = ModeDevice
-	cfg.Defaults = DeviceSettings{ConnectOnBoot: d.ConnectOnBoot, KillSwitch: d.KillSwitch, AllowLocalNetwork: d.AllowLocalNetwork, RouteScope: routetable.RouteScopeTunnel}
-	cfg.Allowed = Allowed{Transports: slices.Sorted(maps.Keys(r.options))}
+	d := r.Defaults
+	cfg.Isolation = supervisor.Isolation(r.Isolation)
+	cfg.Defaults = DeviceSettings{ConnectOnBoot: d.ConnectOnBoot, KillSwitch: d.KillSwitch, AllowLocalNetwork: d.AllowLocalNetwork, Mode: routetable.ModeTunnel}
+	cfg.Allowed = Allowed{Transports: slices.Sorted(maps.Keys(r.options)), Ingress: r.Ingress != nil, Relay: r.Relay != nil, Egress: r.Egress != nil}
 	upstreams, allowed := r.DNS.Upstream, []string(nil)
-	switch r.Mode {
-	case "lan":
-		cfg.Defaults.RouteScope = routetable.RouteScopeLAN
-	case string(ModeServer):
-		cfg.Mode, cfg.Isolation = ModeServer, supervisor.Isolation(r.Server.Isolation)
-		cfg.Allowed.Ingress, cfg.Allowed.Relay, cfg.Allowed.Egress = r.Server.Ingress != nil, r.Server.Relay != nil, r.Server.Egress != nil
-		upstreams = nil
-		if e := r.Server.Egress; e != nil {
-			upstreams, allowed, cfg.EgressInterface = e.DNSUpstream, e.PrivatePrefixes, e.Interface
+	if r.Mode == string(routetable.ModeLAN) {
+		cfg.Defaults.Mode = routetable.ModeLAN
+	}
+	if e := r.Egress; e != nil {
+		allowed, cfg.EgressInterface = e.PrivatePrefixes, e.Interface
+		if cfg.ClosedOff() {
+			upstreams = e.DNSUpstream
 		}
 	}
 	var err error
@@ -227,7 +224,7 @@ func (r resolvedConfig) applyTo(cfg *Config) error {
 	if cfg.Defaults.Rules.Rules, err = parseAll(d.RoutingRules, netmap.ParseRule); err != nil {
 		return err
 	}
-	cfg.FailClosedAfterCrash = r.Device.FailClosedAfterCrash
+	cfg.FailClosedAfterCrash = r.FailClosedAfterCrash
 	cfg.RedialInterval = time.Duration(r.LinkRedialIntervalMS) * time.Millisecond
 	cfg.LinkOptions = map[string]path.LinkOptions{}
 	for name, t := range r.Transports {

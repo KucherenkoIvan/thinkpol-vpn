@@ -51,7 +51,7 @@ func TestServiceInstallWritesTheMissingConfig(t *testing.T) {
 			}
 			return "", nil
 		},
-		Prepare:  func(init *agent.ConfigInit) (agent.Mode, string, error) { return agent.PrepareService(cfg, init) },
+		Prepare:  func(init *agent.ConfigInit) (bool, string, error) { return agent.PrepareService(cfg, init) },
 		LockHost: func() (func(), error) { return func() {}, lockErr },
 	}
 	install := func(args ...string) error {

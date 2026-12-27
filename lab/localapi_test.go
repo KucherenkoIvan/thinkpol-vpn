@@ -98,7 +98,7 @@ func TestLocalAPI(t *testing.T) {
 		"device-b": startUp(t, devB, "-api-socket", "/run/foreign-api/api.sock"),
 	}
 	waitLog(t, up["server-1"], workerApplied(""))
-	waitStatus(t, devA, inMode("device"))
+	waitStatus(t, devA, closedOff(false))
 	s4, s6 := space.overlay(1)
 	b4, _ := space.overlay(3)
 
@@ -248,7 +248,7 @@ func TestLocalAPI(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		st := checkStatus(t, server, inMode("server"), tunnelServing, activeLink("udp"))
+		st := checkStatus(t, server, closedOff(true), tunnelServing, activeLink("udp"))
 		if ls := st.PublicListeners; len(ls) == 0 || ls[0].Transport != "udp" || ls[0].Routed == "0" {
 			t.Errorf("public listeners %+v, want udp routing datagrams", ls)
 		}
@@ -258,12 +258,12 @@ func TestLocalAPI(t *testing.T) {
 		t.Logf("server-1:\n%s", res.Stdout)
 		clean(t, "server-1's status", res.Stdout)
 		res, err = cli(t, server, as("", "", "connect"))
-		if err == nil || !strings.Contains(res.Stderr, "this node is a server") {
+		if err == nil || !strings.Contains(res.Stderr, "[closed_off]") {
 			t.Fatalf("connect on a server: %v\n%s%s", err, res.Stdout, res.Stderr)
 		}
 	})
 
-	t.Run("a device no relay answers says so", func(t *testing.T) {
+	t.Run("a device no entry node answers says so", func(t *testing.T) {
 		if err := up["server-1"].Stop(); err != nil {
 			t.Errorf("server-1: thinkpol up exited with %v:\n%s", err, up["server-1"].Output())
 		}
@@ -314,7 +314,7 @@ func TestDisconnectLeavesNothingBehind(t *testing.T) {
 	exit := startServerExit(t, server, inetIP, v1, netip.PrefixFrom(inetIP, 24).Masked())
 	devBUp := startUp(t, devB)
 	up := startUp(t, devA, "-connect=false")
-	waitStatus(t, devA, inMode("device"))
+	waitStatus(t, devA, closedOff(false))
 
 	wantConnected := func(connected bool) error {
 		rules4, rules6, err := policyRules(devA, pollTimeout)

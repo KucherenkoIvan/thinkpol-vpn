@@ -34,10 +34,10 @@ func (n *settingNode) SetKillSwitch(_ context.Context, on bool) error {
 	return nil
 }
 
-func (n *settingNode) SetRouteScope(_ context.Context, scope routetable.RouteScope) error {
+func (n *settingNode) SetMode(_ context.Context, mode routetable.Mode) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	n.st.RouteScope = scope
+	n.st.Mode = mode
 	return nil
 }
 
@@ -84,11 +84,11 @@ func TestASettingIsShownWithNoValueAndSetWithOne(t *testing.T) {
 func TestTheModeIsShownAndSet(t *testing.T) {
 	node := &settingNode{exitNode: exitNode{st: connectedDevice(t).st}}
 	socket := serveStatus(t, node)
-	for mode, scope := range map[string]routetable.RouteScope{"tunnel": routetable.RouteScopeTunnel, "lan": routetable.RouteScopeLAN} {
-		if code, _, stderr := runCLI(t, "mode", "-socket", socket, mode); code != exitOK || node.Status().RouteScope != scope {
-			t.Errorf("mode %s: exit %d, route scope %q\n%s", mode, code, node.Status().RouteScope, stderr)
+	for arg, mode := range map[string]routetable.Mode{"tunnel": routetable.ModeTunnel, "lan": routetable.ModeLAN} {
+		if code, _, stderr := runCLI(t, "mode", "-socket", socket, arg); code != exitOK || node.Status().Mode != mode {
+			t.Errorf("mode %s: exit %d, mode %q\n%s", mode, code, node.Status().Mode, stderr)
 		}
-		if code, stdout, _ := runCLI(t, "mode", "-socket", socket); code != exitOK || stdout != "mode: "+mode+"\n" {
+		if code, stdout, _ := runCLI(t, "mode", "-socket", socket); code != exitOK || stdout != "mode: "+arg+"\n" {
 			t.Errorf("after mode %s: exit %d, %q", mode, code, stdout)
 		}
 	}
@@ -124,9 +124,9 @@ func (n *settingNode) SetExit(_ context.Context, exit string) error {
 func (n *settingNode) SetTransports(_ context.Context, relay netmap.NodeID, choice agent.TransportChoice) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	for i, r := range n.st.Relays {
+	for i, r := range n.st.EntryNodes {
 		if r.ID == relay {
-			n.st.Relays[i].Choice = choice
+			n.st.EntryNodes[i].Choice = choice
 			return nil
 		}
 	}
@@ -136,9 +136,9 @@ func (n *settingNode) SetTransports(_ context.Context, relay netmap.NodeID, choi
 func TestTheExitAndTheTransportsArePickedByName(t *testing.T) {
 	node := &settingNode{exitNode: exitNode{st: connectedDevice(t).st}}
 	node.st.Exits, node.st.Exit = []string{"nl", "de"}, "nl"
-	node.st.Relays = []agent.RelayStatus{
-		{ID: netmap.NodeID{1}, Name: "entry", Transports: []agent.RelayTransport{{Name: "reality"}, {Name: "udp"}, {Name: "xhttp", FallbackOnly: true}}},
-		{ID: netmap.NodeID{2}, Name: "other", Transports: []agent.RelayTransport{{Name: "udp"}}},
+	node.st.EntryNodes = []agent.EntryNodeStatus{
+		{ID: netmap.NodeID{1}, Name: "entry", Transports: []agent.EntryNodeTransport{{Name: "reality"}, {Name: "udp"}, {Name: "xhttp", FallbackOnly: true}}},
+		{ID: netmap.NodeID{2}, Name: "other", Transports: []agent.EntryNodeTransport{{Name: "udp"}}},
 	}
 	socket := serveStatus(t, node)
 	const offered = "; the space's order: reality, udp, xhttp (fallback only)\nother: automatic; the space's order: udp\n"

@@ -37,8 +37,8 @@ func TestAllowLocalNetworkReachesTheLocalNetwork(t *testing.T) {
 	space := newM0Space(t, internet, server)
 	space.spec = "/tmp/m0/spec.yaml"
 	internet.WriteFile(t, space.spec, fmt.Appendf(nil, `nodes:
-  - {name: server-1, kind: server, endpoints: ["udp://%s:4500"], ingress: true, egress: true}
-  - {name: device-a, kind: device}
+  - {name: server-1, lan: false, tunnel: false, endpoints: ["udp://%s:4500"], ingress: true, egress: true}
+  - {name: device-a}
 paths:
   - [device-a, server-1]
 chains:

@@ -2,13 +2,11 @@ package main
 
 import (
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/trusteddir/trusteddirtest"
 )
 
@@ -18,10 +16,10 @@ const (
   "mode": "tunnel",
   "log_level": "info",
   "dns": { "enabled": true, "upstream": ["192.0.2.53"] },
-  "device": {
+  
     "fail_closed_after_crash": true,
     "defaults": { "kill_switch": true, "split_tunnel": "domestic-direct" }
-  },
+  ,
   "transports": {
     "reality": {
       "redial": { "min_wait": "2m", "max_attempts_h": 4 },
@@ -31,12 +29,10 @@ const (
   }
 }`
 	serverSampleConfig = `{
-  "mode": "server",
-  "server": {
-    "isolation": "container",
+  "isolation": "container", 
     "relay": {},
     "egress": { "private_prefixes": [], "dns_upstream": ["192.0.2.53"] }
-  },
+  ,
   "transports": { "reality": {} }
 }`
 )
@@ -72,9 +68,8 @@ func TestUpAndConfigCheckRefuseTheSame(t *testing.T) {
 		"a null":                   {`{"mode": "tunnel", "log_level": null, "transports": {"udp": {}}}`, nil, []string{file, `"log_level"`}},
 		"a wrong type":             {`{"mode": "tunnel", "log_level": 1, "transports": {"udp": {}}}`, nil, []string{file, `"log_level"`}},
 		"an empty file":            {" ", nil, []string{file, "empty"}},
-		"the other mode's section": {`{"mode": "tunnel", "server": {}, "transports": {"udp": {}}}`, nil, []string{file, `"server"`}},
+		"a mode and an isolation":  {`{"mode": "tunnel", "isolation": "container", "transports": {"udp": {}}}`, nil, []string{file, `"isolation"`}},
 		"no transport":             {`{"mode": "tunnel"}`, nil, []string{file, "no transport listed"}},
-		"a server with no role":    {`{"mode": "server", "transports": {"udp": {}}}`, nil, []string{file, "no role listed"}},
 		"a transport's option":     {`{"mode": "tunnel", "transports": {"udp": {"options": {"mtu": 1}}}}`, nil, []string{file, "transports.udp.options.mtu"}},
 		"an unlisted entry's flag": {good, []string{"-transports.reality.redial", "off"}, []string{file, "transports.reality isn't listed"}},
 		"a bad flag":               {good, []string{"-log-level", "loud"}, []string{file, `flag -log-level: "loud"`}},
@@ -104,25 +99,25 @@ func TestUpAndConfigCheckRefuseTheSame(t *testing.T) {
 	}
 }
 
-// fakeSupported has config check take the OS's word from supported.
-func fakeSupported(t *testing.T, supported func(agent.Mode) error) {
-	real := supportedMode
-	t.Cleanup(func() { supportedMode = real })
-	supportedMode = supported
+// fakeSupported has config check take the OS's word from fake.
+func fakeSupported(t *testing.T, fake func(closedOff bool) error) {
+	real := supported
+	t.Cleanup(func() { supported = real })
+	supported = fake
 }
 
-func everyMode(agent.Mode) error { return nil }
+func anyNode(bool) error { return nil }
 
-// A mode this OS can't run, a server on macOS say, is refused (78).
-func TestConfigCheckRefusesAModeTheOSCannotRun(t *testing.T) {
-	fakeSupported(t, func(m agent.Mode) error {
-		if m == agent.ModeServer {
+// A node this OS can't run, one closed off on macOS say, is refused (78).
+func TestConfigCheckRefusesWhatTheOSCannotRun(t *testing.T) {
+	fakeSupported(t, func(closedOff bool) error {
+		if closedOff {
 			return errors.New("not on this OS")
 		}
 		return nil
 	})
 	state := trusteddirtest.TempDir(t)
-	writeConfigFile(t, state, `{"mode": "server", "server": {"isolation": "supervisor", "relay": {}}, "transports": {"udp": {}}}`)
+	writeConfigFile(t, state, `{"isolation": "supervisor", "relay": {}, "transports": {"udp": {}}}`)
 	if code, stdout, stderr := runCLI(t, "config", "check", "-config", configPath(state)); code != exitConfig || stdout != "" || !strings.Contains(stderr, "not on this OS") {
 		t.Errorf("a server: exit %d, %q, %q", code, stdout, stderr)
 	}
@@ -132,21 +127,17 @@ func TestConfigCheckRefusesAModeTheOSCannotRun(t *testing.T) {
 	}
 }
 
-// A server to be isolated by its container, said or by default, is refused
+// A node to be isolated by its container is refused
 // (78) where there is no container, where up refuses it too, and taken in
 // one; what isn't isolated by one is taken without asking.
-func TestConfigCheckRefusesAContainersServerOnAHost(t *testing.T) {
-	fakeSupported(t, everyMode)
+func TestConfigCheckRefusesAContainersNodeOnAHost(t *testing.T) {
+	fakeSupported(t, anyNode)
 	real := checkConfined
 	t.Cleanup(func() { checkConfined = real })
 	state := trusteddirtest.TempDir(t)
-	const server = `{"mode": "server", "server": {%s"relay": {}}, "transports": {"udp": {}}}`
-	onlyInAContainer := map[string]string{
-		"by default": fmt.Sprintf(server, ""),
-		"said":       fmt.Sprintf(server, `"isolation": "container", `),
-	}
+	const inContainer = `{"isolation": "container", "relay": {}, "transports": {"udp": {}}}`
 	anywhere := map[string]string{
-		"supervisor": fmt.Sprintf(server, `"isolation": "supervisor", `),
+		"supervisor": `{"isolation": "supervisor", "relay": {}, "transports": {"udp": {}}}`,
 		"a device":   `{"mode": "tunnel", "transports": {"udp": {}}}`,
 	}
 	check := func(config string) (int, string, string) {
@@ -154,10 +145,8 @@ func TestConfigCheckRefusesAContainersServerOnAHost(t *testing.T) {
 		return runCLI(t, "config", "check", "-config", configPath(state))
 	}
 	checkConfined = func() error { return errors.New("this is a host") }
-	for name, config := range onlyInAContainer {
-		if code, stdout, stderr := check(config); code != exitConfig || stdout != "" || !strings.Contains(stderr, `"server.isolation": this is a host`) {
-			t.Errorf("%s, on a host: exit %d, %q, %q", name, code, stdout, stderr)
-		}
+	if code, stdout, stderr := check(inContainer); code != exitConfig || stdout != "" || !strings.Contains(stderr, `"isolation": this is a host`) {
+		t.Errorf("on a host: exit %d, %q, %q", code, stdout, stderr)
 	}
 	for name, config := range anywhere {
 		if code, stdout, stderr := check(config); code != exitOK || stdout != "ok\n" {
@@ -165,26 +154,24 @@ func TestConfigCheckRefusesAContainersServerOnAHost(t *testing.T) {
 		}
 	}
 	checkConfined = func() error { return nil }
-	for name, config := range onlyInAContainer {
-		if code, stdout, stderr := check(config); code != exitOK || stdout != "ok\n" {
-			t.Errorf("%s, in a container: exit %d, %q, %q", name, code, stdout, stderr)
-		}
+	if code, stdout, stderr := check(inContainer); code != exitOK || stdout != "ok\n" {
+		t.Errorf("in a container: exit %d, %q, %q", code, stdout, stderr)
 	}
 }
 
-// What config init writes in each mode config check takes, and it writes
+// What config init writes config check takes, and it writes
 // none over it.
 func TestConfigCheckTakesWhatConfigInitWrites(t *testing.T) {
-	fakeSupported(t, everyMode)
-	for mode, args := range map[string][]string{
-		"tunnel": nil,
-		"lan":    nil,
-		"server": {"-roles", "ingress,relay,egress", "-transports", "reality,udp", "-isolation", "supervisor"},
+	fakeSupported(t, anyNode)
+	for name, args := range map[string][]string{
+		"tunnel":     {"-mode", "tunnel"},
+		"lan":        {"-mode", "lan", "-allow", "ingress"},
+		"closed off": {"-isolation", "supervisor", "-allow", "ingress,relay,egress", "-transports", "reality,udp"},
 	} {
-		t.Run(mode, func(t *testing.T) {
+		t.Run(name, func(t *testing.T) {
 			state := trusteddirtest.TempDir(t)
 			file := configPath(state)
-			initArgs := append([]string{"config", "init", "-config", file, "-mode", mode}, args...)
+			initArgs := append([]string{"config", "init", "-config", file}, args...)
 			if out := mustRunCLI(t, initArgs...); out != "wrote "+file+"\n" {
 				t.Errorf("init says %q", out)
 			}

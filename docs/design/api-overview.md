@@ -186,12 +186,12 @@ Answered (F5): `no_link_up` is reused; the new code is snake_case.
 
 Connect-on-boot is the member's toggle (`thinkpol connect-on-boot on|off`, local API `SetConnectOnBoot`), the service runs `up -service`, `service connect-on-boot` and `service install -connect-on-boot` are refused, a bad configuration exits 78, and `diag` reports systemd drop-ins. [Configuration](configuration.md) is current; the findings below are the 2026-10-28 snapshot's.
 
-### TP-111: `-mode` defaults to `device`
+### TP-111: how a node runs is its own
 
 | Surface | Behaviour |
 |---|---|
-| `config.json` `mode`, flag `-mode` | `tunnel` (the default under `-no-config`), `lan` or `server`; the map's node kind never picks how a node runs (PRD A4). Any other value exits 78 |
-| a server section run as a device | runs nothing of the map: no listener, link, relay or egress, and the host's network is left alone; status shows `mode_mismatch`, and the log says to set `"mode": "server"` in `config.json` and restart. A map that makes a running device a server stops its data plane the same way |
+| `config.json` `mode` or `isolation`, flags `-mode`, `-isolation` | `mode` is `tunnel` (the default under `-no-config`) or `lan`; `isolation` stands in its place on a node that runs closed off (TP-395). The map never picks how a node runs (PRD A4). Any other value exits 78 |
+| a section with relay, egress or a listener on a node without `isolation`, or with LAN or tunnel on one with it | runs nothing of the map: no listener, link, relay or egress, and the host's network is left alone; status shows `isolation_mismatch`, and the log says what to change in `config.json`. A new map that asks a running node for it stops its data plane the same way |
 | `service install` | a node in a space without a `config.json` is refused (78), unless `config init`'s flags are given, with which it writes one first (TP-311) |
 
 
@@ -199,9 +199,9 @@ Connect-on-boot is the member's toggle (`thinkpol connect-on-boot on|off`, local
 
 | Surface | Behaviour |
 |---|---|
-| `thinkpol kill-switch [on\|off]`, local API `SetKillSwitch` | no value shows it (`kill-switch: on, local network off (in place)`); a value sets it, stored in `preferences.pb` (`kill_switch`), in effect before the call returns; the status follows. The access group may call it; a server refuses it (`server_mode`) |
+| `thinkpol kill-switch [on\|off]`, local API `SetKillSwitch` | no value shows it (`kill-switch: on, local network off (in place)`); a value sets it, stored in `preferences.pb` (`kill_switch`), in effect before the call returns; the status follows. The access group may call it; a server refuses it (`closed_off`) |
 | `thinkpol local-network [on\|off]`, local API `SetAllowLocalNetwork` | the same shape for the local network (`allow_local_network`): the private subnets the device is on go direct, and pass the kill switch with link-local unicast, broadcast, and link-local and site-local multicast of both families; while the tunnel is down DNS to them doesn't (RR62) |
-| `config.json` `device.defaults.kill_switch`, `.allow_local_network`, `device.fail_closed_after_crash`, and their flags | the node's defaults until a member sets a toggle; `fail_closed_after_crash` (default true) is the crash posture's opt-out |
+| `config.json` `defaults.kill_switch`, `.allow_local_network`, `fail_closed_after_crash`, and their flags | the node's defaults until a member sets a toggle; `fail_closed_after_crash` (default true) is the crash posture's opt-out |
 | `status`, `Status.kill_switch` | `kill switch: on, local network off (in place)`, or `(held by the crash posture while the connection is meant up)`, or `(not enforced: apply_failed, retrying)` (the codes: `apply_failed`, `remove_failed`, `unsupported`), or `(not applied yet)` before the agent's first apply (`not_applied`, which the health leaves to the start); with local network on, `local network on for 192.168.1.0/24`, the subnets it sends direct now; JSON `on`, `allow_local_network`, `active`, `enforced`, `error`, `local_network_subnets` |
 | health | `kill_switch_not_enforced` (degraded): putting it in place or removing it failed, or it is in place but not whole (on macOS pf skips an interface, which the agent's log names), retried at the node's next event or tick (a pf skip at the first one at least 5 s, half the 10 s re-apply period, after the attempt: at worst about 15 s later; a toggle at once); `kill_switch_unsupported` (degraded): the OS can't hold it while it should be in |
 
@@ -214,7 +214,7 @@ There is no captive-portal pause (owner, 2026-11-12): behind a portal the member
 | `thinkpol join <join link>`, local API `Join`, `WatchJoin` | asks to join ([control plane](control-plane.md#a-device-joins-by-a-link)) and shows how it goes: the join code to read out while it waits, then how it ended. The service does the work, over restarts too, so closing the command stops nothing, and `thinkpol join` alone shows it again, after it has joined too. `-lan=false`, `-tunnel=false` (not both) and `-name` say what to ask for; with the tunnel the kill switch is on once joined, unless `-kill-switch=false`. Exit 0 once joined; 1 when the join request was declined, the join link was already used or expired, or the service stopped. The access group may call it |
 | `thinkpol join -cancel`, local API `StopJoin` | stops and forgets the join link, and any keys a crash left without a map; the join request stays at the server until the join link ends |
 | `up` without a space | `status` says `space: none yet: thinkpol join <join link> joins one`, health `no_space`, or `joining` with a join link; `spaces` prints nothing; `connect` and every setting are refused (`no_space`, 1) |
-| refusals of `Join` | 64: `bad_link`, `nothing_asked`, `bad_name`. 1: `already_in_space` (the message says how to leave it), `config_differs` (a `config.json` without the link's transport: a join never changes one), `server_mode`; `not_joining` for `WatchJoin` without a link |
+| refusals of `Join` | 64: `bad_link`, `nothing_asked`, `bad_name`. 1: `already_in_space` (the message says how to leave it), `config_differs` (a `config.json` without the link's transport: a join never changes one), `closed_off`; `not_joining` for `WatchJoin` without a link |
 | after joining | connected; connect-on-boot stays off, as on any device |
 
 ### TP-296: mode `lan`
@@ -222,7 +222,7 @@ There is no captive-portal pause (owner, 2026-11-12): behind a portal the member
 | Surface | Behaviour |
 |---|---|
 | `config.json` `mode` `"lan"` (first `routes` `"overlay"`, then mode `"network"`) | the device's route table takes the other nodes' overlay addresses alone, the links leave by the physical network, and everything else follows the OS's routing, another VPN's included ([routing](routing.md#mode-lan)). The member's `thinkpol mode` goes over it (TP-371) |
-| `status`, `Status.route_scope` | `ROUTE_SCOPE_TUNNEL` (mode `tunnel`) or `ROUTE_SCOPE_LAN` (`lan`; JSON `route_scope`; unspecified on a server). The text view adds `mode: lan (only the other nodes' addresses go through the space; everything else follows the system's routing and resolves direct; the kill switch isn't applied and there is no IPv6 guard)`, and the split tunnel line says `(doesn't apply in mode lan)`; the split tunnel's (`split_tunnel_*`) and the exit nodes' (`exit_node_no_handshake`) problems aren't raised |
+| `status`, `Status.mode` | `MODE_TUNNEL` or `MODE_LAN` (JSON `tunnel`, `lan`; unspecified on a server). The text view adds `mode: lan (only the other nodes' addresses go through the space; everything else follows the system's routing and resolves direct; the kill switch isn't applied and there is no IPv6 guard)`, and the split tunnel line says `(doesn't apply in mode lan)`; the split tunnel's (`split_tunnel_*`) and the exit nodes' (`exit_node_no_handshake`) problems aren't raised |
 | `thinkpol kill-switch`, `Status.kill_switch` | the toggle is stored and shown as in mode `tunnel`, and not applied: `on` true, `active` false, no error and no health problem |
 | log | the start says once that the mode is `lan` and what doesn't apply |
 
@@ -230,8 +230,8 @@ There is no captive-portal pause (owner, 2026-11-12): behind a portal the member
 
 | Surface | Behaviour |
 |---|---|
-| `thinkpol mode [tunnel\|lan]`, local API `SetRouteScope` | what a device takes into the tunnel, over `config.json`'s mode ([configuration](configuration.md#when-a-change-takes-effect)). 1: `no_exit` (`tunnel` where the space has no way out for this device; nothing stored), `server_mode`, `start_failed`. 64: `unknown_route_scope` |
-| `thinkpol address [<address or prefix> direct\|tunnel\|block\|remove]`, local API `SetAddressRules` | alone lists the member's own rules, one `<prefix> <way>` a line, the first that matches deciding; with a prefix sets or removes its rule, ahead of those that hold it, and lists them. The call replaces the whole list. 1: `server_mode`, `split_tunnel_not_enforced`, `split_tunnel_incomplete`. 64: `bad_address_rule` (not a prefix, no action, over 1024) |
+| `thinkpol mode [tunnel\|lan]`, local API `SetMode` | what a device takes into the tunnel, over `config.json`'s mode ([configuration](configuration.md#when-a-change-takes-effect)). 1: `no_exit` (`tunnel` where the space has no way out for this device; nothing stored), `closed_off`, `start_failed`. 64: `unknown_mode` |
+| `thinkpol address [<address or prefix> direct\|tunnel\|block\|remove]`, local API `SetAddressRules` | alone lists the member's own rules, one `<prefix> <way>` a line, the first that matches deciding; with a prefix sets or removes its rule, ahead of those that hold it, and lists them. The call replaces the whole list. 1: `closed_off`, `split_tunnel_not_enforced`, `split_tunnel_incomplete`. 64: `bad_address_rule` (not a prefix, no action, over 1024) |
 | `Status.address_rules`, `Status.space_name` | the member's own rules, not `config.json`'s; the space's name |
 
 ### TP-141: a device's crash trace
@@ -261,8 +261,8 @@ Every command exits by BSD `sysexits.h` ([verdict](#exit-codes-f4)). One table m
 | Exit | When | What maps to it |
 |---|---|---|
 | 0 | the requested state was reached | success; `-h`, `help`; root's `diag` with no agent running, the host read without it (the snapshot is all there is to take); a `service update` that held but couldn't remove its aside copy or clear its record (a warning names what stays; the next run removes it) |
-| 1 | not reached, or reached in part; a change made through the local API prints the status as it is now, then the error | `dns_not_protected` (connected, the tunnel stays up), `no_exit` (mode `tunnel` in a space with no way out for this device: nothing stored), `kill_switch_not_enforced` (a kill switch or the local network allowed toggle kept while the kill switch isn't as meant: `apply_failed`, `remove_failed`, `unsupported`, `not_applied`, the node retries), `split_tunnel_unavailable` (kept, enforced failing closed), `split_tunnel_not_enforced` (kept, the router keeps the one it had; retried), `split_tunnel_incomplete` (kept and in place, the rest of its layout retried), `server_mode`, `no_space`, `already_in_space`, `not_joining`, `config_differs`, a join that ended without joining, `start_failed`, `membership_check_failed` (asking the OS for the caller's group failed: retrying won't help until it is fixed), a `service update` that rolled back (the node as it was) or refused before it changed anything, and anything not named below, a missing output directory included |
-| 64 | bad arguments | no command, an unknown command or group, a bad flag (where Go's `flag` exits 2), wrong arguments, a removed form (`service connect-on-boot`, `service install -connect-on-boot`), `unknown_split_tunnel`, `unknown_route_scope`, `bad_address_rule`, `bad_link`, `nothing_asked`, `bad_name` |
+| 1 | not reached, or reached in part; a change made through the local API prints the status as it is now, then the error | `dns_not_protected` (connected, the tunnel stays up), `no_exit` (mode `tunnel` in a space with no way out for this device: nothing stored), `kill_switch_not_enforced` (a kill switch or the local network allowed toggle kept while the kill switch isn't as meant: `apply_failed`, `remove_failed`, `unsupported`, `not_applied`, the node retries), `split_tunnel_unavailable` (kept, enforced failing closed), `split_tunnel_not_enforced` (kept, the router keeps the one it had; retried), `split_tunnel_incomplete` (kept and in place, the rest of its layout retried), `closed_off`, `no_space`, `already_in_space`, `not_joining`, `config_differs`, a join that ended without joining, `start_failed`, `membership_check_failed` (asking the OS for the caller's group failed: retrying won't help until it is fixed), a `service update` that rolled back (the node as it was) or refused before it changed anything, and anything not named below, a missing output directory included |
+| 64 | bad arguments | no command, an unknown command or group, a bad flag (where Go's `flag` exits 2), wrong arguments, a removed form (`service connect-on-boot`, `service install -connect-on-boot`), `unknown_split_tunnel`, `unknown_mode`, `bad_address_rule`, `bad_link`, `nothing_asked`, `bad_name` |
 | 66 | a named input is missing | `ENOENT` on an input the command line names or defaults (`inputError`): `up`'s data directory or `space/`, its map, key or trust file |
 | 69 | the service isn't running | `service update` that failed and couldn't put the node back as it was (the replaced binary's install failed, or its agent isn't back either: the message says where the replaced binary is); `service_down` (nothing listens at the socket), `not_running` (the service answers, its node doesn't run; a kill switch toggle or a split tunnel is kept for its next start); root's `diag` with the host read but short of the agent's snapshot: `service_not_answering` (something holds the socket and gives no snapshot within a minute), `service_restarted_during_read` (an agent answers once the host was read) |
 | 75 | busy, try again | another agent holds the host (`up`, `rollback`: while the installed service runs, retrying doesn't clear it); another `service update` runs; another `plugin add` or `plugin remove` runs, or waits at its question; `membership_unknown` (the OS didn't say in time whether the caller is in the group) |
@@ -276,7 +276,7 @@ Every command exits by BSD `sysexits.h` ([verdict](#exit-codes-f4)). One table m
 | a change not reached | `connect`, `disconnect`, `split-tunnel`, and a setting given a value: on exit 1 the current status goes to stdout (if the service answers within 5 s), the error to stderr. Other failures print nothing to stdout |
 | `kill-switch [on\|off]`, `connect-on-boot [on\|off]` (and `local-network`) | `<setting> [value]`: no value prints the setting alone (`kill-switch: off, local network off`), a value sets it and prints the status. TP-048 and TP-166 built them so; no other forms exist |
 
-Answered (implementer, open to the owner): `server_mode` is 1, not 78 (a server isn't misconfigured; the call means nothing there). Decided in review (round 1): `membership_unknown` is 75 only for a lookup that timed out, any other failure is `membership_check_failed`, 1; a missing output directory is 1 (sysexits' 73 isn't in the table); a toggle kept while the kill switch isn't enforced is 1, for every client, since the server refuses it. `split-tunnel` on a stopped node exits 69, as a kill switch toggle does (the choice is stored for the next start).
+Answered (implementer, open to the owner): `closed_off` is 1, not 78 (a server isn't misconfigured; the call means nothing there). Decided in review (round 1): `membership_unknown` is 75 only for a lookup that timed out, any other failure is `membership_check_failed`, 1; a missing output directory is 1 (sysexits' 73 isn't in the table); a toggle kept while the kill switch isn't enforced is 1, for every client, since the server refuses it. `split-tunnel` on a stopped node exits 69, as a kill switch toggle does (the choice is stored for the next start).
 
 ### TP-133: `diag` without a running agent
 
@@ -345,7 +345,7 @@ Both spell 64-bit numbers as strings (`"mapVersion": "1793188210"`) and enums as
 
 - `rules preset everything` stores and enforces the preset (failing closed), yet exits 1 with an error.
 - `connect` that comes up without DNS protection exits 1 and prints no status, though the tunnel is up.
-- "Not running", "permission denied", "server mode" and a real failure are all 1. A script can tell them apart only by parsing stderr prose, and the CLI never shows the machine code (`server_mode`).
+- "Not running", "permission denied", "runs closed off" and a real failure are all 1. A script can tell them apart only by parsing stderr prose, and the CLI never shows the machine code (`closed_off`).
 - `service uninstall` with nothing installed exits 0.
 - TP-133 adds a "fell back" case. The kill-switch and harness scripts will branch on these.
 - **Suggested verdict: change.** Define a small table: for example 0 done, 1 failed, 2 usage, 3 not running, 4 permission denied, 5 done with a warning (print the status, put the warning on stderr). Or keep 0/1/2, make partial successes exit 0 with a warning on stderr, and put the machine code in the message.
@@ -354,7 +354,7 @@ Both spell 64-bit numbers as strings (`"mapVersion": "1793188210"`) and enums as
 
 | Spelling | Where |
 |---|---|
-| snake_case | health problems (`no_link_up`, `worker_restarted`), refusal codes (`server_mode`), uplink errors, Apply steps (`route_table`), counters (`route_table.routes`) |
+| snake_case | health problems (`no_link_up`, `worker_restarted`), refusal codes (`closed_off`), uplink errors, Apply steps (`route_table`), counters (`route_table.routes`) |
 | kebab-case | rule presets (`all-but-domestic`), a route's owner in `diag` (`route-table`), flags |
 | words with spaces | a skipped item (`inbound link`), the text renderings |
 | SCREAMING_CASE | proto enums in JSON (`HEALTH_LEVEL_OK`) |

@@ -89,7 +89,7 @@ func (b *breakTable) Close() error {
 
 // Tunnel to LAN and back on a connected device: the routes follow, the overlay works
 // on, and it stays a connected device. Whatever the kill switch's toggle, nothing but the links leaves while the routes are away.
-func TestAConnectedDeviceChangesItsRouteScope(t *testing.T) {
+func TestAConnectedDeviceChangesItsMode(t *testing.T) {
 	for name, tc := range map[string]struct {
 		on     bool
 		split  rules.SplitTunnel
@@ -117,20 +117,20 @@ func TestAConnectedDeviceChangesItsRouteScope(t *testing.T) {
 				host.taken()
 				a4, _ := overlay(1)
 				b4, _ := overlay(2)
-				for _, scope := range []routetable.RouteScope{routetable.RouteScopeLAN, routetable.RouteScopeTunnel} {
-					if err := b.node.SetRouteScope(t.Context(), scope); err != nil {
+				for _, mode := range []routetable.Mode{routetable.ModeLAN, routetable.ModeTunnel} {
+					if err := b.node.SetMode(t.Context(), mode); err != nil {
 						t.Fatal(err)
 					}
 					st := b.node.Status()
-					if st.Connection != ConnectionRunning || st.RouteScope != scope || st.KillSwitch.On != tc.on || !st.KillSwitch.Enforced {
-						t.Errorf("%s: status %+v", scope, st)
+					if st.Connection != ConnectionRunning || st.Mode != mode || st.KillSwitch.On != tc.on || !st.KillSwitch.Enforced {
+						t.Errorf("%s: status %+v", mode, st)
 					}
-					all := scope == routetable.RouteScopeTunnel
-					if got := host.want().RouteScope == routetable.RouteScopeLAN; got == all {
-						t.Errorf("%s: the routes are the overlay's alone: %v", scope, got)
+					all := mode == routetable.ModeTunnel
+					if got := host.want().Mode == routetable.ModeLAN; got == all {
+						t.Errorf("%s: the routes are the overlay's alone: %v", mode, got)
 					}
 					if b.node.routesAll() != all {
-						t.Errorf("%s: the TUN takes everything: %v", scope, !all)
+						t.Errorf("%s: the TUN takes everything: %v", mode, !all)
 					}
 					left := "none"
 					if all {
@@ -139,11 +139,11 @@ func TestAConnectedDeviceChangesItsRouteScope(t *testing.T) {
 					inPlace(t, &host.memKillSwitches, left)
 					seen := host.taken()
 					if len(seen) < 2 {
-						t.Fatalf("%s: the routes went and came %d times", scope, len(seen))
+						t.Fatalf("%s: the routes went and came %d times", mode, len(seen))
 					}
 					for _, r := range seen {
 						if r == nil || r.TUN != "" || !r.Allow.Contains(s.listen.Addr()) || len(r.Allow.Ranges()) != 1 {
-							t.Errorf("%s: with the routes away the kill switch holds %+v, want the link's entry let out alone", scope, r)
+							t.Errorf("%s: with the routes away the kill switch holds %+v, want the link's entry let out alone", mode, r)
 						}
 					}
 					b.ping(t, b4, a4)
@@ -153,7 +153,7 @@ func TestAConnectedDeviceChangesItsRouteScope(t *testing.T) {
 	}
 }
 
-// A start that fails in the change is told, and tried again in the scope chosen,
+// A start that fails in the change is told, and tried again in the mode chosen,
 // with the kill switch holding till then.
 func TestAStartThatFailsInAChangeOfScopeIsRetried(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
@@ -162,15 +162,15 @@ func TestAStartThatFailsInAChangeOfScopeIsRetried(t *testing.T) {
 		_, reg := memoryRegistry(t)
 		startNode(t, reg, s.a, s.verified(t, 1))
 		host := &breakHost{}
-		b := startDevice(t, s, reg, true, host.opt(func(c *Config) { c.Defaults.RouteScope = routetable.RouteScopeLAN }),
+		b := startDevice(t, s, reg, true, host.opt(func(c *Config) { c.Defaults.Mode = routetable.ModeLAN }),
 			deviceOpt{node: func(n *Node) { n.preferences.KillSwitch = proto.Bool(true) }})
 		b.tunnel(t, ConnectionRunning)
 		b.failTUN <- struct{}{}
 		var se *StartError
-		if err := b.node.SetRouteScope(t.Context(), routetable.RouteScopeTunnel); !errors.As(err, &se) || se.Step != StepTUN {
+		if err := b.node.SetMode(t.Context(), routetable.ModeTunnel); !errors.As(err, &se) || se.Step != StepTUN {
 			t.Fatalf("got %v, want a StartError at %s", err, StepTUN)
 		}
-		if st := b.node.Status(); st.Connection != ConnectionRetrying || st.RouteScope != routetable.RouteScopeTunnel || !st.KillSwitch.Active {
+		if st := b.node.Status(); st.Connection != ConnectionRetrying || st.Mode != routetable.ModeTunnel || !st.KillSwitch.Active {
 			t.Errorf("after the failure: %+v", st)
 		}
 		if r := host.rules(); r == nil || r.TUN != "" {
@@ -178,14 +178,14 @@ func TestAStartThatFailsInAChangeOfScopeIsRetried(t *testing.T) {
 		}
 		b.tunnel(t, ConnectionRunning)
 		inPlace(t, &host.memKillSwitches, "connected")
-		if host.want().RouteScope == routetable.RouteScopeLAN {
+		if host.want().Mode == routetable.ModeLAN {
 			t.Error("back with the overlay's routes alone")
 		}
 	})
 }
 
-// Down, a device takes the scope at its next start, in this run or another.
-func TestARouteScopeChosenWhileDownIsTheNextStarts(t *testing.T) {
+// Down, a device takes the mode at its next start, in this run or another.
+func TestAModeChosenWhileDownIsTheNextStarts(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := newTestSpace(t)
 		s.withExit()
@@ -194,35 +194,35 @@ func TestARouteScopeChosenWhileDownIsTheNextStarts(t *testing.T) {
 		host := &breakHost{}
 		b := startDevice(t, s, reg, false, host.opt(nil))
 		b.tunnel(t, ConnectionStopped)
-		if err := b.node.SetRouteScope(t.Context(), routetable.RouteScopeLAN); err != nil {
+		if err := b.node.SetMode(t.Context(), routetable.ModeLAN); err != nil {
 			t.Fatal(err)
 		}
-		if st := b.node.Status(); st.Connection != ConnectionStopped || st.RouteScope != routetable.RouteScopeLAN || b.tuns.Load() != 0 || host.count() != 0 {
+		if st := b.node.Status(); st.Connection != ConnectionStopped || st.Mode != routetable.ModeLAN || b.tuns.Load() != 0 || host.count() != 0 {
 			t.Errorf("chosen while disconnected: %+v, %d TUNs, %d kill switches", st, b.tuns.Load(), host.count())
 		}
 		if err := b.node.Connect(t.Context()); err != nil {
 			t.Fatal(err)
 		}
-		if host.want().RouteScope != routetable.RouteScopeLAN {
+		if host.want().Mode != routetable.ModeLAN {
 			t.Error("connected with all the routes")
 		}
 		n, err := Prepare(b.node.cfg, Logs{}, testPlatform())
 		if err != nil {
 			t.Fatal(err)
 		}
-		if n.settings().RouteScope != routetable.RouteScopeLAN || n.Status().RouteScope != routetable.RouteScopeLAN {
+		if n.settings().Mode != routetable.ModeLAN || n.Status().Mode != routetable.ModeLAN {
 			t.Errorf("after a restart: %+v", n.Status())
 		}
 
 		// Removed from the space it waits, and comes back with the last one chosen.
 		b.maps <- s.buildWithout(t, 2, s.b)
 		b.tunnel(t, ConnectionRemoved)
-		if err := b.node.SetRouteScope(t.Context(), routetable.RouteScopeTunnel); err != nil {
+		if err := b.node.SetMode(t.Context(), routetable.ModeTunnel); err != nil {
 			t.Fatal(err)
 		}
 		b.maps <- s.build(t, 3)
 		b.tunnel(t, ConnectionRunning)
-		if host.want().RouteScope == routetable.RouteScopeLAN {
+		if host.want().Mode == routetable.ModeLAN {
 			t.Error("back in the space with the overlay's routes alone")
 		}
 	})
@@ -233,25 +233,25 @@ func TestEverythingNeedsAWayOut(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) { // a call that waits for the node ends as a deadlock
 		s := newTestSpace(t)
 		cfg := testConfig(s.nodeDir(t, s.b, 1))
-		cfg.Defaults.RouteScope = routetable.RouteScopeLAN
+		cfg.Defaults.Mode = routetable.ModeLAN
 		n, err := Prepare(cfg, Logs{}, testPlatform())
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := n.SetRouteScope(t.Context(), routetable.RouteScopeTunnel); !errors.Is(err, ErrNoExit) {
+		if err := n.SetMode(t.Context(), routetable.ModeTunnel); !errors.Is(err, ErrNoExit) {
 			t.Errorf("got %v, want ErrNoExit", err)
 		}
-		if n.settings().RouteScope != routetable.RouteScopeLAN {
-			t.Error("the refused scope is chosen")
+		if n.settings().Mode != routetable.ModeLAN {
+			t.Error("the refused mode is chosen")
 		}
 		a, err := Prepare(serverConfig(s.nodeDir(t, s.a, 1)), Logs{}, testPlatform())
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := a.SetRouteScope(t.Context(), routetable.RouteScopeLAN); !errors.Is(err, ErrServerMode) {
+		if err := a.SetMode(t.Context(), routetable.ModeLAN); !errors.Is(err, ErrClosedOff) {
 			t.Errorf("a server: %v", err)
 		}
-		if err := a.SetAddressRules(t.Context(), nil); !errors.Is(err, ErrServerMode) {
+		if err := a.SetAddressRules(t.Context(), nil); !errors.Is(err, ErrClosedOff) {
 			t.Errorf("a server's address rules: %v", err)
 		}
 	})
@@ -312,12 +312,12 @@ func TestAMemberSendsAddressesTheirOwnWay(t *testing.T) {
 
 // A newer binary's choices, read by this one, let nothing out.
 func TestChoicesOfANewerBinaryLetNothingOut(t *testing.T) {
-	got := DeviceSettings{RouteScope: routetable.RouteScopeLAN}.with(&preferencesv1.Preferences{
-		RouteScope: preferencesv1.RouteScope(99).Enum(),
+	got := DeviceSettings{Mode: routetable.ModeLAN}.with(&preferencesv1.Preferences{
+		Mode: preferencesv1.RouteScope(99).Enum(),
 		AddressRules: &preferencesv1.AddressRules{Rules: []*preferencesv1.AddressRule{
 			{Prefix: "192.0.2.0/24", Action: preferencesv1.AddressAction(99)}}},
 	})
-	if got.RouteScope != routetable.RouteScopeTunnel || !slices.Equal(got.Rules.Rules, []netmap.Rule{addressRule("192.0.2.0/24", netmap.Block)}) {
+	if got.Mode != routetable.ModeTunnel || !slices.Equal(got.Rules.Rules, []netmap.Rule{addressRule("192.0.2.0/24", netmap.Block)}) {
 		t.Errorf("%+v", got)
 	}
 }

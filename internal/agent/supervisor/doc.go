@@ -337,7 +337,7 @@
 // "Container mode"), and nothing above that needs SYS_ADMIN happens: no
 // namespaces, veth, transit addresses, cgroups, root forwarding record or
 // arp table. New picks the mode's isolator once (isolator_linux.go:
-// namespacesIsolation, containerIsolation); nothing else asks the mode.
+// namespacesIsolation, containerIsolation); nothing else asks which it is.
 //
 // Before it touches anything (the root configurator, the lock directory,
 // a table) container mode checks where it runs, reading only. It refuses
@@ -387,7 +387,7 @@
 // the mark the prerouting chain sets, since its overlay addresses aren't
 // known here, and the worker's sockets by its user, after the main table's
 // routes other than the default one: the overlay's, but the container
-// network's too, so a resolver there (server.egress.dns_upstream) can't be
+// network's too, so a resolver there (egress.dns_upstream) can't be
 // asked. While the interface is up the uplink also takes what the table
 // can't tell from the interface's own packets, which carry the socket of the
 // question inside them: unmarked, not TCP. The questions are marked
@@ -439,7 +439,7 @@
 // Whatever fails authentication, is stale or replayed, or authenticates as
 // a space no longer served goes to the listener's camouflage, and never
 // reaches a worker. On a node with ingress off,
-// dataplane.AcceptedInbound keeps only other servers' links, so a
+// dataplane.AcceptedInbound keeps only the links that need none, so a
 // device's credential is unauthenticated there and gets the camouflage,
 // whatever inbound links the section lists. A datagram listener's
 // camouflage is its [Listener.Camouflage], nil dropping it

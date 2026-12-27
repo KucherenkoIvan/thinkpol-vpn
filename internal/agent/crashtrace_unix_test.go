@@ -16,6 +16,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/supervisor"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/trusteddir/trusteddirtest"
 )
 
@@ -450,7 +451,7 @@ func TestTheTraceIsMadeRoots(t *testing.T) {
 // A start keeps tracing only on a node known to be a device, by its
 // config.json's mode; a server, and a
 // config.json that is missing or can't be read stop tracing at once, and
-// so does a device mode config.json doesn't give.
+// so does a mode config.json doesn't give.
 func TestOnlyAKnownDeviceKeepsTracing(t *testing.T) {
 	// at is a config.json's path; "": none there.
 	at := func(file string) string {
@@ -463,12 +464,12 @@ func TestOnlyAKnownDeviceKeepsTracing(t *testing.T) {
 		cfg  Config
 		kept bool
 	}{
-		"a device by its config.json":        {Config{Mode: ModeDevice, ConfigPath: at(deviceSample)}, true},
-		"a server by its config.json":        {Config{Mode: ModeServer, ConfigPath: at(serverSample)}, false},
-		"a server by its flag":               {Config{Mode: ModeServer, ConfigPath: at(deviceSample)}, false},
+		"a device by its config.json":        {Config{ConfigPath: at(deviceSample)}, true},
+		"a server by its config.json":        {Config{Isolation: supervisor.IsolationContainer, ConfigPath: at(serverSample)}, false},
+		"a server by its flag":               {Config{Isolation: supervisor.IsolationContainer, ConfigPath: at(deviceSample)}, false},
 		"no config.json":                     {Config{ConfigPath: at("")}, false},
-		"a device by -no-config":             {Config{Mode: ModeDevice, NoConfig: true, ConfigPath: at("")}, false},
-		"a device flag over a server's file": {Config{Mode: ModeDevice, ConfigPath: at(serverSample)}, false},
+		"a device by -no-config":             {Config{NoConfig: true, ConfigPath: at("")}, false},
+		"a device flag over a server's file": {Config{ConfigPath: at(serverSample)}, false},
 		"a config.json up refuses":           {Config{ConfigPath: at(`{"mode": "tunnel"}`)}, false},
 		"a device's, unread config":          {Config{ConfigPath: at(deviceSample)}, true},
 	} {
@@ -482,7 +483,7 @@ func TestOnlyAKnownDeviceKeepsTracing(t *testing.T) {
 			if err != nil || !ct.Tracing {
 				t.Fatalf("took %+v, %v", ct, err)
 			}
-			if err := ct.KeepOnlyOnADevice(tc.cfg); err != nil {
+			if err := ct.DropIfClosedOff(tc.cfg); err != nil {
 				t.Fatal(err)
 			}
 			_, lerr := os.Lstat(path)
@@ -508,7 +509,7 @@ func TestADeviceDetachedMakesTheFileAnew(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := ct.KeepOnlyOnADevice(Config{Mode: ModeDevice, ConfigPath: located(configDir(t, []byte(deviceSample))).ConfigPath}); err != nil || !ct.Tracing {
+	if err := ct.DropIfClosedOff(Config{ConfigPath: located(configDir(t, []byte(deviceSample))).ConfigPath}); err != nil || !ct.Tracing {
 		t.Fatalf("tracing %v, %v", ct.Tracing, err)
 	}
 	if err := ct.Detach(); err != nil {
@@ -540,7 +541,7 @@ func TestAServersTraceIsEmptiedBeforeItIsRemoved(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
-	if err := ct.KeepOnlyOnADevice(Config{Mode: ModeServer}); err == nil {
+	if err := ct.DropIfClosedOff(Config{Isolation: supervisor.IsolationContainer}); err == nil {
 		t.Fatal("removed from a read-only directory")
 	}
 	if got, err := os.ReadFile(path); err != nil || len(got) != 0 {

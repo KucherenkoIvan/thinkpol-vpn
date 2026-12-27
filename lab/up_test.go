@@ -171,7 +171,7 @@ func workerApplied(version string) string {
 
 // TestUpRunsTheM0Space brings the M0 space up with `thinkpol up` on every
 // node (server-1 as a supervisor with a sandboxed worker, the devices in
-// device mode), pings across it, moves it to a new map by file change and
+// mode tunnel), pings across it, moves it to a new map by file change and
 // by SIGHUP, and stops it, leaving nothing behind.
 func TestUpRunsTheM0Space(t *testing.T) {
 	t.Parallel()
@@ -193,8 +193,8 @@ func TestUpRunsTheM0Space(t *testing.T) {
 		// device-b takes new maps on SIGHUP only.
 		"device-b": startUpEnv(t, devB, onSIGHUPOnly),
 	}
-	waitStatus(t, server, inMode("server"))
-	waitStatus(t, devA, inMode("device"))
+	waitStatus(t, server, closedOff(true))
+	waitStatus(t, devA, closedOff(false))
 	waitLog(t, up["server-1"], workerApplied(v1))
 
 	s4, s6 := space.overlay(1)

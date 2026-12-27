@@ -53,7 +53,7 @@ func (r rollbackRefused) Unwrap() error { return r.Err }
 // whatever failed before. The settings of the node cfg locates only
 // word the report.
 func Rollback(p Platform, cfg Config) (*RollbackReport, error) {
-	if err := Supported(ModeDevice); err != nil {
+	if err := Supported(false); err != nil {
 		return nil, err
 	}
 	if !IsRoot() {
@@ -81,7 +81,7 @@ func (r *RollbackReport) err() error {
 	if partsLeft(r.Parts) {
 		errs = append(errs, errRollbackLeft)
 	}
-	if r.RecordErr != nil && !r.next.server {
+	if r.RecordErr != nil && !r.next.closedOff {
 		errs = append(errs, errRollbackNotRecorded)
 	}
 	return errors.Join(errs...)
@@ -92,9 +92,9 @@ func (r *RollbackReport) err() error {
 // carries nothing then and leaves the host alone. err: the node's settings can't
 // be read, so none of it is known. A machine in no space has a device's zero one.
 type nextStart struct {
-	server, idle, network bool
-	killSwitch            bool
-	err                   error
+	closedOff, idle, lan bool
+	killSwitch           bool
+	err                  error
 }
 
 func readNextStart(cfg Config) nextStart {
@@ -111,12 +111,12 @@ func readNextStart(cfg Config) nextStart {
 	}
 	d := cfg.Defaults.with(st.Preferences)
 	switch {
-	case cfg.Mode == ModeServer:
-		return nextStart{server: true}
-	case modeMismatch(cfg.Mode, st.Section.Node.Kind):
+	case cfg.ClosedOff():
+		return nextStart{closedOff: true}
+	case isolationMismatch(false, st.Section):
 		return nextStart{idle: true}
-	case d.RouteScope == routetable.RouteScopeLAN:
-		return nextStart{network: true}
+	case d.Mode == routetable.ModeLAN:
+		return nextStart{lan: true}
 	}
 	return nextStart{killSwitch: d.KillSwitch}
 }
@@ -150,13 +150,13 @@ func (r *RollbackReport) Print(w io.Writer) error {
 
 func (r *RollbackReport) recordLine() string {
 	switch {
-	case r.next.server && r.RecordErr != nil:
-		return fmt.Sprintf("not recorded: this boot's connect choice: %v; a server's start doesn't read it", r.RecordErr)
-	case r.next.server:
-		return "recorded: disconnected, as this boot's connect choice; a server's start doesn't read it"
+	case r.next.closedOff && r.RecordErr != nil:
+		return fmt.Sprintf("not recorded: this boot's connect choice: %v; a node that runs closed off doesn't read it", r.RecordErr)
+	case r.next.closedOff:
+		return "recorded: disconnected, as this boot's connect choice; a node that runs closed off doesn't read it"
 	case r.RecordErr != nil:
 		line := fmt.Sprintf("NOT RECORDED: this boot's connect choice: %v; a service's next start in this boot may connect", r.RecordErr)
-		if r.next.network || r.next.idle {
+		if r.next.lan || r.next.idle {
 			return line
 		}
 		return line + " and put the kill switch back"
@@ -168,11 +168,11 @@ func (r *RollbackReport) recordLine() string {
 func (r *RollbackReport) directLine() string {
 	const direct = "the host has no tunnel: traffic goes direct"
 	switch {
-	case r.next.server:
-		return direct + " until a service's next start runs the server again"
+	case r.next.closedOff:
+		return direct + " until a service's next start serves the space again"
 	case r.next.idle:
-		return direct + "; a service's next start carries nothing: the map makes this node a server, " +
-			"and it serves once config.json sets \"mode\": \"server\""
+		return direct + "; a service's next start carries nothing: the map asks for what only a node that runs closed off does, " +
+			"and config.json has no \"isolation\""
 	case r.RecordErr != nil:
 		return direct
 	case r.next.err != nil:
@@ -183,7 +183,7 @@ func (r *RollbackReport) directLine() string {
 			"its toggle is on (`thinkpol kill-switch off` once the agent runs)"
 	}
 	why := "the kill switch's toggle is off"
-	if r.next.network {
+	if r.next.lan {
 		why = "mode lan has no kill switch"
 	}
 	return direct + ", and stays so at a service's next start in this boot: " + why

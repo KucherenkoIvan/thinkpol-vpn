@@ -13,7 +13,6 @@ import (
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/bubble"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/rules"
-	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
 // ended is how the node's adapter ended.
@@ -58,8 +57,8 @@ func TestQuitLeavesTheHostAsItWas(t *testing.T) {
 		"a server by its map": {in: func(t *testing.T, s *testSpace, d *deviceNode, _ *memKillSwitches) {
 			d.maps <- s.buildWithout(t, 2, s.b)
 			soon(t, func() bool { return d.node.Status().Removed })
-			d.maps <- s.buildBoth(t, 3, func(a, b *netmap.Section) { b.Node.Kind, a.Inbound[0].PeerKind = netmap.NodeServer, netmap.NodeServer })
-			soon(t, func() bool { return d.node.Status().ModeMismatch })
+			d.maps <- s.buildBoth(t, 3, bRelays)
+			soon(t, func() bool { return d.node.Status().IsolationMismatch })
 		}},
 	} {
 		t.Run(name, func(t *testing.T) {

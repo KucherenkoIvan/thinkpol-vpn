@@ -60,23 +60,40 @@ func TestEndsWithDefault(t *testing.T) {
 }
 
 func TestMayLink(t *testing.T) {
-	device := &NodeSettings{Kind: NodeDevice}
-	server := &NodeSettings{Kind: NodeServer, AllowIngress: true}
-	hidden := &NodeSettings{Kind: NodeServer}
-	if MayLink(device, hidden) || MayLink(hidden, device) {
-		t.Error("a device links to a server with ingress off")
+	member, entry := Switches{LAN: true, Tunnel: true}, Switches{Ingress: true}
+	off, relay, exit := Switches{}, Switches{Relay: true}, Switches{Egress: true}
+	for _, hidden := range []Switches{relay, exit} {
+		for _, stranger := range []Switches{member, off} {
+			if MayLink(stranger, hidden) || MayLink(hidden, stranger) {
+				t.Errorf("%+v links to %+v, which is hidden", stranger, hidden)
+			}
+		}
 	}
-	if !MayLink(device, server) || !MayLink(hidden, hidden) {
-		t.Error("a link was refused where one may be")
+	for _, pair := range [][2]Switches{{member, entry}, {relay, exit}, {entry, exit}, {member, member}, {off, entry}} {
+		if !MayLink(pair[0], pair[1]) || !MayLink(pair[1], pair[0]) {
+			t.Errorf("no link between %+v and %+v", pair[0], pair[1])
+		}
 	}
 }
 
-func TestMayEndAChain(t *testing.T) {
-	if !(&NodeSettings{Kind: NodeServer, AllowEgress: true}).MayEndAChain() {
-		t.Error("a server with egress may not end a chain")
-	}
-	if (&NodeSettings{Kind: NodeServer}).MayEndAChain() || (&NodeSettings{Kind: NodeDevice, AllowEgress: true}).MayEndAChain() {
-		t.Error("a chain ends at a node without egress")
+func TestWithoutIngress(t *testing.T) {
+	member, off, exit := Switches{LAN: true}, Switches{}, Switches{Egress: true}
+	for _, tc := range []struct {
+		from, to  Switches
+		transport string
+		want      bool
+	}{
+		{exit, off, "udp", true},
+		{member, exit, "udp", false},
+		{off, exit, "udp", false},
+		{member, Switches{Tunnel: true}, "p2p", true},
+		{member, member, "udp", false},
+		{member, exit, "p2p", false}, // a node with LAN and tunnel off talks to nobody
+		{off, member, "p2p", false},
+	} {
+		if got := WithoutIngress(tc.from, tc.to, tc.transport); got != tc.want {
+			t.Errorf("from %+v to %+v by %s: %v, want %v", tc.from, tc.to, tc.transport, got, tc.want)
+		}
 	}
 }
 

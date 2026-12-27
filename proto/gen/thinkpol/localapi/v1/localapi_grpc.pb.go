@@ -42,7 +42,7 @@ const (
 	LocalService_SetConnectOnBoot_FullMethodName     = "/thinkpol.localapi.v1.LocalService/SetConnectOnBoot"
 	LocalService_SetKillSwitch_FullMethodName        = "/thinkpol.localapi.v1.LocalService/SetKillSwitch"
 	LocalService_SetAllowLocalNetwork_FullMethodName = "/thinkpol.localapi.v1.LocalService/SetAllowLocalNetwork"
-	LocalService_SetRouteScope_FullMethodName        = "/thinkpol.localapi.v1.LocalService/SetRouteScope"
+	LocalService_SetMode_FullMethodName              = "/thinkpol.localapi.v1.LocalService/SetMode"
 	LocalService_SetExit_FullMethodName              = "/thinkpol.localapi.v1.LocalService/SetExit"
 	LocalService_SetTransports_FullMethodName        = "/thinkpol.localapi.v1.LocalService/SetTransports"
 	LocalService_SetAddressRules_FullMethodName      = "/thinkpol.localapi.v1.LocalService/SetAddressRules"
@@ -67,8 +67,8 @@ type LocalServiceClient interface {
 	WatchStatus(ctx context.Context, in *WatchStatusRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[WatchStatusResponse], error)
 	// Connect brings a device's data plane up on its latest map and returns
 	// once it is up. A device removed from its space connects once a map
-	// includes it again. Fails with FAILED_PRECONDITION "server_mode" on a
-	// server, UNAVAILABLE when the start failed (the message is
+	// includes it again. Fails with FAILED_PRECONDITION "closed_off" on a
+	// node that runs closed off, UNAVAILABLE when the start failed (the message is
 	// "start_failed:" and the step's code: "tun", "engine", or an Apply
 	// step as in DataPlane.last_apply_error).
 	Connect(ctx context.Context, in *ConnectRequest, opts ...grpc.CallOption) (*ConnectResponse, error)
@@ -83,59 +83,59 @@ type LocalServiceClient interface {
 	// stored in the device's preferences, which only the service writes.
 	// INVALID_ARGUMENT "unknown_split_tunnel" for another name;
 	// FAILED_PRECONDITION "split_tunnel_unavailable" when the space can't
-	// build it (the choice is kept, enforced failing closed), "server_mode"
-	// on a server.
+	// build it (the choice is kept, enforced failing closed), "closed_off"
+	// on a node that runs closed off.
 	SetSplitTunnel(ctx context.Context, in *SetSplitTunnelRequest, opts ...grpc.CallOption) (*SetSplitTunnelResponse, error)
 	// SetConnectOnBoot sets whether the service connects the device at a
 	// boot's first start, stored in the device's preferences, which only
 	// the service writes; it takes effect at the next boot (GetStatus shows
-	// it). FAILED_PRECONDITION "server_mode" on a server.
+	// it). FAILED_PRECONDITION "closed_off" on a node that runs closed off.
 	SetConnectOnBoot(ctx context.Context, in *SetConnectOnBootRequest, opts ...grpc.CallOption) (*SetConnectOnBootResponse, error)
 	// SetKillSwitch turns the device's kill switch on or off, stored in the
 	// device's preferences, in effect at once: while it is on and the
 	// tunnel is down, nothing leaves but traffic to the entry nodes (and to
-	// the local network, if that is allowed). FAILED_PRECONDITION "server_mode" on a server.
+	// the local network, if that is allowed). FAILED_PRECONDITION "closed_off" on a node that runs closed off.
 	SetKillSwitch(ctx context.Context, in *SetKillSwitchRequest, opts ...grpc.CallOption) (*SetKillSwitchResponse, error)
 	// SetAllowLocalNetwork sets whether the private subnets the device is on go direct,
 	// past the kill switch too (as do link-local and multicast addresses),
-	// stored and in effect as SetKillSwitch. FAILED_PRECONDITION "server_mode" on a server.
+	// stored and in effect as SetKillSwitch. FAILED_PRECONDITION "closed_off" on a node that runs closed off.
 	SetAllowLocalNetwork(ctx context.Context, in *SetAllowLocalNetworkRequest, opts ...grpc.CallOption) (*SetAllowLocalNetworkResponse, error)
-	// SetRouteScope sets a device's mode, what it takes into the space:
+	// SetMode sets the mode, what the service takes into the space:
 	// everything but what the rules send direct (tunnel), or what goes to the
 	// space's own nodes alone (lan). Stored in the device's preferences, over
 	// config.json's mode, and in effect once it returns; a device that is
 	// connected stays so, with a short break, in which the kill switch holds
-	// whatever its toggle. INVALID_ARGUMENT "unknown_route_scope";
-	// FAILED_PRECONDITION "no_exit" for ROUTE_SCOPE_TUNNEL where Status.exits is
-	// empty, "server_mode" on a server, "start_failed:" and Connect's step when
+	// whatever its toggle. INVALID_ARGUMENT "unknown_mode";
+	// FAILED_PRECONDITION "no_exit" for MODE_TUNNEL where Status.exits is
+	// empty, "closed_off" on a node that runs closed off, "start_failed:" and Connect's step when
 	// the data plane didn't come back: the choice is kept and the start retried.
-	SetRouteScope(ctx context.Context, in *SetRouteScopeRequest, opts ...grpc.CallOption) (*SetRouteScopeResponse, error)
+	SetMode(ctx context.Context, in *SetModeRequest, opts ...grpc.CallOption) (*SetModeResponse, error)
 	// SetExit picks one of Status.exits to stand in for the device's usual exit:
 	// in the space's default rule, the presets and the member's address rules.
 	// The space's other rules keep their chain. Empty: the space's choice.
 	// Stored and in effect as SetSplitTunnel. A picked exit that
 	// the space no longer offers gives way to the space's choice until it is
 	// offered again. INVALID_ARGUMENT "unknown_exit"; FAILED_PRECONDITION
-	// "server_mode" on a server.
+	// "closed_off" on a node that runs closed off.
 	SetExit(ctx context.Context, in *SetExitRequest, opts ...grpc.CallOption) (*SetExitResponse, error)
-	// SetTransports sets which transports are tried on the device's links to a
-	// relay. Stored, and in effect at once; but turning off the only relay that
-	// is on disconnects the device instead and stores nothing. INVALID_ARGUMENT
+	// SetTransports sets which transports are tried on the links to an entry
+	// node. Stored, and in effect at once; but turning off the only one that is on
+	// disconnects the device instead and stores nothing. INVALID_ARGUMENT
 	// "unknown_node", "unknown_transport"; FAILED_PRECONDITION "fallback_only"
-	// for one the space keeps for when the others fail, "server_mode" on a
-	// server.
+	// for one the space keeps for when the others fail, "closed_off" on a
+	// node that runs closed off.
 	SetTransports(ctx context.Context, in *SetTransportsRequest, opts ...grpc.CallOption) (*SetTransportsResponse, error)
 	// SetAddressRules replaces the device's own rules for addresses, which go
 	// ahead of the split tunnel's; the first that matches decides. Stored and in
 	// effect as SetSplitTunnel. INVALID_ARGUMENT "bad_address_rule" (not a
 	// prefix, an unspecified action, or more than 1024); FAILED_PRECONDITION
-	// "server_mode" on a server.
+	// "closed_off" on a node that runs closed off.
 	SetAddressRules(ctx context.Context, in *SetAddressRulesRequest, opts ...grpc.CallOption) (*SetAddressRulesResponse, error)
 	// Quit turns the kill switch off, takes the data plane down and ends the
 	// service, which then stays down until someone starts it or the machine
 	// restarts. It returns once traffic goes direct, just before the end; when
 	// it fails the service runs on. Started again in the same boot, the service
-	// doesn't connect. FAILED_PRECONDITION "server_mode" on a server,
+	// doesn't connect. FAILED_PRECONDITION "closed_off" on a node that runs closed off,
 	// "kill_switch_not_enforced" with the kill switch still in place and the
 	// connection as it was, "host_not_restored" (its detail: what is left) with
 	// the device disconnected.
@@ -166,7 +166,7 @@ type LocalServiceClient interface {
 	// who waits to join there, and sends each server's answer when it first
 	// comes and whenever it changes, until the client goes away or the
 	// service stops. A server that doesn't answer sends nothing. For the
-	// admin app, on a device. FAILED_PRECONDITION "server_mode" on a server,
+	// admin app, on a device. FAILED_PRECONDITION "closed_off" on a node that runs closed off,
 	// INVALID_ARGUMENT "unknown_node" for an id the node's map doesn't have.
 	WatchServers(ctx context.Context, in *WatchServersRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[WatchServersResponse], error)
 	// Join asks to join a space by a link (docs/design/control-plane.md "A
@@ -174,12 +174,12 @@ type LocalServiceClient interface {
 	// it until it is over or StopJoin, whoever watches. The same link again
 	// changes nothing, its name and switches included; another one replaces it. INVALID_ARGUMENT "bad_link",
 	// "nothing_asked" (neither lan nor tunnel) or "bad_name";
-	// FAILED_PRECONDITION "already_in_space", "server_mode" or
+	// FAILED_PRECONDITION "already_in_space", "closed_off" or
 	// "config_differs" (the machine's config.json lacks the link's transport).
 	Join(ctx context.Context, in *JoinRequest, opts ...grpc.CallOption) (*JoinResponse, error)
 	// WatchJoin sends how the joining goes at once, then on every change; it
 	// ends after a state that is final, or when the service stops.
-	// FAILED_PRECONDITION "not_joining" without a Join, "server_mode"; a
+	// FAILED_PRECONDITION "not_joining" without a Join, "closed_off"; a
 	// device in a space has joined.
 	WatchJoin(ctx context.Context, in *WatchJoinRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[WatchJoinResponse], error)
 	// StopJoin gives the joining up and forgets the link. The join request stays
@@ -294,10 +294,10 @@ func (c *localServiceClient) SetAllowLocalNetwork(ctx context.Context, in *SetAl
 	return out, nil
 }
 
-func (c *localServiceClient) SetRouteScope(ctx context.Context, in *SetRouteScopeRequest, opts ...grpc.CallOption) (*SetRouteScopeResponse, error) {
+func (c *localServiceClient) SetMode(ctx context.Context, in *SetModeRequest, opts ...grpc.CallOption) (*SetModeResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(SetRouteScopeResponse)
-	err := c.cc.Invoke(ctx, LocalService_SetRouteScope_FullMethodName, in, out, cOpts...)
+	out := new(SetModeResponse)
+	err := c.cc.Invoke(ctx, LocalService_SetMode_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -452,8 +452,8 @@ type LocalServiceServer interface {
 	WatchStatus(*WatchStatusRequest, grpc.ServerStreamingServer[WatchStatusResponse]) error
 	// Connect brings a device's data plane up on its latest map and returns
 	// once it is up. A device removed from its space connects once a map
-	// includes it again. Fails with FAILED_PRECONDITION "server_mode" on a
-	// server, UNAVAILABLE when the start failed (the message is
+	// includes it again. Fails with FAILED_PRECONDITION "closed_off" on a
+	// node that runs closed off, UNAVAILABLE when the start failed (the message is
 	// "start_failed:" and the step's code: "tun", "engine", or an Apply
 	// step as in DataPlane.last_apply_error).
 	Connect(context.Context, *ConnectRequest) (*ConnectResponse, error)
@@ -468,59 +468,59 @@ type LocalServiceServer interface {
 	// stored in the device's preferences, which only the service writes.
 	// INVALID_ARGUMENT "unknown_split_tunnel" for another name;
 	// FAILED_PRECONDITION "split_tunnel_unavailable" when the space can't
-	// build it (the choice is kept, enforced failing closed), "server_mode"
-	// on a server.
+	// build it (the choice is kept, enforced failing closed), "closed_off"
+	// on a node that runs closed off.
 	SetSplitTunnel(context.Context, *SetSplitTunnelRequest) (*SetSplitTunnelResponse, error)
 	// SetConnectOnBoot sets whether the service connects the device at a
 	// boot's first start, stored in the device's preferences, which only
 	// the service writes; it takes effect at the next boot (GetStatus shows
-	// it). FAILED_PRECONDITION "server_mode" on a server.
+	// it). FAILED_PRECONDITION "closed_off" on a node that runs closed off.
 	SetConnectOnBoot(context.Context, *SetConnectOnBootRequest) (*SetConnectOnBootResponse, error)
 	// SetKillSwitch turns the device's kill switch on or off, stored in the
 	// device's preferences, in effect at once: while it is on and the
 	// tunnel is down, nothing leaves but traffic to the entry nodes (and to
-	// the local network, if that is allowed). FAILED_PRECONDITION "server_mode" on a server.
+	// the local network, if that is allowed). FAILED_PRECONDITION "closed_off" on a node that runs closed off.
 	SetKillSwitch(context.Context, *SetKillSwitchRequest) (*SetKillSwitchResponse, error)
 	// SetAllowLocalNetwork sets whether the private subnets the device is on go direct,
 	// past the kill switch too (as do link-local and multicast addresses),
-	// stored and in effect as SetKillSwitch. FAILED_PRECONDITION "server_mode" on a server.
+	// stored and in effect as SetKillSwitch. FAILED_PRECONDITION "closed_off" on a node that runs closed off.
 	SetAllowLocalNetwork(context.Context, *SetAllowLocalNetworkRequest) (*SetAllowLocalNetworkResponse, error)
-	// SetRouteScope sets a device's mode, what it takes into the space:
+	// SetMode sets the mode, what the service takes into the space:
 	// everything but what the rules send direct (tunnel), or what goes to the
 	// space's own nodes alone (lan). Stored in the device's preferences, over
 	// config.json's mode, and in effect once it returns; a device that is
 	// connected stays so, with a short break, in which the kill switch holds
-	// whatever its toggle. INVALID_ARGUMENT "unknown_route_scope";
-	// FAILED_PRECONDITION "no_exit" for ROUTE_SCOPE_TUNNEL where Status.exits is
-	// empty, "server_mode" on a server, "start_failed:" and Connect's step when
+	// whatever its toggle. INVALID_ARGUMENT "unknown_mode";
+	// FAILED_PRECONDITION "no_exit" for MODE_TUNNEL where Status.exits is
+	// empty, "closed_off" on a node that runs closed off, "start_failed:" and Connect's step when
 	// the data plane didn't come back: the choice is kept and the start retried.
-	SetRouteScope(context.Context, *SetRouteScopeRequest) (*SetRouteScopeResponse, error)
+	SetMode(context.Context, *SetModeRequest) (*SetModeResponse, error)
 	// SetExit picks one of Status.exits to stand in for the device's usual exit:
 	// in the space's default rule, the presets and the member's address rules.
 	// The space's other rules keep their chain. Empty: the space's choice.
 	// Stored and in effect as SetSplitTunnel. A picked exit that
 	// the space no longer offers gives way to the space's choice until it is
 	// offered again. INVALID_ARGUMENT "unknown_exit"; FAILED_PRECONDITION
-	// "server_mode" on a server.
+	// "closed_off" on a node that runs closed off.
 	SetExit(context.Context, *SetExitRequest) (*SetExitResponse, error)
-	// SetTransports sets which transports are tried on the device's links to a
-	// relay. Stored, and in effect at once; but turning off the only relay that
-	// is on disconnects the device instead and stores nothing. INVALID_ARGUMENT
+	// SetTransports sets which transports are tried on the links to an entry
+	// node. Stored, and in effect at once; but turning off the only one that is on
+	// disconnects the device instead and stores nothing. INVALID_ARGUMENT
 	// "unknown_node", "unknown_transport"; FAILED_PRECONDITION "fallback_only"
-	// for one the space keeps for when the others fail, "server_mode" on a
-	// server.
+	// for one the space keeps for when the others fail, "closed_off" on a
+	// node that runs closed off.
 	SetTransports(context.Context, *SetTransportsRequest) (*SetTransportsResponse, error)
 	// SetAddressRules replaces the device's own rules for addresses, which go
 	// ahead of the split tunnel's; the first that matches decides. Stored and in
 	// effect as SetSplitTunnel. INVALID_ARGUMENT "bad_address_rule" (not a
 	// prefix, an unspecified action, or more than 1024); FAILED_PRECONDITION
-	// "server_mode" on a server.
+	// "closed_off" on a node that runs closed off.
 	SetAddressRules(context.Context, *SetAddressRulesRequest) (*SetAddressRulesResponse, error)
 	// Quit turns the kill switch off, takes the data plane down and ends the
 	// service, which then stays down until someone starts it or the machine
 	// restarts. It returns once traffic goes direct, just before the end; when
 	// it fails the service runs on. Started again in the same boot, the service
-	// doesn't connect. FAILED_PRECONDITION "server_mode" on a server,
+	// doesn't connect. FAILED_PRECONDITION "closed_off" on a node that runs closed off,
 	// "kill_switch_not_enforced" with the kill switch still in place and the
 	// connection as it was, "host_not_restored" (its detail: what is left) with
 	// the device disconnected.
@@ -551,7 +551,7 @@ type LocalServiceServer interface {
 	// who waits to join there, and sends each server's answer when it first
 	// comes and whenever it changes, until the client goes away or the
 	// service stops. A server that doesn't answer sends nothing. For the
-	// admin app, on a device. FAILED_PRECONDITION "server_mode" on a server,
+	// admin app, on a device. FAILED_PRECONDITION "closed_off" on a node that runs closed off,
 	// INVALID_ARGUMENT "unknown_node" for an id the node's map doesn't have.
 	WatchServers(*WatchServersRequest, grpc.ServerStreamingServer[WatchServersResponse]) error
 	// Join asks to join a space by a link (docs/design/control-plane.md "A
@@ -559,12 +559,12 @@ type LocalServiceServer interface {
 	// it until it is over or StopJoin, whoever watches. The same link again
 	// changes nothing, its name and switches included; another one replaces it. INVALID_ARGUMENT "bad_link",
 	// "nothing_asked" (neither lan nor tunnel) or "bad_name";
-	// FAILED_PRECONDITION "already_in_space", "server_mode" or
+	// FAILED_PRECONDITION "already_in_space", "closed_off" or
 	// "config_differs" (the machine's config.json lacks the link's transport).
 	Join(context.Context, *JoinRequest) (*JoinResponse, error)
 	// WatchJoin sends how the joining goes at once, then on every change; it
 	// ends after a state that is final, or when the service stops.
-	// FAILED_PRECONDITION "not_joining" without a Join, "server_mode"; a
+	// FAILED_PRECONDITION "not_joining" without a Join, "closed_off"; a
 	// device in a space has joined.
 	WatchJoin(*WatchJoinRequest, grpc.ServerStreamingServer[WatchJoinResponse]) error
 	// StopJoin gives the joining up and forgets the link. The join request stays
@@ -607,8 +607,8 @@ func (UnimplementedLocalServiceServer) SetKillSwitch(context.Context, *SetKillSw
 func (UnimplementedLocalServiceServer) SetAllowLocalNetwork(context.Context, *SetAllowLocalNetworkRequest) (*SetAllowLocalNetworkResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method SetAllowLocalNetwork not implemented")
 }
-func (UnimplementedLocalServiceServer) SetRouteScope(context.Context, *SetRouteScopeRequest) (*SetRouteScopeResponse, error) {
-	return nil, status.Error(codes.Unimplemented, "method SetRouteScope not implemented")
+func (UnimplementedLocalServiceServer) SetMode(context.Context, *SetModeRequest) (*SetModeResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SetMode not implemented")
 }
 func (UnimplementedLocalServiceServer) SetExit(context.Context, *SetExitRequest) (*SetExitResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method SetExit not implemented")
@@ -819,20 +819,20 @@ func _LocalService_SetAllowLocalNetwork_Handler(srv interface{}, ctx context.Con
 	return interceptor(ctx, in, info, handler)
 }
 
-func _LocalService_SetRouteScope_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(SetRouteScopeRequest)
+func _LocalService_SetMode_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SetModeRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
 	if interceptor == nil {
-		return srv.(LocalServiceServer).SetRouteScope(ctx, in)
+		return srv.(LocalServiceServer).SetMode(ctx, in)
 	}
 	info := &grpc.UnaryServerInfo{
 		Server:     srv,
-		FullMethod: LocalService_SetRouteScope_FullMethodName,
+		FullMethod: LocalService_SetMode_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(LocalServiceServer).SetRouteScope(ctx, req.(*SetRouteScopeRequest))
+		return srv.(LocalServiceServer).SetMode(ctx, req.(*SetModeRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -1054,8 +1054,8 @@ var LocalService_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _LocalService_SetAllowLocalNetwork_Handler,
 		},
 		{
-			MethodName: "SetRouteScope",
-			Handler:    _LocalService_SetRouteScope_Handler,
+			MethodName: "SetMode",
+			Handler:    _LocalService_SetMode_Handler,
 		},
 		{
 			MethodName: "SetExit",

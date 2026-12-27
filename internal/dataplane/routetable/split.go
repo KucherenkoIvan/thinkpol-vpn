@@ -24,19 +24,19 @@ type Layout struct {
 
 // LayoutOf is for the OS runtime.GOOS names.
 func LayoutOf(goos string, w Want, s netcfg.Survey) Layout {
-	overlayScope := w.RouteScope == RouteScopeLAN
+	lan := w.Mode == ModeLAN
 	switch {
-	case goos == "windows" && overlayScope:
+	case goos == "windows" && lan:
 		cfg, overlayAhead := adapterRoutes(w, s)
 		return Layout{Config: cfg, OverlayAhead: overlayAhead}
-	case goos == "darwin" && overlayScope:
+	case goos == "darwin" && lan:
 		cfg, overlayAhead := nodeRoutes(w, s)
 		addScoped(&cfg, slices.Concat(w.Bypass, w.Learned), s.Physical, w, s)
 		return Layout{Config: cfg, OverlayAhead: overlayAhead}
 	case goos == "darwin" || goos == "windows":
 		cfg, ahead, overlayAhead := splitRoutes(w, s, goos == "windows")
 		return Layout{Config: cfg, Ahead: ahead, OverlayAhead: overlayAhead}
-	case overlayScope:
+	case lan:
 		return Layout{Config: nodeRouting(w, s), Ahead: rulesAhead(s, PriorityOverlay)}
 	}
 	return Layout{Config: PolicyRouting(w, s), Ahead: rulesAhead(s, PriorityTunnel)}
@@ -82,7 +82,7 @@ func SplitRoutes(w Want, s netcfg.Survey) netcfg.Config {
 	return cfg
 }
 
-// nodeRoutes is a RouteScopeLAN Want as routes in the main table, for
+// nodeRoutes is a ModeLAN Want as routes in the main table, for
 // macOS: one host route per node address, which outranks every foreign route
 // that contains it. The kernel holds one route per destination, so the reject
 // can't sit behind the TUN's: the watcher's re-apply changes one into the
@@ -114,7 +114,7 @@ func nodeRoutes(w Want, s netcfg.Survey) (cfg netcfg.Config, overlayAhead int) {
 	return cfg, overlayAhead
 }
 
-// adapterRoutes is a RouteScopeLAN Want for Windows: nodeRoutes without its
+// adapterRoutes is a ModeLAN Want for Windows: nodeRoutes without its
 // rejects, which Windows has none of. A foreign route to a node's own address
 // can stand beside ours, so ours goes in all the same, and one that may win is
 // counted.

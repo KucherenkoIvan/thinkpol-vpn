@@ -18,6 +18,7 @@ import (
 
 	wgtun "golang.zx2c4.com/wireguard/tun"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/supervisor"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/firewall"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/netcfg"
@@ -129,29 +130,26 @@ func TestTransportsSocketsPerMode(t *testing.T) {
 	s := newTestSpace(t)
 	_, reg := memoryRegistry(t)
 	for _, tc := range []struct {
-		name  string
-		keys  NodeKeys
-		mode  Mode
-		scope routetable.RouteScope
-		all   bool
+		name      string
+		keys      NodeKeys
+		isolation supervisor.Isolation
+		mode      routetable.Mode
+		all       bool
 	}{
-		{"device", s.b, ModeDevice, routetable.RouteScopeTunnel, true},
-		{"supervisor", s.a, ModeServer, routetable.RouteScopeTunnel, true},
-		{"device, mode lan", s.b, ModeDevice, routetable.RouteScopeLAN, false},
+		{"device", s.b, "", routetable.ModeTunnel, true},
+		{"supervisor", s.a, supervisor.IsolationSupervisor, routetable.ModeTunnel, true},
+		{"device, mode lan", s.b, "", routetable.ModeLAN, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var asks markAsks
 			plat := testPlatform()
 			plat.Transports = asks.transports(reg)
 			cfg := testConfig(s.nodeDir(t, tc.keys, 1))
-			cfg.Mode, cfg.Defaults.RouteScope = tc.mode, tc.scope
+			cfg.Isolation, cfg.Defaults.Mode = tc.isolation, tc.mode
 			cfg.TransportOptions = map[string]json.RawMessage{"udp": json.RawMessage(`{"max_send_mtu":1400}`)}
 			n, err := Prepare(cfg, Logs{}, plat)
 			if err != nil {
 				t.Fatal(err)
-			}
-			if n.Mode() != tc.mode {
-				t.Fatalf("mode %s", n.Mode())
 			}
 			if _, err := n.Adapters(nil); errors.Is(err, ErrUnsupported) {
 				t.Skip(err)
@@ -167,7 +165,7 @@ func TestTransportsSocketsPerMode(t *testing.T) {
 				if got[i].RoutesAll() != tc.all {
 					t.Errorf("the TUN takes everything: %v, want %v", !tc.all, tc.all)
 				}
-				if (got[i].P2P != nil) != (tc.mode == ModeDevice) {
+				if (got[i].P2P != nil) != (tc.isolation == "") {
 					t.Error("a device's p2p links are its own, a server's its workers'")
 				}
 				got[i].RoutesAll, got[i].P2P = nil, nil

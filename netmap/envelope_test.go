@@ -119,7 +119,7 @@ func TestRoundTrip(t *testing.T) {
 					t.Fatalf("node %d: Open: %v", i, err)
 				}
 				want := r.Section
-				want.MinReader = readerFor(&want)
+				want.MinReader = SectionReader
 				if !reflect.DeepEqual(got, want) {
 					t.Errorf("node %d: Open() = %+v, want %+v", i, got, want)
 				}
@@ -353,13 +353,14 @@ func TestVerifyRejectsBadSignedBodies(t *testing.T) {
 		mutate func(b *netmapv1.Body) []byte // returns the body bytes to sign
 		want   error
 	}{
-		{"format 2", func(b *netmapv1.Body) []byte { b.Format = 2; return marshal(t, b) }, ErrUnsupportedFormat},
+		{"the format before this one", func(b *netmapv1.Body) []byte { b.Format = Format - 1; return marshal(t, b) }, ErrUnsupportedFormat},
+		{"the format after this one", func(b *netmapv1.Body) []byte { b.Format = Format + 1; return marshal(t, b) }, ErrUnsupportedFormat},
 		{"format missing", func(b *netmapv1.Body) []byte { b.Format = 0; return marshal(t, b) }, ErrUnsupportedFormat},
-		{"format 1 then 2", func(b *netmapv1.Body) []byte {
-			return protowire.AppendVarint(protowire.AppendTag(marshal(t, b), 1, protowire.VarintType), 2)
+		{"two formats", func(b *netmapv1.Body) []byte {
+			return protowire.AppendVarint(protowire.AppendTag(marshal(t, b), 1, protowire.VarintType), Format+1)
 		}, ErrMalformed},
 		{"future layout", func(b *netmapv1.Body) []byte {
-			out := protowire.AppendVarint(protowire.AppendTag(nil, 1, protowire.VarintType), 2)
+			out := protowire.AppendVarint(protowire.AppendTag(nil, 1, protowire.VarintType), Format+1)
 			return protowire.AppendVarint(protowire.AppendTag(out, 3, protowire.VarintType), 7)
 		}, ErrUnsupportedFormat},
 		{"not protobuf", func(*netmapv1.Body) []byte { return []byte{0xff, 0xff, 0xff} }, ErrMalformed},
@@ -459,7 +460,7 @@ func TestReadersIgnoreUnknownFields(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
-	sec.MinReader = readerFor(&sec)
+	sec.MinReader = SectionReader
 	if !reflect.DeepEqual(got, sec) {
 		t.Errorf("Open() = %+v, want %+v", got, sec)
 	}

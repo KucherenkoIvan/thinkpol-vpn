@@ -22,15 +22,15 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/udp"
 )
 
-// The device sample of docs/design/configuration.md "config.json".
+// The sample of a member's node of docs/design/configuration.md "config.json".
 const deviceSample = `{
   "mode": "tunnel",
   "log_level": "info",
   "dns": { "enabled": true, "upstream": ["192.0.2.53"] },
-  "device": {
+  
     "fail_closed_after_crash": true,
     "defaults": { "kill_switch": true, "split_tunnel": "domestic-direct" }
-  },
+  ,
   "transports": {
     "reality": {
       "redial": { "min_wait": "2m", "max_attempts_h": 4 },
@@ -40,14 +40,12 @@ const deviceSample = `{
   }
 }`
 
-// The server sample of the same section.
+// The sample of a node that runs closed off of the same section.
 const serverSample = `{
-  "mode": "server",
-  "server": {
-    "isolation": "container",
+  "isolation": "container", 
     "relay": {},
     "egress": { "private_prefixes": [], "dns_upstream": ["192.0.2.53"] }
-  },
+  ,
   "transports": { "reality": {} }
 }`
 
@@ -158,7 +156,7 @@ func TestEveryConfigKeyHasAFlagAndADefault(t *testing.T) {
 		}
 		delete(flags, name)
 	}
-	if !slices.Equal(lists["transports"], []string{"p2p", "reality", "udp"}) || !slices.Equal(lists["server.roles"], []string{"ingress", "relay", "egress"}) {
+	if !slices.Equal(lists["transports"], []string{"p2p", "reality", "udp"}) || !slices.Equal(lists["allow"], []string{"ingress", "relay", "egress"}) {
 		t.Errorf("list flags list %v", lists)
 	}
 	for name := range lists {
@@ -176,8 +174,8 @@ func TestEveryConfigKeyHasAFlagAndADefault(t *testing.T) {
 	// Every default parses (defaultFileConfig panics on one that doesn't)
 	// and is what the note's table says.
 	c := defaultFileConfig()
-	if c.LogLevel != "info" || !c.DNS.Enabled || !c.Device.FailClosedAfterCrash || c.Server.Isolation != "container" ||
-		c.Device.Defaults.SplitTunnel != "space" ||
+	if c.LogLevel != "info" || !c.DNS.Enabled || !c.FailClosedAfterCrash || c.Mode != "" || c.Isolation != "" ||
+		c.Defaults.SplitTunnel != "space" ||
 		c.Transports != nil {
 		t.Errorf("defaults %+v", c)
 	}
@@ -222,7 +220,7 @@ func TestEveryConfigKeyHasAFlagAndADefault(t *testing.T) {
 // server's into a container-isolated exit.
 func TestTheNotesSamplesResolve(t *testing.T) {
 	dev := mustResolve(t, deviceSample)
-	if dev.Mode != ModeDevice || dev.Defaults.RouteScope != routetable.RouteScopeTunnel || !dev.Defaults.KillSwitch || text(dev.DNSUpstreams) != "192.0.2.53:53" || !dev.FailClosedAfterCrash ||
+	if dev.ClosedOff() || dev.Defaults.Mode != routetable.ModeTunnel || !dev.Defaults.KillSwitch || text(dev.DNSUpstreams) != "192.0.2.53:53" || !dev.FailClosedAfterCrash ||
 		dev.LinkOptions["reality"].LossRedial != (path.LossRedial{MinWait: 2 * time.Minute, MaxPerHour: 4}) {
 		t.Errorf("device sample: %+v", dev)
 	}
@@ -230,17 +228,17 @@ func TestTheNotesSamplesResolve(t *testing.T) {
 		t.Errorf("device sample's options %q", got)
 	}
 	srv := mustResolve(t, serverSample)
-	if srv.Mode != ModeServer || srv.Isolation != supervisor.IsolationContainer || text(srv.DNSUpstreams) != "192.0.2.53:53" || srv.EgressAllowed != nil || srv.Defaults.KillSwitch {
+	if !srv.ClosedOff() || srv.Isolation != supervisor.IsolationContainer || text(srv.DNSUpstreams) != "192.0.2.53:53" || srv.EgressAllowed != nil || srv.Defaults.KillSwitch {
 		t.Errorf("server sample: %+v", srv)
 	}
 	if err := srv.Validate(); err != nil {
 		t.Errorf("server sample: %v", err)
 	}
 	net := mustResolve(t, `{"mode": "lan", "transports": {"udp": {}}}`)
-	if net.Mode != ModeDevice || net.Defaults.RouteScope != routetable.RouteScopeLAN {
+	if net.ClosedOff() || net.Defaults.Mode != routetable.ModeLAN {
 		t.Errorf("mode lan: %+v", net)
 	}
-	sup := mustResolve(t, `{"mode": "server", "server": {"isolation": "supervisor", "ingress": {}}, "transports": {"udp": {}}}`)
+	sup := mustResolve(t, `{"isolation": "supervisor", "ingress": {}, "transports": {"udp": {}}}`)
 	if sup.Isolation != supervisor.IsolationSupervisor {
 		t.Errorf("supervisor isolation: %q", sup.Isolation)
 	}
@@ -272,7 +270,7 @@ func TestATransportsRedialIsThePathLayers(t *testing.T) {
 
 // link_redial_interval_ms is 0 unless set, on devices and servers, and at most an hour.
 func TestTheLinkRedialInterval(t *testing.T) {
-	const device, server = `{"mode": "tunnel", "transports": {"udp": {}}%s}`, `{"mode": "server", "server": {"relay": {}}, "transports": {"udp": {}}%s}`
+	const device, server = `{"mode": "tunnel", "transports": {"udp": {}}%s}`, `{"isolation": "container", "relay": {}, "transports": {"udp": {}}%s}`
 	for _, file := range []string{device, server} {
 		for set, want := range map[string]time.Duration{
 			``:                                     0,
@@ -351,51 +349,53 @@ func TestATransportsTimingsAreItsLinks(t *testing.T) {
 // config.json is read strictly: each refusal names the key's path.
 func TestConfigFileIsStrict(t *testing.T) {
 	for name, tc := range map[string]struct{ file, want string }{
-		"empty":                    {" \n", "empty"},
-		"not an object":            {`["mode"]`, "want a JSON object"},
-		"invalid JSON":             {`{"mode": }`, "invalid JSON at byte"},
-		"a trailing comma":         {`{"mode": "tunnel", "transports": {"udp": {}},}`, "invalid JSON"},
-		"cut short":                {`{"mode": "tunnel", "transports": {"udp": {}`, "invalid JSON"},
-		"a key of another case":    {`{"Mode": "tunnel", "transports": {"udp": {}}}`, `unknown key "Mode"`},
-		"two upstreams in one":     {`{"mode": "tunnel", "dns": {"upstream": ["192.0.2.53,192.0.2.54"]}, "transports": {"udp": {}}}`, `key "dns.upstream": DNS upstream "192.0.2.53,192.0.2.54"`},
-		"unknown key":              {`{"mode": "tunnel", "modes": 1, "transports": {"udp": {}}}`, `unknown key "modes"`},
-		"unknown nested key":       {`{"mode": "tunnel", "dns": {"upstreams": []}, "transports": {"udp": {}}}`, `unknown key "dns.upstreams"`},
-		"unknown transport":        {`{"mode": "tunnel", "transports": {"tls": {}}}`, `unknown key "transports.tls": this build has p2p, reality, udp`},
-		"unknown redial key":       {`{"mode": "tunnel", "transports": {"reality": {"redial": {"wait": "1m"}}}}`, `unknown key "transports.reality.redial.wait"`},
-		"wakeup limit too long":    {`{"mode": "tunnel", "transports": {"udp": {"wakeup_limit_seconds": 31}}}`, `key "transports.udp.wakeup_limit_seconds": "31": want a whole number from 0 to 30`},
-		"wakeup limit below zero":  {`{"mode": "tunnel", "transports": {"udp": {"wakeup_limit_seconds": -1}}}`, `key "transports.udp.wakeup_limit_seconds": "-1": want a whole number from 0 to 30`},
-		"wakeup limit with a unit": {`{"mode": "tunnel", "transports": {"udp": {"wakeup_limit_seconds": "8s"}}}`, `key "transports.udp.wakeup_limit_seconds": want `},
-		"idle check too often":     {`{"mode": "tunnel", "transports": {"udp": {"idle_check": {"min": "4s"}}}}`, `key "transports.udp.idle_check.min": "4s": want a duration from 5s to 10m0s`},
-		"idle check too rare":      {`{"mode": "tunnel", "transports": {"udp": {"idle_check": {"max": "11m"}}}}`, `key "transports.udp.idle_check.max": "11m": want a duration from 5s to 10m0s`},
-		"idle check upside down":   {`{"mode": "tunnel", "transports": {"udp": {"idle_check": {"min": "1m"}}}}`, `key "transports.udp.idle_check": min 1m0s is above max 14s`},
-		"duplicate key":            {`{"mode": "tunnel", "mode": "lan", "transports": {"udp": {}}}`, `key "mode" given twice`},
-		"duplicate nested key":     {`{"mode": "tunnel", "dns": {"enabled": true, "enabled": false}, "transports": {"udp": {}}}`, `key "dns.enabled" given twice`},
-		"duplicate option":         {`{"mode": "tunnel", "transports": {"reality": {"options": {"coalesce": true, "coalesce": false}}}}`, `key "transports.reality.options.coalesce" given twice`},
-		"duplicate in a list":      {`{"mode": "tunnel", "transports": {"udp": {"options": {"l": [{"a": 1}, {"a": 1, "a": 2}]}}}}`, `key "transports.udp.options.l.a" given twice`},
-		"null":                     {`{"mode": "tunnel", "log_level": null, "transports": {"udp": {}}}`, `key "log_level": null`},
-		"nested null":              {`{"mode": "tunnel", "server": null, "transports": {"udp": {}}}`, `key "server": null`},
-		"null option":              {`{"mode": "tunnel", "transports": {"reality": {"options": {"connect_timeout": null}}}}`, `key "transports.reality.options.connect_timeout": null`},
-		"null in a list":           {`{"mode": "tunnel", "dns": {"upstream": [null]}, "transports": {"udp": {}}}`, `key "dns.upstream": null in a list`},
-		"wrong type: enum":         {`{"mode": 1, "transports": {"udp": {}}}`, `key "mode": want a string, not 1`},
-		"wrong type: bool":         {`{"mode": "tunnel", "dns": {"enabled": "yes"}, "transports": {"udp": {}}}`, `key "dns.enabled": want true or false, not "yes"`},
-		"wrong type: duration":     {`{"mode": "tunnel", "transports": {"reality": {"redial": {"min_wait": 120}}}}`, `key "transports.reality.redial.min_wait": want a string, not 120`},
-		"wrong type: number":       {`{"mode": "tunnel", "transports": {"reality": {"redial": {"max_attempts_h": "4"}}}}`, `key "transports.reality.redial.max_attempts_h": want a whole number`},
-		"wrong type: list":         {`{"mode": "tunnel", "dns": {"upstream": "192.0.2.53"}, "transports": {"udp": {}}}`, `key "dns.upstream": want a list`},
-		"wrong type: section":      {`{"mode": "tunnel", "dns": "on", "transports": {"udp": {}}}`, `key "dns": want a JSON object`},
-		"wrong type: redial":       {`{"mode": "tunnel", "transports": {"reality": {"redial": "on"}}}`, `key "transports.reality.redial": want "off" or an object`},
-		"wrong type: options":      {`{"mode": "tunnel", "transports": {"reality": {"options": []}}}`, `key "transports.reality.options": want an object`},
-		"a server section, tunnel": {`{"mode": "tunnel", "server": {"relay": {}}, "transports": {"udp": {}}}`, `key "server": a server's section, and the mode is tunnel`},
-		"a server section, lan":    {`{"mode": "lan", "server": {}, "transports": {"udp": {}}}`, `key "server": a server's section`},
-		"a device section, server": {`{"mode": "server", "device": {}, "server": {"relay": {}}, "transports": {"udp": {}}}`, `key "device": a device's section, and the mode is server`},
-		"no mode":                  {`{"transports": {"udp": {}}}`, `key "mode": required`},
-		"bad mode":                 {`{"mode": "network", "transports": {"udp": {}}}`, `key "mode": "network": want tunnel, lan, server`},
-		"out of bounds":            {`{"mode": "tunnel", "transports": {"reality": {"redial": {"min_wait": "5s"}}}}`, `key "transports.reality.redial.min_wait": "5s": want a duration from 10s to 1h0m0s`},
-		"attempts out of bounds":   {`{"mode": "tunnel", "transports": {"reality": {"redial": {"max_attempts_h": 61}}}}`, `key "transports.reality.redial.max_attempts_h": "61": want a whole number from 1 to 60`},
-		"interface":                {`{"mode": "tunnel", "interface_name": "a/b", "transports": {"udp": {}}}`, `key "interface_name": interface name "a/b"`},
-		"egress interface":         {`{"mode": "server", "server": {"egress": {"interface": "a/b"}}, "transports": {"udp": {}}}`, `key "server.egress.interface": interface name "a/b"`},
-		"prefix":                   {`{"mode": "server", "server": {"egress": {"private_prefixes": ["10.0.0.1"]}}, "transports": {"udp": {}}}`, `key "server.egress.private_prefixes"`},
-		"rule":                     {`{"mode": "tunnel", "device": {"defaults": {"routing_rules": ["anything"]}}, "transports": {"udp": {}}}`, `key "device.defaults.routing_rules"`},
-		"more after the object":    {`{"mode": "tunnel", "transports": {"udp": {}}} {}`, "more after the object"},
+		"empty":                     {" \n", "empty"},
+		"not an object":             {`["mode"]`, "want a JSON object"},
+		"invalid JSON":              {`{"mode": }`, "invalid JSON at byte"},
+		"a trailing comma":          {`{"mode": "tunnel", "transports": {"udp": {}},}`, "invalid JSON"},
+		"cut short":                 {`{"mode": "tunnel", "transports": {"udp": {}`, "invalid JSON"},
+		"a key of another case":     {`{"Mode": "tunnel", "transports": {"udp": {}}}`, `unknown key "Mode"`},
+		"two upstreams in one":      {`{"mode": "tunnel", "dns": {"upstream": ["192.0.2.53,192.0.2.54"]}, "transports": {"udp": {}}}`, `key "dns.upstream": DNS upstream "192.0.2.53,192.0.2.54"`},
+		"unknown key":               {`{"mode": "tunnel", "modes": 1, "transports": {"udp": {}}}`, `unknown key "modes"`},
+		"unknown nested key":        {`{"mode": "tunnel", "dns": {"upstreams": []}, "transports": {"udp": {}}}`, `unknown key "dns.upstreams"`},
+		"unknown transport":         {`{"mode": "tunnel", "transports": {"tls": {}}}`, `unknown key "transports.tls": this build has p2p, reality, udp`},
+		"unknown redial key":        {`{"mode": "tunnel", "transports": {"reality": {"redial": {"wait": "1m"}}}}`, `unknown key "transports.reality.redial.wait"`},
+		"wakeup limit too long":     {`{"mode": "tunnel", "transports": {"udp": {"wakeup_limit_seconds": 31}}}`, `key "transports.udp.wakeup_limit_seconds": "31": want a whole number from 0 to 30`},
+		"wakeup limit below zero":   {`{"mode": "tunnel", "transports": {"udp": {"wakeup_limit_seconds": -1}}}`, `key "transports.udp.wakeup_limit_seconds": "-1": want a whole number from 0 to 30`},
+		"wakeup limit with a unit":  {`{"mode": "tunnel", "transports": {"udp": {"wakeup_limit_seconds": "8s"}}}`, `key "transports.udp.wakeup_limit_seconds": want `},
+		"idle check too often":      {`{"mode": "tunnel", "transports": {"udp": {"idle_check": {"min": "4s"}}}}`, `key "transports.udp.idle_check.min": "4s": want a duration from 5s to 10m0s`},
+		"idle check too rare":       {`{"mode": "tunnel", "transports": {"udp": {"idle_check": {"max": "11m"}}}}`, `key "transports.udp.idle_check.max": "11m": want a duration from 5s to 10m0s`},
+		"idle check upside down":    {`{"mode": "tunnel", "transports": {"udp": {"idle_check": {"min": "1m"}}}}`, `key "transports.udp.idle_check": min 1m0s is above max 14s`},
+		"duplicate key":             {`{"mode": "tunnel", "mode": "lan", "transports": {"udp": {}}}`, `key "mode" given twice`},
+		"duplicate nested key":      {`{"mode": "tunnel", "dns": {"enabled": true, "enabled": false}, "transports": {"udp": {}}}`, `key "dns.enabled" given twice`},
+		"duplicate option":          {`{"mode": "tunnel", "transports": {"reality": {"options": {"coalesce": true, "coalesce": false}}}}`, `key "transports.reality.options.coalesce" given twice`},
+		"duplicate in a list":       {`{"mode": "tunnel", "transports": {"udp": {"options": {"l": [{"a": 1}, {"a": 1, "a": 2}]}}}}`, `key "transports.udp.options.l.a" given twice`},
+		"null":                      {`{"mode": "tunnel", "log_level": null, "transports": {"udp": {}}}`, `key "log_level": null`},
+		"nested null":               {`{"mode": "tunnel", "relay": null, "transports": {"udp": {}}}`, `key "relay": null`},
+		"null option":               {`{"mode": "tunnel", "transports": {"reality": {"options": {"connect_timeout": null}}}}`, `key "transports.reality.options.connect_timeout": null`},
+		"null in a list":            {`{"mode": "tunnel", "dns": {"upstream": [null]}, "transports": {"udp": {}}}`, `key "dns.upstream": null in a list`},
+		"wrong type: enum":          {`{"mode": 1, "transports": {"udp": {}}}`, `key "mode": want a string, not 1`},
+		"wrong type: bool":          {`{"mode": "tunnel", "dns": {"enabled": "yes"}, "transports": {"udp": {}}}`, `key "dns.enabled": want true or false, not "yes"`},
+		"wrong type: duration":      {`{"mode": "tunnel", "transports": {"reality": {"redial": {"min_wait": 120}}}}`, `key "transports.reality.redial.min_wait": want a string, not 120`},
+		"wrong type: number":        {`{"mode": "tunnel", "transports": {"reality": {"redial": {"max_attempts_h": "4"}}}}`, `key "transports.reality.redial.max_attempts_h": want a whole number`},
+		"wrong type: list":          {`{"mode": "tunnel", "dns": {"upstream": "192.0.2.53"}, "transports": {"udp": {}}}`, `key "dns.upstream": want a list`},
+		"wrong type: section":       {`{"mode": "tunnel", "dns": "on", "transports": {"udp": {}}}`, `key "dns": want a JSON object`},
+		"wrong type: redial":        {`{"mode": "tunnel", "transports": {"reality": {"redial": "on"}}}`, `key "transports.reality.redial": want "off" or an object`},
+		"wrong type: options":       {`{"mode": "tunnel", "transports": {"reality": {"options": []}}}`, `key "transports.reality.options": want an object`},
+		"a mode and an isolation":   {`{"mode": "tunnel", "isolation": "container", "transports": {"udp": {}}}`, `key "mode": not with "isolation"`},
+		"closed off, defaults":      {`{"isolation": "container", "defaults": {}, "transports": {"udp": {}}}`, `key "defaults": not with "isolation"`},
+		"closed off, after a crash": {`{"isolation": "container", "fail_closed_after_crash": true, "transports": {"udp": {}}}`, `key "fail_closed_after_crash": not with "isolation"`},
+		"a mode of earlier builds":  {`{"mode": "device", "transports": {"udp": {}}}`, `key "mode": "device": want tunnel, lan`},
+		"bad isolation":             {`{"isolation": "jail", "transports": {"udp": {}}}`, `key "isolation": "jail": want supervisor, container`},
+		"no mode":                   {`{"transports": {"udp": {}}}`, `key "mode": required`},
+		"bad mode":                  {`{"mode": "network", "transports": {"udp": {}}}`, `key "mode": "network": want tunnel, lan`},
+		"out of bounds":             {`{"mode": "tunnel", "transports": {"reality": {"redial": {"min_wait": "5s"}}}}`, `key "transports.reality.redial.min_wait": "5s": want a duration from 10s to 1h0m0s`},
+		"attempts out of bounds":    {`{"mode": "tunnel", "transports": {"reality": {"redial": {"max_attempts_h": 61}}}}`, `key "transports.reality.redial.max_attempts_h": "61": want a whole number from 1 to 60`},
+		"interface":                 {`{"mode": "tunnel", "interface_name": "a/b", "transports": {"udp": {}}}`, `key "interface_name": interface name "a/b"`},
+		"egress interface":          {`{"isolation": "container", "egress": {"interface": "a/b"}, "transports": {"udp": {}}}`, `key "egress.interface": interface name "a/b"`},
+		"prefix":                    {`{"isolation": "container", "egress": {"private_prefixes": ["10.0.0.1"]}, "transports": {"udp": {}}}`, `key "egress.private_prefixes"`},
+		"rule":                      {`{"mode": "tunnel", "defaults": {"routing_rules": ["anything"]}, "transports": {"udp": {}}}`, `key "defaults.routing_rules"`},
+		"more after the object":     {`{"mode": "tunnel", "transports": {"udp": {}}} {}`, "more after the object"},
 	} {
 		_, err := resolve(t, tc.file)
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
@@ -404,37 +404,36 @@ func TestConfigFileIsStrict(t *testing.T) {
 	}
 }
 
-// What config.json can't start with: no transport listed, a server with
-// no role, a device's DNS upstream on a
-// server.
+// What config.json can't start with: no transport listed, a mode beside an
+// isolation, a member's DNS upstream on a node that runs closed off.
 func TestConfigStartRefusals(t *testing.T) {
 	for name, tc := range map[string]struct {
 		file string
 		args []string
 		want string
 	}{
-		"no transports":               {`{"mode": "tunnel"}`, nil, `key "transports": no transport listed`},
-		"an empty transports":         {`{"mode": "tunnel", "transports": {}}`, nil, `key "transports": no transport listed`},
-		"the list flag empties it":    {`{"mode": "tunnel", "transports": {"udp": {}}}`, []string{"-transports", ""}, `key "transports": no transport listed`},
-		"a server with no role":       {`{"mode": "server", "server": {"isolation": "supervisor"}, "transports": {"udp": {}}}`, nil, `key "server": a server with no role listed`},
-		"a server with no section":    {`{"mode": "server", "transports": {"udp": {}}}`, nil, `key "server": a server with no role listed`},
-		"a device's upstream, server": {`{"mode": "server", "dns": {"upstream": ["192.0.2.53"]}, "server": {"relay": {}}, "transports": {"udp": {}}}`, nil, `key "dns.upstream": a device's`},
-		"a server section by flag":    {`{"mode": "tunnel", "transports": {"udp": {}}}`, []string{"-server.isolation", "supervisor"}, `key "server": a server's section`},
-		"a flag's mode, file's other": {`{"mode": "server", "server": {"relay": {}}, "transports": {"udp": {}}}`, []string{"-mode", "tunnel"}, `key "server": a server's section, and the mode is tunnel`},
+		"no transports":                     {`{"mode": "tunnel"}`, nil, `key "transports": no transport listed`},
+		"an empty transports":               {`{"mode": "tunnel", "transports": {}}`, nil, `key "transports": no transport listed`},
+		"the list flag empties it":          {`{"mode": "tunnel", "transports": {"udp": {}}}`, []string{"-transports", ""}, `key "transports": no transport listed`},
+		"a member's upstream, closed off":   {`{"isolation": "container", "dns": {"upstream": ["192.0.2.53"]}, "relay": {}, "transports": {"udp": {}}}`, nil, `key "dns.upstream": not with "isolation"`},
+		"an isolation by flag, file's mode": {`{"mode": "tunnel", "transports": {"udp": {}}}`, []string{"-isolation", "supervisor"}, `key "mode": not with "isolation"`},
+		"a mode by flag, file's isolation":  {`{"isolation": "container", "relay": {}, "transports": {"udp": {}}}`, []string{"-mode", "tunnel"}, `key "mode": not with "isolation"`},
 	} {
 		_, err := resolve(t, tc.file, tc.args...)
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: %v, want %q", name, err, tc.want)
 		}
 	}
-	// The kill switch is fine in tunnel mode, a role or a transport by
-	// its list flag only.
+	// The kill switch is fine in tunnel mode, a switch or a transport
+	// by its list flag only.
 	for _, ok := range []struct {
 		file string
 		args []string
 	}{
-		{`{"mode": "tunnel", "device": {"defaults": {"kill_switch": true}}, "transports": {"udp": {}}}`, nil},
-		{`{"mode": "server", "transports": {"udp": {}}}`, []string{"-server.roles", "relay"}},
+		{`{"mode": "tunnel", "defaults": {"kill_switch": true}, "transports": {"udp": {}}}`, nil},
+		{`{"isolation": "container", "transports": {"udp": {}}}`, []string{"-allow", "relay"}},
+		{`{"mode": "lan", "transports": {"udp": {}}}`, []string{"-allow", "ingress,relay"}},
+		{`{"isolation": "supervisor", "transports": {"udp": {}}}`, nil},
 		{`{"mode": "tunnel"}`, []string{"-transports", "reality"}},
 	} {
 		if _, err := resolve(t, ok.file, ok.args...); err != nil {
@@ -443,12 +442,12 @@ func TestConfigStartRefusals(t *testing.T) {
 	}
 }
 
-// Only the list flags grant: a flag under a transport or a role that
+// Only the list flags grant: a flag under a transport or a switch that
 // neither the file nor its list flag lists is refused, the same flag with
 // the entry listed taken; a list flag replaces the file's list.
 func TestOnlyTheListFlagsGrant(t *testing.T) {
 	const device = `{"mode": "tunnel", "transports": {"reality": {}}}`
-	const server = `{"mode": "server", "server": {"relay": {}}, "transports": {"reality": {}}}`
+	const server = `{"isolation": "container", "relay": {}, "transports": {"reality": {}}}`
 	for name, tc := range map[string]struct {
 		file string
 		args []string
@@ -459,10 +458,10 @@ func TestOnlyTheListFlagsGrant(t *testing.T) {
 		"listed by the flag":                  {device, []string{"-transports", "reality,udp", "-transports.udp.options", `{"max_send_mtu": 1400}`}, ""},
 		"delisted by the flag":                {device, []string{"-transports", "udp", "-transports.reality.redial", "off"}, "transports.reality isn't listed"},
 		"an unknown entry in the list":        {device, []string{"-transports", "reality,tls"}, `flag -transports: "tls": want any of p2p, reality, udp`},
-		"an unlisted role's key":              {server, []string{"-server.egress.private-prefixes", "10.0.0.0/8"}, "flag -server.egress.private-prefixes: server.egress isn't listed"},
-		"a role listed by the flag":           {server, []string{"-server.roles", "relay,egress", "-server.egress.private-prefixes", "10.0.0.0/8"}, ""},
-		"a role listed by the file":           {`{"mode": "server", "server": {"egress": {}}, "transports": {"reality": {}}}`, []string{"-server.egress.dns-upstream", "192.0.2.53"}, ""},
-		"an unknown role":                     {server, []string{"-server.roles", "exit"}, `flag -server.roles: "exit": want any of ingress, relay, egress`},
+		"an unlisted switch's key":            {server, []string{"-egress.private-prefixes", "10.0.0.0/8"}, "flag -egress.private-prefixes: egress isn't listed"},
+		"a switch listed by the flag":         {server, []string{"-allow", "relay,egress", "-egress.private-prefixes", "10.0.0.0/8"}, ""},
+		"a switch listed by the file":         {`{"isolation": "container", "egress": {}, "transports": {"reality": {}}}`, []string{"-egress.dns-upstream", "192.0.2.53"}, ""},
+		"an unknown switch":                   {server, []string{"-allow", "exit"}, `flag -allow: "exit": want any of ingress, relay, egress`},
 		"off and a limit":                     {device, []string{"-transports.reality.redial", "off", "-transports.reality.redial.min-wait", "1m"}, "off, with -transports.reality.redial.min-wait"},
 		"a redial that is neither off nor on": {device, []string{"-transports.reality.redial", "maybe"}, `"maybe": want off or on`},
 		"a bad value by flag":                 {device, []string{"-log-level", "hot"}, `flag -log-level: "hot": want debug, info, warn, error`},
@@ -561,10 +560,10 @@ func TestEveryListedTransportGetsItsOptions(t *testing.T) {
 // `up` reads its config.json, under its flags; without
 // one it is refused, whatever the flags, with what to run. With -no-config,
 // refused beside a file, good or bad, it is a tunnel device with every
-// transport at the defaults, its flags over them; a server also has to be
-// given its transports and roles.
+// transport at the defaults, its flags over them; one that runs closed
+// off also has to be given its transports.
 func TestSettingsOfAConfigPath(t *testing.T) {
-	const file = `{"mode": "server", "log_level": "warn", "server": {"relay": {}}, "transports": {"udp": {}}}`
+	const file = `{"isolation": "container", "log_level": "warn", "relay": {}, "transports": {"udp": {}}}`
 	for name, tc := range map[string]struct {
 		file string // "": none, and -no-config
 		args []string
@@ -572,26 +571,25 @@ func TestSettingsOfAConfigPath(t *testing.T) {
 		err  string
 	}{
 		"the file": {file, nil, func(c Config) bool {
-			return c.Mode == ModeServer && c.LogLevel == "warn" && len(c.TransportOptions) == 1
+			return c.ClosedOff() && c.LogLevel == "warn" && len(c.TransportOptions) == 1
 		}, ""},
 		"a flag over the file": {file, []string{"-log-level", "debug"}, func(c Config) bool {
-			return c.Mode == ModeServer && c.LogLevel == "debug"
+			return c.ClosedOff() && c.LogLevel == "debug"
 		}, ""},
 		"a file refused": {`{"mode": "tunnel"}`, nil, nil, "config.json: key \"transports\": no transport listed"},
 		"-no-config": {"", nil, func(c Config) bool {
-			return c.Mode == ModeDevice && reflect.DeepEqual(c.Defaults, DeviceSettings{RouteScope: routetable.RouteScopeTunnel}) && c.FailClosedAfterCrash && c.DNS &&
+			return !c.ClosedOff() && reflect.DeepEqual(c.Defaults, DeviceSettings{Mode: routetable.ModeTunnel}) && c.FailClosedAfterCrash && c.DNS &&
 				c.LogLevel == "info" && len(c.TransportOptions) == 3 && c.LinkOptions["reality"].LossRedial == path.LossRedial{MinWait: 2 * time.Minute, MaxPerHour: 4}
 		}, ""},
 		"-no-config, flags": {"", []string{"-mode", "lan", "-transports", "reality", "-log-level", "warn"}, func(c Config) bool {
-			return c.Mode == ModeDevice && c.Defaults.RouteScope == routetable.RouteScopeLAN && len(c.TransportOptions) == 1 && c.LogLevel == "warn"
+			return !c.ClosedOff() && c.Defaults.Mode == routetable.ModeLAN && len(c.TransportOptions) == 1 && c.LogLevel == "warn"
 		}, ""},
-		"-no-config, a server": {"", []string{"-mode", "server", "-transports", "udp", "-server.roles", "relay"}, func(c Config) bool {
-			return c.Mode == ModeServer && c.Isolation == supervisor.IsolationContainer && len(c.TransportOptions) == 1
+		"-no-config, closed off": {"", []string{"-isolation", "container", "-transports", "udp", "-allow", "relay"}, func(c Config) bool {
+			return c.ClosedOff() && c.Isolation == supervisor.IsolationContainer && len(c.TransportOptions) == 1
 		}, ""},
-		"-no-config, a server without its transports": {"", []string{"-mode", "server", "-server.roles", "relay"}, nil, "no transport listed"},
-		"-no-config, a server without its roles":      {"", []string{"-mode", "server", "-transports", "udp"}, nil, "a server with no role listed"},
-		"-no-config, a mode of earlier builds":        {"", []string{"-mode", "device"}, nil, `flag -mode: "device": want tunnel, lan, server`},
-		"-no-config, a section of the other mode":     {"", []string{"-server.isolation", "container"}, nil, "a server's section, and the mode is tunnel"},
+		"-no-config, closed off without its transports": {"", []string{"-isolation", "container", "-allow", "relay"}, nil, "no transport listed"},
+		"-no-config, a mode of earlier builds":          {"", []string{"-mode", "server"}, nil, `flag -mode: "server": want tunnel, lan`},
+		"-no-config, a mode and an isolation":           {"", []string{"-mode", "lan", "-isolation", "container", "-transports", "udp"}, nil, `not with "isolation"`},
 	} {
 		var data []byte
 		if tc.file != "" {
@@ -623,7 +621,7 @@ func TestSettingsOfAConfigPath(t *testing.T) {
 		args []string
 		want string
 	}{
-		"no file":                      {Config{ConfigPath: none}, nil, "no " + none + ": write one with `thinkpol config init -config " + none + " -mode tunnel|lan|server`, or run on the built-in defaults with `thinkpol up -config " + none + " -no-config`"},
+		"no file":                      {Config{ConfigPath: none}, nil, "no " + none + ": write one with `thinkpol config init -config " + none + " -mode tunnel|lan`, with -isolation supervisor|container in place of -mode on a node that only serves, or run on the built-in defaults with `thinkpol up -config " + none + " -no-config`"},
 		"no file, every flag":          {Config{ConfigPath: none}, []string{"-mode", "tunnel", "-transports", "udp"}, "thinkpol config init"},
 		"-no-config beside a file":     {Config{ConfigPath: good, NoConfig: true}, nil, good + " exists"},
 		"-no-config beside a bad file": {Config{ConfigPath: bad, NoConfig: true}, nil, bad + " exists"},
@@ -633,7 +631,7 @@ func TestSettingsOfAConfigPath(t *testing.T) {
 		}
 	}
 	// The service's path goes without saying.
-	if got, want := (noConfigError{DefaultConfigPath}).Error(), "`thinkpol config init -mode tunnel|lan|server`, or run on the built-in defaults with `thinkpol up -no-config`"; !strings.Contains(got, want) {
+	if got, want := (noConfigError{DefaultConfigPath}).Error(), "`thinkpol config init -mode tunnel|lan`, with -isolation supervisor|container in place of -mode on a node that only serves, or run on the built-in defaults with `thinkpol up -no-config`"; !strings.Contains(got, want) {
 		t.Errorf("no file at the default path: %q, want %q", got, want)
 	}
 }
@@ -646,23 +644,22 @@ func TestTheActingKeysCarryOver(t *testing.T) {
   "interface_name": "tp9",
   "log_level": "debug",
   "dns": { "enabled": false },
-  "device": { "fail_closed_after_crash": false, "defaults": { "connect_on_boot": true, "split_tunnel": "off", "routing_rules": ["cidr:192.0.2.0/24 -> direct"], "kill_switch": true, "allow_local_network": true } },
+   "fail_closed_after_crash": false, "defaults": { "connect_on_boot": true, "split_tunnel": "off", "routing_rules": ["cidr:192.0.2.0/24 -> direct"], "kill_switch": true, "allow_local_network": true } ,
   "transports": { "udp": {} }
 }`)
 	if dev.Interface != "tp9" || dev.LogLevel != "debug" || dev.DNS || dev.FailClosedAfterCrash || !reflect.DeepEqual(dev.Defaults, DeviceSettings{
-		ConnectOnBoot: true, Rules: rules.Local{SplitTunnel: rules.SplitTunnelOff, Rules: parsedRules(t, "cidr:192.0.2.0/24 -> direct")}, KillSwitch: true, AllowLocalNetwork: true, RouteScope: routetable.RouteScopeTunnel}) {
+		ConnectOnBoot: true, Rules: rules.Local{SplitTunnel: rules.SplitTunnelOff, Rules: parsedRules(t, "cidr:192.0.2.0/24 -> direct")}, KillSwitch: true, AllowLocalNetwork: true, Mode: routetable.ModeTunnel}) {
 		t.Errorf("device: %+v", dev)
 	}
 	def := mustResolve(t, `{"mode": "tunnel", "transports": {"udp": {}}}`)
-	if def.Interface != "" || def.LogLevel != "info" || !def.DNS || !def.FailClosedAfterCrash || !reflect.DeepEqual(def.Defaults, DeviceSettings{RouteScope: routetable.RouteScopeTunnel}) {
+	if def.Interface != "" || def.LogLevel != "info" || !def.DNS || !def.FailClosedAfterCrash || !reflect.DeepEqual(def.Defaults, DeviceSettings{Mode: routetable.ModeTunnel}) {
 		t.Errorf("device defaults: %+v", def)
 	}
 	srv := mustResolve(t, `{
-  "mode": "server",
-  "server": { "isolation": "supervisor", "egress": { "private_prefixes": ["10.0.0.0/8", "fd00::/8"], "dns_upstream": ["192.0.2.53", "192.0.2.54:5353"], "interface": "exit0" } },
+  "isolation": "supervisor",  "egress": { "private_prefixes": ["10.0.0.0/8", "fd00::/8"], "dns_upstream": ["192.0.2.53", "192.0.2.54:5353"], "interface": "exit0" } ,
   "transports": { "udp": {} }
 }`)
-	if srv.Mode != ModeServer || srv.Isolation != supervisor.IsolationSupervisor || text(srv.EgressAllowed) != "10.0.0.0/8,fd00::/8" || text(srv.DNSUpstreams) != "192.0.2.53:53,192.0.2.54:5353" || srv.EgressInterface != "exit0" {
+	if !srv.ClosedOff() || srv.Isolation != supervisor.IsolationSupervisor || text(srv.EgressAllowed) != "10.0.0.0/8,fd00::/8" || text(srv.DNSUpstreams) != "192.0.2.53:53,192.0.2.54:5353" || srv.EgressInterface != "exit0" {
 		t.Errorf("server: %+v", srv)
 	}
 }

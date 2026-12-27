@@ -178,7 +178,7 @@ func (c Config) outsideSpace() bool {
 
 // OutsideSpace: cfg is a device's that is in no space yet, for a [Newcomer] to run.
 func OutsideSpace(cfg Config) bool {
-	return cfg.Mode == ModeDevice && cfg.outsideSpace()
+	return !cfg.ClosedOff() && cfg.outsideSpace()
 }
 
 // Newcomer runs a machine that is in no space (doc.go, "Joining a space").
@@ -207,7 +207,7 @@ func PrepareNewcomer(cfg Config, logs Logs, plat Platform, version string) (*New
 		logs.Logger = slog.New(slog.DiscardHandler)
 	}
 	n := &Newcomer{
-		none:    &Node{cfg: cfg, logs: logs, plat: plat, report: report{mode: cfg.Mode, routeScope: cfg.Defaults.RouteScope}},
+		none:    &Node{cfg: cfg, logs: logs, plat: plat, report: report{isolation: cfg.Isolation, mode: cfg.Defaults.Mode}},
 		version: version, code: join.Code, cancel: func() {}, changed: make(chan struct{}), stopped: make(chan struct{}),
 	}
 	n.none.report.killSwitch = KillSwitchStatus{Error: KillSwitchNotApplied}
@@ -369,7 +369,7 @@ func (n *Newcomer) StopJoin() error {
 // Adapters takes the host's agent lock, as [Node.Adapters] does. The adapter
 // returns ErrJoined once a [Node] can take over from the files.
 func (n *Newcomer) Adapters() ([]app.Adapter, error) {
-	if err := Supported(ModeDevice); err != nil {
+	if err := Supported(false); err != nil {
 		return nil, err
 	}
 	unlock, err := n.none.plat.LockHost()
@@ -500,7 +500,7 @@ func (n *Newcomer) routeTo(ctx context.Context, server netmap.Endpoint) (forget 
 		return nil, err
 	}
 	forget = func() { _ = rt.Close() }
-	w := routetable.Want{RouteScope: routetable.RouteScopeLAN, TUN: tun.DefaultName, Bypass: []netip.Addr{server.Address.Addr()}}
+	w := routetable.Want{Mode: routetable.ModeLAN, TUN: tun.DefaultName, Bypass: []netip.Addr{server.Address.Addr()}}
 	if err := rt.Enforce(ctx, w); err != nil {
 		forget()
 		return nil, err
@@ -658,7 +658,7 @@ func (n *Newcomer) firstMap(ctx context.Context, l join.Link, keys NodeKeys, a j
 	none := n.none
 	r := &runner{dp: DataPlane{
 		Keys: keys, Registry: reg, Interface: none.cfg.Interface, LinkOptions: none.cfg.LinkOptions, Log: none.logs.Logger,
-		RouteTable: true, RouteScope: routetable.RouteScopeLAN, Namespace: none.plat.WorkerHost, Device: &none.plat.DeviceHost,
+		RouteTable: true, Mode: routetable.ModeLAN, Namespace: none.plat.WorkerHost, Device: &none.plat.DeviceHost,
 		tuning: none.tuning,
 	}}
 	if r.dp.Interface == "" {
@@ -679,7 +679,7 @@ func (n *Newcomer) firstMap(ctx context.Context, l join.Link, keys NodeKeys, a j
 	}
 	defer func() { _ = engine.Close() }()
 	section := netmap.Section{
-		Node: netmap.NodeSettings{ID: a.Node, Kind: netmap.NodeDevice, IPv4: a.IPv4.Addr(), IPv6: a.IPv6.Addr(),
+		Node: netmap.NodeSettings{ID: a.Node, Switches: netmap.Switches{LAN: true, Tunnel: true}, IPv4: a.IPv4.Addr(), IPv6: a.IPv6.Addr(),
 			IPv4Network: a.IPv4.Masked(), IPv6Network: a.IPv6.Masked()},
 		Links: []netmap.Link{{Peer: a.Server, Endpoints: []netmap.Endpoint{l.Server}}},
 		Peers: []netmap.Peer{{ID: a.Server, WireGuardKey: a.ServerKey, Addresses: a.ServerAddresses, Paths: []netmap.Path{{FirstHop: a.Server}}}},
@@ -763,9 +763,9 @@ func savePreferences(dir string, f joinFile) error {
 	if err != nil {
 		return err
 	}
-	p.RouteScope = preferencesv1.RouteScope_ROUTE_SCOPE_LAN.Enum()
+	p.Mode = preferencesv1.RouteScope_ROUTE_SCOPE_LAN.Enum()
 	if f.Tunnel {
-		p.RouteScope, p.KillSwitch = preferencesv1.RouteScope_ROUTE_SCOPE_TUNNEL.Enum(), &f.KillSwitch
+		p.Mode, p.KillSwitch = preferencesv1.RouteScope_ROUTE_SCOPE_TUNNEL.Enum(), &f.KillSwitch
 	}
 	data, err := proto.Marshal(p)
 	if err != nil {
@@ -819,12 +819,12 @@ func (*Newcomer) SetExit(context.Context, string) error        { return ErrNoSpa
 func (*Newcomer) SetTransports(context.Context, netmap.NodeID, TransportChoice) error {
 	return ErrNoSpace
 }
-func (*Newcomer) SetConnectOnBoot(bool) error                                { return ErrNoSpace }
-func (*Newcomer) SetKillSwitch(context.Context, bool) error                  { return ErrNoSpace }
-func (*Newcomer) SetAllowLocalNetwork(context.Context, bool) error           { return ErrNoSpace }
-func (*Newcomer) SetRouteScope(context.Context, routetable.RouteScope) error { return ErrNoSpace }
-func (*Newcomer) SetAddressRules(context.Context, []netmap.Rule) error       { return ErrNoSpace }
-func (*Newcomer) HandInMap([]byte) (uint64, error)                           { return 0, ErrNoSpace }
+func (*Newcomer) SetConnectOnBoot(bool) error                          { return ErrNoSpace }
+func (*Newcomer) SetKillSwitch(context.Context, bool) error            { return ErrNoSpace }
+func (*Newcomer) SetAllowLocalNetwork(context.Context, bool) error     { return ErrNoSpace }
+func (*Newcomer) SetMode(context.Context, routetable.Mode) error       { return ErrNoSpace }
+func (*Newcomer) SetAddressRules(context.Context, []netmap.Rule) error { return ErrNoSpace }
+func (*Newcomer) HandInMap([]byte) (uint64, error)                     { return 0, ErrNoSpace }
 
 func (*Newcomer) WatchServers(context.Context, []netmap.NodeID, func(netmap.NodeID, blobs.ServerNews) error) error {
 	return ErrNoSpace
@@ -835,15 +835,15 @@ func (*Newcomer) WatchServers(context.Context, []netmap.NodeID, func(netmap.Node
 func (n *Node) Join(JoinRequest) (JoinProgress, error) { return JoinProgress{}, n.StopJoin() }
 
 func (n *Node) JoinProgress() (JoinProgress, <-chan struct{}, error) {
-	if n.Mode() == ModeServer {
-		return JoinProgress{}, nil, ErrServerMode
+	if n.closedOff() {
+		return JoinProgress{}, nil, ErrClosedOff
 	}
 	return JoinProgress{State: JoinJoined}, nil, nil
 }
 
 func (n *Node) StopJoin() error {
-	if n.Mode() == ModeServer {
-		return ErrServerMode
+	if n.closedOff() {
+		return ErrClosedOff
 	}
 	return ErrAlreadyInSpace
 }

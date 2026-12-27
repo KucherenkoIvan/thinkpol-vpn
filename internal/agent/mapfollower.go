@@ -7,9 +7,9 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
-// mapFollower follows one space's maps for one node. Device mode, server mode and a
-// node waiting while removed all take envelopes through one, so what a newer map
-// means can't drift between them.
+// mapFollower follows one space's maps for one node. A node that runs closed off, one
+// that doesn't and one waiting while removed all take envelopes through one, so what a
+// newer map means can't drift between them.
 type mapFollower struct {
 	log  *slog.Logger
 	keys NodeKeys
@@ -29,17 +29,17 @@ type mapFollower struct {
 	allowed  Allowed
 	rejected []Rejected
 
-	// mismatch is set while the section held isn't one mode runs
-	// (modeMismatch): the node runs nothing of the map, as while removed.
-	mode     Mode
-	mismatch bool
+	// mismatch is set while the section held isn't one this node runs
+	// (isolationMismatch): it runs nothing of the map, as while removed.
+	closedOff bool
+	mismatch  bool
 }
 
 const (
-	modeMismatchMsg = `the map makes this node a server, but it runs in device mode, which runs no server: ` +
-		`it carries nothing and leaves the host's network alone; set "mode": "server" in config.json and restart`
-	serverMismatchMsg = `the map makes this node a device, but it runs in server mode, which runs no device: ` +
-		`it carries nothing; set "mode": "tunnel" or "lan" in config.json and restart`
+	needsIsolationMsg = `the map has this node relay, let traffic out or listen, which only a node that runs closed off does: ` +
+		`it carries nothing and leaves the host's network alone; put "isolation" in place of "mode" in config.json and restart`
+	needsModeMsg = `the map turns on LAN or tunnel for this node, which one that runs closed off doesn't do: ` +
+		`it carries nothing; put "mode": "tunnel" or "lan" in place of "isolation" in config.json and restart`
 )
 
 // take takes a newer map. removed is only for the map that removes the node, not
@@ -69,25 +69,26 @@ func (f *mapFollower) take(envelope []byte) (taken, removed, back bool) {
 	}
 	back = f.removed
 	f.cur, f.removed = m, false
+	was := f.mismatch
+	f.mismatch = isolationMismatch(f.closedOff, section)
 	f.section, f.rejected = f.allowed.narrow(section)
-	f.check()
+	f.say(was)
 	return true, false, back
 }
 
 // out is whether the node runs nothing of the map.
 func (f *mapFollower) out() bool { return f.removed || f.mismatch }
 
-// check compares the section with the node's mode, and says what isn't run of it.
-func (f *mapFollower) check() {
-	was, version := f.mismatch, f.cur.Header().Version
-	f.mismatch = modeMismatch(f.mode, f.section.Node.Kind)
+// say says what isn't run of the section; was is mismatch before it was taken.
+func (f *mapFollower) say(was bool) {
+	version := f.cur.Header().Version
 	switch {
-	case f.mismatch && !was && f.mode == ModeServer:
-		f.log.Error(serverMismatchMsg, "version", version)
+	case f.mismatch && !was && f.closedOff:
+		f.log.Error(needsModeMsg, "version", version)
 	case f.mismatch && !was:
-		f.log.Error(modeMismatchMsg, "version", version)
+		f.log.Error(needsIsolationMsg, "version", version)
 	case was && !f.mismatch:
-		f.log.Info("the map fits this node's mode again", "version", version, "mode", f.mode)
+		f.log.Info("the map fits how this node runs again", "version", version)
 	}
 	for _, l := range f.rejectedParts() {
 		f.log.Warn("rejected from the map: config.json doesn't allow it", "what", l.What, "problem", l.Why, "version", version)
@@ -104,8 +105,8 @@ func (f *mapFollower) rejectedParts() []Rejected {
 
 func (f *mapFollower) refused() { f.report.set(func(p *report) { p.mapsRefused++ }) }
 
-func (f *mapFollower) sayBack(attrs ...any) {
-	f.log.Info("back in space", append([]any{"version", f.cur.Header().Version}, attrs...)...)
+func (f *mapFollower) sayBack() {
+	f.log.Info("back in space", "version", f.cur.Header().Version)
 }
 
 // markRemoved warns once per removal; now is whether m is what removed the node.

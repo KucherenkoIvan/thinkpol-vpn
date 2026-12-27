@@ -49,12 +49,12 @@ A node's settings go in `config.json`, one JSON object; a
 flag on `up` wins over it. `thinkpol config init`, as root, writes one with
 every key that has a default, and never over an existing one. For a device
 (`-mode lan` for one that takes only the space's nodes into it), and for a server
-on its own host, with the roles it may take:
+on its own host, with the switches its map may turn on:
 
 ```sh
 thinkpol config init -mode tunnel
-thinkpol config init -mode server -roles ingress,relay,egress \
-  -transports reality,udp -isolation supervisor
+thinkpol config init -isolation supervisor -allow ingress,relay,egress \
+  -transports reality,udp
 ```
 
 Written by hand, a device needs:
@@ -67,8 +67,8 @@ and a server:
 
 ```json
 {
-  "mode": "server",
-  "server": {"isolation": "supervisor", "ingress": {}, "relay": {}, "egress": {}},
+  "isolation": "supervisor",
+  "ingress": {}, "relay": {}, "egress": {},
   "transports": {"reality": {}, "udp": {}}
 }
 ```
@@ -83,13 +83,14 @@ so it does at `service install`, unless it is given `config init`'s flags, from
 which it writes one (a machine in no space needs none: it waits for
 `thinkpol join <join link>`); `up -no-config` runs a device on the defaults, for a try by
 hand. While `up` refuses to start, a device has no kill switch after a
-reboot: it sends in the clear. **A server needs `"mode": "server"`**: a
-device, whatever its kind in the map, runs no server's section: it opens no
-listener, takes no link, relays and forwards nothing, and leaves the box's
-network alone; `thinkpol status` shows `mode_mismatch` and its log says to
-set the mode. A role or a transport the map gives a node and its
+reboot: it sends in the clear. **A server needs `"isolation"`**: a
+node without it runs no map that has it relay, let traffic out or listen: it
+opens no listener, takes no link and leaves the box's network alone;
+`thinkpol status` shows `isolation_mismatch` and its log says what to change.
+A server whose spec lacks `lan: false` and `tunnel: false` shows the same. A
+switch or a transport the map gives a node and its
 `config.json` doesn't list isn't used, and `thinkpol status` names it
-(`role_not_allowed`, `transport_not_allowed`). An unknown key, a key given
+(`switch_not_allowed`, `transport_not_allowed`). An unknown key, a key given
 twice, a null, a wrong type or a bad value stops `up` with exit status 78
 and a message naming the file and the key; so does a file that isn't root's
 or isn't 0600 (`chmod 600` it).
@@ -191,8 +192,8 @@ container serves one space; a second space is another container. The
 image holds the `thinkpol` binary at `/usr/local/bin/thinkpol`, mode 0755
 (the worker runs it as another user); `/etc/thinkpol` and
 `/var/lib/thinkpol` are volumes holding the same files as on any node. The `config.json` is a server's as above, with
-`"isolation": "container"` (the default, so it can be left out): write it by
-hand, or run `thinkpol config init -mode server -roles ingress,relay
+`"isolation": "container"`: write it by
+hand, or run `thinkpol config init -isolation container -allow ingress,relay
 -transports reality` in the container, with the run line below, `--rm` in
 place of `-d --restart unless-stopped` and that command in place of
 `thinkpol up` (on the host itself it refuses to write a container's). This
@@ -292,7 +293,7 @@ volume's `space/` the same way as onto a server (staged, then renamed over the o
 ## Sending members out by a VPN provider
 
 Apps on members' phones ask sites what address they come from. By default the
-answer is the exit node's. With `server.egress.interface` members' internet traffic
+answer is the exit node's. With `egress.interface` members' internet traffic
 and the exit node's DNS questions leave by a network interface you name, such as a
 WireGuard tunnel to a VPN provider, and sites see the provider's address. The
 links between your servers keep the server's own, but for those you send out by it
@@ -375,7 +376,7 @@ nsenter -t "$pid" -n ip link set exit0 mtu 1280 up
 
 An interface made inside the container instead sends its tunnel from there. If
 its peer has a private address, add that address to
-`server.egress.private_prefixes` (`192.0.2.1/32`): without it members' name
+`egress.private_prefixes` (`192.0.2.1/32`): without it members' name
 lookups fail, and the status says nothing about it.
 
 **Example: Cloudflare WARP**, which is free. The tool that makes a WireGuard

@@ -50,7 +50,7 @@ func TestExitCodeMapsEachFailure(t *testing.T) {
 		{&agent.ConfigError{Err: wrap(fs.ErrNotExist)}, exitConfig},
 		{inputError{&agent.ConfigError{Err: wrap(fs.ErrPermission)}}, exitConfig},
 		{wrap(localapi.ErrDNSUnprotected), exitFailure},
-		{wrap(localapi.ErrServerMode), exitFailure},
+		{wrap(localapi.ErrClosedOff), exitFailure},
 		{wrap(localapi.ErrSplitTunnelUnavailable), exitFailure},
 		{wrap(localapi.ErrStartFailed), exitFailure},
 		{wrap(localapi.ErrKillSwitchNotEnforced), exitFailure},

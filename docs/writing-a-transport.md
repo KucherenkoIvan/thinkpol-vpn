@@ -115,12 +115,12 @@ transport is called `pass-through`; yours is called what you like.
 ```yaml
 nodes:
   - name: server
-    kind: server
+    lan: false
+    tunnel: false
     endpoints:
       - {transport: pass-through, address: "192.0.2.1:7000"}
     ingress: true
   - name: laptop
-    kind: device
 paths:
   - [laptop, server]
 ```
@@ -174,7 +174,7 @@ Before that, run it twice with `--rm` instead of `-d --restart unless-stopped`, 
 end, instead of `thinkpol up`:
 
 ```sh
-thinkpol config init -mode server -roles ingress -transports udp
+thinkpol config init -isolation container -allow ingress -transports udp
 thinkpol plugin add /src/your-program     # with -v "$PWD":/src:ro
 ```
 

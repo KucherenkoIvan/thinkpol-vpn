@@ -26,8 +26,8 @@ service LocalService {
   rpc WatchStatus(WatchStatusRequest) returns (stream WatchStatusResponse);
   // Connect brings a device's data plane up on its latest map and returns
   // once it is up. A device removed from its space connects once a map
-  // includes it again. Fails with FAILED_PRECONDITION "server_mode" on a
-  // server, UNAVAILABLE when the start failed (the message is
+  // includes it again. Fails with FAILED_PRECONDITION "closed_off" on a
+  // node that runs closed off, UNAVAILABLE when the start failed (the message is
   // "start_failed:" and the step's code: "tun", "engine", or an Apply
   // step as in DataPlane.last_apply_error).
   rpc Connect(ConnectRequest) returns (ConnectResponse);
@@ -42,59 +42,59 @@ service LocalService {
   // stored in the device's preferences, which only the service writes.
   // INVALID_ARGUMENT "unknown_split_tunnel" for another name;
   // FAILED_PRECONDITION "split_tunnel_unavailable" when the space can't
-  // build it (the choice is kept, enforced failing closed), "server_mode"
-  // on a server.
+  // build it (the choice is kept, enforced failing closed), "closed_off"
+  // on a node that runs closed off.
   rpc SetSplitTunnel(SetSplitTunnelRequest) returns (SetSplitTunnelResponse);
   // SetConnectOnBoot sets whether the service connects the device at a
   // boot's first start, stored in the device's preferences, which only
   // the service writes; it takes effect at the next boot (GetStatus shows
-  // it). FAILED_PRECONDITION "server_mode" on a server.
+  // it). FAILED_PRECONDITION "closed_off" on a node that runs closed off.
   rpc SetConnectOnBoot(SetConnectOnBootRequest) returns (SetConnectOnBootResponse);
   // SetKillSwitch turns the device's kill switch on or off, stored in the
   // device's preferences, in effect at once: while it is on and the
   // tunnel is down, nothing leaves but traffic to the entry nodes (and to
-  // the local network, if that is allowed). FAILED_PRECONDITION "server_mode" on a server.
+  // the local network, if that is allowed). FAILED_PRECONDITION "closed_off" on a node that runs closed off.
   rpc SetKillSwitch(SetKillSwitchRequest) returns (SetKillSwitchResponse);
   // SetAllowLocalNetwork sets whether the private subnets the device is on go direct,
   // past the kill switch too (as do link-local and multicast addresses),
-  // stored and in effect as SetKillSwitch. FAILED_PRECONDITION "server_mode" on a server.
+  // stored and in effect as SetKillSwitch. FAILED_PRECONDITION "closed_off" on a node that runs closed off.
   rpc SetAllowLocalNetwork(SetAllowLocalNetworkRequest) returns (SetAllowLocalNetworkResponse);
-  // SetRouteScope sets a device's mode, what it takes into the space:
+  // SetMode sets the mode, what the service takes into the space:
   // everything but what the rules send direct (tunnel), or what goes to the
   // space's own nodes alone (lan). Stored in the device's preferences, over
   // config.json's mode, and in effect once it returns; a device that is
   // connected stays so, with a short break, in which the kill switch holds
-  // whatever its toggle. INVALID_ARGUMENT "unknown_route_scope";
-  // FAILED_PRECONDITION "no_exit" for ROUTE_SCOPE_TUNNEL where Status.exits is
-  // empty, "server_mode" on a server, "start_failed:" and Connect's step when
+  // whatever its toggle. INVALID_ARGUMENT "unknown_mode";
+  // FAILED_PRECONDITION "no_exit" for MODE_TUNNEL where Status.exits is
+  // empty, "closed_off" on a node that runs closed off, "start_failed:" and Connect's step when
   // the data plane didn't come back: the choice is kept and the start retried.
-  rpc SetRouteScope(SetRouteScopeRequest) returns (SetRouteScopeResponse);
+  rpc SetMode(SetModeRequest) returns (SetModeResponse);
   // SetExit picks one of Status.exits to stand in for the device's usual exit:
   // in the space's default rule, the presets and the member's address rules.
   // The space's other rules keep their chain. Empty: the space's choice.
   // Stored and in effect as SetSplitTunnel. A picked exit that
   // the space no longer offers gives way to the space's choice until it is
   // offered again. INVALID_ARGUMENT "unknown_exit"; FAILED_PRECONDITION
-  // "server_mode" on a server.
+  // "closed_off" on a node that runs closed off.
   rpc SetExit(SetExitRequest) returns (SetExitResponse);
-  // SetTransports sets which transports are tried on the device's links to a
-  // relay. Stored, and in effect at once; but turning off the only relay that
-  // is on disconnects the device instead and stores nothing. INVALID_ARGUMENT
+  // SetTransports sets which transports are tried on the links to an entry
+  // node. Stored, and in effect at once; but turning off the only one that is on
+  // disconnects the device instead and stores nothing. INVALID_ARGUMENT
   // "unknown_node", "unknown_transport"; FAILED_PRECONDITION "fallback_only"
-  // for one the space keeps for when the others fail, "server_mode" on a
-  // server.
+  // for one the space keeps for when the others fail, "closed_off" on a
+  // node that runs closed off.
   rpc SetTransports(SetTransportsRequest) returns (SetTransportsResponse);
   // SetAddressRules replaces the device's own rules for addresses, which go
   // ahead of the split tunnel's; the first that matches decides. Stored and in
   // effect as SetSplitTunnel. INVALID_ARGUMENT "bad_address_rule" (not a
   // prefix, an unspecified action, or more than 1024); FAILED_PRECONDITION
-  // "server_mode" on a server.
+  // "closed_off" on a node that runs closed off.
   rpc SetAddressRules(SetAddressRulesRequest) returns (SetAddressRulesResponse);
   // Quit turns the kill switch off, takes the data plane down and ends the
   // service, which then stays down until someone starts it or the machine
   // restarts. It returns once traffic goes direct, just before the end; when
   // it fails the service runs on. Started again in the same boot, the service
-  // doesn't connect. FAILED_PRECONDITION "server_mode" on a server,
+  // doesn't connect. FAILED_PRECONDITION "closed_off" on a node that runs closed off,
   // "kill_switch_not_enforced" with the kill switch still in place and the
   // connection as it was, "host_not_restored" (its detail: what is left) with
   // the device disconnected.
@@ -126,7 +126,7 @@ service LocalService {
   // who waits to join there, and sends each server's answer when it first
   // comes and whenever it changes, until the client goes away or the
   // service stops. A server that doesn't answer sends nothing. For the
-  // admin app, on a device. FAILED_PRECONDITION "server_mode" on a server,
+  // admin app, on a device. FAILED_PRECONDITION "closed_off" on a node that runs closed off,
   // INVALID_ARGUMENT "unknown_node" for an id the node's map doesn't have.
   rpc WatchServers(WatchServersRequest) returns (stream WatchServersResponse);
 
@@ -135,12 +135,12 @@ service LocalService {
   // it until it is over or StopJoin, whoever watches. The same link again
   // changes nothing, its name and switches included; another one replaces it. INVALID_ARGUMENT "bad_link",
   // "nothing_asked" (neither lan nor tunnel) or "bad_name";
-  // FAILED_PRECONDITION "already_in_space", "server_mode" or
+  // FAILED_PRECONDITION "already_in_space", "closed_off" or
   // "config_differs" (the machine's config.json lacks the link's transport).
   rpc Join(JoinRequest) returns (JoinResponse);
   // WatchJoin sends how the joining goes at once, then on every change; it
   // ends after a state that is final, or when the service stops.
-  // FAILED_PRECONDITION "not_joining" without a Join, "server_mode"; a
+  // FAILED_PRECONDITION "not_joining" without a Join, "closed_off"; a
   // device in a space has joined.
   rpc WatchJoin(WatchJoinRequest) returns (stream WatchJoinResponse);
   // StopJoin gives the joining up and forgets the link. The join request stays
@@ -298,11 +298,11 @@ message SetAllowLocalNetworkResponse {
   Status status = 1;
 }
 
-message SetRouteScopeRequest {
-  RouteScope route_scope = 1;
+message SetModeRequest {
+  Mode mode = 1;
 }
 
-message SetRouteScopeResponse {
+message SetModeResponse {
   Status status = 1;
 }
 
@@ -316,7 +316,7 @@ message SetExitResponse {
 }
 
 message SetTransportsRequest {
-  // A Relay's node_id.
+  // An EntryNode's node_id.
   string node_id = 1;
   TransportChoice choice = 2;
 }
@@ -734,7 +734,9 @@ message Space {
 }
 
 message Status {
-  Mode mode = 1;
+  // How config.json has the node run closed off: "container", "supervisor", or
+  // empty for a node that doesn't.
+  string isolation = 30;
   // The active space.
   string space_id = 2;
   // The version of the map the node follows.
@@ -781,10 +783,10 @@ message Status {
   // The running agent's version, as `thinkpol version` prints it: after
   // `thinkpol service update`, the installed binary's.
   string agent_version = 20;
-  // A device's mode: the member's choice, else config.json's; unspecified on
-  // a server.
-  RouteScope route_scope = 21;
-  // Which of a device's relays answer, while its data plane is up.
+  // The member's choice, else config.json's; unspecified on a node that runs
+  // closed off.
+  Mode mode = 31;
+  // How many entry nodes answer, while the data plane is up.
   Reach reach = 22;
   // Why a ready worker's data plane isn't shown: "no_answer" (it gave
   // none in time) or "bad_report" (what it gave can't be read).
@@ -801,9 +803,11 @@ message Status {
   string exit = 27;
   // A device's own rules for addresses, as SetAddressRules stored them.
   repeated AddressRule address_rules = 28;
-  // The nodes a device links to itself, whether or not it is connected; how
-  // each link does is DataPlane.neighbors', by node_id.
-  repeated Relay relays = 29;
+  // The nodes this one links to itself, but for those that may sleep, whether or
+  // not it is connected; how each link does is DataPlane.neighbors', by node_id.
+  repeated EntryNode entry_nodes = 32;
+
+  reserved 1, 21, 29;
 }
 
 // Exit is a way out to the internet: a chain, which ends at an exit node.
@@ -812,20 +816,20 @@ message Exit {
   string name = 1;
 }
 
-// Relay is a node the device links to itself.
-message Relay {
+// EntryNode is a node this one links to itself.
+message EntryNode {
   reserved 4;
   string node_id = 1;
   // As in Reach.via.
   string name = 2;
   // In the space's order.
-  repeated RelayTransport transports = 3;
+  repeated EntryNodeTransport transports = 3;
   // The member's, as far as the map allows it: one that would leave nothing to
   // dial shows as automatic.
   TransportChoice choice = 5;
 }
 
-// TransportChoice is what a member wants of the device's links to a relay.
+// TransportChoice is what a member wants of the links to an entry node.
 // Empty or unset: automatic, the space's order.
 message TransportChoice {
   // No link, and no attempt at one.
@@ -834,7 +838,7 @@ message TransportChoice {
   repeated string order = 2;
 }
 
-message RelayTransport {
+message EntryNodeTransport {
   string transport = 1;
   // The space keeps it for when the others fail: SetTransports refuses it.
   bool fallback_only = 2;
@@ -866,11 +870,11 @@ message TransportPlugin {
   string state = 3;
 }
 
-// Reach counts a device's relays: the nodes it links to itself.
+// Reach counts the entry nodes.
 message Reach {
-  uint32 relays_up = 1;
-  uint32 relays = 2;
-  // The relay the traffic no other rule names goes through now, by name
+  uint32 entry_nodes_up = 1;
+  uint32 entry_nodes = 2;
+  // The entry node the traffic no other rule names goes through now, by name
   // (its id where the map names none); empty before the first packet and
   // where that traffic stays outside the tunnel.
   string via = 3;
@@ -888,7 +892,8 @@ message KillSwitch {
   // The host holds what is meant (in place, or rightly not); error says
   // why not: "apply_failed", "remove_failed", "unsupported",
   // "not_applied" (the agent hasn't put it as meant yet: it is starting,
-  // or leaves the host alone while its map makes it a server). A device in
+  // or leaves the host alone while its map asks for what only a node that runs
+  // closed off can do). A device in
   // mode lan keeps the toggle and never applies it: on, not active, and no
   // error.
   bool enforced = 4;
@@ -914,26 +919,20 @@ message Uplink {
   // (configured_interface is missing, down or without an address),
   // "uplink_unusable", "uplink_unknown", "unsupported".
   string error = 6;
-  // server.egress.interface, when set.
+  // egress.interface, when set.
   string configured_interface = 7;
 }
 
-// RouteScope is a device's mode: what the service takes into the space.
-enum RouteScope {
-  ROUTE_SCOPE_UNSPECIFIED = 0; // a server
+// Mode is what the service takes into the space.
+enum Mode {
+  MODE_UNSPECIFIED = 0; // a node that runs closed off
   // Everything but what the rules send direct (the default).
-  ROUTE_SCOPE_TUNNEL = 1;
+  MODE_TUNNEL = 1;
   // What goes to the space's other nodes alone, beside another VPN that
   // keeps everything else: the rules, chains and split tunnel don't
   // apply, names outside the space resolve direct, and there is no kill
   // switch or IPv6 leak guard.
-  ROUTE_SCOPE_LAN = 2;
-}
-
-enum Mode {
-  MODE_UNSPECIFIED = 0; // not set: an agent never reports it
-  MODE_DEVICE = 1;
-  MODE_SERVER = 2;
+  MODE_LAN = 2;
 }
 
 enum ConnectionState {
@@ -942,7 +941,7 @@ enum ConnectionState {
   CONNECTION_STATE_STOPPED = 1;
   // Meant to be up, on its way there for the first time.
   CONNECTION_STATE_STARTING = 2;
-  // A device's data plane is up, whether or not a relay answers.
+  // A device's data plane is up, whether or not an entry node answers.
   CONNECTION_STATE_RUNNING = 3;
   // A server serves its space.
   CONNECTION_STATE_SERVING = 4;
@@ -962,8 +961,8 @@ message Health {
   // only a network service or link and match domains. Empty otherwise.
   repeated string dns_causes = 3;
   // What the node rejects of the map, because its config.json doesn't list it:
-  // a role ("relay"), a "udp listener", a "link to <node> over
-  // udp". reason is the problem it is under, "role_not_allowed" or
+  // a switch ("relay"), a "udp listener", a "link to <node> over
+  // udp". reason is the problem it is under, "switch_not_allowed" or
   // "transport_not_allowed".
   repeated Skip rejected = 4;
   // The plugins that don't run ("transport_plugin_down"): item is

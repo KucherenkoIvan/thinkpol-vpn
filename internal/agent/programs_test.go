@@ -67,7 +67,7 @@ func TestATransportsProgramIsRefused(t *testing.T) {
 		"a built-in one": {`{"mode": "tunnel", "transports": {"udp": {"program": "/opt/x"}}}`, `key "transports.udp.program"`},
 		"relative":       {`{"mode": "tunnel", "transports": {"pigeon": {"program": "pigeon"}}}`, `key "transports.pigeon.program"`},
 		"not clean":      {`{"mode": "tunnel", "transports": {"pigeon": {"program": "/opt/../tmp/pigeon"}}}`, `key "transports.pigeon.program"`},
-		"supervisor mode": {`{"mode": "server", "server": {"isolation": "supervisor", "relay": {}}, "transports": {"pigeon": {"program": "/opt/x"}}}`,
+		"supervisor mode": {`{"isolation": "supervisor", "relay": {}, "transports": {"pigeon": {"program": "/opt/x"}}}`,
 			`key "transports.pigeon.program"`},
 	} {
 		if _, err := resolve(t, tc.file); err == nil || !strings.Contains(err.Error(), tc.want) {
@@ -98,7 +98,7 @@ func TestOnlyRunningProgramsUsersGoAroundTheTunnel(t *testing.T) {
 		t.Errorf("let out %v with nothing to go around", let)
 	}
 	around = true // the data plane comes back routing everything
-	rt := newRouteTable(table, routetable.RouteScopeTunnel)
+	rt := newRouteTable(table, routetable.ModeTunnel)
 	users.follow(rt, log)
 	if err := rt.Enforce(context.Background(), dataplane.RouteTableWant{TUN: "tun0"}); err != nil {
 		t.Fatal(err)

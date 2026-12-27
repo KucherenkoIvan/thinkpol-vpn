@@ -21,7 +21,7 @@ const PreferencesFile = "preferences.pb"
 
 const preferencesLimit = 64 << 10
 
-// DeviceSettings are a device's choices: config.json's mode and device.defaults,
+// DeviceSettings are a device's choices: config.json's mode and defaults,
 // and the member's over them.
 type DeviceSettings struct {
 	// ConnectOnBoot: PRD D5, off unless the node's owner or the member turns it on.
@@ -31,11 +31,11 @@ type DeviceSettings struct {
 	Transports transportChoices
 	// KillSwitch and AllowLocalNetwork are docs/design/security.md "Kill switch".
 	KillSwitch, AllowLocalNetwork bool
-	// RouteScope is what a device takes into the tunnel: everything (mode
+	// Mode is what a device takes into the tunnel: everything (mode
 	// tunnel) or the other nodes' overlay addresses alone (mode lan), where
 	// the rules, chains and split tunnel don't apply, the kill switch is kept but
 	// not applied, and there is no IPv6 leak guard.
-	RouteScope routetable.RouteScope
+	Mode routetable.Mode
 }
 
 var splitTunnels = map[rules.SplitTunnel]preferencesv1.SplitTunnel{
@@ -60,8 +60,8 @@ func (s DeviceSettings) with(p *preferencesv1.Preferences) DeviceSettings {
 	s.Rules.Exit = p.GetExit()
 	if stored := p.GetTransportChoices(); len(stored) > 0 {
 		s.Transports = transportChoices{}
-		for relay, c := range stored {
-			if id, err := netmap.ParseNodeID(relay); err == nil {
+		for entry, c := range stored {
+			if id, err := netmap.ParseNodeID(entry); err == nil {
 				s.Transports[id] = TransportChoice{Off: c.GetOff(), Order: c.GetOrder()}
 			}
 		}
@@ -72,11 +72,11 @@ func (s DeviceSettings) with(p *preferencesv1.Preferences) DeviceSettings {
 	if p.AllowLocalNetwork != nil {
 		s.AllowLocalNetwork = p.GetAllowLocalNetwork()
 	}
-	if p.RouteScope != nil {
+	if p.Mode != nil {
 		// As above: a value from a newer binary takes everything.
-		s.RouteScope = routetable.RouteScopeTunnel
-		if p.GetRouteScope() == preferencesv1.RouteScope_ROUTE_SCOPE_LAN {
-			s.RouteScope = routetable.RouteScopeLAN
+		s.Mode = routetable.ModeTunnel
+		if p.GetMode() == preferencesv1.RouteScope_ROUTE_SCOPE_LAN {
+			s.Mode = routetable.ModeLAN
 		}
 	}
 	if p.AddressRules != nil {

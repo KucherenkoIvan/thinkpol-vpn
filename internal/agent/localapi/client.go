@@ -175,26 +175,26 @@ func (c *Client) SetTransports(ctx context.Context, nodeID string, choice *local
 	return sanitized(resp).GetStatus(), nil
 }
 
-// ConnectOnBoot fails with ErrServerMode on a server.
+// ConnectOnBoot fails with ErrClosedOff on a node that runs closed off.
 func (c *Client) ConnectOnBoot(ctx context.Context) (bool, error) {
 	st, err := c.DeviceStatus(ctx)
 	return st.GetConnectOnBoot(), err
 }
 
-// SplitTunnel fails with ErrServerMode on a server.
+// SplitTunnel fails with ErrClosedOff on a node that runs closed off.
 func (c *Client) SplitTunnel(ctx context.Context) (string, error) {
 	st, err := c.DeviceStatus(ctx)
 	return st.GetSplitTunnel(), err
 }
 
-// DeviceStatus fails with ErrServerMode on a server.
+// DeviceStatus fails with ErrClosedOff on a node that runs closed off.
 func (c *Client) DeviceStatus(ctx context.Context) (*localapiv1.Status, error) {
 	st, err := c.Status(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if st.GetMode() == localapiv1.Mode_MODE_SERVER {
-		return nil, &clientError{refusalMsg(ErrServerMode, ""), ErrServerMode}
+	if st.GetIsolation() != "" {
+		return nil, &clientError{refusalMsg(ErrClosedOff, ""), ErrClosedOff}
 	}
 	return st, nil
 }
@@ -207,7 +207,7 @@ func (c *Client) SetConnectOnBoot(ctx context.Context, on bool) (*localapiv1.Sta
 	return sanitized(resp).GetStatus(), nil
 }
 
-// KillSwitch fails with ErrServerMode on a server.
+// KillSwitch fails with ErrClosedOff on a node that runs closed off.
 func (c *Client) KillSwitch(ctx context.Context) (*localapiv1.KillSwitch, error) {
 	st, err := c.DeviceStatus(ctx)
 	return st.GetKillSwitch(), err
@@ -229,21 +229,21 @@ func (c *Client) SetAllowLocalNetwork(ctx context.Context, on bool) (*localapiv1
 	return sanitized(resp).GetStatus(), nil
 }
 
-// RouteScope fails with ErrServerMode on a server.
-func (c *Client) RouteScope(ctx context.Context) (localapiv1.RouteScope, error) {
+// Mode fails with ErrClosedOff on a node that runs closed off.
+func (c *Client) Mode(ctx context.Context) (localapiv1.Mode, error) {
 	st, err := c.DeviceStatus(ctx)
-	return st.GetRouteScope(), err
+	return st.GetMode(), err
 }
 
-func (c *Client) SetRouteScope(ctx context.Context, scope localapiv1.RouteScope) (*localapiv1.Status, error) {
-	resp, err := c.api.SetRouteScope(ctx, &localapiv1.SetRouteScopeRequest{RouteScope: scope})
+func (c *Client) SetMode(ctx context.Context, mode localapiv1.Mode) (*localapiv1.Status, error) {
+	resp, err := c.api.SetMode(ctx, &localapiv1.SetModeRequest{Mode: mode})
 	if err != nil {
 		return nil, c.explain(err)
 	}
 	return sanitized(resp).GetStatus(), nil
 }
 
-// AddressRules fails with ErrServerMode on a server.
+// AddressRules fails with ErrClosedOff on a node that runs closed off.
 func (c *Client) AddressRules(ctx context.Context) ([]*localapiv1.AddressRule, error) {
 	st, err := c.DeviceStatus(ctx)
 	return st.GetAddressRules(), err

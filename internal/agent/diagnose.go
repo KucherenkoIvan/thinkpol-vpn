@@ -49,10 +49,10 @@ type DropInReport struct {
 }
 
 const (
-	UnreadableNoTUN    = "no TUN: the data plane is down"
-	UnreadableNoApply  = "no Apply: the data plane is down or hasn't applied a map yet"
-	UnreadableServer   = "a server: its data planes run in its workers"
-	UnreadableRootOnly = "root only: it names public addresses"
+	UnreadableNoTUN     = "no TUN: the data plane is down"
+	UnreadableNoApply   = "no Apply: the data plane is down or hasn't applied a map yet"
+	UnreadableClosedOff = "the node runs closed off: its data planes run in its workers"
+	UnreadableRootOnly  = "root only: it names public addresses"
 )
 
 // AgentPresence is whether an agent took a snapshot. Its values are JSON.
@@ -156,8 +156,8 @@ func (n *Node) Diagnose(ctx context.Context, withHostParts bool) Diagnostics {
 	d := Diagnostics{Status: st, TUN: netcfg.InterfaceReport{Unreadable: UnreadableNoTUN}, LastApply: ApplyReport{Unreadable: UnreadableNoApply},
 		DropIns: n.plat.Inspect.DropIns(), Service: n.plat.Inspect.Service()}
 	switch {
-	case st.Mode == ModeServer:
-		d.TUN.Unreadable, d.LastApply.Unreadable = UnreadableServer, UnreadableServer
+	case st.ClosedOff():
+		d.TUN.Unreadable, d.LastApply.Unreadable = UnreadableClosedOff, UnreadableClosedOff
 	case tun != "":
 		d.TUN = n.plat.Inspect.Interface(tun)
 	}

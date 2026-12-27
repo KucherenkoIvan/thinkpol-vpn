@@ -144,7 +144,7 @@
 //     sealed send time's one-second resolution, and it trusts the node's
 //     clock. Where the memory goes with the process that holds the
 //     WireGuard devices too (a supervisor restart, whose workers die with
-//     it, or a node in device mode restarting), a fresh capture the start
+//     it, or a node that isn't closed off restarting), a fresh capture the start
 //     rule takes for one sealed after the start still gets in: one sent
 //     in the start's own second (a restart that took less than a second);
 //     one from a sender whose clock ran ahead of the node's by more than

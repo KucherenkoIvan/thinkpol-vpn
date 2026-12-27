@@ -29,10 +29,8 @@ func TestTheConfigFileSetsUp(t *testing.T) {
   "mode": "tunnel",
   "log_level": "info",
   "dns": { "enabled": true, "upstream": ["192.0.2.53"] },
-  "device": {
-    "fail_closed_after_crash": true,
-    "defaults": { "kill_switch": true, "split_tunnel": "domestic-direct" }
-  },
+  "fail_closed_after_crash": true,
+  "defaults": { "kill_switch": true, "split_tunnel": "domestic-direct" },
   "transports": {
     "reality": {
       "redial": { "min_wait": "2m", "max_attempts_h": 4 },

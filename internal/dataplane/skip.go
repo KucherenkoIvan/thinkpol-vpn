@@ -58,7 +58,7 @@ const (
 	ReasonNoAddress
 	ReasonKeyClaimed
 	ReasonAddressClaimed
-	ReasonIngressOff // a device's link to a server with ingress off
+	ReasonIngressOff // a link that needs ingress, on a node with ingress off
 	// ReasonNoEgressInterface: the endpoint is for a server's egress interface, and
 	// the node has none, or the transport is a program, which can't use it.
 	ReasonNoEgressInterface

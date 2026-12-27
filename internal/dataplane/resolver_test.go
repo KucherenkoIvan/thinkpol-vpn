@@ -49,13 +49,12 @@ func routeKind(c dataplane.ResolverConfig, name string) (dataplane.NameRouteKind
 // A device's resolver serves its own and its peers' names, and resolves
 // other names by its rules: direct ones by the domestic upstream, the
 // rest through the tunnel at its chain's exit. An exit's serves the
-// space's overlay; other servers have none.
+// space's overlay; other nodes that run closed off have none.
 func TestTheResolverFollowsTheMapAndTheRules(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		net := memory.NewNetwork(memory.Datagram)
 		a, s, b := m0()
-		a.section.Node.Kind, b.section.Node.Kind, s.section.Node.Kind = netmap.NodeDevice, netmap.NodeDevice, netmap.NodeServer
-		s.section.Node.AllowEgress = true
+		s.section.Node.Egress, s.closedOff = true, true
 		a.section.SpaceName, a.section.Node.Name = "home", "device-a"
 		for i, name := range map[netmap.NodeID]string{s.id: "server-1", b.id: "device-b"} {
 			j := slices.IndexFunc(a.section.Peers, func(p netmap.Peer) bool { return p.ID == i })
@@ -141,11 +140,11 @@ func TestTheResolverFollowsTheMapAndTheRules(t *testing.T) {
 			t.Error("the status keeps the resolver's unanswered names to itself")
 		}
 
-		// A server that doesn't allow egress serves no one.
-		s.section.Node.AllowEgress = false
+		// A closed off node with egress off serves no one.
+		s.section.Node.Egress = false
 		s.apply(t)
 		if c := recs[s].config(); len(c.Listen) != 0 {
-			t.Errorf("a server without egress listens on %v", c.Listen)
+			t.Errorf("an exit whose egress went off listens on %v", c.Listen)
 		}
 	})
 }

@@ -27,8 +27,8 @@ func (n *Node) HandInMap(envelope []byte) (uint64, error) {
 // comes and each time it changes, until ctx ends or got fails. A server that
 // doesn't answer is asked on.
 func (n *Node) WatchServers(ctx context.Context, servers []netmap.NodeID, got func(netmap.NodeID, blobs.ServerNews) error) error {
-	if n.Mode() == ModeServer {
-		return ErrServerMode
+	if n.closedOff() {
+		return ErrClosedOff
 	}
 	known := map[netmap.NodeID]bool{}
 	if section, err := openSection(n.watcher.current(), n.state.Keys); err == nil {

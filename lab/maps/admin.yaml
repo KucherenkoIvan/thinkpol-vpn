@@ -6,26 +6,25 @@ space:
 
 nodes:
   - name: server-1
-    kind: server
+    lan: false
+    tunnel: false
     endpoints:
       - udp://${SERVER_1_IPV4}:4500
     ingress: true
     relay: true
     egress: true
   - name: server-2 # the far one
-    kind: server
+    lan: false
+    tunnel: false
     endpoints:
       - udp://${SERVER_2_IPV4}:4500
     ingress: true
     relay: true
     egress: true
   - name: device-a
-    kind: device
     chains: [far] # or its map would leave out server-2
   - name: device-b
-    kind: device
   - name: device-c
-    kind: device
 
 paths:
   - [device-a, server-1]

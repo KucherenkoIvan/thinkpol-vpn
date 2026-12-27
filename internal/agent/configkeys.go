@@ -33,9 +33,9 @@ type configKey struct {
 }
 
 type grantEntry struct {
-	flag string // the list flag: transports, server.roles
+	flag string // the list flag: transports, allow
 	name string // reality, egress
-	path string // transports.reality, server.egress
+	path string // transports.reality, egress
 	// from FileConfig: the entry's pointer, or the map that name is a key of
 	index []int
 }
@@ -112,7 +112,7 @@ func flagName(path string) string { return strings.ReplaceAll(path, "_", "-") }
 // isSection: a struct is walked into.
 func isSection(t reflect.Type) bool { return t.Kind() == reflect.Struct }
 
-// defaultFileConfig lists no entry (no transport, no role).
+// defaultFileConfig lists no entry (no transport, no switch).
 func defaultFileConfig() FileConfig {
 	var c FileConfig
 	applyDefaults(reflect.ValueOf(&c).Elem(), "")
@@ -331,7 +331,7 @@ func setJSON(fv reflect.Value, f reflect.StructField, raw json.RawMessage) error
 // null.
 func decodeConfigFile(data []byte, c *FileConfig, set map[string]bool) error {
 	if len(bytes.TrimSpace(data)) == 0 {
-		return errors.New("empty: a config.json needs at least its mode")
+		return errors.New("empty: a config.json needs at least its mode or its isolation")
 	}
 	// Keys twice and nulls; decodeSection refuses an unknown key.
 	if err := checkJSONKeys(data); err != nil {
@@ -465,10 +465,15 @@ func BindConfigFlags(fs *flag.FlagSet) *ConfigFlags {
 		lists[e.flag] = append(lists[e.flag], e.name)
 	}
 	for _, name := range order {
-		add(name, "config.json's "+name+" listed, comma-separated, over the file's: any of "+strings.Join(lists[name], ", ")+"; only this list and the file's grant one", "", false)
+		add(name, "the "+grantNames[name]+" config.json lists, comma-separated, over the file's: any of "+strings.Join(lists[name], ", ")+"; only this list and the file's grant one", "", false)
 	}
 	return cf
 }
+
+var grantNames = map[string]string{"transports": "transports", "allow": "switches"}
+
+// closedOff: -isolation is given.
+func (cf *ConfigFlags) closedOff() bool { return cf != nil && cf.byName["isolation"].text != "" }
 
 // apply takes the flags given over c. The list flags come first and replace the
 // file's lists; a key's flag under an entry that isn't listed then is refused,
@@ -521,7 +526,7 @@ func (cf *ConfigFlags) applyKey(c *FileConfig, k configKey, text string, set map
 		root = reflect.ValueOf(t).Elem()
 	}
 	fv, err := root.FieldByIndexErr(k.index)
-	if err != nil { // through the nil pointer of a role not listed
+	if err != nil { // through the nil pointer of a switch not listed
 		return notListed
 	}
 	switch k.field.Type {

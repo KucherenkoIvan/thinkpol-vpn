@@ -1,6 +1,6 @@
 # thinkpol-vpn — One rank of nodes
 
-Approved by the owner, 2026-12-27; to be built by the tickets below. Until then a node is still a *device* or a *server*. The entry point is [DESIGN.md](../../DESIGN.md).
+Approved by the owner, 2026-12-27; step 1 below is built (TP-395). The entry point is [DESIGN.md](../../DESIGN.md).
 
 A node has five switches in the map, set by the space's admin. There is no kind beside them.
 
@@ -21,6 +21,15 @@ They are five equal switches, shown as one list (owner, 2026-12-27). Ingress, re
 - **A hidden node:** one that relays or lets traffic out, with ingress off, is linked only to nodes with ingress, relay or egress on, and only those learn its address.
 - **`p2p` between two nodes that talk to each other** needs no ingress: nothing passes through for others.
 - **A node with LAN and tunnel off can run closed off,** in a container or with a worker for each space. `isolation` in its `config.json` says so, not the map ([server agent](server-agent.md)).
+- **Who dials:** the node without a public address dials the one with it, and of two with one, the one listed first. By `p2p` between two without, the one with ingress off dials the one with it on, and of two alike a member's machine dials one that runs closed off, else the one listed first dials.
+
+## What can't run yet
+
+The map's builder refuses these with the reason, and a node given such a map runs nothing of it (`isolation_mismatch`):
+
+- **Ingress by `udp`, `reality` or a plugin on a node that doesn't run closed off:** strangers' packets would be read with full rights. It takes the gate (step 3).
+- **Relay or egress on a node that doesn't run closed off** (steps 2 and 4).
+- **LAN or tunnel on a node that runs closed off:** it only serves.
 
 ## Processes
 
@@ -30,7 +39,7 @@ They are five equal switches, shown as one list (owner, 2026-12-27). Ingress, re
 
 ## Steps
 
-1. The kinds go: TP-395, right after one word per thing (TP-383). Nothing new works yet. The map's format changes, so all nodes of a space are updated together.
+1. The kinds go: TP-395, built. Nothing new works yet. The map's format changed, so all nodes of a space are updated together.
 2. Any node can be an entry and a relay by `p2p`: TP-396. A space whose nodes are all at home needs no way from each to each other.
 3. The gate, on Linux: TP-063.
 4. Any Linux node can be an exit node: when the owner asks for it. Until then egress needs a node that runs closed off.

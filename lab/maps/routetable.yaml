@@ -17,14 +17,14 @@ lists:
 
 nodes:
   - name: server-1
-    kind: server
+    lan: false
+    tunnel: false
     endpoints:
       - udp://${SERVER_1_IPV4}:4500
       - udp://[${SERVER_1_IPV6}]:4500
     ingress: true
     egress: true
   - name: device-a
-    kind: device
     lists: [dm]
 
 paths:

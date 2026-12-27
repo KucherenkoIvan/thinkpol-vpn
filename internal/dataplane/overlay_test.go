@@ -37,7 +37,7 @@ func TestOverlayMTU(t *testing.T) {
 	}
 	section := func(dialShaping, acceptShaping []byte) netmap.Section {
 		return netmap.Section{
-			Node: netmap.NodeSettings{ID: nid(1)},
+			Node: netmap.NodeSettings{ID: nid(1), Switches: netmap.Switches{Ingress: true}},
 			Links: []netmap.Link{{Peer: nid(2), Endpoints: []netmap.Endpoint{{
 				Transport: "udp", Address: netip.MustParseAddrPort("192.0.2.2:4500"), Credential: secret, Shaping: dialShaping,
 			}}}},
@@ -155,7 +155,7 @@ func TestALinkOnProbationDoesNotLowerTheOverlayMTU(t *testing.T) {
 	}
 	secret := bytes.Repeat([]byte{7}, udp.MinSecretSize)
 	s := netmap.Section{
-		Node: netmap.NodeSettings{ID: nid(1)},
+		Node: netmap.NodeSettings{ID: nid(1), Switches: netmap.Switches{Ingress: true}},
 		Links: []netmap.Link{{Peer: nid(2), Endpoints: []netmap.Endpoint{
 			{Transport: "udp", Address: netip.MustParseAddrPort("192.0.2.2:4500"), Credential: secret},
 			{Transport: memory.Name, Address: netip.MustParseAddrPort("192.0.2.2:443"), Credential: []byte("m")},
@@ -265,7 +265,7 @@ func TestAcceptedInbound(t *testing.T) {
 	}
 	secret := func(b byte) []byte { return bytes.Repeat([]byte{b}, udp.MinSecretSize) }
 	s := netmap.Section{
-		Node: netmap.NodeSettings{ID: nid(1)},
+		Node: netmap.NodeSettings{ID: nid(1), Switches: netmap.Switches{Ingress: true}},
 		Inbound: []netmap.InboundLink{
 			{Peer: nid(2), Transport: "udp", Credential: secret(2)},
 			{Peer: nid(3), Transport: "udp", Credential: secret(3), Shaping: tiny},
@@ -427,7 +427,7 @@ func TestInboundFromStampsTheSpaceAndSkipsWhatItCannotUse(t *testing.T) {
 	secret := bytes.Repeat([]byte{7}, udp.MinSecretSize)
 	space := transport.SpaceID{9}
 	s := netmap.Section{
-		Node: netmap.NodeSettings{ID: nid(1)},
+		Node: netmap.NodeSettings{ID: nid(1), Switches: netmap.Switches{Ingress: true}},
 		Inbound: []netmap.InboundLink{
 			{Peer: nid(2), Transport: "udp", Credential: secret},
 			{Peer: nid(3), Transport: memory.Name, Credential: []byte("m")},
@@ -446,17 +446,16 @@ func TestInboundFromStampsTheSpaceAndSkipsWhatItCannotUse(t *testing.T) {
 	}
 }
 
-// On a server with ingress off, the one inbound table keeps only other
-// servers' links, and a device is no first hop or next hop there either.
+// With ingress off, the one inbound table keeps only the links that need none, and
+// a node whose link is refused is no first hop or next hop there either.
 func TestAcceptedInboundHonoursIngress(t *testing.T) {
 	reg := udpRegistry(t)
 	secret := func(b byte) []byte { return bytes.Repeat([]byte{b}, udp.MinSecretSize) }
 	s := netmap.Section{
-		Node: netmap.NodeSettings{ID: nid(1), Kind: netmap.NodeServer},
+		Node: netmap.NodeSettings{ID: nid(1)},
 		Inbound: []netmap.InboundLink{
-			{Peer: nid(2), PeerKind: netmap.NodeServer, Transport: "udp", Credential: secret(2)},
-			{Peer: nid(3), PeerKind: netmap.NodeDevice, Transport: "udp", Credential: secret(3)},
-			{Peer: nid(4), PeerKind: 9, Transport: "udp", Credential: secret(4)},
+			{Peer: nid(2), WithoutIngress: true, Transport: "udp", Credential: secret(2)},
+			{Peer: nid(3), Transport: "udp", Credential: secret(3)},
 		},
 		Routes: []netmap.Route{{Destination: nid(3), NextHops: []netmap.NodeID{nid(3)}}},
 	}
@@ -470,19 +469,19 @@ func TestAcceptedInboundHonoursIngress(t *testing.T) {
 	}
 
 	if got := accepted(); !slices.Equal(got, []transport.NodeID{transport.NodeID(nid(2))}) {
-		t.Fatalf("ingress off accepts %v, want only the server", got)
+		t.Fatalf("ingress off accepts %v, want only the link that needs none", got)
 	}
 	in, _ := dataplane.AcceptedInbound(s, reg, transport.SpaceID{9})
-	if len(in.Skipped) != 2 || in.Skipped[0].Reason != dataplane.ReasonIngressOff || in.Skipped[1].Reason != dataplane.ReasonIngressOff {
+	if len(in.Skipped) != 1 || in.Skipped[0].Reason != dataplane.ReasonIngressOff {
 		t.Fatalf("skipped %v", in.Skipped)
 	}
 	if pc := dataplane.PathConfigFrom(s, reg, false); len(pc.Table.Routes) != 0 {
-		t.Fatalf("routes through a refused device: %+v", pc.Table.Routes)
+		t.Fatalf("routes through a refused node: %+v", pc.Table.Routes)
 	}
 
-	s.Node.AllowIngress = true
-	if got := accepted(); len(got) != 3 {
-		t.Fatalf("ingress on accepts %v, want all three", got)
+	s.Node.Ingress = true
+	if got := accepted(); len(got) != 2 {
+		t.Fatalf("ingress on accepts %v, want both", got)
 	}
 	if pc := dataplane.PathConfigFrom(s, reg, false); len(pc.Table.Routes) != 1 {
 		t.Fatalf("routes %+v, want the one to the device", pc.Table.Routes)

@@ -19,7 +19,7 @@ Each area's design is a file of its own under `docs/design/`; this file is the e
 | File | Topic |
 |---|---|
 | [Glossary](docs/design/glossary.md) | what each word means, one meaning a word |
-| [One rank of nodes](docs/design/nodes.md) | approved 2026-12-27, to be built: five switches in place of device and server, the gate |
+| [One rank of nodes](docs/design/nodes.md) | approved 2026-12-27: five switches in place of device and server (built), the gate (to be built) |
 | [Security](docs/design/security.md) | the threat model, the rules, the IPv6 leak guard, the kill switch, node safety |
 | [Overlay](docs/design/overlay.md) | the data plane, IPv6 addressing, destination routing, p2p links, the node agent |
 | [Transports](docs/design/transports.md) | the transport port and traffic shape |

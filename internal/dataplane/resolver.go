@@ -58,16 +58,16 @@ func (e *Engine) updateDNS() {
 	}
 }
 
-// dnsConfig follows docs/design/routing.md "DNS is routing". A device knows
+// dnsConfig follows docs/design/routing.md "DNS is routing". A node knows
 // its own name and its WireGuard peers' now, so a peer the map took away is
 // gone from DNS with it.
 func (e *Engine) dnsConfig() ResolverConfig {
 	c := ResolverConfig{Overlay: slices.Clone(e.networks)}
 	switch {
-	case e.kind == netmap.NodeServer && e.egress:
+	case e.egress:
 		c.Listen, c.Clients = slices.Clone(e.local), slices.Clone(e.networks)
 		return c
-	case e.kind != netmap.NodeDevice:
+	case e.cfg.ClosedOff:
 		return c
 	}
 	// The node's own processes reach its own addresses from them; a peer's

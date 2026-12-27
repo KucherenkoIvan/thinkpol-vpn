@@ -40,10 +40,10 @@ func (r *runner) newResolver() *dns.Server {
 	if len(upstreams) == 0 {
 		if r.dp.inWorker() {
 			// The egress refuses each one. An exit node's are counted and logged by
-			// workerUpstreams; no device asks a non-exit's resolver, so it says
+			// workerUpstreams; no node asks a non-exit's resolver, so it says
 			// this at debug.
 			say := r.dp.Log.Warn
-			if !r.follow.section.Node.MayEndAChain() {
+			if !r.follow.section.Node.Egress {
 				say = r.dp.Log.Debug
 			}
 			say("DNS: no upstream to ask: the egress refuses every configured one; tunnel-bound names won't resolve")
@@ -53,7 +53,7 @@ func (r *runner) newResolver() *dns.Server {
 	}
 	r.upstreams = slices.Clone(upstreams)
 	o := dns.Options{Upstreams: upstreams, Port: r.dp.tuning.dnsPort, Log: r.dp.Log}
-	if r.follow.section.Node.Kind == netmap.NodeDevice {
+	if !r.follow.closedOff {
 		// Queries to exit nodes leave through the TUN only, never around it.
 		o.TunnelControl = dns.BindToInterface(r.tun)
 	}
@@ -68,7 +68,7 @@ func (r *runner) newResolver() *dns.Server {
 // from the leak guard. Mode lan leaves them to the OS's routing: bound,
 // they would reach nothing another VPN's routes cover.
 func (dp *DataPlane) upstreamControl() func(network, address string, c syscall.RawConn) error {
-	if !dp.egressInterface && (!dp.RouteTable || dp.RouteScope == routetable.RouteScopeLAN) {
+	if !dp.egressInterface && (!dp.RouteTable || dp.Mode == routetable.ModeLAN) {
 		return nil
 	}
 	return routetable.SocketControl()
@@ -108,10 +108,10 @@ type dnsGuard struct {
 	err error // pointing the OS failed
 }
 
-func (g *dnsGuard) scope(s routetable.RouteScope) {
+func (g *dnsGuard) setMode(m routetable.Mode) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	g.supplemental = s == routetable.RouteScopeLAN
+	g.supplemental = m == routetable.ModeLAN
 }
 
 func (g *dnsGuard) set(on bool, sys dns.System, err error) {
@@ -322,7 +322,7 @@ func (s *serverSpaces) workerUpstreams(e supervisor.EgressInfo) []netip.AddrPort
 		}
 		out = append(out, a)
 	}
-	if !s.follow.section.Node.MayEndAChain() {
+	if !s.follow.section.Node.Egress {
 		// Forgotten, so a map that makes the node an exit node reports from
 		// scratch.
 		s.refusedLogged = nil
@@ -331,9 +331,9 @@ func (s *serverSpaces) workerUpstreams(e supervisor.EgressInfo) []netip.AddrPort
 	}
 	if !slices.Equal(refused, s.refusedLogged) {
 		for _, a := range refused {
-			hint := "server.egress.dns_upstream or server.egress.private_prefixes"
+			hint := "egress.dns_upstream or egress.private_prefixes"
 			if supervisor.EgressNotWorthAllowing(a.Addr()) {
-				hint = "server.egress.dns_upstream"
+				hint = "egress.dns_upstream"
 			}
 			s.log.Warn("DNS: the worker's egress refuses the upstream; not configured for the resolver",
 				"upstream", a, "hint", hint)

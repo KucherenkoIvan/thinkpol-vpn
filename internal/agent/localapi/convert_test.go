@@ -82,7 +82,7 @@ func TestDeliveredPacketsReachTheStatus(t *testing.T) {
 		t.Fatalf("Write: %d, %v", n, err)
 	}
 
-	st := agent.Status{Mode: agent.ModeDevice, Connection: agent.ConnectionRunning,
+	st := agent.Status{Connection: agent.ConnectionRunning,
 		DataPlane: &dataplane.Status{Router: r.Counters(), Egresses: r.Egresses()}}
 	out := statusProto(st, "")
 	dp := out.GetDataPlane()
@@ -234,23 +234,23 @@ func TestKillSwitchText(t *testing.T) {
 		{agent.KillSwitchStatus{On: true, AllowLocalNetwork: true, Active: true, Enforced: true}, "on, local network on (in place)"},
 		{agent.KillSwitchStatus{AllowLocalNetwork: true, Enforced: true, LocalNetwork: []netip.Prefix{netip.MustParsePrefix("192.168.1.0/24"), netip.MustParsePrefix("fd00:1::/64")}}, "off, local network on for 192.168.1.0/24, fd00:1::/64"},
 	} {
-		got := KillSwitchText(statusProto(agent.Status{Mode: agent.ModeDevice, KillSwitch: c.k}, "").GetKillSwitch())
+		got := KillSwitchText(statusProto(agent.Status{KillSwitch: c.k}, "").GetKillSwitch())
 		if got != c.want {
 			t.Errorf("%+v: %q, want %q", c.k, got, c.want)
 		}
 	}
 }
 
-// A device's route scope reaches the status; a server has none.
-func TestTheRouteScopeReachesTheStatus(t *testing.T) {
-	for scope, want := range map[routetable.RouteScope]localapiv1.RouteScope{
-		routetable.RouteScopeTunnel: localapiv1.RouteScope_ROUTE_SCOPE_TUNNEL, routetable.RouteScopeLAN: localapiv1.RouteScope_ROUTE_SCOPE_LAN,
+// A node's mode reaches the status; one that runs closed off has none.
+func TestTheModeReachesTheStatus(t *testing.T) {
+	for mode, want := range map[routetable.Mode]localapiv1.Mode{
+		routetable.ModeTunnel: localapiv1.Mode_MODE_TUNNEL, routetable.ModeLAN: localapiv1.Mode_MODE_LAN,
 	} {
-		if got := statusProto(agent.Status{Mode: agent.ModeDevice, RouteScope: scope}, "").GetRouteScope(); got != want {
-			t.Errorf("device, %s: %v, want %v", scope, got, want)
+		if got := statusProto(agent.Status{Mode: mode}, "").GetMode(); got != want {
+			t.Errorf("mode %s: %v, want %v", mode, got, want)
 		}
 	}
-	if got := statusProto(agent.Status{Mode: agent.ModeServer}, "").GetRouteScope(); got != localapiv1.RouteScope_ROUTE_SCOPE_UNSPECIFIED {
+	if got := statusProto(agent.Status{Isolation: supervisor.IsolationContainer}, "").GetMode(); got != localapiv1.Mode_MODE_UNSPECIFIED {
 		t.Errorf("server: %v, want unspecified", got)
 	}
 }
@@ -259,7 +259,7 @@ func TestTheRouteScopeReachesTheStatus(t *testing.T) {
 // (`up_since`), not one derived from up_for; unset while down.
 func TestNeighborUpSinceReachesTheStatus(t *testing.T) {
 	since := time.Date(2026, 11, 19, 10, 0, 0, 123456789, time.UTC)
-	st := agent.Status{Mode: agent.ModeDevice, Connection: agent.ConnectionRunning, DataPlane: &dataplane.Status{
+	st := agent.Status{Connection: agent.ConnectionRunning, DataPlane: &dataplane.Status{
 		Neighbors: []path.NeighborStatus{
 			{Node: path.NodeID{1}, Up: true, UpFor: 3 * time.Second, UpSince: since},
 			{Node: path.NodeID{2}},
@@ -292,8 +292,8 @@ func TestNeighborUpSinceReachesTheStatus(t *testing.T) {
 // bound is a node counter, and nothing dropped.
 func TestLinkDropsReachTheStatus(t *testing.T) {
 	for _, st := range []agent.Status{
-		{Mode: agent.ModeDevice, Connection: agent.ConnectionRunning},
-		{Mode: agent.ModeServer, Connection: agent.ConnectionServing},
+		{Connection: agent.ConnectionRunning},
+		{Isolation: supervisor.IsolationContainer, Connection: agent.ConnectionServing},
 	} {
 		st.DataPlane = &dataplane.Status{
 			Neighbors: []path.NeighborStatus{{Node: path.NodeID{1}, Links: []path.LinkStatus{
@@ -327,12 +327,12 @@ func TestLinkDropsReachTheStatus(t *testing.T) {
 // Which relays answer reaches a device's status, and why a server's worker shows
 // no links a server's.
 func TestReachAndDataPlaneErrorReachTheStatus(t *testing.T) {
-	device := statusProto(agent.Status{Mode: agent.ModeDevice, Connection: agent.ConnectionRunning, DataPlane: &dataplane.Status{
+	device := statusProto(agent.Status{Connection: agent.ConnectionRunning, DataPlane: &dataplane.Status{
 		Neighbors: []path.NeighborStatus{{Node: path.NodeID{1}}, {Node: path.NodeID{2}, Up: true}}}}, "")
-	if r := device.GetReach(); r.GetRelaysUp() != 1 || r.GetRelays() != 2 {
+	if r := device.GetReach(); r.GetEntryNodesUp() != 1 || r.GetEntryNodes() != 2 {
 		t.Errorf("reach %v, want 1 of 2", r)
 	}
-	server := statusProto(agent.Status{Mode: agent.ModeServer, Connection: agent.ConnectionServing, DataPlaneError: agent.DataPlaneNoAnswer}, "")
+	server := statusProto(agent.Status{Isolation: supervisor.IsolationContainer, Connection: agent.ConnectionServing, DataPlaneError: agent.DataPlaneNoAnswer}, "")
 	if server.GetReach() != nil || server.GetDataPlane() != nil || server.GetDataPlaneError() != "no_answer" {
 		t.Errorf("server %v", server)
 	}
@@ -340,7 +340,7 @@ func TestReachAndDataPlaneErrorReachTheStatus(t *testing.T) {
 
 // A worker's report may hold any time; the status is still written.
 func TestATimeOutOfRangeDoesNotBreakTheJSON(t *testing.T) {
-	st := agent.Status{Mode: agent.ModeServer, DataPlane: &dataplane.Status{
+	st := agent.Status{Isolation: supervisor.IsolationContainer, DataPlane: &dataplane.Status{
 		Neighbors: []path.NeighborStatus{{Up: true, UpSince: time.Date(20000, 1, 1, 0, 0, 0, 0, time.UTC), UpFor: -1 << 63}}}}
 	if err := WriteJSON(io.Discard, statusProto(st, "")); err != nil {
 		t.Error(err)
@@ -390,8 +390,8 @@ func TestDNSCausesReachStatusDiagAndCLI(t *testing.T) {
 // What config.json doesn't allow is named beside its problem, sanitized: a
 // peer's name is the map's.
 func TestTheStatusNamesWhatTheConfigDoesNotAllow(t *testing.T) {
-	st := agent.Status{Mode: agent.ModeServer, Connection: agent.ConnectionServing, Rejected: []agent.Rejected{
-		{What: "relay", Why: agent.ProblemRoleNotAllowed},
+	st := agent.Status{Isolation: supervisor.IsolationContainer, Connection: agent.ConnectionServing, Rejected: []agent.Rejected{
+		{What: "relay", Why: agent.ProblemSwitchNotAllowed},
 		{What: "link to evil\x1b over udp", Why: agent.ProblemTransportNotAllowed}, {What: "udp listener", Why: agent.ProblemTransportNotAllowed},
 	}, Plugins: []agent.PluginStatus{{Transport: "pigeon", Down: program.Exited}, {Transport: "raven", Running: true}}}
 	out := statusProto(st, "")
@@ -399,10 +399,10 @@ func TestTheStatusNamesWhatTheConfigDoesNotAllow(t *testing.T) {
 	if err := errors.Join(WriteStatus(&text, out, time.Now()), WriteJSON(&js, out)); err != nil {
 		t.Fatal(err)
 	}
-	if want := `degraded: transport_plugin_down (pigeon: exited), role_not_allowed (relay), transport_not_allowed (link to evil\x1b over udp; udp listener)`; !strings.Contains(text.String(), want) {
+	if want := `degraded: transport_plugin_down (pigeon: exited), switch_not_allowed (relay), transport_not_allowed (link to evil\x1b over udp; udp listener)`; !strings.Contains(text.String(), want) {
 		t.Errorf("no %q in\n%s", want, text.String())
 	}
-	if na := out.GetHealth().GetRejected(); len(na) != 3 || na[0].GetItem() != "relay" || na[0].GetReason() != "role_not_allowed" || !strings.Contains(js.String(), `"rejected": [`) {
+	if na := out.GetHealth().GetRejected(); len(na) != 3 || na[0].GetItem() != "relay" || na[0].GetReason() != "switch_not_allowed" || !strings.Contains(js.String(), `"rejected": [`) {
 		t.Errorf("rejected %v, JSON:\n%s", na, js.String())
 	}
 }
@@ -422,7 +422,7 @@ func TestTheDNSRefusalsCausesAreSanitized(t *testing.T) {
 // status; a link never asked has no health, one with no
 // diagnostics none.
 func TestRedialsHealthAndDiagReachTheStatus(t *testing.T) {
-	st := agent.Status{Mode: agent.ModeDevice, Connection: agent.ConnectionRunning, DataPlane: &dataplane.Status{
+	st := agent.Status{Connection: agent.ConnectionRunning, DataPlane: &dataplane.Status{
 		Neighbors: []path.NeighborStatus{{Node: path.NodeID{1}, Up: true, Dialed: true,
 			Redials: 3,
 			Links: []path.LinkStatus{
@@ -454,14 +454,14 @@ func TestRedialsHealthAndDiagReachTheStatus(t *testing.T) {
 // Status names each rule that isn't applied as written, and why, unless only
 // the overlay is routed: then no rule is.
 func TestRulesNotAppliedReachStatus(t *testing.T) {
-	st := agent.Status{Mode: agent.ModeDevice, Connection: agent.ConnectionRunning, DataPlane: &dataplane.Status{Rules: dataplane.RuleStatus{Skipped: []rules.Skip{
+	st := agent.Status{Connection: agent.ConnectionRunning, DataPlane: &dataplane.Status{Rules: dataplane.RuleStatus{Skipped: []rules.Skip{
 		{Origin: rules.OriginLocal, Index: 1, Reason: rules.ReasonNoChain}, {Origin: rules.OriginSpace, Reason: rules.ReasonByName},
 	}}}}
 	s := statusProto(st, "").GetDataPlane().GetSkipped()
 	if len(s) != 2 || s[0].GetItem() != "local rule 2" || s[0].GetReason() != rules.ReasonNoChain.String() || s[1].GetItem() != "space rule 1" {
 		t.Errorf("skipped %v", s)
 	}
-	st.RouteScope = routetable.RouteScopeLAN
+	st.Mode = routetable.ModeLAN
 	if s := statusProto(st, "").GetDataPlane().GetSkipped(); len(s) != 0 {
 		t.Errorf("with only the overlay routed: skipped %v", s)
 	}

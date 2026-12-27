@@ -123,9 +123,8 @@ func (n *runningNode) dataPlane(reg *transport.Registry, keys NodeKeys, m *netma
 		report:    &n.report,
 		events:    n.events.add,
 	}
-	if sec, err := openSection(m, keys); err == nil && sec.Node.Kind == netmap.NodeServer {
-		// A server's section runs as in a worker, without a device's
-		// host: device mode runs none.
+	if sec, err := openSection(m, keys); err == nil && !sec.Node.LANOrTunnel() {
+		// Such a section runs as in a worker, without the machine's host parts.
 		dp.Device = nil
 	}
 	return dp

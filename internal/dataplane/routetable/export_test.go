@@ -19,10 +19,10 @@ func Config(w Want, s netcfg.Survey) netcfg.Config { return LayoutOf(runtime.GOO
 // Ahead is LayoutOf's Ahead.
 func Ahead(w Want, s netcfg.Survey) int { return LayoutOf(runtime.GOOS, w, s).Ahead }
 
-// NodeRouting is nodeRouting: a RouteScopeLAN Want's Linux layout.
+// NodeRouting is nodeRouting: a ModeLAN Want's Linux layout.
 func NodeRouting(w Want, s netcfg.Survey) netcfg.Config { return nodeRouting(w, s) }
 
-// NodeRoutes is nodeRoutes: a RouteScopeLAN Want's macOS layout and
+// NodeRoutes is nodeRoutes: a ModeLAN Want's macOS layout and
 // the foreign routes holding node addresses.
 func NodeRoutes(w Want, s netcfg.Survey) (netcfg.Config, int) { return nodeRoutes(w, s) }
 

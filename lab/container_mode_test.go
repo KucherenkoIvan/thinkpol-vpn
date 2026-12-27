@@ -50,11 +50,11 @@ func TestContainerRelay(t *testing.T) {
 	// The runbook's command for a container's config.json: it takes the
 	// container for one, and what it writes starts the server.
 	server.MustExec(t, "rm", configPath)
-	server.MustExec(t, "thinkpol", "config", "init", "-mode", "server", "-roles", "ingress,relay", "-transports", "reality")
+	server.MustExec(t, "thinkpol", "config", "init", "-isolation", "container", "-allow", "ingress,relay", "-transports", "reality")
 	server.MustExec(t, "thinkpol", "config", "check")
 
 	up := startUp(t, server)
-	waitStatus(t, server, inMode("server"), mapApplied(version))
+	waitStatus(t, server, closedOff(true), mapApplied(version))
 	waitLog(t, up, workerApplied(version))
 	startUp(t, devA)
 	startUp(t, devB)

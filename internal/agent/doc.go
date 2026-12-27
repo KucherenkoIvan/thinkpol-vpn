@@ -55,18 +55,18 @@
 // walking its tags lists every key (configKeys), applies the defaults,
 // reads the file, and generates each key's flag, its path in kebab-case
 // (-transports.reality.redial.min-wait), so the three can't drift; a test
-// walks the struct against the flags. A transport or a server role is
-// listed by its key in the file or by the list flags -transports and
-// -server.roles, which replace the file's list; only those grant, so a
+// walks the struct against the flags. A transport, ingress, relay
+// and egress are listed by their key in the file or by the list flags -transports and
+// -allow, which replace the file's list; only those grant, so a
 // sub-key flag of an entry neither lists is refused.
 //
 // The file is strict (decodeConfigFile): keys
 // match exactly (encoding/json alone ignores case), and an unknown key, a
 // key twice, a null (leave the key out for the default), a wrong type or a
-// bad value, invalid JSON, an empty file and a section of the other mode
-// (server in tunnel or lan, device in server) are each refused, naming
-// the key's path. So is what can't start: no transport listed, a server
-// with no role. A bad value is refused even when a flag overrides it: the
+// bad value, invalid JSON, an empty file, both of mode and isolation, neither of them,
+// and a key that says nothing on a node that runs closed off (defaults,
+// fail_closed_after_crash) are each refused, naming
+// the key's path. So is what can't start: no transport listed. A bad value is refused even when a flag overrides it: the
 // file is the node owner's, and a mistake in it is never passed over. So is a file that isn't the service's user's
 // (root's) or that others may read, the message saying what to chmod or
 // chown. Each stops `up` with a [*ConfigError], which the CLI exits with
@@ -77,16 +77,15 @@
 // Without a config.json `up` doesn't start (78), and says what to run.
 // With -no-config, refused beside a file, it runs on the flags over the
 // built-in defaults, resolved from a document of them by the same code
-// (builtinConfig): a tunnel device with both transports, or with -mode
-// server a server, which must still be given its roles and transports.
+// (builtinConfig): mode tunnel with every transport, or with -isolation a node
+// that runs closed off, which must still be given its transports.
 // `config init` ([InitConfig]) resolves the same document under its few
-// flags (-mode, -roles, -transports, -isolation: up's, two of them under
-// shorter names), and writes the result out whole, every key that has a
+// flags (-mode, -isolation, -allow, -transports: up's), and writes the result out whole, every key that has a
 // default shown, so it never replaces a file or, on Unix, where it is linked
 // into place, leaves a part of one. `config check` reads the file and the
 // flags with up's own code, so the two refuse the same. What else reads the settings
 // reads them the same way, with no flag given (readOwnerSettings): rollback's next start, the crash trace's device
-// check, [PrepareService]. The check that a container's server runs in one is the
+// check, [PrepareService]. The check that a node with container isolation runs in one is the
 // host's: up's supervisor makes it, and config check too ([CheckIsolation]).
 //
 // Each transport's options object is its plugin's: core checks the file
@@ -199,61 +198,57 @@
 // a crashed run's route table and overlay routes) would otherwise undo
 // the running agent's.
 //
-// # Device and server
+// # Closed off or as the member's machine
 //
-// Device mode ([ModeDevice]) runs one space's engine in-process on the
-// node's own TUN and sockets ([RunDataPlane]). Server mode ([ModeServer])
-// runs the supervisor and a worker per space, each running the same data
-// plane with the supervisor's shared listeners as its inbound; it needs
-// Linux, and on macOS and Windows the node refuses to start in it. Windows
-// refuses mode "tunnel" too, naming "lan": it has no leak guard yet.
+// Without an isolation a node runs one space's engine in-process on its own TUN
+// and sockets ([RunDataPlane]), its connection in the mode config.json starts with
+// ("tunnel" or "lan"). With one it runs closed off: the supervisor and a worker per
+// space, each running the same data plane with the supervisor's shared listeners
+// as its inbound. That needs Linux, and on macOS and Windows the node refuses to
+// start so. Windows refuses mode "tunnel" too, naming "lan": it has no leak guard
+// yet.
 //
-// The mode is the node's own, never its kind in the map (PRD A4: a node
-// starts with ingress and egress off): config.json's "mode", or -mode over
-// it. Its "tunnel" and "lan" are device mode, its "server" server
-// mode; any other value exits EX_CONFIG. A node that starts removed from
-// its space runs in its mode all the same, and a newer map that changes
-// its kind changes nothing of the mode.
+// How it runs is the node's own, never the map's: config.json's "isolation", or
+// -isolation over it. A node that starts removed from its space runs the same way,
+// and no newer map changes it.
 //
-// Device mode runs no server's section (kind server, an entry node or an exit node
-// alike): it would open the map's public listeners, admit links and relay
-// other nodes' packets. A node in device mode whose map makes it a server (a
-// server whose config.json says a device's mode) is handled
-// like a removed one: no listener, link, relay or egress, and the host's
+// What the map asks of the node has to fit that ([isolationMismatch]). A node that
+// doesn't run closed off runs no section with relay, egress or listeners, which
+// would open the map's public listeners and pass on others' traffic on a member's
+// machine; one that runs closed off runs none with LAN or tunnel on. Such a node is
+// handled like a removed one: no listener, link, relay or egress, and the host's
 // network left alone (no TUN, route, resolver configuration or firewall, not
-// even a crashed run's clean-up: the box is a server's). The agent stays up
-// following the space's maps, the local API answers, Status has ModeMismatch
-// (health problem mode_mismatch), and the log says to set "mode": "server"
-// in config.json and restart. A newer map that makes a running device a
-// server stops its data plane the same way; one that makes it a device again
-// starts it.
+// even a crashed run's clean-up). The agent stays up
+// following the space's maps, the local API answers, Status has IsolationMismatch
+// (health problem isolation_mismatch), and the log says what to change in
+// config.json. A newer map that stops fitting stops the data plane the same way;
+// one that fits again starts it.
 //
-// Failing closed costs this: a device that crashed while connected and
-// comes back on a map that makes it a server keeps what the crashed run
-// left (its resolver configuration, the route table's rules, its kill
-// switch) until a map makes it a device again, or `thinkpol rollback`
+// Failing closed costs this: a member's machine that crashed while connected and
+// comes back on a map that asks what needs a closed off node keeps what the crashed
+// run left (its resolver configuration, the route table's rules, its kill
+// switch) until a map fits again, or `thinkpol rollback`
 // ([Rollback]) or `thinkpol service uninstall` clears the host
 // ([Platform.ClearHost]) while no agent runs. `thinkpol disconnect` and
 // `thinkpol kill-switch off` in that state clear none of it: the
 // disconnect reports success (the connection down, as asked, the host
 // left alone); a kill switch toggle is stored and refused as not applied
 // ([KillSwitchNotEnforcedError], `not_applied`), as is one set while a
-// node that waited removed from its space is then made a server: its
+// node that waited removed from its space then gets such a map: its
 // status says not_applied from then on, whatever it enforced before. A
 // mismatch is told to no subscriber: no event says it starts or ends
 // (nothing subscribes in production yet), only Status and the log.
 //
-// Server mode runs no device's section either: a server whose map has no
-// server part stops its workers and idles with the same problem. Its host is
-// its own, so what a device run left there is cleared at start all the same.
+// The host of a node that runs closed off is its own, so what a run without an
+// isolation left there is cleared at start, mismatch or not.
 //
-// config.json also caps what a map can ask within the mode
+// config.json also caps what a map can ask within that
 // (docs/design/config-revision.md "Map against config (D1)"): [Allowed] is its
-// transports and roles, and its narrow cuts every section to them before
-// anything reads it, in the supervisor, in a worker ([WorkerConfig]) and on a
-// device. What it cut is worked out from the config and the map each time,
-// never stored: Status.Rejected (health problems transport_not_allowed and
-// role_not_allowed) and the log name it.
+// transports, and ingress, relay and egress; its narrow cuts every section to them
+// before anything reads it, in the supervisor, in a worker ([WorkerConfig]) and in
+// a node that isn't closed off. What it cut is worked out from the config and the
+// map each time, never stored: Status.Rejected (health problems
+// transport_not_allowed and switch_not_allowed) and the log name it.
 //
 // # Taking a new map
 //
@@ -262,7 +257,7 @@
 // SIGHUP; what it reads goes to the node latest-wins. The node takes it
 // only through [netmap.Map.Next]: valid, signed by the space and newer
 // than the map it has; otherwise it keeps running on the current one.
-// Device mode, server mode and a node waiting while removed all take maps
+// A node that runs closed off, one that doesn't and one waiting while removed all take maps
 // through the same follower, so what a newer map means can't drift
 // between them. The map is all a node takes: it never asks the admin app.
 //
@@ -291,7 +286,7 @@
 // no section for the node) and retrying (meant to be up, but a start failed:
 // it starts again after [RetryAfter], on a newer map, or on a Connect). A
 // move its state can't make is refused, logged as a bug, and leaves it
-// where it was. Running says nothing of whether a relay answers:
+// where it was. Running says nothing of whether an entry node answers:
 // [Status.Reach] does.
 //
 // [Node.Connect] and [Node.Disconnect] (the local API's) bring a device's
@@ -301,7 +296,7 @@
 // its space, it comes up once a map includes the node again. -connect=false
 // starts a device stopped, which then needs the
 // local API to connect. A server serves its spaces whenever it runs and
-// refuses both ([ErrServerMode]). Its tunnel reads starting until its
+// refuses both ([ErrClosedOff]). Its tunnel reads starting until its
 // first serve of the map has ended, then serving if at least one of the
 // map's listeners serves (or it lists none), any other failed being
 // retried ([Status.Retrying], health degraded); with every listener
@@ -352,9 +347,9 @@
 // ([Node.SetSplitTunnel], [Node.SetExit]) is taken by the goroutine that runs
 // the data plane: it stores the choice in [PreferencesFile], hands it to the
 // engine ([dataplane.Engine.SetRules]) at once, and only then has Status show
-// it. A relay's transports ([Node.SetTransports]) go the same way, but as an Apply
+// it. An entry node's transports ([Node.SetTransports]) go the same way, but as an Apply
 // of the section without what the member ruled out (transportChoices), whose
-// failure is retried as a map's is and not returned. Turning off the last relay
+// failure is retried as a map's is and not returned. Turning off the last entry node
 // that is on is a Disconnect instead. With no data plane running
 // (the node waits for a section, or stopped) it is stored and shown, and
 // the next start takes it (a stopped node says [ErrNotRunning], as a kill
@@ -379,17 +374,17 @@
 // Apply, which lays out the preset the engine kept.
 //
 // The member's rules for addresses ([Node.SetAddressRules]) go the same way. So
-// does the route scope ([Node.SetRouteScope]: what `up` takes from config.json's
+// does the mode ([Node.SetMode]: what `up` takes from config.json's
 // mode, over which the member chooses), but a data plane that is up goes down
-// and comes back for it, as nothing of it is built to change scope: the
+// and comes back for it, as nothing of it is built to change mode: the
 // connection stays meant up, and the kill switch is put in place first,
 // whatever its toggle, and is as meant again once the new one runs or failed to
-// start. A failed start is retried in the new scope.
+// start. A failed start is retried in the new mode.
 //
 // What the member chose ([PreferencesFile], docs/design/configuration.md
 // "preferences.pb") is written only by the service, atomically, when a member of
 // the API group changes a choice. One the member hasn't made is config.json's
-// device.defaults, else the built-in default ([DeviceSettings]).
+// defaults, else the built-in default ([DeviceSettings]).
 //
 // # The kill switch
 //
@@ -399,10 +394,10 @@
 // toggle is on (the member's, else config.json's default), and,
 // the toggle off, with split tunnel "off" or "domestic-direct"
 // while the connection is meant up (connecting, connected, retrying,
-// removed), unless config.json opts out (device.fail_closed_after_crash): the
+// removed), unless config.json opts out (fail_closed_after_crash): the
 // crash posture, so a crash leaves it. Otherwise it is removed, and
 // always on a device in mode lan
-// ([DeviceSettings.RouteScope] [routetable.RouteScopeLAN]): there it
+// ([DeviceSettings.Mode] [routetable.ModeLAN]): there it
 // would refuse everything outside the overlay, which the OS routes (another
 // VPN), so the toggle is only kept. Its rules
 // ([firewall.KillSwitchRules]) are the down shape (the endpoints the

@@ -144,6 +144,7 @@ func TestAnExitCannotSpeakForOtherPeers(t *testing.T) {
 		net := memory.NewNetwork(memory.Datagram)
 		a, s, b := m0()
 		withChain(t, a, s, "default -> chain:nl")
+		s.closedOff = true
 		for _, nd := range []*node{s, a, b} {
 			nd.start(t, net)
 		}

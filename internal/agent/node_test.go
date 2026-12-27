@@ -13,6 +13,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/supervisor"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
@@ -21,8 +22,8 @@ import (
 
 func testConfig(dir string) Config {
 	c := located(dir)
-	c.Mode, c.LogLevel, c.Interface = ModeDevice, "info", "thinkpol0"
-	c.Connect, c.APISocket, c.Defaults.RouteScope = true, "/run/thinkpol-api/api.sock", routetable.RouteScopeTunnel
+	c.LogLevel, c.Interface = "info", "thinkpol0"
+	c.Connect, c.APISocket, c.Defaults.Mode = true, "/run/thinkpol-api/api.sock", routetable.ModeTunnel
 	redial := path.LossRedial{MinWait: 2 * time.Minute, MaxPerHour: 4}
 	c.LinkOptions = map[string]path.LinkOptions{
 		"reality": {Timing: transport.Timing{IdleCheckMin: 8 * time.Second, IdleCheckMax: 24 * time.Second}, LossRedial: redial},
@@ -32,75 +33,74 @@ func testConfig(dir string) Config {
 	return c
 }
 
-// serverConfig is testConfig for a server: a's section runs in server
-// mode only when told to.
+// serverConfig is testConfig for a node that runs closed off, as a's section needs once
+// it asks for more than ingress.
 func serverConfig(dir string) Config {
 	c := testConfig(dir)
-	c.Mode = ModeServer
+	c.Isolation = supervisor.IsolationContainer
 	return c
 }
 
-// The service is installed for config.json's mode, tunnel and lan a
-// device's, whatever the map. A space the node can't run from, no
-// config.json or one up refuses, and one of a server isolated by a
-// container, which no host's service manager runs it in, are errors. Crash
-// tracing (knownDevice) follows the same rule.
-func TestPrepareServiceGivesTheNodesMode(t *testing.T) {
+// The service is installed for what config.json says, closed off or not, whatever the
+// map. A space the node can't run from, no config.json or one up refuses, and container
+// isolation, which no host's service manager runs a node in, are errors. Crash tracing
+// (knownNotClosedOff) follows the same rule.
+func TestPrepareServiceGoesByTheConfigNotTheMap(t *testing.T) {
 	s := newTestSpace(t)
 	const tunnel = `{"mode": "tunnel", "transports": {"udp": {}}}`
 	const network = `{"mode": "lan", "transports": {"udp": {}}}`
-	const server = `{"mode": "server", "server": {"isolation": "supervisor", "relay": {}}, "transports": {"udp": {}}}`
+	const server = `{"isolation": "supervisor", "relay": {}, "transports": {"udp": {}}}`
 	removed := s.nodeDir(t, s.b, 1)
 	writeFile(t, located(removed).MapPath(), s.buildWithout(t, 1, s.b), 0o600)
 	for name, tc := range map[string]struct {
-		dir  string
-		mode Mode
+		dir       string
+		closedOff bool
 	}{
-		"a server's map, server":       {withConfig(t, s.nodeDir(t, s.a, 1), server), ModeServer},
-		"a device's map, server":       {withConfig(t, s.nodeDir(t, s.b, 1), server), ModeServer},
-		"a server's map, tunnel":       {withConfig(t, s.nodeDir(t, s.a, 1), tunnel), ModeDevice},
-		"a server's map, network":      {withConfig(t, s.nodeDir(t, s.a, 1), network), ModeDevice},
-		"missing from the map, tunnel": {withConfig(t, removed, tunnel), ModeDevice},
+		"a server's map, server":       {withConfig(t, s.nodeDir(t, s.a, 1), server), true},
+		"a device's map, server":       {withConfig(t, s.nodeDir(t, s.b, 1), server), true},
+		"a server's map, tunnel":       {withConfig(t, s.nodeDir(t, s.a, 1), tunnel), false},
+		"a server's map, network":      {withConfig(t, s.nodeDir(t, s.a, 1), network), false},
+		"missing from the map, tunnel": {withConfig(t, removed, tunnel), false},
 	} {
-		mode, note, err := PrepareService(located(tc.dir), nil)
-		if err != nil || mode != tc.mode || note != "" {
-			t.Errorf("%s: %q, note %q, %v", name, mode, note, err)
+		closedOff, note, err := PrepareService(located(tc.dir), nil)
+		if err != nil || closedOff != tc.closedOff || note != "" {
+			t.Errorf("%s: %v, note %q, %v", name, closedOff, note, err)
 		}
-		if knownDevice(located(tc.dir)) != (tc.mode == ModeDevice) {
-			t.Errorf("%s: known to be a device: %v", name, knownDevice(located(tc.dir)))
+		if knownNotClosedOff(located(tc.dir)) == tc.closedOff {
+			t.Errorf("%s: known not to run closed off: %v", name, knownNotClosedOff(located(tc.dir)))
 		}
 	}
-	// In no space yet, a device waits for a link and is a device already. A
-	// server can't join by one.
+	// In no space yet, a node waits for a join link, and one that runs closed off can't
+	// join by one.
 	for name, tc := range map[string]struct {
-		file []byte
-		mode Mode // "": an error
+		file  []byte
+		waits bool
 	}{
-		"no config.json": {nil, ModeDevice},
-		"tunnel":         {[]byte(tunnel), ModeDevice},
-		"server":         {[]byte(server), ""},
+		"no config.json": {nil, true},
+		"tunnel":         {[]byte(tunnel), true},
+		"closed off":     {[]byte(server), false},
 	} {
 		at := located(configDir(t, tc.file))
 		at.APISocket = "api.sock"
-		mode, note, err := PrepareService(at, nil)
-		if mode != tc.mode || (err == nil) != (tc.mode != "") || (note != "") != (tc.mode != "") {
-			t.Errorf("in no space, %s: %q, note %q, %v", name, mode, note, err)
+		closedOff, note, err := PrepareService(at, nil)
+		if closedOff || (err == nil) != tc.waits || (note != "") != tc.waits {
+			t.Errorf("in no space, %s: %v, note %q, %v", name, closedOff, note, err)
 		}
-		if knownDevice(at) != (tc.mode == ModeDevice) {
-			t.Errorf("in no space, %s: known to be a device: %v", name, knownDevice(at))
+		if knownNotClosedOff(at) != tc.waits {
+			t.Errorf("in no space, %s: known not to run closed off: %v", name, knownNotClosedOff(at))
 		}
 	}
 	for name, tc := range map[string]struct{ dir, want string }{
 		"a device's map, no config.json": {s.nodeDir(t, s.b, 1), "thinkpol config init"},
 		"a config.json up refuses":       {withConfig(t, s.nodeDir(t, s.b, 1), `{"mode": "tunnel"}`), `key "transports": no transport listed`},
-		"a container's server":           {withConfig(t, s.nodeDir(t, s.a, 1), `{"mode": "server", "server": {"relay": {}}, "transports": {"udp": {}}}`), `set "server": {"isolation": "supervisor"}`},
+		"a container's node":             {withConfig(t, s.nodeDir(t, s.a, 1), `{"isolation": "container", "relay": {}, "transports": {"udp": {}}}`), `set "isolation": "supervisor"`},
 		"a bad transport option":         {withConfig(t, s.nodeDir(t, s.b, 1), `{"mode": "tunnel", "transports": {"udp": {"options": {"mtu": 1}}}}`), `transports.udp.options.mtu`},
 	} {
 		if _, _, err := PrepareService(located(tc.dir), nil); !errors.As(err, new(*ConfigError)) || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: %v, want a config error with %q", name, err, tc.want)
 		}
-		if knownDevice(located(tc.dir)) {
-			t.Errorf("%s: known to be a device", name)
+		if knownNotClosedOff(located(tc.dir)) {
+			t.Errorf("%s: known not to run closed off", name)
 		}
 	}
 }
@@ -111,65 +111,54 @@ func TestPrepareServiceGivesTheNodesMode(t *testing.T) {
 func TestPrepareServiceWritesAMissingConfig(t *testing.T) {
 	s := newTestSpace(t)
 	for name, tc := range map[string]struct {
-		dir  string
-		args []string
-		mode Mode   // "": an error
-		says string // in the note, or the error
+		dir       string
+		args      []string
+		refused   bool
+		closedOff bool
+		says      string // in the note, or the error
 	}{
-		"none, a device":             {s.nodeDir(t, s.b, 1), []string{"-mode", "lan"}, ModeDevice, "wrote "},
-		"none, a server":             {s.nodeDir(t, s.a, 1), []string{"-mode", "server", "-roles", "relay", "-transports", "udp", "-isolation", "supervisor"}, ModeServer, "wrote "},
-		"none, a container's server": {s.nodeDir(t, s.a, 1), []string{"-mode", "server", "-roles", "relay", "-transports", "udp"}, "", "-isolation supervisor"},
-		"none, a refused flag":       {s.nodeDir(t, s.b, 1), []string{"-mode", "tunnel", "-transports", "tls"}, "", `"tls"`},
-		"none, in no space":          {configDir(t, nil), []string{"-mode", "tunnel"}, ModeDevice, "in no space yet"},
+		"none, a device":             {s.nodeDir(t, s.b, 1), []string{"-mode", "lan"}, false, false, "wrote "},
+		"none, a server":             {s.nodeDir(t, s.a, 1), []string{"-isolation", "supervisor", "-allow", "relay", "-transports", "udp"}, false, true, "wrote "},
+		"none, a container's server": {s.nodeDir(t, s.a, 1), []string{"-isolation", "container", "-transports", "udp"}, true, false, "-isolation supervisor"},
+		"none, a refused flag":       {s.nodeDir(t, s.b, 1), []string{"-mode", "tunnel", "-transports", "tls"}, true, false, `"tls"`},
+		"none, in no space":          {configDir(t, nil), []string{"-mode", "tunnel"}, false, false, "in no space yet"},
 	} {
 		at := located(tc.dir)
 		at.APISocket = "api.sock"
-		mode, note, err := PrepareService(at, initFlags(t, nil, tc.args...))
+		closedOff, note, err := PrepareService(at, initFlags(t, nil, tc.args...))
 		data, rerr := os.ReadFile(at.ConfigPath)
-		if tc.mode == "" {
+		if tc.refused {
 			if err == nil || !strings.Contains(err.Error(), tc.says) || rerr == nil {
 				t.Errorf("%s: %v, want %q; wrote %q", name, err, tc.says, data)
 			}
 			continue
 		}
-		if err != nil || mode != tc.mode || !strings.Contains(note, tc.says) || rerr != nil {
-			t.Errorf("%s: %q, note %q, %v, %v", name, mode, note, err, rerr)
+		if err != nil || closedOff != tc.closedOff || !strings.Contains(note, tc.says) || rerr != nil {
+			t.Errorf("%s: %v, note %q, %v, %v", name, closedOff, note, err, rerr)
 		}
 		// Run again with other flags: the file is the owner's now.
 		again, note, err := PrepareService(at, initFlags(t, nil, "-mode", "tunnel"))
 		now, rerr := os.ReadFile(at.ConfigPath)
-		if err != nil || again != tc.mode || !strings.Contains(note, "weren't used") || rerr != nil || !bytes.Equal(now, data) {
-			t.Errorf("%s, again: %q, note %q, %v, file %q, %v", name, again, note, err, now, rerr)
+		if err != nil || again != tc.closedOff || !strings.Contains(note, "weren't used") || rerr != nil || !bytes.Equal(now, data) {
+			t.Errorf("%s, again: %v, note %q, %v, file %q, %v", name, again, note, err, now, rerr)
 		}
 	}
 }
 
-// The mode is the node's own: its kind in the map never picks it.
-func TestTheModeIsTheNodesNotTheMaps(t *testing.T) {
+// The map never says whether a node runs closed off: its config.json does.
+func TestTheMapDoesntSayWhoRunsClosedOff(t *testing.T) {
 	s := newTestSpace(t)
-	var out bytes.Buffer
-	logs, err := NewLogs("info", &out)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, tc := range []struct {
-		keys NodeKeys
-		mode Mode
-		want Mode
-	}{
-		{s.a, ModeDevice, ModeDevice},
-		{s.b, ModeDevice, ModeDevice},
-		{s.a, ModeServer, ModeServer},
-		{s.b, ModeServer, ModeServer},
-	} {
-		cfg := testConfig(s.nodeDir(t, tc.keys, 1))
-		cfg.Mode = tc.mode
-		n, err := Prepare(cfg, logs, testPlatform())
-		if err != nil {
-			t.Fatal(err)
-		}
-		if n.Mode() != tc.want {
-			t.Errorf("node %v in mode %s runs as %s, want %s", tc.keys.ID, tc.mode, n.Mode(), tc.want)
+	for _, keys := range []NodeKeys{s.a, s.b} {
+		for _, isolation := range []supervisor.Isolation{"", supervisor.IsolationContainer} {
+			cfg := testConfig(s.nodeDir(t, keys, 1))
+			cfg.Isolation = isolation
+			n, err := Prepare(cfg, Logs{}, testPlatform())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if n.closedOff() != (isolation != "") {
+				t.Errorf("node %v with isolation %q runs closed off: %v", keys.ID, isolation, n.closedOff())
+			}
 		}
 	}
 }
@@ -181,7 +170,6 @@ func TestPrepareChecksTheConfig(t *testing.T) {
 		change func(*Config)
 		want   string
 	}{
-		{func(c *Config) { c.Mode = "client" }, `mode "client"`},
 		{func(c *Config) { c.DataDir = "" }, "no data or cache directory"},
 		{func(c *Config) { c.Service, c.APISocket = true, "" }, "set an API socket"},
 		{func(c *Config) { c.Connect, c.APISocket = false, "" }, "set an API socket"},
@@ -242,8 +230,8 @@ func TestARemovedNodeWaitsForAMapWithIt(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !n.State().Removed || n.Mode() != ModeDevice {
-			t.Fatalf("removed %v, mode %s", n.State().Removed, n.Mode())
+		if !n.State().Removed || n.closedOff() {
+			t.Fatalf("removed %v, closed off %v", n.State().Removed, n.closedOff())
 		}
 
 		maps := make(chan []byte, 1)
@@ -261,12 +249,12 @@ func TestARemovedNodeWaitsForAMapWithIt(t *testing.T) {
 		case <-time.After(5 * time.Second):
 			t.Fatalf("still waiting:\n%s", out.String())
 		}
-		if st := n.State(); st.Removed || st.Map.Header().Version != 3 || st.Section.Node.ID != s.b.ID || n.Mode() != ModeDevice {
-			t.Fatalf("removed %v, version %d, section of %v, mode %s", st.Removed, st.Map.Header().Version, st.Section.Node.ID, n.Mode())
+		if st := n.State(); st.Removed || st.Map.Header().Version != 3 || st.Section.Node.ID != s.b.ID || n.closedOff() {
+			t.Fatalf("removed %v, version %d, section of %v, closed off %v", st.Removed, st.Map.Header().Version, st.Section.Node.ID, n.closedOff())
 		}
-		// One back-in-space line, saying which mode the node came back as.
+		// One back-in-space line, with the map's version.
 		if got := out.String(); !strings.Contains(got, "removed from space") ||
-			strings.Count(got, "back in space") != 1 || !strings.Contains(got, "version=3 mode=device") {
+			strings.Count(got, "back in space") != 1 || !strings.Contains(got, "version=3") {
 			t.Fatalf("log:\n%s", got)
 		}
 
@@ -330,10 +318,10 @@ func TestARemovedServerRefusesConnect(t *testing.T) {
 		maps := make(chan []byte, 1)
 		result := make(chan bool, 1)
 		go func() { result <- n.awaitSection(ctx, maps) }()
-		if err := n.Connect(ctx); !errors.Is(err, ErrServerMode) {
-			t.Fatalf("got %v, want ErrServerMode", err)
+		if err := n.Connect(ctx); !errors.Is(err, ErrClosedOff) {
+			t.Fatalf("got %v, want ErrClosedOff", err)
 		}
-		if st := n.Status(); !st.Removed || st.Mode != ModeServer {
+		if st := n.Status(); !st.Removed || !st.ClosedOff() {
 			t.Fatalf("status %+v", st)
 		}
 		soon(t, func() bool { return n.Status().Connection == ConnectionRemoved })
@@ -341,7 +329,7 @@ func TestARemovedServerRefusesConnect(t *testing.T) {
 		if !<-result {
 			t.Fatalf("gave up:\n%s", out.String())
 		}
-		if got := out.String(); strings.Count(got, "back in space") != 1 || !strings.Contains(got, "version=2 mode=server") {
+		if got := out.String(); strings.Count(got, "back in space") != 1 || !strings.Contains(got, "version=2") {
 			t.Fatalf("log:\n%s", got)
 		}
 	})
