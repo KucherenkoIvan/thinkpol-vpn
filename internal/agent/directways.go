@@ -315,7 +315,6 @@ func (d *directWays) listenWhileMissing(ctx context.Context) {
 	}
 	var at place
 	leave := func() {}
-	defer func() { leave() }()
 	tick := time.NewTicker(missingEvery)
 	defer tick.Stop()
 	var missed time.Time

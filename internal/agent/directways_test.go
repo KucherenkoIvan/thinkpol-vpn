@@ -196,13 +196,14 @@ func TestWhoIsAskedOutsideTheSpace(t *testing.T) {
 
 func TestAServerListensWhileAMachineIsMissing(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		var dialed atomic.Int32
+		var dialed, dials atomic.Int32
 		d := testWays()
 		d.dial = func(ctx context.Context, _, address string) (net.Conn, error) {
 			if address != testRelay.Address.String() {
 				t.Errorf("dialed %s", address)
 			}
 			dialed.Add(1)
+			dials.Add(1)
 			defer dialed.Add(-1)
 			<-ctx.Done()
 			return nil, ctx.Err()
@@ -243,6 +244,11 @@ func TestAServerListensWhileAMachineIsMissing(t *testing.T) {
 		listens("stopped", false)
 		set(state{section: on})
 		listens("no link at all", true)
+		dials.Store(0)
+		bubble.Pass(time.Minute)
+		if n := dials.Load(); n > 6 {
+			t.Errorf("dialed %d times in a minute: it begins anew at each look", n)
+		}
 		set(state{section: on, up: b})
 		listens("linked", false)
 		set(state{section: on, up: relay, handshake: 4 * time.Minute})
