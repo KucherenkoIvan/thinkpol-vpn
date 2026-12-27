@@ -7,7 +7,7 @@ stream: clients
 repo: thinkpol-vpn
 size: M
 depends_on: [TP-387]
-refs: [docs/design/desktop-client.md, docs/design/link-health.md]
+refs: [docs/design/desktop-client.md#the-desktop-app, docs/design/link-health.md#the-endpoint-rule-and-cooldowns]
 owner: agent-link-picker
 branch: tp-390-pick-the-transports
 ---
