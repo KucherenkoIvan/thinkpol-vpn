@@ -1,0 +1,36 @@
+---
+id: TP-394
+title: "The admin app's logic in go-kernel's layout"
+milestone: M5
+area: admin app
+stream: administration
+repo: thinkpol-admin
+size: M
+depends_on: [TP-393]
+refs: [docs/design/glossary.md#joining-and-the-map]
+owner: ""
+branch: ""
+---
+
+## Goal
+The admin app follows go-kernel's architecture docs all the way, before its pages are designed further. The page, `spec.yaml` and the commands' output stay as they are.
+
+## Decisions
+- The owner, 2026-12-27: the app follows go-kernel's ports and adapters, clean-up "all of them", and what was found goes into the paused redesign before it goes on.
+- **The aggregate keeps its state to itself.** `Space` has unexported fields and `Snapshot`/`Restore`; what it decides is in its methods, in files under the kernel's limit. The page's `View` and the canvas' layout constants leave the domain: they are a read model.
+- **Rules are the domain's.** "spec.yaml was changed, look again", "publish it first" and "that key is another machine's" are domain errors with a code and details. An adapter reports what it saw, the logic says what that means.
+- **Only a refusal is a refusal.** A disk that can't be written, a broken database or a map that can't be sent reaches the page as a failure of its own, not as if the admin had asked for something impossible.
+- **Events are recorded by the aggregate,** not made in the use cases.
+- **The commands that change a space's folder** (`link new`, `link approve`, `link decline`, `map build`) and the app go through the same use cases, if that makes the code smaller. The commands without a space's state (`space keygen`, `map inspect`, `map spec`, `lists build`) stay plain tools over `devmap`.
+- `Place` is a seat in the map; a spot on the canvas is a `Position`.
+
+## Won't handle
+- New looks, new buttons, new settings on the page.
+- The words in `spec.yaml` and the kinds of nodes: TP-383 and the open question about them.
+- `devmap`, the library that reads and writes `spec.yaml` and builds maps, beyond what the use cases need.
+
+## Done when
+The rules above hold, a linter keeps the domain and the use cases from importing an adapter, and the app's tests, the page's test and a join by link in the lab pass with the page unchanged.
+
+## Log
+- 2026-12-27 created in backlog
