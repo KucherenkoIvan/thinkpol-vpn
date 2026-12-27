@@ -253,7 +253,8 @@ func (d *dialLoop) carry(l *link) int {
 func (d *dialLoop) better(l *link, h transport.Report) (int, string) {
 	now := d.node.now()
 	for i, e := range d.endpoints[:l.endpoint] {
-		if e.Transport != l.transport && now >= max(d.cooldowns[i].until, d.cooldowns[i].redialAt) {
+		// l's endpoint too must be ready for a dial: it is the way out if the new link dies.
+		if e.Transport != l.transport && now >= max(d.cooldowns[i].until, d.cooldowns[i].redialAt, d.cooldowns[l.endpoint].redialAt) {
 			return i, "back to a preferred endpoint"
 		}
 	}

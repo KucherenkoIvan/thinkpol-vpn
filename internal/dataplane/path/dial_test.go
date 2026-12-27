@@ -714,7 +714,7 @@ func TestRedialsKeepTheInterval(t *testing.T) {
 		for i := range dials[1:] {
 			wait := dials[i+1].at.Sub(dials[i].at)
 			waits[wait.Round(time.Second)] = true
-			if wait < interval || wait > interval*5/4+10*time.Second {
+			if wait < interval || wait > interval*5/4+20*time.Second {
 				t.Errorf("dial %d came %v after the one before", i+1, wait)
 			}
 		}
@@ -745,6 +745,11 @@ func TestRedialsKeepTheInterval(t *testing.T) {
 		first, second := run(t, none, preferred)
 		keeps(t, first)
 		keeps(t, second)
+		for i, d := range second {
+			if took := d.at.Sub(first[i].at); took < 0 || took > 20*time.Second {
+				t.Errorf("the fallback dialed %v after the preferred endpoint, want as soon as that died", took)
+			}
+		}
 	})
 	t.Run("a silent preferred endpoint", func(t *testing.T) {
 		first, second := run(t, preferred, none)
