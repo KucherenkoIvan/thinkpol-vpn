@@ -45,7 +45,7 @@ type Status struct {
 	// problem.
 	onlyP2P []path.NodeID
 	// sleepers are the peers that may sleep. The links to them open with traffic,
-	// so the data plane's neighbors have them only while they are up.
+	// so the data plane's neighbors have them only while they are up. A server has none.
 	sleepers []path.NodeID
 	Tunnel   Tunnel
 	// Retrying: a start, an Apply or (on a server) serving the map failed and
@@ -316,11 +316,11 @@ func (p *report) lastRunTrace() LastRun {
 // statusWith takes the engine's status if it was read already (nil: read it now).
 func (p *report) statusWith(dp *dataplane.Status) Status {
 	s := Status{Mode: p.mode, Space: p.space, MapVersion: p.version, MapsRefused: p.mapsRefused, Removed: p.removed, ModeMismatch: p.mismatch, LeftOut: p.leftOut, Programs: p.allPrograms(), NoEndpoint: p.noEndpoint, Retrying: p.retrying, Listeners: p.listeners, DNSUpstreamsRefused: p.dnsUpstreamsRefused,
-		LastRunCrashed: p.lastRun.Crashed(), LastRunUnreadable: p.lastRun.Unreadable != "", SpaceName: p.section.SpaceName, onlyP2P: onlyP2PPeers(p.section.Links), sleepers: sleepers(p.section)}
+		LastRunCrashed: p.lastRun.Crashed(), LastRunUnreadable: p.lastRun.Unreadable != "", SpaceName: p.section.SpaceName, onlyP2P: onlyP2PPeers(p.section.Links)}
 	shown, section := p.chosen, p.inUse()
 	if p.mode != ModeServer {
 		s.ConnectOnBoot, s.Relays = p.connectOnBoot, relays(withPicked(section, p.transports), p.transports)
-		s.KillSwitch, s.RouteScope, s.AddressRules = p.killSwitch, p.routeScope, p.addressRules
+		s.KillSwitch, s.RouteScope, s.AddressRules, s.sleepers = p.killSwitch, p.routeScope, p.addressRules, sleepers(p.section)
 	}
 	switch {
 	case p.mode != ModeServer:
@@ -342,12 +342,7 @@ func (p *report) statusWith(dp *dataplane.Status) Status {
 			dp = &st
 		}
 		st := *dp
-		if p.mode != ModeServer {
-			st.Neighbors = slices.DeleteFunc(slices.Clone(st.Neighbors), func(n path.NeighborStatus) bool {
-				return !n.Up && slices.Contains(s.sleepers, n.Node)
-			})
-		}
-		s.DataPlane, s.Interface = &st, p.engine.TUNName()
+		s.DataPlane, s.Interface, st.Neighbors = &st, p.engine.TUNName(), withoutAsleep(st.Neighbors, s.sleepers)
 		// The router may still enforce the previous one: Status shows
 		// the stored one, enforced only once the router is on it. A switch
 		// whose router took the new one shows it while the OS routing
@@ -439,6 +434,12 @@ func sleepers(s netmap.Section) (out []path.NodeID) {
 		}
 	}
 	return out
+}
+
+func withoutAsleep(neighbors []path.NeighborStatus, sleepers []path.NodeID) []path.NeighborStatus {
+	return slices.DeleteFunc(slices.Clone(neighbors), func(n path.NeighborStatus) bool {
+		return !n.Up && slices.Contains(sleepers, n.Node)
+	})
 }
 
 // relays are those of a section that withPicked ordered.
