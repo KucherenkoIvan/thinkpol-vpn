@@ -19,6 +19,7 @@ branch: ""
 - The owner, 2026-12-27: the classifier is the bar for the agent's new layout, and becomes a tool of go-kernel's that prints what it can't classify and what breaks a rule, for use in lint.
 - It lives in go-kernel as `archcheck`, a module of its own, so nobody who uses the kernel gets its dependencies.
 - It is a checker and nothing else: no drawing, and nothing that only a drawing needs, such as code excerpts, summaries or labels (the owner, 2026-12-27).
+- The checker itself has the kernel's layout and passes its own check, without an exception, before it is merged into go-kernel (the owner, 2026-12-27).
 - Every rule names the sentence of go-kernel's docs it comes from. A rule without one goes.
 - One line for each finding: file, line, rule, what. Findings end it with an error.
 - A repository lists its exceptions in one file, each with a reason: packages held only to the rules on ports and adapters (the packet path, the code that starts processes), and single findings accepted. An exception nothing needs any more is a finding too.
@@ -29,7 +30,7 @@ branch: ""
 - Rust, and the admin app's page.
 
 ## Done when
-go-kernel's template service passes without an exception, `make lint` runs the check in both repositories, and a broken rule of each sort fails it.
+The checker and go-kernel's template service pass without an exception, `make lint` runs the check in both repositories, and a broken rule of each sort fails it.
 
 ## Log
 - 2026-12-27 created in backlog
