@@ -142,6 +142,7 @@ func (s *Membership) take(m *netmap.Map, section *netmap.Section) {
 		s.PushEvent(MismatchEnded)
 	}
 	s.current, s.removed, s.mismatch, s.hostTaken = m, false, mismatch, s.hostTaken || !mismatch
+	last := s.section.Node.Defaults
 	s.section, s.rejected = s.narrow(*section)
 	if s.closedOff {
 		var left []string
@@ -149,6 +150,9 @@ func (s *Membership) take(m *netmap.Map, section *netmap.Section) {
 		for _, key := range left {
 			s.rejected = append(s.rejected, Rejected{What: key, Why: DefaultNotUsable})
 		}
+	}
+	if mismatch {
+		s.section.Node.Defaults = last // as for a removed node: neither opens the kill switch on the way
 	}
 	if len(s.Rejected()) > 0 {
 		s.PushEvent(PartsRejected)
@@ -167,7 +171,8 @@ func (s *Membership) Asked() error {
 	return nil
 }
 
-// Section is the last one the node had, narrowed.
+// Section is the last one the node had, narrowed; with a mismatch, its defaults are those
+// of the last that had none.
 func (s *Membership) Section() netmap.Section { return s.section }
 
 // InUse is the section while the node runs it, else empty.

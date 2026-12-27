@@ -4742,7 +4742,7 @@ type Status struct {
 	// The nodes this one links to itself, but for those that may sleep, whether or
 	// not it is connected; how each link does is DataPlane.neighbors', by node_id.
 	EntryNodes []*EntryNode `protobuf:"bytes,32,rep,name=entry_nodes,json=entryNodes,proto3" json:"entry_nodes,omitempty"`
-	// Who each setting in force is from: "member", chosen here; "config_file", this
+	// Who each setting is from: "member", chosen here; "config_file", this
 	// machine's config.json; "space", its map; "built_in". By its key in
 	// config.json, without `defaults.`: "kill_switch", "dns.upstream"; and "exit". A
 	// transport's timings, "transports.udp.idle_check", are left out while built in,

@@ -47,8 +47,8 @@ func (c *DeviceCommands) Begin(ctx context.Context) error {
 
 func (c *DeviceCommands) up() { c.refused(c.Conn.Started()) }
 
-// TakeMap and Retry leave the kill switch and the status to the loop, which has both follow
-// before it takes anything else.
+// TakeMap and Retry leave the status and the kill switch, but one that the map turns on, to
+// the loop, which has both follow before it takes anything else.
 func (c *DeviceCommands) TakeMap(ctx context.Context, envelope []byte) {
 	before := c.Settings()
 	step, taken := c.Take(envelope)

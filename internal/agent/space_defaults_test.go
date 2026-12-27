@@ -72,6 +72,15 @@ func TestTheSpacesKillSwitchHoldsUntilAMapTakesItBack(t *testing.T) {
 				b.maps <- s.buildDefaults(t, 5, on)
 				b.onMap(t, 5)
 				inPlace(t, host, shape)
+				b.maps <- s.buildEditing(t, 6, s.b, func(b *netmap.Section) { // what a device doesn't do, so without a member's defaults
+					bRelays(nil, b)
+					b.Rules, b.Chains, b.Presets = nil, nil, netmap.RulePresets{}
+				})
+				b.onMap(t, 6)
+				inPlace(t, host, "down")
+				b.maps <- s.buildDefaults(t, 7, on)
+				b.onMap(t, 7)
+				inPlace(t, host, shape)
 				if n := host.removed() - removed; n != 0 {
 					t.Errorf("it was taken away %d times on the way", n)
 				}
@@ -79,7 +88,7 @@ func TestTheSpacesKillSwitchHoldsUntilAMapTakesItBack(t *testing.T) {
 					t.Errorf("stored as the member's own: %v", *stored)
 				}
 
-				b.maps <- s.build(t, 6)
+				b.maps <- s.build(t, 8)
 				inPlace(t, host, "none")
 				if st := b.node.Status(); st.KillSwitch.On || st.Sources["kill_switch"] != domain.BuiltIn {
 					t.Errorf("taken back: status %+v, from %s", st.KillSwitch, st.Sources["kill_switch"])

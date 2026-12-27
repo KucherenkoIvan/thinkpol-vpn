@@ -66,7 +66,7 @@
 // Each of a node's [Settings] is the member's choice, else the owner's in config.json,
 // else the space's in the map ([SpaceChoices]), else the built-in one ([Settle]), a
 // member's "off" over an owner's "on" too. The space's are those of the last section the
-// node had, so one that is removed keeps them, and its kill switch, until it restarts. A
+// node could run, so one that is out keeps them, and its kill switch, until it restarts. A
 // choice is checked against the map when it is made ([PickMode], [PickExit],
 // [TransportChoices.PickTransports]) and stays when a later map no longer has what it
 // names, which then counts as not chosen. config.json's word on what a map may use is no

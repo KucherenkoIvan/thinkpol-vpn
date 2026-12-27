@@ -450,7 +450,7 @@ func (n *Node) takeWorkersMap(space netmap.SpaceID, envelope []byte) error {
 func (n *Node) serverSpaces(sup spaceServer, reg *transport.Registry) *serverSpaces {
 	return &serverSpaces{
 		sup: sup, reg: reg, trust: n.state.Trust,
-		iface: n.cfg.Interface, lossRedial: n.cfg.LossRedial, defaults: n.cfg.Defaults,
+		iface: n.cfg.Interface, lossRedial: n.cfg.LossRedial,
 		transportOptions: n.cfg.TransportOptions,
 		dns:              n.cfg.DNS, dnsUpstreams: n.cfg.DNSUpstreams, egressAllowed: n.cfg.EgressAllowed,
 		egressInterface: n.cfg.EgressInterface != "",
@@ -483,7 +483,6 @@ type serverSpaces struct {
 	trust            netmap.Trust
 	iface            string
 	lossRedial       map[string]path.LossRedial
-	defaults         domain.Choices // config.json's
 	transportOptions map[string]json.RawMessage
 	retryAfter       time.Duration
 	// after nil is time.After; tests move a fake clock with it.
@@ -530,7 +529,7 @@ func (s *serverSpaces) apply() error {
 	e := s.sup.Egress()
 	config, err := WorkerConfig{
 		Keys: s.keys, Trust: s.trust, Map: s.maps.Member.Map().Bytes(), Allowed: s.allowed, Interface: s.iface,
-		LossRedial: s.lossRedial, Defaults: s.defaults, TransportOptions: s.transportOptions,
+		LossRedial: s.lossRedial, Defaults: s.maps.Defaults, TransportOptions: s.transportOptions,
 		DNS: s.dns, DNSUpstreams: s.workerUpstreams(e), EgressInterface: s.egressInterface,
 	}.Encode()
 	if err != nil {

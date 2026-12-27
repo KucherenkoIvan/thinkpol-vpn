@@ -803,7 +803,7 @@ Refusals travel as go-kernel domain error codes over gRPC status codes. The clie
 - `data_plane`: MTU, IPv6 and why it is off, last Apply error, peers, neighbors and their links, egresses, skipped entries, listeners, and counters by name; a server's is its worker's report, null with `data_plane_error` (`no_answer`, `bad_report`) when a ready worker gives none;
 - `workers`, `public_listeners`, `uplink`: on a server;
 - `split_tunnel`, `rules_enforced`, `split_tunnel_unavailable`, `connect_on_boot`: a device's toggles (TP-048 adds the kill switch and `local-network` here); `rules_enforced` is set only while the data plane's router enforces `split_tunnel` (unset while stopped, and while the router still enforces the one it had; a router that enforces it while the rest of its layout is retried leaves it set, with the problem `split_tunnel_incomplete`);
-- `sources`: whose word each option is that the space can have a default for, by its key in `config.json`: chosen here, this machine's file, the space, built in (TP-409);
+- `sources`: whose word each setting is (a member's, and those the space can have a default for), by its key in `config.json`; `dns.upstream` is what the next connect takes: chosen here, this machine's file, the space, built in (TP-409);
 - `maps_refused`, `last_run_crashed`, `last_run_unreadable`;
 - `agent_version`: the running agent's `thinkpol version` (TP-298), empty from an older agent;
 - `space_name`; `address_rules`: the member's own (TP-371);

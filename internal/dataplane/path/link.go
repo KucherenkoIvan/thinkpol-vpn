@@ -266,10 +266,10 @@ func (n *Node) idle(transportName string) Range {
 }
 
 func (l *link) takeTiming() {
-	idle, wakeup := l.node.idle(l.transport), l.node.wakeupLimit(l.transport)
 	l.lmu.Lock()
 	defer l.lmu.Unlock()
-	l.lv.Idle, l.lv.WakeupLimit = decide.Range(idle), wakeup
+	// Read under the lock, so that the newest settings are the last written.
+	l.lv.Idle, l.lv.WakeupLimit = decide.Range(l.node.idle(l.transport)), l.node.wakeupLimit(l.transport)
 }
 
 // dialTimeout is the longest a dial, and a link never answered, may take.

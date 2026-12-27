@@ -21,7 +21,7 @@ A new business word enters this page in the commit that brings it into the code.
 | **Admin app** | the program an admin builds and publishes the map with | controller, control plane |
 | **Map** | the space's whole configuration, signed by its admin | network map |
 | **Section** | the part of the map sealed for one node, the only one it can read | |
-| **Default** | the space's value for an option, in the map: a node follows it where neither its member nor its `config.json` says | policy, which nobody could change |
+| **Default** | what an option is until the member chooses: `config.json`'s, else the space's, from the map, else the built-in one | policy, which a member couldn't change |
 
 ## How traffic goes
 
@@ -79,7 +79,7 @@ A new business word enters this page in the commit that brings it into the code.
 | **Join request** | what a machine sends to join, with the switches *tunnel* and *lan*, named as the modes | request |
 | **Join code** | the six digits both sides compare | code |
 | **Declined** | what the admin said to a join request | rejected |
-| **Rejected** | parts of a map a node doesn't run, because its own `config.json` doesn't allow them | left out, declined |
+| **Rejected** | parts of a map a node doesn't run, because its own `config.json` doesn't allow them or it can't use them | left out, declined |
 | **Removed** | the newest map has no section for this node | |
 | **Place** | the seat an invite keeps in the map until a machine takes it | a position on the canvas |
 | **Draft** | the admin's changes that aren't published yet | |
@@ -95,7 +95,7 @@ A new business word enters this page in the commit that brings it into the code.
 | **Engine** | one running data plane |
 | **Membership** | what the newest map makes of a node |
 | **Out**, **mismatch** | *out*: the node runs nothing of the map, because it is removed or because of a *mismatch*: the map asks for what the node doesn't do as it runs |
-| **Choice**, **settings** | *choice*: what a member picked for one thing their node does (its mode, the kill switch), or its owner did for them in `config.json`; *settings*: what the node runs with, each the choice that stands, else the space's default, else the built-in one |
+| **Choice**, **settings** | *choice*: what a member picked for one thing their node does (its mode, the kill switch), or its owner in `config.json` or the space's admin in the map did for them; *settings*: what the node runs with, each the choice that stands |
 | **Source** | whose word a setting is: the member's, `config.json`'s, the space's or the build's |
 | **Folder** | the files that make a machine a node of its space, with its member's choices and what it joins by |
 | **Joining**, **join record** | *joining*: a machine's way into a space by one join link, until it is in or it is over; *join record*: what it goes on from after a restart |

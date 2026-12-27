@@ -25,8 +25,7 @@ type KillSwitch interface {
 }
 
 type KillSwitchStatus struct {
-	// On and AllowLocalNetwork are the member's choices, else config.json's
-	// defaults.
+	// On and AllowLocalNetwork are what stands (domain.Settings).
 	On, AllowLocalNetwork bool
 	// LocalNetwork are the subnets allow_local_network sends direct and lets out now.
 	LocalNetwork []netip.Prefix

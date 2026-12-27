@@ -184,7 +184,9 @@ Approved by the owner, 2026-12-27. Nodes take them, and `spec.yaml` has them for
 
 **On the node the first that has a value wins:** what the member chose, `config.json`, the map, the built-in default. The file is about this one machine, so it goes ahead of the space. A changed default reaches every node that has nothing of its own, with the next map. `thinkpol status -json` (`sources`) and the command that shows an option say whose word it is.
 
-**The defaults of the last section a node had hold while it runs,** also when a map leaves it out, so taking it back never opens the kill switch on the way. After a restart on a map without it there are none.
+**The defaults of the last section a node could run hold while it runs,** also when a map leaves it out or asks for what it doesn't do, so the kill switch never opens on the way back. After a restart on such a map there are none (RR20).
+
+**A `config.json` written by an older `config init` or joining has every option,** which goes ahead of the space's: delete from it what the space should say.
 
 **What a node can't use isn't taken** and is reported (`default_not_usable`; `transport_not_allowed` for the timings of a transport it doesn't list), and the rest of the map is. A node that runs closed off has no member, so it takes only the timings of links.
 
