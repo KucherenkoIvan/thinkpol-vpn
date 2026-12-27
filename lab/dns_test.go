@@ -260,3 +260,103 @@ func TestDNSFollowsTheRulesOnAServerExit(t *testing.T) {
 		t.Errorf("the exit: %v\n%s", err, exit.Output())
 	}
 }
+
+// TestASilentUpstreamDoesNotStopNames: an exit has two upstreams. While the
+// first is silent (stopped, so nothing refuses the question either) a device's
+// names are answered, only the first of them late, and health has nothing to say.
+// With both silent the device and the exit say so, until names are back.
+func TestASilentUpstreamDoesNotStopNames(t *testing.T) {
+	t.Parallel()
+	l := lab.Start(t, internetTopology)
+	server, devA, inet := l.Node(lab.Server1), l.Node(lab.DeviceA), l.Node(lab.Internet)
+	inetIP := inet.IPv4(lab.NetServers)
+	startResolvers(t, inet)
+	second := inet.Start(t, "labdns", "-listen", ":5354", "-a", foreignA)
+	waitLog(t, second, "listening on :5354/udp")
+
+	space, v1 := buildDNSMap(t, inet, server, devA)
+	s4, _ := space.overlay(1)
+	a4, _ := space.overlay(2)
+	configure(t, server, fmt.Sprintf(`{"server": {"egress": {"dns_upstream": ["%s:5353", "%[1]s:5354"]}}}`, inetIP),
+		egressTo(netip.PrefixFrom(inetIP, 24).Masked()))
+	exit := startUp(t, server)
+	waitLog(t, exit, workerApplied(v1))
+	devA.WriteFile(t, "/etc/resolv.conf", osResolvConf(inetIP))
+	up := startUp(t, devA)
+	waitLog(t, up, "the system resolves through the node")
+	ping(t, devA, s4)
+	mustResolve(t, devA, "www.tunnel.test", false, foreignA)
+
+	signal := func(sig, port string) { inet.MustExec(t, "pkill", "-"+sig, "-f", "labdns -listen :"+port) }
+	// Asked of the node itself, once, so no retry of the OS's hides a failure.
+	ask := func(name, timeout string) (string, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), execTimeout)
+		defer cancel()
+		res, err := devA.Exec(ctx, "labdns", "-server", a4.String()+":53", "-query", name, "-timeout", timeout)
+		return strings.TrimSpace(res.Stdout), err
+	}
+	// More questions than were asked before, all at once.
+	const many = 24
+	askMany := func(prefix string) (answered int) {
+		answers := make(chan bool, many)
+		for i := range many {
+			go func() {
+				got, err := ask(fmt.Sprintf("%s%d.tunnel.test", prefix, i), "10s")
+				answers <- err == nil && got == "NOERROR"
+			}()
+		}
+		for range many {
+			if <-answers {
+				answered++
+			}
+		}
+		return answered
+	}
+
+	signal("STOP", "5353")
+	if got, err := ask("first.tunnel.test", "5s"); err != nil || got != "NOERROR" {
+		t.Errorf("the first name with a silent upstream: %q, %v", got, err)
+	}
+	// Less than the exit waits for a silent upstream.
+	if got, err := ask("next.tunnel.test", "1500ms"); err != nil || got != "NOERROR" {
+		t.Errorf("the next name: %q, %v", got, err)
+	}
+	if n := askMany("one-silent"); n != many {
+		t.Errorf("%d of %d names answered with one upstream silent", n, many)
+	}
+	for _, n := range []*lab.Node{devA, server} {
+		checkStatus(t, n, noProblem("dns_no_answer"))
+	}
+
+	// The names answered so far leave the last minute while these are asked.
+	signal("STOP", "5354")
+	silent := time.Now()
+	for i := 0; ; i++ {
+		if n := askMany(fmt.Sprintf("both-silent%d-", i)); n != 0 {
+			t.Fatalf("%d names answered with both upstreams silent", n)
+		}
+		_, errA := statusWithin(devA, time.Second, nil, problem("dns_no_answer"))
+		_, errS := statusWithin(server, time.Second, nil, problem("dns_no_answer"))
+		if errA == nil && errS == nil {
+			break
+		}
+		if time.Since(silent) > time.Minute {
+			t.Fatalf("a minute with both upstreams silent: the device: %v; the exit: %v", errA, errS)
+		}
+	}
+
+	signal("CONT", "5353")
+	signal("CONT", "5354")
+	back := time.Now()
+	for i := 0; ; i++ {
+		askMany(fmt.Sprintf("back%d-", i))
+		_, errA := statusWithin(devA, time.Second, nil, noProblem("dns_no_answer"))
+		_, errS := statusWithin(server, time.Second, nil, noProblem("dns_no_answer"))
+		if errA == nil && errS == nil {
+			break
+		}
+		if time.Since(back) > 70*time.Second {
+			t.Fatalf("names are back: the device: %v; the exit: %v", errA, errS)
+		}
+	}
+}

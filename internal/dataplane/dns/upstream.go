@@ -15,6 +15,8 @@ import (
 // it is asked again over TCP.
 var errNotAnAnswer = errors.New("dns: a datagram from the upstream that doesn't answer the query")
 
+type exchangeFunc func(m *dns.Msg, srv netip.AddrPort, control func(string, string, syscall.RawConn) error, timeout time.Duration) (*dns.Msg, error)
+
 // Each try has an ID of its own.
 func exchangeWith(m *dns.Msg, srv netip.AddrPort, control func(string, string, syscall.RawConn) error, timeout time.Duration) (*dns.Msg, error) {
 	q := m.Copy()

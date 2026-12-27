@@ -78,7 +78,7 @@ func TestDirectUpstreamsReachTheRouteTable(t *testing.T) {
 // The resolver gets the engine's routes for names and addresses as they
 // are, and none where the engine gives none (every name direct).
 func TestTheResolverGetsTheEnginesRoutes(t *testing.T) {
-	via := []netip.Addr{netip.MustParseAddr("192.0.2.10")}
+	via := netip.MustParseAddr("192.0.2.10")
 	if c := dnsConfig(dataplane.ResolverConfig{Zones: []string{"space.internal"}}); c.Route != nil || c.RouteAddr != nil || !slices.Equal(c.Zones, []string{"space.internal"}) {
 		t.Fatalf("without routes: %+v", c)
 	}
@@ -99,11 +99,11 @@ func TestTheResolverGetsTheEnginesRoutes(t *testing.T) {
 		"block.example":  {Kind: dns.RouteBlock},
 		"other.example":  {Kind: dns.RouteBlock}, // no kind: fails closed
 	} {
-		if got := c.Route(name); got.Kind != want.Kind || !slices.Equal(got.Via, want.Via) {
+		if got := c.Route(name); got.Kind != want.Kind || got.Via != want.Via {
 			t.Errorf("%s: %+v, want %+v", name, got, want)
 		}
 	}
-	if got := c.RouteAddr(netip.MustParseAddr("192.0.2.1")); got.Kind != dns.RouteTunnel || !slices.Equal(got.Via, via) {
+	if got := c.RouteAddr(netip.MustParseAddr("192.0.2.1")); got.Kind != dns.RouteTunnel || got.Via != via {
 		t.Errorf("an address: %+v", got)
 	}
 }

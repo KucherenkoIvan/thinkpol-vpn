@@ -624,6 +624,9 @@ const (
 	ProblemDNSUpstreamRefused Problem = "dns_upstream_refused"
 	// `direct` names don't resolve.
 	ProblemDNSNoUpstream Problem = "dns_no_upstream"
+	// Most of what the node's resolver asked in the last minute got no answer. The
+	// fault may be anyone's: the exit's, its upstreams', the network's.
+	ProblemDNSNoAnswer Problem = "dns_no_answer"
 	// The space's names may not resolve on this device; every other name is as
 	// without thinkpol.
 	ProblemSpaceNames Problem = "space_names_not_resolved"
@@ -672,6 +675,9 @@ func (s Status) Health() Health {
 		// A device that is off is no problem of the server's, so none of the
 		// links' are.
 		add(HealthDegraded, ProblemApplyFailed)
+	}
+	if s.DataPlane != nil && s.DataPlane.NamesUnanswered {
+		add(HealthDegraded, ProblemDNSNoAnswer)
 	}
 	switch s.KillSwitch.Error {
 	case "", KillSwitchNotApplied:

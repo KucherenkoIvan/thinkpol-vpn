@@ -71,7 +71,7 @@
 // A chain whose exit isn't a peer now blocks too.
 //
 // A [Route] is direct ([RouteDirect]), to a chain's exit ([RouteTunnel],
-// at the exit's overlay addresses) or blocked ([RouteBlock]: SERVFAIL,
+// at the exit's overlay address) or blocked ([RouteBlock]: SERVFAIL,
 // asking no one). A name's rule picks only the upstream: the addresses in
 // the answer are routed by the address rules like any other. A reverse
 // name (PTR) of an address outside the overlay goes where its address's
@@ -132,7 +132,14 @@
 // client's options (its subnet, cookies) travel upstream. Upstreams are
 // tried in order, each with a timeout of two seconds; SERVFAIL or REFUSED
 // from one moves on to the next, and when none answers the client gets
-// SERVFAIL. Each try asks over UDP from a fresh socket connected to the
+// SERVFAIL. When one answers after others stayed silent, the silent ones go
+// to the end of the order, so only the first names wait for them; no timer
+// brings them back, only the silence of the others or new upstreams. An
+// exit is asked at one address and given five seconds: enough for it to
+// find two of its upstreams silent and ask a third. When most of at least
+// ten questions in the last minute got no answer ([Server.Unanswered]),
+// health says so (`dns_no_answer`); SERVFAIL counts as none, since that is
+// how an exit says its own upstreams are silent. Each try asks over UDP from a fresh socket connected to the
 // upstream, with a random ID, and again over TCP when the answer is
 // truncated or the socket gets a datagram that isn't the answer (another
 // ID or question, garbage, too big): someone may be guessing at the query

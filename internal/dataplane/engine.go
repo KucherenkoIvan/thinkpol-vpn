@@ -505,6 +505,8 @@ type Status struct {
 	// InterfaceReapplies counts successful re-applies after the interface's link
 	// came up; most change nothing.
 	InterfaceReapplies uint64
+	// NamesUnanswered is Resolver.Unanswered.
+	NamesUnanswered bool
 }
 
 type PeerStatus struct {
@@ -567,6 +569,7 @@ func (e *Engine) statusLocked() Status {
 		RouteTable:     e.routes.status(),
 
 		InterfaceReapplies: e.ifcReapplies,
+		NamesUnanswered:    e.cfg.DNS != nil && e.cfg.DNS.Unanswered(),
 	}
 	linkUp := make(map[path.NodeID]time.Time, len(s.Neighbors))
 	for _, n := range s.Neighbors {

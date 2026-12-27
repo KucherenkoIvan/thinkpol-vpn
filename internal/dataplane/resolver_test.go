@@ -5,6 +5,7 @@ import (
 	"net/netip"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 
@@ -19,7 +20,11 @@ type dnsRecorder struct {
 	mu   sync.Mutex
 	last dataplane.ResolverConfig
 	n    int
+	// unanswered is what it says of its last minute.
+	unanswered atomic.Bool
 }
+
+func (r *dnsRecorder) Unanswered() bool { return r.unanswered.Load() }
 
 func (r *dnsRecorder) Update(c dataplane.ResolverConfig) {
 	r.mu.Lock()
@@ -33,9 +38,9 @@ func (r *dnsRecorder) config() dataplane.ResolverConfig {
 	return r.last
 }
 
-func routeKind(c dataplane.ResolverConfig, name string) (dataplane.NameRouteKind, []netip.Addr) {
+func routeKind(c dataplane.ResolverConfig, name string) (dataplane.NameRouteKind, netip.Addr) {
 	if c.Route == nil {
-		return dataplane.ResolveDirect, nil
+		return dataplane.ResolveDirect, netip.Addr{}
 	}
 	r := c.Route(name)
 	return r.Kind, r.Via
@@ -81,7 +86,7 @@ func TestTheResolverFollowsTheMapAndTheRules(t *testing.T) {
 		if k, _ := routeKind(c, "www.example.ru"); k != dataplane.ResolveDirect {
 			t.Errorf("a direct name goes %v", k)
 		}
-		if k, via := routeKind(c, "example.com"); k != dataplane.ResolveTunnel || !slices.Equal(via, []netip.Addr{s.v4, s.v6}) {
+		if k, via := routeKind(c, "example.com"); k != dataplane.ResolveTunnel || via != s.v4 {
 			t.Errorf("a tunnel name goes %v via %v", k, via)
 		}
 
@@ -91,7 +96,7 @@ func TestTheResolverFollowsTheMapAndTheRules(t *testing.T) {
 		if r := c.RouteAddr(netip.MustParseAddr("192.168.1.1")); r.Kind != dataplane.ResolveDirect {
 			t.Errorf("a local address's reverse name goes %v", r.Kind)
 		}
-		if r := c.RouteAddr(netip.MustParseAddr("192.0.2.1")); r.Kind != dataplane.ResolveTunnel || !slices.Equal(r.Via, []netip.Addr{s.v4, s.v6}) {
+		if r := c.RouteAddr(netip.MustParseAddr("192.0.2.1")); r.Kind != dataplane.ResolveTunnel || r.Via != s.v4 {
 			t.Errorf("an internet address's reverse name goes %v via %v", r.Kind, r.Via)
 		}
 
@@ -126,6 +131,14 @@ func TestTheResolverFollowsTheMapAndTheRules(t *testing.T) {
 		}
 		if k, _ := routeKind(c, "example.org"); k != dataplane.ResolveBlock {
 			t.Errorf("a chain without its exit: %v", k)
+		}
+
+		if a.engine.Status().NamesUnanswered {
+			t.Error("names unanswered, though the resolver doesn't say so")
+		}
+		recs[a].unanswered.Store(true)
+		if !a.engine.Status().NamesUnanswered {
+			t.Error("the status keeps the resolver's unanswered names to itself")
 		}
 
 		// A server that doesn't allow egress serves no one.

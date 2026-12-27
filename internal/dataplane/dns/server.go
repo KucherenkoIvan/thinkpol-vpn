@@ -31,8 +31,8 @@ const (
 
 type Route struct {
 	Kind RouteKind
-	// Via are the exit's overlay addresses, for RouteTunnel.
-	Via []netip.Addr
+	// Via is the exit's overlay address, for RouteTunnel.
+	Via netip.Addr
 }
 
 type Config struct {
@@ -57,7 +57,8 @@ type Config struct {
 }
 
 type Options struct {
-	// Upstreams are tried in order, until SetUpstreams replaces them.
+	// Upstreams are tried in order, those that stayed silent last, until
+	// SetUpstreams replaces them.
 	Upstreams []netip.AddrPort
 	// Control marks the direct upstream's sockets, as the links' are, so
 	// they leave around the tunnel in route-table mode.
@@ -69,16 +70,21 @@ type Options struct {
 	Port uint16
 	// TunnelPort is the port exits' resolvers are asked at; 0 is Port.
 	TunnelPort uint16
-	// Timeout bounds one upstream exchange; 0 is two seconds.
-	Timeout time.Duration
 	// CacheSize bounds the cached answers; 0 is DefaultCacheSize, below
 	// zero caches nothing.
 	CacheSize int
-	// Log gets failures to listen, never anything about a query.
+	// Log gets failures to listen and a change of the first upstream, never
+	// anything about a query.
 	Log *slog.Logger
 }
 
 const DefaultCacheSize = 2048
+
+const (
+	upstreamTimeout = 2 * time.Second
+	// An exit gets the time to find two of its upstreams silent and ask a third.
+	exitTimeout = 2*upstreamTimeout + time.Second
+)
 
 // Queries forwarded at once, in all and for one client; more are answered
 // SERVFAIL.
@@ -109,6 +115,8 @@ type Server struct {
 	cache     *cache
 	inflight  chan struct{}
 	n         counters
+	recent    recentQuestions
+	exchange  exchangeFunc // exchangeWith, but in tests
 
 	clientsMu sync.Mutex
 	perClient map[netip.Addr]int
@@ -134,16 +142,13 @@ func New(o Options) *Server {
 	if o.TunnelPort == 0 {
 		o.TunnelPort = Port
 	}
-	if o.Timeout == 0 {
-		o.Timeout = 2 * time.Second
-	}
 	if o.CacheSize == 0 {
 		o.CacheSize = DefaultCacheSize
 	}
 	if o.Log == nil {
 		o.Log = slog.New(slog.DiscardHandler)
 	}
-	s := &Server{opts: o, cache: newCache(max(o.CacheSize, 0)), inflight: make(chan struct{}, maxInflight),
+	s := &Server{opts: o, cache: newCache(max(o.CacheSize, 0)), inflight: make(chan struct{}, maxInflight), exchange: exchangeWith,
 		perClient: map[netip.Addr]int{}, serving: map[netip.Addr]*listening{}, failing: map[netip.Addr]bool{}}
 	s.cfg = &Config{}
 	s.SetUpstreams(o.Upstreams)
@@ -160,6 +165,10 @@ func (s *Server) SetUpstreams(u []netip.AddrPort) {
 func (s *Server) HasUpstreams() bool {
 	return len(*s.upstreams.Load()) > 0
 }
+
+// Unanswered: most of the questions sent to upstreams and exits in the last
+// minute got no answer.
+func (s *Server) Unanswered() bool { return s.recent.mostUnanswered(time.Now()) }
 
 func (s *Server) takeClient(src netip.Addr) bool {
 	s.clientsMu.Lock()
