@@ -27,9 +27,8 @@ type DeviceSettings struct {
 	// ConnectOnBoot: PRD D5, off unless the operator or the member turns it on.
 	ConnectOnBoot bool
 	// Rules are docs/design/routing.md "Routing rules and DNS".
-	Rules rules.Local
-	// Transports go first on the links to a relay, by its node id in hex.
-	Transports map[string]string
+	Rules      rules.Local
+	Transports transportChoices
 	// KillSwitch and AllowLAN are docs/design/security.md "Kill switch".
 	KillSwitch, AllowLAN bool
 	// RouteScope is what a device takes into the tunnel: everything (mode
@@ -58,7 +57,15 @@ func (s DeviceSettings) with(p *preferencesv1.Preferences) DeviceSettings {
 			}
 		}
 	}
-	s.Rules.Exit, s.Transports = p.GetExit(), p.GetTransports()
+	s.Rules.Exit = p.GetExit()
+	if stored := p.GetTransportChoices(); len(stored) > 0 {
+		s.Transports = transportChoices{}
+		for relay, c := range stored {
+			if id, err := netmap.ParseNodeID(relay); err == nil {
+				s.Transports[id] = TransportChoice{Off: c.GetOff(), Order: c.GetOrder()}
+			}
+		}
+	}
 	if p.KillSwitch != nil {
 		s.KillSwitch = p.GetKillSwitch()
 	}

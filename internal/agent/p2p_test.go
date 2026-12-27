@@ -151,6 +151,31 @@ func TestASleepingPeerIsNotLookedForAtAMeetingPlace(t *testing.T) {
 	}
 }
 
+// Without p2p in the member's order, or with the server off, nothing dials it over p2p,
+// which the last way needs, it isn't looked for at a meeting place, and nobody outside
+// the space is asked.
+func TestAP2PLinkTheMemberDoesntWantIsNotOpened(t *testing.T) {
+	d, s := testWays(), p2pSection(true)
+	b := s.Peers[0]
+	s.Links = append(s.Links, netmap.Link{Peer: netmap.NodeID{1}, Endpoints: []netmap.Endpoint{{Transport: udp.Name}}})
+	for _, c := range []struct {
+		choice TransportChoice
+		opens  bool
+	}{{TransportChoice{}, true}, {TransportChoice{Order: []string{p2p.Name}}, true}, {TransportChoice{Order: []string{udp.Name}}, false}, {TransportChoice{Off: true}, false}} {
+		dialed := transportChoices{b.ID: c.choice}.dialed(s)
+		p := d.run(dialed, func(netmap.NodeID) bool { return false })
+		if got := slices.ContainsFunc(dialed.Links, hasP2P); got != c.opens {
+			t.Errorf("%+v: dialed over p2p %v", c.choice, got)
+		}
+		if got := d.options.Others[0].Ready(b.Addresses[0]); got != c.opens {
+			t.Errorf("%+v: looked for at a meeting place %v", c.choice, got)
+		}
+		if got := len(p.outside.STUN)+len(p.outside.NostrRelays) > 0; got != c.opens {
+			t.Errorf("%+v: turns outside the space %v", c.choice, got)
+		}
+	}
+}
+
 // A Nostr relay may hold a note back for minutes.
 func TestALateNoteLeavesALinkAlone(t *testing.T) {
 	d, b := testWays(), netmap.NodeID{2}

@@ -194,7 +194,8 @@ func TestAPickKeepsALinkOnItsPreviousCredential(t *testing.T) {
 		f.waitUp(from, to)
 		before, _ := f.neighbor(from, to)
 		k := f.talk(from, to)
-		k.during(time.Until(m.until) - time.Minute)
+		// Less a step, which the wait may take too long: the move's dial must still be to come.
+		k.during(time.Until(m.until) - time.Minute - step)
 		at, _ := f.on(from, to)
 		dials := m.dials(at)
 		k.until("moving to the current credential", 30*time.Second, func() bool { return m.dials(at) > dials })

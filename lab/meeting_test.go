@@ -21,7 +21,7 @@ import (
 //     internet node they find each other within half a minute, and device-a reaches what
 //     is behind server-2.
 //   - Those gone too, and both nodes restarted: neither moved, so the last way is
-//     found again.
+//     found again. Not so while device-a has server-2 turned off.
 //
 // The kill switch is on all along, and lets nothing else out to those two.
 func TestNodesMeetWithoutTheirServers(t *testing.T) {
@@ -32,7 +32,7 @@ func TestNodesMeetWithoutTheirServers(t *testing.T) {
 	meet := inet.Start(t, "labmeet")
 	waitListeners(t, inet, 443, 1)
 	inet.MustExec(t, "sh", "-c", fmt.Sprintf("echo %v www.example.net >>/etc/hosts", site))
-	up := meetingSpace(t, l, fmt.Sprintf(`space: {stun: ["%v:3478"], nostr: ["wss://www.example.net"]}`, site))
+	up := meetingSpace(t, l, fmt.Sprintf(`space: {name: lab, stun: ["%v:3478"], nostr: ["wss://www.example.net"]}`, site))
 
 	if came := meet.Output(); strings.Contains(came, "stun") {
 		t.Errorf("a STUN server was asked beside the space's own:\n%s", came)
@@ -77,6 +77,16 @@ func TestNodesMeetWithoutTheirServers(t *testing.T) {
 	}
 	reaches(t, dev, site, time.Minute)
 	t.Logf("the last way is back %v after a restart of both", time.Since(again))
+
+	dev.MustExec(t, "thinkpol", "transport", lab.Server2, "off")
+	waitStatusFor(t, dev, 10*time.Second, nil, notOverP2P)
+	went := dev.Capture(t, fmt.Sprintf("udp and src host %v and dst host %v", dev.IPv4(lab.NetDevices), l.Node(homeRouterB).IPv4("provider-b")))
+	time.Sleep(30 * time.Second) //nolint:forbidigo // that nothing is sent has no event to wait for
+	if ps := went.Stop(); len(ps) > 0 {
+		t.Errorf("%d packets to a server that is off, the first %v", len(ps), ps[0])
+	}
+	dev.MustExec(t, "thinkpol", "transport", lab.Server2, "automatic")
+	reaches(t, dev, site, time.Minute)
 }
 
 // TestNobodyOutsideTheSpaceIsAsked: the same loss in a space without the two keys, which
@@ -91,18 +101,19 @@ func TestNobodyOutsideTheSpaceIsAsked(t *testing.T) {
 	meetingSpace(t, l, "")
 	goneServer(t, l)
 	moves(t, l)
-	lost := func(st nodeStatus) error {
-		if activeLink("p2p")(st) == nil {
-			return errors.New("still linked")
-		}
-		return nil
-	}
-	waitStatusFor(t, dev, time.Minute, nil, lost)
+	waitStatusFor(t, dev, time.Minute, nil, notOverP2P)
 	time.Sleep(45 * time.Second) //nolint:forbidigo // that nothing is sent has no event to wait for
-	waitStatusFor(t, dev, 10*time.Second, nil, lost)
+	waitStatusFor(t, dev, 10*time.Second, nil, notOverP2P)
 	if ps := came.Stop(); len(ps) > 0 {
 		t.Errorf("%d packets, the first %v; %s", len(ps), ps[0], meet.Output())
 	}
+}
+
+func notOverP2P(st nodeStatus) error {
+	if activeLink("p2p")(st) == nil {
+		return errors.New("still linked")
+	}
+	return nil
 }
 
 // meetingSpace runs lab/maps/p2p.yaml with more in it, until device-a has a p2p

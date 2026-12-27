@@ -183,7 +183,7 @@ type Endpoint struct {
 	LinkMTU uint32
 	// Previous is nil for none.
 	Previous *PreviousCredential
-	// FallbackOnly: the device's member may not put it first.
+	// FallbackOnly: the device's member may not pick it.
 	FallbackOnly bool
 	// ByExitInterface: a server dials it by its egress interface alone.
 	ByExitInterface bool

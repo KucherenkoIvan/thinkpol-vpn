@@ -131,10 +131,10 @@ type RelayStatus struct {
 	ID netmap.NodeID
 	// Name is the id where the map names none.
 	Name string
-	// Transports are in the order they are tried.
+	// Transports are in the space's order.
 	Transports []RelayTransport
-	// Picked is the one the member put first; empty for the space's order.
-	Picked string
+	// Choice is the member's as far as it is in force.
+	Choice TransportChoice
 }
 
 type RelayTransport struct {
@@ -224,7 +224,7 @@ type report struct {
 	// section is the last one the node had, and transports are
 	// DeviceSettings.Transports.
 	section    netmap.Section
-	transports map[string]string
+	transports transportChoices
 	lastRun    LastRun
 	// dns says why a device's OS may resolve outside its resolver.
 	dns func() error
@@ -316,10 +316,10 @@ func (p *report) lastRunTrace() LastRun {
 // statusWith takes the engine's status if it was read already (nil: read it now).
 func (p *report) statusWith(dp *dataplane.Status) Status {
 	s := Status{Mode: p.mode, Space: p.space, MapVersion: p.version, MapsRefused: p.mapsRefused, Removed: p.removed, ModeMismatch: p.mismatch, LeftOut: p.leftOut, Programs: p.allPrograms(), NoEndpoint: p.noEndpoint, Retrying: p.retrying, Listeners: p.listeners, DNSUpstreamsRefused: p.dnsUpstreamsRefused,
-		LastRunCrashed: p.lastRun.Crashed(), LastRunUnreadable: p.lastRun.Unreadable != "", SpaceName: p.section.SpaceName, onlyP2P: onlyP2PPeers(p.section.Links)}
+		LastRunCrashed: p.lastRun.Crashed(), LastRunUnreadable: p.lastRun.Unreadable != "", SpaceName: p.section.SpaceName, onlyP2P: onlyP2PPeers(p.transports.dialed(p.section).Links)}
 	shown, section := p.chosen, p.inUse()
 	if p.mode != ModeServer {
-		s.ConnectOnBoot, s.Relays = p.connectOnBoot, relays(withPicked(section, p.transports), p.transports)
+		s.ConnectOnBoot, s.Relays = p.connectOnBoot, relays(section, p.transports)
 		s.KillSwitch, s.RouteScope, s.AddressRules, s.sleepers = p.killSwitch, p.routeScope, p.addressRules, sleepers(p.section)
 	}
 	switch {
@@ -369,7 +369,7 @@ func (p *report) statusWith(dp *dataplane.Status) Status {
 		// Unknown upstreams (stale) aren't absent ones: one cause, one code.
 		s.DNSNoUpstream = !s.DNSUpstreamsStale &&
 			(errors.Is(problem, dns.ErrNoSystemUpstream) || p.dnsNoUpstream != nil && p.dnsNoUpstream())
-		s.ExitsUnanswered, s.DefaultExitUnanswered = exitHandshakes(&st, p.exitDeadline)
+		s.ExitsUnanswered, s.DefaultExitUnanswered = exitHandshakes(&st, p.transports.dialed(p.section).Peers, p.exitDeadline)
 	}
 	if p.mode != ModeServer {
 		s.SplitTunnel, s.Exits, s.Exit = shown.splitTunnel, section.Presets.Exits, exitOf(section, shown)
@@ -409,24 +409,6 @@ func exitOf(s netmap.Section, c ruleChoice) string {
 	return ""
 }
 
-// withPicked is s with the transports picked first on their links. One the map has
-// no more, or keeps as a fallback, changes nothing.
-func withPicked(s netmap.Section, transports map[string]string) netmap.Section {
-	s.Links = slices.Clone(s.Links)
-	for i, l := range s.Links {
-		picked, rest := []netmap.Endpoint(nil), []netmap.Endpoint(nil)
-		for _, e := range l.Endpoints {
-			if e.Transport == transports[l.Peer.String()] && !e.FallbackOnly {
-				picked = append(picked, e)
-			} else {
-				rest = append(rest, e)
-			}
-		}
-		s.Links[i].Endpoints = append(picked, rest...)
-	}
-	return s
-}
-
 func sleepers(s netmap.Section) (out []path.NodeID) {
 	for _, p := range s.Peers {
 		if p.Sleeps {
@@ -442,26 +424,19 @@ func withoutAsleep(neighbors []path.NeighborStatus, sleepers []path.NodeID) []pa
 	})
 }
 
-// relays are those of a section that withPicked ordered.
-func relays(s netmap.Section, transports map[string]string) []RelayStatus {
+func relays(s netmap.Section, choices transportChoices) []RelayStatus {
 	names := map[netmap.NodeID]string{}
 	for _, p := range s.Peers {
 		names[p.ID] = p.Name
 	}
-	asleep := sleepers(s)
+	choices = choices.inForce(s)
 	var out []RelayStatus
-	for _, l := range s.Links {
-		if slices.Contains(asleep, path.NodeID(l.Peer)) {
-			continue
-		}
-		r := RelayStatus{ID: l.Peer, Name: cmp.Or(names[l.Peer], l.Peer.String())}
+	for _, l := range relayLinks(s) {
+		r := RelayStatus{ID: l.Peer, Name: cmp.Or(names[l.Peer], l.Peer.String()), Choice: choices[l.Peer]}
 		for _, e := range l.Endpoints {
 			t := RelayTransport{Name: e.Transport, FallbackOnly: e.FallbackOnly}
 			if !slices.Contains(r.Transports, t) {
 				r.Transports = append(r.Transports, t)
-			}
-			if !e.FallbackOnly && e.Transport == transports[l.Peer.String()] {
-				r.Picked = e.Transport
 			}
 		}
 		out = append(out, r)
@@ -511,7 +486,8 @@ func (s Status) Reach() *Reach {
 	return r
 }
 
-// exitHandshakes counts the unanswered exits. Ages are measured to st.ReadAt, never
+// exitHandshakes counts the unanswered exits, which one that dialed gives no path is
+// from the start. Ages are measured to st.ReadAt, never
 // to a later clock reading: a stall before grading would age the snapshot's
 // initiations past answers it can't show.
 //
@@ -521,10 +497,11 @@ func (s Status) Reach() *Reach {
 // (WireGuard gives up retrying after 90 s without traffic). A chain has one exit,
 // so an exit carrying either family's background route unanswered is the internet
 // lost, whatever the other exits do.
-func exitHandshakes(st *dataplane.Status, deadline time.Duration) (unanswered int, defaultUnanswered bool) {
+func exitHandshakes(st *dataplane.Status, dialed []netmap.Peer, deadline time.Duration) (unanswered int, defaultUnanswered bool) {
 	for _, p := range st.Peers {
 		sent := p.FirstInitiationSinceLinkUp
-		if !p.Exit || sent.IsZero() || st.ReadAt.Sub(sent) < deadline {
+		noPath := slices.ContainsFunc(dialed, func(d netmap.Peer) bool { return d.ID == p.ID && len(d.Paths) == 0 })
+		if !p.Exit || !noPath && (sent.IsZero() || st.ReadAt.Sub(sent) < deadline) {
 			continue
 		}
 		unanswered++

@@ -1739,7 +1739,7 @@ func TestExitsAreGradedByTheirHandshakes(t *testing.T) {
 	} {
 		dp := &dataplane.Status{ReadAt: now, Neighbors: tc.neighbors, Peers: tc.peers, Rules: dataplane.RuleStatus{DefaultExits: tc.def}}
 		s := Status{Tunnel: TunnelRunning, DataPlane: dp}
-		s.ExitsUnanswered, s.DefaultExitUnanswered = exitHandshakes(dp, deadline)
+		s.ExitsUnanswered, s.DefaultExitUnanswered = exitHandshakes(dp, nil, deadline)
 		if got := s.Health(); got.Level != tc.want.Level || !slices.Equal(got.Problems, tc.want.Problems) {
 			t.Errorf("%s: health %+v, want %+v", tc.name, got, tc.want)
 		}

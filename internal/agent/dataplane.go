@@ -97,7 +97,7 @@ type DataPlane struct {
 	// Rules and Transports are the device's own choice (DeviceSettings);
 	// rulesRequests replace them while it runs.
 	Rules         rules.Local
-	Transports    map[string]string
+	Transports    transportChoices
 	rulesRequests <-chan rulesRequest
 	// dnsUpstreams delivers a later config's changed list, latest-wins (a
 	// worker's; nil without one).
@@ -224,7 +224,7 @@ type connectRequest struct {
 }
 
 // rulesRequest changes a device's own rules, its route scope or, with relay,
-// which transport goes first to it. The goroutine that runs the device calls
+// which of its transports are tried, if any. The goroutine that runs the device calls
 // take once it has the request (a stopped node's caller calls it instead): take
 // stores the choice and returns what the device now runs with, or fails having
 // changed nothing. done must have room for take's error or what enforcing the choice
@@ -321,7 +321,7 @@ func (r *runner) start(ctx context.Context) error {
 	r.runBlobs(engine)
 	r.followP2P(engine)
 	engine.SetMapVersion(r.follow.cur.Header().Version)
-	if err := engine.Apply(ctx, withPicked(r.follow.section, r.dp.Transports)); err != nil {
+	if err := engine.Apply(ctx, r.dialed()); err != nil {
 		step := engine.Status().LastApplyError
 		r.followP2P(nil)
 		undo.run()
@@ -517,8 +517,10 @@ func (r *runner) keepKillSwitch(ctx context.Context, meantUp, due bool) {
 	r.dp.killSwitch(ctx, v)
 }
 
+func (r *runner) dialed() netmap.Section { return r.dp.Transports.dialed(r.follow.section) }
+
 func (r *runner) followP2P(engine *dataplane.Engine) {
-	r.dp.p2p.follow(r.follow.cur.Header().SpaceID, r.follow.section, r.dp.Registry, engine, r.dp.Blobs)
+	r.dp.p2p.follow(r.follow.cur.Header().SpaceID, r.dialed(), r.dp.Registry, engine, r.dp.Blobs)
 }
 
 // openP2PLinks puts in place what a Mac's p2p links may send to, those outside the
@@ -887,10 +889,10 @@ func (r *runner) startResumed(ctx context.Context) error {
 }
 
 // A successful Apply also lays out rules whose layout failed (rulesPending). picked
-// is the relay a transport was just picked for, if one was.
+// is the relay whose transports were just picked, if any were.
 func (r *runner) apply(ctx context.Context, picked netmap.NodeID) {
 	r.followP2P(r.engine)
-	if err := r.engine.ApplyPicked(ctx, withPicked(r.follow.section, r.dp.Transports), picked); err != nil {
+	if err := r.engine.ApplyPicked(ctx, r.dialed(), picked); err != nil {
 		r.retryAt = time.Now().Add(r.dp.tuning.retryAfter)
 		failed := failedApply{version: r.follow.cur.Header().Version, step: r.engine.Status().LastApplyError}
 		level := slog.LevelWarn
@@ -944,7 +946,7 @@ func (r *runner) runBlobs(engine *dataplane.Engine) {
 	if r.dp.Blobs == nil {
 		return
 	}
-	p := blobs.PlanFrom(r.follow.cur.Header().Blobs, r.follow.section, engine.Status().IPv6, r.tun, r.dp.ServeBlobs)
+	p := blobs.PlanFrom(r.follow.cur.Header().Blobs, r.dialed(), engine.Status().IPv6, r.tun, r.dp.ServeBlobs)
 	p.Map = r.follow.cur
 	if r.dp.ServeBlobs {
 		p.Waiting = engine.Waiting

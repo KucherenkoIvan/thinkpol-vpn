@@ -134,7 +134,7 @@ func (b *pathConfigBuilder) peers(peers []netmap.Peer, device bool) {
 			first = append(first, pp.FirstHop)
 		}
 		peer := path.Peer{ID: path.NodeID(p.ID), FirstHops: b.hops(p.ID, first), Fastest: p.Fastest && device, Follow: p.Fastest && !device}
-		if len(peer.FirstHops) == 0 {
+		if len(p.Paths) > 0 && len(peer.FirstHops) == 0 {
 			b.skip(p.ID, ItemPeer, ReasonNoPath, nil)
 		}
 		b.c.Peers = append(b.c.Peers, peer)
