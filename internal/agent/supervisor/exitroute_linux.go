@@ -19,8 +19,9 @@ import (
 // With Options.EgressInterface the root namespace holds two ways out, and policy
 // routing sends each packet to its own:
 //
-//	5310  the members' packets, where the mode can tell them from the dials
-//	5311  to a dial's address, protocol and port (as destination port, and as source
+//	5310  the members' packets, where the mode can tell them from the dials, and to
+//	      the address, protocol and port of a dial by the interface
+//	5311  to another dial's address, protocol and port (as destination port, and as source
 //	      port for the reverse-path lookup of the answers): the main table
 //	5312  what else keeps the main table's routes, its default one aside
 //	5313  the members' packets, and what is from the interface's own addresses
@@ -62,6 +63,11 @@ func exitRouting(m membersRouting, exit egress.Interface, dials []Dial, ipv6 boo
 		}
 		out, back := r, r
 		out.DstPort, back.SrcPort = d.Address.Port(), d.Address.Port()
+		if d.ByExitInterface {
+			out.Table = exitTable
+			add(0, out) // the way back is the interface's addresses', or the transit's
+			continue
+		}
 		add(1, out, back)
 	}
 	add(2, m.main...)

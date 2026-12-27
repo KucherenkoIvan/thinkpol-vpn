@@ -75,6 +75,9 @@ type EngineConfig struct {
 	// forward and NAT. Set it only where that stack does it safely: a server's
 	// worker, whose namespace the supervisor's tables confine.
 	Forward bool
+	// ExitInterface: an endpoint with ByExitInterface leaves by an interface of its
+	// own here. Without it such an endpoint is skipped.
+	ExitInterface bool
 	// The engine owns RouteTable once NewEngine succeeds. Nil leaves the OS
 	// routing alone: servers' workers, tests, and platforms where the OS takes
 	// the routes with the TUN.
@@ -351,7 +354,7 @@ func (e *Engine) apply(ctx context.Context, s netmap.Section, mtu int) (Step, er
 // mtu 0 means mapMTU's, and followLinks is woken to raise it later if the
 // links allow more. The error is the overlay's: the section can't run here.
 func (e *Engine) configsOf(s netmap.Section, mtu int) (PathConfig, InboundConfig, OverlayConfig, error) {
-	pc := PathConfigFrom(s, e.cfg.Registry)
+	pc := PathConfigFrom(s, e.cfg.Registry, e.cfg.ExitInterface)
 	in, b := AcceptedInbound(s, e.cfg.Registry, e.cfg.Space)
 	b.budgetAndDropTooSmall(&pc, nil)
 	if mtu == 0 {

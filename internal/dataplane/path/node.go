@@ -197,6 +197,9 @@ type Endpoint struct {
 	Dialer    transport.Dialer
 	Address   string // may be empty (transport.Dialer)
 	Config    transport.DialConfig
+	// ByExitInterface only tells two endpoints apart: the way out is the
+	// supervisor's, and a connection doesn't outlive a change of it.
+	ByExitInterface bool
 	// Previous, until PreviousUntil (zero: none), is dialed where Config isn't
 	// answered: the far end may still have the map before the credential changed.
 	Previous      transport.DialConfig
@@ -435,7 +438,7 @@ func (n *Node) allLinks() []*link {
 
 func sameEndpoints(a, b []Endpoint) bool {
 	return slices.EqualFunc(a, b, func(x, y Endpoint) bool {
-		return x.Transport == y.Transport && sameDialer(x.Dialer, y.Dialer) && x.Address == y.Address &&
+		return x.Transport == y.Transport && sameDialer(x.Dialer, y.Dialer) && x.Address == y.Address && x.ByExitInterface == y.ByExitInterface &&
 			sameConfig(x.Config, y.Config) && sameConfig(x.Previous, y.Previous) && x.PreviousUntil.Equal(y.PreviousUntil)
 	})
 }

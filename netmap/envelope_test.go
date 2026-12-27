@@ -119,7 +119,7 @@ func TestRoundTrip(t *testing.T) {
 					t.Fatalf("node %d: Open: %v", i, err)
 				}
 				want := r.Section
-				want.MinReader = SectionReader
+				want.MinReader = readerFor(&want)
 				if !reflect.DeepEqual(got, want) {
 					t.Errorf("node %d: Open() = %+v, want %+v", i, got, want)
 				}
@@ -459,7 +459,7 @@ func TestReadersIgnoreUnknownFields(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
-	sec.MinReader = SectionReader
+	sec.MinReader = readerFor(&sec)
 	if !reflect.DeepEqual(got, sec) {
 		t.Errorf("Open() = %+v, want %+v", got, sec)
 	}

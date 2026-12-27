@@ -171,7 +171,8 @@
 // burst to settle). A name the tables can't match exactly counts as no
 // uplink, and with no uplink no space has egress or dials. With
 // [Options.EgressInterface] that uplink is the dials' alone and the
-// egress's is the interface named ("The egress interface"). A space's grant
+// egress's, and that of the dials with [Dial.ByExitInterface], is the
+// interface named ("The egress interface"). A space's grant
 // ([Space.Egress], the families its map allows) counts in the families
 // the uplink carries; IPv6 only with a global address, since unique local
 // is no internet.
@@ -208,7 +209,11 @@
 //
 // With [Options.EgressInterface] the egress accepts, and the space's own
 // table, are for that interface ([egress.FindInterface]) and the dials' for
-// the uplink. While it is missing or down no accept names it, and a space's
+// the uplink. A dial with [Dial.ByExitInterface] has its accept out of the
+// interface and a rule to the interface's routes, and nothing by the uplink. A
+// worker gets its new config after the tables and rules, so a dial that moved
+// to the interface is never made by the old way. While the interface is
+// missing or down no accept names it, and a space's
 // new flows are refused with ICMP "no route". Its routes are not in the main
 // table (a wg-quick file's "Table = off"), so policy routing takes each
 // packet to its own way out: exitroute_linux.go has the rules. The dials are
@@ -361,7 +366,9 @@
 // asked. While the interface is up the uplink also takes what the table
 // can't tell from the interface's own packets, which carry the socket of the
 // question inside them: unmarked, not TCP. The questions are marked
-// ([routetable.Mark]) and never pass. Close leaves the table, as in
+// ([routetable.Mark]) and never pass, and neither does what goes to a dial
+// with [Dial.ByExitInterface], or belongs to a connection made by the interface.
+// Close leaves the table, as in
 // namespaces mode ("The egress interface"). The worker holds NET_ADMIN in that
 // namespace, so the table binds a worker that follows its map, not one taken
 // over (RESIDUAL-RISKS.md RR68).

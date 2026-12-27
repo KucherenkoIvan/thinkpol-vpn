@@ -53,6 +53,9 @@ import (
 //	  chain output { hook output priority filter;
 //	    with Options.EgressInterface: meta oiftype != none oifname != lo
 //	      ct state related drop
+//	    with Options.EgressInterface: oifname <exit> ct mark set exitFlow
+//	    with Options.EgressInterface: meta oiftype != none oifname != lo
+//	      ct mark exitFlow drop
 //	    meta skuid <the worker's uid> goto worker_out
 //	    per program's user: meta skuid <uid> goto program_out }
 //	  chain worker_out {
@@ -63,8 +66,11 @@ import (
 //	    daddr in egressBlocked drop
 //	    goto worker_accept }
 //	  chain worker_accept {
+//	    per dial by the interface: daddr A meta l4proto <proto> th dport P
+//	      oifname <exit> accept
+//	    per dial by the interface: daddr A meta l4proto <proto> th dport P drop
 //	    per family with egress: oifname <exit> meta nfproto <family> accept
-//	    per dial: oifname <uplink> daddr A meta l4proto <proto> th dport P accept
+//	    per other dial: oifname <uplink> daddr A meta l4proto <proto> th dport P accept
 //	    with Options.EgressInterface, while there is an exit:
 //	      oifname <uplink> meta l4proto != tcp meta mark != routetable.Mark accept
 //	    drop }
@@ -90,10 +96,12 @@ import (
 // is dropped: it would leave with a member's address. A kernel tunnel's own
 // packets carry the socket of what it wraps, so by user a provider's WireGuard
 // packets around the worker's DNS questions are the worker's: they leave by the
-// uplink. The questions themselves have a mark (agent.WorkerConfig.MarkDNS),
+// uplink. The questions themselves have a mark (agent.WorkerConfig.ExitInterface),
 // which wrapping takes off, and never do. The kernel's ICMP errors to a site,
-// which take the main table's route, are dropped. <exit> and <uplink> are as in
-// namespaces mode. Every packet the space forwards goes through space_out, not
+// which take the main table's route, are dropped, and so is all else of a flow that
+// went by the egress interface: with the interface or the rules gone the kernel would
+// send the last packets of a dead worker's connections, which no user owns, by the
+// uplink. <exit> and <uplink> are as in namespaces mode. Every packet the space forwards goes through space_out, not
 // only a flow's first, so a grant taken back needs no conntrack flush. The input
 // chain keeps a neighbour on the Docker network from reaching an overlay address
 // on the worker's devices, which Linux would otherwise accept on any interface.
@@ -359,8 +367,7 @@ func buildContainerTable(st containerState) error {
 		add(forward, all(fromSpace, linkExact(expr.MetaKeyOIFNAME, st.exitInterface), clampMSS())...)
 		add(input, drop(all(linkExact(expr.MetaKeyIIFNAME, st.exitInterface), pktTypeHost(), notLocalToIIF()))...)
 		add(input, drop(strays(st.exitInterface))...)
-		add(output, drop(all(ifTypeNot(expr.MetaKeyOIFTYPE), linkNot(expr.MetaKeyOIFNAME, "lo"), linkNot(expr.MetaKeyOIFNAME, st.exitInterface),
-			ctState(expr.CtStateBitRELATED)))...)
+		holdToExit(add, output, st.exitInterface)
 	}
 	add(prerouting, all(fromSpace, setMarkBit(spaceMark))...)
 	add(forward, drop(all(fromSpace, ctState(expr.CtStateBitINVALID|expr.CtStateBitUNTRACKED)))...)
@@ -394,8 +401,28 @@ func buildContainerTable(st containerState) error {
 	return nil
 }
 
+// holdToExit keeps what the kernel itself sends off the other interfaces: its ICMP
+// errors, and what is left of the connections by exit.
+func holdToExit(add func(*nftables.Chain, ...expr.Any), output *nftables.Chain, exit string) {
+	elsewhere := all(ifTypeNot(expr.MetaKeyOIFTYPE), linkNot(expr.MetaKeyOIFNAME, "lo"), linkNot(expr.MetaKeyOIFNAME, exit))
+	add(output, drop(all(elsewhere, ctState(expr.CtStateBitRELATED)))...)
+	add(output, all(linkExact(expr.MetaKeyOIFNAME, exit), setExitFlow())...)
+	add(output, drop(all(elsewhere, isExitFlow()))...)
+}
+
 // addAccepts are the last two chains: what the space forwards and what the worker sends.
 func (st *containerState) addAccepts(add func(*nftables.Chain, ...expr.Any), space, worker *nftables.Chain) {
+	// First: the interface's own packets, let out by the uplink below, look like a
+	// udp dial's.
+	for _, d := range st.dials {
+		if !d.ByExitInterface {
+			continue
+		}
+		if st.exit != "" {
+			add(worker, all(dialMatch(d), linkExact(expr.MetaKeyOIFNAME, st.exit), accept())...)
+		}
+		add(worker, drop(dialMatch(d))...)
+	}
 	for i, fam := range []byte{unix.NFPROTO_IPV4, unix.NFPROTO_IPV6} {
 		switch {
 		case st.egress[i]:
@@ -408,7 +435,9 @@ func (st *containerState) addAccepts(add func(*nftables.Chain, ...expr.Any), spa
 	add(space, drop(nil)...)
 	if st.uplink != "" {
 		for _, d := range st.dials {
-			add(worker, all(linkExact(expr.MetaKeyOIFNAME, st.uplink), dialMatch(d), accept())...)
+			if !d.ByExitInterface {
+				add(worker, all(linkExact(expr.MetaKeyOIFNAME, st.uplink), dialMatch(d), accept())...)
+			}
 		}
 		if st.exitInterface != "" && st.exit != "" {
 			add(worker, all(linkExact(expr.MetaKeyOIFNAME, st.uplink), []expr.Any{
@@ -447,6 +476,26 @@ func addFlowCap(add func(*nftables.Chain, ...expr.Any), chain *nftables.Chain, m
 
 // spaceMark is the packet mark bit the prerouting chain sets.
 const spaceMark = 1 << 30
+
+// exitFlow is the conntrack mark of what the container itself sent by the egress
+// interface.
+const exitFlow = 1 << 30
+
+// setExitFlow is "ct mark set exitFlow".
+func setExitFlow() []expr.Any {
+	return []expr.Any{
+		&expr.Immediate{Register: 1, Data: binaryutil.NativeEndian.PutUint32(exitFlow)},
+		&expr.Ct{Register: 1, SourceRegister: true, Key: expr.CtKeyMARK},
+	}
+}
+
+// isExitFlow is "ct mark exitFlow".
+func isExitFlow() []expr.Any {
+	return []expr.Any{
+		&expr.Ct{Register: 1, Key: expr.CtKeyMARK},
+		&expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: binaryutil.NativeEndian.PutUint32(exitFlow)},
+	}
+}
 
 // setMarkBit is "meta mark set meta mark | bit".
 func setMarkBit(bit uint32) []expr.Any {

@@ -168,7 +168,7 @@ func (s *testSpace) buildReaderOne(t *testing.T, version uint64, who NodeKeys) [
 		if !ok {
 			continue
 		}
-		if !bytes.HasPrefix(plain, []byte{1 << 3, netmap.SectionReader}) {
+		if !bytes.HasPrefix(plain, []byte{1 << 3, netmap.MinSectionReader}) {
 			t.Fatalf("the section starts with % x, not its min_reader", plain[:2])
 		}
 		plain[1] = 1
