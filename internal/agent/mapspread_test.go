@@ -148,14 +148,15 @@ func startWorkerNode(t *testing.T, s *testSpace, reg *transport.Registry, tn *bl
 		t.Fatal(err)
 	}
 	a := newRunningNode()
-	base := a.dataPlane(reg, NodeKeys{}, nil)
+	base := a.dataPlane(t, reg, NodeKeys{}, nil)
 	base.tuning.blobOptions = blobs.Options{Limits: fastBlobs}
 	if idle != (path.Range{}) {
 		base.tuning.path.Idle = idle
 	}
 	base.Namespace.BlobNet = blobs.Net{Listen: tn.Listen, Dial: tn.Dial}
 	dp := workerDataPlane(base, config, base.Log, worker.NewSeeds(), func(b []byte) error { handed <- b; return nil }, testWays())
-	dp.Map, dp.Maps, dp.Inbound = s.verified(t, version), a.maps, DirectInbound(reg)
+	dp.member = member(t, s.verified(t, version), config.Keys, true, config.Allowed)
+	dp.Maps, dp.Inbound = a.maps, DirectInbound(reg)
 	a.run(t, dp)
 	return a
 }
@@ -174,7 +175,7 @@ func TestAServerAndADeviceBringEachOtherTheNewerMap(t *testing.T) {
 				a := startWorkerNode(t, s, reg, tn, 1, path.Range{}, handed)
 
 				b := newRunningNode()
-				dp := b.dataPlane(reg, s.b, s.verified(t, 1))
+				dp := b.dataPlane(t, reg, s.b, s.verified(t, 1))
 				taken := make(chan []byte, 8)
 				dp.Blobs = blobs.NewOnNet(blobs.Options{Log: dp.Log, Limits: fastBlobs, TakeMap: func(b []byte) error { taken <- b; return nil }},
 					blobs.Net{Listen: tn.Listen, Dial: tn.Dial})
@@ -240,7 +241,7 @@ func TestADeviceBusyFromItsStartTakesTheNewerMap(t *testing.T) {
 		bubble.Pass(time.Second) // it listens: a second dial needs the clock, which Apply's lock stops
 
 		b := newRunningNode()
-		dp := b.dataPlane(reg, s.b, s.verified(t, 1))
+		dp := b.dataPlane(t, reg, s.b, s.verified(t, 1))
 		dp.tuning.path.Idle = idle
 		taken := make(chan []byte, 8)
 		dp.Blobs = blobs.NewOnNet(blobs.Options{Log: dp.Log, Limits: fastBlobs, TakeMap: func(b []byte) error { taken <- b; return nil }},

@@ -50,13 +50,13 @@ func TestTheDataPlaneFetchesAndKeepsBlobs(t *testing.T) {
 		seeds := worker.NewSeeds()
 		seeds.Add(data)
 		a := newRunningNode()
-		dpA := a.dataPlane(reg, s.a, s.verified(t, 1))
+		dpA := a.dataPlane(t, reg, s.a, s.verified(t, 1))
 		dpA.Blobs, dpA.ServeBlobs = blobService(tn, seedStore{seeds}, dpA.Log, serverAnswers...), true
 		a.run(t, dpA)
 
 		cacheB := located(s.nodeDir(t, s.b, 1)).blobDir()
 		b := newRunningNode()
-		dpB := b.dataPlane(reg, s.b, s.verified(t, 1))
+		dpB := b.dataPlane(t, reg, s.b, s.verified(t, 1))
 		dpB.Blobs = blobService(tn, diskBlobs{dir: cacheB, log: dpB.Log}, dpB.Log)
 		b.run(t, dpB)
 
@@ -207,7 +207,7 @@ func TestServerSeedsItsWorker(t *testing.T) {
 		_, reg := memoryRegistry(t)
 		tn := blobstest.New()
 		w := newRunningNode()
-		base := w.dataPlane(reg, NodeKeys{}, nil)
+		base := w.dataPlane(t, reg, NodeKeys{}, nil)
 		base.tuning.blobOptions = blobs.Options{Limits: fastBlobs}
 		base.Namespace.BlobNet = blobs.Net{Listen: tn.Listen, Dial: tn.Dial}
 		sess := newFakeSession(s.id)
@@ -225,7 +225,7 @@ func TestServerSeedsItsWorker(t *testing.T) {
 		})
 
 		b := newRunningNode()
-		dpB := b.dataPlane(reg, s.b, s.verified(t, 1))
+		dpB := b.dataPlane(t, reg, s.b, s.verified(t, 1))
 		dpB.Blobs = blobService(tn, nil, dpB.Log)
 		b.run(t, dpB)
 		// The worker, the device's one peer, had it from its seed alone.

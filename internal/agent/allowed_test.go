@@ -11,6 +11,7 @@ import (
 	"testing"
 	"testing/synctest"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/supervisor"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/worker"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
@@ -50,22 +51,22 @@ func TestASectionIsNarrowedToWhatTheConfigAllows(t *testing.T) {
 	}{
 		{"everything", func(*Allowed) {}, func(*netmap.Section) {}, nil},
 		{"no ingress", func(a *Allowed) { a.Ingress = false }, func(s *netmap.Section) { s.Node.Ingress = false },
-			[]Rejected{{"ingress", ProblemSwitchNotAllowed}}},
+			[]Rejected{{What: "ingress", Why: domain.SwitchNotAllowed}}},
 		{"no relay", func(a *Allowed) { a.Relay = false }, func(s *netmap.Section) { s.Node.Relay, s.Routes = false, nil },
-			[]Rejected{{"relay", ProblemSwitchNotAllowed}}},
+			[]Rejected{{What: "relay", Why: domain.SwitchNotAllowed}}},
 		{"no egress", func(a *Allowed) { a.Egress = false }, func(s *netmap.Section) { s.Node.Egress = false },
-			[]Rejected{{"egress", ProblemSwitchNotAllowed}}},
+			[]Rejected{{What: "egress", Why: domain.SwitchNotAllowed}}},
 		{"no udp", func(a *Allowed) { a.Transports = []string{"p2p", "reality"} }, func(s *netmap.Section) {
 			s.Links[0].Endpoints, s.Links[1].Endpoints = []netmap.Endpoint{reality}, []netmap.Endpoint{}
 			s.Node.Listeners = s.Node.Listeners[1:2]
-		}, []Rejected{{"link to relay-1 over udp", ProblemTransportNotAllowed}, {"link to " + unnamed.String() + " over udp", ProblemTransportNotAllowed},
-			{"udp listener", ProblemTransportNotAllowed}}},
+		}, []Rejected{{What: "link to relay-1 over udp", Why: domain.TransportNotAllowed}, {What: "link to " + unnamed.String() + " over udp", Why: domain.TransportNotAllowed},
+			{What: "udp listener", Why: domain.TransportNotAllowed}}},
 		{"no reality", func(a *Allowed) { a.Transports = []string{"p2p", "udp"} }, func(s *netmap.Section) {
 			s.Links[0].Endpoints = []netmap.Endpoint{udp}
 			s.Node.Listeners = []netmap.Listener{s.Node.Listeners[0], s.Node.Listeners[2]}
-		}, []Rejected{{"link to relay-1 over reality", ProblemTransportNotAllowed}, {"reality listener", ProblemTransportNotAllowed}}},
+		}, []Rejected{{What: "link to relay-1 over reality", Why: domain.TransportNotAllowed}, {What: "reality listener", Why: domain.TransportNotAllowed}}},
 		{"no p2p", func(a *Allowed) { a.Transports = []string{"reality", "udp"} }, func(s *netmap.Section) { s.Inbound = s.Inbound[:1] },
-			[]Rejected{{"links in over p2p", ProblemTransportNotAllowed}}},
+			[]Rejected{{What: "links in over p2p", Why: domain.TransportNotAllowed}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			allowed, given, want := all(), asked(), asked()
@@ -156,8 +157,9 @@ func TestAWorkerForwardsOnlyWithRelayAllowed(t *testing.T) {
 					t.Fatal(err)
 				}
 				a := newRunningNode()
-				dp := workerDataPlane(a.dataPlane(reg, NodeKeys{}, nil), config, slog.New(slog.NewTextHandler(a.log, nil)), worker.NewSeeds(), nil, testWays())
-				dp.Map, dp.Inbound = m, DirectInbound(reg)
+				dp := workerDataPlane(a.dataPlane(t, reg, NodeKeys{}, nil), config, slog.New(slog.NewTextHandler(a.log, nil)), worker.NewSeeds(), nil, testWays())
+				dp.member = member(t, m, config.Keys, true, config.Allowed)
+				dp.Inbound = DirectInbound(reg)
 				a.run(t, dp)
 				startNode(t, reg, c, m)
 				b := startNode(t, reg, s.b, m)
@@ -236,7 +238,7 @@ func TestAServerRunsOnlyWhatItsConfigAllows(t *testing.T) {
 				t.Errorf("version %d: the worker is allowed %+v, %v", version, c.Allowed, err)
 			}
 			st := n.Status()
-			if want := []Rejected{{"egress", ProblemSwitchNotAllowed}, {"udp listener", ProblemTransportNotAllowed}}; !slices.Equal(st.Rejected, want) {
+			if want := []Rejected{{What: "egress", Why: domain.SwitchNotAllowed}, {What: "udp listener", Why: domain.TransportNotAllowed}}; !slices.Equal(st.Rejected, want) {
 				t.Errorf("version %d: rejected %v, want %v", version, st.Rejected, want)
 			}
 			if h := st.Health(); h.Level != HealthDegraded || !slices.Equal(h.Problems, []Problem{ProblemSwitchNotAllowed, ProblemTransportNotAllowed}) {
@@ -305,14 +307,14 @@ func TestADeviceWithNoAllowedTransportHasNoLink(t *testing.T) {
 		startNode(t, reg, s.a, s.verified(t, 1))
 		b := startDevice(t, s, reg, true, deviceOpt{prepare: func(c *Config, _ *Platform) { c.Allowed.Transports = []string{"udp"} }})
 		st := b.tunnel(t, ConnectionRunning)
-		if want := []Rejected{{"link to " + s.a.ID.String() + " over " + memory.Name, ProblemTransportNotAllowed}}; !slices.Equal(st.Rejected, want) {
+		if want := []Rejected{{What: "link to " + s.a.ID.String() + " over " + memory.Name, Why: domain.TransportNotAllowed}}; !slices.Equal(st.Rejected, want) {
 			t.Errorf("rejected %v, want %v", st.Rejected, want)
 		}
 		h := st.Health()
 		if len(neighborsOf(st)) != 0 || h.Level != HealthDown || !slices.Contains(h.Problems, ProblemNoLinkUp) || !slices.Contains(h.Problems, ProblemTransportNotAllowed) {
 			t.Errorf("health %+v, neighbors %+v", h, neighborsOf(st))
 		}
-		if e := dataplane.DialedEndpoints(b.node.state.Section, reg, false); len(e) != 0 {
+		if e := dataplane.DialedEndpoints(b.node.member.Section(), reg, false); len(e) != 0 {
 			t.Errorf("the kill switch lets out %v", e)
 		}
 	})

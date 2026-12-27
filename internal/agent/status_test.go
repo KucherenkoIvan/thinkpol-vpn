@@ -20,6 +20,7 @@ import (
 
 	wgtun "golang.zx2c4.com/wireguard/tun"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/supervisor"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/bubble"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
@@ -101,8 +102,8 @@ func startDevice(t *testing.T, s *testSpace, reg *transport.Registry, connect bo
 		rn.stop()
 		select {
 		case <-rn.done:
-			if n.conn.refused != 0 {
-				t.Errorf("the connection refused %d moves", n.conn.refused)
+			if n.conn.Refused() != 0 {
+				t.Errorf("the connection refused %d moves", n.conn.Refused())
 			}
 		case <-time.After(10 * time.Second):
 			t.Error("the node didn't stop")
@@ -655,7 +656,7 @@ func TestHealth(t *testing.T) {
 	}{
 		{"running", Status{Connection: ConnectionRunning, DataPlane: &dataplane.Status{Neighbors: []path.NeighborStatus{up}}}, Health{}},
 		{"no neighbors yet", Status{Connection: ConnectionRunning, DataPlane: &dataplane.Status{}}, Health{}},
-		{"no neighbors yet, an endpoint rejected", Status{Connection: ConnectionRunning, DataPlane: &dataplane.Status{}, Rejected: []Rejected{{"link to a over udp", ProblemTransportNotAllowed}}},
+		{"no neighbors yet, an endpoint rejected", Status{Connection: ConnectionRunning, DataPlane: &dataplane.Status{}, Rejected: []Rejected{{What: "link to a over udp", Why: domain.TransportNotAllowed}}},
 			Health{HealthDegraded, []Problem{ProblemTransportNotAllowed}}},
 		{"stopped", Status{Connection: ConnectionStopped}, Health{HealthDown, []Problem{ProblemStopped}}},
 		{"starting", Status{Connection: ConnectionStarting}, Health{HealthDown, []Problem{ProblemStarting}}},

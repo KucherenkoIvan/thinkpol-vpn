@@ -123,8 +123,10 @@ func (s *joinSpace) serve() {
 		s.t.Fatal(err)
 	}
 	s.server = newRunningNode()
-	dp := s.server.dataPlane(s.reg, s.a, m)
-	dp.Allowed.Transports = []string{linksettings.UDP}
+	dp := s.server.dataPlane(s.t, s.reg, s.a, m)
+	allowed := everything
+	allowed.Transports = []string{linksettings.UDP}
+	dp.member = member(s.t, m, s.a, true, allowed)
 	dp.Blobs, dp.ServeBlobs = blobs.NewOnNet(blobs.Options{Log: dp.Log, Limits: fastBlobs, Answers: serverAnswers}, blobs.Net{Listen: s.overlay.Listen, Dial: s.overlay.Dial}), true
 	s.server.run(s.t, dp)
 }

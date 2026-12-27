@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/supervisor"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
@@ -207,9 +208,6 @@ type report struct {
 	noEndpoint  bool
 	conn        ConnectionState
 	retrying    bool
-	// serverRunning: a node that runs closed off follows its maps. serving is set once each serve
-	// of a map has ended.
-	serverRunning, serving bool
 	// engine is cleared before the engine closes, and Status calls it under
 	// mu, so it is never used closed.
 	engine        *dataplane.Engine
@@ -324,23 +322,10 @@ func (p *report) statusWith(dp *dataplane.Status) Status {
 	s := Status{Isolation: p.isolation, Space: p.space, MapVersion: p.version, MapsRefused: p.mapsRefused, Removed: p.removed, IsolationMismatch: p.mismatch, Rejected: p.rejected, Plugins: p.allPlugins(), NoEndpoint: p.noEndpoint, Retrying: p.retrying, Listeners: p.listeners, DNSUpstreamsRefused: p.dnsUpstreamsRefused,
 		LastRunCrashed: p.lastRun.Crashed(), LastRunUnreadable: p.lastRun.Unreadable != "", SpaceName: p.section.SpaceName, onlyP2P: onlyP2PPeers(p.transports.dialed(p.section).Links)}
 	shown, section := p.chosen, p.inUse()
+	s.Connection = p.conn
 	if !p.closedOff() {
 		s.ConnectOnBoot, s.EntryNodes = p.connectOnBoot, entryNodes(section, p.transports)
 		s.KillSwitch, s.Mode, s.AddressRules, s.sleepers = p.killSwitch, p.mode, p.addressRules, sleepers(p.section)
-	}
-	switch {
-	case !p.closedOff():
-		s.Connection = p.conn
-	case !p.serverRunning:
-		s.Connection = ConnectionStopped
-	case p.serving:
-		s.Connection = ConnectionServing
-	case p.removed, p.mismatch:
-		s.Connection = ConnectionRemoved
-	case p.retrying:
-		s.Connection = ConnectionRetrying
-	default:
-		s.Connection = ConnectionStarting
 	}
 	if p.engine != nil {
 		if dp == nil {
@@ -555,8 +540,8 @@ const (
 	ProblemIsolationMismatch Problem = "isolation_mismatch"
 	// The map has a link's endpoint or a listener on a transport, or turns
 	// a switch on, that config.json doesn't list: it isn't used (Rejected).
-	ProblemTransportNotAllowed Problem = "transport_not_allowed"
-	ProblemSwitchNotAllowed    Problem = "switch_not_allowed"
+	ProblemTransportNotAllowed = Problem(domain.TransportNotAllowed)
+	ProblemSwitchNotAllowed    = Problem(domain.SwitchNotAllowed)
 
 	// A plugin doesn't run (Plugins) and is started again.
 	ProblemTransportPluginDown Problem = "transport_plugin_down"
@@ -696,8 +681,8 @@ func (s Status) Health() Health {
 		add(HealthDegraded, ProblemTransportPluginDown)
 	}
 	for _, l := range s.Rejected {
-		if !slices.Contains(h.Problems, l.Why) {
-			add(HealthDegraded, l.Why)
+		if why := Problem(l.Why); !slices.Contains(h.Problems, why) {
+			add(HealthDegraded, why)
 		}
 	}
 	return h

@@ -277,9 +277,9 @@ func TestAMapOfAnOlderFormatIsRefused(t *testing.T) {
 	}
 
 	var logs bytes.Buffer
-	f := mapFollower{log: slog.New(slog.NewTextHandler(&logs, nil)), keys: s.b, report: &report{}, cur: s.verified(t, 1)}
-	if taken, _, _ := f.take(env); taken || f.cur.Header().Version != 1 {
-		t.Errorf("a running node took the map: it holds version %d", f.cur.Header().Version)
+	m, r := member(t, s.verified(t, 1), s.b, false, everything), &report{}
+	if takeMap(m, env, slog.New(slog.NewTextHandler(&logs, nil)), r) || m.Map().Header().Version != 1 || r.mapsRefused != 1 {
+		t.Errorf("a running node took the map: it holds version %d, %d refused", m.Map().Header().Version, r.mapsRefused)
 	}
 	if !strings.Contains(logs.String(), refused) || strings.Contains(logs.String(), advice) {
 		t.Errorf("while running:\n%s", &logs)

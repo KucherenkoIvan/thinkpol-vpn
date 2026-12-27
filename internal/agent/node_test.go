@@ -249,8 +249,8 @@ func TestARemovedNodeWaitsForAMapWithIt(t *testing.T) {
 		case <-time.After(5 * time.Second):
 			t.Fatalf("still waiting:\n%s", out.String())
 		}
-		if st := n.State(); st.Removed || st.Map.Header().Version != 3 || st.Section.Node.ID != s.b.ID || n.closedOff() {
-			t.Fatalf("removed %v, version %d, section of %v, closed off %v", st.Removed, st.Map.Header().Version, st.Section.Node.ID, n.closedOff())
+		if m := n.member; m.Removed() || m.Map().Header().Version != 3 || m.Section().Node.ID != s.b.ID || n.closedOff() {
+			t.Fatalf("removed %v, version %d, section of %v, closed off %v", m.Removed(), m.Map().Header().Version, m.Section().Node.ID, n.closedOff())
 		}
 		// One back-in-space line, with the map's version.
 		if got := out.String(); !strings.Contains(got, "removed from space") ||
@@ -259,7 +259,7 @@ func TestARemovedNodeWaitsForAMapWithIt(t *testing.T) {
 		}
 
 		// Stopping while waiting is a clean stop.
-		n.state.Removed = true
+		n.member = member(t, n.state.Map, s.b, false, everything)
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
 		if n.awaitSection(ctx, maps) {

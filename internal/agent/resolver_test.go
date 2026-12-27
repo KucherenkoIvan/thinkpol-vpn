@@ -19,6 +19,7 @@ import (
 
 	mdns "github.com/miekg/dns"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/logring"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/supervisor"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
@@ -163,7 +164,7 @@ func TestParseUpstream(t *testing.T) {
 // worker's egress; with dns_upstream, the configured ones. The uplink
 // here carries neither family, so the static order stands.
 func TestAWorkerResolvesThroughTheDefaultPublicUpstreams(t *testing.T) {
-	s := &serverSpaces{dns: true, follow: mapFollower{log: slog.New(slog.DiscardHandler)}}
+	s := &serverSpaces{dns: true, member: resolving(t, false)}
 	want := []netip.AddrPort{
 		netip.MustParseAddrPort("9.9.9.9:53"),
 		netip.MustParseAddrPort("1.1.1.1:53"),
@@ -207,12 +208,18 @@ func TestTheDefaultUpstreamsFollowTheUplinkFamily(t *testing.T) {
 		{"no uplink", supervisor.EgressInfo{Err: "no default route"}, static},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			s := &serverSpaces{dns: true, follow: mapFollower{log: slog.New(slog.DiscardHandler)}}
+			s := &serverSpaces{dns: true, member: resolving(t, false)}
 			if got := s.workerUpstreams(tc.egress); !slices.Equal(got, tc.want) {
 				t.Fatalf("%s: %v, want %v", tc.name, got, tc.want)
 			}
 		})
 	}
+}
+
+// resolving is a server's membership, an exit's with egress.
+func resolving(t *testing.T, egress bool) *domain.Membership {
+	s := newTestSpace(t)
+	return member(t, s.verified(t, 1), s.a, true, everything, func(sec *netmap.Section) { sec.Node.Egress = egress })
 }
 
 // exitSpaces is a serverSpaces of an exit (a server whose section allows
@@ -222,8 +229,7 @@ func exitSpaces(t *testing.T, ups ...netip.AddrPort) (*serverSpaces, *bytes.Buff
 	t.Helper()
 	var buf bytes.Buffer
 	// A server serving its map: its health is the upstreams'.
-	s := &serverSpaces{dns: true, report: &report{isolation: supervisor.IsolationContainer, serverRunning: true, serving: true}, dnsUpstreams: ups}
-	s.follow.section.Node.Egress = true
+	s := &serverSpaces{dns: true, report: &report{isolation: supervisor.IsolationContainer, conn: ConnectionServing}, member: resolving(t, true), dnsUpstreams: ups}
 	s.log = slog.New(slog.NewTextHandler(&buf, nil))
 	return s, &buf
 }
@@ -246,15 +252,9 @@ func TestAWorkerWithEveryUpstreamRefusedHasNone(t *testing.T) {
 	// asks the host's resolvers, not even with no upstream of its own.
 	// The resolver is built the way serveSpace builds one, from the
 	// worker config's DNSUpstreams (workerUpstreams' result).
-	sp := newTestSpace(t)
-	section, err := openSection(sp.verified(t, 1), sp.a)
-	if err != nil {
-		t.Fatal(err)
-	}
-	section.Node.Egress = true // an exit's worker: the resolver warns
 	// A worker has no Device: the host's resolvers aren't there to ask.
 	r := &runner{dp: DataPlane{DNS: true, DNSUpstreams: ups, ClosedOff: true, Log: s.log},
-		follow: mapFollower{section: section}}
+		member: s.member}
 	if res := r.newResolver(); res == nil {
 		t.Fatal("no resolver")
 	}
@@ -275,10 +275,8 @@ func TestAWorkerWithEveryUpstreamRefusedHasNone(t *testing.T) {
 // own overlay addresses (where its resolver listens).
 func TestADeviceWithNoUpstreamFallsBackToTheSystemResolvers(t *testing.T) {
 	sp := newTestSpace(t)
-	section, err := openSection(sp.verified(t, 1), sp.b)
-	if err != nil {
-		t.Fatal(err)
-	}
+	m := member(t, sp.verified(t, 1), sp.b, false, everything)
+	section := m.Section()
 	var excluded []netip.Addr
 	var buf bytes.Buffer
 	system := []netip.Addr{netip.MustParseAddr("192.0.2.53")}
@@ -287,7 +285,7 @@ func TestADeviceWithNoUpstreamFallsBackToTheSystemResolvers(t *testing.T) {
 			excluded = exclude
 			return system, nil
 		}},
-	}, follow: mapFollower{section: section}}
+	}, member: m}
 	if res := r.newResolver(); res == nil {
 		t.Fatal("no resolver")
 	}
@@ -389,7 +387,7 @@ func TestAnUpstreamTheEgressRefusesIsNotAskedAndNamed(t *testing.T) {
 // resolver still gets none of them.
 func TestAServerWithoutEgressReportsNoRefusedUpstreams(t *testing.T) {
 	var buf bytes.Buffer
-	s := &serverSpaces{dns: true, report: &report{isolation: supervisor.IsolationContainer},
+	s := &serverSpaces{dns: true, report: &report{isolation: supervisor.IsolationContainer}, member: resolving(t, false),
 		dnsUpstreams: []netip.AddrPort{netip.MustParseAddrPort("192.168.1.53:53"), netip.MustParseAddrPort("9.9.9.9:53")}}
 	s.log = slog.New(slog.NewTextHandler(&buf, nil))
 	if got := s.workerUpstreams(supervisor.EgressInfo{}); !slices.Equal(got, []netip.AddrPort{netip.MustParseAddrPort("9.9.9.9:53")}) {
@@ -415,7 +413,7 @@ func TestAnExitLosingEgressReportsNothingFurther(t *testing.T) {
 		t.Fatalf("the exit's status: %d", st.DNSUpstreamsRefused)
 	}
 
-	s.follow.section.Node.Egress = false
+	s.member = resolving(t, false)
 	if got := s.workerUpstreams(supervisor.EgressInfo{}); got != nil {
 		t.Fatalf("the non-exit kept: %v", got)
 	}
@@ -423,7 +421,7 @@ func TestAnExitLosingEgressReportsNothingFurther(t *testing.T) {
 		t.Fatalf("the non-exit's status says refused upstreams: %+v", st.Health())
 	}
 
-	s.follow.section.Node.Egress = true
+	s.member = resolving(t, true)
 	if got := s.workerUpstreams(supervisor.EgressInfo{}); got != nil {
 		t.Fatalf("an exit again kept: %v", got)
 	}
@@ -862,19 +860,14 @@ func freePort(t *testing.T) uint16 {
 func TestTheResolverAsksTheLatestUpstreams(t *testing.T) {
 	x := startTestUpstream(t, netip.MustParseAddr("192.0.2.10"))
 	y := startTestUpstream(t, netip.MustParseAddr("192.0.2.11"))
-	s := newTestSpace(t)
-	section, err := openSection(s.verified(t, 1), s.a)
-	if err != nil {
-		t.Fatal(err)
-	}
 	logs := logring.New(1 << 20)
 	// Unbuffered: a send returns once the loop took it, and a second
 	// one once the loop is done with the first.
 	changed := make(chan []netip.AddrPort)
 	r := &runner{
 		dp: DataPlane{DNS: true, DNSUpstreams: []netip.AddrPort{x.address}, tuning: tuning{dnsPort: freePort(t)}, dnsUpstreams: changed,
-			Log: slog.New(slog.NewTextHandler(logs, nil)), Inbound: nilInbound{}, conn: &connection{}},
-		follow: mapFollower{cur: s.verified(t, 1), section: section},
+			Log: slog.New(slog.NewTextHandler(logs, nil)), Inbound: nilInbound{}},
+		member: resolving(t, false), conn: domain.NewConnection(false, false),
 	}
 	r.resolver = r.newResolver()
 	r.resolver.Update(dns.Config{Listen: []netip.Addr{netip.MustParseAddr("127.0.0.1")}, Clients: []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")}})
@@ -1012,14 +1005,10 @@ func TestAConfiguredUpstreamIsNoProblem(t *testing.T) {
 // config gives it one (setUpstreams): read from the resolver itself.
 func TestALaterConfigsUpstreamClearsNoUpstream(t *testing.T) {
 	s := newTestSpace(t)
-	section, err := openSection(s.verified(t, 1), s.a)
-	if err != nil {
-		t.Fatal(err)
-	}
 	r := &runner{
 		dp: DataPlane{DNS: true, tuning: tuning{dnsPort: freePort(t)}, Log: slog.New(slog.DiscardHandler),
 			Device: &DeviceHost{SystemUpstreams: func([]netip.Addr) ([]netip.Addr, error) { return nil, nil }}},
-		follow: mapFollower{cur: s.verified(t, 1), section: section},
+		member: member(t, s.verified(t, 1), s.b, false, everything),
 	}
 	r.resolver = r.newResolver()
 	t.Cleanup(func() { _ = r.resolver.Close() })

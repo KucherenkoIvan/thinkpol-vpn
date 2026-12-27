@@ -27,7 +27,7 @@ func (dp *DataPlane) inWorker() bool { return dp.Device == nil }
 func (r *runner) newResolver() *dns.Server {
 	upstreams := r.dp.DNSUpstreams
 	if len(upstreams) == 0 && r.dp.Device != nil {
-		own := []netip.Addr{r.follow.section.Node.IPv4, r.follow.section.Node.IPv6}
+		own := []netip.Addr{r.member.Section().Node.IPv4, r.member.Section().Node.IPv6}
 		host, err := r.dp.Device.SystemUpstreams(own)
 		r.upstreamsUnknown.Store(err != nil)
 		if err != nil {
@@ -43,7 +43,7 @@ func (r *runner) newResolver() *dns.Server {
 			// workerUpstreams; no node asks a non-exit's resolver, so it says
 			// this at debug.
 			say := r.dp.Log.Warn
-			if !r.follow.section.Node.Egress {
+			if !r.member.Section().Node.Egress {
 				say = r.dp.Log.Debug
 			}
 			say("DNS: no upstream to ask: the egress refuses every configured one; tunnel-bound names won't resolve")
@@ -53,7 +53,7 @@ func (r *runner) newResolver() *dns.Server {
 	}
 	r.upstreams = slices.Clone(upstreams)
 	o := dns.Options{Upstreams: upstreams, Port: r.dp.tuning.dnsPort, Log: r.dp.Log}
-	if !r.follow.closedOff {
+	if !r.member.ClosedOff() {
 		// Queries to exit nodes leave through the TUN only, never around it.
 		o.TunnelControl = dns.BindToInterface(r.tun)
 	}
@@ -162,12 +162,12 @@ func (r *runner) systemConfig() (dns.SystemConfig, bool) {
 	if r.dp.Device == nil || r.resolver == nil {
 		return dns.SystemConfig{}, false
 	}
-	c := dns.SystemConfig{Interface: r.tun, Servers: []netip.Addr{r.follow.section.Node.IPv4}, Log: r.dp.Log}
+	c := dns.SystemConfig{Interface: r.tun, Servers: []netip.Addr{r.member.Section().Node.IPv4}, Log: r.dp.Log}
 	if r.engine.Status().IPv6 {
-		c.Servers = append(c.Servers, r.follow.section.Node.IPv6)
+		c.Servers = append(c.Servers, r.member.Section().Node.IPv6)
 	}
-	if netmap.CheckLabel(r.follow.section.SpaceName) == nil {
-		c.Search = netmap.Zones(r.follow.section.SpaceName)
+	if netmap.CheckLabel(r.member.Section().SpaceName) == nil {
+		c.Search = netmap.Zones(r.member.Section().SpaceName)
 	}
 	if r.guard.supplemental {
 		if len(c.Search) == 0 {
@@ -178,7 +178,7 @@ func (r *runner) systemConfig() (dns.SystemConfig, bool) {
 		c.Search, c.Routed = c.Search[:1], c.Search[1:]
 	}
 	if len(r.dp.DNSUpstreams) == 0 {
-		srv, own, log := r.resolver, []netip.Addr{r.follow.section.Node.IPv4, r.follow.section.Node.IPv6}, r.dp.Log
+		srv, own, log := r.resolver, []netip.Addr{r.member.Section().Node.IPv4, r.member.Section().Node.IPv6}, r.dp.Log
 		routes, unknown := r.routes, &r.upstreamsUnknown
 		c.UpstreamsUnknown = unknown.Load()
 		c.Upstreams = func(host []netip.Addr) {
@@ -322,7 +322,7 @@ func (s *serverSpaces) workerUpstreams(e supervisor.EgressInfo) []netip.AddrPort
 		}
 		out = append(out, a)
 	}
-	if !s.follow.section.Node.Egress {
+	if !s.member.Section().Node.Egress {
 		// Forgotten, so a map that makes the node an exit node reports from
 		// scratch.
 		s.refusedLogged = nil

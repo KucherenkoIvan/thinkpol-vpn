@@ -391,8 +391,8 @@ func TestDNSCausesReachStatusDiagAndCLI(t *testing.T) {
 // peer's name is the map's.
 func TestTheStatusNamesWhatTheConfigDoesNotAllow(t *testing.T) {
 	st := agent.Status{Isolation: supervisor.IsolationContainer, Connection: agent.ConnectionServing, Rejected: []agent.Rejected{
-		{What: "relay", Why: agent.ProblemSwitchNotAllowed},
-		{What: "link to evil\x1b over udp", Why: agent.ProblemTransportNotAllowed}, {What: "udp listener", Why: agent.ProblemTransportNotAllowed},
+		{What: "relay", Why: "switch_not_allowed"},
+		{What: "link to evil\x1b over udp", Why: "transport_not_allowed"}, {What: "udp listener", Why: "transport_not_allowed"},
 	}, Plugins: []agent.PluginStatus{{Transport: "pigeon", Down: program.Exited}, {Transport: "raven", Running: true}}}
 	out := statusProto(st, "")
 	var text, js bytes.Buffer

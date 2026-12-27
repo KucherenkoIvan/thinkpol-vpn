@@ -63,11 +63,6 @@ type State struct {
 	Trust   netmap.Trust
 	Map     *netmap.Map
 	Section netmap.Section
-	// rejected is what Prepare cut from Section (Allowed.narrow); LoadState
-	// cuts nothing.
-	rejected []Rejected
-	// mismatch is Prepare's too (isolationMismatch).
-	mismatch bool
 	// mapFile is what was read at MapPath, for noticing a change.
 	MapPath string
 	mapFile os.FileInfo
@@ -198,21 +193,6 @@ func samePath(a, b string) bool {
 	a, errA := filepath.Abs(a)
 	b, errB := filepath.Abs(b)
 	return errA == nil && errB == nil && a == b
-}
-
-// openSection's ErrNotRecipient means the node was removed from the space.
-func openSection(m *netmap.Map, keys NodeKeys) (netmap.Section, error) {
-	s, err := m.Open(keys.Map)
-	if errors.Is(err, netmap.ErrNotRecipient) {
-		return netmap.Section{}, fmt.Errorf("map version %d has no section for this node's key: %w", m.Header().Version, err)
-	}
-	if err != nil {
-		return netmap.Section{}, fmt.Errorf("map version %d: %w", m.Header().Version, err)
-	}
-	if s.Node.ID != keys.ID {
-		return netmap.Section{}, fmt.Errorf("map version %d: the section for this node's key is node %v's, the key file says %v", m.Header().Version, s.Node.ID, keys.ID)
-	}
-	return s, nil
 }
 
 // readMap checks the map file and its directory as any other place's.
