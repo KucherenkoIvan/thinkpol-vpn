@@ -228,6 +228,7 @@ func (r resolvedConfig) applyTo(cfg *Config) error {
 		return err
 	}
 	cfg.FailClosedAfterCrash = r.Device.FailClosedAfterCrash
+	cfg.RedialInterval = time.Duration(r.LinkRedialIntervalMS) * time.Millisecond
 	cfg.LinkOptions = map[string]path.LinkOptions{}
 	for name, t := range r.Transports {
 		cfg.LinkOptions[name] = path.LinkOptions{

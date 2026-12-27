@@ -170,7 +170,7 @@ func TestEveryConfigKeyHasAFlagAndADefault(t *testing.T) {
 	for name := range flags {
 		t.Errorf("flag -%s is no key's", name)
 	}
-	if len(keys) != 29 { // the note's table, each transport's keys counted per transport
+	if len(keys) != 30 { // the note's table, each transport's keys counted per transport
 		t.Errorf("only %d keys walked", len(keys))
 	}
 	// Every default parses (defaultFileConfig panics on one that doesn't)
@@ -266,6 +266,28 @@ func TestATransportsRedialIsThePathLayers(t *testing.T) {
 	} {
 		if got := mustResolve(t, tc.file, tc.args...).LinkOptions["reality"].LossRedial; got != tc.want {
 			t.Errorf("%s: %+v, want %+v", name, got, tc.want)
+		}
+	}
+}
+
+// link_redial_interval_ms is 0 unless set, on devices and servers, and at most an hour.
+func TestTheLinkRedialInterval(t *testing.T) {
+	const device, server = `{"mode": "tunnel", "transports": {"udp": {}}%s}`, `{"mode": "server", "server": {"relay": {}}, "transports": {"udp": {}}%s}`
+	for _, file := range []string{device, server} {
+		for set, want := range map[string]time.Duration{
+			``:                                     0,
+			`, "link_redial_interval_ms": 0`:       0,
+			`, "link_redial_interval_ms": 1500`:    1500 * time.Millisecond,
+			`, "link_redial_interval_ms": 3600000`: time.Hour,
+		} {
+			if got := mustResolve(t, fmt.Sprintf(file, set)).RedialInterval; got != want {
+				t.Errorf("%q: %v, want %v", set, got, want)
+			}
+		}
+		for _, bad := range []string{"-1", "3600001", "0.5", `"1m"`} {
+			if _, err := resolve(t, fmt.Sprintf(file, `, "link_redial_interval_ms": `+bad)); err == nil || !strings.Contains(err.Error(), `key "link_redial_interval_ms"`) {
+				t.Errorf("%s: %v, want it refused", bad, err)
+			}
 		}
 	}
 }

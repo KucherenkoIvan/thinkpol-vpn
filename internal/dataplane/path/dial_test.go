@@ -683,3 +683,104 @@ func TestDialsAreSpread(t *testing.T) {
 		})
 	})
 }
+
+// With a RedialInterval an endpoint is dialed no more often than that, spread,
+// and soon after it is over, whatever became of its last dial. Each endpoint has
+// its own, so the other one takes over at once.
+func TestRedialsKeepTheInterval(t *testing.T) {
+	const interval = 10 * time.Minute
+	run := func(t *testing.T, silent, dies func(addr string) bool) (first, second []dialedLink) {
+		inBubble(t, memory.Stream, func(t *testing.T, f *fabric) {
+			f.opts.RedialInterval = interval
+			f.verdict = func(_, addr string, _ int) transport.Report {
+				if dies(addr) {
+					return transport.Report{Health: transport.Down}
+				}
+				return transport.Report{}
+			}
+			f.add("A", "B")
+			f.dialEndpoints("A", "B", "one", "other")
+			for _, addr := range []string{"B/0", "B/1"} {
+				f.silence("A", addr, silent(addr))
+			}
+			pass(5 * time.Hour)
+			first, second = f.dials("A", "B/0"), f.dials("A", "B/1")
+		})
+		return first, second
+	}
+	keeps := func(t *testing.T, dials []dialedLink) {
+		t.Helper()
+		waits := map[time.Duration]bool{}
+		for i := range dials[1:] {
+			wait := dials[i+1].at.Sub(dials[i].at)
+			waits[wait.Round(time.Second)] = true
+			if wait < interval || wait > interval*5/4+20*time.Second {
+				t.Errorf("dial %d came %v after the one before", i+1, wait)
+			}
+		}
+		if len(dials) < 20 || len(waits) < 10 {
+			t.Errorf("%d dials in 5 hours, %d different waits", len(dials), len(waits))
+		}
+	}
+	none, all := func(string) bool { return false }, func(string) bool { return true }
+	preferred := func(addr string) bool { return addr == "B/0" }
+
+	t.Run("links that die", func(t *testing.T) {
+		first, second := run(t, none, all)
+		keeps(t, first)
+		keeps(t, second)
+		if took := second[0].at.Sub(first[0].at); took > 5*time.Second {
+			t.Errorf("the other endpoint dialed %v after the first", took)
+		}
+	})
+	t.Run("a silent machine", func(t *testing.T) {
+		first, second := run(t, all, none)
+		keeps(t, first)
+		keeps(t, second)
+		if took := second[0].at.Sub(first[0].at); took > 10*time.Second {
+			t.Errorf("the other endpoint dialed %v after the first", took)
+		}
+	})
+	t.Run("a preferred endpoint that dies", func(t *testing.T) {
+		first, second := run(t, none, preferred)
+		keeps(t, first)
+		keeps(t, second)
+		for i, d := range second {
+			if took := d.at.Sub(first[i].at); took < 0 || took > 20*time.Second {
+				t.Errorf("the fallback dialed %v after the preferred endpoint, want as soon as that died", took)
+			}
+		}
+	})
+	t.Run("a silent preferred endpoint", func(t *testing.T) {
+		first, second := run(t, preferred, none)
+		keeps(t, first)
+		if len(second) != 1 {
+			t.Errorf("%d dials of the fallback, want 1", len(second))
+		}
+	})
+}
+
+// The RedialInterval counts from the dial, so a link that outlived it is redialed
+// at once, and it doesn't hold back the replacement of a degraded one.
+func TestTheRedialIntervalHoldsNothingElseBack(t *testing.T) {
+	inBubble(t, memory.Stream, func(t *testing.T, f *fabric) {
+		var degraded atomic.Bool
+		f.verdict = func(string, string, int) transport.Report {
+			if degraded.Load() {
+				return lossy
+			}
+			return transport.Report{}
+		}
+		f.opts.RedialInterval = time.Hour
+		f.add("A", "B")
+		f.dialEndpoints("A", "B", "one")
+		pass(2 * time.Hour)
+		f.cut("A", "B/0")
+		synctest.Wait()
+		if took := f.until("up again", func() bool { return f.isUp("A", "B") }); took > time.Second {
+			t.Errorf("up again after %v, want within a second", took)
+		}
+		degraded.Store(true)
+		f.until("replaced", func() bool { s, _ := f.neighbor("A", "B"); return s.Redials == 1 && s.Up })
+	})
+}

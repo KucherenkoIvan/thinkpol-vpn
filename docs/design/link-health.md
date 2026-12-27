@@ -42,7 +42,8 @@ One loop per neighbour, on the dialing end:
 - **An endpoint that failed cools down** for 2 s, doubled for each failure in a row, up to 5 minutes, spread ±25 %. A failure is a dial that failed while another connection carried, or a connection that closed; an endpoint whose connection carried for 5 minutes starts over. So a censor that lets a connection up and kills it under traffic can't keep the link swinging.
 - **A new connection isn't compared with the old one.** If it is as lossy, it stays until the next try (RR73). If it closes in that time, the old one, still open, carries on.
 - **Known limit: a connection that moved on to an endpoint of its own transport stays there** until it dies. Going back can't be make before break: a `udp` listener keeps one link per credential.
-- A map edit that changes the neighbour's endpoints reconnects, and starts the cooldowns and counts over.
+- **`link_redial_interval_ms` caps how often an endpoint is dialed** (0, no cap, by default): at most once in that time, counted from the start of its last dial, also when nothing carries. Each endpoint has its own count, so another one takes over at once. The cost of a large value: once every endpoint had its dial, there is no link to that machine until the first one's time is over. Going back to an earlier endpoint also waits until the one in use may be dialed again, or nothing could take over if the earlier one died. Replacing a `degraded` connection doesn't wait.
+- A map edit that changes the neighbour's endpoints reconnects, and starts the cooldowns, intervals and counts over.
 
 ## Configuration
 
@@ -50,6 +51,7 @@ In `config.json` only; nothing of it is in the map. Core checks the file down to
 
 | Key | Type | Example | Default | Bounds, notes |
 |---|---|---|---|---|
+| `link_redial_interval_ms` | int | `600000` | `0` | 0 to 3600000 ([configuration](configuration.md#configjson)) |
 | `transports.<name>.redial` | `"off"` or object | `"off"` | `{ "min_wait": "2m", "max_attempts_h": 4 }` | `reality` alone reports `degraded` |
 | `….redial.min_wait` | duration | `"5m"` | `"2m"` | 10 s to 1 h |
 | `….redial.max_attempts_h` | int | `2` | `4` | 1 to 60, per neighbour |
