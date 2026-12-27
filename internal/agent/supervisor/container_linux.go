@@ -376,11 +376,7 @@ func buildContainerTable(st containerState) error {
 	add(workerOut, all(linkExact(expr.MetaKeyOIFNAME, "lo"), accept())...)
 	add(workerOut, all(toSpace, accept())...)
 	addFlowCap(add, workerOut, st.maxFlows)
-	if st.uplink != "" {
-		for _, d := range st.learned {
-			add(workerOut, all(linkExact(expr.MetaKeyOIFNAME, st.uplink), dialMatch(d), accept())...)
-		}
-	}
+	st.addLearned(add, workerOut)
 	addRefusals(add, workerOut, workerAccept, st.egressAllowed, egressBlocked)
 	st.addAccepts(add, spaceAccept, workerAccept)
 	if len(st.programs) > 0 {
@@ -399,6 +395,16 @@ func buildContainerTable(st containerState) error {
 		return fmt.Errorf("nftables: the container's table: %w", err)
 	}
 	return nil
+}
+
+// addLearned come before the refusals: a provider's inner networks are among those.
+func (st *containerState) addLearned(add func(*nftables.Chain, ...expr.Any), worker *nftables.Chain) {
+	if st.uplink == "" {
+		return
+	}
+	for _, d := range st.learned {
+		add(worker, all(linkExact(expr.MetaKeyOIFNAME, st.uplink), dialMatch(d), accept())...)
+	}
 }
 
 // addAccepts are the last two chains: what the space forwards and what the worker sends.

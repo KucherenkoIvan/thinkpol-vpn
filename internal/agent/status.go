@@ -313,12 +313,7 @@ func (p *report) lastRunTrace() LastRun {
 // statusWith takes the engine's status if it was read already (nil: read it now).
 func (p *report) statusWith(dp *dataplane.Status) Status {
 	s := Status{Mode: p.mode, Space: p.space, MapVersion: p.version, MapsRefused: p.mapsRefused, Removed: p.removed, ModeMismatch: p.mismatch, LeftOut: p.leftOut, Programs: p.allPrograms(), NoEndpoint: p.noEndpoint, Retrying: p.retrying, Listeners: p.listeners, DNSUpstreamsRefused: p.dnsUpstreamsRefused,
-		LastRunCrashed: p.lastRun.Crashed(), LastRunUnreadable: p.lastRun.Unreadable != "", SpaceName: p.section.SpaceName}
-	for _, l := range p.section.Links {
-		if onlyDirect(l) {
-			s.onlyDirect = append(s.onlyDirect, path.NodeID(l.Peer))
-		}
-	}
+		LastRunCrashed: p.lastRun.Crashed(), LastRunUnreadable: p.lastRun.Unreadable != "", SpaceName: p.section.SpaceName, onlyDirect: onlyDirectPeers(p.section.Links)}
 	shown, section := p.chosen, p.inUse()
 	if p.mode != ModeServer {
 		s.ConnectOnBoot, s.Relays = p.connectOnBoot, relays(withPicked(section, p.transports), p.transports)

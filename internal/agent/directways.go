@@ -19,6 +19,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/firewall"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/ifbind"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/netcfg"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/direct"
@@ -173,6 +174,15 @@ func hasDirect(l netmap.Link) bool { return slices.ContainsFunc(l.Endpoints, isD
 // onlyDirect: the link may well never open, and its traffic has another path.
 func onlyDirect(l netmap.Link) bool {
 	return hasDirect(l) && !slices.ContainsFunc(l.Endpoints, func(e netmap.Endpoint) bool { return !isDirect(e) })
+}
+
+func onlyDirectPeers(links []netmap.Link) (out []path.NodeID) {
+	for _, l := range links {
+		if onlyDirect(l) {
+			out = append(out, path.NodeID(l.Peer))
+		}
+	}
+	return out
 }
 
 // changed is nil where the runner has nothing to put in place.
