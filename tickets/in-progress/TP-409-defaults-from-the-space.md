@@ -8,8 +8,8 @@ repo: thinkpol-vpn
 size: M
 depends_on: [TP-385]
 refs: [docs/design/configuration.md#defaults-from-the-space]
-owner: ""
-branch: ""
+owner: agent-defaults
+branch: tp-409-space-defaults
 ---
 
 ## Goal
@@ -34,3 +34,4 @@ In the lab, a map with a default turns a device's kill switch on where nobody ch
 ## Log
 - 2026-12-27 created in backlog, the owner approved the design
 - 2026-12-28 decision added: new config files leave out what nobody asked for
+- 2026-12-28 backlog → in-progress — owner: agent-defaults, branch: tp-409-space-defaults
