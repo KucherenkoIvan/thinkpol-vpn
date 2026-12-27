@@ -5,6 +5,8 @@ import (
 	"encoding/binary"
 	"slices"
 	"time"
+
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path/decide"
 )
 
 const (
@@ -12,9 +14,6 @@ const (
 	// and its shortest trip counts: one lost or slow answer decides nothing.
 	measureRounds = 5
 	measureEvery  = 400 * time.Millisecond
-	// The fastest hop goes first if its trip is shorter than the first one's by a
-	// fifth and by fasterBy.
-	fasterBy = 20 * time.Millisecond
 )
 
 // measuring finds the fastest first hop to a peer. Under hopChoice.mu.
@@ -40,8 +39,8 @@ func (ps *peerState) measure(n *Node, now int64) {
 	if m.trips == nil {
 		working, newest := 0, int64(0)
 		for _, c := range ps.cands {
-			if c.works() {
-				working, newest = working+1, max(newest, now-int64(c.upFor))
+			if c.Works() {
+				working, newest = working+1, max(newest, now-int64(c.UpFor))
 			}
 		}
 		if working < 2 || newest <= m.began {
@@ -58,36 +57,18 @@ func (ps *peerState) measure(n *Node, now int64) {
 	}
 	m.rounds++
 	for _, c := range ps.cands {
-		if l := n.upLink(c.hop); l != nil && c.works() {
-			l.send(pathProbe(header{hopLimit: n.opts.HopLimit, dst: ps.to, src: n.id}, m.token+uint64(now-m.began), c.hop)) //nolint:gosec // now is later
+		if l := n.upLink(c.Hop); l != nil && c.Works() {
+			l.send(pathProbe(header{hopLimit: n.opts.HopLimit, dst: ps.to, src: n.id}, m.token+uint64(now-m.began), c.Hop)) //nolint:gosec // now is later
 		}
 	}
 }
 
 func (ps *peerState) judge(n *Node, now int64) {
-	var first, best NodeID
-	var limit int64
-	settled := false
-	for _, c := range ps.cands {
-		trip, ok := ps.trips[c.hop]
-		settled = settled || c.hop == ps.current && c.upFor >= n.opts.HoldDown
-		switch {
-		case !c.works():
-		case first == NodeID{}:
-			if !ok {
-				return // nothing to compare with: if it broke, failover sees to it
-			}
-			first, best, limit = c.hop, c.hop, trip-max(trip/5, int64(fasterBy))
-		case ok && trip < limit:
-			best, limit = c.hop, trip
-		}
-	}
-	// Back to the first is failover's, after the hold-down, unless the links have
-	// just come up and another was sooner.
-	prev := ps.current
-	if best == first && (best == prev || settled) {
+	best, move := decide.Fastest(n.opts.HoldDown, ps.current, ps.cands, ps.trips)
+	if !move {
 		return
 	}
+	prev := ps.current
 	ps.best = best
 	ps.setHops(withFirst(*ps.hops.Load(), best))
 	ps.use(n, best, now)

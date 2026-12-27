@@ -296,7 +296,7 @@ func (n *Node) SetVersion(v uint64) {
 	for _, nb := range n.neighbors {
 		for _, l := range nb.all() {
 			l.lmu.Lock()
-			l.lv.untoldSince = n.now()
+			l.lv.UntoldSince = n.now()
 			l.lmu.Unlock()
 		}
 	}
@@ -812,15 +812,15 @@ func (n *Node) Neighbors() []NeighborStatus {
 	for _, nb := range nbs {
 		c := n.candidate(nb.id, now)
 		d, dialed := dialing[nb.id]
-		st := NeighborStatus{Node: nb.id, Up: c.up, UpFor: c.upFor, Dialed: dialed, Links: nb.status(now)}
+		st := NeighborStatus{Node: nb.id, Up: c.Up, UpFor: c.UpFor, Dialed: dialed, Links: nb.status(now)}
 		if l, _ := nb.pick(); l != nil {
 			st.RTT = time.Duration(l.rtt.Load())
 		}
 		if dialed {
 			st.Redials = d.redials.Load()
 		}
-		if c.up {
-			st.UpSince = n.wall(now - int64(c.upFor))
+		if c.Up {
+			st.UpSince = n.wall(now - int64(c.UpFor))
 		}
 		out = append(out, st)
 		delete(dialing, nb.id)

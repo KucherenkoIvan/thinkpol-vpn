@@ -2,7 +2,9 @@
 // conn.Bind that gives WireGuard one stable endpoint per peer and picks
 // between the peer's candidate paths underneath, and the relay that moves
 // other nodes' packets along. It opens no socket (a lint rule holds it to
-// that); everything travels over transport links to adjacent nodes.
+// that); everything travels over transport links to adjacent nodes. What it
+// decides (when a link is dead, which endpoint is dialed next, which hop a packet
+// takes) is in the package decide, apart from the locks, timers and sending.
 //
 // # Destination routing
 //
@@ -189,7 +191,7 @@
 //
 // Links don't report liveness: a datagram link whose far end died just goes
 // quiet. docs/design/path-liveness.md sets out the rules and their bounds;
-// liveness.go is them. Every frame carries a per-link seq and the newest
+// decide.Liveness is them. Every frame carries a per-link seq and the newest
 // seq read from the far end (its ack), serial numbers inside the seal
 // (frame.go). An answer is a frame whose ack is newer than any before or
 // covers the latest frame written: proof that the far end reads this end.
@@ -271,7 +273,7 @@
 //
 // # Switching
 //
-// One loop per dialed neighbor (dial.go; the decisions are in
+// One loop per dialed neighbor (dial.go; the decisions are decide.Endpoints and
 // docs/design/link-health.md) holds the link that carries its traffic:
 //
 //   - The link closed, or its transport reports it down ([transport.Link]
@@ -352,7 +354,7 @@
 // packet: they would arrive out of order, which TCP handles badly.
 //
 // One rule picks among a peer's first hops and among a relay's next hops
-// (selectHop): stay on the current one while it works; else take the first
+// (decide.Hop): stay on the current one while it works; else take the first
 // that works; go back to an earlier one once its link has been up for
 // [Options.HoldDown] (20 s by default) and nothing says the destination is out
 // of reach through it. A hop works while its link is up and it hasn't failed
