@@ -1,0 +1,88 @@
+# Glossary
+
+One word has one meaning, in the code, the commands, the apps and the docs (owner, 2026-12-27). The last column is what the thing isn't called. Code that says otherwise is renamed in TP-383.
+
+A new business word enters this page in the commit that brings it into the code. A second word for a thing, or a second meaning of a word, is a review finding.
+
+## The space
+
+| Word | Means | Not |
+|---|---|---|
+| **Space** | an isolated network with its own admin, members, nodes, rules, addresses and signing key | mesh, organization |
+| **Machine** | any computer, phone or rented server, in a space or not | |
+| **Node** | a machine that is part of a space, whatever its role | |
+| **Ingress**, **relay**, **egress** | what a node may do for others: let nodes in, pass on their traffic, let it out to the internet | |
+| **Kind** | *device* (a member uses the space from it) or *server* (it only works for others). Whether the kind stays beside what a node may do is open | mode |
+| **Admin** | runs a space and holds its signing key | operator, administrator |
+| **Member** | uses a space from their nodes | user |
+| **Node's owner** | whose machine it is; may lend it to a space | operator |
+| **User** | only an account on a computer | member |
+| **Admin app** | the program an admin builds and publishes the map with | controller, control plane |
+| **Map** | the space's whole configuration, signed by its admin | network map |
+| **Section** | the part of the map sealed for one node, the only one it can read | |
+
+## How traffic goes
+
+| Word | Means | Not |
+|---|---|---|
+| **Overlay** | the space's own WireGuard network: its addresses, and who reaches whom. In the admin app, the layer where it is configured | a mode |
+| **Chain** | an ordered list of hops that internet traffic takes through the space | route |
+| **Hop**, **hop group** | one step of a chain; nodes that can stand in for each other there | |
+| **Entry node** | the node of a space that another connects to first | entry server |
+| **Exit node** | the last node of a chain, where traffic reaches the internet | exit server |
+| **Exit** | what a member picks to leave by: a chain, by its name | the node at its end |
+| **Path** | the way from one node to another inside the space, over one link or several | |
+| **Rule** | `match -> action`, for an address or a name. The actions are a chain, *direct* and *block* | policy |
+| **Direct** | around the space, by the ordinary internet | `p2p` |
+| **List** | a set of addresses or sites with a name, such as a country's | geo database |
+
+## Between two nodes
+
+| Word | Means | Not |
+|---|---|---|
+| **Link** | the connection between two neighbors | a join link |
+| **Neighbor** | a node there is a link to | peer |
+| **Peer** | a node encrypted traffic is exchanged with, however many nodes lie between | neighbor |
+| **Transport** | how a link looks on the wire: `udp`, `reality`, `p2p`, or a plugin's | protocol |
+| **`p2p`** | the transport between two nodes behind home routers, with no node between them | direct |
+| **Fallback** | a transport used only while the others fail | |
+| **Plugin** | a transport that comes as a program of its own. *Program* is only the file it runs from | |
+| **Endpoint** | the address and transport a link is dialed at | |
+| **Camouflage** | the ordinary site that strangers see at a node's address | decoy |
+
+## A member's node
+
+| Word | Means | Not |
+|---|---|---|
+| **Service** | thinkpol running in the background; the app and the command only talk to it | daemon |
+| **Mode** | what the service takes into the space: `tunnel`, the internet too, or `lan`, only what goes to the space's nodes | network, overlay |
+| **Local network** | the network around the machine: printer, router | LAN |
+| **Split tunnel** | which internet traffic goes into the space in mode `tunnel`: what the space's rules say, everything, or all but domestic | |
+| **Kill switch** | while it is on and the node isn't connected, nothing leaves the machine but thinkpol's own traffic to the space | leak guard |
+| **Leak guard** | while the node is connected, no program gets around the tunnel | kill switch |
+| **Connect**, **disconnect** | turn the connection on and off; the service keeps running | start, quit |
+| **Start**, **quit** | start and end the service; quit turns the kill switch off first | connect, disconnect |
+
+## Joining and the map
+
+| Word | Means | Not |
+|---|---|---|
+| **Invite** | an admin's offer for one machine, with an end date | join link |
+| **Join link** | the text of an invite, `thinkpol://join/…` | link |
+| **Join request** | what a machine sends to join, with the switches *tunnel* and *lan*, named as the modes | request |
+| **Join code** | the six digits both sides compare | code |
+| **Declined** | what the admin said to a join request | rejected |
+| **Rejected** | parts of a map a node doesn't run, because its own `config.json` doesn't allow them | left out, declined |
+| **Removed** | the newest map has no section for this node | |
+| **Place** | the seat an invite keeps in the map until a machine takes it | a position on the canvas |
+| **Draft** | the admin's changes that aren't published yet | |
+| **Publish** | sign a new map and send it to the space | deploy, push |
+| **Cut off** | a node that a new map would leave without a way to get the next one | |
+
+## Inside the service, for the code only
+
+| Word | Means |
+|---|---|
+| **Agent** | the code of the service |
+| **Supervisor**, **worker** | on a server: the part that owns the machine's network, and one confined process per space |
+| **Engine** | one running data plane |
