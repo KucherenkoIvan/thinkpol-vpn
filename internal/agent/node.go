@@ -208,20 +208,10 @@ func (n *Node) KeepLastRun(ct *CrashTrace) error {
 		n.logs.Warn("the previous run's crash trace wasn't read", "why", ct.LastRun.Unreadable)
 	}
 	n.report.set(func(p *report) { p.lastRun = ct.LastRun })
-	if !n.closedOff() {
-		return ct.Release()
-	}
-	// config.json said device as the service was installed.
-	if ct.Tracing {
-		if err := ct.Drop(); err != nil {
-			n.logs.Error("a server's stderr still goes to the crash trace file", "err", err)
-		}
-		n.logs.Warn("a server under a device's service definition: run thinkpol service install; its stderr goes nowhere and the crash trace file is removed")
-	}
-	if crashtrace.Exists(filepath.Join(n.cfg.DataDir, CrashTraceFile)) {
+	if n.closedOff() && crashtrace.Exists(filepath.Join(n.cfg.DataDir, CrashTraceFile)) {
 		n.logs.Warn("the data directory holds a crash trace, which a server keeps none of; it is not used (thinkpol service install removes it)", "entry", CrashTraceFile)
 	}
-	return nil
+	return ct.Release()
 }
 
 // routesAll is whether the TUN takes everything, and not the other nodes' addresses alone.

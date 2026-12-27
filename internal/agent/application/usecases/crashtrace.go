@@ -10,7 +10,7 @@ import (
 )
 
 // CrashTraceCommands is a start's handling of the crash trace, in this order: Take before
-// anything is written to stderr, KeepIf as soon as the settings are read and before
+// anything is written to stderr, KeepIf each time the settings are read and before
 // anything else can fail, Release once the node has LastRun.
 //
 // A start that fails before Release adds its error after the trace instead of losing it.
@@ -36,7 +36,7 @@ func (c *CrashTraceCommands) Take() error {
 	c.Tracing = true
 	if n := c.File.Links(); n != 1 {
 		c.LastRun.Unreadable = fmt.Sprintf("the trace file had %d links, not read: this run's stderr goes nowhere", n)
-		return c.Drop()
+		return c.detach()
 	}
 	var err error
 	if c.Fixed, err = c.File.Claim(); err != nil {
@@ -57,13 +57,15 @@ func (c *CrashTraceCommands) cut(limit int64) error {
 	return nil
 }
 
-// KeepIf drops the trace unless the node keeps one (domain.KeepsCrashTrace).
+// KeepIf drops the trace unless the node keeps one (domain.KeepsCrashTrace). On a node that
+// runs closed off the service's next start opens a new file, and drops it again, until the
+// service is installed anew with a definition that has none.
 func (c *CrashTraceCommands) KeepIf(keeps bool) error {
-	if !keeps {
-		return c.Drop()
+	c.keeps = keeps
+	if keeps {
+		return nil
 	}
-	c.keeps = true
-	return nil
+	return c.detach()
 }
 
 // Release empties the file, once.
@@ -73,14 +75,6 @@ func (c *CrashTraceCommands) Release() error {
 	}
 	c.released = true
 	return c.cut(0)
-}
-
-// Drop leaves nothing of the trace. On a node that runs closed off the service's next start
-// opens a new file, and drops it again, until the service is installed anew with a
-// definition that has none.
-func (c *CrashTraceCommands) Drop() error {
-	c.keeps = false
-	return c.detach()
 }
 
 // detach makes the file anew where a trace is kept, or the service manager's next start

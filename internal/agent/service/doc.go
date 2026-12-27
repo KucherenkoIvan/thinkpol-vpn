@@ -203,7 +203,7 @@
 // directory is trusted; one that then fails in a later step (the group, the
 // user) leaves it, as the node's owner asked for it. Should a server run under a device's
 // definition all the same (its config.json changed since), its agent
-// detaches from the file and removes it (package agent).
+// detaches from the file and removes it (package usecases).
 //
 // A device's install makes the file anew before it starts the service,
 // root's and 0600 (crashtrace.Create: whatever was at the path

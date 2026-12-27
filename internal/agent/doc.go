@@ -132,8 +132,7 @@
 // crashtrace) and drops it unless config.json says that the node doesn't run closed off, or
 // the machine is in no space yet ([KeepsCrashTrace]): even of the start's own error a node
 // without a config.json, or with one that `up` refuses, keeps none, and `thinkpol config
-// check` says it. The node reports the last run ([Node.KeepLastRun]), and one that runs
-// closed off warns of a device's definition or a trace left. Nothing is written on a clean
+// check` says it. The node reports the last run ([Node.KeepLastRun]). Nothing is written on a clean
 // stop ([CleanStop]) or by a kill. Status says that the last run crashed, or that its trace
 // wasn't read; Diagnostics has the trace, or why, root's only, and with no agent to answer,
 // root's diag reads the file itself ([DiagnoseHost]).
@@ -450,6 +449,6 @@
 //     turned on, recorded in /run/thinkpol (package supervisor).
 //
 //archcheck:ports-only until the status and what serves a space move out of it too
-//archcheck:ignore logic-imports-adapter until TP-386 its ports speak the supervisor's and the firewall's types
+//archcheck:ignore logic-imports-adapter until TP-386 its ports speak the supervisor's and the firewall's types, and it picks the adapters of its files itself
 //archcheck:ignore port-bound-outside-root until TP-386 it makes the transports and what p2p needs itself
 package agent

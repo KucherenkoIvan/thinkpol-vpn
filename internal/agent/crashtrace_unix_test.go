@@ -31,30 +31,16 @@ func TestACleanStopIsNoError(t *testing.T) {
 	}
 }
 
-// A server keeps no trace: under a device's definition it stops writing to the file at its
-// start, in its space or removed; a device writes on. A trace file that a server finds
-// otherwise is warned about.
-func TestAServerKeepsNoTrace(t *testing.T) {
+// The node empties the trace once it has it; one that a server finds is warned about.
+func TestTheNodeTakesTheLastRun(t *testing.T) {
 	s := newTestSpace(t)
-	const reinstall, unused = "a server under a device's service definition", "holds a crash trace, which a server keeps none of"
-	for name, tc := range map[string]struct {
-		server, removed, traced bool
-		warned                  string
-	}{
-		"a server":         {server: true, traced: true, warned: reinstall},
-		"a removed server": {server: true, removed: true, traced: true, warned: reinstall},
-		"a file left":      {server: true, warned: unused},
-		"a device":         {traced: true},
-	} {
+	for name, server := range map[string]bool{"a server": true, "a device": false} {
 		t.Run(name, func(t *testing.T) {
 			key, configure := s.b, testConfig
-			if tc.server {
+			if server {
 				key, configure = s.a, serverConfig
 			}
 			cfg := configure(s.nodeDir(t, key, 1))
-			if tc.removed {
-				writeFile(t, cfg.MapPath(), s.buildWithout(t, 1, key), 0o600)
-			}
 			var log bytes.Buffer
 			logs, err := NewLogs("info", &log)
 			if err != nil {
@@ -66,31 +52,22 @@ func TestAServerKeepsNoTrace(t *testing.T) {
 			}
 			path := filepath.Join(cfg.DataDir, CrashTraceFile)
 			writeFile(t, path, []byte("panic: boom\n"), 0o600)
-			ct := &CrashTrace{}
-			if tc.traced {
-				stderr, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0)
-				if err != nil {
+			var stderr *os.File // a server's is another
+			if !server {
+				if stderr, err = os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0); err != nil {
 					t.Fatal(err)
 				}
 				defer func() { _ = stderr.Close() }()
-				if ct, err = TakeCrashTrace(path, stderr); err != nil || !ct.Tracing {
-					t.Fatalf("took %+v, %v", ct, err)
-				}
 			}
-			if err := n.KeepLastRun(ct); err != nil {
+			ct, err := TakeCrashTrace(path, stderr)
+			if err := errors.Join(err, n.KeepLastRun(ct)); err != nil {
 				t.Fatal(err)
 			}
-			if n.Status().LastRunCrashed != tc.traced || ct.Tracing == tc.server {
-				t.Errorf("crashed %v, tracing %v", n.Status().LastRunCrashed, ct.Tracing)
+			if fi, err := os.Stat(path); err != nil || n.Status().LastRunCrashed == server || (fi.Size() == 0) == server {
+				t.Errorf("crashed %v, the file: %v, %v", n.Status().LastRunCrashed, fi, err)
 			}
-			fi, err := os.Lstat(path)
-			if gone := tc.server && tc.traced; (err != nil) != gone || tc.traced && !gone && fi.Size() != 0 {
-				t.Errorf("the file: %v, %v", fi, err)
-			}
-			for _, warning := range []string{reinstall, unused} {
-				if strings.Contains(log.String(), warning) != (tc.warned == warning) {
-					t.Errorf("warned of %q or not:\n%s", warning, log.String())
-				}
+			if strings.Contains(log.String(), "a server keeps none of") != server {
+				t.Errorf("log:\n%s", log.String())
 			}
 		})
 	}

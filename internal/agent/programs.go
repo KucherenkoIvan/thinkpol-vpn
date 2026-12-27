@@ -35,6 +35,7 @@ type programSink interface {
 func runPrograms(ctx context.Context, paths map[string]string, log *slog.Logger, r *report, users *programUsers, sink programSink) (stop func()) {
 	ctx, cancel := context.WithCancel(ctx)
 	r.programsIdle(paths)
+	plugins.ClearRuns()
 	var running sync.WaitGroup
 	for name, p := range plugins.Programs(paths, log) {
 		if users != nil {

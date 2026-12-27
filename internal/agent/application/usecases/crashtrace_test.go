@@ -30,7 +30,7 @@ func (f *traceFile) Head(limit int) ([]byte, error) {
 }
 
 func (f *traceFile) Cut(limit int64) error {
-	if err := f.fails["cut"]; err != nil {
+	if err := f.fails["cut"]; err != nil || f.detached { // then it cuts the null device
 		return err
 	}
 	f.text = f.text[:min(int(limit), len(f.text))]
@@ -101,10 +101,10 @@ func TestADroppedTraceLeavesNothing(t *testing.T) {
 			t.Errorf("%s: the last run is lost: %+v", name, c.LastRun)
 		}
 	}
-	// Known by its config.json for a device, by its map or its flags for a server.
+	// Its settings are read again once it joined.
 	f := &traceFile{text: boom, links: 1}
 	c := taken(t, f)
-	if err := errors.Join(c.KeepIf(true), c.Drop()); err != nil || !f.removed || f.renewed {
+	if err := errors.Join(c.KeepIf(true), c.Release(), c.KeepIf(false)); err != nil || !f.removed || f.renewed {
 		t.Errorf("kept, then dropped: %+v, %v", f, err)
 	}
 }

@@ -330,6 +330,7 @@ func TestTheStatusSaysWhetherTheRouteTableHoldsTheRules(t *testing.T) {
 		table.failing = 2
 		table.mu.Unlock()
 		b.maps <- s.build(t, 2)
+		soon(t, func() bool { return b.node.Status().DataPlane.RouteTable.Error != "" })
 		b.applied(t, 2)
 		for i, broken := range []bool{true, false} {
 			table.breakAtNextEnforce(broken)

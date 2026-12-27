@@ -20,9 +20,8 @@ const (
 )
 
 // Programs has those at paths, by their transports' names, each to run as a user of its
-// own. It clears what a killed thinkpol's left: another program may have its user now.
+// own.
 func Programs(paths map[string]string, log *slog.Logger) map[string]program.Program {
-	_ = os.RemoveAll(runDir)
 	out := map[string]program.Program{}
 	for i, name := range slices.Sorted(maps.Keys(paths)) {
 		out[name] = program.Program{Path: paths[name], Dir: runDir, Log: log.With("transport", name),
@@ -30,6 +29,9 @@ func Programs(paths map[string]string, log *slog.Logger) map[string]program.Prog
 	}
 	return out
 }
+
+// ClearRuns removes what a killed thinkpol's programs left: another may have its user now.
+func ClearRuns() { _ = os.RemoveAll(runDir) }
 
 // Users are whom n programs run as, and a trial.
 func Users(n int) []uint32 {
