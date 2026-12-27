@@ -85,14 +85,20 @@ func (t *Transport) dial(ctx context.Context, peer netip.Addr, cfg transport.Dia
 }
 
 // dialing is an attempt until a way works: one that a question went and its answer
-// came back by.
+// came back by, from the same address if there is such a one.
 type dialing struct {
 	s         *socket
 	asker     *udp.Asker
 	observing *observing
 	works     chan netip.AddrPort
 	heard     chan netip.AddrPort // where packets that prove the secret came from
+	oneWay    time.Time           // the first answer from elsewhere than its question went; read's
 }
+
+// betterWay is how long a way whose answers come from another address waits for one
+// to that address. Nothing the far end sends keeps its NAT's port open for the first:
+// an operator's that turns packets around to its own customers forgets it in seconds.
+const betterWay = time.Second
 
 func (d *dialing) ask(a netip.AddrPort) {
 	_ = d.s.WriteBatch([][]byte{d.asker.Question(a)}, net.UDPAddrFromAddrPort(a))
@@ -119,13 +125,17 @@ func (d *dialing) read() {
 		}
 		for _, dg := range ds {
 			to, _, ok := d.asker.Answer(dg.B)
+			from := addrPort(dg.From)
 			switch {
-			case to.IsValid():
+			case to.IsValid() && (to == from || !d.oneWay.IsZero() && time.Since(d.oneWay) > betterWay):
 				d.works <- to
 				return
 			case ok:
+				if to.IsValid() && d.oneWay.IsZero() {
+					d.oneWay = time.Now()
+				}
 				select {
-				case d.heard <- addrPort(dg.From):
+				case d.heard <- from:
 				default: // it goes on sending
 				}
 			default:
