@@ -30,3 +30,4 @@ The file is gone in both repositories, `make lint` passes, and an exception take
 ## Log
 - 2026-12-27 created in backlog
 - 2026-12-27 in progress: branch tp-402-exceptions-in-the-code here and in thinkpol-admin, krn-008-exceptions-in-the-code in go-kernel
+- 2026-12-27 to review: the 22 exceptions stand in the code, and each one taken out brings back what it did before; `make lint` needs the tag `archcheck/v0.2.0` on the merge in go-kernel
