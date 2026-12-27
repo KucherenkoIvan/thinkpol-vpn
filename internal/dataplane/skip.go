@@ -59,9 +59,9 @@ const (
 	ReasonKeyClaimed
 	ReasonAddressClaimed
 	ReasonIngressOff // a device's link to a server with ingress off
-	// ReasonNoExitInterface: the endpoint is for a server's egress interface, and
+	// ReasonNoEgressInterface: the endpoint is for a server's egress interface, and
 	// the node has none, or the transport is a program, which can't use it.
-	ReasonNoExitInterface
+	ReasonNoEgressInterface
 )
 
 func (r Reason) String() string {
@@ -102,8 +102,8 @@ func (r Reason) String() string {
 		return "address claimed by another peer"
 	case ReasonIngressOff:
 		return "ingress off"
-	case ReasonNoExitInterface:
-		return "no exit interface to leave by"
+	case ReasonNoEgressInterface:
+		return "no egress interface to leave by"
 	}
 	return fmt.Sprintf("Reason(%d)", uint8(r))
 }

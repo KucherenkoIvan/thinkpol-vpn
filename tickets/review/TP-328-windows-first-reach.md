@@ -68,7 +68,7 @@ Names used below: `windows-pc` and `mac` are the two devices, `server-1` a Linux
    cp keys/windows-pc.key for-windows/node.key
    ```
 
-   Give the new `map.bin` to the server and the Mac as [the runbook](../../docs/runbook-pre-controller.md#rotating-and-distributing-the-map) says: every link has new credentials, so the whole space is down until each has it. Carry `for-windows` to the PC on a USB stick or over the LAN: it holds a private key. On the Mac turn on Remote Login (System Settings, General, Sharing).
+   Give the new `map.bin` to the server and the Mac as [the runbook](../../docs/runbook-by-hand.md#rotating-and-distributing-the-map) says: every link has new credentials, so the whole space is down until each has it. Carry `for-windows` to the PC on a USB stick or over the LAN: it holds a private key. On the Mac turn on Remote Login (System Settings, General, Sharing).
 
 3. **Put the files in place.** On the PC: Start, type `powershell`, choose "Run as administrator". With `for-windows` in Downloads (PowerShell, elevated):
 

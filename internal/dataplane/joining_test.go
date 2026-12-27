@@ -27,7 +27,7 @@ func askToJoin(t *testing.T, s *jointest.Space, host string) *machine {
 	t.Helper()
 	m := &machine{
 		request: join.Request{
-			WireGuardKey: netmap.GenerateWireGuardKey().Public(), MapKey: netmap.GenerateNodeKey().Public(), Host: host, Overlay: true,
+			WireGuardKey: netmap.GenerateWireGuardKey().Public(), MapKey: netmap.GenerateNodeKey().Public(), Host: host, LAN: true,
 		},
 		answers: make(chan join.Answer, 100), links: make(chan struct{}, 100), stopped: make(chan struct{}),
 	}

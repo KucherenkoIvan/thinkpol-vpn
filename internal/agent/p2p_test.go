@@ -53,7 +53,7 @@ func TestADevicesLearnedAddressesComeAndGo(t *testing.T) {
 		host := &breakHost{}
 		on := true
 		b := startDevice(t, s, reg, true, host.opt(nil), deviceOpt{node: func(n *Node) { n.preferences.KillSwitch = &on }})
-		b.tunnel(t, TunnelRunning)
+		b.tunnel(t, ConnectionRunning)
 		holds := func() (routes []netip.Addr, rules []firewall.LearnedWay) {
 			synctest.Wait()
 			return host.want().Learned, host.rules().Learned
@@ -211,8 +211,8 @@ func TestWhoIsAskedOutsideTheSpace(t *testing.T) {
 				s.Links[i].Endpoints = s.Links[i].Endpoints[1:]
 			}
 		}, false, false},
-		"a link dials the Nostr relay by the exit interface": {func(s *netmap.Section) {
-			s.Links = append(s.Links, netmap.Link{Peer: netmap.NodeID{3}, Endpoints: []netmap.Endpoint{{Transport: reality.Name, Address: testRelay.Address, ByExitInterface: true}}})
+		"a link dials the Nostr relay by the egress interface": {func(s *netmap.Section) {
+			s.Links = append(s.Links, netmap.Link{Peer: netmap.NodeID{3}, Endpoints: []netmap.Endpoint{{Transport: reality.Name, Address: testRelay.Address, ByEgressInterface: true}}})
 		}, true, false},
 	} {
 		for _, dialing := range []bool{true, false} {
@@ -232,7 +232,7 @@ func TestWhoIsAskedOutsideTheSpace(t *testing.T) {
 			}
 			var allowed []firewall.LearnedWay
 			for _, x := range workerDials(s, reg, true) {
-				if !x.ByExitInterface && x.Address.Addr() != netip.MustParseAddr("192.0.2.1") {
+				if !x.ByEgressInterface && x.Address.Addr() != netip.MustParseAddr("192.0.2.1") {
 					allowed = append(allowed, firewall.LearnedWay{TCP: x.Network == "tcp", To: x.Address})
 				}
 			}

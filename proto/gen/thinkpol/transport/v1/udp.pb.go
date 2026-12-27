@@ -5,7 +5,7 @@
 // source: thinkpol/transport/v1/udp.proto
 
 // Transport-owned settings: the map carries them as opaque bytes, the
-// controller encodes them and the transport's adapter decodes them.
+// admin app encodes them and the transport's adapter decodes them.
 
 package transportv1
 

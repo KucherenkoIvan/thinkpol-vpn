@@ -25,7 +25,7 @@ import (
 // interface (TP-057). Each part proves one behaviour on an agent of its
 // own, in a lab of its own, the parts in parallel, so that no lab is held
 // for the whole sequence (TP-248): with the switch on and the tunnel down
-// nothing leaves but traffic to the entries (server-1), or with allow-LAN
+// nothing leaves but traffic to the entries (server-1), or with the local network allowed
 // the device's own network, a deliberate disconnect keeps it, and with
 // the switch off a disconnect leaves traffic direct (down); an agent
 // killed (SIGKILL, the restart held off) leaves it in place until the
@@ -56,7 +56,7 @@ func TestKillSwitchUnderSystemd(t *testing.T) {
 }
 
 // killSwitchDown: off once installed; on, in place at once with the
-// tunnel down, allow-LAN opening the device's own network; connected,
+// tunnel down, local network allowed opening the device's own network; connected,
 // the TUN passes; a deliberate disconnect keeps the switch. Off,
 // connected: nothing under the space preset, and a disconnect leaves
 // traffic direct.
@@ -66,19 +66,19 @@ func killSwitchDown(k *killSwitchLab) {
 	k.diagShows("installed, off", false, false)
 	k.open("installed, kill switch off")
 
-	if got := k.thinkpol("kill-switch", "on"); !regexp.MustCompile(`kill switch: +on, allow-LAN off \(in place\)\n`).MatchString(got) {
+	if got := k.thinkpol("kill-switch", "on"); !regexp.MustCompile(`kill switch: +on, local network off \(in place\)\n`).MatchString(got) {
 		t.Fatalf("kill-switch on:\n%s", got)
 	}
-	if got := k.thinkpol("kill-switch"); got != "kill-switch: on, allow-LAN off (in place)\n" {
+	if got := k.thinkpol("kill-switch"); got != "kill-switch: on, local network off (in place)\n" {
 		t.Fatalf("kill-switch: %q", got)
 	}
 	k.wantTable("on, disconnected", true, false)
 	k.diagShows("on, disconnected", true, false)
 	k.confined("on, disconnected", false)
-	k.thinkpol("allow-lan", "on")
-	k.confined("on, disconnected, allow-LAN", true)
-	k.thinkpol("allow-lan", "off")
-	k.confined("on, disconnected, allow-LAN off again", false)
+	k.thinkpol("local-network", "on")
+	k.confined("on, disconnected, local-network", true)
+	k.thinkpol("local-network", "off")
+	k.confined("on, disconnected, local network off again", false)
 
 	k.thinkpol("connect")
 	ping(t, k.dev, k.s4)

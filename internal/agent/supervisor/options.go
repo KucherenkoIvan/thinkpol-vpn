@@ -80,9 +80,9 @@ type Dial struct {
 	Address netip.AddrPort
 	Network string
 	From    uint16
-	// ByExitInterface: by Options.EgressInterface, which must be set, and nothing
+	// ByEgressInterface: by Options.EgressInterface, which must be set, and nothing
 	// else.
-	ByExitInterface bool
+	ByEgressInterface bool
 }
 
 type EgressInfo struct {
@@ -202,7 +202,7 @@ type Options struct {
 	// Uplink finds the node's uplink (egress.FindUplink).
 	Uplink func() (egress.Uplink, error)
 	// EgressInterface, if set, is what the spaces' members leave by, and the dials
-	// with Dial.ByExitInterface; the others still take the uplink. While it is
+	// with Dial.ByEgressInterface; the others still take the uplink. While it is
 	// missing or down the members have no internet.
 	EgressInterface string
 	// EgressAllowed are destinations spaces may reach although egressBlocked

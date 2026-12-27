@@ -158,7 +158,7 @@
 //
 // An open question takes none of the transfers' places. A peer has at most two; one
 // more ends its oldest, which is likely one its asker lost. Any peer of the plan may
-// ask: only the admin app can open a request.
+// ask: only the admin app can open a join request.
 //
 // # P2P links
 //

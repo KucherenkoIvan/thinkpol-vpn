@@ -340,9 +340,9 @@ func TestTheRollbackReportSaysWhatIsLeftAndWhatComesNext(t *testing.T) {
 			"undid: the space link tp-space1\nnone left: a server's leftovers\n" + dns + ks +
 				"recorded: disconnected, as this boot's connect choice; a server's start doesn't read it\n" +
 				direct + " until a service's next start runs the server again\n", nil},
-		{"network mode", &RollbackReport{Parts: clear, next: nextStart{network: true}}, dns + ks + recorded +
+		{"mode lan", &RollbackReport{Parts: clear, next: nextStart{network: true}}, dns + ks + recorded +
 			direct + ", and stays so at a service's next start in this boot: mode lan has no kill switch\n", nil},
-		{"network mode, not recorded", &RollbackReport{Parts: left, RecordErr: readOnly, next: nextStart{network: true}}, dns + "LEFT: the kill switch (the table): nft refused\n" +
+		{"mode lan, not recorded", &RollbackReport{Parts: left, RecordErr: readOnly, next: nextStart{network: true}}, dns + "LEFT: the kill switch (the table): nft refused\n" +
 			"NOT RECORDED: this boot's connect choice: a read-only /run; a service's next start in this boot may connect\n",
 			[]error{errRollbackLeft, errRollbackNotRecorded}},
 		{"a server configured as a device", &RollbackReport{Parts: clear, next: nextStart{idle: true}}, dns + ks + recorded + direct + idle, nil},
@@ -371,7 +371,7 @@ func TestTheRollbackReportSaysWhatIsLeftAndWhatComesNext(t *testing.T) {
 
 // The report's next start is read from the node's files: the
 // mode config.json sets, and a device's kill-switch toggle, the member's
-// over config.json's, which network mode doesn't have. A device its
+// over config.json's, which mode lan doesn't have. A device its
 // map makes a server runs nothing; without a config.json nothing is known.
 func TestRollbackReadsTheNextStartFromTheNode(t *testing.T) {
 	s := newTestSpace(t)
@@ -402,12 +402,12 @@ func TestRollbackReadsTheNextStartFromTheNode(t *testing.T) {
 	if got := readNextStart(located(on)); got != (nextStart{}) {
 		t.Errorf("the member's toggle off over config.json's on: %+v", got)
 	}
-	network := withConfig(t, s.nodeDir(t, s.b, 1), `{"mode": "network", "transports": {"udp": {}}}`)
+	network := withConfig(t, s.nodeDir(t, s.b, 1), `{"mode": "lan", "transports": {"udp": {}}}`)
 	writePreferences(t, located(network), &preferencesv1.Preferences{KillSwitch: proto.Bool(true)})
 	if got := readNextStart(located(network)); got != (nextStart{network: true}) {
-		t.Errorf("the member's toggle on in network mode: %+v", got)
+		t.Errorf("the member's toggle on in mode lan: %+v", got)
 	}
-	writePreferences(t, located(network), &preferencesv1.Preferences{KillSwitch: proto.Bool(true), RouteScope: preferencesv1.RouteScope_ROUTE_SCOPE_ALL.Enum()})
+	writePreferences(t, located(network), &preferencesv1.Preferences{KillSwitch: proto.Bool(true), RouteScope: preferencesv1.RouteScope_ROUTE_SCOPE_TUNNEL.Enum()})
 	if got := readNextStart(located(network)); got != (nextStart{killSwitch: true}) {
 		t.Errorf("the member's mode tunnel over config.json's network: %+v", got)
 	}
@@ -465,8 +465,8 @@ func TestAStartPreparedBeforeARollbackFollowsTheRollback(t *testing.T) {
 			}
 		}
 		soon(t, func() bool { return n.Status().KillSwitch.Error != KillSwitchNotApplied })
-		if st := n.Status(); st.Tunnel != TunnelStopped {
-			t.Errorf("the start after the rollback: %s, want disconnected", st.Tunnel)
+		if st := n.Status(); st.Connection != ConnectionStopped {
+			t.Errorf("the start after the rollback: %s, want disconnected", st.Connection)
 		}
 		if r := h.ks.rules(); r != nil {
 			t.Errorf("the start after the rollback put the kill switch back: %+v", r)

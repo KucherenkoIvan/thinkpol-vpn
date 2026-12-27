@@ -37,7 +37,7 @@ A node owner shares a server node with another space, fully isolated, capped and
 - **From TP-014 (egress), decided in its review:** a guest's `Space.Egress` is the grant's (at most what the node allows), never the guest map's `AllowEgress`, and the guest's worker section gets `AllowEgress` set from the grant before it is handed over (the engine's exit follows the section). A guest's `Dials` are firewall holes its own admin authors: cap them (e.g. 64), take public unicast addresses only and never the node's own, show their count to the owner, and honour them only if the grant allows egress (or the owner's map lists the servers the guest may reach). Each space's flows through the root are capped (`Options.MaxFlowsPerSpace`, a quarter of the conntrack table by default): size it with the number of guests.
 - **Parked (author, 2026-10-15):** Per-space egress caps would go on the veth (tc, `WorkerInfo.Link`).
 - Caps and fair share are TP-184 now (MVP triage 2026-11-07, PRD N7).
-- D10: the device's part of the map names the space owning each entry, so the tray can show `owned by <space>`; TP-036 builds it.
+- D10: the device's part of the map names the space owning each entry, so the app can show `owned by <space>`; built here.
 
 ## Log
 - 2026-10-10 created in backlog
@@ -49,3 +49,4 @@ A node owner shares a server node with another space, fully isolated, capped and
 - 2026-10-15 docs: board fix-ups (log order, refs, parked notes)
 - 2026-10-15 docs (backlog grooming, review fixes): removed redundant split note and log line
 - 2026-11-07 notes: caps and fair share → TP-184 (MVP triage); D10 cross-reference
+- 2026-12-27 docs: the owning space of an entry (D10) is built here, no longer by TP-036

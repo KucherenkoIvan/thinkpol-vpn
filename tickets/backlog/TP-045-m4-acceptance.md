@@ -6,7 +6,7 @@ area: lab
 stream: verification
 repo: thinkpol-vpn
 size: M
-depends_on: [TP-037, TP-038, TP-040, TP-041, TP-042]
+depends_on: [TP-037, TP-036, TP-038, TP-408, TP-040, TP-041, TP-042]
 refs: [docs/design/lab.md#censor-lab]
 owner: ""
 branch: ""

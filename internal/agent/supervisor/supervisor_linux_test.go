@@ -266,7 +266,7 @@ func askP2P(ctx context.Context, s worker.Session, cfg []byte, say func(string, 
 }
 
 // dnsMark is the control message that marks a datagram as a worker's DNS questions
-// are (agent's WorkerConfig.ExitInterface).
+// are (agent's WorkerConfig.EgressInterface).
 func dnsMark() []byte {
 	b := make([]byte, unix.CmsgSpace(4))
 	h := (*unix.Cmsghdr)(unsafe.Pointer(&b[0]))

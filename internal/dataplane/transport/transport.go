@@ -108,7 +108,7 @@ func WriteControl(l Link, p []byte) error {
 
 type DialConfig struct {
 	Credential []byte
-	// Settings is the transport's own message, encoded by the controller.
+	// Settings is the transport's own message, encoded by the admin app.
 	Settings []byte
 	// Shaping is of what this end sends.
 	Shaping Shaping

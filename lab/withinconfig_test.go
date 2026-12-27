@@ -58,11 +58,11 @@ paths:
 		t.Helper()
 		st := waitStatus(t, server, mapApplied(version), problem("role_not_allowed"), problem("transport_not_allowed"))
 		var left []string
-		for _, n := range st.Health.NotAllowed {
+		for _, n := range st.Health.Rejected {
 			left = append(left, n.Item)
 		}
 		if want := []string{"relay", "reality listener"}; !slices.Equal(left, want) {
-			t.Errorf("left out %q, want %q", left, want)
+			t.Errorf("rejected %q, want %q", left, want)
 		}
 		if out := realityPort(); out != "" {
 			t.Errorf("a reality listener is open: %s", out)

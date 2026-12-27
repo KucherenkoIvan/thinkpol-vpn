@@ -23,7 +23,7 @@ func TestTheServicesConnectOnBootSaysWhatReplacedIt(t *testing.T) {
 // The member's connect-on-boot takes on or off, nothing else, before the
 // local API is dialed.
 func TestConnectOnBootIsOnOrOff(t *testing.T) {
-	for _, cmd := range []string{"connect-on-boot", "kill-switch", "allow-lan"} {
+	for _, cmd := range []string{"connect-on-boot", "kill-switch", "local-network"} {
 		for _, values := range [][]string{{"yes"}, {"true"}, {"on", "off"}} {
 			args := append([]string{cmd, "-socket", "/nonexistent/api.sock"}, values...)
 			code, _, stderr := runCLI(t, args...)

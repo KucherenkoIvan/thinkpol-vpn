@@ -76,7 +76,7 @@ var (
 	ErrBadLink        = Error{code: "bad_link"}
 	ErrNothingAsked   = Error{code: "nothing_asked"}
 	ErrBadName        = Error{code: "bad_name"}
-	// ErrConfigDiffers: the operator's config.json is never changed by a join.
+	// ErrConfigDiffers: the node owner's config.json is never changed by a join.
 	ErrConfigDiffers = Error{code: "config_differs"}
 	// ErrMapRefused: not the space's, or damaged.
 	ErrMapRefused = Error{code: "map_refused"}
@@ -117,23 +117,23 @@ var refusals = []struct {
 	{ErrNotRunning, codes.Unavailable, "the node is not running", false},
 	{ErrSplitTunnelUnavailable, codes.FailedPrecondition, "this space can't build that split tunnel (no chain, or no domestic list): it is kept, and enforced failing closed", false},
 	{ErrSplitTunnelNotEnforced, codes.FailedPrecondition, "the choice is stored, but laying it out failed before the router took it: the router keeps the split tunnel it had until a retry succeeds (see the status)", false},
-	{ErrSplitTunnelIncomplete, codes.FailedPrecondition, "the choice is stored and in place, but laying out the rest of it (an exit's device or the OS routing table) failed: retrying (see the status)", false},
+	{ErrSplitTunnelIncomplete, codes.FailedPrecondition, "the choice is stored and in place, but laying out the rest of it (an exit node's device or the OS routing table) failed: retrying (see the status)", false},
 	{ErrUnknownSplitTunnel, codes.InvalidArgument, "no such split tunnel: space, off or domestic-direct", false},
 	{ErrDNSUnprotected, codes.FailedPrecondition, "connected, but DNS is not protected: the system may resolve names outside the tunnel; the tunnel stays up", false},
 	{ErrStartFailed, codes.FailedPrecondition, "starting the data plane failed at step %q", true},
 	{ErrKillSwitchNotEnforced, codes.FailedPrecondition, "the setting is kept, but the kill switch is not enforced: %s", true},
 	{ErrUnknownRouteScope, codes.InvalidArgument, "no such mode: tunnel or lan", false},
-	{ErrNoExit, codes.FailedPrecondition, "this space gives this device no way out to the internet, so it can't be in mode tunnel", false},
+	{ErrNoExit, codes.FailedPrecondition, "this space gives this device no way out to the internet, so its mode can't be tunnel", false},
 	{ErrBadAddressRule, codes.InvalidArgument, fmt.Sprintf("not a rule for addresses: want an address or a prefix like 192.0.2.0/24 (IPv4 as IPv4), and direct, tunnel or block; at most %d", rules.MaxLocalRules), false},
 	{ErrHostNotRestored, codes.FailedPrecondition, "some of what the service changed on this machine couldn't be put back (%s), so it runs on, disconnected: try again", true},
-	{ErrNoSpace, codes.FailedPrecondition, "this machine isn't in a space yet: `thinkpol join <link>` joins one", false},
+	{ErrNoSpace, codes.FailedPrecondition, "this machine isn't in a space yet: `thinkpol join <join link>` joins one", false},
 	{ErrAlreadyInSpace, codes.FailedPrecondition, "this machine is already in a space. To leave it: `thinkpol service uninstall`, delete " +
 		filepath.Join(agent.DefaultDataDir, agent.SpaceDir) + ", then install thinkpol again as the first time", false},
-	{ErrNotJoining, codes.FailedPrecondition, "this machine isn't joining a space: `thinkpol join <link>` starts it", false},
+	{ErrNotJoining, codes.FailedPrecondition, "this machine isn't joining a space: `thinkpol join <join link>` starts it", false},
 	{ErrBadLink, codes.InvalidArgument, "this isn't a whole join link: copy it again, from thinkpol:// to its end", false},
-	{ErrNothingAsked, codes.InvalidArgument, "-overlay and -tunnel are both off: leave at least one on", false},
+	{ErrNothingAsked, codes.InvalidArgument, "-lan and -tunnel are both off: leave at least one on", false},
 	{ErrBadName, codes.InvalidArgument, "a name has 1 to 63 lowercase letters, digits and dashes, and starts and ends with a letter or digit", false},
-	{ErrConfigDiffers, codes.FailedPrecondition, "this machine's config.json doesn't fit: the link's transport must be in it. Change or remove " + agent.DefaultConfigPath + ", then restart the service", false},
+	{ErrConfigDiffers, codes.FailedPrecondition, "this machine's config.json doesn't fit: the join link's transport must be in it. Change or remove " + agent.DefaultConfigPath + ", then restart the service", false},
 	{ErrMapRefused, codes.FailedPrecondition, "not a map this node can use: another space's, or damaged", false},
 	{ErrMapNotNewer, codes.FailedPrecondition, "the node has a newer map, or another one with the same version", false},
 	{ErrUnknownNode, codes.InvalidArgument, "no such node in this node's map", false},

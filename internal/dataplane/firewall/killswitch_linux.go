@@ -92,7 +92,7 @@ type ksSetIDs [6]uint32
 // out by spoofing its source. ICMP errors from routers on the way aren't
 // replies, and are refused (path MTU discovery of a forwarded client's direct
 // flow included). A refusal goes back by output, which lets it out only to an
-// allowed address (the client's, with allow-LAN); otherwise the client times
+// allowed address (the client's, with the local network allowed); otherwise the client times
 // out.
 //
 // With br_netfilter (as Docker up to 27 and Kubernetes set it) a frame bridged

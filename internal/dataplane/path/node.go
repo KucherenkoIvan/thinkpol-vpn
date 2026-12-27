@@ -200,9 +200,9 @@ type Endpoint struct {
 	Dialer    transport.Dialer
 	Address   string // may be empty (transport.Dialer)
 	Config    transport.DialConfig
-	// ByExitInterface only tells two endpoints apart: the way out is the
+	// ByEgressInterface only tells two endpoints apart: the way out is the
 	// supervisor's, and a connection doesn't outlive a change of it.
-	ByExitInterface bool
+	ByEgressInterface bool
 	// Previous, until PreviousUntil (zero: none), is dialed where Config isn't
 	// answered: the far end may still have the map before the credential changed.
 	Previous      transport.DialConfig
@@ -468,7 +468,7 @@ func sameEndpoints(a, b []Endpoint) bool {
 }
 
 func sameEndpoint(x, y Endpoint) bool {
-	return x.Transport == y.Transport && sameDialer(x.Dialer, y.Dialer) && x.Address == y.Address && x.ByExitInterface == y.ByExitInterface &&
+	return x.Transport == y.Transport && sameDialer(x.Dialer, y.Dialer) && x.Address == y.Address && x.ByEgressInterface == y.ByEgressInterface &&
 		sameConfig(x.Config, y.Config) && sameConfig(x.Previous, y.Previous) && x.PreviousUntil.Equal(y.PreviousUntil)
 }
 

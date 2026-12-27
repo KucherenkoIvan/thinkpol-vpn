@@ -8,30 +8,30 @@ import (
 // Every method from every state: the state it moves to, or refused, in
 // place.
 func TestConnectionLifecycle(t *testing.T) {
-	const refused = Tunnel(255)
-	states := []Tunnel{TunnelStopped, TunnelStarting, TunnelRunning, TunnelRemoved, TunnelRetrying}
+	const refused = ConnectionState(255)
+	states := []ConnectionState{ConnectionStopped, ConnectionStarting, ConnectionRunning, ConnectionRemoved, ConnectionRetrying}
 	for _, tc := range []struct {
 		method string
 		do     func(*connection) error
 		// to is by state, in the order of states.
-		to [5]Tunnel
+		to [5]ConnectionState
 	}{
 		{"connect", func(c *connection) error { return c.connect(true) },
-			[5]Tunnel{TunnelStarting, refused, refused, refused, TunnelStarting}},
+			[5]ConnectionState{ConnectionStarting, refused, refused, refused, ConnectionStarting}},
 		{"connect out of its space", func(c *connection) error { return c.connect(false) },
-			[5]Tunnel{TunnelRemoved, refused, refused, refused, refused}},
+			[5]ConnectionState{ConnectionRemoved, refused, refused, refused, refused}},
 		{"resume", (*connection).resume,
-			[5]Tunnel{refused, refused, TunnelStarting, TunnelStarting, TunnelStarting}},
+			[5]ConnectionState{refused, refused, ConnectionStarting, ConnectionStarting, ConnectionStarting}},
 		{"started", (*connection).started,
-			[5]Tunnel{refused, TunnelRunning, refused, refused, refused}},
+			[5]ConnectionState{refused, ConnectionRunning, refused, refused, refused}},
 		{"start failed, retried", func(c *connection) error { return c.startFailed(true) },
-			[5]Tunnel{refused, TunnelRetrying, refused, refused, refused}},
+			[5]ConnectionState{refused, ConnectionRetrying, refused, refused, refused}},
 		{"start failed, down again", func(c *connection) error { return c.startFailed(false) },
-			[5]Tunnel{refused, TunnelStopped, refused, refused, refused}},
+			[5]ConnectionState{refused, ConnectionStopped, refused, refused, refused}},
 		{"disconnect", (*connection).disconnect,
-			[5]Tunnel{refused, refused, TunnelStopped, TunnelStopped, TunnelStopped}},
+			[5]ConnectionState{refused, refused, ConnectionStopped, ConnectionStopped, ConnectionStopped}},
 		{"remove", (*connection).remove,
-			[5]Tunnel{TunnelStopped, refused, TunnelRemoved, TunnelRemoved, TunnelRemoved}},
+			[5]ConnectionState{ConnectionStopped, refused, ConnectionRemoved, ConnectionRemoved, ConnectionRemoved}},
 	} {
 		for i, from := range states {
 			c := connection{state: from}
@@ -50,12 +50,12 @@ func TestConnectionLifecycle(t *testing.T) {
 func TestANewConnection(t *testing.T) {
 	for _, tc := range []struct {
 		connect, removed bool
-		want             Tunnel
+		want             ConnectionState
 	}{
-		{false, false, TunnelStopped},
-		{false, true, TunnelStopped},
-		{true, false, TunnelStarting},
-		{true, true, TunnelRemoved},
+		{false, false, ConnectionStopped},
+		{false, true, ConnectionStopped},
+		{true, false, ConnectionStarting},
+		{true, true, ConnectionRemoved},
 	} {
 		if c := newConnection(tc.connect, tc.removed); c.state != tc.want {
 			t.Errorf("connect %v, removed %v: %s, want %s", tc.connect, tc.removed, c.state, tc.want)

@@ -23,7 +23,7 @@ type ConfigInit struct {
 func BindInitFlags(fs *flag.FlagSet) *ConfigInit {
 	ci := &ConfigInit{flags: BindConfigFlags(flag.NewFlagSet("", flag.ContinueOnError)), confined: supervisor.CheckConfined}
 	for _, f := range [...]struct{ name, key, help string }{
-		{"mode", "mode", "the new config.json's mode: tunnel, network or server"},
+		{"mode", "mode", "the new config.json's mode: tunnel, lan or server"},
 		{"roles", "server.roles", "the new config.json's server roles, comma-separated: ingress, relay, egress; a server needs them given"},
 		{"transports", "transports", "the new config.json's transports, comma-separated: " + strings.Join(transportNames(), ", ") + "; left out: all, but a server needs them given"},
 		{"isolation", "server.isolation", "the new config.json's server isolation: container (the default, refused outside a container) or supervisor"},
@@ -74,9 +74,9 @@ func (ci *ConfigInit) render() ([]byte, error) {
 	server := byName["mode"].text == string(ModeServer)
 	switch {
 	case !byName["mode"].set:
-		return nil, errors.New("-mode is required: tunnel, network or server")
+		return nil, errors.New("-mode is required: tunnel, lan or server")
 	case server && (!byName["server.roles"].set || !byName["transports"].set):
-		return nil, errors.New("a server needs -roles (ingress, relay, egress) and -transports (" + strings.Join(transportNames(), ", ") + "): it does only what its operator lists")
+		return nil, errors.New("a server needs -roles (ingress, relay, egress) and -transports (" + strings.Join(transportNames(), ", ") + "): it does only what its owner lists")
 	}
 	r, err := resolveConfig(builtinConfig(ci.flags), ci.flags)
 	if err != nil {

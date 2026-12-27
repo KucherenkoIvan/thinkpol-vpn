@@ -7,7 +7,7 @@ stream: core
 repo: thinkpol-vpn
 size: S
 depends_on: [TP-210]
-refs: [docs/design/api-overview.md#tp-195-health-grades-an-exit-by-its-wireguard-handshake]
+refs: [docs/design/api-overview.md#tp-195-health-grades-an-exit-node-by-its-wireguard-handshake]
 owner: "agent-tp-212"
 branch: "tp-212-exit-graded-from-the-first-initiation-since-the-link"
 ---

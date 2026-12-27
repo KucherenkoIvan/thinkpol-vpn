@@ -37,7 +37,7 @@ type NameRouteKind uint8
 const (
 	// ResolveDirect asks the domestic upstream, around the tunnel.
 	ResolveDirect NameRouteKind = iota + 1
-	// ResolveTunnel asks the resolver at an exit, through the tunnel.
+	// ResolveTunnel asks the resolver at an exit node, through the tunnel.
 	ResolveTunnel
 	// ResolveBlock asks no one: the query fails.
 	ResolveBlock
@@ -45,7 +45,7 @@ const (
 
 type NameRoute struct {
 	Kind NameRouteKind
-	// The exit's overlay addresses, for ResolveTunnel.
+	// The exit node's overlay addresses, for ResolveTunnel.
 	Via []netip.Addr
 }
 

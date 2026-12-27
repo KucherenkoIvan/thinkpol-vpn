@@ -1,6 +1,6 @@
 # Writing a transport
 
-A transport carries packets between two machines. Yours can be a program of its own, in
+A transport carries packets between two nodes. Yours can be a program of its own, in
 any language with gRPC: a transport plugin. thinkpol starts it on both machines, gives it
 encrypted packets on one and wants the same packets on the other. It may lose, delay and
 reorder them, as any network does.
@@ -54,7 +54,7 @@ The folder `thinkpol` this makes belongs beside your program.
 What the program writes to standard error goes into thinkpol's log, 1 KiB a line and 20
 lines in 10 seconds at most. If it exits, or leaves a `Describe` unanswered, its links end
 and thinkpol starts it again, after a longer pause each time. Meanwhile `thinkpol status`
-says `transport_program_down` and why.
+says `transport_plugin_down` and why.
 
 ## What the program lives in
 
@@ -107,7 +107,7 @@ What the tests don't tell you:
 
 You need both machines, thinkpol, and `tpol-admin` from
 [thinkpol-admin](https://github.com/KucherenkoIvan/thinkpol-admin), which makes the map: the
-signed file that tells machines about each other. Here the server is 192.0.2.1 and the
+signed file that tells nodes about each other. Here the server is 192.0.2.1 and the
 transport is called `pass-through`; yours is called what you like.
 
 **1. The map.** On your own computer, in an empty folder, write `spec.yaml`:
@@ -161,7 +161,7 @@ options, a JSON object that the program gets as it is.
 
 **4. The server's container.** Its image has thinkpol at `/usr/local/bin/thinkpol` and
 whatever your program needs. In [the runbook's run
-line](runbook-pre-controller.md#running-a-relay-in-a-container), change these (`--init`
+line](runbook-by-hand.md#running-a-relay-in-a-container), change these (`--init`
 clears away what your program started and left):
 
 ```sh

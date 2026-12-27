@@ -15,7 +15,7 @@ import (
 // A node's files are in four places, each wiped for its own reason
 // (docs/design/configuration.md "Four places"):
 //
-//	config.json     the operator's settings (Config.ConfigPath)
+//	config.json     the node owner's settings (Config.ConfigPath)
 //	<data>/space/   what makes it a node of its space (PRD S1):
 //	  node.key        its id and private keys
 //	  space.pub       the space's public keys: what every map is verified against
@@ -63,9 +63,9 @@ type State struct {
 	Trust   netmap.Trust
 	Map     *netmap.Map
 	Section netmap.Section
-	// leftOut is what Prepare cut from Section (Allowed.narrow); LoadState
+	// rejected is what Prepare cut from Section (Allowed.narrow); LoadState
 	// cuts nothing.
-	leftOut []LeftOut
+	rejected []Rejected
 	// mapFile is what was read at MapPath, for noticing a change.
 	MapPath string
 	mapFile os.FileInfo
@@ -99,7 +99,7 @@ func LoadState(cfg Config) (State, error) {
 	if cfg.Mode == ModeDevice {
 		lists = cfg.blobDir()
 	}
-	// Checked here for the operator to hear of it: a running node only logs a
+	// Checked here for the node's owner to hear of it: a running node only logs a
 	// list it can't read or store.
 	if d, err := openPrivateDir(lists); err == nil {
 		_ = d.Close()

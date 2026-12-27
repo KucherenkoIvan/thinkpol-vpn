@@ -168,7 +168,7 @@ func TestWindowsKillSwitchLetsOutOnlyItsRules(t *testing.T) {
 		{"an entry's answer to it", wfpFlow{from: entry, to: "172.20.0.2"}, true},
 		{"a forwarded packet to an entry over IPv6", wfpFlow{from: "fd00::2", to: entry6}, true},
 		{"an entry's answer to it over IPv6", wfpFlow{from: entry6, to: "fd00::2"}, true},
-		{"a forwarded packet to the LAN, maybe a lookup", wfpFlow{from: "172.20.0.2", to: router}, false},
+		{"a forwarded packet to the local network, maybe a lookup", wfpFlow{from: "172.20.0.2", to: router}, false},
 	}
 	lanRefused := []wfpCase{
 		{"another program on DHCPv6's far port", wfpFlow{who: "app", to: "fe80::1", port: 547, localPort: 40000}, false},
@@ -188,7 +188,7 @@ func TestWindowsKillSwitchLetsOutOnlyItsRules(t *testing.T) {
 		cases []wfpCase
 	}{
 		"down": {down, slices.Concat(lanRefused, nothingDirect)},
-		"down, allow-LAN": {lan, append([]wfpCase{
+		"down, local network allowed": {lan, append([]wfpCase{
 			{"a printer", wfpFlow{who: "app", to: "192.168.1.9", port: 631}, true},
 			{"a neighbour's ssh to this machine", wfpFlow{who: "app", to: "192.168.1.9", port: 40000, inbound: true}, true},
 			{"mDNS", wfpFlow{who: "dnscache", to: "224.0.0.251", port: 5353}, true},

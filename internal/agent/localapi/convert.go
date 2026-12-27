@@ -30,12 +30,12 @@ func statusProto(st agent.Status, version string) *localapiv1.Status {
 		SpaceId:    idString(st.Space),
 		MapVersion: st.MapVersion, MapsRefused: st.MapsRefused,
 		Removed:     st.Removed,
-		Tunnel:      tunnelProto(st.Tunnel),
+		Connection:  connectionStateProto(st.Connection),
 		Retrying:    st.Retrying,
-		Health:      &localapiv1.Health{Level: healthProto(h.Level), Problems: problemCodes(h.Problems), DnsCauses: dnsCauses(st), NotAllowed: notAllowed(st), ProgramsDown: programsDown(st)},
+		Health:      &localapiv1.Health{Level: healthProto(h.Level), Problems: problemCodes(h.Problems), DnsCauses: dnsCauses(st), Rejected: rejected(st), PluginsDown: pluginsDown(st)},
 		SplitTunnel: st.SplitTunnel, RulesEnforced: st.RulesEnforced, SplitTunnelUnavailable: st.SplitTunnelUnavailable,
 		ConnectOnBoot: st.ConnectOnBoot, RouteScope: routeScopeProto(st.RouteScope), LastRunCrashed: st.LastRunCrashed, LastRunUnreadable: st.LastRunUnreadable,
-		AgentVersion: version, DataPlaneError: string(st.DataPlaneError), Programs: programs(st),
+		AgentVersion: version, DataPlaneError: string(st.DataPlaneError), Plugins: plugins(st),
 		SpaceName: st.SpaceName,
 	}
 	for _, r := range st.AddressRules {
@@ -46,9 +46,9 @@ func statusProto(st agent.Status, version string) *localapiv1.Status {
 	}
 	if st.Mode != agent.ModeServer {
 		k := st.KillSwitch
-		out.KillSwitch = &localapiv1.KillSwitch{On: k.On, AllowLan: k.AllowLAN, Active: k.Active, Enforced: k.Enforced, Error: string(k.Error)}
-		for _, p := range k.LAN {
-			out.KillSwitch.LanSubnets = append(out.KillSwitch.LanSubnets, p.String())
+		out.KillSwitch = &localapiv1.KillSwitch{On: k.On, AllowLocalNetwork: k.AllowLocalNetwork, Active: k.Active, Enforced: k.Enforced, Error: string(k.Error)}
+		for _, p := range k.LocalNetwork {
+			out.KillSwitch.LocalNetworkSubnets = append(out.KillSwitch.LocalNetworkSubnets, p.String())
 		}
 		out.Exit = st.Exit
 		for _, name := range st.Exits {
@@ -64,7 +64,7 @@ func statusProto(st agent.Status, version string) *localapiv1.Status {
 	}
 	if dp := st.DataPlane; dp != nil {
 		out.DataPlane = dataPlaneProto(dp, st.Listeners, st.Interface)
-		if st.RouteScope != routetable.RouteScopeOverlay {
+		if st.RouteScope != routetable.RouteScopeLAN {
 			for _, s := range dp.Rules.Skipped {
 				out.DataPlane.Skipped = append(out.DataPlane.Skipped, &localapiv1.Skip{Item: fmt.Sprintf("%v rule %d", s.Origin, s.Index+1), Reason: s.Reason.String()})
 			}
@@ -87,7 +87,7 @@ func statusProto(st agent.Status, version string) *localapiv1.Status {
 		out.PublicListeners = append(out.PublicListeners, &localapiv1.PublicListener{
 			Transport: l.Transport, Routed: l.Routed, Unauthenticated: l.Unauthenticated, NoSpace: l.NoSpace,
 			StreamsOverloaded: l.StreamsOverloaded, StreamsBoundClosed: l.StreamsBoundClosed,
-			SocketDrops: l.SocketDrops, Rejected: uint32(l.Rejected),
+			SocketDrops: l.SocketDrops, Refused: uint32(l.Refused),
 		})
 	}
 	return sanitized(out)
@@ -104,7 +104,7 @@ var joinStates = map[agent.JoinState]localapiv1.JoinState{
 }
 
 func joinProgressProto(p agent.JoinProgress) *localapiv1.JoinProgress {
-	return &localapiv1.JoinProgress{State: joinStates[p.State], Code: p.Code, Until: timestamp(p.Until)}
+	return &localapiv1.JoinProgress{State: joinStates[p.State], JoinCode: p.JoinCode, Until: timestamp(p.Until)}
 }
 
 func problemCodes(ps []agent.Problem) []string {
@@ -266,10 +266,10 @@ func modeProto(m agent.Mode) localapiv1.Mode {
 
 func routeScopeProto(r routetable.RouteScope) localapiv1.RouteScope {
 	switch r {
-	case routetable.RouteScopeAll:
-		return localapiv1.RouteScope_ROUTE_SCOPE_ALL
-	case routetable.RouteScopeOverlay:
-		return localapiv1.RouteScope_ROUTE_SCOPE_OVERLAY
+	case routetable.RouteScopeTunnel:
+		return localapiv1.RouteScope_ROUTE_SCOPE_TUNNEL
+	case routetable.RouteScopeLAN:
+		return localapiv1.RouteScope_ROUTE_SCOPE_LAN
 	}
 	return localapiv1.RouteScope_ROUTE_SCOPE_UNSPECIFIED
 }
@@ -324,38 +324,38 @@ func ModeOf(m localapiv1.Mode) agent.Mode {
 	return agent.ModeDevice
 }
 
-func TunnelOf(t localapiv1.Tunnel) agent.Tunnel {
+func ConnectionStateOf(t localapiv1.ConnectionState) agent.ConnectionState {
 	switch t {
-	case localapiv1.Tunnel_TUNNEL_STARTING:
-		return agent.TunnelStarting
-	case localapiv1.Tunnel_TUNNEL_RUNNING:
-		return agent.TunnelRunning
-	case localapiv1.Tunnel_TUNNEL_SERVING:
-		return agent.TunnelServing
-	case localapiv1.Tunnel_TUNNEL_RETRYING:
-		return agent.TunnelRetrying
-	case localapiv1.Tunnel_TUNNEL_REMOVED:
-		return agent.TunnelRemoved
+	case localapiv1.ConnectionState_CONNECTION_STATE_STARTING:
+		return agent.ConnectionStarting
+	case localapiv1.ConnectionState_CONNECTION_STATE_RUNNING:
+		return agent.ConnectionRunning
+	case localapiv1.ConnectionState_CONNECTION_STATE_SERVING:
+		return agent.ConnectionServing
+	case localapiv1.ConnectionState_CONNECTION_STATE_RETRYING:
+		return agent.ConnectionRetrying
+	case localapiv1.ConnectionState_CONNECTION_STATE_REMOVED:
+		return agent.ConnectionRemoved
 	}
-	return agent.TunnelStopped
+	return agent.ConnectionStopped
 }
 
-func tunnelProto(t agent.Tunnel) localapiv1.Tunnel {
+func connectionStateProto(t agent.ConnectionState) localapiv1.ConnectionState {
 	switch t {
-	case agent.TunnelStopped:
-		return localapiv1.Tunnel_TUNNEL_STOPPED
-	case agent.TunnelStarting:
-		return localapiv1.Tunnel_TUNNEL_STARTING
-	case agent.TunnelRunning:
-		return localapiv1.Tunnel_TUNNEL_RUNNING
-	case agent.TunnelServing:
-		return localapiv1.Tunnel_TUNNEL_SERVING
-	case agent.TunnelRetrying:
-		return localapiv1.Tunnel_TUNNEL_RETRYING
-	case agent.TunnelRemoved:
-		return localapiv1.Tunnel_TUNNEL_REMOVED
+	case agent.ConnectionStopped:
+		return localapiv1.ConnectionState_CONNECTION_STATE_STOPPED
+	case agent.ConnectionStarting:
+		return localapiv1.ConnectionState_CONNECTION_STATE_STARTING
+	case agent.ConnectionRunning:
+		return localapiv1.ConnectionState_CONNECTION_STATE_RUNNING
+	case agent.ConnectionServing:
+		return localapiv1.ConnectionState_CONNECTION_STATE_SERVING
+	case agent.ConnectionRetrying:
+		return localapiv1.ConnectionState_CONNECTION_STATE_RETRYING
+	case agent.ConnectionRemoved:
+		return localapiv1.ConnectionState_CONNECTION_STATE_REMOVED
 	}
-	return localapiv1.Tunnel_TUNNEL_UNSPECIFIED
+	return localapiv1.ConnectionState_CONNECTION_STATE_UNSPECIFIED
 }
 
 func dnsCauses(st agent.Status) []string {
@@ -365,17 +365,17 @@ func dnsCauses(st agent.Status) []string {
 	return slices.Clone(st.DNSCauses)
 }
 
-func notAllowed(st agent.Status) []*localapiv1.Skip {
+func rejected(st agent.Status) []*localapiv1.Skip {
 	var out []*localapiv1.Skip
-	for _, l := range st.LeftOut {
+	for _, l := range st.Rejected {
 		out = append(out, &localapiv1.Skip{Item: l.What, Reason: string(l.Why)})
 	}
 	return out
 }
 
-func programsDown(st agent.Status) []*localapiv1.Skip {
+func pluginsDown(st agent.Status) []*localapiv1.Skip {
 	var out []*localapiv1.Skip
-	for _, p := range st.Programs {
+	for _, p := range st.Plugins {
 		if p.Down != "" {
 			out = append(out, &localapiv1.Skip{Item: p.Transport, Reason: string(p.Down)})
 		}
@@ -383,14 +383,14 @@ func programsDown(st agent.Status) []*localapiv1.Skip {
 	return out
 }
 
-func programs(st agent.Status) []*localapiv1.TransportProgram {
-	var out []*localapiv1.TransportProgram
-	for _, p := range st.Programs {
+func plugins(st agent.Status) []*localapiv1.TransportPlugin {
+	var out []*localapiv1.TransportPlugin
+	for _, p := range st.Plugins {
 		state := cmp.Or(string(p.Down), "not_running")
 		if p.Running {
 			state = "running"
 		}
-		out = append(out, &localapiv1.TransportProgram{Transport: p.Transport, Version: p.Version, State: state})
+		out = append(out, &localapiv1.TransportPlugin{Transport: p.Transport, Version: p.Version, State: state})
 	}
 	return out
 }

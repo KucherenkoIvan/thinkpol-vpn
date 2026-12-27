@@ -33,8 +33,8 @@ type WorkerConfig struct {
 	// never falls back to others (docs/design/routing.md "Upstreams").
 	DNS          bool
 	DNSUpstreams []netip.AddrPort
-	// ExitInterface is DataPlane.exitInterface.
-	ExitInterface bool
+	// EgressInterface is DataPlane.egressInterface.
+	EgressInterface bool
 }
 
 // workerConfigVersion changes with the encoding; supervisor and worker are
@@ -44,22 +44,22 @@ const workerConfigVersion = 10
 // workerConfigJSON is the worker socket's own encoding, not a key file's; it
 // changes with workerConfigVersion only.
 type workerConfigJSON struct {
-	Version        int                         `json:"version"`
-	NodeID         string                      `json:"node-id"`
-	MapKey         string                      `json:"map-key"`
-	WireGuardKey   string                      `json:"wireguard-key"`
-	SpaceID        string                      `json:"space-id"`
-	SigningKey     string                      `json:"signing-key"`
-	RecoveryKey    string                      `json:"recovery-key"`
-	Map            []byte                      `json:"map"`
-	Allowed        Allowed                     `json:"allowed"`
-	Interface      string                      `json:"interface"`
-	LinkOptions    map[string]path.LinkOptions `json:"link-options"`
-	RedialInterval time.Duration               `json:"redial-interval"`
-	Options        map[string]json.RawMessage  `json:"transport-options"`
-	DNS            bool                        `json:"dns"`
-	DNSUpstreams   []netip.AddrPort            `json:"dns-upstreams"`
-	ExitInterface  bool                        `json:"exit-interface"`
+	Version         int                         `json:"version"`
+	NodeID          string                      `json:"node-id"`
+	MapKey          string                      `json:"map-key"`
+	WireGuardKey    string                      `json:"wireguard-key"`
+	SpaceID         string                      `json:"space-id"`
+	SigningKey      string                      `json:"signing-key"`
+	RecoveryKey     string                      `json:"recovery-key"`
+	Map             []byte                      `json:"map"`
+	Allowed         Allowed                     `json:"allowed"`
+	Interface       string                      `json:"interface"`
+	LinkOptions     map[string]path.LinkOptions `json:"link-options"`
+	RedialInterval  time.Duration               `json:"redial-interval"`
+	Options         map[string]json.RawMessage  `json:"transport-options"`
+	DNS             bool                        `json:"dns"`
+	DNSUpstreams    []netip.AddrPort            `json:"dns-upstreams"`
+	EgressInterface bool                        `json:"egress-interface"`
 }
 
 // String keeps the keys out of logs.
@@ -69,22 +69,22 @@ func (c WorkerConfig) String() string {
 
 func (c WorkerConfig) Encode() ([]byte, error) {
 	return json.Marshal(workerConfigJSON{
-		Version:        workerConfigVersion,
-		NodeID:         c.Keys.ID.String(),
-		MapKey:         hex.EncodeToString(c.Keys.Map[:]),
-		WireGuardKey:   hex.EncodeToString(c.Keys.WireGuard[:]),
-		SpaceID:        c.Trust.SpaceID.String(),
-		SigningKey:     hex.EncodeToString(c.Trust.SigningKey),
-		RecoveryKey:    hex.EncodeToString(c.Trust.RecoveryKey),
-		Map:            c.Map,
-		Allowed:        c.Allowed,
-		Interface:      c.Interface,
-		LinkOptions:    c.LinkOptions,
-		RedialInterval: c.RedialInterval,
-		Options:        c.TransportOptions,
-		DNS:            c.DNS,
-		DNSUpstreams:   c.DNSUpstreams,
-		ExitInterface:  c.ExitInterface,
+		Version:         workerConfigVersion,
+		NodeID:          c.Keys.ID.String(),
+		MapKey:          hex.EncodeToString(c.Keys.Map[:]),
+		WireGuardKey:    hex.EncodeToString(c.Keys.WireGuard[:]),
+		SpaceID:         c.Trust.SpaceID.String(),
+		SigningKey:      hex.EncodeToString(c.Trust.SigningKey),
+		RecoveryKey:     hex.EncodeToString(c.Trust.RecoveryKey),
+		Map:             c.Map,
+		Allowed:         c.Allowed,
+		Interface:       c.Interface,
+		LinkOptions:     c.LinkOptions,
+		RedialInterval:  c.RedialInterval,
+		Options:         c.TransportOptions,
+		DNS:             c.DNS,
+		DNSUpstreams:    c.DNSUpstreams,
+		EgressInterface: c.EgressInterface,
 	})
 }
 
@@ -129,7 +129,7 @@ func DecodeWorkerConfig(b []byte) (WorkerConfig, error) {
 	}
 	c.Map, c.Allowed, c.Interface = j.Map, j.Allowed, j.Interface
 	c.LinkOptions, c.RedialInterval, c.TransportOptions = j.LinkOptions, j.RedialInterval, j.Options
-	c.DNS, c.DNSUpstreams, c.ExitInterface = j.DNS, j.DNSUpstreams, j.ExitInterface
+	c.DNS, c.DNSUpstreams, c.EgressInterface = j.DNS, j.DNSUpstreams, j.EgressInterface
 	return c, nil
 }
 

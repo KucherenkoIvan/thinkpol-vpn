@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"errors"
@@ -250,7 +251,7 @@ func (m *joinMachine) halt() {
 
 func (m *joinMachine) join(s *joinSpace) {
 	m.t.Helper()
-	if _, err := m.n.Join(JoinRequest{Link: s.text(), Name: "laptop", Overlay: true, Tunnel: true}); err != nil {
+	if _, err := m.n.Join(JoinRequest{Link: s.text(), Name: "laptop", LAN: true, Tunnel: true}); err != nil {
 		m.t.Fatal(err)
 	}
 }
@@ -329,10 +330,10 @@ func TestAMachineJoinsByALink(t *testing.T) {
 		m.join(s)
 		shown := m.reaches(JoinWaiting)
 		r := s.request()
-		if host, _ := os.Hostname(); r.Host != host || r.Name != "laptop" || r.Version != "v1.2.3" || r.System == "" || !r.Overlay || !r.Tunnel {
+		if host, _ := os.Hostname(); r.Host != host || r.Name != "laptop" || r.Version != "v1.2.3" || r.System == "" || !r.LAN || !r.Tunnel {
 			t.Errorf("the admin reads %+v", r)
 		}
-		if code := join.Code(s.id, s.secret, r.WireGuardKey, r.MapKey); shown.Code != code || !shown.Until.Equal(s.link.Until) {
+		if code := join.Code(s.id, s.secret, r.WireGuardKey, r.MapKey); shown.JoinCode != code || !shown.Until.Equal(s.link.Until) {
 			t.Errorf("the machine shows %+v, the admin sees the code %s", shown, code)
 		}
 		if st := m.n.Status(); !st.Joining || !slices.Equal(st.Health().Problems, []Problem{ProblemJoining}) {
@@ -346,7 +347,7 @@ func TestAMachineJoinsByALink(t *testing.T) {
 		}
 		s.publish(r)
 		n := m.joined(s)
-		if n.settings().RouteScope != routetable.RouteScopeAll || m.hasJoinFile() {
+		if n.settings().RouteScope != routetable.RouteScopeTunnel || m.hasJoinFile() {
 			t.Errorf("joined with route scope %q, its link still there: %v", n.settings().RouteScope, m.hasJoinFile())
 		}
 		if connect, ok, _ := m.record.Load(); !ok || !connect {
@@ -368,7 +369,7 @@ func TestJoiningSurvivesARestart(t *testing.T) {
 	waiting := func(m *joinMachine, s *joinSpace) string {
 		m.start()
 		m.join(s)
-		return m.reaches(JoinWaiting).Code
+		return m.reaches(JoinWaiting).JoinCode
 	}
 	for name, steps := range map[string]func(t *testing.T, s *joinSpace, m *joinMachine){
 		"before anything was sent": func(_ *testing.T, s *joinSpace, m *joinMachine) {
@@ -382,7 +383,7 @@ func TestJoiningSurvivesARestart(t *testing.T) {
 			code := waiting(m, s)
 			m.halt()
 			m.start()
-			if again := m.reaches(JoinWaiting).Code; again != code {
+			if again := m.reaches(JoinWaiting).JoinCode; again != code {
 				t.Errorf("the code was %s, now %s", code, again)
 			}
 			s.publish(s.request())
@@ -392,7 +393,7 @@ func TestJoiningSurvivesARestart(t *testing.T) {
 			r := *s.request()
 			s.stopServer()
 			bubble.Pass(time.Hour)
-			if p := m.reaches(JoinWaiting); p.Code == "" {
+			if p := m.reaches(JoinWaiting); p.JoinCode == "" {
 				t.Error("the code went with the server")
 			}
 			s.serve()
@@ -409,7 +410,7 @@ func TestJoiningSurvivesARestart(t *testing.T) {
 			s.stopServer()
 			s.serve()
 			m.start()
-			if again := m.reaches(JoinWaiting).Code; again != code {
+			if again := m.reaches(JoinWaiting).JoinCode; again != code {
 				t.Errorf("the code was %s, now %s", code, again)
 			}
 			s.publish(s.request())
@@ -444,6 +445,26 @@ func TestJoiningSurvivesARestart(t *testing.T) {
 			})
 		})
 	}
+}
+
+// A key read as nothing would send the join request with a switch the member didn't
+// turn off.
+func TestAJoinFileWithAnUnknownKeyIsRefused(t *testing.T) {
+	inJoinBubble(t, func(t *testing.T, s *joinSpace, m *joinMachine) {
+		m.start()
+		m.join(s)
+		m.reaches(JoinWaiting)
+		m.halt()
+		file := filepath.Join(m.cfg.DataDir, JoinFile)
+		saved, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, file, bytes.Replace(saved, []byte(`"lan"`), []byte(`"overlay"`), 1), 0o600)
+		if _, err := PrepareNewcomer(m.config(), Logs{}, m.platform(), ""); !errors.As(err, new(*ConfigError)) {
+			t.Errorf("started: %v", err)
+		}
+	})
 }
 
 // Whatever part of the files a crash leaves, the next start joins, or has joined.
@@ -495,18 +516,18 @@ func TestJoiningSurvivesACrashWhileItSaves(t *testing.T) {
 // config.json's; the kill switch is only the tunnel's to choose, and what the
 // member chose before stays.
 func TestTheSettingsFollowTheJoinsSwitches(t *testing.T) {
-	const network = `{"mode": "network", "device": {"defaults": {"kill_switch": true}}, "transports": {"udp": {}}}`
+	const network = `{"mode": "lan", "device": {"defaults": {"kill_switch": true}}, "transports": {"udp": {}}}`
 	for name, tc := range map[string]struct {
 		config             string
 		tunnel, killSwitch bool
 		scope              routetable.RouteScope
 		on                 bool
 	}{
-		"the space's machines alone":     {"", false, true, routetable.RouteScopeOverlay, false},
-		"the tunnel and the kill switch": {"", true, true, routetable.RouteScopeAll, true},
-		"the tunnel without the switch":  {"", true, false, routetable.RouteScopeAll, false},
-		"over a config.json, both":       {network, true, false, routetable.RouteScopeAll, false},
-		"over a config.json, no tunnel":  {network, false, false, routetable.RouteScopeOverlay, true},
+		"the space's machines alone":     {"", false, true, routetable.RouteScopeLAN, false},
+		"the tunnel and the kill switch": {"", true, true, routetable.RouteScopeTunnel, true},
+		"the tunnel without the switch":  {"", true, false, routetable.RouteScopeTunnel, false},
+		"over a config.json, both":       {network, true, false, routetable.RouteScopeTunnel, false},
+		"over a config.json, no tunnel":  {network, false, false, routetable.RouteScopeLAN, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			inJoinBubble(t, func(t *testing.T, s *joinSpace, m *joinMachine) {
@@ -516,19 +537,19 @@ func TestTheSettingsFollowTheJoinsSwitches(t *testing.T) {
 				if err := os.MkdirAll(m.cfg.DataDir, 0o700); err != nil {
 					t.Fatal(err)
 				}
-				writePreferences(t, m.cfg, &preferencesv1.Preferences{AllowLan: proto.Bool(true)})
+				writePreferences(t, m.cfg, &preferencesv1.Preferences{AllowLocalNetwork: proto.Bool(true)})
 				m.start()
-				if _, err := m.n.Join(JoinRequest{Link: s.text(), Overlay: true, Tunnel: tc.tunnel, KillSwitch: tc.killSwitch}); err != nil {
+				if _, err := m.n.Join(JoinRequest{Link: s.text(), LAN: true, Tunnel: tc.tunnel, KillSwitch: tc.killSwitch}); err != nil {
 					t.Fatal(err)
 				}
 				m.reaches(JoinWaiting)
 				r := s.request()
-				if r.Tunnel != tc.tunnel || !r.Overlay || r.Name != "" {
+				if r.Tunnel != tc.tunnel || !r.LAN || r.Name != "" {
 					t.Errorf("asked %+v", r)
 				}
 				s.publish(r)
-				if got := m.joined(s).settings(); got.RouteScope != tc.scope || got.KillSwitch != tc.on || !got.AllowLAN {
-					t.Errorf("runs with %+v, want %s, kill switch %v, allow-LAN", got, tc.scope, tc.on)
+				if got := m.joined(s).settings(); got.RouteScope != tc.scope || got.KillSwitch != tc.on || !got.AllowLocalNetwork {
+					t.Errorf("runs with %+v, want %s, kill switch %v, local-network", got, tc.scope, tc.on)
 				}
 			})
 		})
@@ -703,8 +724,8 @@ func TestStopJoinForgetsTheLink(t *testing.T) {
 	inJoinBubble(t, func(t *testing.T, s *joinSpace, m *joinMachine) {
 		m.start()
 		m.join(s)
-		code := m.reaches(JoinWaiting).Code
-		if p, err := m.n.Join(JoinRequest{Link: s.text(), Overlay: true}); err != nil || p.State != JoinWaiting || p.Code != code {
+		code := m.reaches(JoinWaiting).JoinCode
+		if p, err := m.n.Join(JoinRequest{Link: s.text(), LAN: true}); err != nil || p.State != JoinWaiting || p.JoinCode != code {
 			t.Errorf("the same link again: %+v, %v", p, err)
 		}
 		// What a crash before the map was saved leaves.
@@ -751,7 +772,7 @@ func TestAnotherLinkReplacesTheFirst(t *testing.T) {
 }
 
 func TestJoinRefusals(t *testing.T) {
-	const network = `{"mode": "network", "transports": {"udp": {}}}`
+	const network = `{"mode": "lan", "transports": {"udp": {}}}`
 	inJoinBubble(t, func(t *testing.T, s *joinSpace, _ *joinMachine) {
 		realityLink := s.link
 		settings, err := proto.Marshal(&transportv1.RealityDialSettings{ServerName: "www.example.net", PublicKey: append([]byte{9}, make([]byte, 31)...)})
@@ -768,11 +789,11 @@ func TestJoinRefusals(t *testing.T) {
 			r      JoinRequest
 			want   error
 		}{
-			"no link":                     {"", JoinRequest{Link: "https://example.net/", Overlay: true}, join.ErrLink},
+			"no link":                     {"", JoinRequest{Link: "https://example.net/", LAN: true}, join.ErrLink},
 			"both off":                    {"", JoinRequest{Link: s.text()}, join.ErrNothingAsked},
-			"no name":                     {"", JoinRequest{Link: s.text(), Overlay: true, Name: "Ann's laptop"}, ErrBadJoinName},
-			"a transport it doesn't list": {network, JoinRequest{Link: overReality, Overlay: true}, ErrConfigDiffers},
-			"another mode in the config":  {network, JoinRequest{Link: s.text(), Overlay: true, Tunnel: true}, nil},
+			"no name":                     {"", JoinRequest{Link: s.text(), LAN: true, Name: "Ann's laptop"}, ErrBadJoinName},
+			"a transport it doesn't list": {network, JoinRequest{Link: overReality, LAN: true}, ErrConfigDiffers},
+			"another mode in the config":  {network, JoinRequest{Link: s.text(), LAN: true, Tunnel: true}, nil},
 			"no config":                   {"", JoinRequest{Link: overReality, Tunnel: true}, nil},
 		} {
 			m := newJoinMachine(t, s)
@@ -798,7 +819,7 @@ func TestOutsideSpace(t *testing.T) {
 		want bool
 	}{
 		"nothing at all":    {configDir(t, nil), nil, nil, true},
-		"a device's config": {configDir(t, []byte(`{"mode": "network", "transports": {"udp": {}}}`)), nil, nil, true},
+		"a device's config": {configDir(t, []byte(`{"mode": "lan", "transports": {"udp": {}}}`)), nil, nil, true},
 		"a server's config": {configDir(t, []byte(`{"mode": "server", "server": {"relay": {}}, "transports": {"udp": {}}}`)), nil, nil, false},
 		"a member":          {s.nodeDir(t, s.b, 1), []string{"-no-config"}, nil, false},
 		"-no-config":        {configDir(t, nil), []string{"-no-config"}, nil, false},

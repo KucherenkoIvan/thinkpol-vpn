@@ -98,7 +98,7 @@ func TestOnlyRunningProgramsUsersGoAroundTheTunnel(t *testing.T) {
 		t.Errorf("let out %v with nothing to go around", let)
 	}
 	around = true // the data plane comes back routing everything
-	rt := newRouteTable(table, routetable.RouteScopeAll)
+	rt := newRouteTable(table, routetable.RouteScopeTunnel)
 	users.follow(rt, log)
 	if err := rt.Enforce(context.Background(), dataplane.RouteTableWant{TUN: "tun0"}); err != nil {
 		t.Fatal(err)
@@ -124,19 +124,19 @@ func TestOnlyRunningProgramsUsersGoAroundTheTunnel(t *testing.T) {
 
 // The report has why a program doesn't run until it runs again.
 func TestTheStatusSaysWhyAProgramDoesntRun(t *testing.T) {
-	r := &report{programs: map[string]ProgramStatus{"pigeon": {Transport: "pigeon"}}}
+	r := &report{programs: map[string]PluginStatus{"pigeon": {Transport: "pigeon"}}}
 	r.programRuns("pigeon", "3")
-	for _, want := range []ProgramStatus{{Transport: "pigeon", Version: "3", Down: program.Exited}, {Transport: "pigeon", Version: "4", Running: true}} {
+	for _, want := range []PluginStatus{{Transport: "pigeon", Version: "3", Down: program.Exited}, {Transport: "pigeon", Version: "4", Running: true}} {
 		if want.Running {
 			r.programRuns("pigeon", "4")
 		} else {
 			r.programEnded("pigeon", fmt.Errorf("its program ended: %w", &program.EndError{Reason: program.Exited, Err: errors.New("exit status 3")}))
 		}
 		st := r.status()
-		if !slices.Equal(st.Programs, []ProgramStatus{want}) {
-			t.Errorf("programs %+v, want %+v", st.Programs, want)
+		if !slices.Equal(st.Plugins, []PluginStatus{want}) {
+			t.Errorf("programs %+v, want %+v", st.Plugins, want)
 		}
-		if h := st.Health(); slices.Contains(h.Problems, ProblemTransportProgramDown) == want.Running {
+		if h := st.Health(); slices.Contains(h.Problems, ProblemTransportPluginDown) == want.Running {
 			t.Errorf("%+v has health %+v", want, h)
 		}
 	}
@@ -152,7 +152,7 @@ func TestAProgramNoLongerRunIsNotShownAsRunning(t *testing.T) {
 	stop := runPrograms(t.Context(), map[string]string{"pigeon": "/nonexistent"}, slog.New(slog.DiscardHandler), r, nil, noSink{})
 	r.programRuns("pigeon", "3")
 	stop()
-	if got := r.status().Programs; !slices.Equal(got, []ProgramStatus{{Transport: "pigeon"}}) {
+	if got := r.status().Plugins; !slices.Equal(got, []PluginStatus{{Transport: "pigeon"}}) {
 		t.Errorf("programs %+v", got)
 	}
 }
@@ -167,7 +167,7 @@ func TestAMachineInNoSpaceShowsItsPrograms(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := n.none.report.status().Programs; !slices.Equal(got, []ProgramStatus{{Transport: "pigeon"}}) {
+	if got := n.none.report.status().Plugins; !slices.Equal(got, []PluginStatus{{Transport: "pigeon"}}) {
 		t.Errorf("programs %+v", got)
 	}
 }

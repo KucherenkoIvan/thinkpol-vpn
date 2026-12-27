@@ -22,7 +22,7 @@ type Peer struct {
 	// way, or the peer itself when it is adjacent.
 	FirstHops []NodeID
 	// Fastest: this end picks the hop and the peer follows; the one with the
-	// shortest round trip to the peer goes first (doc.go, "The fastest entry").
+	// shortest round trip to the peer goes first (doc.go, "The fastest entry node").
 	Fastest bool
 	// Follow: the peer picks.
 	Follow bool

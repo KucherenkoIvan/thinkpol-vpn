@@ -32,7 +32,7 @@ paths:
 
 chains:
   - name: abroad
-    exit: server-1
+    exit_node: server-1
 
 rules:
   - default -> chain:abroad

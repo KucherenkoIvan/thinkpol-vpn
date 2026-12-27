@@ -47,7 +47,7 @@ An exit lets its spaces reach any destination by default. What it refuses is the
 - **Docs:**
   - docs/design/server-agent.md (the egress bullet: "never the destinations no space should reach" changes);
   - the supervisor package doc;
-  - docs/runbook-pre-controller.md, which shows how to block private networks and metadata on a cloud exit;
+  - docs/runbook-by-hand.md, which shows how to block private networks and metadata on a cloud exit;
   - a RESIDUAL-RISKS.md row: by default a member can reach the provider's private network and metadata service, decided, with the reason.
 - **Future:** named blocklists shared through the map, and domain blocklists through the rules' lists. Out of scope here; note them in the design file.
 

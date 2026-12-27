@@ -7,7 +7,7 @@ stream: core
 repo: thinkpol-vpn
 size: S
 depends_on: [TP-388]
-refs: [docs/design/routing.md#overlay-only-routes]
+refs: [docs/design/routing.md#mode-lan]
 owner: orchestrator
 branch: tp-399-link-to-a-server-on-the-same-computer
 ---

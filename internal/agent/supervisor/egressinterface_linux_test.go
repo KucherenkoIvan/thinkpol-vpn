@@ -170,9 +170,9 @@ func defaultByUplink(t *testing.T) {
 	}
 }
 
-// exitInterfaceOptions are egressOptions with the egress interface, in a root namespace
+// egressInterfaceOptions are egressOptions with the egress interface, in a root namespace
 // made ready for the mode.
-func exitInterfaceOptions(t *testing.T, mode supervisor.Isolation) supervisor.Options {
+func egressInterfaceOptions(t *testing.T, mode supervisor.Isolation) supervisor.Options {
 	t.Helper()
 	opts := egressOptions(t)
 	opts.EgressInterface = exitName
@@ -206,7 +206,7 @@ func testEgressInterface(t *testing.T, mode supervisor.Isolation) {
 	atUplink, dialed := listenIn(t, inet, probePort), listenIn(t, inet, probePort+1)
 	expired, unreachable := icmpListenIn(t, inet, icmpTimeExceeded), icmpListenIn(t, inet, icmpUnreachable)
 	atExit := &arrivals{}
-	opts := exitInterfaceOptions(t, mode)
+	opts := egressInterfaceOptions(t, mode)
 	tags := []string{"dns4", "dns6", "member"}
 	if mode == supervisor.IsolationContainer {
 		// Here a member's packets to the dial's endpoint are told from the dial,
@@ -419,7 +419,7 @@ func testDialByTheEgressInterface(t *testing.T, mode supervisor.Isolation) {
 	inet, _ := labInternet(t)
 	atUplink, others := listenIn(t, inet, probePort+1), listenIn(t, inet, probePort+2)
 	atExit := &arrivals{}
-	opts := exitInterfaceOptions(t, mode)
+	opts := egressInterfaceOptions(t, mode)
 	s, err := supervisor.New(opts)
 	if err != nil {
 		t.Fatal(err)
@@ -443,7 +443,7 @@ func testDialByTheEgressInterface(t *testing.T, mode supervisor.Isolation) {
 		}{{internet4, probePort + 1, name + "4", byExit}, {internet6, probePort + 1, name + "6", byExit}, {internet4, probePort + 2, "other", false}} {
 			at := netip.AddrPortFrom(d.addr, d.port)
 			targets = append(targets, at.String()+"#"+d.tag)
-			sp.Dials = append(sp.Dials, supervisor.Dial{Address: at, Network: "udp", ByExitInterface: d.by})
+			sp.Dials = append(sp.Dials, supervisor.Dial{Address: at, Network: "udp", ByEgressInterface: d.by})
 		}
 		sp.Config = []byte(strings.Join(targets, "\n"))
 		if err := s.SetSpaces([]supervisor.Space{sp}); err != nil {

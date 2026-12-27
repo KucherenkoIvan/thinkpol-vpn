@@ -345,14 +345,14 @@ func TestServerSaysAppliedOnceItsListenersServe(t *testing.T) {
 		}
 		<-sup.holding
 		bubble.Pass(time.Second) // nothing may show it meanwhile
-		if st := r.report.status(); st.Tunnel != TunnelStarting || applied(1) {
-			t.Fatalf("while the listeners open: tunnel %v, want %v, and no map applied line; log:\n%s", st.Tunnel, TunnelStarting, r.log)
+		if st := r.report.status(); st.Connection != ConnectionStarting || applied(1) {
+			t.Fatalf("while the listeners open: tunnel %v, want %v, and no map applied line; log:\n%s", st.Connection, ConnectionStarting, r.log)
 		}
 		if h := r.report.status().Health(); !slices.Contains(h.Problems, ProblemStarting) {
 			t.Fatalf("health while the listeners open: %+v, want %q among its problems", h, ProblemStarting)
 		}
 		sup.hold <- struct{}{}
-		soon(t, func() bool { st := r.report.status(); return st.Tunnel == TunnelServing && !st.Retrying })
+		soon(t, func() bool { st := r.report.status(); return st.Connection == ConnectionServing && !st.Retrying })
 		if !applied(1) {
 			t.Fatalf("no map applied line for version 1 once served; log:\n%s", r.log)
 		}
@@ -380,14 +380,14 @@ func (r *runningServer) statusReads(t *testing.T, what string, want Status, leve
 	if within(func() bool {
 		st = r.report.status()
 		h = st.Health()
-		return st.Tunnel == want.Tunnel && st.Retrying == want.Retrying && st.MapVersion == want.MapVersion && st.Removed == want.Removed &&
+		return st.Connection == want.Connection && st.Retrying == want.Retrying && st.MapVersion == want.MapVersion && st.Removed == want.Removed &&
 			h.Level == level && slices.Equal(h.Problems, problems)
 	}) {
 		return
 	}
 	t.Fatalf("%s: connection %v, retrying %v, version %d, removed %v, health %v %v; want %v, %v, %d, %v, %v %v",
-		what, st.Tunnel, st.Retrying, st.MapVersion, st.Removed, h.Level, h.Problems,
-		want.Tunnel, want.Retrying, want.MapVersion, want.Removed, level, problems)
+		what, st.Connection, st.Retrying, st.MapVersion, st.Removed, h.Level, h.Problems,
+		want.Connection, want.Retrying, want.MapVersion, want.Removed, level, problems)
 }
 
 // A running server reads serving while at least one of its map's
@@ -411,29 +411,29 @@ func TestServerConnectionSaysWhetherItsListenersServe(t *testing.T) {
 			defer sup.mu.Unlock()
 			sup.failLists, sup.servedOnFailure = 1, served
 		}
-		r.statusReads(t, "every listener failed at the start", Status{Tunnel: TunnelRetrying, Retrying: true, MapVersion: 1}, HealthDown, ProblemRetrying)
+		r.statusReads(t, "every listener failed at the start", Status{Connection: ConnectionRetrying, Retrying: true, MapVersion: 1}, HealthDown, ProblemRetrying)
 		retry <- time.Now()
-		r.statusReads(t, "retried, all serving", Status{Tunnel: TunnelServing, MapVersion: 1}, HealthOK)
+		r.statusReads(t, "retried, all serving", Status{Connection: ConnectionServing, MapVersion: 1}, HealthOK)
 
 		failNext(1)
 		r.maps <- s.buildEditing(t, 2, s.a, second)
-		r.statusReads(t, "one of map 2's listeners failed", Status{Tunnel: TunnelServing, Retrying: true, MapVersion: 2}, HealthDegraded, ProblemRetrying)
+		r.statusReads(t, "one of map 2's listeners failed", Status{Connection: ConnectionServing, Retrying: true, MapVersion: 2}, HealthDegraded, ProblemRetrying)
 		retry <- time.Now()
-		r.statusReads(t, "map 2 retried", Status{Tunnel: TunnelServing, MapVersion: 2}, HealthOK)
+		r.statusReads(t, "map 2 retried", Status{Connection: ConnectionServing, MapVersion: 2}, HealthOK)
 
 		failNext(0)
 		r.maps <- s.buildEditing(t, 3, s.a, second)
-		r.statusReads(t, "every listener of map 3 failed", Status{Tunnel: TunnelRetrying, Retrying: true, MapVersion: 3}, HealthDown, ProblemRetrying)
+		r.statusReads(t, "every listener of map 3 failed", Status{Connection: ConnectionRetrying, Retrying: true, MapVersion: 3}, HealthDown, ProblemRetrying)
 		retry <- time.Now()
-		r.statusReads(t, "map 3 retried", Status{Tunnel: TunnelServing, MapVersion: 3}, HealthOK)
+		r.statusReads(t, "map 3 retried", Status{Connection: ConnectionServing, MapVersion: 3}, HealthOK)
 
 		r.maps <- s.buildWithout(t, 4, s.a)
-		r.statusReads(t, "out of its space", Status{Tunnel: TunnelRemoved, MapVersion: 4, Removed: true}, HealthDown, ProblemRemoved)
+		r.statusReads(t, "out of its space", Status{Connection: ConnectionRemoved, MapVersion: 4, Removed: true}, HealthDown, ProblemRemoved)
 
 		r.stop()
 		err := <-r.done
 		r.done <- err // for the cleanup
-		r.statusReads(t, "stopped", Status{Tunnel: TunnelStopped, MapVersion: 4, Removed: true}, HealthDown, ProblemRemoved, ProblemStopped)
+		r.statusReads(t, "stopped", Status{Connection: ConnectionStopped, MapVersion: 4, Removed: true}, HealthDown, ProblemRemoved, ProblemStopped)
 	})
 }
 
@@ -888,13 +888,13 @@ func TestOnlyTheOwnersWorkerOutputIsCopied(t *testing.T) {
 
 // A server allowing egress grants its space both families; the log says
 // what the node's uplink gives it. Where its links go are dials either way, and one
-// by the exit interface only where there is one.
+// by the egress interface only where there is one.
 func TestServerEgressAndDials(t *testing.T) {
 	other, byExit := netip.MustParseAddrPort("198.51.100.7:4500"), netip.MustParseAddrPort("198.51.100.9:4500")
 	withLinks := func(sec *netmap.Section) {
 		sec.Links = []netmap.Link{{Peer: netmap.NodeID{9}, Endpoints: []netmap.Endpoint{
 			{Transport: "memory", Address: other, Credential: []byte("x")},
-			{Transport: "memory", Address: byExit, Credential: []byte("x"), ByExitInterface: true},
+			{Transport: "memory", Address: byExit, Credential: []byte("x"), ByEgressInterface: true},
 		}}}
 	}
 	for _, tc := range []struct {
@@ -910,20 +910,20 @@ func TestServerEgressAndDials(t *testing.T) {
 			supervisor.EgressGrant{IPv4: true, IPv6: true}, "egress=on uplink=none"},
 		{"egress off", false, supervisor.EgressInfo{Uplink: "eth9", IPv4: true},
 			supervisor.EgressGrant{}, "egress=off blobs="},
-		{"an exit interface", true, supervisor.EgressInfo{Interface: "wg0", Uplink: "eth9", IPv4: true},
+		{"an egress interface", true, supervisor.EgressInfo{Interface: "wg0", Uplink: "eth9", IPv4: true},
 			supervisor.EgressGrant{IPv4: true, IPv6: true}, "egress=on"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				s := newTestSpace(t)
 				sup := &fakeSupervisor{egress: tc.info}
-				exitInterface := tc.info.Interface != ""
-				r := runServerSpacesIn(t, s, sup, "", func(ss *serverSpaces) { ss.exitInterface = exitInterface }, withLinks, func(sec *netmap.Section) { sec.Node.AllowEgress = tc.egress })
+				egressInterface := tc.info.Interface != ""
+				r := runServerSpacesIn(t, s, sup, "", func(ss *serverSpaces) { ss.egressInterface = egressInterface }, withLinks, func(sec *netmap.Section) { sec.Node.AllowEgress = tc.egress })
 				r.served(t, 1)
 				sp, _, _ := sup.last()
 				want := []supervisor.Dial{{Address: other, Network: "udp"}}
-				if exitInterface {
-					want = append(want, supervisor.Dial{Address: byExit, Network: "udp", ByExitInterface: true})
+				if egressInterface {
+					want = append(want, supervisor.Dial{Address: byExit, Network: "udp", ByEgressInterface: true})
 				}
 				if len(sp) != 1 || sp[0].Egress != tc.want || !slices.Equal(sp[0].Dials, want) {
 					t.Fatalf("spaces %+v", sp)
@@ -993,8 +993,8 @@ func TestServerWithoutListenersServesUntilRemoved(t *testing.T) {
 		s := newTestSpace(t)
 		none := func(sec *netmap.Section) { sec.Node.Listeners = nil }
 		r := runServerSpacesIn(t, s, &fakeSupervisor{}, "", func(ss *serverSpaces) { ss.report.mode = ModeServer }, none)
-		r.statusReads(t, "no listener listed", Status{Tunnel: TunnelServing, MapVersion: 1}, HealthOK)
+		r.statusReads(t, "no listener listed", Status{Connection: ConnectionServing, MapVersion: 1}, HealthOK)
 		r.maps <- s.buildWithout(t, 2, s.a)
-		r.statusReads(t, "out of its space", Status{Tunnel: TunnelRemoved, MapVersion: 2, Removed: true}, HealthDown, ProblemRemoved)
+		r.statusReads(t, "out of its space", Status{Connection: ConnectionRemoved, MapVersion: 2, Removed: true}, HealthDown, ProblemRemoved)
 	})
 }

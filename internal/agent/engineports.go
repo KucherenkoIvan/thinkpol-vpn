@@ -16,7 +16,7 @@ import (
 
 // The engine's ports over the host's adapters, which know nothing of the engine.
 
-// overlayInterface, with RouteScopeOverlay, makes the TUN's addresses host
+// overlayInterface, with RouteScopeLAN, makes the TUN's addresses host
 // routes (/32, /128): otherwise a network of theirs is routed into it (on macOS
 // the utun's halves, on Linux the kernel's prefix route).
 type overlayInterface struct {
@@ -26,7 +26,7 @@ type overlayInterface struct {
 
 func (o overlayInterface) Apply(ctx context.Context, c dataplane.InterfaceConfig) error {
 	addrs := c.Addrs
-	if o.scope == routetable.RouteScopeOverlay {
+	if o.scope == routetable.RouteScopeLAN {
 		addrs = make([]netip.Prefix, len(c.Addrs))
 		for i, p := range c.Addrs {
 			addrs[i] = netip.PrefixFrom(p.Addr(), p.Addr().BitLen())
@@ -74,7 +74,7 @@ func (t *routeTable) Enforce(ctx context.Context, w dataplane.RouteTableWant) er
 }
 
 func (t *routeTable) wantOf(w dataplane.RouteTableWant) routetable.Want {
-	if t.scope == routetable.RouteScopeOverlay {
+	if t.scope == routetable.RouteScopeLAN {
 		return routetable.Want{RouteScope: t.scope, TUN: w.TUN, Nodes: w.Nodes, IPv6: w.IPv6, Bypass: w.Bypass, Learned: t.learned}
 	}
 	return routetable.Want{
@@ -87,7 +87,7 @@ func (t *routeTable) wantOf(w dataplane.RouteTableWant) routetable.Want {
 func (t *routeTable) SetUsers(ctx context.Context, users []uint32) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.closed || t.scope == routetable.RouteScopeOverlay || slices.Equal(users, t.users) {
+	if t.closed || t.scope == routetable.RouteScopeLAN || slices.Equal(users, t.users) {
 		return nil
 	}
 	t.users = users
@@ -198,9 +198,9 @@ func (t *routeTable) Close() error {
 }
 
 // dnsResolver is the engine's Resolver; a valid listen replaces where it listens
-// and whom it answers. With RouteScopeOverlay every name outside the space
+// and whom it answers. With RouteScopeLAN every name outside the space
 // resolves direct, whatever the rules say: they route nothing there, so a name
-// they send to an exit or block would only fail.
+// they send to an exit node or block would only fail.
 type dnsResolver struct {
 	s      *dns.Server
 	listen netip.Addr
@@ -210,7 +210,7 @@ type dnsResolver struct {
 func (r dnsResolver) Update(c dataplane.ResolverConfig) { r.s.Update(r.config(c)) }
 
 func (r dnsResolver) config(c dataplane.ResolverConfig) dns.Config {
-	if r.scope == routetable.RouteScopeOverlay {
+	if r.scope == routetable.RouteScopeLAN {
 		c.Route, c.RouteAddr = nil, nil // nil: direct
 	}
 	d := dnsConfig(c)

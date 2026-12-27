@@ -49,7 +49,7 @@ func DecodeAsk(b []byte) (Ask, error) {
 type Outcome uint8
 
 const (
-	// Kept: the request waits for the admin.
+	// Kept: the join request waits for the admin.
 	Kept Outcome = iota + 1
 	// Used: another machine asked first, or has the place.
 	Used

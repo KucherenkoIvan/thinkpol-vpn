@@ -25,7 +25,7 @@ func WriteStatus(w io.Writer, st *localapiv1.Status, now time.Time) error {
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	line := func(format string, args ...any) { _, _ = fmt.Fprintf(tw, format+"\n", args...) }
 
-	line("tunnel:\t%s", displayName(st.GetTunnel()))
+	line("connection:\t%s", displayName(st.GetConnection()))
 	if r := st.GetReach(); r != nil {
 		line("reach:\t%s", reachText(r))
 	}
@@ -37,7 +37,7 @@ func WriteStatus(w io.Writer, st *localapiv1.Status, now time.Time) error {
 	problems := st.GetHealth().GetProblems()
 	switch {
 	case slices.Contains(problems, string(agent.ProblemNoSpace)):
-		line("space:\tnone yet: thinkpol join <link> joins one")
+		line("space:\tnone yet: thinkpol join <join link> joins one")
 	case slices.Contains(problems, string(agent.ProblemJoining)):
 		line("space:\tnone yet, joining one: thinkpol join shows how it goes")
 	default:
@@ -131,7 +131,7 @@ func listenerText(l *localapiv1.PublicListener) string {
 		{"overloaded", l.GetStreamsOverloaded()},
 		{"bound-closed", l.GetStreamsBoundClosed()},
 		{"dropped by the kernel", l.GetSocketDrops()},
-		{"rejected links", uint64(l.GetRejected())},
+		{"refused links", uint64(l.GetRefused())},
 	} {
 		if c.n > 0 {
 			s += fmt.Sprintf(", %s %d", c.what, c.n)
@@ -242,8 +242,8 @@ func LinksOver(st *localapiv1.Status, transport string) (nodes []string, known b
 // WritePlugins lists the config's plugins, nil if this user may not read it, and the
 // running service's, st nil if none answers.
 func WritePlugins(w io.Writer, installed map[string]string, st *localapiv1.Status) error {
-	running := map[string]*localapiv1.TransportProgram{}
-	for _, p := range st.GetPrograms() {
+	running := map[string]*localapiv1.TransportPlugin{}
+	for _, p := range st.GetPlugins() {
 		running[p.GetTransport()] = p
 	}
 	all := maps.Clone(running)
@@ -348,11 +348,11 @@ func WriteLogLines(w io.Writer, lines []string, missed uint64) error {
 
 func problemsWithCauses(h *localapiv1.Health) []string {
 	causes := map[string][]string{string(agent.ProblemDNSUnprotected): h.GetDnsCauses()}
-	for _, l := range h.GetNotAllowed() {
+	for _, l := range h.GetRejected() {
 		causes[l.GetReason()] = append(causes[l.GetReason()], l.GetItem())
 	}
-	down := string(agent.ProblemTransportProgramDown)
-	for _, p := range h.GetProgramsDown() {
+	down := string(agent.ProblemTransportPluginDown)
+	for _, p := range h.GetPluginsDown() {
 		causes[down] = append(causes[down], p.GetItem()+": "+p.GetReason())
 	}
 	var out []string
@@ -398,8 +398,8 @@ func byteCount(n uint64) string {
 func writeDeviceSettings(line func(string, ...any), st *localapiv1.Status) {
 	if p := st.GetSplitTunnel(); p != "" {
 		switch {
-		case st.GetRouteScope() == localapiv1.RouteScope_ROUTE_SCOPE_OVERLAY:
-			p += " (doesn't apply: this device routes the overlay alone)"
+		case st.GetRouteScope() == localapiv1.RouteScope_ROUTE_SCOPE_LAN:
+			p += " (doesn't apply in mode lan)"
 		case st.GetSplitTunnelUnavailable():
 			p += " (unavailable in this space: failing closed)"
 		case !st.GetRulesEnforced() && st.GetDataPlane() != nil:
@@ -407,15 +407,15 @@ func writeDeviceSettings(line func(string, ...any), st *localapiv1.Status) {
 		case slices.Contains(st.GetHealth().GetProblems(), string(agent.ProblemSplitTunnelIncomplete)):
 			p += " (in place; laying out the rest of it failed, retrying)"
 		case !st.GetRulesEnforced():
-			p += " (applies once the tunnel runs)"
+			p += " (applies once connected)"
 		}
 		line("split tunnel:\t%s", p)
 	}
 	if len(st.GetExits()) > 1 {
 		line("exit:\t%s", cmp.Or(st.GetExit(), "none: the space's rules keep the internet out of the tunnel"))
 	}
-	if st.GetRouteScope() == localapiv1.RouteScope_ROUTE_SCOPE_OVERLAY {
-		line("routes:\toverlay only (the other nodes' addresses; everything else follows the system's routing and resolves direct; the kill switch isn't applied and there is no IPv6 guard)")
+	if st.GetRouteScope() == localapiv1.RouteScope_ROUTE_SCOPE_LAN {
+		line("mode:\tlan (only the other nodes' addresses go through the space; everything else follows the system's routing and resolves direct; the kill switch isn't applied and there is no IPv6 guard)")
 	}
 	if n := len(st.GetAddressRules()); n > 0 {
 		line("address rules:\t%d (thinkpol address lists them)", n)
@@ -430,13 +430,13 @@ func writeDeviceSettings(line func(string, ...any), st *localapiv1.Status) {
 
 func KillSwitchText(k *localapiv1.KillSwitch) string {
 	s := onOff(k.GetOn())
-	if k.GetAllowLan() {
-		s += ", allow-LAN on"
-		if lan := k.GetLanSubnets(); len(lan) > 0 {
+	if k.GetAllowLocalNetwork() {
+		s += ", local network on"
+		if lan := k.GetLocalNetworkSubnets(); len(lan) > 0 {
 			s += " for " + strings.Join(lan, ", ")
 		}
 	} else {
-		s += ", allow-LAN off"
+		s += ", local network off"
 	}
 	switch {
 	case k.GetError() == string(agent.KillSwitchNotApplied):
@@ -444,7 +444,7 @@ func KillSwitchText(k *localapiv1.KillSwitch) string {
 	case !k.GetEnforced():
 		s += " (not enforced: " + k.GetError() + ", retrying)"
 	case k.GetActive() && !k.GetOn():
-		s += " (held by the crash posture while the tunnel is meant up)"
+		s += " (held by the crash posture while the connection is meant up)"
 	case k.GetActive():
 		s += " (in place)"
 	}

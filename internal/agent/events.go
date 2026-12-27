@@ -9,7 +9,7 @@ const (
 	EventRemovedFromSpace EventKind = iota + 1
 	EventBackInSpace
 	// A device's data plane came up.
-	EventTunnelRunning
+	EventConnected
 	// The status of a running device says its OS may resolve names outside
 	// the node's resolver (Status.DNSUnprotected). Told again once it said
 	// otherwise or the data plane went down.
@@ -26,8 +26,8 @@ func (k EventKind) String() string {
 		return "removed_from_space"
 	case EventBackInSpace:
 		return "back_in_space"
-	case EventTunnelRunning:
-		return "tunnel_running"
+	case EventConnected:
+		return "connected"
 	case EventDNSUnprotected:
 		return "dns_not_protected"
 	case EventRouteTableNotEnforced:

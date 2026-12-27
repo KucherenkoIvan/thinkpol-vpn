@@ -25,21 +25,21 @@ type RouteScope int32
 
 const (
 	RouteScope_ROUTE_SCOPE_UNSPECIFIED RouteScope = 0
-	RouteScope_ROUTE_SCOPE_ALL         RouteScope = 1
-	RouteScope_ROUTE_SCOPE_OVERLAY     RouteScope = 2
+	RouteScope_ROUTE_SCOPE_TUNNEL      RouteScope = 1
+	RouteScope_ROUTE_SCOPE_LAN         RouteScope = 2
 )
 
 // Enum value maps for RouteScope.
 var (
 	RouteScope_name = map[int32]string{
 		0: "ROUTE_SCOPE_UNSPECIFIED",
-		1: "ROUTE_SCOPE_ALL",
-		2: "ROUTE_SCOPE_OVERLAY",
+		1: "ROUTE_SCOPE_TUNNEL",
+		2: "ROUTE_SCOPE_LAN",
 	}
 	RouteScope_value = map[string]int32{
 		"ROUTE_SCOPE_UNSPECIFIED": 0,
-		"ROUTE_SCOPE_ALL":         1,
-		"ROUTE_SCOPE_OVERLAY":     2,
+		"ROUTE_SCOPE_TUNNEL":      1,
+		"ROUTE_SCOPE_LAN":         2,
 	}
 )
 
@@ -183,10 +183,10 @@ type Preferences struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	ConnectOnBoot *bool                  `protobuf:"varint,1,opt,name=connect_on_boot,json=connectOnBoot,proto3,oneof" json:"connect_on_boot,omitempty"`
 	// A value this binary doesn't know is read as SPLIT_TUNNEL_OFF.
-	SplitTunnel *SplitTunnel `protobuf:"varint,2,opt,name=split_tunnel,json=splitTunnel,proto3,enum=thinkpol.preferences.v1.SplitTunnel,oneof" json:"split_tunnel,omitempty"`
-	KillSwitch  *bool        `protobuf:"varint,3,opt,name=kill_switch,json=killSwitch,proto3,oneof" json:"kill_switch,omitempty"`
-	AllowLan    *bool        `protobuf:"varint,4,opt,name=allow_lan,json=allowLan,proto3,oneof" json:"allow_lan,omitempty"`
-	RouteScope  *RouteScope  `protobuf:"varint,5,opt,name=route_scope,json=routeScope,proto3,enum=thinkpol.preferences.v1.RouteScope,oneof" json:"route_scope,omitempty"`
+	SplitTunnel       *SplitTunnel `protobuf:"varint,2,opt,name=split_tunnel,json=splitTunnel,proto3,enum=thinkpol.preferences.v1.SplitTunnel,oneof" json:"split_tunnel,omitempty"`
+	KillSwitch        *bool        `protobuf:"varint,3,opt,name=kill_switch,json=killSwitch,proto3,oneof" json:"kill_switch,omitempty"`
+	AllowLocalNetwork *bool        `protobuf:"varint,4,opt,name=allow_local_network,json=allowLocalNetwork,proto3,oneof" json:"allow_local_network,omitempty"`
+	RouteScope        *RouteScope  `protobuf:"varint,5,opt,name=route_scope,json=routeScope,proto3,enum=thinkpol.preferences.v1.RouteScope,oneof" json:"route_scope,omitempty"`
 	// A chain's name.
 	Exit *string `protobuf:"bytes,6,opt,name=exit,proto3,oneof" json:"exit,omitempty"`
 	// In order, ahead of the split tunnel's rules. Present, they stand in for
@@ -249,9 +249,9 @@ func (x *Preferences) GetKillSwitch() bool {
 	return false
 }
 
-func (x *Preferences) GetAllowLan() bool {
-	if x != nil && x.AllowLan != nil {
-		return *x.AllowLan
+func (x *Preferences) GetAllowLocalNetwork() bool {
+	if x != nil && x.AllowLocalNetwork != nil {
+		return *x.AllowLocalNetwork
 	}
 	return false
 }
@@ -438,13 +438,13 @@ var File_thinkpol_preferences_v1_preferences_proto protoreflect.FileDescriptor
 
 const file_thinkpol_preferences_v1_preferences_proto_rawDesc = "" +
 	"\n" +
-	")thinkpol/preferences/v1/preferences.proto\x12\x17thinkpol.preferences.v1\"\xba\x05\n" +
+	")thinkpol/preferences/v1/preferences.proto\x12\x17thinkpol.preferences.v1\"\xd7\x05\n" +
 	"\vPreferences\x12+\n" +
 	"\x0fconnect_on_boot\x18\x01 \x01(\bH\x00R\rconnectOnBoot\x88\x01\x01\x12L\n" +
 	"\fsplit_tunnel\x18\x02 \x01(\x0e2$.thinkpol.preferences.v1.SplitTunnelH\x01R\vsplitTunnel\x88\x01\x01\x12$\n" +
 	"\vkill_switch\x18\x03 \x01(\bH\x02R\n" +
-	"killSwitch\x88\x01\x01\x12 \n" +
-	"\tallow_lan\x18\x04 \x01(\bH\x03R\ballowLan\x88\x01\x01\x12I\n" +
+	"killSwitch\x88\x01\x01\x123\n" +
+	"\x13allow_local_network\x18\x04 \x01(\bH\x03R\x11allowLocalNetwork\x88\x01\x01\x12I\n" +
 	"\vroute_scope\x18\x05 \x01(\x0e2#.thinkpol.preferences.v1.RouteScopeH\x04R\n" +
 	"routeScope\x88\x01\x01\x12\x17\n" +
 	"\x04exit\x18\x06 \x01(\tH\x05R\x04exit\x88\x01\x01\x12J\n" +
@@ -455,9 +455,8 @@ const file_thinkpol_preferences_v1_preferences_proto_rawDesc = "" +
 	"\x05value\x18\x02 \x01(\v2(.thinkpol.preferences.v1.TransportChoiceR\x05value:\x028\x01B\x12\n" +
 	"\x10_connect_on_bootB\x0f\n" +
 	"\r_split_tunnelB\x0e\n" +
-	"\f_kill_switchB\f\n" +
-	"\n" +
-	"_allow_lanB\x0e\n" +
+	"\f_kill_switchB\x16\n" +
+	"\x14_allow_local_networkB\x0e\n" +
 	"\f_route_scopeB\a\n" +
 	"\x05_exitJ\x04\b\a\x10\b\"9\n" +
 	"\x0fTransportChoice\x12\x10\n" +
@@ -467,12 +466,12 @@ const file_thinkpol_preferences_v1_preferences_proto_rawDesc = "" +
 	"\x05rules\x18\x01 \x03(\v2$.thinkpol.preferences.v1.AddressRuleR\x05rules\"e\n" +
 	"\vAddressRule\x12\x16\n" +
 	"\x06prefix\x18\x01 \x01(\tR\x06prefix\x12>\n" +
-	"\x06action\x18\x02 \x01(\x0e2&.thinkpol.preferences.v1.AddressActionR\x06action*W\n" +
+	"\x06action\x18\x02 \x01(\x0e2&.thinkpol.preferences.v1.AddressActionR\x06action*V\n" +
 	"\n" +
 	"RouteScope\x12\x1b\n" +
-	"\x17ROUTE_SCOPE_UNSPECIFIED\x10\x00\x12\x13\n" +
-	"\x0fROUTE_SCOPE_ALL\x10\x01\x12\x17\n" +
-	"\x13ROUTE_SCOPE_OVERLAY\x10\x02*\x7f\n" +
+	"\x17ROUTE_SCOPE_UNSPECIFIED\x10\x00\x12\x16\n" +
+	"\x12ROUTE_SCOPE_TUNNEL\x10\x01\x12\x13\n" +
+	"\x0fROUTE_SCOPE_LAN\x10\x02*\x7f\n" +
 	"\rAddressAction\x12\x1e\n" +
 	"\x1aADDRESS_ACTION_UNSPECIFIED\x10\x00\x12\x19\n" +
 	"\x15ADDRESS_ACTION_DIRECT\x10\x01\x12\x19\n" +

@@ -62,9 +62,9 @@
 // advertisement's routes, comes before the tunnel, and no public subnet a
 // network makes "on-link" (a DHCP address 203.0.113.50/24, a PPP peer, an
 // advertised prefix: TunnelCrack's LocalNet) is reached outside it. The
-// cost: hosts on a public on-link LAN, and a gateway route added without
+// cost: hosts on a public on-link network, and a gateway route added without
 // its device, go through the tunnel unless the rules send them direct (a
-// setting could opt a LAN in later).
+// setting could opt a local network in later).
 //
 // Whatever the TUN can't take meets an unreachable route (metric 2048,
 // behind the TUN's routes): IPv6 when the overlay doesn't carry it, the
@@ -90,11 +90,11 @@
 // ([Status.RulesAhead]; health `policy_rules_ahead`): they may route
 // around the tunnel.
 //
-// # Overlay-only routes
+// # Mode lan
 //
-// A Want with [RouteScopeOverlay] (mode network, or lan: a
+// A Want with [RouteScopeLAN] (a
 // device beside another VPN that keeps everything else;
-// docs/design/routing.md "Overlay-only routes") routes the other nodes'
+// docs/design/routing.md "Mode `lan`") routes the other nodes'
 // overlay addresses alone ([Want.Nodes], from the map, following its
 // updates), never the space's whole network: another VPN's subnet inside
 // it (a mesh VPN's /16 inside 100.64.0.0/10) keeps its traffic. The
@@ -143,7 +143,7 @@
 // # The links' sockets
 //
 // The agent binds a device's links to the interface [netcfg.PhysicalRoute] picks,
-// another VPN's only where there is no other way; on Linux with [RouteScopeOverlay]
+// another VPN's only where there is no other way; on Linux with [RouteScopeLAN]
 // alone, where no rule looks at the mark, and not to an address of the computer itself:
 // a bound socket doesn't reach a container's published port.
 //
@@ -154,7 +154,7 @@
 // The direct DNS upstream's sockets carry it too. The endpoints' throws
 // keep links out of the tunnel even without the mark, and keep strict
 // reverse-path filtering happy. A throw covers an endpoint's whole
-// address, so any traffic to an entry's address goes around the tunnel;
+// address, so any traffic to an entry node's address goes around the tunnel;
 // for an endpoint behind a CDN, whose address serves many sites, the
 // throw should narrow to the transport's flow (protocol and port rules)
 // when such transports come.
@@ -169,7 +169,7 @@
 // no scoped default route, and the kernel answers EHOSTUNREACH for the rest.
 // That is why the direct DNS upstreams get scoped routes (below), and the
 // endpoints where no unscoped one takes the link out by its interface: with
-// [RouteScopeOverlay], and for an endpoint reached by another interface than
+// [RouteScopeLAN], and for an endpoint reached by another interface than
 // the default route's.
 //
 // On Windows [SocketControl] does the same with IP_UNICAST_IF and

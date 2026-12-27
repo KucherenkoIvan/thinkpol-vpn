@@ -1,4 +1,4 @@
-// The signed network map (docs/design/control-plane.md "The signed map"). Only netmap
+// The signed map (docs/design/control-plane.md "The signed map"). Only netmap
 // reads or writes it (depguard enforces this); it owns the invariants below.
 syntax = "proto3";
 
@@ -183,12 +183,12 @@ message Rule {
   string chain = 4;
 }
 
-// Chain is a named way out to the internet, as the node sees it: the exit,
-// a WireGuard peer reached through its candidate first hops (the relays
+// Chain is a named way out to the internet, as the node sees it: the exit
+// node, a WireGuard peer reached through its candidate first hops (the relays
 // route the rest of the way).
 message Chain {
   string name = 1;
-  bytes exit = 2;
+  bytes exit_node = 2;
 }
 
 // RulePresets are what the presets a device can switch to are built from:
@@ -293,7 +293,7 @@ message Link {
 
 message Endpoint {
   string transport = 1;
-  // ip:port to dial, canonical text form. Never a host name: the controller
+  // ip:port to dial, canonical text form. Never a host name: the admin app
   // resolves names, so nodes never ask DNS at dial time, past the tunnel.
   // Empty for a transport that needs none.
   string address = 2;
@@ -318,7 +318,7 @@ message Endpoint {
   // server.egress.interface) alone; a node without one skips it. A node from
   // before this field would dial it directly, so a section with one has
   // min_reader 3: that node refuses the map and keeps the one it has.
-  bool by_exit_interface = 9;
+  bool by_egress_interface = 9;
 }
 
 // PreviousCredential is what a link's credential was before the latest

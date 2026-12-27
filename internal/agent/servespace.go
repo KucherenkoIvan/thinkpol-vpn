@@ -210,7 +210,7 @@ func workerDataPlane(base DataPlane, first WorkerConfig, log *slog.Logger, seeds
 	dp.Interface, dp.Log = first.Interface, log
 	dp.LinkOptions, dp.RedialInterval = first.LinkOptions, first.RedialInterval
 	// The worker's namespace forwards and SNATs, and the supervisor's
-	// tables confine it, so a server allowing egress is an exit here.
+	// tables confine it, so a server allowing egress is an exit node here.
 	dp.Forward = true
 	bo := base.tuning.blobOptions
 	bo.Store, bo.Log, bo.Limits.MaxHeld = seedStore{seeds}, log, blobs.ServerMaxHeldSize
@@ -218,7 +218,7 @@ func workerDataPlane(base DataPlane, first WorkerConfig, log *slog.Logger, seeds
 	bo.Answers = []blobs.Answer{blobs.AnswerBlobs, blobs.AnswerMaps, blobs.AnswerNews, blobs.AnswerP2P(ways.answerAsked)}
 	dp.p2p = ways
 	dp.Blobs, dp.ServeBlobs = blobs.NewOnNet(bo, base.Namespace.BlobNet), true
-	dp.DNS, dp.DNSUpstreams, dp.exitInterface = first.DNS, first.DNSUpstreams, first.ExitInterface
+	dp.DNS, dp.DNSUpstreams, dp.egressInterface = first.DNS, first.DNSUpstreams, first.EgressInterface
 	conn := newConnection(true, false) // a worker's: always meant to be up
 	dp.conn = &conn
 	return dp

@@ -68,7 +68,7 @@ func TestTheAdminAppWatchesServers(t *testing.T) {
 	s.node.news <- blobs.ServerNews{MapVersion: 8, Waiting: map[netmap.NodeID]blobs.SealedRequest{{5}: sealed}}
 	for _, want := range []*localapiv1.WatchServersResponse{
 		{Server: netmap.NodeID{1}.String(), MapVersion: 7},
-		{Server: netmap.NodeID{1}.String(), MapVersion: 8, Waiting: []*localapiv1.WaitingRequest{{Place: netmap.NodeID{5}.String(), Sealed: sealed[:]}}},
+		{Server: netmap.NodeID{1}.String(), MapVersion: 8, Waiting: []*localapiv1.WaitingJoinRequest{{Place: netmap.NodeID{5}.String(), Sealed: sealed[:]}}},
 	} {
 		if got, err := stream.Recv(); err != nil || !proto.Equal(got, want) {
 			t.Fatalf("got %v, %v; want %v", got, err, want)

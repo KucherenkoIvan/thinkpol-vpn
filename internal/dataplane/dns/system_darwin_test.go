@@ -1319,7 +1319,7 @@ func TestAFailedSetSystemIsANilSystem(t *testing.T) {
 	}
 }
 
-// A Supplemental configuration (a device in mode network)
+// A Supplemental configuration (a device in mode lan)
 // publishes the node's own service alone, a resolver for the space's
 // domain: never the default (no empty match domain), no service's DNS
 // overridden, and another VPN's resolvers (its default one too) are no

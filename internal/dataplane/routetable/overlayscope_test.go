@@ -18,13 +18,13 @@ var (
 	nodeAddrs = []netip.Addr{netip.MustParseAddr("100.64.5.9"), netip.MustParseAddr("100.64.5.10"), netip.MustParseAddr("fd12:3456:789a::9")}
 )
 
-// overlayScope is a RouteScopeOverlay Want that also carries what an
+// overlayScope is a RouteScopeLAN Want that also carries what an
 // all-routes Want would (the space's networks, direct prefixes,
 // endpoints, upstreams): none of it may be laid out, but the endpoints'
 // scoped routes on macOS.
 func overlayScope(t testing.TB, tun string) routetable.Want {
 	t.Helper()
-	return routetable.Want{RouteScope: routetable.RouteScopeOverlay, TUN: tun, Nodes: slices.Clone(nodeAddrs), IPv6: true,
+	return routetable.Want{RouteScope: routetable.RouteScopeLAN, TUN: tun, Nodes: slices.Clone(nodeAddrs), IPv6: true,
 		Overlay: spaceNet, Direct: localPlus(t, "203.0.113.0/24"),
 		Bypass:    []netip.Addr{netip.MustParseAddr("198.51.100.7"), netip.MustParseAddr("2001:db8::7")},
 		Upstreams: []netip.AddrPort{netip.MustParseAddrPort("192.0.2.53:53")}}
@@ -325,7 +325,7 @@ func TestOverlayScopeOnLinuxAnswersAheadOfAnotherVPNsRules(t *testing.T) {
 // on a node address.
 func TestOverlayScopeCountsOnlyWhatComesBeforeTheNodes(t *testing.T) {
 	all := overlayScope(t, "")
-	all.RouteScope, all.Nodes = routetable.RouteScopeAll, nil
+	all.RouteScope, all.Nodes = routetable.RouteScopeTunnel, nil
 	if runtime.GOOS == "darwin" {
 		s := otherVPN()
 		s.Routes = append(s.Routes, netcfg.Route{Dst: pfx("8.8.4.4/32"), Interface: "utun3"})
@@ -359,7 +359,7 @@ func TestOverlayScopeFollowsTheNodes(t *testing.T) {
 		t.Error("Wants with different nodes compare equal")
 	}
 	c := a
-	c.RouteScope = routetable.RouteScopeAll
+	c.RouteScope = routetable.RouteScopeTunnel
 	if a.Equal(c) {
 		t.Error("an overlay-scope Want equals an all-routes one")
 	}

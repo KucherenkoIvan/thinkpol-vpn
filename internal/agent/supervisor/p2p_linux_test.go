@@ -31,7 +31,7 @@ func TestP2PLinks(t *testing.T) {
 func testP2PLinks(t *testing.T, mode supervisor.Isolation) {
 	inet, _ := labInternet(t)
 	at, otherPort := listenIn(t, inet, probePort+1), listenIn(t, inet, probePort)
-	opts := exitInterfaceOptions(t, mode)
+	opts := egressInterfaceOptions(t, mode)
 	opts.Backoff = supervisor.Backoff{Initial: time.Hour, Max: time.Hour, ResetAfter: time.Hour}
 	exit := &arrivals{}
 	exit.openExit(t)
@@ -140,13 +140,13 @@ func testP2PLinks(t *testing.T, mode supervisor.Isolation) {
 			return nil
 		})
 	}
-	// What a later map has a link dial by the exit interface goes by that alone, and
+	// What a later map has a link dial by the egress interface goes by that alone, and
 	// isn't granted again, nor what is asked for with it.
 	public := netip.AddrPortFrom(internet4, probePort+1)
 	granted := []string{"p2p=" + public.String(), public.String() + "#public"}
 	configure(granted...)
 	arrive(at, "the worker at a public address", "public", 1)
-	space.Dials = []supervisor.Dial{{Address: public, Network: "udp", ByExitInterface: true}}
+	space.Dials = []supervisor.Dial{{Address: public, Network: "udp", ByEgressInterface: true}}
 	configure(granted...)
 	arrive(exit, "the dial by the interface", "public", 1)
 	count = at.count(tagged("public"))
@@ -158,7 +158,7 @@ func testP2PLinks(t *testing.T, mode supervisor.Isolation) {
 	awaitLine(fmt.Sprintf("p2p %v,%v granted=false", learned, public))
 	space.Dials = nil
 
-	// Without the uplink's route the rest of the routing has the exit interface's; a
+	// Without the uplink's route the rest of the routing has the egress interface's; a
 	// container's worker gets none.
 	if mode == supervisor.IsolationSupervisor {
 		defaultByUplink(t)
@@ -168,7 +168,7 @@ func testP2PLinks(t *testing.T, mode supervisor.Isolation) {
 		ip(t, "-4", "route", "flush", "default")
 		awaitDrops(t, chain, before, 5)
 		if n := exit.count(tagged("public")); n != count {
-			t.Errorf("%d packets to a learned address left by the exit interface", n-count)
+			t.Errorf("%d packets to a learned address left by the egress interface", n-count)
 		}
 	}
 

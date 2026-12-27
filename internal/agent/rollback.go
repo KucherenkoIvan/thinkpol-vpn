@@ -98,7 +98,7 @@ type nextStart struct {
 }
 
 func readNextStart(cfg Config) nextStart {
-	cfg, err := readOperatorSettings(cfg)
+	cfg, err := readOwnerSettings(cfg)
 	if err != nil {
 		return nextStart{err: err}
 	}
@@ -115,7 +115,7 @@ func readNextStart(cfg Config) nextStart {
 		return nextStart{server: true}
 	case modeMismatch(cfg.Mode, st.Section.Node.Kind):
 		return nextStart{idle: true}
-	case d.RouteScope == routetable.RouteScopeOverlay:
+	case d.RouteScope == routetable.RouteScopeLAN:
 		return nextStart{network: true}
 	}
 	return nextStart{killSwitch: d.KillSwitch}

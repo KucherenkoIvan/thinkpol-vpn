@@ -9,7 +9,7 @@ message Preferences {
   // A value this binary doesn't know is read as SPLIT_TUNNEL_OFF.
   optional SplitTunnel split_tunnel = 2;
   optional bool kill_switch = 3;
-  optional bool allow_lan = 4;
+  optional bool allow_local_network = 4;
   optional RouteScope route_scope = 5;
   // A chain's name.
   optional string exit = 6;
@@ -29,8 +29,8 @@ message TransportChoice {
 
 enum RouteScope {
   ROUTE_SCOPE_UNSPECIFIED = 0;
-  ROUTE_SCOPE_ALL = 1;
-  ROUTE_SCOPE_OVERLAY = 2;
+  ROUTE_SCOPE_TUNNEL = 1;
+  ROUTE_SCOPE_LAN = 2;
 }
 
 message AddressRules {

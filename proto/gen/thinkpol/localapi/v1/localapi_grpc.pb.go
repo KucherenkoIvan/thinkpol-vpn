@@ -11,7 +11,7 @@
 // addresses are the overlay's, and what failed is named from fixed
 // vocabularies. The exceptions: Diagnose's host parts, root's only, and
 // what a caller hands in or passes on to the admin app, sealed or not:
-// Join's link, HandInMap's map, a WaitingRequest, the member's own
+// Join's link, HandInMap's map, a WaitingJoinRequest, the member's own
 // AddressRules.
 //
 // Who may call what is the service's: the socket's directory admits root
@@ -33,27 +33,27 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	LocalService_GetStatus_FullMethodName        = "/thinkpol.localapi.v1.LocalService/GetStatus"
-	LocalService_WatchStatus_FullMethodName      = "/thinkpol.localapi.v1.LocalService/WatchStatus"
-	LocalService_Connect_FullMethodName          = "/thinkpol.localapi.v1.LocalService/Connect"
-	LocalService_Disconnect_FullMethodName       = "/thinkpol.localapi.v1.LocalService/Disconnect"
-	LocalService_ListSpaces_FullMethodName       = "/thinkpol.localapi.v1.LocalService/ListSpaces"
-	LocalService_SetSplitTunnel_FullMethodName   = "/thinkpol.localapi.v1.LocalService/SetSplitTunnel"
-	LocalService_SetConnectOnBoot_FullMethodName = "/thinkpol.localapi.v1.LocalService/SetConnectOnBoot"
-	LocalService_SetKillSwitch_FullMethodName    = "/thinkpol.localapi.v1.LocalService/SetKillSwitch"
-	LocalService_SetAllowLAN_FullMethodName      = "/thinkpol.localapi.v1.LocalService/SetAllowLAN"
-	LocalService_SetRouteScope_FullMethodName    = "/thinkpol.localapi.v1.LocalService/SetRouteScope"
-	LocalService_SetExit_FullMethodName          = "/thinkpol.localapi.v1.LocalService/SetExit"
-	LocalService_SetTransports_FullMethodName    = "/thinkpol.localapi.v1.LocalService/SetTransports"
-	LocalService_SetAddressRules_FullMethodName  = "/thinkpol.localapi.v1.LocalService/SetAddressRules"
-	LocalService_Quit_FullMethodName             = "/thinkpol.localapi.v1.LocalService/Quit"
-	LocalService_TailLogs_FullMethodName         = "/thinkpol.localapi.v1.LocalService/TailLogs"
-	LocalService_Diagnose_FullMethodName         = "/thinkpol.localapi.v1.LocalService/Diagnose"
-	LocalService_HandInMap_FullMethodName        = "/thinkpol.localapi.v1.LocalService/HandInMap"
-	LocalService_WatchServers_FullMethodName     = "/thinkpol.localapi.v1.LocalService/WatchServers"
-	LocalService_Join_FullMethodName             = "/thinkpol.localapi.v1.LocalService/Join"
-	LocalService_WatchJoin_FullMethodName        = "/thinkpol.localapi.v1.LocalService/WatchJoin"
-	LocalService_StopJoin_FullMethodName         = "/thinkpol.localapi.v1.LocalService/StopJoin"
+	LocalService_GetStatus_FullMethodName            = "/thinkpol.localapi.v1.LocalService/GetStatus"
+	LocalService_WatchStatus_FullMethodName          = "/thinkpol.localapi.v1.LocalService/WatchStatus"
+	LocalService_Connect_FullMethodName              = "/thinkpol.localapi.v1.LocalService/Connect"
+	LocalService_Disconnect_FullMethodName           = "/thinkpol.localapi.v1.LocalService/Disconnect"
+	LocalService_ListSpaces_FullMethodName           = "/thinkpol.localapi.v1.LocalService/ListSpaces"
+	LocalService_SetSplitTunnel_FullMethodName       = "/thinkpol.localapi.v1.LocalService/SetSplitTunnel"
+	LocalService_SetConnectOnBoot_FullMethodName     = "/thinkpol.localapi.v1.LocalService/SetConnectOnBoot"
+	LocalService_SetKillSwitch_FullMethodName        = "/thinkpol.localapi.v1.LocalService/SetKillSwitch"
+	LocalService_SetAllowLocalNetwork_FullMethodName = "/thinkpol.localapi.v1.LocalService/SetAllowLocalNetwork"
+	LocalService_SetRouteScope_FullMethodName        = "/thinkpol.localapi.v1.LocalService/SetRouteScope"
+	LocalService_SetExit_FullMethodName              = "/thinkpol.localapi.v1.LocalService/SetExit"
+	LocalService_SetTransports_FullMethodName        = "/thinkpol.localapi.v1.LocalService/SetTransports"
+	LocalService_SetAddressRules_FullMethodName      = "/thinkpol.localapi.v1.LocalService/SetAddressRules"
+	LocalService_Quit_FullMethodName                 = "/thinkpol.localapi.v1.LocalService/Quit"
+	LocalService_TailLogs_FullMethodName             = "/thinkpol.localapi.v1.LocalService/TailLogs"
+	LocalService_Diagnose_FullMethodName             = "/thinkpol.localapi.v1.LocalService/Diagnose"
+	LocalService_HandInMap_FullMethodName            = "/thinkpol.localapi.v1.LocalService/HandInMap"
+	LocalService_WatchServers_FullMethodName         = "/thinkpol.localapi.v1.LocalService/WatchServers"
+	LocalService_Join_FullMethodName                 = "/thinkpol.localapi.v1.LocalService/Join"
+	LocalService_WatchJoin_FullMethodName            = "/thinkpol.localapi.v1.LocalService/WatchJoin"
+	LocalService_StopJoin_FullMethodName             = "/thinkpol.localapi.v1.LocalService/StopJoin"
 )
 
 // LocalServiceClient is the client API for LocalService service.
@@ -93,20 +93,20 @@ type LocalServiceClient interface {
 	SetConnectOnBoot(ctx context.Context, in *SetConnectOnBootRequest, opts ...grpc.CallOption) (*SetConnectOnBootResponse, error)
 	// SetKillSwitch turns the device's kill switch on or off, stored in the
 	// device's preferences, in effect at once: while it is on and the
-	// tunnel is down, nothing leaves but traffic to the entries (and the
-	// LAN with allow-LAN). FAILED_PRECONDITION "server_mode" on a server.
+	// tunnel is down, nothing leaves but traffic to the entry nodes (and to
+	// the local network, if that is allowed). FAILED_PRECONDITION "server_mode" on a server.
 	SetKillSwitch(ctx context.Context, in *SetKillSwitchRequest, opts ...grpc.CallOption) (*SetKillSwitchResponse, error)
-	// SetAllowLAN sets whether the private subnets the device is on go direct,
+	// SetAllowLocalNetwork sets whether the private subnets the device is on go direct,
 	// past the kill switch too (as do link-local and multicast addresses),
 	// stored and in effect as SetKillSwitch. FAILED_PRECONDITION "server_mode" on a server.
-	SetAllowLAN(ctx context.Context, in *SetAllowLANRequest, opts ...grpc.CallOption) (*SetAllowLANResponse, error)
-	// SetRouteScope sets what a device takes into the tunnel: everything but
-	// what the rules send direct, or the space's own machines alone (the
-	// desktop app's Tunnel and LAN). Stored in the device's preferences, over
+	SetAllowLocalNetwork(ctx context.Context, in *SetAllowLocalNetworkRequest, opts ...grpc.CallOption) (*SetAllowLocalNetworkResponse, error)
+	// SetRouteScope sets a device's mode, what it takes into the space:
+	// everything but what the rules send direct (tunnel), or what goes to the
+	// space's own nodes alone (lan). Stored in the device's preferences, over
 	// config.json's mode, and in effect once it returns; a device that is
 	// connected stays so, with a short break, in which the kill switch holds
 	// whatever its toggle. INVALID_ARGUMENT "unknown_route_scope";
-	// FAILED_PRECONDITION "no_exit" for ROUTE_SCOPE_ALL where Status.exits is
+	// FAILED_PRECONDITION "no_exit" for ROUTE_SCOPE_TUNNEL where Status.exits is
 	// empty, "server_mode" on a server, "start_failed:" and Connect's step when
 	// the data plane didn't come back: the choice is kept and the start retried.
 	SetRouteScope(ctx context.Context, in *SetRouteScopeRequest, opts ...grpc.CallOption) (*SetRouteScopeResponse, error)
@@ -173,7 +173,7 @@ type LocalServiceClient interface {
 	// device joins by a link") and returns at once. The service goes on with
 	// it until it is over or StopJoin, whoever watches. The same link again
 	// changes nothing, its name and switches included; another one replaces it. INVALID_ARGUMENT "bad_link",
-	// "nothing_asked" (neither the overlay nor the tunnel) or "bad_name";
+	// "nothing_asked" (neither lan nor tunnel) or "bad_name";
 	// FAILED_PRECONDITION "already_in_space", "server_mode" or
 	// "config_differs" (the machine's config.json lacks the link's transport).
 	Join(ctx context.Context, in *JoinRequest, opts ...grpc.CallOption) (*JoinResponse, error)
@@ -182,7 +182,7 @@ type LocalServiceClient interface {
 	// FAILED_PRECONDITION "not_joining" without a Join, "server_mode"; a
 	// device in a space has joined.
 	WatchJoin(ctx context.Context, in *WatchJoinRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[WatchJoinResponse], error)
-	// StopJoin gives the joining up and forgets the link. The request stays
+	// StopJoin gives the joining up and forgets the link. The join request stays
 	// on the server until the link ends. Without a Join it does nothing.
 	StopJoin(ctx context.Context, in *StopJoinRequest, opts ...grpc.CallOption) (*StopJoinResponse, error)
 }
@@ -284,10 +284,10 @@ func (c *localServiceClient) SetKillSwitch(ctx context.Context, in *SetKillSwitc
 	return out, nil
 }
 
-func (c *localServiceClient) SetAllowLAN(ctx context.Context, in *SetAllowLANRequest, opts ...grpc.CallOption) (*SetAllowLANResponse, error) {
+func (c *localServiceClient) SetAllowLocalNetwork(ctx context.Context, in *SetAllowLocalNetworkRequest, opts ...grpc.CallOption) (*SetAllowLocalNetworkResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(SetAllowLANResponse)
-	err := c.cc.Invoke(ctx, LocalService_SetAllowLAN_FullMethodName, in, out, cOpts...)
+	out := new(SetAllowLocalNetworkResponse)
+	err := c.cc.Invoke(ctx, LocalService_SetAllowLocalNetwork_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -478,20 +478,20 @@ type LocalServiceServer interface {
 	SetConnectOnBoot(context.Context, *SetConnectOnBootRequest) (*SetConnectOnBootResponse, error)
 	// SetKillSwitch turns the device's kill switch on or off, stored in the
 	// device's preferences, in effect at once: while it is on and the
-	// tunnel is down, nothing leaves but traffic to the entries (and the
-	// LAN with allow-LAN). FAILED_PRECONDITION "server_mode" on a server.
+	// tunnel is down, nothing leaves but traffic to the entry nodes (and to
+	// the local network, if that is allowed). FAILED_PRECONDITION "server_mode" on a server.
 	SetKillSwitch(context.Context, *SetKillSwitchRequest) (*SetKillSwitchResponse, error)
-	// SetAllowLAN sets whether the private subnets the device is on go direct,
+	// SetAllowLocalNetwork sets whether the private subnets the device is on go direct,
 	// past the kill switch too (as do link-local and multicast addresses),
 	// stored and in effect as SetKillSwitch. FAILED_PRECONDITION "server_mode" on a server.
-	SetAllowLAN(context.Context, *SetAllowLANRequest) (*SetAllowLANResponse, error)
-	// SetRouteScope sets what a device takes into the tunnel: everything but
-	// what the rules send direct, or the space's own machines alone (the
-	// desktop app's Tunnel and LAN). Stored in the device's preferences, over
+	SetAllowLocalNetwork(context.Context, *SetAllowLocalNetworkRequest) (*SetAllowLocalNetworkResponse, error)
+	// SetRouteScope sets a device's mode, what it takes into the space:
+	// everything but what the rules send direct (tunnel), or what goes to the
+	// space's own nodes alone (lan). Stored in the device's preferences, over
 	// config.json's mode, and in effect once it returns; a device that is
 	// connected stays so, with a short break, in which the kill switch holds
 	// whatever its toggle. INVALID_ARGUMENT "unknown_route_scope";
-	// FAILED_PRECONDITION "no_exit" for ROUTE_SCOPE_ALL where Status.exits is
+	// FAILED_PRECONDITION "no_exit" for ROUTE_SCOPE_TUNNEL where Status.exits is
 	// empty, "server_mode" on a server, "start_failed:" and Connect's step when
 	// the data plane didn't come back: the choice is kept and the start retried.
 	SetRouteScope(context.Context, *SetRouteScopeRequest) (*SetRouteScopeResponse, error)
@@ -558,7 +558,7 @@ type LocalServiceServer interface {
 	// device joins by a link") and returns at once. The service goes on with
 	// it until it is over or StopJoin, whoever watches. The same link again
 	// changes nothing, its name and switches included; another one replaces it. INVALID_ARGUMENT "bad_link",
-	// "nothing_asked" (neither the overlay nor the tunnel) or "bad_name";
+	// "nothing_asked" (neither lan nor tunnel) or "bad_name";
 	// FAILED_PRECONDITION "already_in_space", "server_mode" or
 	// "config_differs" (the machine's config.json lacks the link's transport).
 	Join(context.Context, *JoinRequest) (*JoinResponse, error)
@@ -567,7 +567,7 @@ type LocalServiceServer interface {
 	// FAILED_PRECONDITION "not_joining" without a Join, "server_mode"; a
 	// device in a space has joined.
 	WatchJoin(*WatchJoinRequest, grpc.ServerStreamingServer[WatchJoinResponse]) error
-	// StopJoin gives the joining up and forgets the link. The request stays
+	// StopJoin gives the joining up and forgets the link. The join request stays
 	// on the server until the link ends. Without a Join it does nothing.
 	StopJoin(context.Context, *StopJoinRequest) (*StopJoinResponse, error)
 	mustEmbedUnimplementedLocalServiceServer()
@@ -604,8 +604,8 @@ func (UnimplementedLocalServiceServer) SetConnectOnBoot(context.Context, *SetCon
 func (UnimplementedLocalServiceServer) SetKillSwitch(context.Context, *SetKillSwitchRequest) (*SetKillSwitchResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method SetKillSwitch not implemented")
 }
-func (UnimplementedLocalServiceServer) SetAllowLAN(context.Context, *SetAllowLANRequest) (*SetAllowLANResponse, error) {
-	return nil, status.Error(codes.Unimplemented, "method SetAllowLAN not implemented")
+func (UnimplementedLocalServiceServer) SetAllowLocalNetwork(context.Context, *SetAllowLocalNetworkRequest) (*SetAllowLocalNetworkResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SetAllowLocalNetwork not implemented")
 }
 func (UnimplementedLocalServiceServer) SetRouteScope(context.Context, *SetRouteScopeRequest) (*SetRouteScopeResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method SetRouteScope not implemented")
@@ -801,20 +801,20 @@ func _LocalService_SetKillSwitch_Handler(srv interface{}, ctx context.Context, d
 	return interceptor(ctx, in, info, handler)
 }
 
-func _LocalService_SetAllowLAN_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(SetAllowLANRequest)
+func _LocalService_SetAllowLocalNetwork_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SetAllowLocalNetworkRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
 	if interceptor == nil {
-		return srv.(LocalServiceServer).SetAllowLAN(ctx, in)
+		return srv.(LocalServiceServer).SetAllowLocalNetwork(ctx, in)
 	}
 	info := &grpc.UnaryServerInfo{
 		Server:     srv,
-		FullMethod: LocalService_SetAllowLAN_FullMethodName,
+		FullMethod: LocalService_SetAllowLocalNetwork_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(LocalServiceServer).SetAllowLAN(ctx, req.(*SetAllowLANRequest))
+		return srv.(LocalServiceServer).SetAllowLocalNetwork(ctx, req.(*SetAllowLocalNetworkRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -1050,8 +1050,8 @@ var LocalService_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _LocalService_SetKillSwitch_Handler,
 		},
 		{
-			MethodName: "SetAllowLAN",
-			Handler:    _LocalService_SetAllowLAN_Handler,
+			MethodName: "SetAllowLocalNetwork",
+			Handler:    _LocalService_SetAllowLocalNetwork_Handler,
 		},
 		{
 			MethodName: "SetRouteScope",

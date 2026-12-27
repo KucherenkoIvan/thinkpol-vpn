@@ -1,9 +1,9 @@
-// Package netmap is the signed network map: the envelope, sealed per-node
+// Package netmap is the signed map: the envelope, sealed per-node
 // sections, signing, verification and gossip. See docs/design/control-plane.md "The signed
 // map".
 //
-// Both planes use it: the controller builds maps, every node reads its own
-// section without the controller. Pure Go, buildable for Android.
+// Both planes use it: the admin app builds maps, every node reads its own
+// section without the admin app. Pure Go, buildable for Android.
 //
 // The wire format is the protobuf schema in proto/thinkpol/netmap/v1; only
 // this package encodes or decodes it (depguard enforces this). A map's life:
@@ -52,13 +52,13 @@
 //
 //   - a server gets its roles (ingress, relay, egress: each off unless its
 //     section says so) and listeners;
-//   - an entry gets the device ids it accepts ([Section].Inbound), the
+//   - an entry node gets the device ids it accepts ([Section].Inbound), the
 //     transport's verifier for each one's credential (a hash or public key
 //     where the transport allows, so a seized node can't impersonate its
 //     peers; the shared secret for a symmetric transport), the link's previous
 //     credential until its end ([PreviousCredential]; a dialer's endpoints have
 //     it too), and per-link transport settings and shaping;
-//   - an entry also gets its places ([Section].Places): what lets a machine
+//   - an entry node also gets its places ([Section].Places): what lets a machine
 //     that isn't in the space yet connect and ask to join, and nothing else,
 //     until an end date. A reader refuses one whose id also is a node's in the
 //     section; Build also one that is anybody's in the map, on two servers, or
@@ -66,13 +66,13 @@
 //   - a relay, and only a relay, gets its forwarding table
 //     ([Section].Routes): a reader refuses routes in a section without the
 //     relay role;
-//   - an exit gets the WireGuard keys and overlay addresses of the devices
+//   - an exit node gets the WireGuard keys and overlay addresses of the devices
 //     allowed to use it ([Section].Peers);
 //   - a device gets its rules, chains and rule presets, its reachable peers
-//     with their candidate first hops ([Peer].Paths), and the entries'
+//     with their candidate first hops ([Peer].Paths), and the entry nodes'
 //     endpoints ([Section].Links).
 //
-// Endpoints and listener addresses are IP literals: the controller
+// Endpoints and listener addresses are IP literals: the admin app
 // resolves names, so nodes never ask DNS at dial time, past the tunnel.
 // Transport settings and shaping are opaque bytes here, bounded in size;
 // Build also decodes every shaping under package shaping's rules, so it
@@ -132,10 +132,10 @@
 // # Recovery key
 //
 // The header carries the public key of the space's recovery key, created
-// with the space and kept offline by the admin, never on the controller.
+// with the space and kept offline by the admin, never in the admin app.
 // It can sign exactly one kind of record: "from key epoch N, the signing
 // key is X". Nodes are to accept that record over the current signing key
-// and move to the new epoch, so a lost or stolen controller is recovered by
+// and move to the new epoch, so a lost or stolen admin app is recovered by
 // rotating to a new key instead of re-creating the space; a record for
 // epoch N is rejected when the node's current epoch exceeds N, so an old
 // record can't roll the key back. The recovery key signs with a context of

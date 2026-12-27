@@ -11,13 +11,13 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/lab"
 )
 
-// TestAllowLANReachesTheLocalNetwork: everything goes to server-1, the exit.
-// With allow-LAN on, device-a
+// TestAllowLocalNetworkReachesTheLocalNetwork: everything goes to server-1, the exit.
+// With the local network allowed on, device-a
 // reaches its own network directly, with the kill switch off and on; another
 // private network answers through the tunnel alone, and a public subnet on the
 // device's own link goes into it. On another network the device reaches that
 // one, and the old one's subnet goes into the tunnel.
-func TestAllowLANReachesTheLocalNetwork(t *testing.T) {
+func TestAllowLocalNetworkReachesTheLocalNetwork(t *testing.T) {
 	t.Parallel()
 	const cafe = "cafe"
 	l := lab.Start(t, lab.Topology{
@@ -42,7 +42,7 @@ func TestAllowLANReachesTheLocalNetwork(t *testing.T) {
 paths:
   - [device-a, server-1]
 chains:
-  - {name: out, exit: server-1}
+  - {name: out, exit_node: server-1}
 rules:
   - default -> chain:out
 `, server.IPv4(lab.NetServers)))
@@ -87,7 +87,7 @@ rules:
 	}
 
 	tunnelled(lab.NetDevices)
-	dev.MustExec(t, "thinkpol", "allow-lan", "on")
+	dev.MustExec(t, "thinkpol", "local-network", "on")
 	reaches(lab.NetDevices)
 	dev.MustExec(t, "thinkpol", "kill-switch", "on")
 	reaches(lab.NetDevices)
@@ -101,15 +101,15 @@ rules:
 	tunnelled(lab.NetDevices)
 	noPing(t, dev, "-c", "2", "-W", "1", "-I", dev.Interface(cafe), router.IPv4(lab.NetDevices).String())
 
-	dev.MustExec(t, "thinkpol", "allow-lan", "off")
+	dev.MustExec(t, "thinkpol", "local-network", "off")
 	tunnelled(cafe)
 }
 
-// lanSubnets: allow-LAN sends exactly these direct.
+// lanSubnets: allow_local_network sends exactly these direct.
 func lanSubnets(want ...netip.Prefix) statusCheck {
 	return func(st nodeStatus) error {
 		if !slices.Equal(st.KillSwitch.LANSubnets, want) {
-			return fmt.Errorf("allow-LAN's subnets %v, want %v", st.KillSwitch.LANSubnets, want)
+			return fmt.Errorf("the local network's subnets %v, want %v", st.KillSwitch.LANSubnets, want)
 		}
 		return nil
 	}

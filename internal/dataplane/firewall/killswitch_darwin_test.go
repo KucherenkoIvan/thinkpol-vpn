@@ -128,7 +128,7 @@ func TestKillSwitchLoadsItsAnchorAndHoldsPfOn(t *testing.T) {
 }
 
 // Connected, the utun and DNS to the direct upstreams pass too (a
-// link-local upstream is the LAN's: pf can't name it without its
+// link-local upstream is the local network's: pf can't name it without its
 // interface).
 func TestKillSwitchConnectedShape(t *testing.T) {
 	r := newRig(t)
@@ -303,8 +303,8 @@ func TestKillSwitchReadsBothFamilies(t *testing.T) {
 	}
 }
 
-// While down with allow-LAN, DNS to NoDNS (the LAN but the entries) is
-// refused before the table passes the LAN: blocks on UDP and TCP port
+// While down with the local network allowed, DNS to NoDNS (the local network but the entries) is
+// refused before the table passes the local network: blocks on UDP and TCP port
 // 53 and TCP port 853 to a table of their own, read back and kept whole
 // as the other.
 func TestKillSwitchRefusesDNSToNoDNS(t *testing.T) {

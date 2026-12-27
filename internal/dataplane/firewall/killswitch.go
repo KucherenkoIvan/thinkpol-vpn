@@ -21,7 +21,7 @@ type KillSwitchRules struct {
 	// Windows, without socket marks, ignore it.
 	Mark uint32
 	// Allow holds the destinations any socket may reach even once the agent is
-	// dead: the entries, and with allow-LAN the LAN.
+	// dead: the entry nodes, and, where it is allowed, the local network.
 	Allow *lists.Set
 	// Direct holds the destinations sent around the tunnel while connected. On
 	// Linux they expire DirectTimeout after the last Apply, so an agent that
@@ -58,10 +58,10 @@ func (r KillSwitchRules) equalButLearned(o KillSwitchRules) bool {
 		slices.Equal(r.Upstreams, o.Upstreams) && r.NoDNS.Equal(o.NoDNS)
 }
 
-// LANScoped is what allow-LAN lets out besides the subnets the device is on:
-// what never leaves the LAN, whichever it is. Multicast is of link-local and
+// LocalNetworkScoped is what allow_local_network lets out besides the subnets the device is on:
+// what never leaves the local network, whichever it is. Multicast is of link-local and
 // site-local scope only (mDNS, SSDP): a wider scope may be routed beyond it.
-var LANScoped = []netip.Prefix{
+var LocalNetworkScoped = []netip.Prefix{
 	netip.MustParsePrefix("224.0.0.0/24"),   // link-local multicast (RFC 5771)
 	netip.MustParsePrefix("239.255.0.0/16"), // site-local scope (RFC 2365)
 	netip.MustParsePrefix("255.255.255.255/32"),
@@ -105,7 +105,7 @@ type KillSwitchReport struct {
 	Present, PresentUnknown bool
 	Rules                   []routetable.GuardRuleReport
 	RulesUnreadable         string
-	// Sets has only sizes: the entries are public addresses, and the direct
+	// Sets has only sizes: the entry nodes are public addresses, and the direct
 	// ones may run to thousands.
 	Sets           []KillSwitchSetReport
 	SetsUnreadable string

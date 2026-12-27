@@ -187,7 +187,7 @@ func (d *p2pLinks) follow(space netmap.SpaceID, s netmap.Section, reg *transport
 	d.cur = p
 }
 
-// serversOf are the endpoints this node dials, without those by the exit interface:
+// serversOf are the endpoints this node dials, without those by the egress interface:
 // they'd see another address than the ways'.
 func serversOf(s netmap.Section, reg *transport.Registry) (out []path.Endpoint) {
 	for _, l := range dataplane.PathConfigFrom(s, reg, false).Table.Links {
@@ -197,7 +197,7 @@ func serversOf(s netmap.Section, reg *transport.Registry) (out []path.Endpoint) 
 }
 
 // outsideOf is who outside the space this node may turn to: nobody without a p2p
-// link, and nobody at an address that a link dials by the exit interface, where all
+// link, and nobody at an address that a link dials by the egress interface, where all
 // packets go that way.
 func outsideOf(s netmap.Section) (o netmap.Outside) {
 	if !slices.ContainsFunc(s.Links, hasP2P) && !answersP2P(s) {
@@ -205,7 +205,7 @@ func outsideOf(s netmap.Section) (o netmap.Outside) {
 	}
 	byExit := func(a netip.AddrPort) bool {
 		return slices.ContainsFunc(s.Links, func(l netmap.Link) bool {
-			return slices.ContainsFunc(l.Endpoints, func(e netmap.Endpoint) bool { return e.ByExitInterface && e.Address == a })
+			return slices.ContainsFunc(l.Endpoints, func(e netmap.Endpoint) bool { return e.ByEgressInterface && e.Address == a })
 		})
 	}
 	o.STUN = slices.DeleteFunc(slices.Clone(s.Outside.STUN), byExit)

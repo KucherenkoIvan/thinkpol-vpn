@@ -47,10 +47,10 @@
 // serves its spaces whenever it runs: it reports its workers and public
 // listeners and refuses Connect, Disconnect, Quit, SetSplitTunnel,
 // SetRouteScope, SetExit, SetAddressRules, SetTransports, SetConnectOnBoot,
-// SetKillSwitch and SetAllowLAN.
+// SetKillSwitch and SetAllowLocalNetwork.
 //
-// SetKillSwitch and SetAllowLAN set a device's kill switch toggles
-// (`thinkpol kill-switch on|off`, `thinkpol allow-lan on|off`), stored in
+// SetKillSwitch and SetAllowLocalNetwork set a device's kill switch toggles
+// (`thinkpol kill-switch on|off`, `thinkpol local-network on|off`), stored in
 // its preferences, and return once the node acted on them: the kill
 // switch put in place (applied anew, so a pf skip gone since is seen),
 // changed or removed as the toggles and the crash posture say, or the
@@ -119,7 +119,7 @@
 // status and the spaces, control the node (Connect, Disconnect, Quit), join a space where
 // the machine is in none (Join, WatchJoin, StopJoin), set the member's toggles
 // (SetSplitTunnel, SetRouteScope, SetExit, SetAddressRules, SetTransports,
-// SetConnectOnBoot, SetKillSwitch, SetAllowLAN), hand in a map,
+// SetConnectOnBoot, SetKillSwitch, SetAllowLocalNetwork), hand in a map,
 // watch servers and take the diagnostics without their host parts; the
 // log is root's only, because its debug lines may quote the map. A call
 // not listed needs everything. On macOS the recorded groups are only those
@@ -271,7 +271,7 @@
 //     set's size; on macOS the pf anchor's rules with their counters, its
 //     tables' sizes, pf's enabled state, and the kill switch's own
 //     `pfctl -E` reference and whether pf still holds it; on Windows its
-//     filters. Sizes only: the entries are public addresses, the direct
+//     filters. Sizes only: the entry nodes are public addresses, the direct
 //     ones possibly thousands;
 //   - the resolvers the host uses, for the overlay's names and the rest
 //     ([dns.Inspect]): resolv.conf and systemd-resolved's links on Linux,
@@ -296,7 +296,7 @@
 //
 // The routes, rules, guard, kill switch and resolvers are read from the
 // host whatever the data plane's state, so a snapshot after a crash or a
-// stop shows what was left. They name public addresses (the entries', the
+// stop shows what was left. They name public addresses (the entry nodes', the
 // direct destinations', the gateway's, the upstreams'), so they are
 // root's: the
 // group's snapshot has each of them unreadable, "root only", and the
@@ -355,7 +355,7 @@
 // `diag` ([WriteDiagnostics]), follows one convention, opt-in with
 // `-json` (`diag` has no text form yet); a person's output stays text.
 // TP-181 gives the other commands `-json` in it, and every field added
-// to the status (TP-048's kill switch and allow-LAN toggles, say)
+// to the status (TP-048's kill switch and local-network toggles, say)
 // follows it:
 //
 //   - the schema's own field names, snake_case (`space_id`,
@@ -376,7 +376,7 @@
 //     zero value under the CLI's version;
 //   - an enum value in lower snake_case without its type's prefix, as the
 //     text view spells it: `running`, `device`, `ok`, not protojson's
-//     `TUNNEL_RUNNING`, `MODE_DEVICE`, `HEALTH_LEVEL_OK`; the zero
+//     `CONNECTION_STATE_RUNNING`, `MODE_DEVICE`, `HEALTH_LEVEL_OK`; the zero
 //     value is `unspecified`. Every enum field the schema has is spelled
 //     so, nested, in a list or as a map's value, so a new enum follows it
 //     with no code. A value the CLI's schema doesn't know (a newer
@@ -402,7 +402,14 @@
 // bump. Counters' names (`data_plane.counters`) may come and go: a reader
 // takes a missing one as 0. A link's `diag` keys are its transport's:
 // renaming a built-in transport's key bumps it, adding one doesn't.
-// Version 6 renamed `rule_preset` and `rule_preset_unavailable` to
+// Version 7 renamed `tunnel` to `connection`, `programs` to `plugins`,
+// `kill_switch.allow_lan` and `lan_subnets` to `allow_local_network` and
+// `local_network_subnets`, a public listener's `rejected` and
+// `links_rejected` to `refused` and `links_refused`, in health
+// `programs_down` to `plugins_down` and `not_allowed` to `rejected`,
+// `route_scope`'s values to `tunnel` and `lan`, and the problems
+// `transport_program_down` and `exit_no_handshake` to `transport_plugin_down`
+// and `exit_node_no_handshake`; version 6 renamed `rule_preset` and `rule_preset_unavailable` to
 // `split_tunnel` and `split_tunnel_unavailable`, with new values (and the
 // problems `rule_preset_*` to `split_tunnel_*`); version 5 replaced a
 // neighbor's `redials_tried`, `redials_moved` and `redials_kept` with

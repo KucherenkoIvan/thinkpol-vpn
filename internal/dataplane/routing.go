@@ -25,11 +25,11 @@ type RuleStatus struct {
 	Direct4, Direct6 int
 	// Skipped are the rules not enforced as written.
 	Skipped []rules.Skip
-	// DefaultExits are, per family (IPv4, IPv6), the exit that carries the
+	// DefaultExitNodes are, per family (IPv4, IPv6), the exit node that carries the
 	// internet no other route names. That isn't always the default rule's chain:
 	// rules before it may take every address. Zero for a family whose background
 	// isn't a chain's.
-	DefaultExits [2]netmap.NodeID
+	DefaultExitNodes [2]netmap.NodeID
 }
 
 // One device per exit, since each claims the internet as allowed IPs.
@@ -42,8 +42,8 @@ func chainExits(chains []netmap.Chain, peers []OverlayPeer) map[string]netmap.No
 	}
 	out := make(map[string]netmap.NodeID, len(chains))
 	for _, c := range chains {
-		if usable[c.Exit] {
-			out[c.Name] = c.Exit
+		if usable[c.ExitNode] {
+			out[c.Name] = c.ExitNode
 		}
 	}
 	return out
@@ -68,7 +68,7 @@ func (e *Engine) layout(oc OverlayConfig) map[string][]devicePeer {
 	return want
 }
 
-// exitAllowedIPs hold, of the overlay, only the exit's own addresses, so an
+// exitAllowedIPs hold, of the overlay, only the exit node's own addresses, so an
 // exit can't pass its packets off as another peer's.
 func exitAllowedIPs(own []netip.Addr, oc OverlayConfig) []netip.Prefix {
 	var b lists.Builder
@@ -138,7 +138,7 @@ func (e *Engine) compileRules(s *ruleInput, networks []netip.Prefix) error {
 	e.ruleStatus = RuleStatus{SplitTunnel: e.ownRules.SplitTunnel, SplitTunnelUnavailable: err != nil, Exit: e.ownRules.Exit, Skipped: slices.Clone(t.Skipped())}
 	for f, a := range t.Background() {
 		if a.Kind == netmap.ActionChain {
-			e.ruleStatus.DefaultExits[f] = e.chainExit[a.Chain]
+			e.ruleStatus.DefaultExitNodes[f] = e.chainExit[a.Chain]
 		}
 	}
 	for _, p := range t.Direct().Prefixes() {

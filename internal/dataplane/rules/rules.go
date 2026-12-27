@@ -86,8 +86,8 @@ type Local struct {
 	// Exit is the chain picked in place of the usual one; empty for none.
 	Exit  string
 	Rules []netmap.Rule
-	// LAN are the subnets allow-LAN sends direct, ahead of every rule.
-	LAN []netip.Prefix
+	// LocalNetwork are the subnets allow_local_network sends direct, ahead of every rule.
+	LocalNetwork []netip.Prefix
 }
 
 // WithExit puts the exit a device picked in place of the usual one, in the default
@@ -160,7 +160,7 @@ func Effective(space []netmap.Rule, presets netmap.RulePresets, l Local) ([]Entr
 		entries = append(entries, Entry{Rule: r, Origin: origin, Index: i})
 	}
 	var lan []Entry
-	for _, p := range l.LAN {
+	for _, p := range l.LocalNetwork {
 		// No Origin: a prefix's direct rule is never skipped, so never reported.
 		lan = append(lan, Entry{Rule: netmap.Rule{Match: netmap.Match{Kind: netmap.MatchCIDR, Prefix: p}, Action: netmap.Direct}})
 	}

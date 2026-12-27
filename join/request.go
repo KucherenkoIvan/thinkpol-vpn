@@ -19,16 +19,16 @@ import (
 	joinv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/join/v1"
 )
 
-// SealedSize is every sealed request's.
+// SealedSize is every sealed join request's.
 const SealedSize = 512
 
-// maxText bounds each of a request's strings, in bytes.
+// maxText bounds each of a join request's strings, in bytes.
 const maxText = 64
 
 var (
-	ErrRequest = errors.New("join: not a request this key can open")
-	// ErrNothingAsked: neither the overlay nor the tunnel.
-	ErrNothingAsked = errors.New("join: neither the overlay nor the tunnel is asked for")
+	ErrRequest = errors.New("join: not a join request this key can open")
+	// ErrNothingAsked: neither lan nor tunnel.
+	ErrNothingAsked = errors.New("join: neither lan nor tunnel is asked for")
 )
 
 // Request is what a machine tells the admin app about itself. Its strings are at
@@ -44,20 +44,20 @@ type Request struct {
 	// Name is what the machine's user asks to be called; empty for no wish. It
 	// may not be a name a map takes (netmap.CheckLabel).
 	Name string
-	// Overlay: reach the space's machines and be reached by them. Tunnel:
+	// LAN: reach the space's nodes and be reached by them. Tunnel:
 	// internet traffic through the space.
-	Overlay, Tunnel bool
+	LAN, Tunnel bool
 }
 
 // Seal gives other bytes each time, always SealedSize of them.
 func (r Request) Seal(admin netmap.NodePublicKey) ([]byte, error) {
-	if !r.Overlay && !r.Tunnel {
+	if !r.LAN && !r.Tunnel {
 		return nil, ErrNothingAsked
 	}
 	b, err := proto.Marshal(&joinv1.Request{
 		WireguardPublicKey: r.WireGuardKey[:], MapPublicKey: r.MapKey[:],
 		Host: clean(r.Host), System: clean(r.System), Version: clean(r.Version), Name: clean(r.Name),
-		Overlay: r.Overlay, Tunnel: r.Tunnel,
+		Lan: r.LAN, Tunnel: r.Tunnel,
 	})
 	if err != nil {
 		return nil, err
@@ -82,7 +82,7 @@ func OpenRequest(admin netmap.NodePrivateKey, sealed []byte) (Request, error) {
 	}
 	r := Request{
 		Host: clean(pb.GetHost()), System: clean(pb.GetSystem()), Version: clean(pb.GetVersion()), Name: clean(pb.GetName()),
-		Overlay: pb.GetOverlay(), Tunnel: pb.GetTunnel(),
+		LAN: pb.GetLan(), Tunnel: pb.GetTunnel(),
 	}
 	if !fill(r.WireGuardKey[:], pb.GetWireguardPublicKey()) || r.WireGuardKey.IsZero() ||
 		!fill(r.MapKey[:], pb.GetMapPublicKey()) || r.MapKey.Check() != nil {

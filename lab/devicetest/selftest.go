@@ -28,7 +28,7 @@ import (
 const selfTestBudget = 10 * time.Second
 
 // markerPort is where markers go: the discard port of the interface's
-// IPv4 broadcast address. One datagram each, and none leaves the LAN.
+// IPv4 broadcast address. One datagram each, and none leaves the local network.
 const markerPort = 9
 
 // captureCheck is one capture's self-test, as selftest/selftest.json

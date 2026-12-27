@@ -185,7 +185,7 @@ func TestAPluginThatCantBeAddedChangesNothing(t *testing.T) {
 	}
 }
 
-func TestAPluginOfTheOperatorsOwnKeepsItsFile(t *testing.T) {
+func TestAPluginOfTheOwnersOwnKeepsItsFile(t *testing.T) {
 	theirs := filepath.Join(t.TempDir(), "pigeon")
 	h := newPluginHost(t, `{
   "mode": "tunnel",

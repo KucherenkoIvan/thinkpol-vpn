@@ -47,7 +47,7 @@ func linksText(st *localapiv1.Status, name string) string {
 	case len(nodes) == 0:
 		return "No link uses " + name + " now."
 	}
-	return fmt.Sprintf("Links over %s, which go down: %s. A machine with another way there keeps its connection.", name, strings.Join(nodes, ", "))
+	return fmt.Sprintf("Links over %s, which go down: %s. A node with another way there keeps its connection.", name, strings.Join(nodes, ", "))
 }
 
 func confirm(e env, question string) bool {

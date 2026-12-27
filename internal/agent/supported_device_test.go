@@ -31,7 +31,7 @@ func TestOnlyADeviceRunsHere(t *testing.T) {
 		}
 		seen[n.Mode()] = true
 		_, err = n.Adapters(nil)
-		if n.Mode() == ModeServer && (!errors.Is(err, ErrUnsupported) || !strings.Contains(err.Error(), "mode tunnel or network")) {
+		if n.Mode() == ModeServer && (!errors.Is(err, ErrUnsupported) || !strings.Contains(err.Error(), "mode tunnel or lan")) {
 			t.Errorf("server: %v, want ErrUnsupported naming a device's modes", err)
 		}
 		if n.Mode() == ModeDevice && err != nil {

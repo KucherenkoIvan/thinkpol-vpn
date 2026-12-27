@@ -276,7 +276,7 @@ func killSwitchUnsupported(err error) error {
 }
 
 // killSwitchUpstreams leaves link-local ones out: pf can't name them without
-// their interface, and allow-LAN lets them out.
+// their interface, and allow_local_network lets them out.
 func killSwitchUpstreams(ups []netip.AddrPort) []netip.AddrPort {
 	var out []netip.AddrPort
 	for _, ap := range ups {

@@ -10,7 +10,7 @@
 // space's traffic to its transit address, and the root namespace, which
 // masquerades the transit ranges out of the uplink to the node's public
 // address. Both are the supervisor's tables (package supervisor, under
-// "Egress"). Only a worker is an exit: its engine writes what peers send
+// "Egress"). Only a worker is an exit node: its engine writes what peers send
 // for the internet to its TUN (dataplane.EngineConfig.Forward makes the
 // overlay device one of router.Table's Forward egresses, relaxing the
 // Local check for destinations outside the overlay networks; other overlay

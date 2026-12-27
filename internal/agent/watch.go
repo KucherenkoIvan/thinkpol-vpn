@@ -17,7 +17,7 @@ import (
 const mapPoll = 5 * time.Second
 
 // mapWatcher watches the map file: the map is all a node takes; it never asks a
-// controller (docs/design/security.md "Rules", rule 2). The file is the only way
+// admin app (docs/design/security.md "Rules", rule 2). The file is the only way
 // in: a map a peer handed over is saved there too.
 type mapWatcher struct {
 	path     string

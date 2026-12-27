@@ -73,7 +73,7 @@ func (sn *session) grant(g *learned.Grants, d ipc.P2P) error {
 	}
 	sn.w.mu.Lock()
 	if slices.ContainsFunc(d.To, sn.w.dialsByExit) {
-		err = errors.New("the map has a link dial it by the exit interface")
+		err = errors.New("the map has a link dial it by the egress interface")
 	} else {
 		err = g.Take(sn.sup.opts.now(), d.ID, d.From, d.To, slices.Concat(own, sn.w.networks))
 	}
@@ -133,7 +133,7 @@ func (w *worker) dropGrant(g *learned.Grants, id uint64) bool {
 	return g.Drop(id)
 }
 
-// learned leaves out what a later map has a link dial by the exit interface.
+// learned leaves out what a later map has a link dial by the egress interface.
 func (w *worker) learned() (out []Dial) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -148,7 +148,7 @@ func (w *worker) learned() (out []Dial) {
 // dialsByExit: a p2p link there would show the other end this machine's own address.
 // The caller holds w.mu.
 func (w *worker) dialsByExit(to netip.AddrPort) bool {
-	return slices.Contains(w.dials, Dial{Address: netip.AddrPortFrom(to.Addr().Unmap(), to.Port()), Network: "udp", ByExitInterface: true})
+	return slices.Contains(w.dials, Dial{Address: netip.AddrPortFrom(to.Addr().Unmap(), to.Port()), Network: "udp", ByEgressInterface: true})
 }
 
 // followGrants brings the tables and routes in line with w's grants.

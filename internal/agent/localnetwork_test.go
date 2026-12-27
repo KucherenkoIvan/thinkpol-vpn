@@ -114,21 +114,21 @@ func receives[T any](t *testing.T, what string, ch <-chan T, ok func(T) bool) {
 }
 
 // lets waits until exactly the subnets go direct and the kill switch lets
-// them, the entry and what stays on the LAN out.
+// them, the entry and what stays on the local network out.
 func (h *lanHost) lets(t *testing.T, what string, entry netip.Addr, subnets ...string) {
 	t.Helper()
 	receives(t, what+": direct", h.direct, func(s *lists.Set) bool { return s.Equal(mustSet(t, subnets...)) })
 	allow := append(slices.Clone(subnets), netip.PrefixFrom(entry, entry.BitLen()).String())
-	for _, p := range firewall.LANScoped {
+	for _, p := range firewall.LocalNetworkScoped {
 		allow = append(allow, p.String())
 	}
 	receives(t, what+": the kill switch", h.allow, func(r firewall.KillSwitchRules) bool { return r.Allow.Equal(mustSet(t, allow...)) })
 }
 
-// With allow-LAN the private subnets the device is on, and no others, go
+// With the local network allowed the private subnets the device is on, and no others, go
 // direct and pass the kill switch, and both follow it to another network.
 // What overlaps the space's own network stays in the tunnel.
-func TestAllowLANFollowsTheDevicesNetwork(t *testing.T) {
+func TestAllowLocalNetworkFollowsTheDevicesNetwork(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := newTestSpace(t)
 		s.deviceRules = []netmap.Rule{{Match: netmap.Match{Kind: netmap.MatchDefault}, Action: netmap.Block}}
@@ -137,18 +137,18 @@ func TestAllowLANFollowsTheDevicesNetwork(t *testing.T) {
 		ctx := context.Background()
 		h := newLANHost("192.168.1.0/24", "fe80::/64", "203.0.113.0/24", "100.64.7.0/24", "fd00:1:2:3::/64", "10.0.0.7/32", "8.0.0.0/5")
 		b := startDevice(t, s, reg, true, h.opt())
-		b.tunnel(t, TunnelRunning)
-		receives(t, "allow-LAN off", h.direct, (*lists.Set).IsEmpty)
+		b.tunnel(t, ConnectionRunning)
+		receives(t, "local network off", h.direct, (*lists.Set).IsEmpty)
 		if err := b.node.SetKillSwitch(ctx, true); err != nil {
 			t.Fatal(err)
 		}
-		receives(t, "allow-LAN off: the kill switch", h.allow, func(r firewall.KillSwitchRules) bool { return len(r.Allow.Ranges()) == 1 })
+		receives(t, "local network off: the kill switch", h.allow, func(r firewall.KillSwitchRules) bool { return len(r.Allow.Ranges()) == 1 })
 
-		if err := b.node.SetAllowLAN(ctx, true); err != nil {
+		if err := b.node.SetAllowLocalNetwork(ctx, true); err != nil {
 			t.Fatal(err)
 		}
 		h.lets(t, "at home", s.listen.Addr(), "192.168.1.0/24")
-		if got := b.node.Status().KillSwitch.LAN; !slices.Equal(got, prefixList("192.168.1.0/24")) {
+		if got := b.node.Status().KillSwitch.LocalNetwork; !slices.Equal(got, prefixList("192.168.1.0/24")) {
 			t.Errorf("status %v", got)
 		}
 
@@ -162,7 +162,7 @@ func TestAllowLANFollowsTheDevicesNetwork(t *testing.T) {
 		}
 		receives(t, "the space's rules again", h.direct, func(s *lists.Set) bool { return s.Equal(mustSet(t, "10.0.0.0/8", "fd00:9::/64")) })
 
-		// Down, the kill switch follows too, and refuses the LAN's DNS.
+		// Down, the kill switch follows too, and refuses the local network's DNS.
 		if err := b.node.Disconnect(ctx); err != nil {
 			t.Fatal(err)
 		}
@@ -179,12 +179,12 @@ func TestAllowLANFollowsTheDevicesNetwork(t *testing.T) {
 		}
 		receives(t, "connected there", h.direct, func(s *lists.Set) bool { return s.Equal(mustSet(t, "172.16.5.0/24")) })
 
-		if err := b.node.SetAllowLAN(ctx, false); err != nil {
+		if err := b.node.SetAllowLocalNetwork(ctx, false); err != nil {
 			t.Fatal(err)
 		}
 		receives(t, "off again", h.direct, (*lists.Set).IsEmpty)
-		if got := b.node.Status().KillSwitch.LAN; got != nil {
-			t.Errorf("status %v with allow-LAN off", got)
+		if got := b.node.Status().KillSwitch.LocalNetwork; got != nil {
+			t.Errorf("status %v with the local network allowed off", got)
 		}
 	})
 }
