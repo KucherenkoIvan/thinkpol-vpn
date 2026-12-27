@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
-	"slices"
 	"sync"
 	"time"
 
@@ -63,9 +62,10 @@ func (t *Transport) dial(ctx context.Context, peer netip.Addr, cfg transport.Dia
 	if ok, err := s.admit(ctx, addrs); err != nil && !ok {
 		return nil, fmt.Errorf("direct: the far end's addresses: %w", err)
 	}
-	d.add(addrs...)
 	for {
-		d.ask()
+		for _, a := range addrs {
+			d.ask(a)
+		}
 		select {
 		case to := <-d.works:
 			t.o.Log.Debug("a direct way opened", "to", to)
@@ -84,31 +84,9 @@ type dialing struct {
 	asker     *udp.Asker
 	observing *observing
 	works     chan netip.AddrPort
-
-	mu sync.Mutex
-	to []netip.AddrPort
 }
 
-func (d *dialing) add(addrs ...netip.AddrPort) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	for _, a := range addrs {
-		if len(d.to) < maxAllowed && !slices.Contains(d.to, a) {
-			d.to = append(d.to, a)
-		}
-	}
-}
-
-func (d *dialing) ask() {
-	d.mu.Lock()
-	to := slices.Clone(d.to)
-	d.mu.Unlock()
-	for _, a := range to {
-		d.askOne(a)
-	}
-}
-
-func (d *dialing) askOne(a netip.AddrPort) {
+func (d *dialing) ask(a netip.AddrPort) {
 	_ = d.s.WriteBatch([][]byte{d.asker.Question(a)}, net.UDPAddrFromAddrPort(a))
 }
 
@@ -139,8 +117,7 @@ func (d *dialing) read() {
 				return
 			case ok:
 				// The far end, from an address it may not know of.
-				d.add(from)
-				d.askOne(from)
+				d.ask(from)
 			default:
 				d.observing.Datagram(dg.B, dg.From)
 			}

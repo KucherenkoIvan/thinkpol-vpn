@@ -97,6 +97,11 @@ func TestAWayOpens(t *testing.T) {
 			sv := newServer(t, internet)
 			return newEnd(t, internet.behind("198.51.100.1"), "192.168.1.2", sv), newEnd(t, internet.behind("198.51.100.2"), "192.168.1.3", sv), 1
 		},
+		"the first questions lost": func(t *testing.T, w *world, internet *segment) (*end, *end, int) {
+			w.first = askTimes - 1
+			sv := newServer(t, internet)
+			return newEnd(t, internet.behind("198.51.100.1"), "192.168.1.2", sv), newEnd(t, internet.behind("198.51.100.2"), "192.168.1.3", sv), 1
+		},
 		"the dialing end's router lets strangers in, the other's address isn't known": func(t *testing.T, _ *world, internet *segment) (*end, *end, int) {
 			sv := newServer(t, internet)
 			lan := internet.behind("198.51.100.1")
@@ -439,18 +444,54 @@ func TestStrangersChangeNothing(t *testing.T) {
 func TestACancelledDialLeavesNothing(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		w, a, b, l := home(t)
-		b.refuse = true
+		b.slow = 5 * time.Second
 		for _, after := range []time.Duration{0, 10 * time.Millisecond, 50 * time.Millisecond, 200 * time.Millisecond} {
 			ctx, cancel := context.WithCancel(context.Background())
 			time.AfterFunc(after, cancel)
 			if _, err := a.dial(ctx); err == nil {
 				t.Fatal("a way opened")
 			}
-			a.failures.clear(netip.MustParseAddr("10.0.0.2"))
 		}
+		w.nothingLeft(1+len(openOf(b)), a)
+		b.slow = 0
+		bubble.Pass(4*5*time.Second + punchFor)
 		w.nothingLeft(1, a, b)
-		_ = l.Close()
+		la, err := a.dial(context.Background())
+		if err != nil {
+			t.Fatal("counted as failed: ", err)
+		}
+		lb := carries(t, la, l, a.id)
+		_, _ = la.Close(), lb.Close()
 	})
+}
+
+func TestAnAttemptEndsWithItsReason(t *testing.T) {
+	tests := map[string]func(b *end, l transport.Listener){
+		"the listener closes":     func(_ *end, l transport.Listener) { _ = l.Close() },
+		"the peer leaves the map": func(b *end, _ transport.Listener) { b.peers.Set(nil) },
+	}
+	for name, finish := range tests {
+		for _, during := range []time.Duration{10 * time.Millisecond, 50 * time.Millisecond, time.Second, 4 * time.Second} { // the socket, the questions, Allow, the packets
+			t.Run(name+" after "+during.String(), func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					w, a, b, l := home(t)
+					b.slow = 2 * time.Second
+					open := b.open
+					b.open = func(ctx context.Context) (transport.BatchConn, error) {
+						bubble.Sleep(20 * time.Millisecond)
+						return open(ctx)
+					}
+					go func() {
+						_, _ = b.Answer(context.Background(), a.id, Request{Addrs: []netip.AddrPort{netip.MustParseAddrPort("203.0.113.1:5000")}})
+					}()
+					bubble.Pass(during)
+					finish(b, l)
+					bubble.Pass(3 * time.Second)
+					w.nothingLeft(1, a, b)
+				})
+			})
+		}
+	}
 }
 
 func TestOffered(t *testing.T) {
