@@ -280,9 +280,14 @@ func TestBadTransportProgramsHurtOnlyThemselves(t *testing.T) {
 	anywhere := []netip.AddrPort{serveTCP(t, router, router.IPv4(lab.NetServers), 7100), serveTCP(t, router, router.IPv6(lab.NetServers), 7101)}
 	loops := firstProgramUID + slices.Index(slices.Sorted(slices.Values(bad)), "loops")
 	for _, to := range anywhere {
-		if !reachesAs(t, dev, loops, to) || reachesAs(t, dev, 1234, to) {
-			t.Errorf("to %s, the kill switch doesn't let out the running programs' users alone", to)
+		for uid, want := range map[int]bool{loops: true, 1234: false} {
+			if got := reachesAs(t, dev, uid, to); got != want {
+				t.Errorf("user %d reaches %s: %v, want %v", uid, to, got, want)
+			}
 		}
+	}
+	if t.Failed() {
+		logNetState(t, dev)
 	}
 	dev.MustExec(t, "pkill", "-KILL", "-x", "thinkpol")
 	_ = up.Err()

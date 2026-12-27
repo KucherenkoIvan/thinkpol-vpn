@@ -253,7 +253,7 @@ func editTransports(config []byte, edit func(transportEntries)) ([]byte, error) 
 	_, _ = dec.Token()
 	var key json.Token
 	var value json.RawMessage
-	for dec.More() && key != "transports" {
+	for key != "transports" && dec.More() { // More moves the offset: not after the last one
 		key, _ = dec.Token()
 		_ = dec.Decode(&value)
 	}
