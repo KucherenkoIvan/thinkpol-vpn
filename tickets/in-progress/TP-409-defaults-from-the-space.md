@@ -22,10 +22,19 @@ The admin can say "the kill switch is on unless somebody turns it off" once, for
 - A changed default takes effect as the same change by the member would, at once or at the next connect, and isn't written into `preferences.pb`.
 - `config init` and joining write into `defaults` only what somebody asked for. Today they write every option, so a machine that joined by a link would never follow the space (found in TP-385).
 - `thinkpol status -json` and the command that shows an option say where its value comes from: chosen here, this machine's file, the space, built in.
+- `spec.yaml` has them for a node under `defaults:`, with the keys of `config.json`. The builder refuses a member's option there for a node that runs closed off, and a value out of bounds.
+- The defaults of the last section a node had hold while it runs, also when a map leaves the node out: taking it back never opens the kill switch on the way.
+- `idle_check` is one option: with either end of it in `config.json`, the file's holds.
+- `dns.upstream` takes effect at the next connect, a link's timings from its next answer on, `link_redial_interval_ms` from an endpoint's next dial.
+- A device that joined for the tunnel has its kill switch as a stored choice (the design), so such a machine follows the space in its other options.
+- After `thinkpol quit` the kill switch is off by the member's own choice, and the space doesn't turn it on again.
 - A value the node can't use (an `idle_check` out of bounds, a transport it doesn't have) isn't taken and is reported like the other rejected parts of a map. The rest of the map is.
 
 ## Won't handle
 - Going back from an own choice to the space's default. Until somebody needs it, removing `preferences.pb` does it.
+- A restart of a node that the newest map leaves out: that map has no defaults for it, so a kill switch that only the space turned on is off from then on.
+- Two ends of a link that take a changed timing minutes apart. Meanwhile an idle link is checked as often as the shorter range says. With different `wakeup_limit_seconds` the end with the lower one closes a link that the other would keep; it is dialed again.
+- A default for the timings of a transport that `config.json` doesn't list shows as `transport_not_allowed`: the admin app should give a node only those of the transports it has (TP-410).
 - Policies, groups of nodes, and the apps outside the VPN on Android (R10, with the Android app).
 
 ## Done when
