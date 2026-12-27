@@ -49,4 +49,6 @@
 // handles it before any route) and reserved ranges are out too. [All] is
 // every address a list can hold: all of IPv4, and all of IPv6 but
 // ::ffff:0:0/96.
+//
+//archcheck:ports-only tpol-admin imports it too
 package lists
