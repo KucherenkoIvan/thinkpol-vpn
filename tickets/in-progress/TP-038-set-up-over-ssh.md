@@ -8,8 +8,8 @@ repo: thinkpol-admin
 size: L
 depends_on: [TP-395]
 refs: [A4, S2, docs/design/control-plane.md#a-machine-set-up-over-ssh]
-owner: ""
-branch: ""
+owner: agent-ssh
+branch: tp-038-set-up-over-ssh
 ---
 
 ## Goal
@@ -49,3 +49,4 @@ In the lab, a bare machine with an SSH server becomes a node that a device reach
 - 2026-10-18 notes: provisioning sets the node's ceiling (TP-111)
 - 2026-11-07 notes: the node ceiling is TP-183 now (split from TP-111, owner's MVP cut)
 - 2026-12-27 rewritten to the design the owner approved; the start of a space is TP-408
+- 2026-12-27 backlog → in-progress — owner: agent-ssh, branch: tp-038-set-up-over-ssh (the same in thinkpol-admin)
