@@ -49,7 +49,6 @@ The command, `config.json`, API, status, docs, the desktop app and the admin app
 | `config.json` | `device.defaults.allow_lan` | `device.defaults.allow_local_network` |
 | flag | `-device.defaults.allow-lan` | `-device.defaults.allow-local-network` |
 | command | `thinkpol allow-lan` | `thinkpol local-network` |
-| command | `thinkpol mode network` | `thinkpol mode lan` |
 | command | `thinkpol join -overlay`, `<link>` | `thinkpol join -lan`, `<join link>` |
 | `join.json`, sealed join request | `overlay` | `lan` |
 | API, schema 7 | `ROUTE_SCOPE_ALL`, `ROUTE_SCOPE_OVERLAY` | `ROUTE_SCOPE_TUNNEL`, `ROUTE_SCOPE_LAN` |
