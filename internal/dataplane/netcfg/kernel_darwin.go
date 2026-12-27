@@ -476,9 +476,13 @@ func eventOf(m route.Message) watchEvent {
 		}
 		ours := m.Flags&routeFlag != 0
 		if m.Flags&unix.RTF_IFSCOPE != 0 {
-			// Another's scoped routes never compete with the tunnel's.
+			// Another's scoped routes never compete with the tunnel's, but ours go by
+			// the gateway of its default ones.
 			if m.Type == unix.RTM_DELETE && ours {
 				return eventOwnRoute
+			}
+			if r, ok := kernelRoute(m); ok && r.dst.Bits() == 0 {
+				return eventRoute
 			}
 			return eventNone
 		}
@@ -494,7 +498,7 @@ func eventOf(m route.Message) watchEvent {
 
 var getSeq atomic.Int32
 
-// DefaultInterface is what the links' sockets are bound to on macOS
+// DefaultInterface is what the direct DNS upstream's sockets are bound to on macOS
 // (IP_BOUND_IF): the interface of the family's unscoped default route. It asks
 // the kernel per call, so a socket opened after the network changed follows
 // it.

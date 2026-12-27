@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"net/netip"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"testing"
 	"testing/synctest"
@@ -157,6 +159,8 @@ type joinMachine struct {
 	cfg    Config
 	record *memConnectRecord
 	reg    *transport.Registry
+	// asking is what the host routes while the machine asks (macOS).
+	asking breakHost
 	blobs  blobs.Net
 	// tuns counts the TUNs made: nothing else touches the host before one.
 	tuns int
@@ -194,6 +198,7 @@ func (m *joinMachine) platform() Platform {
 	p := testPlatform()
 	p.ConnectRecord, p.BlobNet = m.record, m.blobs
 	p.Transports = func(TransportOptions) (*transport.Registry, error) { return m.reg, nil }
+	p.NewRouteTable = func(*slog.Logger, routetable.Guard) (RouteEnforcer, error) { return &breakTable{host: &m.asking}, nil }
 	p.NewConfigurator = func(netcfg.Owner) (netcfg.Configurator, error) { return nil, nil }
 	p.NewTUN = func(name string, mtu int) (wgtun.Device, error) {
 		m.tuns++
@@ -335,6 +340,9 @@ func TestAMachineJoinsByALink(t *testing.T) {
 		}
 		if m.tuns != 0 {
 			t.Error("a TUN before the approval")
+		}
+		if to := s.link.Server.Address.Addr(); runtime.GOOS == "darwin" && !slices.Equal(m.asking.want().Bypass, []netip.Addr{to}) {
+			t.Errorf("the link to %v has no route: %+v", to, m.asking.want())
 		}
 		s.publish(r)
 		n := m.joined(s)

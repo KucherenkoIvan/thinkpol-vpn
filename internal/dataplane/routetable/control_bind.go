@@ -4,6 +4,7 @@ package routetable
 
 import (
 	"fmt"
+	"net/netip"
 	"syscall"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/ifbind"
@@ -21,12 +22,8 @@ var physicalInterface = netcfg.DefaultInterface
 // split routes send into the utun the kernel answers EHOSTUNREACH. Windows looks
 // up a bound socket's routes on its interface alone, default route included.
 func SocketControl() func(network, address string, c syscall.RawConn) error {
-	return ifbind.Control(func(ipv6 bool) (ifbind.Interface, error) {
-		f := netcfg.IPv4
-		if ipv6 {
-			f = netcfg.IPv6
-		}
-		name, index, err := physicalInterface(f)
+	return ifbind.Control(func(to netip.Addr) (ifbind.Interface, error) {
+		name, index, err := physicalInterface(netcfg.FamilyOf(to))
 		if err != nil {
 			return ifbind.Interface{}, fmt.Errorf("routetable: binding a socket to the physical interface: %w", err)
 		}

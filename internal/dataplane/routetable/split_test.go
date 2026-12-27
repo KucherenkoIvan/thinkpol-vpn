@@ -26,6 +26,7 @@ func home(onLink ...string) netcfg.Survey {
 	for _, p := range append([]string{"192.168.1.0/24", "169.254.0.0/16", "224.0.0.0/4", "255.255.255.255/32", "192.168.1.20/32"}, onLink...) {
 		s.OnLink = append(s.OnLink, pfx(p))
 	}
+	s.Physical = append([]netcfg.Route{{Dst: pfx("192.168.1.0/24"), Interface: "en0"}}, s.Defaults...)
 	return s
 }
 
@@ -381,6 +382,54 @@ func TestLearnedAddressesGetScopedRoutes(t *testing.T) {
 			if got := strings.Join(added, ", "); got != want {
 				t.Errorf("%s, scope %v: added %q, want %q", goos, scope, got, want)
 			}
+		}
+	}
+}
+
+// The links' sockets are bound to the interface that reaches the server. In mode
+// network each server gets a route for them alone; in mode tunnel the endpoints' own
+// routes are enough, but for a server that another interface than the default route's
+// reaches, or beside a VPN that has the default route. The resolver's upstream is a
+// server here, and so is a p2p link's far end.
+func TestEndpointsGetScopedRoutes(t *testing.T) {
+	en1, vpn := home(), home()
+	en1.Physical = append([]netcfg.Route{{Dst: pfx("198.51.100.0/24"), Gateway: netip.MustParseAddr("10.0.0.1"), Interface: "en1"}}, en1.Physical...)
+	vpn.Defaults = []netcfg.Route{{Dst: pfx("0.0.0.0/0"), Interface: "utun3"}}
+	both := netip.MustParseAddr("198.51.100.7")
+	const (
+		web    = "203.0.113.9/32 via 192.168.1.1 dev en0 scope en0"
+		web6   = "2001:db8::9/128 via fe80::1 dev en0 scope en0"
+		by0    = "198.51.100.7/32 via 192.168.1.1 dev en0 scope en0"
+		by1    = "198.51.100.7/32 via 10.0.0.1 dev en1 scope en1"
+		tunnel = routetable.RouteScopeAll
+		lan    = routetable.RouteScopeOverlay
+	)
+	for _, c := range []struct {
+		name  string
+		s     netcfg.Survey
+		scope routetable.RouteScope
+		want  []string
+	}{
+		{"network", home(), lan, []string{by0, web, web6}},
+		{"network, two interfaces", en1, lan, []string{by1, web, web6}},
+		{"tunnel", home(), tunnel, []string{by0}},
+		{"tunnel, two interfaces", en1, tunnel, []string{by1, by0}},
+		{"tunnel, beside a VPN with the default route", vpn, tunnel, []string{by0, web, web6}},
+	} {
+		w := routetable.Want{RouteScope: c.scope, TUN: "utun7", Overlay: overlay, IPv6: true, Learned: []netip.Addr{both},
+			Bypass:    []netip.Addr{both, netip.MustParseAddr("203.0.113.9"), netip.MustParseAddr("2001:db8::9"), netip.MustParseAddr("192.168.1.30")},
+			Upstreams: []netip.AddrPort{netip.AddrPortFrom(both, 53)}}
+		cfg := routetable.LayoutOf("darwin", w, c.s).Config
+		darwinValid(t, cfg)
+		var got []string
+		for _, r := range cfg.Routes {
+			if r.Scope != "" {
+				got = append(got, r.String())
+			}
+		}
+		slices.Sort(got)
+		if slices.Sort(c.want); !slices.Equal(got, c.want) {
+			t.Errorf("%s: scoped routes %q, want %q", c.name, got, c.want)
 		}
 	}
 }

@@ -164,7 +164,7 @@ func (nb *neighbor) status(now int64) []LinkStatus {
 	out := make([]LinkStatus, 0, len(nb.links))
 	for _, l := range nb.links {
 		s := LinkStatus{
-			Dialed: l.dialed, Transport: l.transport, Endpoint: l.endpoint, Active: l == nb.active,
+			Dialed: l.dialed, Transport: l.transport, Endpoint: int(l.endpoint.Load()), Active: l == nb.active,
 			Up: l.up(), RTT: time.Duration(l.rtt.Load()),
 			PacketsIn: l.packetsIn.Load(), PacketsOut: l.packetsOut.Load(),
 			BytesIn: l.bytesIn.Load(), BytesOut: l.bytesOut.Load(), QueueFull: l.queueFull.Load(),
@@ -206,7 +206,7 @@ type link struct {
 	tl        transport.Link
 	dialed    bool
 	transport string
-	endpoint  int
+	endpoint  atomic.Int32 // in the table's order, which a pick may change
 	// until is when a dialed link's previous credential ends, zero for a link
 	// on the current one. Only the dial loop touches it.
 	until time.Time
@@ -276,7 +276,7 @@ func (n *Node) addLink(peer transport.Identity, tl transport.Link, dialed bool, 
 		idle = Range{max(t.IdleCheckMin, transport.MinIdleCheck), max(t.IdleCheckMax, transport.MinIdleCheck)}
 	}
 	l := &link{
-		tl: tl, node: n, dialed: dialed, transport: transportName, endpoint: endpoint,
+		tl: tl, node: n, dialed: dialed, transport: transportName,
 		lanes: newLanes(n.opts),
 		done:  make(chan struct{}), upCh: make(chan struct{}), created: now,
 		probes:    make(map[uint64]int64),
@@ -287,6 +287,7 @@ func (n *Node) addLink(peer transport.Identity, tl transport.Link, dialed bool, 
 		idle:  idle,
 		rand:  n.linkRand(),
 	}
+	l.endpoint.Store(int32(endpoint)) //nolint:gosec // a map's list is short
 	l.pace.rate.max = true
 	l.initLiveness(now)
 	l.remote = addrString(tl.RemoteAddr())
@@ -328,7 +329,7 @@ func (l *link) doubted() bool {
 func (l *link) logAttrs(now int64) []any {
 	attrs := []any{"neighbor", l.nb.id, "transport", l.transport, "dialed", l.dialed, "local_port", l.localPort, "remote", l.remoteID}
 	if l.dialed {
-		attrs = append(attrs, "endpoint", l.endpoint)
+		attrs = append(attrs, "endpoint", l.endpoint.Load())
 	}
 	if rtt := l.rtt.Load(); rtt != 0 {
 		attrs = append(attrs, "rtt", time.Duration(rtt).Round(time.Millisecond))

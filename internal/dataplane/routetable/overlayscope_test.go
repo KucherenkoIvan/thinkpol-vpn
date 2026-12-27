@@ -20,7 +20,8 @@ var (
 
 // overlayScope is a RouteScopeOverlay Want that also carries what an
 // all-routes Want would (the space's networks, direct prefixes,
-// endpoints, upstreams): none of it may be laid out.
+// endpoints, upstreams): none of it may be laid out, but the endpoints'
+// scoped routes on macOS.
 func overlayScope(t testing.TB, tun string) routetable.Want {
 	t.Helper()
 	return routetable.Want{RouteScope: routetable.RouteScopeOverlay, TUN: tun, Nodes: slices.Clone(nodeAddrs), IPv6: true,
@@ -110,7 +111,8 @@ func TestOverlayScopeOnMacOSRoutesTheNodeAddressesAlone(t *testing.T) {
 		t.Errorf("%d overlay ahead, want none", overlayAhead)
 	}
 	if runtime.GOOS == "darwin" {
-		if got := routeStrings(routetable.Config(w, s)); !slices.Equal(got, want) {
+		all := append(want, "198.51.100.7/32 via 192.168.1.1 dev en0 scope en0", "2001:db8::7/128 via fe80::1 dev en0 scope en0")
+		if got := routeStrings(routetable.Config(w, s)); !slices.Equal(got, all) {
 			t.Errorf("LayoutOf: %q", got)
 		}
 		if n, m := routetable.Ahead(w, s), routetable.OverlayAhead(w, s); n != 0 || m != 0 {

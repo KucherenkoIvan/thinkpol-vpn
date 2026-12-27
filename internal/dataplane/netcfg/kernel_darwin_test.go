@@ -96,6 +96,8 @@ func TestRoutingEventKinds(t *testing.T) {
 		{rm(unix.RTM_ADD, unix.RTF_UP|unix.RTF_STATIC|routeFlag), eventNone},                       // ours (or another owner's), added
 		{rm(unix.RTM_ADD, unix.RTF_UP|unix.RTF_HOST|unix.RTF_WASCLONED), eventNone},
 		{rm(unix.RTM_DELETE, unix.RTF_UP|unix.RTF_GATEWAY|unix.RTF_IFSCOPE), eventNone},
+		{routeMessage(unix.RTM_ADD, kroute{dst: pfx("0.0.0.0/0"), gw: ip("192.0.2.1"), flags: unix.RTF_UP | unix.RTF_GATEWAY | unix.RTF_IFSCOPE}, 1), eventRoute},
+		{routeMessage(unix.RTM_ADD, kroute{dst: pfx("198.51.100.0/24"), gw: ip("192.0.2.1"), flags: unix.RTF_UP | unix.RTF_GATEWAY | unix.RTF_IFSCOPE}, 1), eventNone},
 		{rm(unix.RTM_GET, unix.RTF_UP), eventNone},
 		{rm(unix.RTM_MISS, 0), eventNone},
 	} {

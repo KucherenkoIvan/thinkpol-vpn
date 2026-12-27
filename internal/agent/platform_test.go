@@ -124,11 +124,9 @@ func (a *markAsks) got() []TransportOptions {
 	return slices.Clone(a.asks)
 }
 
-// A device's sockets and the supervisor's (the root namespace's) are
-// marked past the route table; a worker's, in its namespace, are not,
-// nor a device's that routes the overlay alone (the OS routes its links).
-// Each gets config.json's transport options, a worker through its config.
-func TestTransportsMarkSocketsPerMode(t *testing.T) {
+// A device's sockets and the supervisor's (the root namespace's) go past the route
+// table, by what it takes; a worker's, in its namespace, are left to it. Each gets config.json's transport options, a worker through its config.
+func TestTransportsSocketsPerMode(t *testing.T) {
 	s := newTestSpace(t)
 	_, reg := memoryRegistry(t)
 	for _, tc := range []struct {
@@ -136,7 +134,7 @@ func TestTransportsMarkSocketsPerMode(t *testing.T) {
 		keys  NodeKeys
 		mode  Mode
 		scope routetable.RouteScope
-		mark  bool
+		all   bool
 	}{
 		{"device", s.b, ModeDevice, routetable.RouteScopeAll, true},
 		{"supervisor", s.a, ModeServer, routetable.RouteScopeAll, true},
@@ -167,13 +165,13 @@ func TestTransportsMarkSocketsPerMode(t *testing.T) {
 			}
 			got := asks.got()
 			for i := range got {
-				if got[i].MarkSockets() != tc.mark {
-					t.Errorf("sockets marked: %v, want %v", !tc.mark, tc.mark)
+				if got[i].RoutesAll() != tc.all {
+					t.Errorf("the TUN takes everything: %v, want %v", !tc.all, tc.all)
 				}
 				if got[i].P2P.Listen == nil || got[i].P2P.Control == nil {
 					t.Error("no p2p links, or not kept on the physical network")
 				}
-				got[i].MarkSockets, got[i].P2P = nil, p2p.Options{}
+				got[i].RoutesAll, got[i].P2P = nil, p2p.Options{}
 			}
 			if !reflect.DeepEqual(got, []TransportOptions{want}) {
 				t.Errorf("transports asked %+v", got)

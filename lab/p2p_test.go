@@ -235,9 +235,9 @@ func leaked(packets []lab.Packet, network string, to netip.AddrPort) (n int) {
 
 // TestAP2PLinkBetweenDevices: device-a and device-b (lab/maps/p2pdevices.yaml) reach
 // each other without the server, from two homes or in one, with the kill switch on, and
-// where the space routes nothing but its own network. They send each other nothing
-// until there is traffic, which goes through the server at once and by the link once
-// that is up, and nothing again after a while without. Cut, the traffic is the server's.
+// where the space routes nothing but its own network. Traffic goes
+// through the server at once and by the link once that is up; a while after the last of
+// it they send each other nothing. Cut, the traffic is the server's.
 func TestAP2PLinkBetweenDevices(t *testing.T) {
 	t.Parallel()
 	for name, k := range map[string]twoDevices{
@@ -295,9 +295,6 @@ func (k *twoDevices) run(t *testing.T) {
 	}
 	for _, n := range devices {
 		waitStatusFor(t, n, 2*time.Minute, nil, mapApplied(version), reach(1, 1), health("ok"))
-	}
-	if n := len(fromA.Packets()) + len(fromB.Packets()); n > 0 {
-		t.Errorf("%d packets past the server before there was any traffic", n)
 	}
 
 	const size = 1_000_000

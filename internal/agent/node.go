@@ -258,7 +258,7 @@ func (n *Node) SetSplitTunnel(ctx context.Context, splitTunnel string) error {
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrUnknownSplitTunnel, err)
 	}
-	return n.choose(ctx, false, func(p *preferencesv1.Preferences) { p.SplitTunnel = splitTunnels[v].Enum() }, "split_tunnel", v)
+	return n.choose(ctx, netmap.NodeID{}, func(p *preferencesv1.Preferences) { p.SplitTunnel = splitTunnels[v].Enum() }, "split_tunnel", v)
 }
 
 // SetRouteScope sets what the device takes into the tunnel. One that is connected
@@ -275,7 +275,7 @@ func (n *Node) SetRouteScope(ctx context.Context, scope routetable.RouteScope) e
 			return ErrNoExit
 		}
 	}
-	return ignoreUnavailable(n.choose(ctx, false, func(p *preferencesv1.Preferences) { p.RouteScope = &stored }, "route_scope", scope))
+	return ignoreUnavailable(n.choose(ctx, netmap.NodeID{}, func(p *preferencesv1.Preferences) { p.RouteScope = &stored }, "route_scope", scope))
 }
 
 // SetAddressRules replaces the member's own rules: cidr ones, to Direct, Block or
@@ -288,7 +288,7 @@ func (n *Node) SetAddressRules(ctx context.Context, own []netmap.Rule) error {
 	for _, r := range own {
 		stored.Rules = append(stored.Rules, &preferencesv1.AddressRule{Prefix: r.Match.Prefix.String(), Action: addressActions[r.Action]})
 	}
-	return ignoreUnavailable(n.choose(ctx, false, func(p *preferencesv1.Preferences) { p.AddressRules = stored }, "rules", len(own)))
+	return ignoreUnavailable(n.choose(ctx, netmap.NodeID{}, func(p *preferencesv1.Preferences) { p.AddressRules = stored }, "rules", len(own)))
 }
 
 // SetExit picks one of Status.Exits, or the space's choice (empty). Its errors are
@@ -300,7 +300,7 @@ func (n *Node) SetExit(ctx context.Context, exit string) error {
 	if exit != "" && !slices.Contains(n.Status().Exits, exit) {
 		return ErrUnknownExit
 	}
-	return n.choose(ctx, false, func(p *preferencesv1.Preferences) {
+	return n.choose(ctx, netmap.NodeID{}, func(p *preferencesv1.Preferences) {
 		p.Exit = &exit
 		if exit == "" {
 			p.Exit = nil
@@ -329,7 +329,7 @@ func (n *Node) SetTransport(ctx context.Context, relay netmap.NodeID, transport 
 			return ErrFallbackOnly
 		}
 	}
-	return n.choose(ctx, true, func(p *preferencesv1.Preferences) {
+	return n.choose(ctx, relay, func(p *preferencesv1.Preferences) {
 		if transport == "" {
 			delete(p.Transports, relay.String())
 			return
@@ -350,12 +350,12 @@ func ignoreUnavailable(err error) error {
 }
 
 // choose stores a choice and has the data plane follow it, one at a time; said is
-// what the log says of it. A caller whose ctx ends before the node took the request
-// changed nothing; once taken, it gets the outcome.
+// what the log says of it. relay is the one a transport was picked for, else zero. A
+// caller whose ctx ends before the node took the request changed nothing; once taken, it gets the outcome.
 //
 // ErrSplitTunnelNotEnforced and ErrSplitTunnelIncomplete mean the choice is stored;
 // so does ErrNotRunning from a stopped node, whose next start uses it.
-func (n *Node) choose(ctx context.Context, transports bool, set func(*preferencesv1.Preferences), said ...any) error {
+func (n *Node) choose(ctx context.Context, relay netmap.NodeID, set func(*preferencesv1.Preferences), said ...any) error {
 	select {
 	case n.choiceTurn <- struct{}{}:
 	case <-ctx.Done():
@@ -365,7 +365,7 @@ func (n *Node) choose(ctx context.Context, transports bool, set func(*preference
 	take := func() (DeviceSettings, error) { return n.storeChoice(set, said...) }
 	done := make(chan error, 1)
 	select {
-	case n.rulesRequests <- rulesRequest{take: take, transports: transports, done: done}:
+	case n.rulesRequests <- rulesRequest{take: take, relay: relay, done: done}:
 	case <-n.stopped:
 		if err := n.takeIdle(rulesRequest{take: take}); err != nil {
 			return err
@@ -509,7 +509,7 @@ func (n *Node) tell(f func(Event), ev Event) {
 	f(ev)
 }
 
-// routesAll is whether the links' sockets have a tunnel to go around.
+// routesAll is whether the TUN takes everything, and not the other nodes' addresses alone.
 func (n *Node) routesAll() bool {
 	return n.Mode() == ModeServer || n.settings().RouteScope != routetable.RouteScopeOverlay
 }
@@ -536,10 +536,8 @@ func (n *Node) Adapters(reload <-chan os.Signal) ([]app.Adapter, error) {
 		n.logs.Warn("the link this machine joined by is still on disk", "err", err)
 	}
 	n.takeConnectChoice()
-	// Overlay-only routes leave the links to the OS's routing, another
-	// VPN's included: nothing would route them into the TUN.
 	reg, err := n.plat.Transports(TransportOptions{
-		MarkSockets: n.routesAll, Options: n.cfg.TransportOptions, P2P: n.p2p.options, Log: n.logs.Logger,
+		RoutesAll: n.routesAll, Options: n.cfg.TransportOptions, P2P: n.p2p.options, Log: n.logs.Logger,
 	})
 	if err != nil {
 		unlock()
@@ -589,7 +587,7 @@ func (n *Node) run(ctx context.Context, reg *transport.Registry, maps chan []byt
 		n.remember(!n.conn.stopped())
 	}
 	if !n.routesAll() {
-		n.logs.Info("routes: overlay only: the route table takes the other nodes' overlay addresses alone, and everything else follows the system's routing (another VPN's too); the space's rules, chains and the split tunnel don't apply, names outside the space resolve direct, the kill switch isn't applied, and there is no IPv6 leak guard",
+		n.logs.Info("routes: overlay only: the route table takes the other nodes' overlay addresses alone, and everything else but the links follows the system's routing (another VPN's too); the space's rules, chains and the split tunnel don't apply, names outside the space resolve direct, the kill switch isn't applied, and there is no IPv6 leak guard",
 			"kill_switch", onOff(n.killSwitchSettings().on))
 	}
 	if !n.takeHost(ctx, reg, maps) {

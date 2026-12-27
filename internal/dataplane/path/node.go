@@ -236,7 +236,9 @@ type Node struct {
 	dials map[NodeID]*dialLoop
 	// onDemand are the dials of the links on demand.
 	onDemand atomic.Pointer[map[NodeID]*dialLoop]
-	binds    map[*Bind]struct{}
+	// tryPreferred is for the next Update.
+	tryPreferred NodeID
+	binds        map[*Bind]struct{}
 
 	nmu       sync.RWMutex
 	neighbors map[NodeID]*neighbor
@@ -329,6 +331,15 @@ func (n *Node) spawn(f func()) bool {
 	return true
 }
 
+// TryPreferred makes the next Update try the first endpoints of the link to id at
+// once, whatever became of them before (doc.go, "Switching"). The link carries on
+// meanwhile if its endpoint is still in the table, in whatever place.
+func (n *Node) TryPreferred(id NodeID) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.tryPreferred = id
+}
+
 // Update keeps links whose endpoints didn't change, and the state of routes
 // that stay. Entries naming no node, the node itself, or nowhere to go are
 // skipped: the map's reader doesn't rule them out.
@@ -377,15 +388,20 @@ func (n *Node) Update(t Table) {
 	n.routes.Store(&routes)
 
 	for id, d := range n.dials {
-		if l, ok := want[id]; !ok || d.onDemand != l.OnDemand || !sameEndpoints(d.endpoints, l.Endpoints) {
+		l, ok := want[id]
+		switch {
+		case ok && id == n.tryPreferred:
+			n.dials[id] = n.startDial(l, d)
+		case !ok || d.onDemand != l.OnDemand || !sameEndpoints(d.endpoints, l.Endpoints):
 			d.stop()
 			delete(n.dials, id)
 		}
 	}
+	n.tryPreferred = NodeID{}
 	onDemand := map[NodeID]*dialLoop{}
 	for id, l := range want {
 		if _, ok := n.dials[id]; !ok {
-			n.dials[id] = n.startDial(l)
+			n.dials[id] = n.startDial(l, nil)
 		}
 		if l.OnDemand {
 			onDemand[id] = n.dials[id]
@@ -448,10 +464,12 @@ func (n *Node) allLinks() []*link {
 }
 
 func sameEndpoints(a, b []Endpoint) bool {
-	return slices.EqualFunc(a, b, func(x, y Endpoint) bool {
-		return x.Transport == y.Transport && sameDialer(x.Dialer, y.Dialer) && x.Address == y.Address && x.ByExitInterface == y.ByExitInterface &&
-			sameConfig(x.Config, y.Config) && sameConfig(x.Previous, y.Previous) && x.PreviousUntil.Equal(y.PreviousUntil)
-	})
+	return slices.EqualFunc(a, b, sameEndpoint)
+}
+
+func sameEndpoint(x, y Endpoint) bool {
+	return x.Transport == y.Transport && sameDialer(x.Dialer, y.Dialer) && x.Address == y.Address && x.ByExitInterface == y.ByExitInterface &&
+		sameConfig(x.Config, y.Config) && sameConfig(x.Previous, y.Previous) && x.PreviousUntil.Equal(y.PreviousUntil)
 }
 
 func sameConfig(x, y transport.DialConfig) bool {
