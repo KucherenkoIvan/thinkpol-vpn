@@ -86,7 +86,7 @@ type Config struct {
 	// LinkOptions are each transport's transports.<name>.redial, wakeup_limit_seconds and
 	// idle_check (docs/design/link-health.md "Configuration").
 	LinkOptions map[string]path.LinkOptions
-	// RedialInterval is path.Options.RedialInterval.
+	// RedialInterval is link_redial_interval_ms.
 	RedialInterval time.Duration
 	// TransportOptions are each transport's options, passed unread to its
 	// Configure; ApplySettings checked them.
