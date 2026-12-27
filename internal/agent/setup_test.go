@@ -3,11 +3,13 @@ package agent
 import (
 	"bytes"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/folder"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/trusteddir/trusteddirtest"
 )
 
@@ -16,17 +18,20 @@ import (
 func TestAMachineBecomesANodeBeforeItsFirstMap(t *testing.T) {
 	s := newTestSpace(t)
 	cfg := located(filepath.Join(trusteddirtest.TempDir(t), "thinkpol"))
-	public, err := MakeNodeKeys(cfg, trustText(s.trust()))
+	inSpace := filepath.Join(cfg.DataDir, SpaceDir)
+	public, err := MakeNodeKeys(cfg, publicFile(t, s))
 	if err != nil {
 		t.Fatal(err)
 	}
-	key, err := os.ReadFile(filepath.Join(cfg.spaceDir(), NodeKeyFile))
+	key, err := os.ReadFile(filepath.Join(inSpace, NodeKeyFile))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s.a, err = parseNodeKeys("node.key", key); err != nil {
-		t.Fatal(err)
+	there, err := folder.ReadHanded(inSpace)
+	if !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("keys without a map: %v", err)
 	}
+	s.a = there.Keys
 	if !bytes.Contains(public, []byte(s.a.Map.Public().String())) || bytes.Contains(public, []byte("private-key")) {
 		t.Errorf("the public file:\n%s", public)
 	}
@@ -36,14 +41,14 @@ func TestAMachineBecomesANodeBeforeItsFirstMap(t *testing.T) {
 		t.Fatalf("the service without a map: closed off %v, awaits it %v, %v", closedOff, AwaitsMap(cfg), err)
 	}
 
-	again, err := MakeNodeKeys(cfg, trustText(s.trust()))
+	again, err := MakeNodeKeys(cfg, publicFile(t, s))
 	if err != nil || !bytes.Equal(again, public) {
 		t.Errorf("again: %v, other keys %v", err, !bytes.Equal(again, public))
 	}
-	if _, err := MakeNodeKeys(cfg, trustText(newTestSpace(t).trust())); err == nil {
+	if _, err := MakeNodeKeys(cfg, publicFile(t, newTestSpace(t))); err == nil {
 		t.Error("a node of one space was made another's")
 	}
-	if now, err := os.ReadFile(filepath.Join(cfg.spaceDir(), NodeKeyFile)); err != nil || !bytes.Equal(now, key) {
+	if now, err := os.ReadFile(filepath.Join(inSpace, NodeKeyFile)); err != nil || !bytes.Equal(now, key) {
 		t.Errorf("the key changed: %v", err)
 	}
 
@@ -53,18 +58,27 @@ func TestAMachineBecomesANodeBeforeItsFirstMap(t *testing.T) {
 	}
 }
 
+func publicFile(t *testing.T, s *testSpace) []byte {
+	t.Helper()
+	text, err := os.ReadFile(filepath.Join(located(s.nodeDir(t, s.a, 1)).DataDir, SpaceDir, TrustFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return text
+}
+
 // Without its keys, or with a broken one, there is nothing to wait for.
 func TestOnlyANodeWithItsKeysAwaitsAMap(t *testing.T) {
 	s := newTestSpace(t)
 	for _, broken := range []string{NodeKeyFile, TrustFile} {
 		cfg := located(withConfig(t, s.nodeDir(t, s.a, 1), `{"isolation": "supervisor", "transports": {"udp": {}}}`))
-		if err := errors.Join(os.Remove(cfg.MapPath()), os.WriteFile(filepath.Join(cfg.spaceDir(), broken), []byte("nothing"), 0o600)); err != nil {
+		if err := errors.Join(os.Remove(cfg.MapPath()), os.WriteFile(filepath.Join(cfg.DataDir, SpaceDir, broken), []byte("nothing"), 0o600)); err != nil {
 			t.Fatal(err)
 		}
 		if _, _, err := PrepareService(cfg, nil); err == nil {
 			t.Errorf("a broken %s was taken", broken)
 		}
-		if err := os.Remove(filepath.Join(cfg.spaceDir(), broken)); err != nil {
+		if err := os.Remove(filepath.Join(cfg.DataDir, SpaceDir, broken)); err != nil {
 			t.Fatal(err)
 		}
 		if _, _, err := PrepareService(cfg, nil); err == nil || AwaitsMap(cfg) {

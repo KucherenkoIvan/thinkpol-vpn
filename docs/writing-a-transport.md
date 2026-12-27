@@ -56,6 +56,11 @@ lines in 10 seconds at most. If it exits, or leaves a `Describe` unanswered, its
 and thinkpol starts it again, after a longer pause each time. Meanwhile `thinkpol status`
 says `transport_plugin_down` and why.
 
+If the far end of a link you dial answers but doesn't know the secret, end `Link` with
+the gRPC status `UNAUTHENTICATED` before the link is open. A machine that joins a space by
+your transport can then tell a dead link; without it, it keeps trying until the link's end
+date. Use the code for nothing else.
+
 ## What the program lives in
 
 - **A user of its own,** which nobody else on the machine is, without any privileges: it

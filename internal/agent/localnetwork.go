@@ -5,6 +5,7 @@ import (
 	"net/netip"
 	"slices"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/lists"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
@@ -44,7 +45,7 @@ func subnetsOf(flags net.Flags, addrs []net.Addr) []netip.Prefix {
 // a subnet. IPv6 link-local addresses need no rule: they are used with their
 // interface, and the kill switch lets them out anyway.
 func (n *Node) localNetwork(s netmap.Section) []netip.Prefix {
-	if d := n.settings(); d.Mode == routetable.ModeLAN || !d.AllowLocalNetwork {
+	if d := n.settings(); d.Mode == domain.ModeLAN || !d.AllowLocalNetwork {
 		return nil
 	}
 	var out []netip.Prefix

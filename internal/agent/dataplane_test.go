@@ -127,7 +127,7 @@ func (n *runningNode) dataPlane(t *testing.T, reg *transport.Registry, keys Node
 	if m == nil {
 		return dp
 	}
-	if sec, err := openSection(m, keys); err == nil && !sec.Node.LANOrTunnel() {
+	if sec, err := domain.OpenSection(m, keys.Map, keys.ID); err == nil && !sec.Node.LANOrTunnel() {
 		// Such a section runs as in a worker, without the machine's host parts.
 		dp.Device = nil
 	}

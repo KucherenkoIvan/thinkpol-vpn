@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/folder"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/supervisor"
 )
 
@@ -48,7 +49,7 @@ func (ci *ConfigInit) given() bool {
 func (ci *ConfigInit) file() ([]byte, Config, error) {
 	data, err := ci.render()
 	if err != nil {
-		return nil, Config{}, &ConfigError{err}
+		return nil, Config{}, &ConfigError{Err: err}
 	}
 	cfg, err := configOf(data)
 	return data, cfg, err
@@ -61,7 +62,7 @@ func configOf(data []byte) (cfg Config, err error) {
 		err = r.applyTo(&cfg)
 	}
 	if err != nil {
-		return cfg, &ConfigError{err}
+		return cfg, &ConfigError{Err: err}
 	}
 	return cfg, nil
 }
@@ -112,12 +113,12 @@ func InitConfig(path string, ci *ConfigInit) error {
 }
 
 func createConfigFile(path string, data []byte) error {
-	d, err := makeTrustedDir(filepath.Dir(path))
+	d, err := folder.MakeDir(filepath.Dir(path))
 	if err != nil {
 		return err
 	}
 	defer func() { _ = d.Close() }()
-	err = d.create(filepath.Base(path), data)
+	err = d.Create(filepath.Base(path), data)
 	if errors.Is(err, fs.ErrExist) {
 		return fmt.Errorf("%w: it is never overwritten: edit it, or remove it first", err)
 	}

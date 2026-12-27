@@ -23,4 +23,5 @@
 // [MachineTag] and keeps the first request.
 //
 //archcheck:ports-only tpol-admin imports it too
+//archcheck:domain-may-import a link, and what a server answers to it, are the words joining is in
 package join

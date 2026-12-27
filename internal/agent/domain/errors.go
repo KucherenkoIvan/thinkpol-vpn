@@ -26,3 +26,28 @@ func (e *OtherNodesSectionError) Error() string { return "other_nodes_section" }
 func (e *OtherNodesSectionError) ErrorDetails() map[string]string {
 	return map[string]string{"section": e.Section, "node": e.Node}
 }
+
+// RefusedError is a choice or a join that isn't to be had, with nothing to say but which
+// rule refuses it.
+type RefusedError struct {
+	ddd.DomainError
+	code string
+}
+
+func (e *RefusedError) Error() string { return e.code }
+
+var (
+	// ErrNoExit: the space sends the device's internet traffic nowhere, so there is
+	// nothing to take all of it to.
+	ErrNoExit           = &RefusedError{code: "no_exit"}
+	ErrUnknownExit      = &RefusedError{code: "unknown_exit"}
+	ErrUnknownNode      = &RefusedError{code: "unknown_node"}
+	ErrUnknownTransport = &RefusedError{code: "unknown_transport"}
+	// ErrFallbackOnly is a transport the space keeps for when the others fail.
+	ErrFallbackOnly = &RefusedError{code: "fallback_only"}
+
+	ErrAlreadyInSpace = &RefusedError{code: "already_in_space"}
+	ErrBadJoinName    = &RefusedError{code: "bad_join_name"}
+	// ErrConfigDiffers: config.json lacks the link's transport.
+	ErrConfigDiffers = &RefusedError{code: "config_differs"}
+)

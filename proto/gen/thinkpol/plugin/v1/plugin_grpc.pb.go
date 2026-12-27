@@ -44,6 +44,9 @@ type TransportServiceClient interface {
 	Listen(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[ListenRequest, ListenResponse], error)
 	// Link is one link, from its opening to its end: the link is closed when the call
 	// ends, whoever ends it. The status a plugin ends it with is what the user reads.
+	// Its code means something in one case: UNAUTHENTICATED before a dialed link is open
+	// says that the far end answered, and doesn't know the credential. A machine that joins
+	// a space gives up after three of those in a row. Any other failure is tried again.
 	Link(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[LinkRequest, LinkResponse], error)
 }
 
@@ -104,6 +107,9 @@ type TransportServiceServer interface {
 	Listen(grpc.BidiStreamingServer[ListenRequest, ListenResponse]) error
 	// Link is one link, from its opening to its end: the link is closed when the call
 	// ends, whoever ends it. The status a plugin ends it with is what the user reads.
+	// Its code means something in one case: UNAUTHENTICATED before a dialed link is open
+	// says that the far end answered, and doesn't know the credential. A machine that joins
+	// a space gives up after three of those in a row. Any other failure is tried again.
 	Link(grpc.BidiStreamingServer[LinkRequest, LinkResponse]) error
 	mustEmbedUnimplementedTransportServiceServer()
 }

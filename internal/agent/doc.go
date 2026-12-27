@@ -234,13 +234,10 @@
 // The host of a node that runs closed off is its own, so what a run without an
 // isolation left there is cleared at start, mismatch or not.
 //
-// config.json also caps what a map can ask within that
-// (docs/design/config-revision.md "Map against config (D1)"): [Allowed] is its
-// transports, and ingress, relay and egress; its narrow cuts every section to them
-// before anything reads it, in the supervisor, in a worker ([WorkerConfig]) and in
-// a node that isn't closed off. What it cut is worked out from the config and the
-// map each time, never stored: Status.Rejected (health problems
-// transport_not_allowed and switch_not_allowed) and the log name it.
+// What config.json allows of a map ([Allowed]) cuts every section before anything reads
+// it, in the supervisor, in a worker ([WorkerConfig]) and in a node that isn't closed
+// off. What was cut is worked out each time, never stored: Status.Rejected (health
+// problems transport_not_allowed and switch_not_allowed) and the log name it.
 //
 // # Taking a new map
 //
@@ -294,7 +291,7 @@
 // running: its process is what tries again.
 //
 // The service runs `up -service` ([Config.Service]). Connect-on-boot is the
-// member's toggle in [PreferencesFile], set through the local
+// member's toggle in preferences.pb, set through the local
 // API ([Node.SetConnectOnBoot]; PRD D5: off unless the member, or the
 // owner's default, turns it on); it takes effect at the next boot. Under the service a device keeps its
 // connect choice for the boot ([ConnectRecord]: [ConnectRecordFile] next to
@@ -317,10 +314,10 @@
 //
 // A split tunnel or an exit chosen through the local API
 // ([Node.SetSplitTunnel], [Node.SetExit]) is taken by the goroutine that runs
-// the data plane: it stores the choice in [PreferencesFile], hands it to the
+// the data plane: it stores the choice in preferences.pb, hands it to the
 // engine ([dataplane.Engine.SetRules]) at once, and only then has Status show
 // it. An entry node's transports ([Node.SetTransports]) go the same way, but as an Apply
-// of the section without what the member ruled out (transportChoices), whose
+// of the section without what the member ruled out (domain.TransportChoices), whose
 // failure is retried as a map's is and not returned. Turning off the last entry node
 // that is on is a Disconnect instead. With no data plane running
 // (the node waits for a section, or stopped) it is stored and shown, and
@@ -350,11 +347,6 @@
 // mode, over which the member chooses), but a data plane that is up goes down
 // and comes back for it, as nothing of it is built to change mode, with the kill switch
 // put in place first.
-//
-// What the member chose ([PreferencesFile], docs/design/configuration.md
-// "preferences.pb") is written only by the service, atomically, when a member of
-// the API group changes a choice. One the member hasn't made is config.json's
-// defaults, else the built-in default ([DeviceSettings]).
 //
 // # The kill switch
 //
@@ -467,41 +459,32 @@
 // config.json; one that is there says how the machine will run, and a server's
 // can't join by a link.
 //
-// Join writes the link and fresh keys to [JoinFile] and returns; from there the
+// Join writes the join record (link and fresh keys) and returns; from there the
 // service does the work, whoever watches. It asks at the link's server over the
 // link's transport ([dataplane.AskToJoin]) and stays connected until the answer is
-// final, by the physical network, for which macOS holds a route meanwhile. Approved,
+// final, by the physical network, for which macOS holds a route meanwhile; how long, and
+// after which refusals it gives up, is package domain's ("Joining"). Approved,
 // it opens a tunnel to that server and to nothing else, with no
 // exit and no names, and fetches the map through it ([blobs.Service.FirstMap]). The
 // map is taken only if the link's key signed it and it has this machine's section.
 // Then the files of a node are written: config.json if there was none (mode tunnel,
-// or network without the tunnel switch), the member's mode and, with the tunnel,
-// kill switch over whatever is in it ([PreferencesFile]), the connect record, node.key, space.pub,
-// and the map last. The newcomer's adapter returns [ErrJoined], and `up` goes on as
-// at any start, from the files.
+// or lan without the tunnel switch), the member's first choices, the connect record, and
+// what makes the machine a node, the map last. The newcomer's adapter returns
+// [ErrJoined], and `up` goes on as at any start, from the files.
 //
-// The map decides which it is. A start without one, but with a JoinFile, goes on
+// The map decides which it is. A start without one, but with a join record, goes on
 // joining with the same keys, and so shows the same code, whatever was saved
-// besides; a start with one is a node's, and removes the JoinFile if it is still
+// besides; a start with one is a node's, and removes the record if it is still
 // there. So a crash between any two writes ends as waiting or as joined.
-//
-// A dead link can't be told from a wrong clock: a reality server answers both as
-// its camouflage site, and udp says nothing to either ([JoinEnded]). A link past its
-// end isn't tried, unless the server had the join request once (kept in the JoinFile): an
-// approval may have come while the machine was off, and the old secret works for 7
-// days after one.
 //
 // A device in a space refuses Join. Leaving is by hand: uninstall the service,
 // which removes its binary too, delete the space directory, and install it again.
 //
 // # A node's files
 //
-// Of its own, a node keeps the four places of docs/design/configuration.md
-// "Four places" on disk, and on macOS the records listed under "What else is on
-// the host" (PRD S1). [LoadState] reads and checks them; the comment at
-// [SpaceDir] says what each file is and why nobody else may write one. A space's
-// private keys found there (space.key, recovery.key, link-secrets.json) stop the node; anything
-// else unexpected is reported and not used. On Windows they are in one
+// Package folder keeps them and says what each is and why nobody else may write one.
+// [LoadState] checks them for a start. A space's private keys found there stop the node;
+// anything else unexpected is reported and not used. On Windows the places are in one
 // directory, %ProgramData%\thinkpol, with run\ for the locks and the connect
 // record, and `thinkpol prepare` puts the key, space.pub and the map there
 // ([InstallSpace]): a file copied by hand would be its user's own, which the
@@ -511,20 +494,8 @@
 // one: whoever provisions the node puts the first there, or the machine gets it as it
 // joins (above), and the node replaces it with the newer ones its peers hand over.
 //
-// A server only reads its seeds: the lists of its space that provisioning put
-// there, which the supervisor reads when it sends them to a worker (one sealed
-// memfd each, kept nowhere else). What a worker fetches from peers stays in its
-// memory, since a server uses no list itself and fetches the set again after a
-// restart. A device caches the lists its rules use, with an index of their
-// names, fetched from peers and pruned when the map stops naming them, because
-// it needs them from the moment it starts, before any peer is reachable; the
-// previous version of a list stays until its successor is verified. Either way
-// the contents are public lists the map already names by hash, checked against
-// the map whenever they are read.
-//
-// A server's workers get their keys and map from the supervisor over their
-// sockets, since they can't read the files. The agent writes no pid or log
-// file.
+// A server's workers get their keys, map and seeds from the supervisor over their
+// sockets, since they can't read the files; what they fetch stays in their memory.
 //
 // # What else is on the host
 //
@@ -577,8 +548,8 @@
 //   - On a server, the supervisor's nftables tables and the forwarding it
 //     turned on, recorded in /run/thinkpol (package supervisor).
 //
-//archcheck:ports-only until the rest of its rules move to internal/agent/domain with TP-385, and its use cases with TP-404
+//archcheck:ports-only until its use cases move out with TP-404
 //archcheck:ignore logic-imports-adapter until TP-386 its ports speak the supervisor's and the firewall's types
 //archcheck:ignore port-bound-outside-root until TP-386 it makes the transports and what p2p needs itself
-//archcheck:ignore logic-reaches-host until the space's folder gets an adapter with TP-385, plugins and the crash trace with TP-406; starting a worker is all system calls
+//archcheck:ignore logic-reaches-host until plugins, config.json and the crash trace get adapters with TP-406; starting a worker is all system calls
 package agent

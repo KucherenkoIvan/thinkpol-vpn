@@ -2,15 +2,12 @@ package agent
 
 import (
 	"context"
-	"errors"
 	"sync"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/blobs"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
-
-// ErrUnknownNode is an id that isn't in the node's map.
-var ErrUnknownNode = errors.New("agent: no such node in the map")
 
 // HandInMap takes a map as one a peer handed over (checked, saved, and found by the
 // watcher), and returns its version. netmap.ErrNotNewer and [ErrMapRefused] are
@@ -31,7 +28,7 @@ func (n *Node) WatchServers(ctx context.Context, servers []netmap.NodeID, got fu
 		return ErrClosedOff
 	}
 	known := map[netmap.NodeID]bool{}
-	if section, err := openSection(n.watcher.current(), n.state.Keys); err == nil {
+	if section, err := domain.OpenSection(n.watcher.current(), n.state.Keys.Map, n.state.Keys.ID); err == nil {
 		for _, p := range section.Peers {
 			known[p.ID] = true
 		}

@@ -8,7 +8,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/trusteddir"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/folder"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/winhost"
 )
 
@@ -25,21 +25,21 @@ func PlaceBinary() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	d, err := makeTrustedDir(filepath.Join(winhost.ProgramFiles(), "thinkpol"))
+	const name = "thinkpol.exe"
+	path := filepath.Join(winhost.ProgramFiles(), "thinkpol", name)
+	d, err := folder.MakeDir(filepath.Dir(path))
 	if err != nil {
 		return "", err
 	}
 	defer func() { _ = d.Close() }()
-	const name = "thinkpol.exe"
-	path := filepath.Join(d.path, name)
-	have, err := trusteddir.ReadFile(d.f, name)
+	have, _, err := d.Read(name, 1<<30)
 	switch {
 	case err == nil && bytes.Equal(have, data):
 		return path, nil
 	case err != nil && !errors.Is(err, fs.ErrNotExist):
-		return "", refused(err)
+		return "", err
 	}
-	if err := d.write(name, data); err != nil {
+	if err := d.Write(name, data); err != nil {
 		return "", fmt.Errorf("%w (Windows replaces no program that runs: stop thinkpol first)", err)
 	}
 	return path, nil

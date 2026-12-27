@@ -20,6 +20,7 @@ import (
 
 	wgtun "golang.zx2c4.com/wireguard/tun"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/folder"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/supervisor"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/bubble"
@@ -737,7 +738,7 @@ func TestSplitTunnelIsStoredByTheService(t *testing.T) {
 		startNode(t, reg, s.a, s.verified(t, 1))
 		b := startDevice(t, s, reg, true)
 		ctx := context.Background()
-		file := filepath.Join(b.node.cfg.DataDir, PreferencesFile)
+		file := filepath.Join(b.node.cfg.DataDir, folder.PreferencesFile)
 		st := b.tunnel(t, ConnectionRunning)
 		if st.SplitTunnel != "space" || !st.RulesEnforced || st.SplitTunnelUnavailable {
 			t.Fatalf("status %+v", st)
@@ -1147,7 +1148,7 @@ func TestASplitTunnelSetOnAStoppedNodeIsStoredForItsNextStart(t *testing.T) {
 // func is called: its temporary file's name is taken by a directory.
 func blockPreferences(t *testing.T, c Config) func() {
 	t.Helper()
-	tmp := filepath.Join(c.DataDir, "."+PreferencesFile+".new")
+	tmp := filepath.Join(c.DataDir, "."+folder.PreferencesFile+".new")
 	if err := os.Mkdir(tmp, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -1376,7 +1377,7 @@ func wantSplitTunnel(t *testing.T, n *Node, want string) {
 	if st.DataPlane != nil && st.DataPlane.Rules.SplitTunnel.String() != want {
 		t.Errorf("the data plane enforces %q, want %q", st.DataPlane.Rules.SplitTunnel, want)
 	}
-	if stored := (DeviceSettings{}).with(storedPreferences(t, n.cfg)).Rules.SplitTunnel.String(); stored != want {
+	if stored := domain.Settle(storedChoices(t, n.cfg), domain.Choices{}).Rules.SplitTunnel.String(); stored != want {
 		t.Errorf("preferences.pb holds %q, want %q", stored, want)
 	}
 }

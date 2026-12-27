@@ -3,11 +3,14 @@ package program
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"sync"
 
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 	pluginv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/plugin/v1"
@@ -44,6 +47,8 @@ func (t *Transport) open(ctx context.Context, client pluginv1.TransportServiceCl
 	switch {
 	case errors.Is(err, io.EOF):
 		err = errors.New("the program ended the link before it was open")
+	case status.Code(err) == codes.Unauthenticated && ctx.Err() == nil:
+		err = fmt.Errorf("%w: %w", transport.ErrRefused, said(err))
 	case err != nil && ctx.Err() == nil:
 		err = said(err)
 	}

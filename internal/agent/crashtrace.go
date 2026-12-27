@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/folder"
 )
 
 // CrashTraceFile, in the data directory, is where the service of a node that doesn't run closed off sends
@@ -199,7 +201,7 @@ func CreateCrashTrace(path string) error {
 	if err := os.MkdirAll(filepath.Dir(dataDir), 0o755); err != nil {
 		return err
 	}
-	d, err := makeTrustedDir(dataDir)
+	d, err := folder.MakeDir(dataDir)
 	if err != nil {
 		return err
 	}

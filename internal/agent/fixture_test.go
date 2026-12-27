@@ -14,14 +14,13 @@ import (
 
 	"golang.org/x/crypto/nacl/box"
 	"google.golang.org/protobuf/encoding/protowire"
-	"google.golang.org/protobuf/proto"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/folder"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/memory"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/trusteddir/trusteddirtest"
 	"github.com/KucherenkoIvan/thinkpol-vpn/lists"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
-	preferencesv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/preferences/v1"
 )
 
 // testSpace is a two-node space: server a (ingress on) listens, device b
@@ -109,8 +108,9 @@ func (s *testSpace) sections() (a, b netmap.Section) {
 // later map's.
 func membershipOf(t *testing.T, m *netmap.Map, keys NodeKeys, closedOff bool, allowed Allowed, edits ...func(*netmap.Section)) *domain.Membership {
 	t.Helper()
+	narrow := narrowTo(allowed)
 	mem, err := domain.NewMembership(m, keys.Map, keys.ID, closedOff, func(sec netmap.Section) (netmap.Section, []Rejected) {
-		sec, left := allowed.narrow(sec)
+		sec, left := narrow(sec)
 		for _, edit := range edits {
 			edit(&sec)
 		}
@@ -265,13 +265,9 @@ func (s *testSpace) verified(t *testing.T, version uint64) *netmap.Map {
 func (s *testSpace) nodeDir(t *testing.T, k NodeKeys, version uint64) string {
 	t.Helper()
 	root := filepath.Join(trusteddirtest.TempDir(t), "node")
-	dir := located(root).spaceDir()
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if err := located(root).folder().Save(folder.Space{Keys: k, Trust: s.trust(), Map: s.build(t, version)}); err != nil {
 		t.Fatal(err)
 	}
-	writeFile(t, filepath.Join(dir, NodeKeyFile), nodeKeyText(k), 0o600)
-	writeFile(t, filepath.Join(dir, TrustFile), trustText(s.trust()), 0o600)
-	writeFile(t, filepath.Join(dir, MapFileName), s.build(t, version), 0o600)
 	return root
 }
 
@@ -291,28 +287,27 @@ func withConfig(t *testing.T, root, file string) string {
 	return root
 }
 
-func writePreferences(t *testing.T, c Config, p *preferencesv1.Preferences) {
+func choicesOf(t *testing.T, c Config) choiceStore {
 	t.Helper()
-	data, err := proto.Marshal(p)
+	store, err := c.folder().Choices()
 	if err != nil {
 		t.Fatal(err)
 	}
-	writeFile(t, filepath.Join(c.DataDir, PreferencesFile), data, 0o600)
+	return store
 }
 
-// storedPreferences is what a restart reads: no choices without a file.
-func storedPreferences(t *testing.T, c Config) *preferencesv1.Preferences {
+// choose stores choices as a node that ran before.
+func choose(t *testing.T, c Config, chosen domain.Choices) {
 	t.Helper()
-	d, err := openTrustedDir(c.DataDir)
-	if err != nil {
+	if err := choicesOf(t, c).Change(chosen); err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = d.Close() }()
-	p, err := readPreferences(d)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return p
+}
+
+// storedChoices are what a restart reads: none without a file.
+func storedChoices(t *testing.T, c Config) domain.Choices {
+	t.Helper()
+	return choicesOf(t, c).Get()
 }
 
 // writeFile writes with exactly perm, whatever the umask.
@@ -401,11 +396,11 @@ func TestBuildEditingEditsTheNamedNode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	aSec, err := openSection(m, s.a)
+	aSec, err := domain.OpenSection(m, s.a.Map, s.a.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	bSec, err := openSection(m, s.b)
+	bSec, err := domain.OpenSection(m, s.b.Map, s.b.ID)
 	if err != nil {
 		t.Fatal(err)
 	}

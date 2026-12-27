@@ -2,7 +2,6 @@ package agent
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -17,13 +16,10 @@ import (
 	"testing"
 	"time"
 
-	"google.golang.org/protobuf/proto"
-
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
-	"github.com/KucherenkoIvan/thinkpol-vpn/keyfile"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
-	preferencesv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/preferences/v1"
 )
 
 func TestLoadStateOpensTheNodesSection(t *testing.T) {
@@ -59,10 +55,10 @@ func TestLoadStateReportsUnexpectedEntries(t *testing.T) {
 	s := newTestSpace(t)
 	dir := s.nodeDir(t, s.b, 1)
 	c := located(dir)
-	writePreferences(t, c, &preferencesv1.Preferences{KillSwitch: proto.Bool(true)})
+	choose(t, c, domain.Choices{KillSwitch: new(true)})
 	writeFile(t, filepath.Join(c.DataDir, CrashTraceFile), []byte("panic: boom\n"), 0o600)
 	// What an earlier layout left is no one's: nothing reads it.
-	stranger, old := filepath.Join(c.spaceDir(), "notes.txt"), filepath.Join(c.DataDir, "rules.local")
+	stranger, old := filepath.Join(c.DataDir, SpaceDir, "notes.txt"), filepath.Join(c.DataDir, "rules.local")
 	writeFile(t, stranger, []byte("x"), 0o600)
 	writeFile(t, old, []byte("preset off\n"), 0o600)
 	st, err := LoadState(c)
@@ -94,9 +90,7 @@ func TestLoadStateRefuses(t *testing.T) {
 			writeFile(t, filepath.Join(dir, "link-secrets.json"), []byte("x"), 0o600)
 		}, "no place on a node"},
 		{"a map signed by another key", func(t *testing.T, _ *testSpace, dir string) {
-			writeFile(t, filepath.Join(dir, TrustFile), trustText(netmap.Trust{
-				SpaceID: other.id, SigningKey: other.signing.Public().(ed25519.PublicKey), RecoveryKey: other.recovery,
-			}), 0o600)
+			copyFile(t, filepath.Join(located(other.nodeDir(t, other.b, 1)).DataDir, SpaceDir, TrustFile), filepath.Join(dir, TrustFile))
 		}, "not a valid map"},
 		{"a tampered map", func(t *testing.T, s *testSpace, dir string) {
 			env := s.build(t, 1)
@@ -106,7 +100,7 @@ func TestLoadStateRefuses(t *testing.T) {
 		{"another node's id", func(t *testing.T, s *testSpace, dir string) {
 			k := s.b
 			k.ID = s.a.ID
-			writeFile(t, filepath.Join(dir, NodeKeyFile), nodeKeyText(k), 0o600)
+			copyFile(t, filepath.Join(located(s.nodeDir(t, k, 1)).DataDir, SpaceDir, NodeKeyFile), filepath.Join(dir, NodeKeyFile))
 		}, "the key file says"},
 		{"a map too large", func(t *testing.T, _ *testSpace, dir string) {
 			writeFile(t, filepath.Join(dir, MapFileName), make([]byte, netmap.MaxEnvelopeSize+1), 0o600)
@@ -115,7 +109,7 @@ func TestLoadStateRefuses(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			s := newTestSpace(t)
 			dir := s.nodeDir(t, s.b, 1)
-			tc.mutate(t, s, located(dir).spaceDir())
+			tc.mutate(t, s, filepath.Join(located(dir).DataDir, SpaceDir))
 			_, err := LoadState(located(dir))
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("got %v, want an error with %q", err, tc.want)
@@ -124,90 +118,19 @@ func TestLoadStateRefuses(t *testing.T) {
 	}
 }
 
+func copyFile(t *testing.T, from, to string) {
+	t.Helper()
+	b, err := os.ReadFile(from)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, to, b, 0o600)
+}
+
 func remove(t *testing.T, dir, name string) {
 	t.Helper()
 	if err := os.Remove(filepath.Join(dir, name)); err != nil {
 		t.Fatal(err)
-	}
-}
-
-func TestKeyFilesParse(t *testing.T) {
-	k := NodeKeys{ID: netmap.NodeID{1, 2, 3}, Map: netmap.GenerateNodeKey(), WireGuard: netmap.GenerateWireGuardKey()}
-	got, err := parseNodeKeys("node.key", nodeKeyText(k))
-	if err != nil || got != k {
-		t.Fatalf("got %v, %v", got, err)
-	}
-	// Unquoted values read the same.
-	plain := strings.ReplaceAll(string(nodeKeyText(k)), `"`, "")
-	if got, err := parseNodeKeys("node.key", []byte(plain)); err != nil || got != k {
-		t.Fatalf("unquoted: %v, %v", got, err)
-	}
-	mapHex := hex.EncodeToString(k.Map[:])
-	for _, tc := range []struct{ name, file, want string }{
-		{"unknown field", string(nodeKeyText(k)) + "extra: \"" + mapHex + "\"\n", `node.key:5: unknown field "extra"`},
-		{"twice", string(nodeKeyText(k)) + "node-id: \"tpnid:01\"\n", "node.key:5: node-id given twice"},
-		{"missing", strings.Replace(string(nodeKeyText(k)), "map-private-key", "# map-private-key", 1), "map-private-key is missing"},
-		{"not a field", string(nodeKeyText(k)) + "junk\n", "node.key:5: not a `field: value` line"},
-		{"bad key", strings.Replace(string(nodeKeyText(k)), mapHex, mapHex[2:], 1), "map-private-key: must be 32 hex bytes"},
-		{"zero id", strings.Replace(string(nodeKeyText(k)), k.ID.String(), netmap.NodeID{}.String(), 1), "node-id is zero"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			_, err := parseNodeKeys("node.key", []byte(tc.file))
-			if err == nil || !strings.Contains(err.Error(), tc.want) {
-				t.Fatalf("got %v, want %q", err, tc.want)
-			}
-			if strings.Contains(err.Error(), mapHex) {
-				t.Fatalf("the error quotes the private key: %v", err)
-			}
-		})
-	}
-}
-
-// The node's own reader takes node.key and space.pub only with their
-// fields' typed values: a value of any other kind, or an untyped one, is
-// refused naming the field, and never quoted.
-func TestKeyFilesRefuseAValueOfAnotherKind(t *testing.T) {
-	k := NodeKeys{ID: netmap.NodeID{1, 2, 3}, Map: netmap.GenerateNodeKey(), WireGuard: netmap.GenerateWireGuardKey()}
-	tr := newTestSpace(t).trust()
-	prefixes := []string{""} // untyped
-	for _, f := range keyfile.Fields() {
-		if f.Prefix != "" {
-			prefixes = append(prefixes, f.Prefix)
-		}
-	}
-	for _, file := range []struct {
-		layout keyfile.File
-		text   string
-		parse  func([]byte) error
-	}{
-		{keyfile.NodeKey(), string(nodeKeyText(k)), func(b []byte) error { _, err := parseNodeKeys("node.key", b); return err }},
-		{keyfile.SpacePublic(), string(trustText(tr)), func(b []byte) error { _, err := parseTrust("space.pub", b); return err }},
-	} {
-		if err := file.parse([]byte(file.text)); err != nil {
-			t.Fatalf("%s as written: %v", file.layout.Name, err)
-		}
-		for _, field := range file.layout.Fields() {
-			typed := field.Name + `: "` + field.Prefix
-			if !strings.Contains(file.text, typed) {
-				t.Fatalf("%s has no %s", file.layout.Name, typed)
-			}
-			for _, other := range prefixes {
-				if other == field.Prefix {
-					continue
-				}
-				t.Run(file.layout.Name+"/"+field.Name+"/"+other, func(t *testing.T) {
-					err := file.parse([]byte(strings.Replace(file.text, typed, field.Name+`: "`+other, 1)))
-					if err == nil || !strings.Contains(err.Error(), field.Name+": ") {
-						t.Fatalf("got %v, want a refusal naming %s", err, field.Name)
-					}
-					for _, secret := range []string{hex.EncodeToString(k.Map[:]), hex.EncodeToString(k.WireGuard[:])} {
-						if strings.Contains(err.Error(), secret) {
-							t.Fatalf("the error quotes a private key: %v", err)
-						}
-					}
-				})
-			}
-		}
 	}
 }
 

@@ -48,7 +48,23 @@ type Membership struct {
 // error: Removed says it.
 func NewMembership(m *netmap.Map, key netmap.NodePrivateKey, node netmap.NodeID, closedOff bool, narrow Narrow) (*Membership, error) {
 	s := &Membership{node: node, key: key, closedOff: closedOff, narrow: narrow}
-	return s, s.take(m)
+	section, err := sectionIfIn(m, key, node)
+	if err != nil {
+		return s, err
+	}
+	s.take(m, section)
+	return s, nil
+}
+
+// OpenMap is a map somebody hands over, checked against the space's keys, and the section
+// for the node in it. Its errors are [OpenSection]'s and netmap.Verify's.
+func OpenMap(envelope []byte, trust netmap.Trust, key netmap.NodePrivateKey, node netmap.NodeID) (*netmap.Map, netmap.Section, error) {
+	m, err := netmap.Verify(envelope, trust)
+	if err != nil {
+		return nil, netmap.Section{}, err
+	}
+	s, err := OpenSection(m, key, node)
+	return m, s, err
 }
 
 // OpenSection is netmap.ErrNotRecipient for a node that isn't in the space.
@@ -76,32 +92,48 @@ func Fits(closedOff bool, s netmap.Section) bool {
 // TakeMap takes a newer map of the space. Its error leaves the current one:
 // netmap.ErrNotNewer for one merely not newer.
 func (s *Membership) TakeMap(envelope []byte) error {
-	m, err := s.current.Next(envelope)
+	m, section, err := NextMap(s.current, envelope, s.key, s.node)
 	if err != nil {
 		return err
 	}
-	return s.take(m)
+	s.take(m, section)
+	return nil
 }
 
-func (s *Membership) take(m *netmap.Map) error {
-	section, err := OpenSection(m, s.key, s.node)
+// NextMap is the map after current, and the node's section in it: nil in a map without
+// the node, which is taken all the same, so no older one that has it can come back. An
+// error comes with the map if it is one of the space.
+func NextMap(current *netmap.Map, envelope []byte, key netmap.NodePrivateKey, node netmap.NodeID) (*netmap.Map, *netmap.Section, error) {
+	m, err := current.Next(envelope)
+	if err != nil {
+		return nil, nil, err
+	}
+	s, err := sectionIfIn(m, key, node)
+	return m, s, err
+}
+
+func sectionIfIn(m *netmap.Map, key netmap.NodePrivateKey, node netmap.NodeID) (*netmap.Section, error) {
+	s, err := OpenSection(m, key, node)
 	if errors.Is(err, netmap.ErrNotRecipient) {
-		// Taken all the same, so no older map that has the node can come back. It
-		// keeps its last section.
+		return nil, nil
+	}
+	return &s, err
+}
+
+func (s *Membership) take(m *netmap.Map, section *netmap.Section) {
+	if section == nil {
+		// It keeps its last section.
 		s.current, s.mismatch, s.hostTaken = m, false, true
 		if !s.removed {
 			s.removed = true
 			s.PushEvent(RemovedFromSpace)
 		}
-		return nil
-	}
-	if err != nil {
-		return err
+		return
 	}
 	if s.removed {
 		s.PushEvent(BackInSpace)
 	}
-	mismatch := !Fits(s.closedOff, section)
+	mismatch := !Fits(s.closedOff, *section)
 	switch {
 	case mismatch && !s.mismatch:
 		s.PushEvent(MismatchBegan)
@@ -109,11 +141,10 @@ func (s *Membership) take(m *netmap.Map) error {
 		s.PushEvent(MismatchEnded)
 	}
 	s.current, s.removed, s.mismatch, s.hostTaken = m, false, mismatch, s.hostTaken || !mismatch
-	s.section, s.rejected = s.narrow(section)
+	s.section, s.rejected = s.narrow(*section)
 	if len(s.Rejected()) > 0 {
 		s.PushEvent(PartsRejected)
 	}
-	return nil
 }
 
 func (s *Membership) Map() *netmap.Map { return s.current }

@@ -5,8 +5,8 @@ import (
 	"errors"
 	"strings"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/firewall"
-	preferencesv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/preferences/v1"
 )
 
 // ErrQuit ends a node's or a Newcomer's adapter: the member quit, and the service
@@ -32,11 +32,7 @@ func (n *Node) Quit(ctx context.Context) error {
 	if n.closedOff() {
 		return ErrClosedOff
 	}
-	off := false
-	n.settingsMu.Lock()
-	err := n.setPreference(func(p *preferencesv1.Preferences) { p.KillSwitch = &off })
-	n.settingsMu.Unlock()
-	if err != nil {
+	if err := n.state.choices.Change(domain.Choices{KillSwitch: new(false)}); err != nil {
 		return err
 	}
 	n.record(func() bool { return false }) // as Disconnect does
@@ -80,7 +76,7 @@ func (n *Node) leaveHost() error {
 // Quit ends the service; a joining goes on at the next start.
 func (n *Newcomer) Quit(context.Context) error {
 	n.mu.Lock()
-	if n.joining != nil && n.joining.progress.State == JoinJoined {
+	if n.joining != nil && n.joining.Progress().State == JoinJoined {
 		n.mu.Unlock()
 		return ErrNotRunning // a node takes over
 	}

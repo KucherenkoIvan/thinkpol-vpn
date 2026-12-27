@@ -19,6 +19,9 @@ var (
 	// ErrPacketTooLong: the network under the link refused a packet as too long
 	// for its path (EMSGSIZE), so the overlay's MTU is above what the link carries.
 	ErrPacketTooLong = errors.New("transport: packet too long for the network path")
+	// ErrRefused: the far end answered a dial, and as one that doesn't know the
+	// credential. A transport whose far end doesn't answer such a dial never says it.
+	ErrRefused = errors.New("transport: the far end doesn't know the credential")
 	// ErrRevoked: the link's credential left the listener's peer table.
 	ErrRevoked = errors.New("transport: credential revoked")
 	// ErrSuperseded: a newer link with the same credential replaced this one.

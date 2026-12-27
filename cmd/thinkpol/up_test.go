@@ -241,7 +241,7 @@ func TestTheServiceRunsOnConfigJSON(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !want.Defaults.KillSwitch || !want.FailClosedAfterCrash || !want.Service {
+	if !*want.Defaults.KillSwitch || !want.FailClosedAfterCrash || !want.Service {
 		t.Fatalf("the sample's settings: %+v", want)
 	}
 	def := service.Definition{Binary: service.BinaryPath, CrashTrace: agent.CrashTracePath()}

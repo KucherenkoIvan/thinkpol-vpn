@@ -9,9 +9,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/supervisor"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/rules"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/program"
@@ -44,6 +44,7 @@ func builtinConfig(cf *ConfigFlags) []byte {
 
 type resolvedConfig struct {
 	FileConfig
+	set     map[string]bool            // the keys that the file or a flag set
 	options map[string]json.RawMessage // checked by their transports
 }
 
@@ -66,15 +67,15 @@ func readSettings(path string, noConfig bool, cf *ConfigFlags) (resolvedConfig, 
 	from := path
 	switch {
 	case ok && noConfig:
-		return resolvedConfig{}, &ConfigError{fmt.Errorf("%s exists, and -no-config would ignore it: leave the flag out, or remove the file", from)}
+		return resolvedConfig{}, &ConfigError{Err: fmt.Errorf("%s exists, and -no-config would ignore it: leave the flag out, or remove the file", from)}
 	case noConfig:
 		data, from = builtinConfig(cf), "-no-config, the flags over the defaults"
 	case !ok:
-		return resolvedConfig{}, &ConfigError{noConfigError{path}}
+		return resolvedConfig{}, &ConfigError{Err: noConfigError{path}}
 	}
 	r, err := resolveConfig(data, cf)
 	if err != nil {
-		return r, &ConfigError{fmt.Errorf("%s: %w", from, err)}
+		return r, &ConfigError{Err: fmt.Errorf("%s: %w", from, err)}
 	}
 	return r, nil
 }
@@ -86,7 +87,7 @@ func CheckIsolation(cfg Config, confined func() error) error {
 		return nil
 	}
 	if err := confined(); err != nil {
-		return &ConfigError{fmt.Errorf("key %q: %w", "isolation", err)}
+		return &ConfigError{Err: fmt.Errorf("key %q: %w", "isolation", err)}
 	}
 	return nil
 }
@@ -111,6 +112,7 @@ func resolveConfig(data []byte, cf *ConfigFlags) (resolvedConfig, error) {
 			return r, err
 		}
 	}
+	r.set = set
 	if err := r.check(inFile, set); err != nil {
 		return r, err
 	}
@@ -196,14 +198,9 @@ func configureTransports(c FileConfig) (map[string]json.RawMessage, error) {
 }
 
 func (r resolvedConfig) applyTo(cfg *Config) error {
-	d := r.Defaults
 	cfg.Isolation = supervisor.Isolation(r.Isolation)
-	cfg.Defaults = DeviceSettings{ConnectOnBoot: d.ConnectOnBoot, KillSwitch: d.KillSwitch, AllowLocalNetwork: d.AllowLocalNetwork, Mode: routetable.ModeTunnel}
 	cfg.Allowed = Allowed{Transports: slices.Sorted(maps.Keys(r.options)), Ingress: r.Ingress != nil, Relay: r.Relay != nil, Egress: r.Egress != nil}
 	upstreams, allowed := r.DNS.Upstream, []string(nil)
-	if r.Mode == string(routetable.ModeLAN) {
-		cfg.Defaults.Mode = routetable.ModeLAN
-	}
 	if e := r.Egress; e != nil {
 		allowed, cfg.EgressInterface = e.PrivatePrefixes, e.Interface
 		if cfg.ClosedOff() {
@@ -218,10 +215,7 @@ func (r resolvedConfig) applyTo(cfg *Config) error {
 		return err
 	}
 	cfg.Interface, cfg.LogLevel, cfg.DNS = r.InterfaceName, r.LogLevel, r.DNS.Enabled
-	if cfg.Defaults.Rules.SplitTunnel, err = rules.ParseSplitTunnel(d.SplitTunnel); err != nil {
-		return err
-	}
-	if cfg.Defaults.Rules.Rules, err = parseAll(d.RoutingRules, netmap.ParseRule); err != nil {
+	if cfg.Defaults, err = r.choices(); err != nil {
 		return err
 	}
 	cfg.FailClosedAfterCrash = r.FailClosedAfterCrash
@@ -235,6 +229,28 @@ func (r resolvedConfig) applyTo(cfg *Config) error {
 	}
 	cfg.TransportOptions, cfg.Programs = r.options, r.programs()
 	return nil
+}
+
+// choices are the owner's own: a key left out is no choice.
+func (r resolvedConfig) choices() (domain.Choices, error) {
+	d := r.Defaults
+	split, err := rules.ParseSplitTunnel(d.SplitTunnel)
+	if err != nil {
+		return domain.Choices{}, err
+	}
+	own, err := parseAll(d.RoutingRules, netmap.ParseRule)
+	return domain.Choices{
+		Mode: ifSet(r.set["mode"], domain.Mode(r.Mode)), ConnectOnBoot: ifSet(r.set["defaults.connect_on_boot"], d.ConnectOnBoot),
+		SplitTunnel: ifSet(r.set["defaults.split_tunnel"], split), AddressRules: ifSet(r.set["defaults.routing_rules"], own),
+		KillSwitch: ifSet(r.set["defaults.kill_switch"], d.KillSwitch), AllowLocalNetwork: ifSet(r.set["defaults.allow_local_network"], d.AllowLocalNetwork),
+	}, err
+}
+
+func ifSet[T any](set bool, v T) *T {
+	if !set {
+		return nil
+	}
+	return &v
 }
 
 func parseAll[T any](in []string, parse func(string) (T, error)) ([]T, error) {

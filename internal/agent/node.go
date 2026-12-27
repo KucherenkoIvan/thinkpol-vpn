@@ -9,7 +9,6 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
-	"maps"
 	"math/rand/v2"
 	"net/netip"
 	"os"
@@ -22,6 +21,7 @@ import (
 	"github.com/KucherenkoIvan/go-kernel/app"
 	"github.com/KucherenkoIvan/go-kernel/observability"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/folder"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/supervisor"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
@@ -33,7 +33,6 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/p2p"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
-	preferencesv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/preferences/v1"
 )
 
 // Node is a node ready to run: its configuration and state are read and checked,
@@ -63,14 +62,8 @@ type Node struct {
 	tuning     tuning
 	crashTrace *CrashTrace
 
-	// settingsMu guards preferences, PreferencesFile as it was decoded; reads
-	// take it too.
-	settingsMu  sync.Mutex
-	preferences *preferencesv1.Preferences
 	// choiceTurn (one slot) has one rulesRequest at a time, waited for under the
 	// caller's ctx, so a stopped node's store and its report keep one order.
-	// Never wait for it holding settingsMu: the request's take, on the node's
-	// goroutine, takes settingsMu.
 	choiceTurn    chan struct{}
 	rulesRequests chan rulesRequest
 	// killSwitchRequests tells the node's goroutine a toggle was stored; it
@@ -110,7 +103,7 @@ func Prepare(cfg Config, logs Logs, plat Platform) (*Node, error) {
 		logs.Warn("something that isn't the node's is in its directories; it is not used", "entry", name)
 	}
 	if st.OwnMapUnused {
-		logs.Warn("space/map.bin is not used: the map comes from elsewhere", "map", st.MapPath)
+		logs.Warn("space/map.bin is not used: the map comes from elsewhere", "map", cfg.MapPath())
 	}
 	if plat.ConnectRecord == nil {
 		return nil, errors.New("agent: the platform keeps no connect record")
@@ -121,7 +114,6 @@ func Prepare(cfg Config, logs Logs, plat Platform) (*Node, error) {
 		killSwitchRequests: make(chan chan struct{}),
 		ks:                 killSwitchKeeper{newKS: plat.NewKillSwitch, every: plat.reapplyEvery(), log: logs.Logger},
 	}
-	n.preferences = st.Preferences
 	chosen := n.settings()
 	n.report = report{isolation: cfg.Isolation, space: st.Trust.SpaceID, connectOnBoot: chosen.ConnectOnBoot}
 	n.report.show(n.membership, n.conn)
@@ -129,7 +121,7 @@ func Prepare(cfg Config, logs Logs, plat Platform) (*Node, error) {
 	n.report.take(chosen)
 	if !cfg.ClosedOff() {
 		n.report.killSwitch = n.killSwitchNotApplied()
-		n.report.mode, n.report.addressRules = chosen.Mode, addressRules(st.Preferences)
+		n.report.chose(st.choices.Get(), chosen)
 	}
 	return n, nil
 }
@@ -212,7 +204,7 @@ func PrepareService(at Config, init *ConfigInit) (closedOff bool, note string, e
 		return false, "", err
 	}
 	if cfg.Isolation == supervisor.IsolationContainer {
-		return false, "", &ConfigError{fmt.Errorf("%s: key %q: container is for a node that a container runs, not the host's service manager: "+
+		return false, "", &ConfigError{Err: fmt.Errorf("%s: key %q: container is for a node that a container runs, not the host's service manager: "+
 			`set "isolation": "supervisor" (for a new file, -isolation supervisor)`, path, "isolation")}
 	}
 	if OutsideSpace(cfg) {
@@ -263,6 +255,19 @@ func (n *Node) Disconnect(ctx context.Context) error {
 	return err
 }
 
+var (
+	ErrUnknownSplitTunnel = errors.New("agent: no such split tunnel")
+	// ErrSplitTunnelUnavailable is a split tunnel the space's map can't build (no
+	// chain, or no domestic list): the choice is kept and enforced failing closed.
+	ErrSplitTunnelUnavailable = rules.ErrSplitTunnelUnavailable
+	// ErrSplitTunnelNotEnforced is a choice whose layout failed before the router took
+	// it: the router keeps the one it had until a retry lays the new one out.
+	ErrSplitTunnelNotEnforced = errors.New("agent: split tunnel stored, but not enforced yet")
+	// ErrSplitTunnelIncomplete is a choice the router enforces, the rest of whose
+	// layout (an exit node's device, the OS routing table) failed and is retried.
+	ErrSplitTunnelIncomplete = errors.New("agent: split tunnel enforced, but laying out the rest of it failed")
+)
+
 // SetSplitTunnel's error is ErrSplitTunnelUnavailable or one of changeRules'.
 func (n *Node) SetSplitTunnel(ctx context.Context, splitTunnel string) error {
 	if n.closedOff() {
@@ -272,7 +277,7 @@ func (n *Node) SetSplitTunnel(ctx context.Context, splitTunnel string) error {
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrUnknownSplitTunnel, err)
 	}
-	return n.choose(ctx, netmap.NodeID{}, func(p *preferencesv1.Preferences) { p.SplitTunnel = splitTunnels[v].Enum() }, "split_tunnel", v)
+	return n.choose(ctx, netmap.NodeID{}, domain.Choices{SplitTunnel: &v}, "split_tunnel", v)
 }
 
 // SetMode sets what the device takes into the tunnel. One that is connected
@@ -282,14 +287,12 @@ func (n *Node) SetMode(ctx context.Context, mode routetable.Mode) error {
 	if n.closedOff() {
 		return ErrClosedOff
 	}
-	stored := preferencesv1.RouteScope_ROUTE_SCOPE_LAN
-	if mode == routetable.ModeTunnel {
-		stored = preferencesv1.RouteScope_ROUTE_SCOPE_TUNNEL
-		if !n.report.hasExit() {
-			return ErrNoExit
-		}
+	last, _ := n.report.sections()
+	picked, err := domain.PickMode(last, domain.Mode(mode))
+	if err != nil {
+		return err
 	}
-	return ignoreUnavailable(n.choose(ctx, netmap.NodeID{}, func(p *preferencesv1.Preferences) { p.Mode = &stored }, "mode", mode))
+	return ignoreUnavailable(n.choose(ctx, netmap.NodeID{}, picked, "mode", mode))
 }
 
 // SetAddressRules replaces the member's own rules: cidr ones, to Direct, Block or
@@ -298,11 +301,7 @@ func (n *Node) SetAddressRules(ctx context.Context, own []netmap.Rule) error {
 	if n.closedOff() {
 		return ErrClosedOff
 	}
-	stored := &preferencesv1.AddressRules{}
-	for _, r := range own {
-		stored.Rules = append(stored.Rules, &preferencesv1.AddressRule{Prefix: r.Match.Prefix.String(), Action: addressActions[r.Action]})
-	}
-	return ignoreUnavailable(n.choose(ctx, netmap.NodeID{}, func(p *preferencesv1.Preferences) { p.AddressRules = stored }, "rules", len(own)))
+	return ignoreUnavailable(n.choose(ctx, netmap.NodeID{}, domain.Choices{AddressRules: &own}, "rules", len(own)))
 }
 
 // SetExit picks one of Status.Exits, or the space's choice (empty). Its errors are
@@ -311,15 +310,12 @@ func (n *Node) SetExit(ctx context.Context, exit string) error {
 	if n.closedOff() {
 		return ErrClosedOff
 	}
-	if exit != "" && !slices.Contains(n.Status().Exits, exit) {
-		return ErrUnknownExit
+	_, inUse := n.report.sections()
+	picked, err := domain.PickExit(inUse, exit)
+	if err != nil {
+		return err
 	}
-	return n.choose(ctx, netmap.NodeID{}, func(p *preferencesv1.Preferences) {
-		p.Exit = &exit
-		if exit == "" {
-			p.Exit = nil
-		}
-	}, "exit", exit)
+	return n.choose(ctx, netmap.NodeID{}, picked, "exit", exit)
 }
 
 // SetTransports sets how the entry node is dialed. Turning off the only one that is on is a
@@ -329,44 +325,15 @@ func (n *Node) SetTransports(ctx context.Context, entry netmap.NodeID, choice Tr
 	if n.closedOff() {
 		return ErrClosedOff
 	}
-	entries := n.Status().EntryNodes
-	i := slices.IndexFunc(entries, func(r EntryNodeStatus) bool { return r.ID == entry })
-	if i < 0 {
-		return ErrUnknownNode
-	}
-	if choice.Off {
-		choice.Order = nil
-	}
-	stored := &preferencesv1.TransportChoice{Off: choice.Off}
-	for _, name := range choice.Order {
-		t := slices.IndexFunc(entries[i].Transports, func(t EntryNodeTransport) bool { return t.Name == name })
-		switch {
-		case t < 0:
-			return ErrUnknownTransport
-		case entries[i].Transports[t].FallbackOnly:
-			return ErrFallbackOnly
-		case !slices.Contains(stored.Order, name):
-			stored.Order = append(stored.Order, name)
-		}
-	}
-	otherOn := func(r EntryNodeStatus) bool { return r.ID != entry && !r.Choice.Off && len(r.Transports) > 0 }
-	if choice.Off && !slices.ContainsFunc(entries, otherOn) {
+	_, inUse := n.report.sections()
+	picked, last, err := n.settings().Transports.PickTransports(inUse, entry, choice)
+	switch {
+	case err != nil:
+		return err
+	case last:
 		return n.Disconnect(ctx)
 	}
-	return n.choose(ctx, entry, func(p *preferencesv1.Preferences) {
-		// An Off that isn't in force would be again with this choice.
-		maps.DeleteFunc(p.TransportChoices, func(id string, c *preferencesv1.TransportChoice) bool {
-			return c.GetOff() && slices.ContainsFunc(entries, func(r EntryNodeStatus) bool { return r.ID.String() == id && !r.Choice.Off })
-		})
-		if !choice.Off && len(stored.Order) == 0 {
-			delete(p.TransportChoices, entry.String())
-			return
-		}
-		if p.TransportChoices == nil {
-			p.TransportChoices = map[string]*preferencesv1.TransportChoice{}
-		}
-		p.TransportChoices[entry.String()] = stored
-	}, "entry_node", entry, "off", choice.Off, "transports", stored.Order)
+	return n.choose(ctx, entry, picked, "entry_node", entry, "off", choice.Off, "transports", picked.Transports[entry].Order)
 }
 
 // ignoreUnavailable: a split tunnel the space can't build is news only to who picks it.
@@ -383,14 +350,14 @@ func ignoreUnavailable(err error) error {
 //
 // ErrSplitTunnelNotEnforced and ErrSplitTunnelIncomplete mean the choice is stored;
 // so does ErrNotRunning from a stopped node, whose next start uses it.
-func (n *Node) choose(ctx context.Context, entry netmap.NodeID, set func(*preferencesv1.Preferences), said ...any) error {
+func (n *Node) choose(ctx context.Context, entry netmap.NodeID, change domain.Choices, said ...any) error {
 	select {
 	case n.choiceTurn <- struct{}{}:
 	case <-ctx.Done():
 		return ctx.Err()
 	}
 	defer func() { <-n.choiceTurn }()
-	take := func() (DeviceSettings, error) { return n.storeChoice(set, said...) }
+	take := func() (domain.Settings, error) { return n.storeChoice(change, said...) }
 	done := make(chan error, 1)
 	select {
 	case n.rulesRequests <- rulesRequest{take: take, entry: entry, done: done}:
@@ -422,18 +389,19 @@ func (n *Node) takeIdle(req rulesRequest) error {
 	return nil
 }
 
-func (n *Node) storeChoice(set func(*preferencesv1.Preferences), said ...any) (DeviceSettings, error) {
-	n.settingsMu.Lock()
-	err := n.setPreference(set)
-	own := addressRules(n.preferences)
-	n.settingsMu.Unlock()
-	if err != nil {
-		return DeviceSettings{}, err
+func (n *Node) storeChoice(change domain.Choices, said ...any) (domain.Settings, error) {
+	if err := n.state.choices.Change(change); err != nil {
+		return domain.Settings{}, err
 	}
 	n.logs.Info("the device's choice set", said...)
 	s := n.settings()
-	n.report.set(func(p *report) { p.mode, p.addressRules = s.Mode, own })
+	n.report.set(func(p *report) { p.chose(n.state.choices.Get(), s) })
 	return s, nil
+}
+
+// settings are what the device runs with.
+func (n *Node) settings() domain.Settings {
+	return domain.Settle(n.state.choices.Get(), n.cfg.Defaults)
 }
 
 // SetConnectOnBoot takes effect at the next boot: a start later in the same boot,
@@ -442,12 +410,10 @@ func (n *Node) SetConnectOnBoot(on bool) error {
 	if n.closedOff() {
 		return ErrClosedOff
 	}
-	n.settingsMu.Lock()
-	defer n.settingsMu.Unlock()
-	if err := n.setPreference(func(p *preferencesv1.Preferences) { p.ConnectOnBoot = &on }); err != nil {
+	if err := n.state.choices.Change(domain.Choices{ConnectOnBoot: &on}); err != nil {
 		return err
 	}
-	n.report.set(func(r *report) { r.connectOnBoot = on })
+	n.report.set(func(r *report) { r.connectOnBoot = n.settings().ConnectOnBoot })
 	n.logs.Info("connect-on-boot set: from the next boot", "connect_on_boot", onOff(on))
 	return nil
 }
@@ -539,7 +505,7 @@ func (n *Node) tell(f func(Event), ev Event) {
 
 // routesAll is whether the TUN takes everything, and not the other nodes' addresses alone.
 func (n *Node) routesAll() bool {
-	return n.closedOff() || n.settings().Mode != routetable.ModeLAN
+	return n.closedOff() || n.settings().Mode != domain.ModeLAN
 }
 
 func (n *Node) State() State { return n.state }
@@ -560,7 +526,7 @@ func (n *Node) Adapters(reload <-chan os.Signal) ([]app.Adapter, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := removeJoinFile(n.cfg.DataDir); err != nil {
+	if err := n.cfg.folder().RemoveJoinRecord(); err != nil {
 		n.logs.Warn("the link this machine joined by is still on disk", "err", err)
 	}
 	n.takeConnectChoice()
@@ -599,14 +565,17 @@ func (n *Node) openMaps(reload <-chan os.Signal) {
 	if poll == 0 {
 		poll = mapPoll
 	}
-	n.watcher = &mapWatcher{path: n.state.MapPath, interval: poll, reload: reload, log: n.logs.Logger, last: n.state.mapFile,
-		keys: n.state.Keys, newest: n.state.Map}
+	n.watcher = &mapWatcher{file: n.state.mapFile, interval: poll, reload: reload, log: n.logs.Logger, keys: n.state.Keys, newest: n.state.Map}
 	if !n.closedOff() {
 		log := n.spaceLog()
 		n.p2p = deviceP2PLinks(n.state.Keys.WireGuard, log, n.asksRouter, n.p2pMemory())
-		n.blobs = blobs.NewOnNet(blobs.Options{Store: diskBlobs{dir: n.cfg.blobDir(), log: log}, Log: log, TakeMap: n.watcher.save,
+		n.blobs = blobs.NewOnNet(blobs.Options{Store: folder.Cache{Dir: n.cfg.blobDir(), Log: log}, Log: log, TakeMap: n.watcher.save,
 			Answers: []blobs.Answer{blobs.AnswerP2P(n.p2p.answerAsked)}}, n.plat.BlobNet)
 	}
+}
+
+func (n *Node) p2pMemory() p2p.Memory {
+	return folder.LinkMemory{Folder: n.cfg.folder(), Log: n.logs.Logger}
 }
 
 func (n *Node) spaceLog() *slog.Logger { return n.logs.With("space", n.state.Trust.SpaceID.String()) }
@@ -616,7 +585,7 @@ func (n *Node) run(ctx context.Context, reg *transport.Registry, maps chan []byt
 	defer n.ks.warnLeftInPlace()
 	defer func() { n.conn.End(); n.showConnection() }()
 	h := n.membership.Map().Header()
-	n.logs.Info("starting", "isolation", cmp.Or(string(n.cfg.Isolation), "none"), "space", h.SpaceID, "node", n.state.Keys.ID, "version", h.Version, "map", n.state.MapPath)
+	n.logs.Info("starting", "isolation", cmp.Or(string(n.cfg.Isolation), "none"), "space", h.SpaceID, "node", n.state.Keys.ID, "version", h.Version, "map", n.cfg.MapPath())
 	if n.bootChoice {
 		n.remember(n.conn.MeantUp())
 	}
@@ -666,7 +635,7 @@ func (n *Node) run(ctx context.Context, reg *transport.Registry, maps chan []byt
 		p2p:                n.p2p,
 	}
 	chosen := n.settings()
-	dp.Rules, dp.Transports, dp.Mode = chosen.Rules, chosen.Transports, chosen.Mode
+	dp.Rules, dp.Transports, dp.Mode = chosen.Rules, chosen.Transports, routetable.Mode(chosen.Mode)
 	dp.tuning = n.tuning
 	return n.ended(RunDataPlane(ctx, dp))
 }
@@ -894,7 +863,7 @@ func (n *Node) serverSpaces(sup spaceServer, reg *transport.Registry) *serverSpa
 		dns:              n.cfg.DNS, dnsUpstreams: n.cfg.DNSUpstreams, egressAllowed: n.cfg.EgressAllowed,
 		egressInterface: n.cfg.EgressInterface != "",
 		retryAfter:      RetryAfter, report: &n.report, requests: n.requests, rulesRequests: n.rulesRequests,
-		seedDir: n.cfg.seedDir(), log: n.logs.Logger,
+		seeds: n.cfg.folder().ReadSeeds, log: n.logs.Logger,
 		keys: n.state.Keys, allowed: n.cfg.Allowed, membership: n.membership, conn: n.conn, events: n.emit,
 	}
 }
@@ -926,9 +895,9 @@ type serverSpaces struct {
 	transportOptions map[string]json.RawMessage
 	retryAfter       time.Duration
 	// after nil is time.After; tests move a fake clock with it.
-	after   func(time.Duration) <-chan time.Time
-	log     *slog.Logger
-	seedDir string
+	after func(time.Duration) <-chan time.Time
+	log   *slog.Logger
+	seeds func([]netmap.BlobRef, *slog.Logger) [][]byte
 	// dnsUpstreams empty is the default public resolvers
 	// (defaultWorkerUpstreams). An upstream the egress refuses, outside
 	// egressAllowed, is not configured.
@@ -985,8 +954,8 @@ func (s *serverSpaces) apply() error {
 	// The seeds are read when the supervisor sends them (a worker's start,
 	// a new map), never held here.
 	var seeds func() [][]byte
-	if dir, header, log := s.seedDir, s.membership.Map().Header().Blobs, s.log; dir != "" && len(header) > 0 {
-		seeds = func() [][]byte { return seedBlobs(dir, header, log) }
+	if read, header, log := s.seeds, s.membership.Map().Header().Blobs, s.log; read != nil && len(header) > 0 {
+		seeds = func() [][]byte { return read(header, log) }
 	}
 	allow := s.membership.Section().Node.Egress
 	space := supervisor.Space{

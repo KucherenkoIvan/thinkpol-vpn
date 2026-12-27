@@ -9,10 +9,9 @@ import (
 	"testing"
 	"testing/synctest"
 
-	"google.golang.org/protobuf/proto"
-
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/folder"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/trusteddir/trusteddirtest"
-	preferencesv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/preferences/v1"
 )
 
 // Under the service (-service) a device comes back, in the
@@ -34,9 +33,9 @@ func TestARestartInTheSameBootKeepsTheLastConnectRequest(t *testing.T) {
 			return deviceOpt{prepare: func(c *Config, p *Platform) {
 				c.Service = onBoot != ""
 				if onBoot != "" {
-					writePreferences(t, *c, &preferencesv1.Preferences{ConnectOnBoot: proto.Bool(onBoot == "on")})
+					choose(t, *c, domain.Choices{ConnectOnBoot: new(onBoot == "on")})
 				}
-				p.ConnectRecord = fileConnectRecord{dir: dir, boot: bootOf(boot)}
+				p.ConnectRecord = folder.ConnectRecord{Dir: dir, Boot: func() (string, error) { return boot, nil }}
 			}}
 		}
 		restart := func(b *deviceNode) {
@@ -185,7 +184,7 @@ func TestConnectOnBootIsTheDevicesToggle(t *testing.T) {
 					data = c.DataDir
 				}
 				c.DataDir, c.Service = data, true
-				p.ConnectRecord = fileConnectRecord{dir: dir, boot: bootOf(boot)}
+				p.ConnectRecord = folder.ConnectRecord{Dir: dir, Boot: func() (string, error) { return boot, nil }}
 			}}
 		}
 		restart := func(b *deviceNode) {
@@ -239,4 +238,11 @@ func TestConnectOnBootIsTheDevicesToggle(t *testing.T) {
 			t.Fatalf("a server: %v", err)
 		}
 	})
+}
+
+func TestTheHostConnectRecordIsNextToTheHostLock(t *testing.T) {
+	r, ok := HostConnectRecord().(folder.ConnectRecord)
+	if !ok || r.Dir != filepath.Dir(hostLockPath) || r.Boot == nil {
+		t.Fatalf("got %+v", HostConnectRecord())
+	}
 }

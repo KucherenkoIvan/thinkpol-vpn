@@ -10,13 +10,12 @@ import (
 	"testing"
 	"testing/synctest"
 
-	"google.golang.org/protobuf/proto"
-
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/firewall"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/netcfg"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/rules"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
-	preferencesv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/preferences/v1"
 )
 
 // errNoServerHere is the supervisor's configurator in these tests: on
@@ -398,16 +397,16 @@ func TestRollbackReadsTheNextStartFromTheNode(t *testing.T) {
 	if got := readNextStart(located(on)); got != (nextStart{killSwitch: true}) {
 		t.Errorf("config.json's kill switch on: %+v", got)
 	}
-	writePreferences(t, located(on), &preferencesv1.Preferences{KillSwitch: proto.Bool(false)})
+	choose(t, located(on), domain.Choices{KillSwitch: new(false)})
 	if got := readNextStart(located(on)); got != (nextStart{}) {
 		t.Errorf("the member's toggle off over config.json's on: %+v", got)
 	}
 	network := withConfig(t, s.nodeDir(t, s.b, 1), `{"mode": "lan", "transports": {"udp": {}}}`)
-	writePreferences(t, located(network), &preferencesv1.Preferences{KillSwitch: proto.Bool(true)})
+	choose(t, located(network), domain.Choices{KillSwitch: new(true)})
 	if got := readNextStart(located(network)); got != (nextStart{lan: true}) {
 		t.Errorf("the member's toggle on in mode lan: %+v", got)
 	}
-	writePreferences(t, located(network), &preferencesv1.Preferences{KillSwitch: proto.Bool(true), Mode: preferencesv1.RouteScope_ROUTE_SCOPE_TUNNEL.Enum()})
+	choose(t, located(network), domain.Choices{KillSwitch: new(true), Mode: new(domain.ModeTunnel)})
 	if got := readNextStart(located(network)); got != (nextStart{killSwitch: true}) {
 		t.Errorf("the member's mode tunnel over config.json's network: %+v", got)
 	}
@@ -440,7 +439,9 @@ func TestAStartPreparedBeforeARollbackFollowsTheRollback(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		n.preferences.SplitTunnel = preferencesv1.SplitTunnel_SPLIT_TUNNEL_OFF.Enum()
+		if err := n.state.choices.Change(domain.Choices{SplitTunnel: new(rules.SplitTunnelOff)}); err != nil {
+			t.Fatal(err)
+		}
 
 		if r, err := rollback(plat, located(t.TempDir())); err != nil && serverPartErr(t, r) == nil {
 			t.Fatalf("rollback: %v", err)
