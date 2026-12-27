@@ -304,6 +304,9 @@ func (b *Bind) Send(bufs [][]byte, ep conn.Endpoint) error {
 	}
 	l := ps.route(n, pe, cookies, asks)
 	if l == nil {
+		if asks { // a handshake is all WireGuard sends once its session is over
+			n.sawTraffic(pe.peer, n.now())
+		}
 		n.counters.noPath.Add(uint64(len(bufs)))
 		return fmt.Errorf("%w: %s", ErrNoPath, pe.peer)
 	}

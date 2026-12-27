@@ -464,13 +464,14 @@
 //
 // # P2P links
 //
-// The p2p transport asks its data plane for five things (p2pLinks): a socket,
-// the servers that can tell it its address, a way to ask the far end (package blobs,
-// only while a path to it is up), the network's gateway, and leave to send to the
-// addresses it learned. On a server the supervisor gives leave. A device checks them by
-// the same rules ([supervisor.Grants]) and binds the socket to the physical network, as
-// it does the links' (package routetable, "The links' sockets"). On Linux the kill
-// switch and the routes know the socket by
+// p2pLinks binds the p2p transport's ports to their adapters: a socket; who can tell it
+// its address (the space's servers, else the map's STUN servers); who takes its
+// question to the far end (package blobs while a path to it is up, else package
+// meeting at the map's Nostr relays); the network's gateway; what it remembers (P2PFile, a
+// worker's by its supervisor); and leave to send to the addresses it learned. On a
+// server the supervisor gives leave. A device checks them by the same rules (package
+// learned) and binds the socket to the physical network, as it does the links' (package
+// routetable, "The links' sockets"). On Linux the kill switch and the routes know the socket by
 // the links' mark, on Windows by the program; on macOS the runner first puts a scoped
 // route and the kill switch's rule in place for each address, and leave waits for them.
 // With the kill switch on and allow-LAN off the router isn't asked for a port.
@@ -478,9 +479,16 @@
 // The far end is a server or another device. A device whose map lets a peer in over
 // p2p listens on its overlay addresses for that one question (package blobs), and
 // answers with a socket held as tightly as the one it dials with. To another device
-// the link is there only while there is traffic (package path, "Links on demand").
+// the link is there only while there is traffic (package path, "Links on
+// demand"), and nothing is sent to keep its last way open.
 //
-// This socket may send to the addresses of the device's own networks too, since two in
+// The STUN servers and Nostr relays are reached by the physical network too, and only at the
+// addresses the map has; a node without a p2p link has none. A device turns to them
+// when it dials and has no tunnel, but looks for no other device at the meeting place:
+// none listens there. A server listens at the meeting place while a peer that
+// may open a p2p link to it is missing (p2pPlan.missing), and a minute longer.
+//
+// A p2p link's socket may send to the addresses of the device's own networks too, since two in
 // one house meet there, but not to the device itself or a broadcast address
 // (RESIDUAL-RISKS.md RR105). A server refuses its own networks' addresses.
 //

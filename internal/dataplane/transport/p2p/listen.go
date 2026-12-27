@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"net"
 	"net/netip"
 	"slices"
@@ -21,6 +22,8 @@ const (
 	// this machine send to addresses of the peer's choosing.
 	maxRequests = 10
 	requestsPer = 10 * time.Minute
+	// keepEvery, up to half as much again, is less than routers remember a way for.
+	keepEvery = 16 * time.Second
 )
 
 var (
@@ -45,13 +48,18 @@ type accepted struct {
 	peer transport.Identity
 }
 
-// asking is a peer that has asked: it has one attempt or link at a time.
+// asking is a peer that has asked: it has one attempt and one link at a time.
 type asking struct {
 	turn sync.Mutex // one request after the other
 
 	// Under the listener's mu.
 	requests []time.Time // of the last requestsPer
-	cur      *inbound
+	next     *inbound    // the last request's, until it has a link
+	last     *inbound    // has a link or awaits it again, until next has one
+}
+
+func (a *asking) open() []*inbound {
+	return slices.DeleteFunc([]*inbound{a.next, a.last}, func(in *inbound) bool { return in == nil })
 }
 
 // inbound is one request's socket with a udp listener on it, whose only peer is
@@ -64,6 +72,10 @@ type inbound struct {
 	linked bool               // under the listener's mu
 }
 
+func (in *inbound) remember(far netip.AddrPort, gone time.Time) remembered {
+	return remembered{Secret: in.secret, Port: in.s.port(), Far: far, Gone: gone}
+}
+
 // Listen needs no address: each link has a socket of its own.
 func (t *Transport) Listen(_ context.Context, cfg transport.ListenConfig, admission transport.Admission) (transport.Listener, error) {
 	if cfg.Address != "" {
@@ -72,6 +84,11 @@ func (t *Transport) Listen(_ context.Context, cfg transport.ListenConfig, admiss
 	l := &listener{t: t, peers: admission.Peers, accept: transport.NewInbox[accepted](acceptQueue), of: map[transport.Identity]*asking{}}
 	links, changed := l.peers.Snapshot()
 	l.links = links
+	for _, pl := range links {
+		if r, ok := t.memory.taken(pl.Peer); ok {
+			go l.resume(pl.Peer, r)
+		}
+	}
 	go l.watchPeers(changed)
 	t.listener.Store(l)
 	return l, nil
@@ -93,9 +110,7 @@ func (l *listener) Close() error {
 	l.accept.Close(nil)
 	var open []*inbound
 	for _, a := range l.of {
-		if a.cur != nil {
-			open = append(open, a.cur)
-		}
+		open = append(open, a.open()...)
 	}
 	l.mu.Unlock()
 	for _, in := range open {
@@ -117,13 +132,12 @@ func (l *listener) watchPeers(changed <-chan struct{}) {
 		l.mu.Lock()
 		l.links = links
 		for peer, a := range l.of {
-			if a.cur == nil {
-				continue
-			}
 			pl, ok := l.linkOf(peer)
-			a.cur.table.Set(a.cur.peers(pl, ok))
-			if !ok && !a.cur.linked {
-				gone = append(gone, a.cur)
+			for _, in := range a.open() {
+				in.table.Set(in.peers(pl, ok))
+				if !ok && !in.linked {
+					gone = append(gone, in)
+				}
 			}
 		}
 		l.mu.Unlock()
@@ -164,7 +178,7 @@ func (t *Transport) Answer(ctx context.Context, from transport.Identity, r Reque
 	a.turn.Lock()
 	defer a.turn.Unlock()
 	observing := t.newObserving()
-	in, err := l.begin(ctx, a, from, r, observing)
+	in, err := l.begin(ctx, a, from, r.Secret[:], 0, observing)
 	if err != nil {
 		return Answer{}, err
 	}
@@ -201,28 +215,36 @@ func (l *listener) request(from transport.Identity) (*asking, error) {
 	return a, nil
 }
 
-// begin replaces what the peer had.
-func (l *listener) begin(ctx context.Context, a *asking, from transport.Identity, r Request, observing *observing) (*inbound, error) {
+// begin replaces the peer's last attempt. On a port that isn't 0 the last way goes on,
+// unless the peer has a newer one.
+func (l *listener) begin(ctx context.Context, a *asking, from transport.Identity, secret []byte, port uint16, observing *observing) (*inbound, error) {
 	l.mu.Lock()
-	old := a.cur
+	old := a.next
 	l.mu.Unlock()
-	if old != nil {
+	if port == 0 && old != nil {
 		_ = old.udp.Close()
 	}
-	s, err := l.t.newSocket(ctx)
+	s, err := l.t.newSocket(ctx, port)
 	if err != nil {
 		return nil, err
 	}
-	in := &inbound{s: s, secret: r.Secret[:], table: transport.NewPeerTable()}
-	if in.udp, err = l.t.udp.ListenForwarded(s, transport.Admission{Peers: in.table, Camouflage: observing}); err != nil {
+	in := &inbound{s: s, secret: secret, table: transport.NewPeerTable()}
+	admission := transport.Admission{Peers: in.table, Camouflage: observing}
+	if port != 0 {
+		in.udp = l.t.udp.ListenOn(s, admission) // a packet from before the restart may be a replay
+	} else if in.udp, err = l.t.udp.ListenForwarded(s, admission); err != nil {
 		_ = s.Close()
 		return nil, err
 	}
 	l.mu.Lock()
 	pl, ok := l.linkOf(from)
-	if ok = ok && !l.accept.Closed(); ok {
+	if ok = ok && !l.accept.Closed() && (port == 0 || a.last == nil); ok {
 		in.table.Set(in.peers(pl, ok))
-		a.cur = in
+		if port == 0 {
+			a.next = in
+		} else {
+			a.last = in
+		}
 	}
 	l.mu.Unlock()
 	if !ok {
@@ -232,8 +254,11 @@ func (l *listener) begin(ctx context.Context, a *asking, from transport.Identity
 	s.onClose(func() {
 		l.mu.Lock()
 		defer l.mu.Unlock()
-		if a.cur == in {
-			a.cur = nil
+		if a.next == in {
+			a.next = nil
+		}
+		if a.last == in {
+			a.last = nil
 		}
 	})
 	return in, nil
@@ -261,12 +286,112 @@ func (l *listener) punch(in *inbound, from transport.Identity, to []netip.AddrPo
 		_ = in.udp.Close()
 		return
 	}
+	l.serve(in, from, link.(udpLink))
+}
+
+// serve passes on the peer's links, one after the other, until the socket closes or a
+// day went by without one. In between, unless Options.Quiet, it sends to where the last one
+// came from, now and then: so this end's router goes on letting it in.
+func (l *listener) serve(in *inbound, from transport.Identity, link udpLink) {
+	for {
+		closed := make(chan struct{})
+		l.mu.Lock()
+		in.linked = true
+		_, ok := l.linkOf(from)
+		var old *inbound
+		if a := l.of[from]; a.next == in {
+			old, a.last, a.next = a.last, in, nil
+		}
+		l.mu.Unlock()
+		if old != nil {
+			_ = old.udp.Close()
+		}
+		if !ok || !l.accept.TrySend(accepted{&inboundLink{udpLink: link, closed: closed}, from}) {
+			_ = in.udp.Close()
+			return
+		}
+		l.t.memory.setTaken(from, in.remember(addrPort(link.RemoteAddr()), time.Time{}))
+		select {
+		case <-closed:
+		case <-in.s.ctx.Done():
+			return
+		}
+		if l.t.memory.store == nil {
+			_ = in.udp.Close()
+			return
+		}
+		var err error
+		if link, err = l.awaitAgain(in, from, in.remember(addrPort(link.RemoteAddr()), time.Now())); err != nil {
+			return
+		}
+	}
+}
+
+// resume awaits, after a restart, the peer that r is of.
+func (l *listener) resume(from transport.Identity, r remembered) {
 	l.mu.Lock()
-	in.linked = true
+	a := l.of[from]
+	if a == nil {
+		a = &asking{}
+		l.of[from] = a
+	}
+	l.mu.Unlock()
+	a.turn.Lock()
+	in, err := l.begin(context.Background(), a, from, r.Secret, r.Port, l.t.newObserving())
+	a.turn.Unlock()
+	if err != nil {
+		l.t.o.Log.Debug("the last p2p link isn't kept open", "peer", from, "err", err)
+		return
+	}
+	if ok, err := in.s.admit(in.s.ctx, []netip.AddrPort{r.Far}); !ok {
+		l.t.o.Log.Debug("the last p2p link isn't kept open", "peer", from, "err", err)
+		_ = in.udp.Close()
+		return
+	}
+	if link, err := l.awaitAgain(in, from, r); err == nil {
+		l.serve(in, from, link)
+	}
+}
+
+func (l *listener) awaitAgain(in *inbound, from transport.Identity, r remembered) (udpLink, error) {
+	if in.s.ctx.Err() != nil {
+		return nil, net.ErrClosed // what replaced it may be remembered already
+	}
+	l.t.memory.setTaken(from, r)
+	l.mu.Lock()
+	in.linked = false
 	_, ok := l.linkOf(from)
 	l.mu.Unlock()
-	if !ok || !l.accept.TrySend(accepted{&inboundLink{link.(udpLink), in.udp}, from}) {
-		_ = in.udp.Close()
+	if ok {
+		ctx, cancel := context.WithTimeout(in.s.ctx, min(rememberFor, rememberFor-time.Since(r.Gone)))
+		defer cancel()
+		if !l.t.o.Quiet {
+			go l.keepOpen(ctx, in, r.Far)
+		}
+		if link, _, err := in.udp.Accept(ctx); err == nil {
+			return link.(udpLink), nil
+		}
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			l.t.memory.taken(from) // forgets it
+		}
+		l.mu.Lock()
+		_, ok = l.linkOf(from)
+		l.mu.Unlock()
+	}
+	_ = in.udp.Close()
+	if !ok {
+		l.t.memory.setTaken(from, remembered{})
+	}
+	return nil, errNoLink
+}
+
+func (l *listener) keepOpen(ctx context.Context, in *inbound, far netip.AddrPort) {
+	for ctx.Err() == nil {
+		_ = in.s.WriteBatch([][]byte{l.t.udp.Unasked(in.secret)}, net.UDPAddrFromAddrPort(far))
+		select {
+		case <-ctx.Done():
+		case <-time.After(keepEvery + rand.N(keepEvery/2)): //nolint:gosec // timing spread, not a secret
+		}
 	}
 }
 
@@ -275,13 +400,14 @@ type udpLink interface {
 	transport.BatchWriter
 }
 
-// inboundLink closes the attempt's socket with itself.
+// inboundLink says when it was closed.
 type inboundLink struct {
 	udpLink
-	l transport.Listener
+	once   sync.Once
+	closed chan struct{}
 }
 
 func (l *inboundLink) Close() error {
-	_ = l.udpLink.Close()
-	return l.l.Close()
+	defer l.once.Do(func() { close(l.closed) })
+	return l.udpLink.Close()
 }

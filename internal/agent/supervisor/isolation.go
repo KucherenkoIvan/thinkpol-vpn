@@ -1,6 +1,10 @@
 package supervisor
 
-import "net/netip"
+import (
+	"net/netip"
+
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/learned"
+)
 
 // egressBlocked are destinations no space reaches through the root namespace unless
 // Options.EgressAllowed names them: what is never routed to the internet, the
@@ -24,36 +28,9 @@ var egressBlocked = []netip.Prefix{
 	netip.MustParsePrefix("ff00::/8"),
 }
 
-// egressNotWorthAllowing are the cloud metadata services (AWS's fd00:ec2::254,
-// Azure's 168.63.129.16, Alibaba's 100.100.100.200), whose credentials no space
-// should read by any route, and never-routable ranges. Each is also inside
-// egressBlocked.
-var egressNotWorthAllowing = []netip.Prefix{
-	netip.MustParsePrefix("0.0.0.0/8"),
-	netip.MustParsePrefix("100.100.100.200/32"),
-	netip.MustParsePrefix("168.63.129.16/32"),
-	netip.MustParsePrefix("240.0.0.0/4"),
-	netip.MustParsePrefix("fd00:ec2::254/128"),
-}
-
 // EgressNotWorthAllowing says whether the refusal hint must not suggest opening addr
 // with server.egress.private_prefixes. An operator may still allow it.
-func EgressNotWorthAllowing(addr netip.Addr) bool {
-	if addr.Zone() != "" {
-		// Before Unmap, which drops the zone.
-		return true
-	}
-	addr = addr.Unmap() // an IPv4-mapped form of one of these is the same address
-	if addr.IsLoopback() || addr.IsLinkLocalUnicast() || addr.IsMulticast() || addr.IsUnspecified() {
-		return true
-	}
-	for _, p := range egressNotWorthAllowing {
-		if p.Contains(addr) {
-			return true
-		}
-	}
-	return false
-}
+func EgressNotWorthAllowing(addr netip.Addr) bool { return learned.NeverAMachine(addr) }
 
 // EgressRefused says whether the egress refuses addr to the spaces. It doesn't cover
 // the transit ranges, which are refused besides these.

@@ -217,6 +217,10 @@ func newFixture(t testing.TB, servers, devices int) *fixture {
 				s.Peers = append(s.Peers, peer(o, viaEntries()))
 			}
 		}
+		s.Outside = Outside{
+			STUN:        []netip.AddrPort{netip.MustParseAddrPort("203.0.113.200:3478")},
+			NostrRelays: []NostrRelay{{URL: "wss://relay.example.net", Address: netip.MustParseAddrPort("203.0.113.201:443")}, {URL: "wss://example.net:444/nostr", Address: netip.MustParseAddrPort("203.0.113.201:444")}},
+		}
 		// Overlay names: devices' sections only.
 		s.SpaceName, s.Node.Name = "home", fmt.Sprintf("node-%d", d)
 		for i := range s.Peers {

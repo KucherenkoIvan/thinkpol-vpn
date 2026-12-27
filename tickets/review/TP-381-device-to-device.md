@@ -27,6 +27,8 @@ Two devices behind different routers, with different providers, open a direct wa
 - Two networks whose routers both pick a new port for every address, with none that opens one when asked: the servers carry the traffic.
 - Devices as relays or exits for each other.
 - A packet that crosses the notice by which a quiet link ends is lost and sent again.
+- Two devices that reach no server of the space don't meet at a meeting place (TP-380): a device never listens at one. The last way is all they have then, and only where the listening device can be reached without having sent anything: in one house, or behind a router that opened a port or lets strangers in.
+- Without a server only the traffic of the device that dials opens the link: the other's has no way to it.
 - Windows' firewall and the macOS application firewall may refuse the question a device is asked: list that device first, so that it dials, or allow thinkpol there ([windows.md](../../docs/design/windows.md#inbound-the-windows-firewall)).
 
 ## Done when
@@ -36,3 +38,4 @@ In the lab, two devices behind home routers of two providers talk directly, and 
 - 2026-12-27 created in backlog
 - 2026-12-27 backlog → in-progress, owner: agent-device-ways, branch: tp-381-device-to-device
 - 2026-12-27 in-progress → review. The device listed first dials; the other's traffic wakes it through the server, with no message of its own. A link ends after 3 minutes without traffic, the dialing end closing it. The map says which peers may sleep (`Peer.Sleeps`) rather than which are devices. Reviewed by two: a dial's own question kept a failing link awake, fixed; a device refuses the first address of its networks too; RR105 says the bound of each end. A closed link to another device is left out of the status. In the lab: two homes, one house, and LAN mode, each silent for 45 s once the link ended. Not checked: real Mac, Windows and phone, and their firewalls.
+- 2026-12-27 merged with TP-380. A listening device keeps the socket of a closed link for a day, as a server does, but sends nothing to hold its last way open, so a phone rests; the dialing end sends only while there is traffic. After a wake-up it asks through the tunnel first, and takes the last way if that fails. A handshake that has no way out wakes the link too: without a server that is all WireGuard sends once its session is over. No device is looked for at a meeting place.

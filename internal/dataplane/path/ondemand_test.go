@@ -43,7 +43,7 @@ func newPairOnDemand(t *testing.T, f *fabric) *pairOnDemand {
 	secret := f.accept("B", "A", transport.SpaceID{})
 	n := f.node("A")
 	n.table.Links = append(n.table.Links, path.Link{Node: id("B"), OnDemand: true, Endpoints: []path.Endpoint{{
-		Transport: memory.Name, Dialer: &asking{silenceable{f: f, from: "A", to: "B"}, func() { p.a.send(t, p.toB, "asked") }}, Address: "B",
+		Transport: memory.Name, Dialer: &asking{silenceable{f: f, from: "A", to: "B"}, func() { _ = p.a.Send([][]byte{wgMsg("asked")}, p.toB) }}, Address: "B",
 		Config: transport.DialConfig{Credential: secret},
 	}}})
 	n.Update(n.table)
@@ -104,6 +104,37 @@ func TestALinkOnDemandIsThereWhileThereIsTraffic(t *testing.T) {
 			})
 		})
 	}
+}
+
+// Without a first hop WireGuard has no session for long: its handshake is all there is
+// to see of the traffic.
+func TestAHandshakeWithNoWayOutWakesALinkOnDemand(t *testing.T) {
+	eachSemantics(t, func(t *testing.T, f *fabric) {
+		p := newPairOnDemand(t, f)
+		initiation := make([]byte, 148)
+		initiation[0] = 1
+		f.until("the relay's link is up", func() bool { return f.isUp("A", "S") })
+		p.a.sendWG(t, p.toB, initiation)
+		during(time.Minute, func() {})
+		if n := len(f.dials("A", "B")); n != 0 {
+			t.Fatalf("%d dials for a handshake by the relay", n)
+		}
+		f.silence("A", "S", true)
+		f.silence("S", "A", true)
+		f.until("the relay is gone", func() bool { return !f.isUp("A", "S") })
+		during(time.Minute, func() {})
+		if n := len(f.dials("A", "B")); n != 0 {
+			t.Fatalf("%d dials with nothing to say", n)
+		}
+		during(20*time.Second, func() { // as WireGuard does, over and over
+			if time.Now().Second()%5 == 0 {
+				_ = p.a.Send([][]byte{initiation}, p.toB)
+			}
+		})
+		if !p.linked() {
+			t.Fatal("no link for a handshake with no way out")
+		}
+	})
 }
 
 // The dials go on only while there is traffic, whether no way opens or the link dies.

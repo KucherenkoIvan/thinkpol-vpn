@@ -154,7 +154,7 @@ func startWorkerNode(t *testing.T, s *testSpace, reg *transport.Registry, tn *bl
 		base.tuning.path.Idle = idle
 	}
 	base.Namespace.BlobNet = blobs.Net{Listen: tn.Listen, Dial: tn.Dial}
-	dp := workerDataPlane(base, config, base.Log, worker.NewSeeds(), func(b []byte) error { handed <- b; return nil }, newP2PLinks(nil))
+	dp := workerDataPlane(base, config, base.Log, worker.NewSeeds(), func(b []byte) error { handed <- b; return nil }, testWays())
 	dp.Map, dp.Maps, dp.Inbound = s.verified(t, version), a.maps, DirectInbound(reg)
 	a.run(t, dp)
 	return a

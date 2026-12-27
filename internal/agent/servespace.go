@@ -30,8 +30,8 @@ func serveSpace(log *slog.Logger, base DataPlane) worker.Serve {
 		if err != nil || m == nil {
 			return err
 		}
-		ways := workerP2PLinks(log, s.AllowP2P)
-		reg, err := base.Namespace.Transports(TransportOptions{Options: first.TransportOptions, P2P: ways.options, Log: log})
+		ways := workerP2PLinks(first.Keys.WireGuard, log, s)
+		reg, err := base.Namespace.Transports(TransportOptions{Options: first.TransportOptions, P2P: ways.transport, Log: log})
 		if err != nil {
 			return err
 		}
@@ -60,6 +60,7 @@ func serveSpace(log *slog.Logger, base DataPlane) worker.Serve {
 		go followCounters(ctx, s, &counters)
 
 		go answerReports(ctx, s, base.report, log)
+		go ways.listenWhileMissing(ctx)
 		go followPrograms(ctx, s.Programs, attachedPrograms{reg}, log)
 
 		dp := workerDataPlane(base, first, log, seeds, s.HandMap, ways)
@@ -214,7 +215,7 @@ func workerDataPlane(base DataPlane, first WorkerConfig, log *slog.Logger, seeds
 	bo := base.tuning.blobOptions
 	bo.Store, bo.Log, bo.Limits.MaxHeld = seedStore{seeds}, log, blobs.ServerMaxHeldSize
 	bo.TakeMap = takeMap
-	bo.Answers = []blobs.Answer{blobs.AnswerBlobs, blobs.AnswerMaps, blobs.AnswerNews, blobs.AnswerP2P(ways.answer)}
+	bo.Answers = []blobs.Answer{blobs.AnswerBlobs, blobs.AnswerMaps, blobs.AnswerNews, blobs.AnswerP2P(ways.answerAsked)}
 	dp.p2p = ways
 	dp.Blobs, dp.ServeBlobs = blobs.NewOnNet(bo, base.Namespace.BlobNet), true
 	dp.DNS, dp.DNSUpstreams, dp.exitInterface = first.DNS, first.DNSUpstreams, first.ExitInterface

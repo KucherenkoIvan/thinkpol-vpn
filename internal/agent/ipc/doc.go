@@ -39,6 +39,8 @@
 //	worker → supervisor  Map     (a sealed memfd attached) a newer map a peer handed over, for the supervisor to check
 //	worker → supervisor  P2P     (JSON P2P) an address learned from a peer that the worker wants to send to, or gives back
 //	supervisor → worker  P2P     (JSON P2P) after each it wants: granted, or why not
+//	supervisor → worker  Kept    (JSON, the worker's own) once, before the first Config: what it sent the last time
+//	worker → supervisor  Kept    (JSON, the worker's own) whenever it changes
 //	supervisor → worker  Stop    (empty) shut down and exit 0
 //
 // The data socket carries only Datagrams messages, both ways: one or more

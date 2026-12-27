@@ -1,4 +1,7 @@
-package p2p
+// Package upnp is p2p's router port by UPnP IGD: SSDP, a description in XML, SOAP
+// requests. Anyone on the network can answer SSDP, so only what is at the gateway's own
+// address is believed.
+package upnp
 
 import (
 	"bufio"
@@ -15,7 +18,10 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
+
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/p2p"
 )
 
 const (
@@ -28,9 +34,6 @@ const (
 	maxRouterAnswer = 256 << 10
 )
 
-// router asks the machine's router for a port, by UPnP IGD: SSDP, a description in
-// XML, SOAP requests. Anyone on the network can answer SSDP, so only what is at the
-// gateway's own address is believed.
 type router struct {
 	listen func(ctx context.Context) (*net.UDPConn, error)
 	client *http.Client
@@ -38,7 +41,7 @@ type router struct {
 	ssdp   []netip.AddrPort // the multicast address, and the gateway's own if its Addr is unset
 
 	mu     sync.Mutex
-	of     Network
+	of     p2p.Network
 	found  *gateway
 	missed time.Time // when of's router was last looked for in vain
 }
@@ -48,10 +51,15 @@ type gateway struct {
 	service string // its type
 }
 
-func newRouter(o Options) *router {
-	d := net.Dialer{Control: o.Control}
+// New's sockets come from listen, and its connections go through control.
+func New(listen func(ctx context.Context) (*net.UDPConn, error), control func(network, address string, c syscall.RawConn) error, log *slog.Logger) p2p.Router {
+	return newRouter(listen, control, log)
+}
+
+func newRouter(listen func(ctx context.Context) (*net.UDPConn, error), control func(network, address string, c syscall.RawConn) error, log *slog.Logger) *router {
+	d := net.Dialer{Control: control}
 	return &router{
-		listen: o.Listen, log: o.Log,
+		listen: listen, log: log,
 		ssdp: []netip.AddrPort{netip.AddrPortFrom(netip.Addr{}, 1900), netip.MustParseAddrPort("239.255.255.250:1900")},
 		client: &http.Client{
 			Transport:     &http.Transport{DialContext: d.DialContext, DisableKeepAlives: true, MaxResponseHeaderBytes: 16 << 10},
@@ -60,9 +68,7 @@ func newRouter(o Options) *router {
 	}
 }
 
-// open returns the outside address of s's port, as the router says it, or the zero
-// AddrPort. The router lets everyone in there until s is closed.
-func (r *router) open(ctx context.Context, s *socket, n Network) netip.AddrPort {
+func (r *router) Open(ctx, life context.Context, n p2p.Network, port uint16) netip.AddrPort {
 	if !n.Gateway.Is4() || !n.Local.Is4() {
 		return netip.AddrPort{}
 	}
@@ -72,7 +78,7 @@ func (r *router) open(ctx context.Context, s *socket, n Network) netip.AddrPort 
 	if g == nil {
 		return netip.AddrPort{}
 	}
-	m := mapping{r: r, g: g, local: n.Local, port: s.port(), lease: lease}
+	m := mapping{r: r, g: g, local: n.Local, port: port, lease: lease}
 	outside, err := m.outside(ctx)
 	if err == nil {
 		err = m.add(ctx)
@@ -80,7 +86,7 @@ func (r *router) open(ctx context.Context, s *socket, n Network) netip.AddrPort 
 	refused := errors.As(err, new(refusal))
 	// Without an answer the port may be open all the same.
 	if m.tried && !refused {
-		go m.keep(s.ctx)
+		go m.keep(life)
 	}
 	if err != nil {
 		if !refused {
@@ -102,7 +108,7 @@ func (r *router) forget(g *gateway) {
 }
 
 // find remembers its answer while the network is the same.
-func (r *router) find(ctx context.Context, n Network) *gateway {
+func (r *router) find(ctx context.Context, n p2p.Network) *gateway {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.of == n && (r.found != nil || time.Since(r.missed) < missFor) {
@@ -164,7 +170,7 @@ func atGateway(base *url.URL, ref string, at netip.Addr) (*url.URL, error) {
 		u = base.ResolveReference(u)
 	}
 	if ip, err := netip.ParseAddr(u.Hostname()); err != nil || ip != at || u.Scheme != "http" {
-		return nil, fmt.Errorf("p2p: %q isn't at the gateway", ref)
+		return nil, fmt.Errorf("upnp: %q isn't at the gateway", ref)
 	}
 	return u, nil
 }
@@ -207,14 +213,14 @@ func (r *router) describe(ctx context.Context, location *url.URL, at netip.Addr)
 			}
 		}
 	}
-	return nil, errors.New("p2p: the gateway opens no ports")
+	return nil, errors.New("upnp: the gateway opens no ports")
 }
 
 // refusal is an answer that says no, with UPnP's error code or 0.
 type refusal struct{ status, code int }
 
 func (e refusal) Error() string {
-	return fmt.Sprintf("p2p: the router refused: HTTP %d, UPnP error %d", e.status, e.code)
+	return fmt.Sprintf("upnp: the router refused: HTTP %d, UPnP error %d", e.status, e.code)
 }
 
 const onlyPermanent = 725 // OnlyPermanentLeasesSupported

@@ -117,6 +117,30 @@ func TestNeighborsListAnUnansweredDialPastTheDialTimeout(t *testing.T) {
 	})
 }
 
+// patient's dials take most of the time it says they may.
+type patient struct{ f *fabric }
+
+func (patient) DialTimeout() time.Duration { return 4 * path.DefaultDialTimeout }
+
+func (d patient) Dial(ctx context.Context, endpoint string, cfg transport.DialConfig) (transport.Link, error) {
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-time.After(3 * path.DefaultDialTimeout):
+	}
+	return d.f.tr.Dial(ctx, endpoint, cfg)
+}
+
+func TestASlowDialerHasItsOwnTime(t *testing.T) {
+	eachSemantics(t, func(t *testing.T, f *fabric) {
+		began := time.Now()
+		waitUpOnce(t, f, dialB(f, patient{f}))
+		if took := time.Since(began); took > 4*path.DefaultDialTimeout {
+			t.Errorf("up after %v: not by the first dial", took)
+		}
+	})
+}
+
 // A neighbor's UpSince is when its link came up, on the node's clock, and
 // stays there as the clock moves on: a reader compares it with other
 // instants instead of subtracting UpFor from a clock reading of its own,

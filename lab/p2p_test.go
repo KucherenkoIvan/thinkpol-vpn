@@ -17,7 +17,8 @@ const (
 	netHome = "home"
 
 	homeRouterA = "home-router-a" // device-a's
-	homeRouterB = "home-router-b" // the other end's
+	homeRouterB = "home-router-b" // server-2's
+	elsewhere   = "elsewhere"     // where device-a moves: another router, of the same provider
 )
 
 // TestAP2PLinkBetweenHomes: device-a and server-2 (lab/maps/p2p.yaml) are each
@@ -39,6 +40,8 @@ func TestAP2PLinkBetweenHomes(t *testing.T) {
 	}
 }
 
+var homeServer = lab.NodeSpec{Name: lab.Server2, Networks: []string{netHome}, Gateway: homeRouterB, Forward: true}
+
 // homes: the providers' and the home routers do NAT. other is what device-a reaches.
 func homes(t *testing.T, oneProvider bool, other lab.NodeSpec) *lab.Lab {
 	t.Helper()
@@ -49,6 +52,7 @@ func homes(t *testing.T, oneProvider bool, other lab.NodeSpec) *lab.Lab {
 		Nodes: []lab.NodeSpec{
 			{Name: providerA, Networks: []string{lab.NetServers, providerA}, Forward: true},
 			{Name: homeRouterA, Networks: []string{providerA, lab.NetDevices}, Gateway: providerA, Forward: true},
+			{Name: elsewhere, Networks: []string{providerA, lab.NetDevices}, Gateway: providerA, Forward: true},
 			{Name: lab.DeviceA, Networks: []string{lab.NetDevices}, Gateway: homeRouterA},
 			other,
 			{Name: lab.Server1, Networks: []string{lab.NetServers}, Forward: true},
@@ -61,7 +65,7 @@ func homes(t *testing.T, oneProvider bool, other lab.NodeSpec) *lab.Lab {
 		topo = topo.WithNetworks(lab.Network{Name: providerB}).With(lab.NodeSpec{Name: providerB, Networks: []string{lab.NetServers, providerB}, Forward: true})
 	}
 	l := lab.Start(t, topo.With(lab.NodeSpec{Name: homeRouterB, Networks: []string{behindB, netHome}, Gateway: behindB, Forward: true}))
-	for router, outside := range map[string]string{providerA: lab.NetServers, behindB: lab.NetServers, homeRouterA: providerA, homeRouterB: behindB} {
+	for router, outside := range map[string]string{providerA: lab.NetServers, behindB: lab.NetServers, homeRouterA: providerA, elsewhere: providerA, homeRouterB: behindB} {
 		n := l.Node(router)
 		n.MustExec(t, "nft", fmt.Sprintf(`table inet nat {
 			chain out { type nat hook postrouting priority 100; oifname %[1]s masquerade; }
@@ -98,7 +102,7 @@ http {
 }
 
 func p2pLinkBetweenHomes(t *testing.T, oneProvider bool) {
-	l := homes(t, oneProvider, lab.NodeSpec{Name: lab.Server2, Networks: []string{netHome}, Gateway: homeRouterB, Forward: true})
+	l := homes(t, oneProvider, homeServer)
 	routerA, routerB := l.Node(homeRouterA), l.Node(homeRouterB)
 	dev, relay, home, inet := l.Node(lab.DeviceA), l.Node(lab.Server1), l.Node(lab.Server2), l.Node(lab.Internet)
 	relay4, site := relay.IPv4(lab.NetServers), inet.IPv4(lab.NetServers)
@@ -237,7 +241,8 @@ func leaked(packets []lab.Packet, network string, to netip.AddrPort) (n int) {
 // each other without the server, from two homes or in one, with the kill switch on, and
 // where the space routes nothing but its own network. Traffic goes
 // through the server at once and by the link once that is up; a while after the last of
-// it they send each other nothing. Cut, the traffic is the server's.
+// it they send each other nothing, and in one house find each other again without
+// the server. Cut, the traffic is the server's.
 func TestAP2PLinkBetweenDevices(t *testing.T) {
 	t.Parallel()
 	for name, k := range map[string]twoDevices{
@@ -320,6 +325,9 @@ func (k *twoDevices) run(t *testing.T) {
 	}
 
 	k.fallsSilent(t, past)
+	if k.house {
+		k.meetWithoutTheServer(t, l, b4)
+	}
 	k.answersAtOnce(t, k.a, b4)
 	lab.Eventually(t, 90*time.Second, linked)
 
@@ -358,6 +366,21 @@ func (k *twoDevices) answersAtOnce(t *testing.T, from *lab.Node, to netip.Addr) 
 	res, err := execResult(from, 30*time.Second, "ping", "-c", "20", "-i", "0.2", "-W", "2", to.String())
 	if _, n, perr := pingReceived(res.Stdout); perr != nil || n < 15 {
 		t.Errorf("%d of 20 pings from %s answered while the link opened: %v, %v\n%s", n, from.Name, err, perr, res.Stdout)
+	}
+}
+
+// meetWithoutTheServer: the link was closed and each device forgot its session with the
+// other, but not the last way.
+func (k *twoDevices) meetWithoutTheServer(t *testing.T, l *lab.Lab, b4 netip.Addr) {
+	t.Helper()
+	goneServer(t, l)
+	gone := time.Now()
+	reaches(t, k.a, b4, time.Minute)
+	t.Logf("device-b is reached %v after the server went", time.Since(gone))
+	waitStatus(t, k.a, activeLink("p2p"))
+	k.relay.MustExec(t, "nft", "delete table inet gone")
+	for _, n := range []*lab.Node{k.a, k.b} {
+		waitStatusFor(t, n, 2*time.Minute, nil, reach(1, 1), health("ok"))
 	}
 }
 

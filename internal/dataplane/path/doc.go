@@ -326,7 +326,8 @@
 //
 // A link to a machine that may sleep ([Link.OnDemand]) is there only while there is
 // something to say. Its loop waits for traffic with the neighbor: a WireGuard message
-// with a packet in it, either way and through any first hop. What
+// with a packet in it, either way and through any first hop, or a handshake that no
+// first hop is there for. What
 // wakes the loop doesn't wait for it, but goes by the hops that work, and moves over
 // like to any earlier hop ("Paths"). So the far end's traffic opens the link as this
 // end's does, and nothing needs to be sent to ask for it. After 3 minutes without

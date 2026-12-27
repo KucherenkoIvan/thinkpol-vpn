@@ -109,7 +109,8 @@ func (n *Node) startDial(to Link, before *dialLoop) *dialLoop {
 	return d
 }
 
-// sawTraffic: WireGuard messages with a packet in them went to peer or came from it.
+// sawTraffic: WireGuard messages with a packet in them went to peer or came from it, or
+// no way was left for one that asks for an answer.
 func (n *Node) sawTraffic(peer NodeID, now int64) {
 	d := (*n.onDemand.Load())[peer]
 	if d == nil {
@@ -224,7 +225,11 @@ func (d *dialLoop) open(ctx context.Context, i int) (*link, error) {
 
 func (d *dialLoop) dial(ctx context.Context, i int, cfg transport.DialConfig) (*link, error) {
 	n, ep := d.node, d.endpoints[i]
-	dctx, cancel := context.WithTimeout(ctx, n.dialTimeout(ep.Transport))
+	limit := n.dialTimeout(ep.Transport)
+	if s, ok := ep.Dialer.(transport.SlowDialer); ok {
+		limit = max(limit, s.DialTimeout())
+	}
+	dctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	tl, err := ep.Dialer.Dial(dctx, ep.Address, cfg)
 	if err != nil {
