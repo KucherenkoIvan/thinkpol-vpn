@@ -26,7 +26,9 @@ func TestALinkReachesAContainerOnTheSameComputer(t *testing.T) {
 			t.Fatalf("%v: %s", err, out)
 		}
 	}
-	t.Cleanup(func() { sh("ip netns del tp399-host; ip netns del tp399-server") })
+	for _, name := range []string{"tp399-host", "tp399-server"} {
+		t.Cleanup(func() { _ = exec.Command("ip", "netns", "del", name).Run() })
+	}
 	sh(`ip netns add tp399-host
 ip netns add tp399-server
 host="ip -n tp399-host" server="ip -n tp399-server"

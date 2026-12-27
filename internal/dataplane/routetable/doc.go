@@ -144,7 +144,8 @@
 //
 // The agent binds a device's links to the interface [netcfg.PhysicalRoute] picks,
 // another VPN's only where there is no other way; on Linux with [RouteScopeOverlay]
-// alone, where no rule looks at the mark.
+// alone, where no rule looks at the mark, and not to an address of the computer itself:
+// a bound socket doesn't reach a container's published port.
 //
 // The transports' sockets carry the mark on Linux ([SocketControl]:
 // SO_MARK, which needs CAP_NET_ADMIN, set by the transport adapter through
