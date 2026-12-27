@@ -8,8 +8,8 @@ repo: thinkpol-vpn
 size: L
 depends_on: [TP-384]
 refs: [docs/design/configuration.md#the-space-directory, docs/design/control-plane.md#a-device-joins-by-a-link]
-owner: ""
-branch: ""
+owner: agent-tp-385
+branch: tp-385-choices-joining-folder
 ---
 
 ## Goal
@@ -29,3 +29,4 @@ Nothing outside `adapters/folder` opens a file of the space or changes one of it
 ## Log
 - 2026-12-27 created in backlog
 - 2026-12-27 rewritten to the plan the owner approved (go-kernel's layout for the agent, step by step)
+- 2026-12-28 backlog → in-progress — owner: agent-tp-385, branch: tp-385-choices-joining-folder
