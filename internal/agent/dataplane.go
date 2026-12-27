@@ -1037,6 +1037,7 @@ type listenerSet struct {
 
 type served struct {
 	l      transport.Listener
+	log    *slog.Logger
 	closed atomic.Bool // by the set
 	// failed is set, before done closes, when Serve ended on its own.
 	failed bool
@@ -1069,7 +1070,7 @@ func (ls *listenerSet) reconcile(ctx context.Context, want []Listener) {
 			_ = s.l.Close()
 			<-s.done
 			delete(ls.serving, key)
-			ls.log.Info("listener closed", "listener", key)
+			s.log.Info("listener closed")
 		}
 	}
 	for key := range ls.retryAt {
@@ -1084,23 +1085,24 @@ func (ls *listenerSet) reconcile(ctx context.Context, want []Listener) {
 		if at, ok := ls.retryAt[l.Key]; ok && now.Before(at) {
 			continue
 		}
+		log := ls.log.With("transport", l.Transport, "address", l.Address)
 		lst, err := l.Open(ctx, ls.peers(l.Transport))
 		if err != nil {
 			ls.retryAt[l.Key] = now.Add(ls.retryAfter)
-			ls.log.Warn("opening a listener failed, retrying", "listener", l.Key, "in", ls.retryAfter, "err", err)
+			log.Warn("opening a listener failed, retrying", "in", ls.retryAfter, "err", err)
 			continue
 		}
 		delete(ls.retryAt, l.Key)
-		s := &served{l: lst, done: make(chan struct{})}
+		s := &served{l: lst, log: log, done: make(chan struct{})}
 		ls.serving[l.Key] = s
-		ls.log.Info("listening", "listener", l.Key, "address", lst.Addr())
+		log.Info("listening")
 		go func() {
 			err := ls.serve(l.Transport, lst)
 			// Decide, then mark done, then signal: reconcile sees a stopped
 			// listener only once done is closed.
 			s.failed = !s.closed.Load() && !isClosed(l.Done)
 			if s.failed {
-				ls.log.Warn("listener stopped, reopening", "listener", l.Key, "in", ls.retryAfter, "err", err)
+				log.Warn("listener stopped, reopening", "in", ls.retryAfter, "err", err)
 			}
 			close(s.done)
 			if s.failed {

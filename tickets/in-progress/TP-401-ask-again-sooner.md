@@ -31,3 +31,4 @@ A test has the far end refuse for an hour and then take the question: the link i
 ## Log
 - 2026-12-27 created in backlog
 - 2026-12-27 backlog → in-progress — owner: author-tp-401, branch: tp-401-ask-again-sooner; TP-383 is still open: the dependency was only about the same files
+- 2026-12-27 added on the orchestrator's word: a listener's log lines have its transport and address, no longer its key, which has the settings in it, a private key or password included
