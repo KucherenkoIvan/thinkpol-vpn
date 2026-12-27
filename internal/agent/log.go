@@ -2,10 +2,8 @@ package agent
 
 import (
 	"bytes"
-	"fmt"
 	"io"
 	"log/slog"
-	"strings"
 	"sync"
 	"unicode/utf8"
 
@@ -29,7 +27,7 @@ type Logs struct {
 }
 
 func NewLogs(level string, stderr io.Writer) (Logs, error) {
-	lvl, err := ParseLevel(level)
+	lvl, err := observability.ParseLevel(level)
 	if err != nil {
 		return Logs{}, err
 	}
@@ -41,20 +39,6 @@ func NewLogs(level string, stderr io.Writer) (Logs, error) {
 		return Logs{}, err
 	}
 	return Logs{Logger: logger, Ring: ring, out: out}, nil
-}
-
-func ParseLevel(s string) (slog.Level, error) {
-	switch strings.ToLower(s) {
-	case "debug":
-		return slog.LevelDebug, nil
-	case "info", "":
-		return slog.LevelInfo, nil
-	case "warn":
-		return slog.LevelWarn, nil
-	case "error":
-		return slog.LevelError, nil
-	}
-	return 0, fmt.Errorf("log level %q: want debug, info, warn or error", s)
 }
 
 type workerOutput struct {

@@ -142,7 +142,7 @@ func TestUpRoutesItsLog(t *testing.T) {
 	t.Run("grpc's log", func(t *testing.T) {
 		var out bytes.Buffer
 		up(t, &out)
-		if !strings.Contains(out.String(), "a grpc failure") || !strings.Contains(out.String(), "component=grpc") {
+		if !strings.Contains(out.String(), "a grpc failure") || !strings.Contains(out.String(), "library=grpc") {
 			t.Fatalf("log:\n%s", out.String())
 		}
 	})

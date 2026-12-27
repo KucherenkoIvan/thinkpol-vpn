@@ -119,7 +119,7 @@
 // stderr and to an in-memory [logring.Ring] of [LogRingSize], at the
 // node's own level ([Config.LogLevel]: config.json's log_level or
 // -log-level), never go-kernel's LOG_LEVEL. grpc's own log joins it
-// (localapi.RouteGRPCLog) instead of going to stderr. The agent writes it
+// (grpckit.SetGRPCLogger) instead of going to stderr. The agent writes it
 // to no file (PRD S2): under a device's service stderr is the crash trace
 // and the log goes only to the ring ([CrashTrace.LogOutput]), as it does
 // under `up -service` whenever stderr is any other regular file. Under
@@ -167,8 +167,7 @@
 // warns of a crash-trace it finds in its data directory otherwise. A
 // device that detaches (a file it couldn't empty) makes the file anew,
 // root's 0600, so its manager's next start doesn't create it with its
-// own mode. grpc's fatal errors are written to stderr
-// as well as the log, so the trace says why the agent exited.
+// own mode.
 // A stderr that isn't the file (a terminal, the journal, a server's
 // service) leaves it alone, and the log goes to stderr as ever. It survives a
 // reboot, unlike the runtime directory (/run on Linux), so a crash just
