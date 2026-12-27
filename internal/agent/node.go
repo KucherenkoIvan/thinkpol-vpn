@@ -644,7 +644,7 @@ func (n *Node) run(ctx context.Context, reg *transport.Registry, maps chan []byt
 		p2p:                n.p2p,
 	}
 	chosen := n.settings()
-	dp.Rules, dp.TransportChoices, dp.RouteScope = chosen.Rules, chosen.Transports, chosen.RouteScope
+	dp.Rules, dp.Transports, dp.RouteScope = chosen.Rules, chosen.Transports, chosen.RouteScope
 	dp.tuning = n.tuning
 	return n.ended(RunDataPlane(ctx, dp))
 }
