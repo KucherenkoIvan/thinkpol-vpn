@@ -149,7 +149,11 @@ func (d *dialLoop) open(ctx context.Context, i int) (*link, error) {
 
 func (d *dialLoop) dial(ctx context.Context, i int, cfg transport.DialConfig) (*link, error) {
 	n, ep := d.node, d.endpoints[i]
-	dctx, cancel := context.WithTimeout(ctx, n.dialTimeout(ep.Transport))
+	limit := n.dialTimeout(ep.Transport)
+	if s, ok := ep.Dialer.(transport.SlowDialer); ok {
+		limit = max(limit, s.DialTimeout())
+	}
+	dctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	tl, err := ep.Dialer.Dial(dctx, ep.Address, cfg)
 	if err != nil {

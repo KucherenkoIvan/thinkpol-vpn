@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -48,10 +49,15 @@ type gateway struct {
 	service string // its type
 }
 
-func newRouter(o Options) *router {
-	d := net.Dialer{Control: o.Control}
+// NewRouter's sockets come from listen, and its connections go through control.
+func NewRouter(listen func(ctx context.Context) (*net.UDPConn, error), control func(network, address string, c syscall.RawConn) error, log *slog.Logger) Router {
+	return newRouter(listen, control, log)
+}
+
+func newRouter(listen func(ctx context.Context) (*net.UDPConn, error), control func(network, address string, c syscall.RawConn) error, log *slog.Logger) *router {
+	d := net.Dialer{Control: control}
 	return &router{
-		listen: o.Listen, log: o.Log,
+		listen: listen, log: log,
 		ssdp: []netip.AddrPort{netip.AddrPortFrom(netip.Addr{}, 1900), netip.MustParseAddrPort("239.255.255.250:1900")},
 		client: &http.Client{
 			Transport:     &http.Transport{DialContext: d.DialContext, DisableKeepAlives: true, MaxResponseHeaderBytes: 16 << 10},
@@ -60,9 +66,7 @@ func newRouter(o Options) *router {
 	}
 }
 
-// open returns the outside address of s's port, as the router says it, or the zero
-// AddrPort. The router lets everyone in there until s is closed.
-func (r *router) open(ctx context.Context, s *socket, n Network) netip.AddrPort {
+func (r *router) Open(ctx, life context.Context, n Network, port uint16) netip.AddrPort {
 	if !n.Gateway.Is4() || !n.Local.Is4() {
 		return netip.AddrPort{}
 	}
@@ -72,7 +76,7 @@ func (r *router) open(ctx context.Context, s *socket, n Network) netip.AddrPort 
 	if g == nil {
 		return netip.AddrPort{}
 	}
-	m := mapping{r: r, g: g, local: n.Local, port: s.port(), lease: lease}
+	m := mapping{r: r, g: g, local: n.Local, port: port, lease: lease}
 	outside, err := m.outside(ctx)
 	if err == nil {
 		err = m.add(ctx)
@@ -80,7 +84,7 @@ func (r *router) open(ctx context.Context, s *socket, n Network) netip.AddrPort 
 	refused := errors.As(err, new(refusal))
 	// Without an answer the port may be open all the same.
 	if m.tried && !refused {
-		go m.keep(s.ctx)
+		go m.keep(life)
 	}
 	if err != nil {
 		if !refused {

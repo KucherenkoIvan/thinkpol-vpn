@@ -8,22 +8,19 @@ import (
 	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/udp"
 )
 
 const (
-	maxObservers = 3
+	maxObservers = 3 // asked at once
 	askTimes     = 3
 	askEvery     = 300 * time.Millisecond
 )
 
-// observing is the question to our own servers: how do you see this socket? It is
-// also the camouflage of the far end's listener, which passes on what isn't its
-// link's.
+// observing asks how others see an attempt's socket. It is also the camouflage of the
+// far end's listener, which passes on what isn't its link's.
 type observing struct {
 	transport.Drop
-	askers []*udp.Asker
-	at     []netip.AddrPort
+	groups [][]Observer
 	seen   chan netip.AddrPort
 }
 
@@ -32,11 +29,9 @@ func (t *Transport) newObserving() *observing {
 	if t.o.Observers == nil {
 		return o
 	}
-	for _, ob := range t.o.Observers() {
-		at, err := netip.ParseAddrPort(ob.Address)
-		if err == nil && at.Addr().Unmap().Is4() && len(o.askers) < maxObservers {
-			o.askers = append(o.askers, t.udp.NewAsker(ob.Config.Credential))
-			o.at = append(o.at, netip.AddrPortFrom(at.Addr().Unmap(), at.Port()))
+	for _, g := range t.o.Observers() {
+		if g = slices.DeleteFunc(g, func(ob Observer) bool { return !ob.At().Addr().Is4() }); len(g) > 0 {
+			o.groups = append(o.groups, g)
 		}
 	}
 	return o
@@ -44,43 +39,51 @@ func (t *Transport) newObserving() *observing {
 
 // Datagram takes an observer's answer; anything else is a stranger's.
 func (o *observing) Datagram(d []byte, _ net.Addr) {
-	for _, a := range o.askers {
-		if to, seen, _ := a.Answer(d); to.IsValid() {
-			select {
-			case o.seen <- seen:
-			default: // one is enough
+	for _, g := range o.groups {
+		for _, ob := range g {
+			if seen, ok := ob.Answer(d); ok {
+				select {
+				case o.seen <- seen:
+				default: // one is enough
+				}
+				return
 			}
-			return
 		}
 	}
 }
 
-func (o *observing) ask(ctx context.Context, s *socket) (netip.AddrPort, bool) {
-	if len(o.askers) == 0 {
-		return netip.AddrPort{}, false
-	}
-	for range askTimes {
-		for i, a := range o.askers {
-			// Not one of the far end's addresses: past Allow.
-			_ = s.BatchConn.WriteBatch([][]byte{a.Question(o.at[i])}, net.UDPAddrFromAddrPort(o.at[i]))
+func (o *observing) ask(ctx context.Context, s *socket) netip.AddrPort {
+	for _, g := range o.groups {
+		for i := range askTimes {
+			for j := range min(len(g), maxObservers) {
+				ob := g[(i*maxObservers+j)%len(g)]
+				// Not one of the far end's addresses: past Allow.
+				_ = s.BatchConn.WriteBatch([][]byte{ob.Question()}, net.UDPAddrFromAddrPort(ob.At()))
+			}
+			select {
+			case seen := <-o.seen:
+				return seen
+			case <-ctx.Done():
+				return netip.AddrPort{}
+			case <-time.After(askEvery):
+			}
 		}
-		select {
-		case seen := <-o.seen:
-			return seen, true
-		case <-ctx.Done():
-			return netip.AddrPort{}, false
-		case <-time.After(askEvery):
-		}
 	}
-	return netip.AddrPort{}, false
+	return netip.AddrPort{}
 }
 
 // gather returns the addresses the socket may be reached at.
 func (t *Transport) gather(ctx context.Context, s *socket, o *observing) []netip.AddrPort {
 	n := t.o.Network()
 	mapped := make(chan netip.AddrPort, 1)
-	go func() { mapped <- t.mapPort(ctx, s, n) }()
-	seen, _ := o.ask(ctx, s)
+	go func() {
+		if t.o.Router == nil {
+			mapped <- netip.AddrPort{}
+			return
+		}
+		mapped <- t.o.Router.Open(ctx, s.ctx, n, s.port())
+	}()
+	seen := o.ask(ctx, s)
 	return offered([]netip.AddrPort{seen, <-mapped, netip.AddrPortFrom(n.Local, s.port())})
 }
 

@@ -35,8 +35,8 @@ type socket struct {
 	closed   bool
 }
 
-func (t *Transport) newSocket(ctx context.Context) (*socket, error) {
-	pc, err := t.open(ctx)
+func (t *Transport) newSocket(ctx context.Context, port uint16) (*socket, error) {
+	pc, err := t.o.Listen(ctx, port)
 	if err != nil {
 		return nil, fmt.Errorf("direct: a socket: %w", err)
 	}

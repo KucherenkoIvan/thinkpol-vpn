@@ -5,6 +5,7 @@ import (
 	"encoding/xml"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/bubble"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 )
 
 // fakeRouter is a UPnP router at 127.0.0.1.
@@ -134,10 +136,13 @@ func listenLoopback(context.Context) (*net.UDPConn, error) {
 var loopbackNetwork = Network{Local: netip.MustParseAddr("127.0.0.1"), Gateway: netip.MustParseAddr("127.0.0.1")}
 
 func (f *fakeRouter) asker(t *testing.T) (*router, *socket) {
-	tr := New(Options{Listen: listenLoopback})
-	r := newRouter(tr.o)
+	tr := New(Options{Listen: func(ctx context.Context, _ uint16) (transport.BatchConn, error) {
+		c, err := listenLoopback(ctx)
+		return transport.NewBatchConn(c), err
+	}})
+	r := newRouter(listenLoopback, nil, tr.o.Log)
 	r.ssdp = []netip.AddrPort{f.ssdp.LocalAddr().(*net.UDPAddr).AddrPort()}
-	s, err := tr.newSocket(context.Background())
+	s, err := tr.newSocket(context.Background(), 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -166,7 +171,7 @@ func TestTheRouterOpensAPort(t *testing.T) {
 			f := newFakeRouter(t)
 			f.onlyPermanent = permanent
 			r, s := f.asker(t)
-			got := r.open(context.Background(), s, loopbackNetwork)
+			got := r.Open(context.Background(), s.ctx, loopbackNetwork, s.port())
 			if want := netip.AddrPortFrom(netip.MustParseAddr("100.64.7.7"), s.port()); got != want {
 				t.Fatalf("got %v, want %v", got, want)
 			}
@@ -208,7 +213,7 @@ func TestARouterNotBelieved(t *testing.T) {
 			r, s := f.asker(t)
 			r.client.Transport = onlyLoopback{t, r.client.Transport}
 			for range 2 {
-				if got := r.open(context.Background(), s, n); got.IsValid() {
+				if got := r.Open(context.Background(), s.ctx, n, s.port()); got.IsValid() {
 					t.Fatalf("got %v", got)
 				}
 			}
@@ -252,7 +257,7 @@ func (f *fakeRouter) inBubble(t *testing.T) (*router, *socket) {
 	_, internet := newWorld(t)
 	s := &socket{BatchConn: internet.listen("192.0.2.9", nil)}
 	s.ctx, s.cancel = context.WithCancel(context.Background())
-	r := newRouter(New(Options{}).o)
+	r := newRouter(nil, nil, slog.New(slog.DiscardHandler))
 	r.client = &http.Client{Transport: inMemory{f}}
 	r.of, r.found = loopbackNetwork, &gateway{control: "http://127.0.0.1/control", service: "x:1"}
 	return r, s
@@ -262,7 +267,7 @@ func TestAnOpenPortIsRenewed(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := &fakeRouter{}
 		r, s := f.inBubble(t)
-		if got := r.open(context.Background(), s, loopbackNetwork); !got.IsValid() {
+		if got := r.Open(context.Background(), s.ctx, loopbackNetwork, s.port()); !got.IsValid() {
 			t.Fatal("no port")
 		}
 		f.next(t, "GetExternalIPAddress")
@@ -291,10 +296,10 @@ func TestARouterThatStopsAnsweringIsLookedForAgain(t *testing.T) {
 	f := newFakeRouter(t)
 	r, s := f.asker(t)
 	r.of, r.found = loopbackNetwork, &gateway{control: "http://127.0.0.1:1/control", service: "x:1"}
-	if got := r.open(context.Background(), s, loopbackNetwork); got.IsValid() {
+	if got := r.Open(context.Background(), s.ctx, loopbackNetwork, s.port()); got.IsValid() {
 		t.Fatalf("got %v", got)
 	}
-	if got := r.open(context.Background(), s, loopbackNetwork); !got.IsValid() {
+	if got := r.Open(context.Background(), s.ctx, loopbackNetwork, s.port()); !got.IsValid() {
 		t.Error("not found again")
 	}
 }
@@ -320,7 +325,7 @@ func TestAPortTakenAtTheRouter(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := &fakeRouter{conflict: true}
 		r, s := f.inBubble(t)
-		if got := r.open(context.Background(), s, loopbackNetwork); got.IsValid() {
+		if got := r.Open(context.Background(), s.ctx, loopbackNetwork, s.port()); got.IsValid() {
 			t.Fatalf("got %v", got)
 		}
 		f.next(t, "GetExternalIPAddress")

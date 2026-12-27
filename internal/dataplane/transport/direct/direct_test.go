@@ -126,12 +126,12 @@ func TestAWayOpens(t *testing.T) {
 			lan := operator.behind("100.64.0.1")
 			lan.up.letsAllIn = true
 			a := newEnd(t, lan, "192.168.1.2", sv)
-			a.mapPort = func(_ context.Context, s *socket, _ Network) netip.AddrPort {
+			a.o.Router = routerFunc(func(port uint16) netip.AddrPort {
 				w := lan.w
 				w.mu.Lock()
 				defer w.mu.Unlock()
-				return lan.up.translate(addrPort(s.LocalAddr()), sv.at)
-			}
+				return lan.up.translate(netip.AddrPortFrom(netip.MustParseAddr("192.168.1.2"), port), sv.addr)
+			})
 			return a, newEnd(t, operator.behind("100.64.0.2"), "192.168.1.3", sv), 1
 		},
 		"in one house": func(t *testing.T, _ *world, internet *segment) (*end, *end, int) {
@@ -453,7 +453,7 @@ func TestACopyOfAPacketIsNoWayToFloodAnybody(t *testing.T) {
 		victim := internet.listen("203.0.113.66", nil)
 		defer func() { _ = victim.Close() }()
 		var packet []byte
-		a.o.Ask = func(_ context.Context, _ netip.Addr, r Request) (Answer, error) {
+		a.o.Tunnel = courierFunc(func(_ context.Context, r Request) (Answer, error) {
 			packet = a.udp.Unasked(r.Secret[:])
 			go func() {
 				for range 5000 {
@@ -462,7 +462,7 @@ func TestACopyOfAPacketIsNoWayToFloodAnybody(t *testing.T) {
 				}
 			}()
 			return Answer{}, nil
-		}
+		})
 		if _, err := a.dial(context.Background()); err == nil {
 			t.Fatal("a way opened")
 		}
@@ -507,10 +507,10 @@ func TestAnAttemptEndsWithItsReason(t *testing.T) {
 				synctest.Test(t, func(t *testing.T) {
 					w, a, b, l := home(t)
 					b.slow = 2 * time.Second
-					open := b.open
-					b.open = func(ctx context.Context) (transport.BatchConn, error) {
+					open := b.o.Listen
+					b.o.Listen = func(ctx context.Context, port uint16) (transport.BatchConn, error) {
 						bubble.Sleep(20 * time.Millisecond)
-						return open(ctx)
+						return open(ctx, port)
 					}
 					go func() {
 						_, _ = b.Answer(context.Background(), a.id, Request{Addrs: []netip.AddrPort{netip.MustParseAddrPort("203.0.113.1:5000")}})
