@@ -145,6 +145,15 @@ linters:
           deny:
             - pkg: github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/netmap
               desc: only netmap encodes or decodes the map; use its types
+        # preferences.pb has one reader and writer
+        preferences-schema-only-in-folder:
+          list-mode: lax
+          files:
+            - $all
+            - "!**/internal/agent/adapters/folder/**"
+          deny:
+            - pkg: github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/preferences
+              desc: only the adapter to the space's folder encodes or decodes the member's choices; use domain.Choices
         # what a link leads to, between a server, a new machine and the admin app
         join-schema-only-in-join:
           list-mode: lax

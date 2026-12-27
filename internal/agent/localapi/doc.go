@@ -216,7 +216,7 @@
 // # Split tunnels
 //
 // A split tunnel chosen through SetSplitTunnel is stored by the service in
-// [agent.PreferencesFile], then handed to the engine (see
+// preferences.pb, then handed to the engine (see
 // [agent.Node.SetSplitTunnel]). One the map can't build is kept
 // and enforced failing closed, and the API says so
 // (`split_tunnel_unavailable`, and the status). One whose layout fails is

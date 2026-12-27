@@ -35,6 +35,13 @@
 //
 // A write goes to a new file, which is flushed and renamed: a crash leaves the old file or
 // the new one.
+//
+// A server only reads its seeds, when it sends them to a worker ([Folder.ReadSeeds]): it
+// uses no list itself and fetches the set again after a restart. A device needs its lists
+// from the moment it starts, before any peer is reachable, so it caches them with an index
+// of their names; the previous version of a list stays until its successor is verified, and
+// a list goes once the map stops naming it. Either way they are public lists the map names
+// by hash, checked against it whenever they are read.
 package folder
 
 import (
