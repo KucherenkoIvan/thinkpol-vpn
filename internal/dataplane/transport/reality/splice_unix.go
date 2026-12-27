@@ -66,7 +66,7 @@ func (c *idleConn) writeRearming(p []byte) (int, error) {
 	err = rc.Write(func(fd uintptr) bool {
 		c.stalled.Store(false)
 		for written < len(p) {
-			n, err := syscall.Write(int(fd), p[written:])
+			n, err := c.write(int(fd), p[written:])
 			switch {
 			case n > 0:
 				written += n
@@ -93,4 +93,16 @@ func (c *idleConn) writeRearming(p []byte) (int, error) {
 		werr = err
 	}
 	return written, werr
+}
+
+// write takes the peer's reset, if there is one, from a Read beside it, which waits here
+// to learn that.
+func (c *idleConn) write(fd int, p []byte) (int, error) {
+	c.taking.Lock()
+	defer c.taking.Unlock()
+	n, err := syscall.Write(fd, p)
+	if errors.Is(err, syscall.ECONNRESET) {
+		c.reset.Store(true)
+	}
+	return n, err
 }
