@@ -23,7 +23,7 @@ A member whose link fell back from `reality` to `udp` picks `reality`, and nothi
 
 ## Won't handle
 - The six seconds a dial may take: on a network with several seconds of delay `reality`, which needs more round trips than `udp`, doesn't come up.
-- A second pick for the same server within ten seconds of a move: the link moved away from closes at once instead of at the end of those ten seconds, and the packets still on their way over it are lost.
+- A pick for a server within ten seconds of its link's last move, by a pick or by itself: the link moved away from closes at once instead of at the end of those ten seconds, and the packets still on their way over it are lost.
 - The picked link dies later: the app says "no answer" for the seconds until it is back, also when it was only the network that changed.
 - A transport of a program with a long name: the app's line may be cut off at its end.
 
@@ -33,3 +33,4 @@ With the link on `udp` after `reality` failed a few times, picking `reality` mov
 ## Log
 - 2026-12-27 created in in-progress, found on a real device; owner: agent-pick, branch: tp-387-a-pick-moves-now
 - 2026-12-27 built: a pick, whether or not it changes the order, starts the dial loops over and hands them the link in use, so a pick that changes the order is make before break too. A map change reconnects as before. The app gives a pick ten seconds before it says that nothing answers
+- 2026-12-27 in-progress → review: reviewed by two, their findings answered. Not seen on a real Mac: the app against a service with this change
