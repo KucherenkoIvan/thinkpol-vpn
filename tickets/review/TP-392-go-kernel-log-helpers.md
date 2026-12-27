@@ -32,3 +32,4 @@ go-kernel 0.24 has what this repo wrote for itself: gRPC's log goes through slog
 ## Log
 - 2026-12-27 created in backlog
 - 2026-12-27 backlog → in-progress — owner: agent-392-393, branch: tp-392-go-kernel-log-helpers
+- 2026-12-27 in-progress → review — reviewed by go-paranoid and Grok, every finding answered

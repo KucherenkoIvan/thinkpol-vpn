@@ -58,8 +58,7 @@ func runUp(ctx context.Context, e env, args []string) error {
 	}
 	// nsthread logs through slog's default.
 	slog.SetDefault(logs.Logger)
-	// Before the local API starts gRPC. Its errors would go to stderr: under a
-	// device's service that is the crash trace.
+	// gRPC's errors would go to stderr: under a device's service the crash trace.
 	grpckit.SetGRPCLogger(logs.Logger)
 	plat, err := runPlatform()
 	if err != nil {
