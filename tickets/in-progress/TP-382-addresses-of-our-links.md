@@ -20,6 +20,10 @@ The kill switch, a server's workers and the route table each work out which addr
 - It gives address, port, protocol, the way out (the uplink or the exit interface) and whether the address was learned; each user takes what it needs.
 - The strictest of the three decides what is left out.
 
+## Won't handle
+- An endpoint whose `link_mtu` is too small for the overlay was still asked for the node's public address, for a `p2p` link. A server and a Mac's kill switch don't let that question out any more. Without a STUN server in the map or another server to ask, that `p2p` link doesn't open.
+- An endpoint by the exit interface that its transport refuses: a peer that offers that very address and port for a `p2p` link gets one by the uplink, and so sees the server's own address. It always did with any other port.
+
 ## Done when
 There is one function, the three are gone, and a table test covers it with a program's endpoint, no port, an exit interface and a learned address. The kill switch, relay and direct way labs pass.
 
@@ -39,7 +43,7 @@ What each of the three did with an endpoint of the section:
 | too small a `link_mtu` for the overlay | **let out** | **let out** | out | out |
 | on a link to no node, or to itself | **let out** | **let out** | out | out |
 
-- The routes were the strictest in every row, as they were made from what the engine dials. So `LinkAddresses` is made from that too, and no link can miss an address left out now: none was ever dialed there. What changes is only that, with the kill switch in place, other programs don't reach such an address any more either, unless another endpoint of the links is at it.
+- The routes were the strictest in every row, as they were made from what the engine dials. So `DialedEndpoints` is made from that too, and no link can miss an address left out now: none was ever dialed there (the one other use is in "Won't handle"). What changes is only that, with the kill switch in place, other programs don't reach such an address any more either, unless another endpoint of the links is at it.
 - Learned addresses are left out, against the Decisions and "Done when". They don't come from the section but from a running `p2p` link's grant, with a source port and an end, and have a type and a path of their own to each of the three: joining them would add code. The map's STUN servers and Nostr relays aren't in it either: they are no links, and only a worker's dials and a Mac's learned ways have them.
 - A server a member turned off (TP-390) is as before: each caller passes the section it always did. The routes get the one the engine dials, without that server; the kill switch gets the whole one, so it still lets that server's address out.
 

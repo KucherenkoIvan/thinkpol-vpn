@@ -104,10 +104,10 @@ const (
 )
 
 // bypassOf ignores the port and the protocol: a route has neither.
-func bypassOf(links []LinkAddress) []netip.Addr {
+func bypassOf(endpoints []DialedEndpoint) []netip.Addr {
 	var out []netip.Addr
-	for _, l := range links {
-		out = append(out, l.Address.Addr())
+	for _, e := range endpoints {
+		out = append(out, e.Address.Addr())
 	}
 	slices.SortFunc(out, netip.Addr.Compare)
 	return slices.Compact(out)

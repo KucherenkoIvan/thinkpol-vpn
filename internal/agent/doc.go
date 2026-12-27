@@ -405,8 +405,8 @@
 // ([DeviceSettings.RouteScope] [routetable.RouteScopeOverlay]): there it
 // would refuse everything outside the overlay, which the OS routes (another
 // VPN), so the toggle is only kept. Its rules
-// ([firewall.KillSwitchRules]) are the down shape (the endpoints of the
-// links in the device's section, none while removed, and with allow-LAN
+// ([firewall.KillSwitchRules]) are the down shape (the endpoints the
+// device's links can dial, none while removed, and with allow-LAN
 // the LAN (the subnets it sends direct, LAN in [rules.Local], and
 // [firewall.LANScoped]), but DNS to it: NoDNS, the LAN, an entry on it included (on
 // Linux the links' sockets pass by their mark before the refusals; on

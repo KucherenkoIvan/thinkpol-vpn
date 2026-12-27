@@ -705,7 +705,7 @@ func (n *Node) startKillSwitch(ctx context.Context, reg *transport.Registry) {
 	}
 	v := killSwitchView{meantUp: !n.conn.stopped()}
 	if !n.state.Removed {
-		v.entries = dataplane.LinkAddresses(n.state.Section, reg, false)
+		v.endpoints = dataplane.DialedEndpoints(n.state.Section, reg, false)
 	}
 	v.lan = n.lan(n.state.Section)
 	n.enforceKillSwitch(ctx, v)
@@ -1088,12 +1088,12 @@ func (s *serverSpaces) egressAttrs(e supervisor.EgressInfo) []any {
 	return []any{"uplink", e.Uplink, "egress_ipv4", onOff(e.IPv4), "egress_ipv6", onOff(e.IPv6)}
 }
 
-// workerDials are where the section's own links go, and who outside the space helps
+// workerDials are the endpoints of the section's links, and who outside the space helps
 // p2p links to open: the worker reaches them out of its namespace whatever the egress.
 func workerDials(section netmap.Section, reg *transport.Registry, exitInterface bool) []supervisor.Dial {
 	var out []supervisor.Dial
-	for _, l := range dataplane.LinkAddresses(section, reg, exitInterface) {
-		out = append(out, supervisor.Dial{Address: l.Address, Network: l.Network, ByExitInterface: l.ByExitInterface})
+	for _, e := range dataplane.DialedEndpoints(section, reg, exitInterface) {
+		out = append(out, supervisor.Dial{Address: e.Address, Network: e.Network, ByExitInterface: e.ByExitInterface})
 	}
 	outside := outsideOf(section)
 	for _, a := range outside.STUN {

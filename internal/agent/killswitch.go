@@ -106,7 +106,7 @@ type killSwitchView struct {
 	// up, nil while it is down; tun is its TUN.
 	connected *routetable.Exempt
 	tun       string
-	entries   []dataplane.LinkAddress
+	endpoints []dataplane.DialedEndpoint
 	// learned are for connected only.
 	learned []firewall.LearnedWay
 	// lan is Node.lan, empty without allow-LAN.
@@ -132,7 +132,7 @@ func (s killSwitchSettings) active(meantUp bool) bool {
 // is spared, or its link couldn't come up.
 func (s killSwitchSettings) rules(v killSwitchView) firewall.KillSwitchRules {
 	var eb, db, ab lists.Builder
-	for _, e := range v.entries {
+	for _, e := range v.endpoints {
 		a, port := e.Address.Addr(), e.Address.Port()
 		_ = eb.AddPrefix(netip.PrefixFrom(a, a.BitLen()))
 		if !s.marked && (port == 53 || port == 853) {
