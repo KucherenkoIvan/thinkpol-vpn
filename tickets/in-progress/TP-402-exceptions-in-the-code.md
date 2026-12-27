@@ -8,8 +8,8 @@ repo: thinkpol-vpn
 size: S
 depends_on: [TP-397]
 refs: [docs/design/control-plane.md#kernel-usage]
-owner: ""
-branch: ""
+owner: agent-claude
+branch: tp-402-exceptions-in-the-code
 ---
 
 ## Goal
@@ -29,3 +29,4 @@ The file is gone in both repositories, `make lint` passes, and an exception take
 
 ## Log
 - 2026-12-27 created in backlog
+- 2026-12-27 in progress: branch tp-402-exceptions-in-the-code here and in thinkpol-admin, krn-008-exceptions-in-the-code in go-kernel

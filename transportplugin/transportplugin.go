@@ -1,6 +1,8 @@
 // Package transportplugin serves a transport plugin written in Go. The contract is
 // proto/thinkpol/plugin/v1/plugin.proto, the guide docs/writing-a-transport.md, and
 // examples/transport-go a whole plugin.
+//
+//archcheck:ports-only what a transport's own program imports
 package transportplugin
 
 import (
