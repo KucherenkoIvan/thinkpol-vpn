@@ -22,7 +22,9 @@
 //     comes from.
 //
 // An answered question is a way that works in both directions: the dialing end's
-// link goes there. The listening end's link is udp's own, which follows a changed
+// link goes there. An answer from another address than was asked has that one asked
+// too, and waits a second for it: the far end's packets keep open only the way they
+// take. The listening end's link is udp's own, which follows a changed
 // address. So one router that lets strangers in is enough where the other end's
 // address isn't known, or changes with every destination.
 //
