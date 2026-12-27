@@ -67,7 +67,8 @@ func MakeNodeKeys(cfg Config, trustFile []byte) ([]byte, error) {
 const allowNone = "none"
 
 // AllowInConfig has the ConfigFile at path let the map turn on the switches listed and
-// no others, or with an empty list changes nothing. It returns those allowed then.
+// no others, or with an empty list changes nothing. It returns those allowed then, or
+// the mode of a node that doesn't run closed off: the map turns none of them on there.
 func AllowInConfig(path, list string) (string, error) {
 	d, err := openTrustedDir(filepath.Dir(path))
 	if err != nil {
@@ -83,6 +84,9 @@ func AllowInConfig(path, list string) (string, error) {
 		return "", &ConfigError{fmt.Errorf("%s: %w", path, err)}
 	}
 	c := r.FileConfig
+	if list == "" && c.Isolation == "" {
+		return c.Mode, nil
+	}
 	if list != "" {
 		want := map[string]bool{}
 		for _, name := range strings.Split(list, ",") {

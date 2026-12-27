@@ -32,6 +32,7 @@ An admin with a rented machine gets a working node without a page of commands: d
 - Tunnel: the machine's answers to the admin's `ssh` would go through the space. The window greys it out.
 - An older thinkpol on the machine: it is refused, to be updated there.
 - `Include` in the admin's `ssh` settings: `ssh` follows it, but the hosts in such a file aren't offered.
+- A server that is to share its network instead, or the other way round: `config.json` is its owner's file, so Set up refuses until its mode is changed there.
 
 ## Done when
 In the lab, a bare machine with an SSH server becomes a node that a device reaches the internet through, from the app alone. Run again it changes nothing; cut off at any step, the second run finishes. Nothing of thinkpol's log is on its disk.

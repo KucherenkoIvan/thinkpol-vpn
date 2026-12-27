@@ -97,6 +97,9 @@ func TestAllowInConfigChangesNothingElse(t *testing.T) {
 		t.Error("lan was allowed")
 	}
 	member := located(withConfig(t, trusteddirtest.TempDir(t), `{"mode": "lan", "transports": {"udp": {}}}`))
+	if got, err := AllowInConfig(member.ConfigPath, ""); err != nil || got != "lan" {
+		t.Errorf("a member's node: %q, %v", got, err)
+	}
 	if _, err := AllowInConfig(member.ConfigPath, "egress"); err == nil {
 		t.Error("a member's node was allowed egress")
 	}

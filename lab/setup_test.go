@@ -238,6 +238,12 @@ func TestAMachineIsSetUpOverSSH(t *testing.T) {
 	}
 	member.MustExec(t, "systemctl", "restart", "thinkpol.service")
 	waitStatus(t, member, linkUp)
+	// In tunnel its answers to ssh would go through the space.
+	member.MustExec(t, "sed", "-i", `s/"mode": "lan"/"mode": "tunnel"/`, "/etc/thinkpol/config.json")
+	do("set-up", "")
+	if m := see("an end of it", brought); m.Card != "cut off half way" {
+		t.Errorf("with another mode: %+v", m)
+	}
 }
 
 // startSSH gives a machine that keeps its log on disk, as many do, an SSH server that

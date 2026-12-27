@@ -18,20 +18,21 @@ func CheckSite(ctx context.Context, site string) (target netip.AddrPort, away ti
 	}
 	lctx, cancel := context.WithTimeout(ctx, detectWait)
 	defer cancel()
-	addrs, err := net.DefaultResolver.LookupNetIP(lctx, "ip4", site)
-	if err != nil {
-		addrs, err = net.DefaultResolver.LookupNetIP(lctx, "ip6", site)
-	}
-	if err != nil || len(addrs) == 0 {
+	// By its name first, which finds an address that this machine reaches.
+	conn, err := new(net.Dialer).DialContext(lctx, "tcp", net.JoinHostPort(site, "443"))
+	if errors.As(err, new(*net.DNSError)) {
 		return target, 0, errors.New("no such site")
 	}
-	target = netip.AddrPortFrom(addrs[0].Unmap(), 443)
-	began := time.Now()
-	conn, err := (&net.Dialer{}).DialContext(lctx, "tcp", target.String())
+	if err == nil {
+		target = conn.RemoteAddr().(*net.TCPAddr).AddrPort()
+		_ = conn.Close()
+		began := time.Now()
+		conn, err = new(net.Dialer).DialContext(lctx, "tcp", target.String())
+		away = time.Since(began)
+	}
 	if err != nil {
 		return target, 0, errors.New("no answer")
 	}
-	away = time.Since(began)
 	_ = conn.Close()
 	return target, away, fits(ctx, target, site, nil)
 }
