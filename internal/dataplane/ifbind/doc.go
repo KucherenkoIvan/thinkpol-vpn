@@ -1,9 +1,9 @@
 // Package ifbind binds sockets to a network interface, so what they send
 // leaves through it or not at all, whatever the routing table says: the
-// tunnel's own sockets to the TUN (DNS to an exit, blob fetches), and on
-// macOS and Windows the links' and the direct DNS upstream's sockets to the
+// tunnel's own sockets to the TUN (DNS to an exit, blob fetches), and the
+// links' and, on macOS and Windows, the direct DNS upstream's sockets to the
 // physical interface, which is how they bypass the TUN there (package
-// routetable's SocketControl).
+// routetable, "The links' sockets").
 //
 // Linux uses SO_BINDTODEVICE (by name), macOS IP_BOUND_IF and
 // IPV6_BOUND_IF, Windows IP_UNICAST_IF and IPV6_UNICAST_IF (both by index,
@@ -12,7 +12,7 @@
 // VpnService protects sockets).
 //
 // [Control] asks for the interface as each socket opens, with the
-// socket's family, so a binding can follow an interface that changes: a
+// address it goes to, so a binding can follow an interface that changes: a
 // link redialed after the network changed binds to the new physical
 // interface. [ByName] is Control for one fixed interface.
 //

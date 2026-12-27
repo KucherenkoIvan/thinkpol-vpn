@@ -1532,31 +1532,66 @@ func TestAScopedRouteMustLeaveThroughItsScope(t *testing.T) {
 	}
 }
 
-// Beside a VPN that took the default over, the physical interface's own is found.
-func TestPhysicalDefaultBesideAnotherVPN(t *testing.T) {
+// Beside another VPN's full tunnel an address is reached by the physical network, and
+// the survey, which the scoped routes go by, says the same.
+func TestPhysicalRouteBesideAnotherVPN(t *testing.T) {
+	const web, vm, static = "203.0.113.9", "192.168.64.5", "198.51.100.7"
 	k := newFakeKernel()
-	find := func() (Route, int, error) {
+	k.ifcs["utun7"].up = true
+	k.ifcs["bridge100"] = &kifc{name: "bridge100", index: 30, up: true}
+	expect := func(when, to, gw, ifc string) {
+		t.Helper()
 		v, err := (&darwinConfigurator{k: k}).view()
 		if err != nil {
 			t.Fatal(err)
 		}
-		return physicalDefault(v, IPv4)
+		r, index, err := wayTo(ip(to), v.ways())
+		if ifc == "" {
+			if !errors.Is(err, ErrNoDefaultRoute) {
+				t.Errorf("%s: %v, %v", when, r, err)
+			}
+			return
+		}
+		if err != nil || r.Interface != ifc || index != k.ifcs[ifc].index || r.Gateway.IsValid() != (gw != "") || gw != "" && r.Gateway != ip(gw) {
+			t.Errorf("%s: %s by %v, %d, %v; want %s", when, to, r, index, err, ifc)
+		}
+		phys := survey(v, nil).Physical
+		if i := slices.IndexFunc(phys, func(r Route) bool { return r.Dst.Contains(ip(to)) }); i < 0 || phys[i] != r {
+			t.Errorf("%s: the survey has another way to %s: %v", when, to, phys)
+		}
 	}
-	want := Route{Dst: pfx("0.0.0.0/0"), Gateway: ip("192.168.1.1"), Interface: "en0"}
-	if r, index, err := find(); r != want || index != 11 || err != nil {
-		t.Errorf("alone: %v, %d, %v", r, index, err)
+	add := func(dst, gw string, index int, flags int) {
+		r := kroute{dst: pfx(dst), index: index, flags: unix.RTF_UP | flags}
+		if gw != "" {
+			r.gw, r.flags = ip(gw), r.flags|unix.RTF_GATEWAY
+		} else {
+			r.link = index
+		}
+		k.rs[r.dst] = r
 	}
-	k.ifcs["utun7"].up = true
-	k.rs[want.Dst] = kroute{dst: want.Dst, link: 20, index: 20, flags: unix.RTF_UP | unix.RTF_STATIC}
-	if r, index, err := find(); r != want || index != 11 || err != nil {
-		t.Errorf("beside another VPN: %v, %d, %v", r, index, err)
-	}
-	k.extra = nil
-	if r, index, err := find(); r.Interface != "utun7" || index != 20 || err != nil {
-		t.Errorf("with no other: %v, %d, %v", r, index, err)
-	}
-	delete(k.rs, want.Dst)
-	if _, _, err := find(); !errors.Is(err, ErrNoDefaultRoute) {
-		t.Errorf("without one: %v", err)
-	}
+	add("192.168.64.0/24", "", 30, unix.RTF_CLONING)
+	add("198.51.100.0/24", "192.168.64.2", 30, 0)
+	add(web+"/32", "192.168.1.9", 11, routeFlag) // ours, of the network before
+	add("0.0.0.0/1", "", 20, 0)
+	add("128.0.0.0/1", "", 20, 0)
+	add("203.0.113.0/24", "", 20, 0)
+	expect("beside split defaults", web, "192.168.1.1", "en0")
+	const web6 = "2001:db8::9"
+	system := kroute{dst: pfx("::/0"), gw: ip("fe80::"), gwZone: 20, index: 20, flags: unix.RTF_UP | unix.RTF_GATEWAY | unix.RTF_IFSCOPE}
+	k.extra = append(k.extra, system)
+	expect("no IPv6 but macOS's own", web6, "", "")
+	add("::/0", "", 20, 0)
+	expect("no IPv6 but a VPN's", web6, "", "")
+	expect("on another interface's subnet", vm, "", "bridge100")
+	expect("by another interface's router", static, "192.168.64.2", "bridge100")
+	add("0.0.0.0/0", "", 20, 0)
+	expect("beside a VPN with the default route", web, "192.168.1.1", "en0")
+	k.extra = []kroute{system}
+	expect("with no other", web, "", "utun7")
+	expect("with no other", web6, "", "utun7")
+	delete(k.rs, pfx("0.0.0.0/0"))
+	delete(k.rs, pfx("::/0"))
+	expect("offline, macOS's own left", web6, "", "")
+	expect("offline, the split defaults left", web, "", "")
+	expect("offline, the split defaults left", vm, "", "bridge100")
 }

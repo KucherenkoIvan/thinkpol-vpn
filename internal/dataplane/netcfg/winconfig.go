@@ -279,37 +279,28 @@ func (c *windowsConfigurator) delRoute(cur winRoute, u *undoLog) error {
 	return nil
 }
 
-// uplink is the family's default route that leads out of the machine: the
-// lowest metric of those with a gateway. One without is another VPN's, or a
-// dialled connection's (PPPoE), taken when there is no other.
-func (v winView) uplink(f Family) (best winRoute, l winIfc, err error) {
-	found := false
+// ways are the routes that lead out of the machine. A dialled connection (PPPoE) and
+// a VPN have a default route without a gateway; a VPN's others have none either, and
+// aren't Windows' own.
+func (v winView) ways() []wayOut {
+	var out []wayOut
 	for _, r := range v.routes {
-		ifc, err := v.byIndex(r.index)
-		if err != nil || r.dst.Bits() != 0 || FamilyOf(r.dst.Addr()) != f || !ifc.connected || ifc.ours {
+		l, err := v.byIndex(r.index)
+		bare := r.gw.IsUnspecified()
+		if err != nil || !l.connected || l.ours || !r.system && (r.metric == uplinkMetric || bare && r.dst.Bits() > 0) {
 			continue
 		}
-		if !found || cmp.Or(
-			compareBool(r.gw.IsUnspecified(), best.gw.IsUnspecified()),
-			cmp.Compare(winMetric(r.metric, ifc.metric(f)), winMetric(best.metric, l.metric(f))),
-			cmp.Compare(r.index, best.index), r.gw.Compare(best.gw)) < 0 {
-			best, l, found = r, ifc, true
-		}
+		out = append(out, wayOut{Route: winRouteOf(r, l), index: r.index, tunnel: bare && r.dst.Bits() == 0,
+			metric: winMetric(r.metric, l.metric(FamilyOf(r.dst.Addr())))})
 	}
-	if !found {
-		return best, l, fmt.Errorf("%w (%v)", ErrNoDefaultRoute, f)
-	}
-	return best, l, nil
+	return out
 }
 
-func compareBool(a, b bool) int {
-	switch {
-	case a == b:
-		return 0
-	case b:
-		return -1
-	}
-	return 1
+// uplink is a family's default route, for what isn't a link: another VPN's IPv6 one
+// does for that beside an IPv4 network.
+func (v winView) uplink(f Family) (Route, int, error) {
+	ways := slices.DeleteFunc(v.ways(), func(w wayOut) bool { return FamilyOf(w.Dst.Addr()) != f })
+	return wayTo(unspecified(f), physicalWays(ways))
 }
 
 func winRouteOf(r winRoute, l winIfc) Route {
@@ -347,8 +338,8 @@ func (c *windowsConfigurator) Survey(ctx context.Context) (Survey, error) {
 	}
 	uplinks := map[Family]int{}
 	for _, f := range []Family{IPv4, IPv6} {
-		if r, l, err := v.uplink(f); err == nil {
-			s.Defaults, uplinks[f] = append(s.Defaults, winRouteOf(r, l)), l.index
+		if r, index, err := v.uplink(f); err == nil {
+			s.Defaults, uplinks[f] = append(s.Defaults, r), index
 		}
 	}
 	tun, err := v.ifc(func(i winIfc) bool { return i.ours })

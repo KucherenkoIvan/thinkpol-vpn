@@ -3,6 +3,7 @@ package ifbind
 import (
 	"errors"
 	"math/bits"
+	"net/netip"
 	"syscall"
 )
 
@@ -15,14 +16,22 @@ type Interface struct {
 
 // Control is a socket Control (net.Dialer.Control, net.ListenConfig.Control). pick
 // is called per socket, so a binding can follow an interface that changes (the
-// physical one, when the network changes).
-func Control(pick func(ipv6 bool) (Interface, error)) func(network, address string, c syscall.RawConn) error {
-	return func(network, _ string, c syscall.RawConn) error {
+// physical one, when the network changes), with where the socket goes, or its family's
+// unspecified address.
+func Control(pick func(to netip.Addr) (Interface, error)) func(network, address string, c syscall.RawConn) error {
+	return func(network, address string, c syscall.RawConn) error {
 		ipv6, err := isIPv6(network)
 		if err != nil {
 			return err
 		}
-		ifc, err := pick(ipv6)
+		to := netip.IPv4Unspecified()
+		if ipv6 {
+			to = netip.IPv6Unspecified()
+		}
+		if ap, err := netip.ParseAddrPort(address); err == nil {
+			to = ap.Addr().Unmap().WithZone("")
+		}
+		ifc, err := pick(to)
 		if err != nil {
 			return err
 		}
@@ -35,7 +44,7 @@ func Control(pick func(ipv6 bool) (Interface, error)) func(network, address stri
 }
 
 func ByName(name string) func(network, address string, c syscall.RawConn) error {
-	return Control(func(bool) (Interface, error) { return Interface{Name: name}, nil })
+	return Control(func(netip.Addr) (Interface, error) { return Interface{Name: name}, nil })
 }
 
 // The net package passes a Control "tcp4", "udp6" and so on, never "tcp" or "udp".

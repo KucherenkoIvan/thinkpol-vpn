@@ -114,7 +114,7 @@ func newOverlayScope() *overlayScope {
 }
 
 // A device that routes the overlay alone: the route table gets the
-// other nodes' addresses and nothing else, the TUN's own addresses are
+// other nodes' addresses and the link's endpoint, and nothing else, the TUN's own addresses are
 // host routes, the overlay works, there is no leak guard (a crashed
 // run's is removed) and no kill switch (a crashed run's is removed, the
 // crash posture holds nothing, one that is on is kept for mode tunnel and
@@ -143,8 +143,8 @@ func TestAnOverlayScopeDeviceRoutesTheOtherNodesAlone(t *testing.T) {
 			t.Fatal("the route table was never given a Want")
 		}
 		for _, w := range wants {
-			if w.RouteScope != routetable.RouteScopeOverlay || len(w.Overlay) > 0 || w.Direct != nil || len(w.Bypass) > 0 || len(w.Upstreams) > 0 {
-				t.Errorf("a Want with more than the node addresses: %+v", w)
+			if w.RouteScope != routetable.RouteScopeOverlay || len(w.Overlay) > 0 || w.Direct != nil || !slices.Equal(w.Bypass, []netip.Addr{netip.MustParseAddr("192.0.2.1")}) || len(w.Upstreams) > 0 {
+				t.Errorf("a Want with other than the node addresses and the link's endpoint: %+v", w)
 			}
 		}
 		if got := wants[len(wants)-1].Nodes; !slices.Equal(got, []netip.Addr{a4, a6}) {

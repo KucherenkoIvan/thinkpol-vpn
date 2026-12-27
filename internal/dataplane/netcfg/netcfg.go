@@ -434,6 +434,9 @@ type Survey struct {
 	// Defaults are the usable default routes no owner added, at most one per
 	// family (macOS, Windows).
 	Defaults []Route
+	// Physical are the routes PhysicalRoute chooses among (macOS): the first that
+	// contains an address is its way.
+	Physical []Route
 	// Routes are the other main-table routes no owner added that may take
 	// traffic ahead of routes into the TUN (macOS, Windows): another VPN's, a DHCP
 	// server's classless routes, host routes. Linux's policy routing never

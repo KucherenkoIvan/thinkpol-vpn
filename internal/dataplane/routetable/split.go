@@ -31,7 +31,7 @@ func LayoutOf(goos string, w Want, s netcfg.Survey) Layout {
 		return Layout{Config: cfg, OverlayAhead: overlayAhead}
 	case goos == "darwin" && overlayScope:
 		cfg, overlayAhead := nodeRoutes(w, s)
-		cfg.Routes = append(cfg.Routes, scopedRoutes(w.Learned, w, s)...)
+		addScoped(&cfg, slices.Concat(w.Bypass, w.Learned), s.Physical, w, s)
 		return Layout{Config: cfg, OverlayAhead: overlayAhead}
 	case goos == "darwin" || goos == "windows":
 		cfg, ahead, overlayAhead := splitRoutes(w, s, goos == "windows")
@@ -170,7 +170,9 @@ func splitRoutes(w Want, s netcfg.Survey, windows bool) (cfg netcfg.Config, ahea
 		return l.cfg, l.ahead, l.overlayAhead
 	}
 	l.directRoutes()
-	l.cfg.Routes = append(l.cfg.Routes, scopedRoutes(slices.Concat(upstreamAddrs(w.Upstreams), w.Learned), w, s)...)
+	ups := slices.DeleteFunc(upstreamAddrs(w.Upstreams), func(a netip.Addr) bool { return insideOnLink(netip.PrefixFrom(a, a.BitLen()), s.OnLink) })
+	addScoped(&l.cfg, ups, s.Defaults, w, s)
+	addScoped(&l.cfg, slices.Concat(l.bypassElsewhere(), w.Learned), s.Physical, w, s)
 	l.shadowForeign()
 	slices.SortStableFunc(l.cfg.Routes, func(a, b netcfg.Route) int {
 		if fa, fb := family(a.Dst), family(b.Dst); fa != fb {
@@ -375,32 +377,41 @@ func (l *splitLayout) foreign(p netip.Prefix) bool {
 	return slices.ContainsFunc(l.s.Routes, func(r netcfg.Route) bool { return r.Dst == p })
 }
 
-// scopedRoutes are for sockets bound to the physical interface, the resolver's and
-// the p2p links': only they use a route scoped to it (RTF_IFSCOPE), so nothing
-// else goes around the tunnel to that address. One that is on-link needs none: its
-// subnet's route is on the interface already.
-func scopedRoutes(to []netip.Addr, w Want, s netcfg.Survey) (out []netcfg.Route) {
+// bypassElsewhere are the endpoints whose links leave by another interface than the
+// default route's, which directRoutes has them all by.
+func (l *splitLayout) bypassElsewhere() []netip.Addr {
+	return slices.DeleteFunc(bypass(l.w.Bypass), func(a netip.Addr) bool {
+		i := slices.IndexFunc(l.s.Physical, func(r netcfg.Route) bool { return r.Dst.Contains(a) })
+		return i < 0 || l.s.Physical[i].Interface == l.gateways[netcfg.FamilyOf(a)].Interface
+	})
+}
+
+// addScoped adds routes for the sockets bound to a physical interface, the links', the
+// p2p links' and the resolver's: only they use a route scoped to it (RTF_IFSCOPE), so
+// nothing else goes around the tunnel, or another VPN, to that address. Each is by the
+// first of ways that has it. One that is on-link, by a way without a gateway, needs
+// none: its subnet's route is on the interface already.
+func addScoped(cfg *netcfg.Config, to []netip.Addr, ways []netcfg.Route, w Want, s netcfg.Survey) {
 	heldScoped := map[netcfg.Route]bool{}
-	for _, r := range s.HeldScoped {
+	for _, r := range slices.Concat(s.HeldScoped, cfg.Routes) {
 		heldScoped[netcfg.Route{Dst: r.Dst, Scope: r.Scope}] = true
 	}
 	overlay := prefixes(w.Overlay)
 	for _, a := range bypass(to) {
 		p := netip.PrefixFrom(a, a.BitLen())
-		i := slices.IndexFunc(s.Defaults, func(d netcfg.Route) bool { return family(d.Dst) == family(p) })
+		i := slices.IndexFunc(ways, func(d netcfg.Route) bool { return d.Dst.Contains(a) })
 		if i < 0 {
 			continue
 		}
-		gw := s.Defaults[i]
+		gw := ways[i]
 		switch {
 		case !gw.Gateway.IsValid() || gw.Interface == "":
-		case within(p, osScoped) || overlaps(p, overlay) || insideOnLink(p, s.OnLink):
+		case within(p, osScoped) || overlaps(p, overlay):
 		case heldScoped[netcfg.Route{Dst: p, Scope: gw.Interface}]:
 		default:
-			out = append(out, netcfg.Route{Dst: p, Gateway: gw.Gateway, Interface: gw.Interface, Scope: gw.Interface})
+			cfg.Routes = append(cfg.Routes, netcfg.Route{Dst: p, Gateway: gw.Gateway, Interface: gw.Interface, Scope: gw.Interface})
 		}
 	}
-	return out
 }
 
 func (l *splitLayout) shadowForeign() {

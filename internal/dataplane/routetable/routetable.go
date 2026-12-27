@@ -56,7 +56,7 @@ const (
 
 type Want struct {
 	// RouteScope is RouteScopeAll unless RouteScopeOverlay, which uses TUN,
-	// Nodes, IPv6 and Learned alone.
+	// Nodes, IPv6, Bypass and Learned alone.
 	RouteScope RouteScope
 	// Nodes are the other nodes' overlay addresses, used with
 	// RouteScopeOverlay only.
@@ -67,7 +67,8 @@ type Want struct {
 	// Direct are the destinations that go around the tunnel. Nil is none.
 	Direct *lists.Set
 	// Bypass are the link endpoints: always around the tunnel, so links never
-	// loop into it, whatever marks they carry.
+	// loop into it, whatever marks they carry. With RouteScopeOverlay they get
+	// scoped routes on macOS, and nothing elsewhere.
 	Bypass []netip.Addr
 	// IPv6 says the TUN carries IPv6. Without it IPv6 is unreachable but for
 	// direct destinations and endpoints: it never leaks around the tunnel.

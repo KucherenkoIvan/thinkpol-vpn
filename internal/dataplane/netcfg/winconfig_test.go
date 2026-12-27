@@ -349,6 +349,31 @@ func TestWindowsPicksTheWayOutOfTheMachine(t *testing.T) {
 	}
 }
 
+// A link is bound to the adapter that reaches its server beside another VPN, whether
+// that one's routes have a gateway or not, and never by a route of ours.
+func TestWindowsPicksTheAdapterForAnAddress(t *testing.T) {
+	const vm, tap = 6, 7
+	k := newFakeWindows()
+	k.ifcs = append(k.ifcs, winIfc{name: "vEthernet", index: vm, up: true, connected: true, metric4: 5000}, winIfc{name: "tap", index: tap, up: true, connected: true})
+	k.has("172.20.0.0/20", "0.0.0.0", vm, 256, true)
+	k.has("10.8.0.0/24", "0.0.0.0", tap, 256, true)
+	k.has("128.0.0.0/1", "10.8.0.1", tap, 0, false)
+	k.has("::/0", "::", tap, 0, false)
+	k.has("203.0.113.9/32", "172.20.0.1", vm, uplinkMetric, false)
+	v, err := k.open(t, OwnerRouteTable).view()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for to, want := range map[string]string{"203.0.113.7": "Ethernet", "203.0.113.9": "Ethernet", "9.9.9.9": "Ethernet", "172.20.3.4": "vEthernet"} {
+		if r, _, err := wayTo(netip.MustParseAddr(to), physicalWays(v.ways())); err != nil || r.Interface != want {
+			t.Errorf("%s by %v, %v; want %s", to, r, err, want)
+		}
+	}
+	if r, _, err := wayTo(netip.MustParseAddr("2001:db8::9"), physicalWays(v.ways())); !errors.Is(err, ErrNoDefaultRoute) {
+		t.Errorf("no IPv6 but a VPN's: %v, %v", r, err)
+	}
+}
+
 func viaGateway(dst, gw, ifc string) Route {
 	return Route{Dst: netip.MustParsePrefix(dst), Gateway: netip.MustParseAddr(gw), Interface: ifc}
 }
