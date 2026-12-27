@@ -47,11 +47,11 @@ The transport `p2p` ([mechanism](../../internal/dataplane/transport/p2p/doc.go))
 
 A device away from home still finds its server at home when the space's public servers are gone or blocked (TP-380). It tries, in this order: the tunnel, the last way that worked, a meeting place.
 
-- **The last way.** For a day after a p2p link closed, both ends keep its port, its secret and the other's address, on disk too, and the listening end sends a packet every 16 to 24 s so that its router goes on letting the other in. This is enough while the listening end's outside address stays the same.
-- **A meeting place** ([mechanism](../../internal/dataplane/meeting/doc.go)): public Nostr relays, where the two leave notes for each other. The notes are sealed and named with keys only the two have, made from their WireGuard keys. A relay can lose, repeat, delay or invent notes; that costs time and opens nothing. It learns which addresses left and read notes, and that these are thinkpol's (RR104).
+- **The last way.** For a day after a p2p link closed, both nodes keep its ports, its secret and the other's address, on disk too, and the listening end sends a packet every 16 to 24 s so that its router goes on letting the other in. This is enough while the listening end's outside address stays the same.
+- **A meeting place** ([mechanism](../../internal/dataplane/meeting/doc.go)): public Nostr relays, where the two leave notes for each other. The notes are sealed and named with keys only the two have, made from their WireGuard keys. A Nostr relay can lose, repeat, delay or invent notes; that costs time and opens nothing. It learns which addresses left and read notes, and that these are thinkpol's (RR104).
 - **Both are the space's settings**: `space.stun` and `space.nostr` in the spec, each `on` for a list of public ones, or a list of the space's own; off unless set (owner, 2026-12-27). With both off a node sends nothing to anybody outside its space. The map has them, so every node uses the same ones.
-- **They are asked only when needed.** The dialing end asks once there has been no tunnel for 15 s, then ever more rarely, up to half an hour apart, until the network changes. A server listens at the relays only while a neighbour it has a p2p link with is missing.
-- **What it doesn't do:** let a node join, give a node an address that changed after its map was made, or cross a network that blocks UDP between homes. The dialing end must reach one of the three relays the listening one is at.
+- **They are asked only when needed.** The dialing end asks once there has been no tunnel for 15 s, then ever more rarely, up to half an hour apart, until the network changes. A server listens at the meeting place only while a node that may open a p2p link to it is missing.
+- **What it doesn't do:** let a node join, give a node an address that changed after its map was made, or cross a network that blocks UDP between homes. The dialing end must reach one of the three Nostr relays the listening one is at.
 
 ## Node agent
 

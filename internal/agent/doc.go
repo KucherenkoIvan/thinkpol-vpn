@@ -467,7 +467,7 @@
 // p2pLinks binds the p2p transport's ports to their adapters: a socket; who can tell it
 // its address (the space's servers, else the map's STUN servers); who takes its
 // question to the far end (package blobs while a path to it is up, else package
-// meeting at the map's relays); the network's gateway; what it remembers (P2PFile, a
+// meeting at the map's Nostr relays); the network's gateway; what it remembers (P2PFile, a
 // worker's by its supervisor); and leave to send to the addresses it learned. On a
 // server the supervisor gives leave. A device checks them by the same rules (package
 // learned) and binds the socket to the physical network whatever the route scope.
@@ -476,9 +476,9 @@
 // route and the kill switch's rule in place for each address, and leave waits for them.
 // With the kill switch on and allow-LAN off the router isn't asked for a port.
 //
-// The STUN servers and relays are reached by the physical network too, and only at the
+// The STUN servers and Nostr relays are reached by the physical network too, and only at the
 // addresses the map has; a node without a p2p link has none. A device turns to them
-// when it dials and has no tunnel. A server listens at the relays while a peer that
+// when it dials and has no tunnel. A server listens at the meeting place while a peer that
 // may open a p2p link to it is missing (p2pPlan.missing), and a minute longer.
 //
 // A neighbour with nothing but a p2p link that is down doesn't count against

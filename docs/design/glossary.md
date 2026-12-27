@@ -45,6 +45,8 @@ A new business word enters this page in the commit that brings it into the code.
 | **Peer** | a node encrypted traffic is exchanged with, however many nodes lie between | neighbor |
 | **Transport** | how a link looks on the wire: `udp`, `reality`, `p2p`, or a plugin's | protocol |
 | **`p2p`** | the transport between two nodes behind home routers, with no node between them | direct |
+| **Last way** | the ports, addresses and secret that a pair's last `p2p` link had, kept for a day to open it again without a tunnel | |
+| **Meeting place** | where two nodes leave sealed *notes* for each other once none of the space's servers can be reached: Nostr relays, public or the space's own | relay, which is a node |
 | **Fallback** | a transport used only while the others fail | |
 | **Plugin** | a transport that comes as a program of its own. *Program* is only the file it runs from | |
 | **Endpoint** | the address and transport a link is dialed at | |
@@ -58,7 +60,7 @@ A new business word enters this page in the commit that brings it into the code.
 | **Mode** | what the service takes into the space: `tunnel`, the internet too, or `lan`, only what goes to the space's nodes | network, overlay |
 | **Local network** | the network around the machine: printer, router | LAN |
 | **Split tunnel** | which internet traffic goes into the space in mode `tunnel`: what the space's rules say, everything, or all but domestic | |
-| **Kill switch** | while it is on and the node isn't connected, nothing leaves the machine but thinkpol's own traffic to the space | leak guard |
+| **Kill switch** | while it is on and the node isn't connected, nothing leaves the machine but thinkpol's own traffic | leak guard |
 | **Leak guard** | while the node is connected, no program gets around the tunnel | kill switch |
 | **Connect**, **disconnect** | turn the connection on and off; the service keeps running | start, quit |
 | **Start**, **quit** | start and end the service; quit turns the kill switch off first | connect, disconnect |
