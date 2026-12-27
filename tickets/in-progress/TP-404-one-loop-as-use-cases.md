@@ -8,8 +8,8 @@ repo: thinkpol-vpn
 size: L
 depends_on: [TP-385]
 refs: [docs/design/overlay.md#node-agent]
-owner: ""
-branch: ""
+owner: agent-tp-404
+branch: tp-404-one-loop
 ---
 
 ## Goal
@@ -31,3 +31,4 @@ There is one loop and one handler for each request, and the second set is gone. 
 
 ## Log
 - 2026-12-27 created in backlog
+- 2026-12-28 backlog → in-progress — owner: agent-tp-404, branch: tp-404-one-loop
