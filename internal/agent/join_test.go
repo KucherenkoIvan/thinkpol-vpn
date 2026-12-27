@@ -126,7 +126,7 @@ func (s *joinSpace) serve() {
 	dp := s.server.dataPlane(s.t, s.reg, s.a, m)
 	allowed := everything
 	allowed.Transports = []string{linksettings.UDP}
-	dp.member = member(s.t, m, s.a, true, allowed)
+	dp.membership = membershipOf(s.t, m, s.a, true, allowed)
 	dp.Blobs, dp.ServeBlobs = blobs.NewOnNet(blobs.Options{Log: dp.Log, Limits: fastBlobs, Answers: serverAnswers}, blobs.Net{Listen: s.overlay.Listen, Dial: s.overlay.Dial}), true
 	s.server.run(s.t, dp)
 }

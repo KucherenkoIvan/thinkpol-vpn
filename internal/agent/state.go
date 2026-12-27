@@ -59,26 +59,23 @@ var neverOnANode = []string{"space.key", "recovery.key", "link-secrets.json"}
 
 // State is what a node runs from, checked: Map is verified.
 type State struct {
-	Keys    NodeKeys
-	Trust   netmap.Trust
-	Map     *netmap.Map
+	Keys  NodeKeys
+	Trust netmap.Trust
+	Map   *netmap.Map
+	// Section is empty if Map has none for the node.
 	Section netmap.Section
 	// mapFile is what was read at MapPath, for noticing a change.
 	MapPath string
 	mapFile os.FileInfo
 	// Unexpected entries of the data directory and space/ are reported, not used.
 	Unexpected []string
-	// Removed: Map is valid but has no section for the node (Section is
-	// empty).
-	Removed bool
 	// OwnMapUnused: MapPath is elsewhere but space/ holds a map.bin too.
 	OwnMapUnused bool
 	Preferences  *preferencesv1.Preferences
 }
 
 // LoadState reads and checks what a node located by cfg runs from, and changes
-// nothing. A valid map without a section for the node is no error: State.Removed is
-// set.
+// nothing. A valid map without a section for the node is no error.
 func LoadState(cfg Config) (State, error) {
 	var st State
 	data, err := openTrustedDir(cfg.DataDir)
@@ -150,7 +147,6 @@ func (st *State) openMap(path string) error {
 	}
 	switch {
 	case errors.Is(err, netmap.ErrNotRecipient):
-		st.Removed = true
 		return nil
 	case errors.Is(err, netmap.ErrUnsupportedFormat):
 		return fmt.Errorf("%s: %w; the map and this binary are from releases that can't read each other's maps: stop the node, replace the binary and the map together, start it", path, err)

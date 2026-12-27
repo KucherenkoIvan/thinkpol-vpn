@@ -131,7 +131,7 @@ func (n *runningNode) dataPlane(t *testing.T, reg *transport.Registry, keys Node
 		// Such a section runs as in a worker, without the machine's host parts.
 		dp.Device = nil
 	}
-	dp.member = member(t, m, keys, dp.Device == nil, everything)
+	dp.membership = membershipOf(t, m, keys, dp.Device == nil, everything)
 	return dp
 }
 
@@ -569,7 +569,7 @@ func TestDataPlaneRefusesAMapWithoutTheNode(t *testing.T) {
 		return tuntest.NewChannelTUN().TUN(), nil
 	}
 	err := RunDataPlane(context.Background(), DataPlane{
-		Keys: stranger, member: member(t, s.verified(t, 1), stranger, false, everything), conn: domain.NewConnection(true, false), Registry: reg, Inbound: DirectInbound(reg), Namespace: h.WorkerHost, Device: &h.DeviceHost,
+		Keys: stranger, membership: membershipOf(t, s.verified(t, 1), stranger, false, everything), conn: domain.NewConnection(true, false), Registry: reg, Inbound: DirectInbound(reg), Namespace: h.WorkerHost, Device: &h.DeviceHost,
 	})
 	if err == nil {
 		t.Fatalf("got %v", err)

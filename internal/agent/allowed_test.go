@@ -158,7 +158,7 @@ func TestAWorkerForwardsOnlyWithRelayAllowed(t *testing.T) {
 				}
 				a := newRunningNode()
 				dp := workerDataPlane(a.dataPlane(t, reg, NodeKeys{}, nil), config, slog.New(slog.NewTextHandler(a.log, nil)), worker.NewSeeds(), nil, testWays())
-				dp.member = member(t, m, config.Keys, true, config.Allowed)
+				dp.membership = membershipOf(t, m, config.Keys, true, config.Allowed)
 				dp.Inbound = DirectInbound(reg)
 				a.run(t, dp)
 				startNode(t, reg, c, m)
@@ -314,7 +314,7 @@ func TestADeviceWithNoAllowedTransportHasNoLink(t *testing.T) {
 		if len(neighborsOf(st)) != 0 || h.Level != HealthDown || !slices.Contains(h.Problems, ProblemNoLinkUp) || !slices.Contains(h.Problems, ProblemTransportNotAllowed) {
 			t.Errorf("health %+v, neighbors %+v", h, neighborsOf(st))
 		}
-		if e := dataplane.DialedEndpoints(b.node.member.Section(), reg, false); len(e) != 0 {
+		if e := dataplane.DialedEndpoints(b.node.membership.Section(), reg, false); len(e) != 0 {
 			t.Errorf("the kill switch lets out %v", e)
 		}
 	})

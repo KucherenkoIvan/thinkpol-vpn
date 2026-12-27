@@ -153,7 +153,7 @@ func runServerSpacesIn(t *testing.T, s *testSpace, sup *fakeSupervisor, seedDir 
 	ss := &serverSpaces{
 		sup: sup, reg: reg, trust: s.trust(), retryAfter: testRetry,
 		log: slog.New(slog.NewTextHandler(r.log, nil)), report: &r.report,
-		keys: s.a, allowed: everything, member: member(t, m, s.a, true, everything, edits...), conn: domain.NewConnection(true, false),
+		keys: s.a, allowed: everything, membership: membershipOf(t, m, s.a, true, everything, edits...), conn: domain.NewConnection(true, false),
 	}
 	ss.seedDir = seedDir
 	if tweak != nil {

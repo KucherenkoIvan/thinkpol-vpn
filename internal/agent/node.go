@@ -41,12 +41,12 @@ type Node struct {
 	cfg   Config
 	state State
 	// watcher and a device's blobs and p2p are set by Adapters (openMaps).
-	watcher *mapWatcher
-	blobs   *blobs.Service
-	p2p     *p2pLinks
-	logs    Logs
-	plat    Platform
-	member  *domain.Membership
+	watcher    *mapWatcher
+	blobs      *blobs.Service
+	p2p        *p2pLinks
+	logs       Logs
+	plat       Platform
+	membership *domain.Membership
 	// conn is a device's once it starts, under the host lock (takeConnectChoice).
 	// Both are moved only by the goroutine that runs the node. bootChoice: this boot
 	// has no record yet, so the start records its choice, and a restart in this boot
@@ -115,7 +115,7 @@ func Prepare(cfg Config, logs Logs, plat Platform) (*Node, error) {
 		return nil, errors.New("agent: the platform keeps no connect record")
 	}
 	n := &Node{
-		cfg: cfg, state: st, member: member, conn: domain.NewConnection(cfg.ClosedOff(), member.Out()), logs: logs, plat: plat,
+		cfg: cfg, state: st, membership: member, conn: domain.NewConnection(cfg.ClosedOff(), member.Out()), logs: logs, plat: plat,
 		requests: make(chan connectRequest), stopped: make(chan struct{}), rulesRequests: make(chan rulesRequest), choiceTurn: make(chan struct{}, 1),
 		killSwitchRequests: make(chan chan struct{}),
 		ks:                 killSwitchKeeper{newKS: plat.NewKillSwitch, every: plat.reapplyEvery(), log: logs.Logger},
@@ -123,7 +123,7 @@ func Prepare(cfg Config, logs Logs, plat Platform) (*Node, error) {
 	n.preferences = st.Preferences
 	chosen := n.settings()
 	n.report = report{isolation: cfg.Isolation, space: st.Trust.SpaceID, connectOnBoot: chosen.ConnectOnBoot}
-	n.report.show(n.member, n.conn)
+	n.report.show(n.membership, n.conn)
 	n.report.conn = ConnectionStopped // nothing runs yet
 	n.report.take(chosen)
 	if !cfg.ClosedOff() {
@@ -142,7 +142,7 @@ func (n *Node) takeConnectChoice() {
 		return // always meant to be up
 	}
 	connect, recorded := startConnected(n.cfg, n.settings().ConnectOnBoot, n.plat.ConnectRecord, n.logs)
-	n.conn = domain.NewConnection(connect, n.member.Out())
+	n.conn = domain.NewConnection(connect, n.membership.Out())
 	n.bootChoice = !recorded && keepsConnect(n.cfg)
 	n.choice = connect
 }
@@ -612,7 +612,7 @@ func (n *Node) run(ctx context.Context, reg *transport.Registry, maps chan []byt
 	defer close(n.stopped)
 	defer n.ks.warnLeftInPlace()
 	defer func() { n.conn.End(); n.showConnection() }()
-	h := n.member.Map().Header()
+	h := n.membership.Map().Header()
 	n.logs.Info("starting", "isolation", cmp.Or(string(n.cfg.Isolation), "none"), "space", h.SpaceID, "node", n.state.Keys.ID, "version", h.Version, "map", n.state.MapPath)
 	if n.bootChoice {
 		n.remember(n.conn.MeantUp())
@@ -647,7 +647,7 @@ func (n *Node) run(ctx context.Context, reg *transport.Registry, maps chan []byt
 		Device:         &n.plat.DeviceHost,
 
 		report:        &n.report,
-		member:        n.member,
+		membership:    n.membership,
 		conn:          n.conn,
 		requests:      n.requests,
 		remember:      n.remember,
@@ -678,7 +678,7 @@ func (n *Node) ended(err error) error {
 // takeHost puts back what an earlier run left on the host and waits for a map
 // with a section the node runs; false once ctx ends or the member quit.
 func (n *Node) takeHost(ctx context.Context, reg *transport.Registry, maps <-chan []byte) bool {
-	leave := n.member.LeavesHost()
+	leave := n.membership.KeepsHostAsFound()
 	// The kill switch is narrowed first: until then a crashed run's lets
 	// out what it let out connected (on macOS DNS to the direct upstreams
 	// from any socket), and restoring the host points the OS at them.
@@ -689,7 +689,7 @@ func (n *Node) takeHost(ctx context.Context, reg *transport.Registry, maps <-cha
 	if !leave {
 		clean()
 	}
-	if n.member.Out() && !n.awaitSection(ctx, maps) {
+	if n.membership.Out() && !n.awaitSection(ctx, maps) {
 		return false
 	}
 	if leave {
@@ -707,7 +707,7 @@ func (n *Node) startKillSwitch(ctx context.Context, reg *transport.Registry) {
 		n.removeDeviceKillSwitch()
 		return
 	}
-	n.keepDownKillSwitch(ctx, dataplane.DialedEndpoints(n.member.InUse(), reg, false), false)
+	n.keepDownKillSwitch(ctx, dataplane.DialedEndpoints(n.membership.InUse(), reg, false), false)
 }
 
 // keepDownKillSwitch is for a device before it runs a data plane; out of its map it has
@@ -716,7 +716,7 @@ func (n *Node) keepDownKillSwitch(ctx context.Context, endpoints []dataplane.Dia
 	if n.closedOff() {
 		return
 	}
-	n.enforceKillSwitch(ctx, killSwitchView{endpoints: endpoints, localNetwork: n.localNetwork(n.member.Section()), due: due})
+	n.enforceKillSwitch(ctx, killSwitchView{endpoints: endpoints, localNetwork: n.localNetwork(n.membership.Section()), due: due})
 }
 
 func (n *Node) removeDeviceKillSwitch() {
@@ -752,13 +752,13 @@ func (n *Node) restoreHost() {
 // restart it over and over.
 func (n *Node) awaitSection(ctx context.Context, maps <-chan []byte) bool {
 	publish := func() {
-		n.report.set(func(p *report) { p.show(n.member, n.conn) })
-		tellRecorded(n.member, n.conn, n.logs.Logger, n.emit)
+		n.report.set(func(p *report) { p.show(n.membership, n.conn) })
+		tellRecorded(n.membership, n.conn, n.logs.Logger, n.emit)
 	}
 	reapply := time.NewTicker(n.plat.reapplyEvery())
 	defer reapply.Stop()
 	publish()
-	for n.member.Out() {
+	for n.membership.Out() {
 		select {
 		case <-ctx.Done():
 			n.conn.End()
@@ -780,11 +780,11 @@ func (n *Node) awaitSection(ctx context.Context, maps <-chan []byte) bool {
 			req.done <- err
 		case req := <-n.requests:
 			err := n.takeWaitingConnect(ctx, req)
-			n.keepDownKillSwitch(ctx, nil, false)
-			publish()
 			if req.quit && err == nil {
 				err = n.leaveHost()
 			}
+			n.keepDownKillSwitch(ctx, nil, false)
+			publish()
 			req.done <- err
 			if n.conn.HasQuit() {
 				return false
@@ -794,12 +794,12 @@ func (n *Node) awaitSection(ctx context.Context, maps <-chan []byte) bool {
 				maps = nil
 				continue
 			}
-			if !takeMap(n.member, env, n.logs.Logger, &n.report) {
+			if !takeMap(n.membership, env, n.logs.Logger, &n.report) {
 				continue
 			}
-			_, err := n.conn.MapTaken(n.member.Out())
+			_, err := n.conn.MapTaken(n.membership.Out())
 			logRefused(n.logs.Logger, err)
-			if n.member.Out() {
+			if n.membership.Out() {
 				// Before the status shows what the map made of the node.
 				n.keepDownKillSwitch(ctx, nil, false)
 			}
@@ -816,7 +816,7 @@ func (n *Node) takeWaitingConnect(ctx context.Context, req connectRequest) error
 		}
 	}
 	n.remember(req.connect)
-	_, err := move(n.conn, req.connect, n.member.Out())
+	_, err := move(n.conn, req.connect, n.membership.Out())
 	logRefused(n.logs.Logger, err)
 	return err
 }
@@ -892,7 +892,7 @@ func (n *Node) serverSpaces(sup spaceServer, reg *transport.Registry) *serverSpa
 		egressInterface: n.cfg.EgressInterface != "",
 		retryAfter:      RetryAfter, report: &n.report, requests: n.requests, rulesRequests: n.rulesRequests,
 		seedDir: n.cfg.seedDir(), log: n.logs.Logger,
-		keys: n.state.Keys, allowed: n.cfg.Allowed, member: n.member, conn: n.conn, events: n.emit,
+		keys: n.state.Keys, allowed: n.cfg.Allowed, membership: n.membership, conn: n.conn, events: n.emit,
 	}
 }
 
@@ -938,11 +938,11 @@ type serverSpaces struct {
 	// listeners fail.
 	refusedLogged []netip.AddrPort
 
-	keys    NodeKeys
-	allowed Allowed
-	member  *domain.Membership
-	conn    *domain.Connection
-	events  emitter
+	keys       NodeKeys
+	allowed    Allowed
+	membership *domain.Membership
+	conn       *domain.Connection
+	events     emitter
 
 	// requests and rulesRequests are a device's: refused.
 	report        *report
@@ -957,7 +957,7 @@ type errListeners struct{ error }
 func (e errListeners) Unwrap() error { return e.error }
 
 func (s *serverSpaces) apply() error {
-	if s.member.Out() {
+	if s.membership.Out() {
 		// Rejoining with the same refused set warns about it again.
 		s.refusedLogged = nil
 		s.report.set(func(p *report) { p.dnsUpstreamsRefused = 0 })
@@ -966,35 +966,35 @@ func (s *serverSpaces) apply() error {
 		}
 		return s.sup.SetSpaces(nil)
 	}
-	id := s.member.Map().Header().SpaceID
+	id := s.membership.Map().Header().SpaceID
 	// The worker config's upstream order comes from this snapshot, taken
 	// before SetSpaces finds the uplink again.
 	e := s.sup.Egress()
 	config, err := WorkerConfig{
-		Keys: s.keys, Trust: s.trust, Map: s.member.Map().Bytes(), Allowed: s.allowed, Interface: s.iface,
+		Keys: s.keys, Trust: s.trust, Map: s.membership.Map().Bytes(), Allowed: s.allowed, Interface: s.iface,
 		LinkOptions: s.linkOptions, RedialInterval: s.redialInterval, TransportOptions: s.transportOptions,
 		DNS: s.dns, DNSUpstreams: s.workerUpstreams(e), EgressInterface: s.egressInterface,
 	}.Encode()
 	if err != nil {
 		return err
 	}
-	inbound, _ := dataplane.AcceptedInbound(s.member.Section(), s.reg, transport.SpaceID(id))
+	inbound, _ := dataplane.AcceptedInbound(s.membership.Section(), s.reg, transport.SpaceID(id))
 	// The seeds are read when the supervisor sends them (a worker's start,
 	// a new map), never held here.
 	var seeds func() [][]byte
-	if dir, header, log := s.seedDir, s.member.Map().Header().Blobs, s.log; dir != "" && len(header) > 0 {
+	if dir, header, log := s.seedDir, s.membership.Map().Header().Blobs, s.log; dir != "" && len(header) > 0 {
 		seeds = func() [][]byte { return seedBlobs(dir, header, log) }
 	}
-	allow := s.member.Section().Node.Egress
+	allow := s.membership.Section().Node.Egress
 	space := supervisor.Space{
 		ID: id, Config: config, Inbound: inbound.Links, Seeds: seeds,
-		Networks: []netip.Prefix{s.member.Section().Node.IPv4Network, s.member.Section().Node.IPv6Network},
-		Egress:   supervisor.EgressGrant{IPv4: allow, IPv6: allow}, Dials: workerDials(s.member.Section(), s.reg, s.egressInterface),
+		Networks: []netip.Prefix{s.membership.Section().Node.IPv4Network, s.membership.Section().Node.IPv6Network},
+		Egress:   supervisor.EgressGrant{IPv4: allow, IPv6: allow}, Dials: workerDials(s.membership.Section(), s.reg, s.egressInterface),
 	}
 	if err := s.sup.SetSpaces([]supervisor.Space{space}); err != nil {
 		return fmt.Errorf("serving space %v: %w", id, err)
 	}
-	ls := make([]supervisor.Listener, 0, len(s.member.Section().Node.Listeners))
+	ls := make([]supervisor.Listener, 0, len(s.membership.Section().Node.Listeners))
 	for _, l := range s.publicListeners() {
 		ls = append(ls, supervisor.Listener{Transport: l.Transport, Address: netmap.AddrPortString(l.Address), Settings: l.Settings})
 	}
@@ -1003,14 +1003,14 @@ func (s *serverSpaces) apply() error {
 	}
 	// Egress is read again for this line: SetSpaces found the uplink again
 	// before building the tables.
-	s.log.Info("map applied", append(append([]any{"version", s.member.Map().Header().Version, "listeners", len(ls), "inbound_skipped", len(inbound.Skipped)},
-		switchAttrs(s.member.Section().Node)...), append(s.egressAttrs(s.sup.Egress()), "blobs", len(s.member.Map().Header().Blobs))...)...)
+	s.log.Info("map applied", append(append([]any{"version", s.membership.Map().Header().Version, "listeners", len(ls), "inbound_skipped", len(inbound.Skipped)},
+		switchAttrs(s.membership.Section().Node)...), append(s.egressAttrs(s.sup.Egress()), "blobs", len(s.membership.Map().Header().Blobs))...)...)
 	return nil
 }
 
 // egressAttrs never name a destination.
 func (s *serverSpaces) egressAttrs(e supervisor.EgressInfo) []any {
-	if !s.member.Section().Node.Egress {
+	if !s.membership.Section().Node.Egress {
 		return nil
 	}
 	if e.Uplink == "" {
@@ -1057,10 +1057,10 @@ func (s *serverSpaces) run(ctx context.Context, maps <-chan []byte) error {
 	for {
 		logRefused(s.log, s.conn.Served(s.servesMap()))
 		s.report.set(func(p *report) {
-			p.show(s.member, s.conn)
+			p.show(s.membership, s.conn)
 			p.retrying = retry != nil
 		})
-		tellRecorded(s.member, s.conn, s.log, s.events)
+		tellRecorded(s.membership, s.conn, s.log, s.events)
 		select {
 		case <-ctx.Done():
 			return nil
@@ -1076,16 +1076,16 @@ func (s *serverSpaces) run(ctx context.Context, maps <-chan []byte) error {
 				maps = nil
 				continue
 			}
-			if !takeMap(s.member, env, s.log, s.report) {
+			if !takeMap(s.membership, env, s.log, s.report) {
 				continue
 			}
-			_, err := s.conn.MapTaken(s.member.Out()) // every step is an apply here
+			_, err := s.conn.MapTaken(s.membership.Out()) // every step is an apply here
 			logRefused(s.log, err)
 		}
 		if err := s.apply(); err != nil {
 			var in time.Duration
 			retry, in = s.retryIn()
-			s.log.Warn("serving the map failed, retrying", "version", s.member.Map().Header().Version, "in", in, "err", err)
+			s.log.Warn("serving the map failed, retrying", "version", s.membership.Map().Header().Version, "in", in, "err", err)
 		} else {
 			retry = nil
 		}
@@ -1100,7 +1100,7 @@ func (s *serverSpaces) servesMap() bool {
 
 // publicListeners leaves out those of programs, which the worker opens.
 func (s *serverSpaces) publicListeners() []netmap.Listener {
-	return slices.DeleteFunc(slices.Clone(s.member.Section().Node.Listeners), func(l netmap.Listener) bool { return isProgram(s.reg, l.Transport) })
+	return slices.DeleteFunc(slices.Clone(s.membership.Section().Node.Listeners), func(l netmap.Listener) bool { return isProgram(s.reg, l.Transport) })
 }
 
 // retryIn draws the wait uniformly from 60% to 140% of retryAfter. A reality

@@ -107,7 +107,7 @@ func (s *testSpace) sections() (a, b netmap.Section) {
 
 // member is what m makes of keys' node; edits change the section m gives it, and no
 // later map's.
-func member(t *testing.T, m *netmap.Map, keys NodeKeys, closedOff bool, allowed Allowed, edits ...func(*netmap.Section)) *domain.Membership {
+func membershipOf(t *testing.T, m *netmap.Map, keys NodeKeys, closedOff bool, allowed Allowed, edits ...func(*netmap.Section)) *domain.Membership {
 	t.Helper()
 	mem, err := domain.NewMembership(m, keys.Map, keys.ID, closedOff, func(sec netmap.Section) (netmap.Section, []Rejected) {
 		sec, left := allowed.narrow(sec)

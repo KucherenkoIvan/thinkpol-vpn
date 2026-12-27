@@ -50,7 +50,7 @@ const (
 	KillSwitchRemoveFailed KillSwitchError = "remove_failed"
 	KillSwitchUnsupported  KillSwitchError = "unsupported"
 	// The node hasn't put it as meant yet: it hasn't started, or leaves the host as it
-	// is (domain.Membership.LeavesHost).
+	// is (domain.Membership.KeepsHostAsFound).
 	KillSwitchNotApplied KillSwitchError = "not_applied"
 )
 
@@ -256,7 +256,7 @@ func (n *Node) killSwitchNotApplied() KillSwitchStatus {
 // enforceKillSwitch is called only by the goroutine that runs a device.
 func (n *Node) enforceKillSwitch(ctx context.Context, v killSwitchView) {
 	st := n.killSwitchNotApplied()
-	if !n.member.LeavesHost() {
+	if !n.membership.KeepsHostAsFound() {
 		s := n.killSwitchSettings()
 		holds := n.conn.Holds(s)
 		n.ks.keep(ctx, holds, v.rules(n.conn, s), v.due)

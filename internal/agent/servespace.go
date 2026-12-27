@@ -67,7 +67,7 @@ func serveSpace(log *slog.Logger, base DataPlane) worker.Serve {
 		go followPrograms(ctx, s.Programs, attachedPrograms{reg}, log)
 
 		dp := workerDataPlane(base, first, log, seeds, s.HandMap, ways)
-		if dp.member, err = newMembership(m, first.Keys, true, first.Allowed); err != nil {
+		if dp.membership, err = newMembership(m, first.Keys, true, first.Allowed); err != nil {
 			return err
 		}
 		dp.Maps, dp.Registry = maps, reg
@@ -215,9 +215,6 @@ func workerDataPlane(base DataPlane, first WorkerConfig, log *slog.Logger, seeds
 	dp.Keys = first.Keys
 	dp.Interface, dp.Log = first.Interface, log
 	dp.LinkOptions, dp.RedialInterval = first.LinkOptions, first.RedialInterval
-	// The worker's namespace forwards and SNATs, and the supervisor's
-	// tables confine it, so a server allowing egress is an exit node here.
-	dp.ClosedOff = true
 	bo := base.tuning.blobOptions
 	bo.Store, bo.Log, bo.Limits.MaxHeld = seedStore{seeds}, log, blobs.ServerMaxHeldSize
 	bo.TakeMap = takeMap

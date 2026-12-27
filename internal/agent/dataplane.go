@@ -47,9 +47,6 @@ type DataPlane struct {
 	Log *slog.Logger
 	// StatusAttrs, if set, adds to the periodic debug status line.
 	StatusAttrs func() []any
-	// ClosedOff makes the node its space's exit when its section turns egress on:
-	// set in a worker, whose namespace forwards and NATs, never outside one.
-	ClosedOff bool
 	// RouteTable enforces the rules in the OS routing table (a device). The
 	// transports' sockets must then go around the TUN (TransportOptions.RoutesAll).
 	RouteTable bool
@@ -80,12 +77,12 @@ type DataPlane struct {
 
 	// member, with a map the node runs, and conn are required. remember records each
 	// request before it is acted on (nil: nothing).
-	report   *report
-	member   *domain.Membership
-	conn     *domain.Connection
-	requests <-chan connectRequest
-	remember func(connect bool)
-	events   emitter
+	report     *report
+	membership *domain.Membership
+	conn       *domain.Connection
+	requests   <-chan connectRequest
+	remember   func(connect bool)
+	events     emitter
 	// Rules and Transports are the device's own choice (DeviceSettings);
 	// rulesRequests replace them while it runs.
 	Rules         rules.Local
@@ -152,16 +149,16 @@ func RunDataPlane(ctx context.Context, dp DataPlane) error {
 	if dp.Log == nil {
 		dp.Log = slog.New(slog.DiscardHandler)
 	}
-	if dp.conn == nil || dp.member == nil {
+	if dp.conn == nil || dp.membership == nil {
 		return errors.New("agent: a data plane needs its connection and membership")
 	}
-	if dp.member.Out() {
+	if dp.membership.Out() {
 		return errors.New("agent: a data plane can't start on a map with no section that the node runs")
 	}
 	if dp.RouteTable && dp.Device == nil {
 		return errors.New("agent: a route table needs a device's host")
 	}
-	r := &runner{dp: dp, maps: dp.Maps, member: dp.member, conn: dp.conn, guard: &dnsGuard{}, tun: dp.Interface}
+	r := &runner{dp: dp, maps: dp.Maps, membership: dp.membership, conn: dp.conn, guard: &dnsGuard{}, tun: dp.Interface}
 	if dp.Blobs != nil {
 		r.blobsChanged = dp.Blobs.Subscribe()
 	}
@@ -209,9 +206,9 @@ type rulesRequest struct {
 }
 
 type runner struct {
-	dp     DataPlane
-	maps   <-chan []byte
-	member *domain.Membership
+	dp         DataPlane
+	maps       <-chan []byte
+	membership *domain.Membership
 	// conn is running while engine is set.
 	conn *domain.Connection
 	// shown is the problems the report showed at the last publish.
@@ -280,7 +277,7 @@ func (r *runner) start(ctx context.Context) error {
 		}
 	}
 	cfg := r.engineConfig(ports, resolver)
-	cfg.Space = transport.SpaceID(r.member.Map().Header().SpaceID)
+	cfg.Space, cfg.ClosedOff = transport.SpaceID(r.membership.Map().Header().SpaceID), r.membership.ClosedOff()
 	engine, err := dataplane.NewEngine(cfg)
 	if err != nil {
 		closeResolver()
@@ -293,13 +290,13 @@ func (r *runner) start(ctx context.Context) error {
 	// once.
 	r.runBlobs(engine)
 	r.followP2P(engine)
-	engine.SetMapVersion(r.member.Map().Header().Version)
+	engine.SetMapVersion(r.membership.Map().Header().Version)
 	if err := engine.Apply(ctx, r.dialed()); err != nil {
 		step := engine.Status().LastApplyError
 		r.followP2P(nil)
 		undo.run()
 		r.updateBlobs()
-		return &StartError{Step: step, Err: fmt.Errorf("applying map version %d: %w", r.member.Map().Header().Version, err)}
+		return &StartError{Step: step, Err: fmt.Errorf("applying map version %d: %w", r.membership.Map().Header().Version, err)}
 	}
 	r.engine, r.resolver, r.routes = engine, resolver, ports.routes
 	logRefused(r.dp.Log, r.conn.Started())
@@ -373,7 +370,7 @@ func (r *runner) openPorts(undo *undoStack) (startPorts, error) {
 }
 
 // engineConfig sets only the ports there are: a nil adapter in a port would look
-// set. The space is the caller's to add.
+// set. The space, and whether the node runs closed off, are the caller's to add.
 func (r *runner) engineConfig(p startPorts, resolver *dns.Server) dataplane.EngineConfig {
 	cfg := dataplane.EngineConfig{
 		ID:           r.dp.Keys.ID,
@@ -382,7 +379,6 @@ func (r *runner) engineConfig(p startPorts, resolver *dns.Server) dataplane.Engi
 		TUN:          p.tun,
 		Path:         r.dp.tuning.path,
 		Log:          r.dp.Log,
-		ClosedOff:    r.dp.ClosedOff,
 		Rules:        r.dp.Rules,
 		TableFault:   r.dp.tuning.tableFault,
 
@@ -452,7 +448,7 @@ func (r *runner) enforceKillSwitch(ctx context.Context, due bool) {
 		return
 	}
 	r.followLocalNetwork()
-	v := killSwitchView{tun: r.tun, endpoints: dataplane.DialedEndpoints(r.member.InUse(), r.dp.Registry, false),
+	v := killSwitchView{tun: r.tun, endpoints: dataplane.DialedEndpoints(r.membership.InUse(), r.dp.Registry, false),
 		learned: r.learned, localNetwork: r.dp.Rules.LocalNetwork, due: due}
 	if r.routes != nil {
 		if e, ok := r.routes.exempt(); ok {
@@ -468,20 +464,20 @@ func (r *runner) followLocalNetwork() {
 	if r.dp.localNetwork == nil {
 		return
 	}
-	lan := r.dp.localNetwork(r.member.Section())
+	lan := r.dp.localNetwork(r.membership.Section())
 	if slices.Equal(lan, r.dp.Rules.LocalNetwork) {
 		return
 	}
 	r.dp.Rules.LocalNetwork = lan
-	if r.engine != nil {
+	if r.conn.State() == ConnectionRunning {
 		_ = r.layOutRules() // logged, retried and in the status
 	}
 }
 
-func (r *runner) dialed() netmap.Section { return r.dp.Transports.dialed(r.member.Section()) }
+func (r *runner) dialed() netmap.Section { return r.dp.Transports.dialed(r.membership.Section()) }
 
 func (r *runner) followP2P(engine *dataplane.Engine) {
-	r.dp.p2p.follow(r.member.Map().Header().SpaceID, r.dialed(), r.dp.Registry, engine, r.dp.Blobs)
+	r.dp.p2p.follow(r.membership.Map().Header().SpaceID, r.dialed(), r.dp.Registry, engine, r.dp.Blobs)
 }
 
 // openP2PLinks puts in place what a Mac's p2p links may send to, those outside the
@@ -524,7 +520,7 @@ func (r *runner) loop(ctx context.Context) error {
 		}
 		var ended <-chan struct{}
 		if r.listeners != nil {
-			r.listeners.reconcile(ctx, append(r.dp.Inbound.Listeners(r.member.Section()), r.dp.p2p.listener(r.member.Section(), r.dp.Registry)...))
+			r.listeners.reconcile(ctx, append(r.dp.Inbound.Listeners(r.membership.Section()), r.dp.p2p.listener(r.membership.Section(), r.dp.Registry)...))
 			ended = r.listeners.ended
 		}
 		var networkChanged <-chan struct{}
@@ -638,7 +634,7 @@ func (r *runner) tryStart(ctx context.Context) error {
 		return nil
 	}
 	logRefused(r.dp.Log, r.conn.StartFailed())
-	log := r.dp.Log.With("version", r.member.Map().Header().Version, "err", path.RedactError(err))
+	log := r.dp.Log.With("version", r.membership.Map().Header().Version, "err", path.RedactError(err))
 	if r.conn.State() == ConnectionRetrying {
 		r.retryAt = time.Now().Add(r.dp.tuning.retryAfter)
 		log.Warn("starting the data plane failed, retrying", "in", r.dp.tuning.retryAfter)
@@ -686,10 +682,10 @@ func (r *runner) publish() {
 	if r.listeners != nil {
 		n = len(r.listeners.serving)
 	}
-	links := r.member.Section().Links
+	links := r.membership.Section().Links
 	noEndpoint := len(links) > 0 && !slices.ContainsFunc(links, func(l netmap.Link) bool { return len(l.Endpoints) > 0 })
 	r.dp.report.set(func(p *report) {
-		p.show(r.member, r.conn)
+		p.show(r.membership, r.conn)
 		p.engine, p.retrying, p.listeners, p.dns = r.engine, !r.retryAt.IsZero(), n, r.guard.problem
 		p.noEndpoint, p.layoutFailed = noEndpoint, r.rulesPending
 		p.dnsNoUpstream = r.noUpstream()
@@ -699,8 +695,8 @@ func (r *runner) publish() {
 	// fails again, the OS's resolver configuration may change what it says.
 	dnsUnprotected := r.engine != nil && dns.Unprotected(r.guard.problem())
 	routeTableFailing := r.routes != nil && r.routes.Status().Error != ""
-	version := r.member.Map().Header().Version
-	tellRecorded(r.member, r.conn, r.dp.Log, r.dp.events)
+	version := r.membership.Map().Header().Version
+	tellRecorded(r.membership, r.conn, r.dp.Log, r.dp.events)
 	if dnsUnprotected && !r.shown.dnsUnprotected {
 		r.dp.events.emit(EventDNSUnprotected, version)
 	}
@@ -736,7 +732,7 @@ func (r *runner) request(ctx context.Context, req connectRequest) (quit bool) {
 }
 
 func (r *runner) connect(ctx context.Context, connect bool) error {
-	step, err := move(r.conn, connect, r.member.Out())
+	step, err := move(r.conn, connect, r.membership.Out())
 	if err != nil {
 		logRefused(r.dp.Log, err)
 		return err
@@ -790,10 +786,10 @@ func (r *runner) retry(ctx context.Context) {
 }
 
 func (r *runner) next(ctx context.Context, envelope []byte) {
-	if !takeMap(r.member, envelope, r.dp.Log, r.dp.report) {
+	if !takeMap(r.membership, envelope, r.dp.Log, r.dp.report) {
 		return
 	}
-	step, err := r.conn.MapTaken(r.member.Out())
+	step, err := r.conn.MapTaken(r.membership.Out())
 	logRefused(r.dp.Log, err)
 	_ = r.do(ctx, step) // logged, retried and in the status
 }
@@ -804,7 +800,7 @@ func (r *runner) apply(ctx context.Context, picked netmap.NodeID) {
 	r.followP2P(r.engine)
 	if err := r.engine.ApplyPicked(ctx, r.dialed(), picked); err != nil {
 		r.retryAt = time.Now().Add(r.dp.tuning.retryAfter)
-		failed := failedApply{version: r.member.Map().Header().Version, step: r.engine.Status().LastApplyError}
+		failed := failedApply{version: r.membership.Map().Header().Version, step: r.engine.Status().LastApplyError}
 		level := slog.LevelWarn
 		if failed == r.applyFailed {
 			level = slog.LevelDebug // the same failure, retried every RetryAfter
@@ -838,14 +834,14 @@ func (r *runner) updateBlobs() {
 	if r.dp.Blobs == nil {
 		return
 	}
-	if r.engine == nil && r.member.Out() {
+	if r.engine == nil && r.membership.Out() {
 		r.dp.Blobs.Update(blobs.Plan{}) // the space's lists are no use now
 		return
 	}
 	if r.engine == nil {
 		// Down (disconnected, or a start to retry): the lists stay, on
 		// disk too, but nothing is fetched or served.
-		p := blobs.PlanFrom(r.member.Map().Header().Blobs, r.member.Section(), false, r.tun, r.dp.ServeBlobs)
+		p := blobs.PlanFrom(r.membership.Map().Header().Blobs, r.membership.Section(), false, r.tun, r.dp.ServeBlobs)
 		r.dp.Blobs.Update(blobs.Plan{Want: p.Want})
 		return
 	}
@@ -856,11 +852,11 @@ func (r *runner) runBlobs(engine *dataplane.Engine) {
 	if r.dp.Blobs == nil {
 		return
 	}
-	p := blobs.PlanFrom(r.member.Map().Header().Blobs, r.dialed(), engine.Status().IPv6, r.tun, r.dp.ServeBlobs)
-	p.Map = r.member.Map()
+	p := blobs.PlanFrom(r.membership.Map().Header().Blobs, r.dialed(), engine.Status().IPv6, r.tun, r.dp.ServeBlobs)
+	p.Map = r.membership.Map()
 	if r.dp.ServeBlobs {
 		p.Waiting = engine.Waiting
-	} else if answersP2P(r.member.Section()) {
+	} else if answersP2P(r.membership.Section()) {
 		p.Listen = p.Local
 	}
 	r.dp.Blobs.Update(p)
@@ -869,16 +865,16 @@ func (r *runner) runBlobs(engine *dataplane.Engine) {
 func (r *runner) applied() {
 	r.updateBlobs()
 	// Told once the plan has the map: the neighbors may ask for it.
-	r.engine.SetMapVersion(r.member.Map().Header().Version)
+	r.engine.SetMapVersion(r.membership.Map().Header().Version)
 	st := r.engine.Status()
-	attrs := []any{"version", r.member.Map().Header().Version, "node", r.dp.Keys.ID, "ipv4", r.member.Section().Node.IPv4,
+	attrs := []any{"version", r.membership.Map().Header().Version, "node", r.dp.Keys.ID, "ipv4", r.membership.Section().Node.IPv4,
 		"mtu", st.MTU, "peers", len(st.Peers), "skipped", len(st.Skipped)}
 	if st.IPv6 {
-		attrs = append(attrs, "ipv6", r.member.Section().Node.IPv6)
+		attrs = append(attrs, "ipv6", r.membership.Section().Node.IPv6)
 	} else {
 		attrs = append(attrs, "ipv6_off", st.IPv6Off)
 	}
-	if n := r.member.Section().Node; r.member.ClosedOff() {
+	if n := r.membership.Section().Node; r.membership.ClosedOff() {
 		attrs = append(attrs, switchAttrs(n)...)
 		attrs = append(attrs, "exit", onOff(st.Exit))
 	}
@@ -917,7 +913,7 @@ func (r *runner) logStatus() {
 			}
 		}
 	}
-	attrs := []any{"version", r.member.Map().Header().Version, "peers", len(st.Peers), "handshaken", handshaken,
+	attrs := []any{"version", r.membership.Map().Header().Version, "peers", len(st.Peers), "handshaken", handshaken,
 		"neighbors", len(st.Neighbors), "links_up", up, "listeners", len(r.listeners.serving),
 		"no_path", st.Path.NoPath, "no_route", st.Router.NoRoute}
 	if r.resolver != nil {

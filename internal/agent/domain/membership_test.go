@@ -49,7 +49,7 @@ func (s space) build(t *testing.T, version uint64, asks string) []byte {
 	return b
 }
 
-func (s space) member(t *testing.T, asks string, closedOff bool) *domain.Membership {
+func (s space) membership(t *testing.T, asks string, closedOff bool) *domain.Membership {
 	t.Helper()
 	m, err := netmap.Verify(s.build(t, 1, asks), netmap.Trust{SpaceID: s.id, SigningKey: s.signing.Public().(ed25519.PublicKey)})
 	if err != nil {
@@ -97,7 +97,7 @@ func TestWhatANewerMapMakesOfTheNode(t *testing.T) {
 			{serves, false, false, []domain.Event{back}}}},
 	} {
 		s := newSpace()
-		m := s.member(t, tc.steps[0].asks, tc.closedOff)
+		m := s.membership(t, tc.steps[0].asks, tc.closedOff)
 		for i, want := range tc.steps {
 			version := uint64(i + 1)
 			if i > 0 {
@@ -106,8 +106,8 @@ func TestWhatANewerMapMakesOfTheNode(t *testing.T) {
 				}
 			}
 			told := m.PopEvents()
-			if m.Out() != want.out || m.LeavesHost() != want.leavesHost || !slices.Equal(told, want.told) || m.Map().Header().Version != version {
-				t.Errorf("%s, map %d: out %v, leaves the host %v, told %v, on version %d; want %+v", name, version, m.Out(), m.LeavesHost(), told, m.Map().Header().Version, want)
+			if m.Out() != want.out || m.KeepsHostAsFound() != want.leavesHost || !slices.Equal(told, want.told) || m.Map().Header().Version != version {
+				t.Errorf("%s, map %d: out %v, leaves the host %v, told %v, on version %d; want %+v", name, version, m.Out(), m.KeepsHostAsFound(), told, m.Map().Header().Version, want)
 			}
 			if m.Removed() != (want.asks == without) || m.Mismatch() != (want.out && want.asks != without) {
 				t.Errorf("%s, map %d: removed %v, mismatch %v", name, version, m.Removed(), m.Mismatch())
@@ -122,7 +122,7 @@ func TestWhatANewerMapMakesOfTheNode(t *testing.T) {
 // Removed, a node keeps its last section, and no older map brings it back.
 func TestAnOlderMapChangesNothing(t *testing.T) {
 	s := newSpace()
-	m := s.member(t, uses, false)
+	m := s.membership(t, uses, false)
 	if err := m.TakeMap(s.build(t, 3, without)); err != nil {
 		t.Fatal(err)
 	}
@@ -142,7 +142,7 @@ func TestAnOlderMapChangesNothing(t *testing.T) {
 
 func TestASectionOfAnotherNodeIsRefused(t *testing.T) {
 	s := newSpace()
-	m := s.member(t, uses, false)
+	m := s.membership(t, uses, false)
 	other := s
 	other.node = netmap.NodeID{2}
 	var refused *domain.OtherNodesSectionError

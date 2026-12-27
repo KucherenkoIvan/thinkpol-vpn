@@ -147,7 +147,7 @@ func (s *Membership) Rejected() []Rejected {
 	return s.rejected
 }
 
-// LeavesHost is whether the node leaves its machine's network as it found it, a crashed
+// KeepsHostAsFound is whether the node leaves its machine's network as it found it, a crashed
 // run's kill switch included: a member's machine started on a map that asks it to
 // serve, until another map says otherwise.
-func (s *Membership) LeavesHost() bool { return !s.closedOff && !s.hostTaken }
+func (s *Membership) KeepsHostAsFound() bool { return !s.closedOff && !s.hostTaken }

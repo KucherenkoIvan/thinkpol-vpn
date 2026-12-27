@@ -155,7 +155,7 @@ func startWorkerNode(t *testing.T, s *testSpace, reg *transport.Registry, tn *bl
 	}
 	base.Namespace.BlobNet = blobs.Net{Listen: tn.Listen, Dial: tn.Dial}
 	dp := workerDataPlane(base, config, base.Log, worker.NewSeeds(), func(b []byte) error { handed <- b; return nil }, testWays())
-	dp.member = member(t, s.verified(t, version), config.Keys, true, config.Allowed)
+	dp.membership = membershipOf(t, s.verified(t, version), config.Keys, true, config.Allowed)
 	dp.Maps, dp.Inbound = a.maps, DirectInbound(reg)
 	a.run(t, dp)
 	return a
