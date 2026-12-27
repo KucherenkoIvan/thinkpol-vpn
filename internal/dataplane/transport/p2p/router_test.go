@@ -202,7 +202,7 @@ func TestARouterNotBelieved(t *testing.T) {
 	}
 	for name, change := range tests {
 		t.Run(name, func(t *testing.T) {
-			t.Parallel() // most wait a second for a better answer
+			t.Parallel() // most wait for a better answer
 			f, n := newFakeRouter(t), loopbackNetwork
 			change(f, &n)
 			r, s := f.asker(t)

@@ -22,8 +22,8 @@ const (
 
 var errGrantLimit = errors.New("supervisor: too many p2p links, or too often")
 
-// CheckLearned refuses an address learned from a peer, for a machine with the networks
-// own (its space's and AttachedNetworks).
+// CheckLearned refuses an address learned from a peer, for a machine that keeps its ways
+// out of own: a server its space's networks and AttachedNetworks.
 func CheckLearned(to netip.AddrPort, own []netip.Prefix) error {
 	switch a := to.Addr(); {
 	case !a.Is4():
@@ -33,7 +33,7 @@ func CheckLearned(to netip.AddrPort, own []netip.Prefix) error {
 	case EgressNotWorthAllowing(a):
 		return fmt.Errorf("%v is never a machine behind a router", a)
 	case slices.ContainsFunc(own, func(p netip.Prefix) bool { return p.Contains(a) }):
-		return fmt.Errorf("%v is in one of the space's or this machine's networks", a)
+		return fmt.Errorf("%v is the space's or this machine's own", a)
 	}
 	return nil
 }
@@ -53,7 +53,7 @@ func Learned(to []netip.AddrPort, own []netip.Prefix) (ok []netip.AddrPort, err 
 	return nil, err
 }
 
-// AttachedNetworks are those of the interfaces' addresses.
+// AttachedNetworks are the interfaces' addresses, with their networks' lengths.
 func AttachedNetworks() ([]netip.Prefix, error) {
 	addrs, err := net.InterfaceAddrs()
 	if err != nil {
@@ -65,7 +65,7 @@ func AttachedNetworks() ([]netip.Prefix, error) {
 			ip, _ := netip.AddrFromSlice(n.IP)
 			ones, _ := n.Mask.Size()
 			if p := netip.PrefixFrom(ip.Unmap(), ones); p.IsValid() {
-				out = append(out, p.Masked())
+				out = append(out, p)
 			}
 		}
 	}
