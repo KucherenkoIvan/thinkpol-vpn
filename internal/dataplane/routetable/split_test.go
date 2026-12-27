@@ -410,7 +410,7 @@ func TestEndpointsGetScopedRoutes(t *testing.T) {
 		scope routetable.RouteScope
 		want  []string
 	}{
-		{"network", home(), lan, []string{by0, web, web6}},
+		{"lan", home(), lan, []string{by0, web, web6}},
 		{"network, two interfaces", en1, lan, []string{by1, web, web6}},
 		{"tunnel", home(), tunnel, []string{by0}},
 		{"tunnel, two interfaces", en1, tunnel, []string{by1, by0}},

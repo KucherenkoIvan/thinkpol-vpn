@@ -1,4 +1,4 @@
-// Package netmap is the signed network map: the envelope, sealed per-node
+// Package netmap is the signed map: the envelope, sealed per-node
 // sections, signing, verification and gossip. See docs/design/control-plane.md "The signed
 // map".
 //

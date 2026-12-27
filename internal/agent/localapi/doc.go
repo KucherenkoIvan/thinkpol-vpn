@@ -404,7 +404,8 @@
 // renaming a built-in transport's key bumps it, adding one doesn't.
 // Version 7 renamed `tunnel` to `connection`, `programs` to `plugins`,
 // `kill_switch.allow_lan` and `lan_subnets` to `allow_local_network` and
-// `local_network_subnets`, `links_rejected` to `links_refused`, in health
+// `local_network_subnets`, a public listener's `rejected` and
+// `links_rejected` to `refused` and `links_refused`, in health
 // `programs_down` to `plugins_down` and `not_allowed` to `rejected`,
 // `route_scope`'s values to `tunnel` and `lan`, and the problems
 // `transport_program_down` and `exit_no_handshake` to `transport_plugin_down`

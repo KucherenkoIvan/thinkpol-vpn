@@ -50,7 +50,7 @@ type Config struct {
 
 	// Mode is the node's own: the map's node kind never picks it (PRD A4: a
 	// node forwards nothing unless its owner runs it as a server).
-	// config.json's tunnel and network are ModeDevice, told apart by
+	// config.json's tunnel and lan are ModeDevice, told apart by
 	// Defaults.RouteScope.
 	Mode Mode
 	// Isolation is a server's: supervisor gives each worker namespaces of its

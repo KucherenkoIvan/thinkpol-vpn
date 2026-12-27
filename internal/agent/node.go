@@ -787,7 +787,7 @@ func (n *Node) awaitSection(ctx context.Context, maps <-chan []byte) bool {
 		case req := <-n.rulesRequests:
 			n.takeWaitingRules(ctx, req, f.mismatch)
 		case req := <-n.requests:
-			err := n.takeWaitingJoinRequest(ctx, req)
+			err := n.takeWaitingConnect(ctx, req)
 			keepKillSwitch(ctx, !n.conn.stopped(), false)
 			publish()
 			if req.quit && err == nil {
@@ -826,7 +826,7 @@ func (n *Node) awaitSection(ctx context.Context, maps <-chan []byte) bool {
 	}
 }
 
-func (n *Node) takeWaitingJoinRequest(ctx context.Context, req connectRequest) (err error) {
+func (n *Node) takeWaitingConnect(ctx context.Context, req connectRequest) (err error) {
 	if req.quit {
 		if err := n.dropKillSwitch(ctx); err != nil {
 			return err

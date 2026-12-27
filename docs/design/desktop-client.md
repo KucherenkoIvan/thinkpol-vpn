@@ -20,7 +20,7 @@ What a member sees and picks (owner, 2026-12-27). The Mac comes first (TP-049), 
 - **Exit:** a member picks among those the admin offers to that machine, and sees no other.
 - **Transports, per server:** *automatic* (the space's order), the member's own order, or *off*.
   - **Their own order** is tried from the first, at once, and nothing else is, also when none of it answers. The link in use carries on meanwhile if its transport is in the order, and closes if it isn't.
-  - **Off:** no link to that server and no redials. What only it leads to can't be reached and is dropped, never sent past the tunnel; if that is the exit, the status says it doesn't answer. In the app, unticking the last transport is Off. Turning off the last server that is on disconnects instead and isn't stored: Connect brings it back as it was.
+  - **Off:** no link to that server and no redials. What only it leads to can't be reached and is dropped, never sent past the tunnel; if that is the exit node, the status says it doesn't answer. In the app, unticking the last transport is Off. Turning off the last server that is on disconnects instead and isn't stored: Connect brings it back as it was.
   - **A fallback only,** as the admin marks one, is shown, can't be picked and is used in automatic alone.
   - **A choice that leaves nothing to dial doesn't count:** an order the map has no transport of, or a map with only servers that are off, is automatic.
 - **Quit** ends the service too, until the app is opened again or the machine restarts. It turns the kill switch off, and the app says so before it does; the switch stays off until the member turns it on. The app starts a service that isn't running, which doesn't connect by itself then.

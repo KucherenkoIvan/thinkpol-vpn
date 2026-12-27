@@ -12,7 +12,7 @@ func init() {
 	register(command{
 		path:    "kill-switch",
 		args:    "[-socket path] [on|off]",
-		summary: "show or set the kill switch: while it is on and the tunnel is down, nothing leaves but traffic to the entry nodes (off by default; at once); " + agent.KillSwitchStopNote,
+		summary: "show or set the kill switch: while it is on and the node isn't connected, nothing leaves but traffic to the entry nodes (off by default; at once); " + agent.KillSwitchStopNote,
 		run:     runKillSwitch,
 	})
 }

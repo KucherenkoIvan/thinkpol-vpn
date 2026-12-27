@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"encoding/hex"
 	"encoding/json"
@@ -213,7 +214,7 @@ func PrepareNewcomer(cfg Config, logs Logs, plat Platform, version string) (*New
 	n.none.report.programsIdle(cfg.Programs)
 	j, err := readJoinFile(cfg.DataDir)
 	if err != nil {
-		return nil, &ConfigError{fmt.Errorf("%s: %w; remove it, and join with a new link", filepath.Join(cfg.DataDir, JoinFile), err)}
+		return nil, &ConfigError{fmt.Errorf("%s: %w; remove it, and join with a new join link", filepath.Join(cfg.DataDir, JoinFile), err)}
 	}
 	n.joining = j
 	return n, nil
@@ -235,7 +236,9 @@ func readJoinFile(dir string) (*joining, error) {
 	}
 	var f joinFile
 	if err == nil {
-		err = json.Unmarshal(data, &f)
+		dec := json.NewDecoder(bytes.NewReader(data))
+		dec.DisallowUnknownFields()
+		err = dec.Decode(&f)
 	}
 	if err != nil {
 		return nil, err

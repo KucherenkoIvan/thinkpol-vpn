@@ -133,7 +133,7 @@ var refusals = []struct {
 	{ErrBadLink, codes.InvalidArgument, "this isn't a whole join link: copy it again, from thinkpol:// to its end", false},
 	{ErrNothingAsked, codes.InvalidArgument, "-lan and -tunnel are both off: leave at least one on", false},
 	{ErrBadName, codes.InvalidArgument, "a name has 1 to 63 lowercase letters, digits and dashes, and starts and ends with a letter or digit", false},
-	{ErrConfigDiffers, codes.FailedPrecondition, "this machine's config.json doesn't fit: the link's transport must be in it. Change or remove " + agent.DefaultConfigPath + ", then restart the service", false},
+	{ErrConfigDiffers, codes.FailedPrecondition, "this machine's config.json doesn't fit: the join link's transport must be in it. Change or remove " + agent.DefaultConfigPath + ", then restart the service", false},
 	{ErrMapRefused, codes.FailedPrecondition, "not a map this node can use: another space's, or damaged", false},
 	{ErrMapNotNewer, codes.FailedPrecondition, "the node has a newer map, or another one with the same version", false},
 	{ErrUnknownNode, codes.InvalidArgument, "no such node in this node's map", false},

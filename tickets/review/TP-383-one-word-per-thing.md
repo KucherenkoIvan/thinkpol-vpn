@@ -33,6 +33,7 @@ And with them: the state of the connection isn't called a tunnel (`ConnectionSta
 - `kind` in the space's file, `mode: server` in `config.json`, and the status' `relays`: they go with TP-395, right after this.
 - The API's `route_scope`, `SetRouteScope` and `unknown_route_scope`: they are the mode, but `mode` there still says device or server. TP-395 frees the word and takes it. Their values are the modes' already.
 - The command group `tpol-admin link`: it makes and answers join links; its texts say so.
+- Names inside `internal/agent/programs.go` and the package `program` say program where the glossary's word is plugin: nobody outside the code sees them.
 - Tickets that are done or in review keep the words they were written with, also in their steps.
 
 ## Done when
@@ -50,7 +51,7 @@ The command, `config.json`, API, status, docs, the desktop app and the admin app
 | flag | `-device.defaults.allow-lan` | `-device.defaults.allow-local-network` |
 | command | `thinkpol allow-lan` | `thinkpol local-network` |
 | command | `thinkpol join -overlay`, `<link>` | `thinkpol join -lan`, `<join link>` |
-| `join.json`, sealed join request | `overlay` | `lan` |
+| `join.json`, join request | `overlay` | `lan`; `join.json` refuses keys it doesn't know |
 | API, schema 7 | `ROUTE_SCOPE_ALL`, `ROUTE_SCOPE_OVERLAY` | `ROUTE_SCOPE_TUNNEL`, `ROUTE_SCOPE_LAN` |
 | API | `Status.tunnel`, `Tunnel`, `TUNNEL_*` | `connection`, `ConnectionState`, `CONNECTION_STATE_*` |
 | API | `SetAllowLAN`, `allow_lan`, `lan_subnets` | `SetAllowLocalNetwork`, `allow_local_network`, `local_network_subnets` |
@@ -81,6 +82,7 @@ The command, `config.json`, API, status, docs, the desktop app and the admin app
 | docs | `runbook-pre-controller.md` | `runbook-by-hand.md` |
 
 - The last map's spec stays in `keys/link-secrets.json` with its old keys, so `tpol-admin serve` and `link` refuse a space ("the last map's spec: unknown field") until `spec.yaml` is edited and `map build` and `map send` have run. Tried on a space made with the program from before.
+- A join that is pending during the update has to be started again: the service refuses its old `join.json`, naming the file to remove.
 - Earlier maps in the old format are no longer offered for restoring, as those of any older format.
 
 ## Log
@@ -89,3 +91,5 @@ The command, `config.json`, API, status, docs, the desktop app and the admin app
 - 2026-12-27 the owner approved one rank of nodes: the words for device and server are TP-395's
 - 2026-12-27 backlog → in-progress — owner: agent-words, branch: tp-383-one-word-for-each-thing
 - 2026-12-27 renamed in thinkpol-vpn, thinkpol-admin and thinkpol-tray; the table is in the Notes. Mine, from the glossary: `by_egress_interface`, since the config key is `server.egress.interface`; `refused` for a listener's links, since rejected is a part of a map. The PRD's line on REALITY keeps "client → entry links"
+- 2026-12-27 one review, by Grok and go-paranoid. Fixed: old `join.json` read with its switch dropped, `network` in the `-mode` texts, `takeWaitingJoinRequest` for a connect, three comments with exit node for the egress interface, the TP-085 plan's status line, a tunnel "meant up" in the status, links that are join links, "New link" beside an invite, owner for admin in thinkpol-admin's rules. Wrong: `entries_skipped` (a map's entries), "no link" on a card (to a server)
+- 2026-12-27 in-progress → review

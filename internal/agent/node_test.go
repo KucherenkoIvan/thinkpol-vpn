@@ -40,7 +40,7 @@ func serverConfig(dir string) Config {
 	return c
 }
 
-// The service is installed for config.json's mode, tunnel and network a
+// The service is installed for config.json's mode, tunnel and lan a
 // device's, whatever the map. A space the node can't run from, no
 // config.json or one up refuses, and one of a server isolated by a
 // container, which no host's service manager runs it in, are errors. Crash

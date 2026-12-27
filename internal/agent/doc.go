@@ -64,7 +64,7 @@
 // match exactly (encoding/json alone ignores case), and an unknown key, a
 // key twice, a null (leave the key out for the default), a wrong type or a
 // bad value, invalid JSON, an empty file and a section of the other mode
-// (server in tunnel or network, device in server) are each refused, naming
+// (server in tunnel or lan, device in server) are each refused, naming
 // the key's path. So is what can't start: no transport listed, a server
 // with no role. A bad value is refused even when a flag overrides it: the
 // file is the node owner's, and a mistake in it is never passed over. So is a file that isn't the service's user's

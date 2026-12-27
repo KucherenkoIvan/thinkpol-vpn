@@ -43,7 +43,7 @@ import (
 //	    goto space_accept }
 //	  chain space_accept {
 //	    per family with egress: oifname <exit> meta nfproto <family> accept
-//	    per family granted that the exit node doesn't carry:
+//	    per family granted that the egress interface doesn't carry:
 //	      meta nfproto <family> reject with icmpx no-route
 //	    drop }
 //	  chain input { hook input priority filter;
@@ -74,7 +74,7 @@ import (
 //	    per dial by the interface: daddr A meta l4proto <proto> th dport P drop
 //	    per family with egress: oifname <exit> meta nfproto <family> accept
 //	    per other dial: oifname <uplink> daddr A meta l4proto <proto> th dport P accept
-//	    with Options.EgressInterface, while there is an exit node:
+//	    with Options.EgressInterface, while there is an egress interface:
 //	      oifname <uplink> meta l4proto != tcp meta mark != routetable.Mark accept
 //	    drop }
 //	  chain program_out {

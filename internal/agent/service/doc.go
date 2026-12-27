@@ -191,7 +191,7 @@
 // journal (RESIDUAL-RISKS.md RR40). Neither sets stdout (StandardOutPath,
 // StandardOutput): the agent writes nothing there. Install picks the
 // definition by the mode the node will run in ([Installer].Prepare,
-// agent.PrepareService: config.json's mode, tunnel and network a device's, a
+// agent.PrepareService: config.json's mode, tunnel and lan a device's, a
 // server's only with isolation supervisor: one isolated by its container is
 // refused, since the host's service manager never runs it in one), and a
 // definition of the other mode isn't taken for a changed one, so a node

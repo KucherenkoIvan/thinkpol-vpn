@@ -118,7 +118,7 @@ func joinText(p *localapiv1.JoinProgress) string {
 	case localapiv1.JoinState_JOIN_STATE_DECLINED:
 		return "Declined."
 	case localapiv1.JoinState_JOIN_STATE_ENDED:
-		return "This join link has expired, or this computer's clock is wrong. Check the clock, or ask for a new link."
+		return "This join link has expired, or this computer's clock is wrong. Check the clock, or ask for a new join link."
 	}
 	return "Joining."
 }

@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"errors"
@@ -444,6 +445,26 @@ func TestJoiningSurvivesARestart(t *testing.T) {
 			})
 		})
 	}
+}
+
+// A key read as nothing would send the join request with a switch the member didn't
+// turn off.
+func TestAJoinFileWithAnUnknownKeyIsRefused(t *testing.T) {
+	inJoinBubble(t, func(t *testing.T, s *joinSpace, m *joinMachine) {
+		m.start()
+		m.join(s)
+		m.reaches(JoinWaiting)
+		m.halt()
+		file := filepath.Join(m.cfg.DataDir, JoinFile)
+		saved, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, file, bytes.Replace(saved, []byte(`"lan"`), []byte(`"overlay"`), 1), 0o600)
+		if _, err := PrepareNewcomer(m.config(), Logs{}, m.platform(), ""); !errors.As(err, new(*ConfigError)) {
+			t.Errorf("started: %v", err)
+		}
+	})
 }
 
 // Whatever part of the files a crash leaves, the next start joins, or has joined.
