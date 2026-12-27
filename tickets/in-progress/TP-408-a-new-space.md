@@ -8,8 +8,8 @@ repo: thinkpol-admin
 size: L
 depends_on: [TP-038, TP-385]
 refs: [A1, A11, docs/design/control-plane.md#a-new-space]
-owner: ""
-branch: ""
+owner: agent-new-space
+branch: tp-408-new-space
 ---
 
 ## Goal
@@ -30,3 +30,4 @@ In the lab, from an empty folder and one bare machine to a device whose internet
 
 ## Log
 - 2026-12-27 created in backlog: the first half of the design the owner approved, split from TP-038
+- 2026-12-28 backlog → in-progress (owner: agent-new-space, branch: tp-408-new-space, the same in thinkpol-admin)

@@ -60,7 +60,9 @@ func (n *exitNode) Join(agent.JoinRequest) (agent.JoinProgress, error) {
 func (n *exitNode) JoinProgress() (agent.JoinProgress, <-chan struct{}, error) {
 	return agent.JoinProgress{State: agent.JoinJoined}, nil, nil
 }
-func (n *exitNode) StopJoin() error { return n.change() }
+func (n *exitNode) StopJoin() error                               { return n.change() }
+func (n *exitNode) MakeKeys() ([]byte, error)                     { return nil, n.change() }
+func (n *exitNode) HandInFirstMap([]byte, []byte) (uint64, error) { return 0, n.change() }
 func (n *exitNode) Diagnose(context.Context, bool) agent.Diagnostics {
 	return agent.Diagnostics{Status: n.st}
 }

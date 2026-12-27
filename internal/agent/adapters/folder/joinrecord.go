@@ -16,7 +16,8 @@ import (
 const joinFileLimit = 8 << 10
 
 type joinJSON struct {
-	Link         string `json:"link"`
+	Link         string `json:"link,omitempty"`
+	Node         string `json:"node_id,omitempty"`
 	Name         string `json:"name,omitempty"`
 	LAN          bool   `json:"lan"`
 	Tunnel       bool   `json:"tunnel"`
@@ -65,11 +66,20 @@ func (f Folder) JoinRecord() (*domain.JoinRecord, error) {
 	if errMap != nil || errWireGuard != nil {
 		return nil, errors.New("its keys don't read") // never the values
 	}
+	if j.Link == "" {
+		if r.Node, err = netmap.ParseNodeID(j.Node); err != nil {
+			return nil, err
+		}
+	}
 	return &r, nil
 }
 
 func (f Folder) SaveJoinRecord(r domain.JoinRecord) error {
-	data, err := json.Marshal(joinJSON{r.Link, r.Name, r.LAN, r.Tunnel, r.KillSwitch, hex.EncodeToString(r.Map[:]), hex.EncodeToString(r.WireGuard[:]), r.Kept})
+	node := ""
+	if r.Link == "" {
+		node = r.Node.String()
+	}
+	data, err := json.Marshal(joinJSON{r.Link, node, r.Name, r.LAN, r.Tunnel, r.KillSwitch, hex.EncodeToString(r.Map[:]), hex.EncodeToString(r.WireGuard[:]), r.Kept})
 	if err != nil {
 		return err
 	}

@@ -47,10 +47,13 @@ type JoinKeys struct {
 	WireGuard netmap.WireGuardPrivateKey
 }
 
-// JoinRecord is what a joining goes on from after a restart.
+// JoinRecord is what a joining goes on from after a restart. Without a link it has the
+// keys of the computer that a space begins on, which waits for its first map.
 type JoinRecord struct {
 	JoinRequest
 	JoinKeys
+	// Node is that computer's id. One that joins by a link gets its id from the admin.
+	Node netmap.NodeID
 	// Kept: the server had the join request once, so it may have been approved
 	// since, however the link looks now.
 	Kept bool
@@ -119,6 +122,10 @@ func ResumeJoining(r JoinRecord) (*Joining, error) {
 	}
 	return &Joining{record: r, link: link, progress: JoinProgress{State: JoinConnecting, Until: link.Until}}, nil
 }
+
+// JoinedFirst is over at once: a space began on this machine, so there was no link and
+// nobody to wait for.
+func JoinedFirst() *Joining { return &Joining{progress: JoinProgress{State: JoinJoined}} }
 
 // Join is the joining that r asks for, on a machine whose config.json lists transports
 // (nil: it has none and takes any). It is j itself while the same link is under way.

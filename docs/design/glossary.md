@@ -80,6 +80,8 @@ A new business word enters this page in the commit that brings it into the code.
 | **Rejected** | parts of a map a node doesn't run, because its own `config.json` doesn't allow them | left out, declined |
 | **Removed** | the newest map has no section for this node | |
 | **Place** | the seat an invite keeps in the map until a machine takes it | a position on the canvas |
+| **Recovery key** | the space's second key, which its admin saves or prints once and the admin app doesn't keep. It is for the day the signing key is lost or stolen | |
+| **First map** | the one that makes a machine a node, when no peer can hand it over yet | |
 | **Draft** | the admin's changes that aren't published yet | |
 | **Publish** | sign a new map and send it to the space | deploy, push |
 | **Cut off** | a node that a new map would leave without a way to get the next one | |
@@ -95,7 +97,7 @@ A new business word enters this page in the commit that brings it into the code.
 | **Out**, **mismatch** | *out*: the node runs nothing of the map, because it is removed or because of a *mismatch*: the map asks for what the node doesn't do as it runs |
 | **Choice**, **settings** | *choice*: what a member picked for one thing their node does (its mode, the kill switch), or its owner did for them in `config.json`; *settings*: what the node runs with, each the choice that stands |
 | **Folder** | the files that make a machine a node of its space, with its member's choices and what it joins by |
-| **Joining**, **join record** | *joining*: a machine's way into a space by one join link, until it is in or it is over; *join record*: what it goes on from after a restart |
+| **Joining**, **join record** | *joining*: a machine's way into a space by one join link, until it is in or it is over; *join record*: what it goes on from after a restart, or the keys of the computer a space begins on, until its first map |
 | **Refused dial** | the far end answered, and doesn't know the link's secret. Not a link that doesn't come up |
 | **Meant up** | the connection is up, or comes up by itself as soon as it can |
 | **Crash posture** | with the kill switch off, nothing leaves after a crash of a node that was meant up, unless its split tunnel is the space's |

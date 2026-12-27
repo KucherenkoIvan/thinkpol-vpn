@@ -67,6 +67,8 @@ type Newcomer struct {
 
 	mu      sync.Mutex
 	joining *domain.Joining // nil: no link
+	// first are the keys made for the space that begins here; nil: none are.
+	first *NodeKeys
 	// cancel stops the work on joining.
 	cancel  context.CancelFunc
 	changed chan struct{} // closed at the next change of joining, or at a Quit
@@ -90,7 +92,9 @@ func PrepareNewcomer(cfg Config, logs Logs, plat Platform, version string) (*New
 	n.none.report.killSwitch = KillSwitchStatus{Error: KillSwitchNotApplied}
 	n.none.report.programsIdle(cfg.Programs)
 	r, err := cfg.folder().JoinRecord()
-	if err == nil {
+	if err == nil && r.Link == "" {
+		n.first = &NodeKeys{ID: r.Node, Map: r.Map, WireGuard: r.WireGuard}
+	} else if err == nil {
 		n.joining, err = domain.ResumeJoining(*r)
 	}
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -102,10 +106,7 @@ func PrepareNewcomer(cfg Config, logs Logs, plat Platform, version string) (*New
 // Join returns at once; the work goes on, over restarts too, until a final state
 // or StopJoin.
 func (n *Newcomer) Join(r JoinRequest) (JoinProgress, error) {
-	var transports []string
-	if cfg := n.none.cfg; !cfg.builtin { // a config.json that is there stays as its owner wrote it
-		transports = append([]string{}, cfg.Allowed.Transports...)
-	}
+	transports := n.transports()
 	fresh := domain.JoinKeys{Map: netmap.GenerateNodeKey(), WireGuard: netmap.GenerateWireGuardKey()}
 
 	n.mu.Lock()
@@ -123,9 +124,18 @@ func (n *Newcomer) Join(r JoinRequest) (JoinProgress, error) {
 	return j.Progress(), nil
 }
 
+// transports are config.json's, which stays as its owner wrote it; nil: there is none.
+func (n *Newcomer) transports() []string {
+	if n.none.cfg.builtin {
+		return nil
+	}
+	return append([]string{}, n.none.cfg.Allowed.Transports...)
+}
+
+// replaceLocked is for when the join record is another.
 func (n *Newcomer) replaceLocked(j *domain.Joining) {
 	n.cancel()
-	n.joining = j
+	n.joining, n.first = j, nil
 	n.changedLocked()
 }
 
@@ -147,7 +157,10 @@ func (n *Newcomer) JoinProgress() (JoinProgress, <-chan struct{}, error) {
 func (n *Newcomer) StopJoin() error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	if n.joining != nil && n.joining.Progress().State == JoinJoined {
+	switch {
+	case n.joining == nil:
+		return nil
+	case n.joining.Progress().State == JoinJoined:
 		return ErrAlreadyInSpace
 	}
 	if err := n.none.cfg.folder().StopJoin(); err != nil {
@@ -472,7 +485,16 @@ func (n *Newcomer) save(j *domain.Joining, keys NodeKeys, m *netmap.Map) error {
 	if n.joining != j || n.quit {
 		return context.Canceled
 	}
-	cfg, log, r := n.none.cfg, n.none.logs, j.Record()
+	if err := n.becomeNode(j.Record().JoinRequest, keys, m); err != nil {
+		return err
+	}
+	j.Joined()
+	n.changedLocked()
+	return nil
+}
+
+func (n *Newcomer) becomeNode(r JoinRequest, keys NodeKeys, m *netmap.Map) error {
+	cfg, log := n.none.cfg, n.none.logs
 	if err := writeJoinedConfig(cfg.ConfigPath, r.Tunnel); err != nil && !errors.Is(err, fs.ErrExist) {
 		return err
 	}
@@ -492,10 +514,8 @@ func (n *Newcomer) save(j *domain.Joining, keys NodeKeys, m *netmap.Map) error {
 		return err
 	}
 	if err := cfg.folder().RemoveJoinRecord(); err != nil {
-		log.Warn("the link this machine joined by is still on disk; the next start removes it", "err", err)
+		log.Warn("what this machine joined by is still on disk; the next start removes it", "err", err)
 	}
-	j.Joined()
-	n.changedLocked()
 	return nil
 }
 

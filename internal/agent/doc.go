@@ -477,7 +477,12 @@
 // besides; a start with one is a node's, and removes the record if it is still
 // there. So a crash between any two writes ends as waiting or as joined.
 //
-// A device in a space refuses Join. Leaving is by hand: uninstall the service,
+// The computer that a space begins on has no link: its admin sits at it. The admin app
+// has it make its keys ([Newcomer.MakeKeys]), which wait in the join record, over
+// restarts, for the map that names them ([Newcomer.HandInFirstMap]). Then it is saved as a
+// machine that a link let in, by the same steps. A link and such keys replace each other.
+//
+// A device in a space refuses all of it. Leaving is by hand: uninstall the service,
 // which removes its binary too, delete the space directory, and install it again.
 //
 // # A node's files

@@ -61,6 +61,8 @@ var methodAccess = map[string]Access{
 	localapiv1.LocalService_Join_FullMethodName:                 AccessControl,
 	localapiv1.LocalService_WatchJoin_FullMethodName:            AccessControl,
 	localapiv1.LocalService_StopJoin_FullMethodName:             AccessControl,
+	localapiv1.LocalService_MakeKeys_FullMethodName:             AccessControl,
+	localapiv1.LocalService_HandInFirstMap_FullMethodName:       AccessControl,
 	localapiv1.LocalService_HandInMap_FullMethodName:            AccessControl,
 	localapiv1.LocalService_WatchServers_FullMethodName:         AccessControl,
 	localapiv1.LocalService_TailLogs_FullMethodName:             AccessAdmin,

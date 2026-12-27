@@ -216,6 +216,7 @@ There is no captive-portal pause (owner, 2026-11-12): behind a portal the member
 | `up` without a space | `status` says `space: none yet: thinkpol join <join link> joins one`, health `no_space`, or `joining` with a join link; `spaces` prints nothing; `connect` and every setting are refused (`no_space`, 1) |
 | refusals of `Join` | 64: `bad_link`, `nothing_asked`, `bad_name`. 1: `already_in_space` (the message says how to leave it), `config_differs` (a `config.json` without the link's transport: a join never changes one), `closed_off`; `not_joining` for `WatchJoin` without a link |
 | after joining | connected; connect-on-boot stays off, as on any device |
+| local API `MakeKeys`, `HandInFirstMap` | for the admin app, on the computer that a [space begins on](control-plane.md#a-new-space): its public keys, then its first map. In a mode by the map's switches, with the kill switch on in mode `tunnel`. The access group may call both. Refused: `already_in_space`, `closed_off`; the map also with `map_refused`, `config_differs` |
 
 ### TP-296: mode `lan`
 
