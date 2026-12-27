@@ -35,8 +35,9 @@ type TransportOptions struct {
 
 // physicalControl has a device's links leave by the physical network, around the TUN
 // and another VPN. With no way there the socket doesn't open. The mark is what Linux's
-// kill switch and routes know a link by. A server on this computer is reached by
-// loopback, whose packets Linux doesn't give to a socket bound to a network card.
+// kill switch and routes know a link by. To this computer's own address the socket
+// isn't bound: a container's published port is one, and Linux sends a bound socket's
+// packets out of the network card instead of to the container.
 func physicalControl(network, address string, c syscall.RawConn) error {
 	if linksMarked {
 		if err := routetable.SocketControl()(network, address, c); err != nil {
