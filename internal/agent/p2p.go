@@ -72,6 +72,7 @@ func newP2PLinks(own netmap.WireGuardPrivateKey, control socketControl, o p2p.Op
 	if o.Log == nil {
 		o.Log = slog.New(slog.DiscardHandler)
 	}
+	//archcheck:ignore logic-reaches-host until TP-386 it makes what p2p needs itself
 	d := &p2pLinks{dial: (&net.Dialer{Control: control}).DialContext}
 	d.meeting = meeting.New(own, d.meetingPlan, d.answerNote, o.Log)
 	if o.Listen == nil {
@@ -126,6 +127,7 @@ func deviceP2PLinks(own netmap.WireGuardPrivateKey, log *slog.Logger, askRouter 
 }
 
 func listenUDP(ctx context.Context, control socketControl, port uint16) (*net.UDPConn, error) {
+	//archcheck:ignore logic-reaches-host until TP-386 it makes what p2p needs itself
 	c, err := (&net.ListenConfig{Control: control}).ListenPacket(ctx, "udp4", fmt.Sprintf(":%d", port))
 	if err != nil {
 		return nil, err
@@ -138,15 +140,8 @@ func physicalNetwork(askRouter bool) (n p2p.Network) {
 	if err != nil || !r.Gateway.IsValid() {
 		return n
 	}
-	ifc, err := net.InterfaceByIndex(index)
-	if err != nil {
+	if n.Local, err = netcfg.AddressBeside(r.Gateway, index); err != nil {
 		return n
-	}
-	addrs, _ := ifc.Addrs()
-	for _, a := range addrs {
-		if p, err := netip.ParsePrefix(a.String()); err == nil && p.Contains(r.Gateway) {
-			n.Local = p.Addr()
-		}
 	}
 	if askRouter {
 		n.Gateway = r.Gateway

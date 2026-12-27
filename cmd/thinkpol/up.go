@@ -41,7 +41,8 @@ func runUp(ctx context.Context, e env, args []string) error {
 		return err
 	}
 	cfg, err := upConfig("up", e, args)
-	if derr := trace.DropIfClosedOff(cfg); derr != nil {
+	// Before anything can fail or panic: a node that keeps no trace would add it to the file.
+	if derr := trace.KeepIf(agent.KeepsCrashTrace(cfg)); derr != nil {
 		// derr decides the exit: -h (0) or a usage error (64) would hide
 		// it, exiting as if the trace were kept.
 		if err == nil || errors.Is(err, flag.ErrHelp) || errors.Is(err, errUsagePrinted) || errors.Is(err, errUsage) {

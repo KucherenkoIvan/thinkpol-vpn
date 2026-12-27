@@ -48,6 +48,7 @@ var (
 	ErrUnknownTransport = &RefusedError{code: "unknown_transport"}
 	// ErrFallbackOnly is a transport the space keeps for when the others fail.
 	ErrFallbackOnly = &RefusedError{code: "fallback_only"}
+	ErrNoPlugin     = &RefusedError{code: "no_plugin"}
 
 	ErrNotJoining     = &RefusedError{code: "not_joining"}
 	ErrAlreadyInSpace = &RefusedError{code: "already_in_space"}

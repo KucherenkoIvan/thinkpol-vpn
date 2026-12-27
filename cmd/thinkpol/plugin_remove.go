@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/localapi"
 	localapiv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/localapi/v1"
 )
@@ -31,7 +32,19 @@ func runPluginRemove(ctx context.Context, e env, args []string) error {
 		return err
 	}
 	name := cmd.Arg(0)
-	err = agent.HostPlugins().Remove(name, func() bool { return confirm(e, linksText(st, name)+" Remove it? [y/N] ") })
+	plugins, err := agent.HostPlugins()
+	if err != nil {
+		return err
+	}
+	err = plugins.Remove(name, func() error {
+		if !confirm(e, linksText(st, name)+" Remove it? [y/N] ") {
+			return errors.New("nothing changed")
+		}
+		return nil
+	})
+	if errors.Is(err, domain.ErrNoPlugin) {
+		return fmt.Errorf("no plugin %q: `thinkpol plugin list` shows them", name)
+	}
 	if err != nil {
 		return err
 	}

@@ -5,4 +5,7 @@
 // a choice is checked, stored and followed as one step. Its caller hears the outcome once
 // the kill switch and the status have followed too. A request that didn't get its turn
 // changed nothing, but that a Quit keeps the kill switch off.
+//
+// Two are asked for without a node: to install or remove a plugin ([PluginCommands]), and,
+// as `thinkpol up` starts, to take what the last run left ([CrashTraceCommands]).
 package usecases

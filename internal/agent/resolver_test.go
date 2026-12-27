@@ -441,7 +441,6 @@ func TestUnprotectedDNSIsReportedAndRetried(t *testing.T) {
 		s := newTestSpace(t)
 		_, reg := memoryRegistry(t)
 		startNode(t, reg, s.a, s.verified(t, 1))
-		// Failing twice: told once, when it starts.
 		sys := &fakeSystem{failSets: 2}
 		b := startDevice(t, s, reg, false, deviceOpt{
 			prepare: func(c *Config, p *Platform) {
@@ -466,7 +465,6 @@ func TestUnprotectedDNSIsReportedAndRetried(t *testing.T) {
 		if !slices.Equal(st.DNSCauses, pointing) {
 			t.Errorf("status causes %q, want %q", st.DNSCauses, pointing)
 		}
-		b.events.are(t, Event{EventConnected, 1}, Event{EventDNSUnprotected, 1})
 		// The retry points it.
 		soon(t, func() bool { n, _ := sys.counts(); return n == 1 })
 		soon(t, func() bool { return !b.node.Status().DNSUnprotected })
@@ -478,16 +476,13 @@ func TestUnprotectedDNSIsReportedAndRetried(t *testing.T) {
 		}
 		synctest.Wait() // Connect returns before the node looks at the DNS once more
 
-		// The configuration itself can say names may go elsewhere: told once
-		// the status says so (here, as the next map is taken).
+		// The configuration itself can say names may go elsewhere.
 		sys.mu.Lock()
 		sys.problem = dns.ErrUnprotected
 		sys.mu.Unlock()
 		if st := b.node.Status(); !st.DNSUnprotected {
 			t.Errorf("a problem the system reports isn't in the status")
 		}
-		b.maps <- s.build(t, 2)
-		b.events.are(t, Event{EventConnected, 1}, Event{EventDNSUnprotected, 1}, Event{EventDNSUnprotected, 2})
 	})
 }
 
@@ -694,8 +689,7 @@ func (w *wantsTable) Close() error {
 }
 
 // breakAtNextEnforce has the table fail to put the routes back on its
-// own (or recover) once the next Enforce is done: before the runner's
-// publish that follows it.
+// own (or recover) once the next Enforce is done.
 func (w *wantsTable) breakAtNextEnforce(broken bool) {
 	w.mu.Lock()
 	defer w.mu.Unlock()

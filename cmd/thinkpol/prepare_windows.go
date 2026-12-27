@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/service"
 )
 
 func init() {
@@ -33,7 +34,7 @@ func runPrepare(_ context.Context, e env, args []string) error {
 	if err := agent.InstallSpace(cfg, fs.Arg(0)); err != nil {
 		return err
 	}
-	binary, err := agent.PlaceBinary()
+	binary, err := service.PlaceBinary()
 	if err != nil {
 		return err
 	}

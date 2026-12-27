@@ -45,8 +45,6 @@ type deviceNode struct {
 	node *Node
 	// failTUN makes the next TUN fail to come up.
 	failTUN chan struct{}
-	// events are the node's.
-	events *heardEvents
 }
 
 // deviceOpt adjusts device b: prepare sets its config and platform
@@ -86,8 +84,7 @@ func startDevice(t *testing.T, s *testSpace, reg *transport.Registry, connect bo
 	n.restore() // as Adapters does, under the host lock
 	n.openMaps(nil)
 	rn.status = n.Status
-	d := &deviceNode{runningNode: rn, node: n, failTUN: failTUN, events: newHeardEvents(t)}
-	n.Subscribe(d.events.add)
+	d := &deviceNode{runningNode: rn, node: n, failTUN: failTUN}
 	for _, o := range opts {
 		if o.node != nil {
 			o.node(n)
@@ -209,10 +206,6 @@ func TestADeviceConnectsAndDisconnects(t *testing.T) {
 		b.maps <- s.build(t, 5)
 		b.tunnel(t, ConnectionRunning)
 		b.ping(t, b4, a4)
-		// Up each time it came up, on the map it came up on; nothing for the
-		// start that failed.
-		b.events.are(t, Event{EventConnected, 2}, Event{EventConnected, 3},
-			Event{EventRemovedFromSpace, 4}, Event{EventBackInSpace, 5}, Event{EventConnected, 5})
 
 		// Stopped, it says so.
 		b.stop()
@@ -316,13 +309,12 @@ func TestARemovedDeviceConnectsOnceBack(t *testing.T) {
 		if got := b.log.String(); strings.Count(got, "back in space") != 1 {
 			t.Errorf("log %q", got)
 		}
-		b.events.are(t, Event{EventRemovedFromSpace, 1}, Event{EventBackInSpace, 2}, Event{EventConnected, 2})
 	})
 }
 
-// A map whose rules the OS routing table can't take is an event, told
-// once while it fails; the Apply is retried.
-func TestARouteTableNotEnforcedIsAnEvent(t *testing.T) {
+// The status says that the OS routing table doesn't hold the map's rules, whether an
+// Apply failed, which is retried, or the table lost them on its own.
+func TestTheStatusSaysWhetherTheRouteTableHoldsTheRules(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := newTestSpace(t)
 		_, reg := memoryRegistry(t)
@@ -338,36 +330,16 @@ func TestARouteTableNotEnforcedIsAnEvent(t *testing.T) {
 		table.failing = 2
 		table.mu.Unlock()
 		b.maps <- s.build(t, 2)
-		b.events.are(t, Event{EventConnected, 1}, Event{EventRouteTableNotEnforced, 2})
 		b.applied(t, 2)
-	})
-}
-
-// The route table failing on its own is told as the status says so; once
-// it recovered on its own, failing again is told again.
-func TestARouteTableNotEnforcedIsToldAgainAfterItRecovered(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		s := newTestSpace(t)
-		_, reg := memoryRegistry(t)
-		startNode(t, reg, s.a, s.verified(t, 1))
-		table := &wantsTable{}
-		b := startDevice(t, s, reg, true, deviceOpt{
-			prepare: func(_ *Config, p *Platform) {
-				p.NewRouteTable = func(*slog.Logger, routetable.Guard) (RouteEnforcer, error) { return table, nil }
-			},
-		})
-		b.tunnel(t, ConnectionRunning)
-		// Each flip lands as the map's Apply enforces, before the publish
-		// after it; the runner takes the maps in order.
-		table.breakAtNextEnforce(true)
-		b.maps <- s.build(t, 2)
-		b.events.are(t, Event{EventConnected, 1}, Event{EventRouteTableNotEnforced, 2})
-		table.breakAtNextEnforce(false)
-		b.maps <- s.build(t, 3)
-		soon(t, func() bool { st := b.node.Status(); return st.MapVersion == 3 && st.DataPlane.RouteTable.Error == "" })
-		table.breakAtNextEnforce(true)
-		b.maps <- s.build(t, 4)
-		b.events.are(t, Event{EventConnected, 1}, Event{EventRouteTableNotEnforced, 2}, Event{EventRouteTableNotEnforced, 4})
+		for i, broken := range []bool{true, false} {
+			table.breakAtNextEnforce(broken)
+			version := uint64(3 + i)
+			b.maps <- s.build(t, version)
+			soon(t, func() bool {
+				st := b.node.Status()
+				return st.MapVersion == version && (st.DataPlane.RouteTable.Error != "") == broken
+			})
+		}
 	})
 }
 
@@ -402,92 +374,6 @@ func TestAStoppedNodeReadsDisconnected(t *testing.T) {
 		if st := removed.node.Status(); st.Connection != ConnectionStopped || !st.Removed {
 			t.Errorf("stopped while removed: %+v", st)
 		}
-		removed.events.are(t, Event{EventRemovedFromSpace, 1})
-	})
-}
-
-// A subscriber that reads the status as it hears an event sees what the
-// event says.
-func TestTheStatusShowsWhatAnEventSays(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		s := newTestSpace(t)
-		_, reg := memoryRegistry(t)
-		startNode(t, reg, s.a, s.verified(t, 1))
-		sys := &fakeSystem{failSets: 1}
-		type seen struct {
-			ev Event
-			st Status
-		}
-		var mu sync.Mutex
-		var heard []seen
-		b := startDevice(t, s, reg, true, deviceOpt{
-			prepare: func(c *Config, p *Platform) {
-				c.DNS = true
-				p.SetSystemDNS = sys.Set
-				p.SystemUpstreams = func([]netip.Addr) ([]netip.Addr, error) { return nil, nil }
-			},
-			node: func(n *Node) {
-				n.Subscribe(func(ev Event) {
-					st := n.Status()
-					mu.Lock()
-					defer mu.Unlock()
-					heard = append(heard, seen{ev, st})
-				})
-			},
-			tuning: func(t *tuning) { t.dnsPort = 5353 },
-		})
-		b.events.are(t, Event{EventConnected, 1}, Event{EventDNSUnprotected, 1})
-		b.maps <- s.buildWithout(t, 2, s.b)
-		b.events.are(t, Event{EventConnected, 1}, Event{EventDNSUnprotected, 1}, Event{EventRemovedFromSpace, 2})
-		b.maps <- s.build(t, 3)
-		b.events.are(t, Event{EventConnected, 1}, Event{EventDNSUnprotected, 1}, Event{EventRemovedFromSpace, 2},
-			Event{EventBackInSpace, 3}, Event{EventConnected, 3})
-		soon(t, func() bool { mu.Lock(); defer mu.Unlock(); return len(heard) == 5 })
-
-		mu.Lock()
-		defer mu.Unlock()
-		for _, h := range heard {
-			st := h.st
-			var shows bool
-			switch h.ev.Kind {
-			case EventConnected:
-				shows = st.Connection == ConnectionRunning && st.DataPlane != nil
-			case EventDNSUnprotected:
-				shows = st.Connection == ConnectionRunning && st.DNSUnprotected
-			case EventRemovedFromSpace:
-				shows = st.Removed && st.Connection == ConnectionRemoved && st.DataPlane == nil
-			case EventBackInSpace:
-				shows = !st.Removed
-			}
-			if !shows || st.MapVersion != h.ev.MapVersion {
-				t.Errorf("%s at version %d, status %+v", h.ev.Kind, h.ev.MapVersion, st)
-			}
-		}
-	})
-}
-
-// A subscriber's panic is logged; the node goes on, and so do the other
-// subscribers.
-func TestAPanickingSubscriberDoesNotStopTheNode(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		s := newTestSpace(t)
-		_, reg := memoryRegistry(t)
-		startNode(t, reg, s.a, s.verified(t, 1))
-		after := newHeardEvents(t)
-		b := startDevice(t, s, reg, true, deviceOpt{node: func(n *Node) {
-			n.Subscribe(func(Event) { panic("a subscriber's bug") })
-			n.Subscribe(after.add)
-		}})
-		b.events.are(t, Event{EventConnected, 1})
-		// Told in order: the subscriber after the panicking one hears the
-		// event once the panic was logged.
-		after.are(t, Event{EventConnected, 1})
-		if !logMatches(b.log.String(), `level=ERROR msg="an event subscriber panicked"`) {
-			t.Error("the subscriber's panic isn't logged")
-		}
-		b4, _ := overlay(2)
-		a4, _ := overlay(1)
-		b.ping(t, b4, a4)
 	})
 }
 

@@ -8,8 +8,6 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
-	"slices"
-	"sync"
 	"testing"
 
 	"golang.org/x/crypto/nacl/box"
@@ -340,53 +338,6 @@ func (s *testSpace) withList(t *testing.T, name string, prefixes ...string) ([]b
 	ref.Name = name
 	s.deviceBlobs = append(s.deviceBlobs, ref)
 	return data, ref
-}
-
-// heardEvents records a node's events.
-type heardEvents struct {
-	mu  sync.Mutex
-	evs []Event
-	// asserted is the last list are matched: no other event may come.
-	asserted []Event
-	checked  bool
-}
-
-// newHeardEvents records events; once t's later cleanups ran (the node
-// stopped), the events heard must be the last list are matched.
-func newHeardEvents(t *testing.T) *heardEvents {
-	h := &heardEvents{}
-	t.Cleanup(func() {
-		h.mu.Lock()
-		defer h.mu.Unlock()
-		if h.checked && !slices.Equal(h.evs, h.asserted) {
-			t.Errorf("events %v, want %v and nothing more", h.evs, h.asserted)
-		}
-	})
-	return h
-}
-
-func (h *heardEvents) add(ev Event) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	h.evs = append(h.evs, ev)
-}
-
-func (h *heardEvents) get() []Event {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	return slices.Clone(h.evs)
-}
-
-// are waits until the events heard are want.
-func (h *heardEvents) are(t *testing.T, want ...Event) {
-	t.Helper()
-	h.mu.Lock()
-	h.asserted, h.checked = want, true
-	h.mu.Unlock()
-	within(func() bool { return len(h.get()) >= len(want) })
-	if got := h.get(); !slices.Equal(got, want) {
-		t.Fatalf("events %v, want %v", got, want)
-	}
 }
 
 // buildEditing edits the section of the node it names and no other's:

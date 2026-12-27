@@ -206,7 +206,7 @@
 // detaches from the file and removes it (package agent).
 //
 // A device's install makes the file anew before it starts the service,
-// root's and 0600 (agent.CreateCrashTrace: whatever was at the path
+// root's and 0600 (crashtrace.Create: whatever was at the path
 // removed first, created exclusively, not through a symlink), so the
 // manager opens it as it is instead of creating it with its own mode,
 // which another user could open in the moment before the agent fixes it;

@@ -86,19 +86,15 @@ func withNodes(m *netmap.Map, err error) error {
 	return err
 }
 
-// tellRecorded logs what m and c recorded and tells it; call it once the report
-// shows it.
-func tellRecorded(m *domain.Membership, c *domain.Connection, log *slog.Logger, events emitter) {
-	version := m.Map().Header().Version
-	log = log.With("version", version)
+// logRecorded logs the events of m and c; call it once the report shows them.
+func logRecorded(m *domain.Membership, c *domain.Connection, log *slog.Logger) {
+	log = log.With("version", m.Map().Header().Version)
 	for _, ev := range append(m.PopEvents(), c.PopEvents()...) {
 		switch ev {
 		case domain.RemovedFromSpace:
 			log.Warn("removed from space: the map has no section for this node; it carries nothing until a map includes it again")
-			events.emit(EventRemovedFromSpace, version)
 		case domain.BackInSpace:
 			log.Info("back in space")
-			events.emit(EventBackInSpace, version)
 		case domain.MismatchBegan:
 			msg := needsIsolationMsg
 			if m.ClosedOff() {
@@ -113,7 +109,6 @@ func tellRecorded(m *domain.Membership, c *domain.Connection, log *slog.Logger, 
 			}
 		case domain.Connected:
 			log.Info("tunnel running")
-			events.emit(EventConnected, version)
 		}
 	}
 }

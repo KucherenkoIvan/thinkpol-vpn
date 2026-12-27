@@ -27,6 +27,8 @@ func Err(call string, err error) error {
 	return fmt.Errorf("%s: %w (Windows error %d)", call, err, uint32(n))
 }
 
+func Elevated() bool { return windows.GetCurrentProcessToken().IsElevated() }
+
 // Tool is a program of Windows itself, whatever the PATH and the current
 // directory hold: the agent runs as an administrator.
 func Tool(name string) (string, error) {

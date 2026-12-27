@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
@@ -67,44 +66,6 @@ func TestTheHostIsReadWithoutTheAgent(t *testing.T) {
 		if d.LastRun.Trace != "panic: boom\n\ngoroutine 1 [running]:\n" || d.LastRun.Unreadable != "" || d.LastRun.Truncated {
 			t.Fatalf("%s: last run %+v", presence, d.LastRun)
 		}
-	}
-}
-
-// The crash trace file is read as it is, never fixed, cut or emptied as
-// a start does: none is no trace; one that is not a regular file of a
-// single link is not read, and says so; a long one gives its head.
-func TestTheTraceFileIsOnlyRead(t *testing.T) {
-	dir := t.TempDir()
-	if got := readLastRun(filepath.Join(dir, "none")); got != (LastRun{}) {
-		t.Fatalf("no file: %+v", got)
-	}
-
-	long := filepath.Join(dir, "long")
-	body := strings.Repeat("x", CrashTraceLimit+10)
-	if err := os.WriteFile(long, []byte(body), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	got := readLastRun(long)
-	if len(got.Trace) != CrashTraceLimit || !got.Truncated || got.Unreadable != "" {
-		t.Fatalf("a long trace: %d bytes, %v, %q", len(got.Trace), got.Truncated, got.Unreadable)
-	}
-	if fi, err := os.Stat(long); err != nil || fi.Size() != int64(len(body)) || fi.Mode().Perm() != 0o644 {
-		t.Fatalf("the file was changed: %v, %v", fi, err)
-	}
-
-	link := filepath.Join(dir, "link")
-	if err := os.Symlink(long, link); err != nil {
-		t.Fatal(err)
-	}
-	if got := readLastRun(link); got.Unreadable == "" || got.Trace != "" {
-		t.Fatalf("a symlink: %+v", got)
-	}
-	hard := filepath.Join(dir, "hard")
-	if err := os.Link(long, hard); err != nil {
-		t.Fatal(err)
-	}
-	if got := readLastRun(hard); !strings.Contains(got.Unreadable, "more than one link") || got.Trace != "" {
-		t.Fatalf("a hard link: %+v", got)
 	}
 }
 

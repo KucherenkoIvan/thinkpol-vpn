@@ -2,10 +2,8 @@ package agent
 
 import (
 	"context"
-	"errors"
-	"io/fs"
-	"os"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/crashtrace"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/firewall"
@@ -79,7 +77,7 @@ const (
 )
 
 // ConfigCheckHint: a start its settings stop says why nowhere else (no crash
-// trace: CrashTrace.KeepOnlyOnADevice).
+// trace: KeepsCrashTrace).
 const ConfigCheckHint = "`thinkpol config check`, run as root or an administrator, says whether its settings stop it"
 
 var ErrDiagNeedsRoot = &NeedsRootError{Why: "no agent answered, and reading the host without it is root's: its parts name public addresses"}
@@ -110,25 +108,8 @@ func diagnoseHost(ctx context.Context, insp Inspector, presence AgentPresence, t
 		DNS:              insp.DNS(ctx),
 		DropIns:          insp.DropIns(),
 		Service:          insp.Service(),
-		LastRun:          readLastRun(tracePath),
+		LastRun:          crashtrace.Read(tracePath),
 	}
-}
-
-// readLastRun reads the crash trace file without a start's fixing, cutting or
-// emptying it.
-func readLastRun(path string) LastRun {
-	fi, err := os.Lstat(path)
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-		return LastRun{}
-	case err != nil:
-		return LastRun{Unreadable: err.Error()}
-	case !fi.Mode().IsRegular():
-		return LastRun{Unreadable: "not a regular file, not read"}
-	case linkCount(fi) != 1:
-		return LastRun{Unreadable: "the trace file has more than one link, not read"}
-	}
-	return readCrashTrace(path, fi)
 }
 
 type ApplyReport struct {

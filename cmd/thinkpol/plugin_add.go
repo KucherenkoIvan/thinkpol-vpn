@@ -3,11 +3,13 @@ package main
 import (
 	"cmp"
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/transportplugin"
 )
 
@@ -39,11 +41,21 @@ func runPluginAdd(ctx context.Context, e env, args []string) error {
 			return input(err)
 		}
 	}
-	as, about, err := agent.HostPlugins().Add(ctx, fs.Arg(0), *name, options)
+	plugins, err := agent.HostPlugins()
+	if err != nil {
+		return err
+	}
+	as, about, err := plugins.Add(ctx, fs.Arg(0), *name, options)
+	if bad := (*domain.PluginNameError)(nil); errors.As(err, &bad) {
+		if bad.BuiltIn {
+			return fmt.Errorf("not installed: %s is built into thinkpol: give this one another name with -name", bad.Name)
+		}
+		return fmt.Errorf("not installed: %q can't be a transport's name (a-z, then also 0-9 and -, 32 at most): give it another with -name", bad.Name)
+	}
 	if err != nil {
 		return inputAt(err, []string{fs.Arg(0)}, nil)
 	}
 	_, err = fmt.Fprintf(e.stdout, "%s, version %s, contract %d: installed as the transport %s.\nIt runs once thinkpol restarts: %s.\n",
-		agent.Sanitize(about.GetName()), agent.Sanitize(cmp.Or(about.GetVersion(), "unknown")), transportplugin.Handshake.ProtocolVersion, as, howToRestart)
+		agent.Sanitize(about.Name), agent.Sanitize(cmp.Or(about.Version, "unknown")), transportplugin.Handshake.ProtocolVersion, as, howToRestart)
 	return err
 }
