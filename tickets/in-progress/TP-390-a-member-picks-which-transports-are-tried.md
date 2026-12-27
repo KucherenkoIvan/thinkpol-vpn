@@ -28,6 +28,8 @@ All the owner's, 2026-12-27; they replace "the picked one goes first and the oth
 ## Won't handle
 - Switching to a list without the transport in use closes the link at once, instead of when the new one answers.
 - The admin's side, links between two devices, and old stored picks: there is no compatibility.
+- An order without `udp` also stops asking that server for the device's public address, so a `p2p` link to another one may not open. Its traffic then goes through the servers.
+- Two servers turned off within the same moment, when they are the last two: both are stored, and both then count as automatic.
 
 ## Done when
 In the command and in the app a member picks a list, in their order, Automatic and Off for a server. In the lab a device with the list `udp` stays without that link while `udp` is blocked, though `reality` would work, and one that is Off sends that server nothing.

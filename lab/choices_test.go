@@ -153,9 +153,10 @@ EOF`, addr(serverNL)))
 	})
 	waitStatusFor(t, dev, backBound, nil, linkOver(serverNL, "udp"))
 
-	dev.MustExec(t, "thinkpol", "exit", "de")
 	dev.MustExec(t, "thinkpol", "transport", serverNL, "off")
-	waitStatus(t, dev, reach(1, 1))
+	waitStatus(t, dev, reach(1, 1), health("down", "exit_no_handshake"))
+	dev.MustExec(t, "thinkpol", "exit", "de")
+	leavesAt(serverDE)
 	// A start dials every server at once.
 	dev.MustExec(t, "thinkpol", "disconnect")
 	sent()

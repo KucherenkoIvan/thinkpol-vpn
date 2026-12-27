@@ -56,6 +56,9 @@ func PlanFrom(header []netmap.BlobRef, s netmap.Section, ipv6 bool, iface string
 		return a.Is4() && s.Node.IPv4Network.Contains(a) || ipv6 && a.Is6() && !a.Is4In6() && s.Node.IPv6Network.Contains(a)
 	}
 	for _, peer := range s.Peers {
+		if len(peer.Paths) == 0 {
+			continue
+		}
 		var v4, v6 []netip.Addr
 		for _, a := range peer.Addresses {
 			switch {

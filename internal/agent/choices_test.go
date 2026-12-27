@@ -228,6 +228,52 @@ func TestARelayIsTurnedOff(t *testing.T) {
 	})
 }
 
+// What only a relay that is off leads to stays the tunnel's, in mode network too, where
+// anything else goes out beside it.
+func TestTheAddressesBehindARelayThatIsOffStayInTheTunnel(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := newTestSpace(t)
+		_, reg := memoryRegistry(t)
+		startNode(t, reg, s.a, s.verified(t, 1))
+		scope := newOverlayScope()
+		b := startDevice(t, s, reg, true, scope.opt())
+		b.maps <- s.withGone(t, 2)
+		b.applied(t, 2)
+		if err := b.node.SetTransports(context.Background(), gone, TransportChoice{Off: true}); err != nil {
+			t.Fatal(err)
+		}
+		soon(t, func() bool { return len(neighborsOf(b.node.Status())) == 1 })
+		scope.table.mu.Lock()
+		defer scope.table.mu.Unlock()
+		nodes := scope.table.wants[len(scope.table.wants)-1].Nodes
+		v4, v6 := overlay(9)
+		if !slices.Contains(nodes, v4) || !slices.Contains(nodes, v6) {
+			t.Errorf("the tunnel takes %v, want %v and %v among them", nodes, v4, v6)
+		}
+	})
+}
+
+// With the relay off that leads to the exit there is no internet, and the status says so.
+func TestAnExitBehindARelayThatIsOffDoesntAnswer(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := newTestSpace(t)
+		_, reg := memoryRegistry(t)
+		startNode(t, reg, s.a, s.verified(t, 1))
+		b := startDevice(t, s, reg, true, deviceOpt{})
+		s.deviceChains = []netmap.Chain{{Name: "us", Exit: gone}}
+		s.deviceRules = []netmap.Rule{{Match: netmap.Match{Kind: netmap.MatchDefault}, Action: netmap.ToChain("us")}}
+		b.maps <- s.withGone(t, 2)
+		b.applied(t, 2)
+		if err := b.node.SetTransports(context.Background(), gone, TransportChoice{Off: true}); err != nil {
+			t.Fatal(err)
+		}
+		soon(t, func() bool { return len(neighborsOf(b.node.Status())) == 1 })
+		if h := b.node.Status().Health(); h.Level != HealthDown || !slices.Equal(h.Problems, []Problem{ProblemExitNoHandshake}) {
+			t.Errorf("health %+v", h)
+		}
+	})
+}
+
 // Both relays were turned off while there was a third: neither is off now, so turning one
 // off is that one alone.
 func TestTurningOneOffLeavesTheOtherOn(t *testing.T) {

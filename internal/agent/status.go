@@ -132,6 +132,7 @@ type RelayStatus struct {
 	Transports []RelayTransport
 	// Choice is the member's as far as it is in force.
 	Choice TransportChoice
+	on     bool // TransportChoice.on
 }
 
 type RelayTransport struct {
@@ -366,7 +367,7 @@ func (p *report) statusWith(dp *dataplane.Status) Status {
 		// Unknown upstreams (stale) aren't absent ones: one cause, one code.
 		s.DNSNoUpstream = !s.DNSUpstreamsStale &&
 			(errors.Is(problem, dns.ErrNoSystemUpstream) || p.dnsNoUpstream != nil && p.dnsNoUpstream())
-		s.ExitsUnanswered, s.DefaultExitUnanswered = exitHandshakes(&st, p.exitDeadline)
+		s.ExitsUnanswered, s.DefaultExitUnanswered = exitHandshakes(&st, p.transports.dialed(p.section).Peers, p.exitDeadline)
 	}
 	if p.mode != ModeServer {
 		s.SplitTunnel, s.Exits, s.Exit = shown.splitTunnel, section.Presets.Exits, exitOf(section, shown)
@@ -414,7 +415,7 @@ func relays(s netmap.Section, choices transportChoices) []RelayStatus {
 	choices = choices.inForce(s)
 	var out []RelayStatus
 	for _, l := range s.Links {
-		r := RelayStatus{ID: l.Peer, Name: cmp.Or(names[l.Peer], l.Peer.String()), Choice: choices[l.Peer]}
+		r := RelayStatus{ID: l.Peer, Name: cmp.Or(names[l.Peer], l.Peer.String()), Choice: choices[l.Peer], on: choices[l.Peer].on(l)}
 		for _, e := range l.Endpoints {
 			t := RelayTransport{Name: e.Transport, FallbackOnly: e.FallbackOnly}
 			if !slices.Contains(r.Transports, t) {
@@ -464,7 +465,8 @@ func (s Status) Reach() *Reach {
 	return r
 }
 
-// exitHandshakes counts the unanswered exits. Ages are measured to st.ReadAt, never
+// exitHandshakes counts the unanswered exits, which one that dialed gives no path is
+// from the start. Ages are measured to st.ReadAt, never
 // to a later clock reading: a stall before grading would age the snapshot's
 // initiations past answers it can't show.
 //
@@ -474,10 +476,11 @@ func (s Status) Reach() *Reach {
 // (WireGuard gives up retrying after 90 s without traffic). A chain has one exit,
 // so an exit carrying either family's background route unanswered is the internet
 // lost, whatever the other exits do.
-func exitHandshakes(st *dataplane.Status, deadline time.Duration) (unanswered int, defaultUnanswered bool) {
+func exitHandshakes(st *dataplane.Status, dialed []netmap.Peer, deadline time.Duration) (unanswered int, defaultUnanswered bool) {
 	for _, p := range st.Peers {
 		sent := p.FirstInitiationSinceLinkUp
-		if !p.Exit || sent.IsZero() || st.ReadAt.Sub(sent) < deadline {
+		noPath := slices.ContainsFunc(dialed, func(d netmap.Peer) bool { return d.ID == p.ID && len(d.Paths) == 0 })
+		if !p.Exit || !noPath && (sent.IsZero() || st.ReadAt.Sub(sent) < deadline) {
 			continue
 		}
 		unanswered++

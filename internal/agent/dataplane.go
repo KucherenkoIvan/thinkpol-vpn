@@ -224,7 +224,7 @@ type connectRequest struct {
 }
 
 // rulesRequest changes a device's own rules, its route scope or, with relay,
-// which transport goes first to it. The goroutine that runs the device calls
+// which of its transports are tried, if any. The goroutine that runs the device calls
 // take once it has the request (a stopped node's caller calls it instead): take
 // stores the choice and returns what the device now runs with, or fails having
 // changed nothing. done must have room for take's error or what enforcing the choice

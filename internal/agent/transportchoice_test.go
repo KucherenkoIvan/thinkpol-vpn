@@ -36,6 +36,8 @@ func TestWhatIsDialedIsWhatTheMemberChose(t *testing.T) {
 	onlySecond.Links = section.Links[1:]
 	noEndpoint := section
 	noEndpoint.Links = []netmap.Link{{Peer: first}, section.Links[1]}
+	viaP2P := section
+	viaP2P.Links = []netmap.Link{section.Links[1], {Peer: first, Endpoints: []netmap.Endpoint{{Transport: "p2p"}, {Transport: "udp"}}}}
 	order := func(names ...string) TransportChoice { return TransportChoice{Order: names} }
 	off := TransportChoice{Off: true}
 	for _, c := range []struct {
@@ -50,10 +52,12 @@ func TestWhatIsDialedIsWhatTheMemberChose(t *testing.T) {
 		{"one the map has no more", section, transportChoices{first: order("tls", "udp")}, []string{"1: udp0", allOfSecond}, allPeers},
 		{"none the map has", section, transportChoices{first: order("tls")}, []string{allOfFirst, allOfSecond}, allPeers},
 		{"a fallback now", section, transportChoices{first: order("xhttp")}, []string{allOfFirst, allOfSecond}, allPeers},
-		{"off", section, transportChoices{second: off}, []string{allOfFirst}, "1<1 3<1"},
+		{"off", section, transportChoices{second: off}, []string{allOfFirst}, "1<1 2< 3<1 4<"},
 		{"all off", section, transportChoices{first: off, second: off}, []string{allOfFirst, allOfSecond}, allPeers},
 		{"the only one the map has is off", onlySecond, transportChoices{first: order("udp"), second: off}, []string{allOfSecond}, allPeers},
 		{"off, and the other has nothing to dial", noEndpoint, transportChoices{second: off}, []string{"1:", allOfSecond}, allPeers},
+		{"off, and p2p alone can't open", viaP2P, transportChoices{first: order("p2p"), second: off}, []string{allOfSecond, "1: p2p0 udp0"}, allPeers},
+		{"p2p beside one that can", viaP2P, transportChoices{first: order("p2p")}, []string{allOfSecond, "1: p2p0"}, allPeers},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			before := fmt.Sprint(c.section)

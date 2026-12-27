@@ -321,6 +321,9 @@ func (n *Node) SetTransports(ctx context.Context, relay netmap.NodeID, choice Tr
 	if i < 0 {
 		return ErrUnknownNode
 	}
+	if choice.Off {
+		choice.Order = nil
+	}
 	stored := &preferencesv1.TransportChoice{Off: choice.Off}
 	for _, name := range choice.Order {
 		t := slices.IndexFunc(relays[i].Transports, func(t RelayTransport) bool { return t.Name == name })
@@ -333,7 +336,7 @@ func (n *Node) SetTransports(ctx context.Context, relay netmap.NodeID, choice Tr
 			stored.Order = append(stored.Order, name)
 		}
 	}
-	otherOn := func(r RelayStatus) bool { return r.ID != relay && !r.Choice.Off && len(r.Transports) > 0 }
+	otherOn := func(r RelayStatus) bool { return r.ID != relay && r.on }
 	if choice.Off && !slices.ContainsFunc(relays, otherOn) {
 		return n.Disconnect(ctx)
 	}
