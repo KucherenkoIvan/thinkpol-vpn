@@ -19,14 +19,14 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
-// Each transport and role config.json doesn't list goes, named, and nothing else
+// Each transport and switch config.json doesn't list goes, named, and nothing else
 // of the section does.
 func TestASectionIsNarrowedToWhatTheConfigAllows(t *testing.T) {
 	named, unnamed := netmap.NodeID{1}, netmap.NodeID{2}
 	udp, reality := netmap.Endpoint{Transport: "udp", LinkMTU: 1}, netmap.Endpoint{Transport: "reality", LinkMTU: 2}
 	asked := func() netmap.Section {
 		return netmap.Section{
-			Node: netmap.NodeSettings{Kind: netmap.NodeServer, Ingress: true, Relay: true, Egress: true,
+			Node: netmap.NodeSettings{Switches: netmap.Switches{Ingress: true, Relay: true, Egress: true},
 				// Two of udp's, as on a dual-stack server.
 				Listeners: []netmap.Listener{{Transport: "udp", Settings: []byte{4}}, {Transport: "reality"}, {Transport: "udp", Settings: []byte{6}}}},
 			Peers: []netmap.Peer{{ID: named, Name: "relay-1"}, {ID: unnamed}},
@@ -34,7 +34,7 @@ func TestASectionIsNarrowedToWhatTheConfigAllows(t *testing.T) {
 				{Peer: named, Endpoints: []netmap.Endpoint{udp, reality}},
 				{Peer: unnamed, Endpoints: []netmap.Endpoint{udp}},
 			},
-			Inbound: []netmap.InboundLink{{Peer: named, PeerKind: netmap.NodeServer, Transport: "udp"}, {Peer: unnamed, Transport: "p2p"}},
+			Inbound: []netmap.InboundLink{{Peer: named, Transport: "udp"}, {Peer: unnamed, Transport: "p2p"}},
 			Routes:  []netmap.Route{{Destination: unnamed, NextHops: []netmap.NodeID{named}}},
 			Chains:  []netmap.Chain{{Name: "out"}},
 		}
@@ -50,11 +50,11 @@ func TestASectionIsNarrowedToWhatTheConfigAllows(t *testing.T) {
 	}{
 		{"everything", func(*Allowed) {}, func(*netmap.Section) {}, nil},
 		{"no ingress", func(a *Allowed) { a.Ingress = false }, func(s *netmap.Section) { s.Node.Ingress = false },
-			[]Rejected{{"ingress", ProblemRoleNotAllowed}}},
+			[]Rejected{{"ingress", ProblemSwitchNotAllowed}}},
 		{"no relay", func(a *Allowed) { a.Relay = false }, func(s *netmap.Section) { s.Node.Relay, s.Routes = false, nil },
-			[]Rejected{{"relay", ProblemRoleNotAllowed}}},
+			[]Rejected{{"relay", ProblemSwitchNotAllowed}}},
 		{"no egress", func(a *Allowed) { a.Egress = false }, func(s *netmap.Section) { s.Node.Egress = false },
-			[]Rejected{{"egress", ProblemRoleNotAllowed}}},
+			[]Rejected{{"egress", ProblemSwitchNotAllowed}}},
 		{"no udp", func(a *Allowed) { a.Transports = []string{"p2p", "reality"} }, func(s *netmap.Section) {
 			s.Links[0].Endpoints, s.Links[1].Endpoints = []netmap.Endpoint{reality}, []netmap.Endpoint{}
 			s.Node.Listeners = s.Node.Listeners[1:2]
@@ -85,7 +85,7 @@ func TestASectionIsNarrowedToWhatTheConfigAllows(t *testing.T) {
 	}
 }
 
-// A role the map doesn't give isn't reported as refused.
+// A switch the map doesn't give isn't reported as refused.
 func TestNothingIsLeftOutOfAMapThatAsksForLess(t *testing.T) {
 	_, b := newTestSpace(t).sections()
 	if _, left := (Allowed{Transports: []string{memory.Name}}).narrow(b); left != nil {
@@ -96,11 +96,11 @@ func TestNothingIsLeftOutOfAMapThatAsksForLess(t *testing.T) {
 // config.json's lists are what the node allows.
 func TestTheConfigsListsAreWhatIsAllowed(t *testing.T) {
 	for file, want := range map[string]Allowed{
-		`{"mode": "tunnel", "transports": {"udp": {}}}`:                                                     {Transports: []string{"udp"}},
-		`{"mode": "lan", "transports": {"udp": {}, "reality": {}}}`:                                         {Transports: []string{"reality", "udp"}},
-		`{"mode": "server", "server": {"ingress": {}}, "transports": {"reality": {}}}`:                      {Transports: []string{"reality"}, Ingress: true},
-		`{"mode": "server", "server": {"relay": {}}, "transports": {"reality": {}}}`:                        {Transports: []string{"reality"}, Relay: true},
-		`{"mode": "server", "server": {"egress": {"private_prefixes": []}}, "transports": {"reality": {}}}`: {Transports: []string{"reality"}, Egress: true},
+		`{"mode": "tunnel", "transports": {"udp": {}}}`:                                                 {Transports: []string{"udp"}},
+		`{"mode": "lan", "transports": {"udp": {}, "reality": {}}}`:                                     {Transports: []string{"reality", "udp"}},
+		`{"isolation": "container", "ingress": {}, "transports": {"reality": {}}}`:                      {Transports: []string{"reality"}, Ingress: true},
+		`{"isolation": "container", "relay": {}, "transports": {"reality": {}}}`:                        {Transports: []string{"reality"}, Relay: true},
+		`{"isolation": "container", "egress": {"private_prefixes": []}, "transports": {"reality": {}}}`: {Transports: []string{"reality"}, Egress: true},
 	} {
 		cfg := located(configDir(t, []byte(file)))
 		if err := ApplySettings(&cfg, nil); err != nil {
@@ -111,7 +111,7 @@ func TestTheConfigsListsAreWhatIsAllowed(t *testing.T) {
 	}
 }
 
-// A worker applies its config's roles to the signed map itself: without relay, b's
+// A worker applies its config's switches to the signed map itself: without relay, b's
 // packets to c end at a.
 func TestAWorkerForwardsOnlyWithRelayAllowed(t *testing.T) {
 	s := newTestSpace(t)
@@ -210,7 +210,7 @@ func startServer(t *testing.T, s *testSpace, dir string, allowed Allowed) (*Node
 	return n, sup, maps, stop
 }
 
-// A server whose map asks for a role and a transport its config.json doesn't list
+// A server whose map asks for a switch and a transport its config.json doesn't list
 // serves without them and says so, takes the map's other changes, and is in the
 // same state after a restart.
 func TestAServerRunsOnlyWhatItsConfigAllows(t *testing.T) {
@@ -236,10 +236,10 @@ func TestAServerRunsOnlyWhatItsConfigAllows(t *testing.T) {
 				t.Errorf("version %d: the worker is allowed %+v, %v", version, c.Allowed, err)
 			}
 			st := n.Status()
-			if want := []Rejected{{"egress", ProblemRoleNotAllowed}, {"udp listener", ProblemTransportNotAllowed}}; !slices.Equal(st.Rejected, want) {
+			if want := []Rejected{{"egress", ProblemSwitchNotAllowed}, {"udp listener", ProblemTransportNotAllowed}}; !slices.Equal(st.Rejected, want) {
 				t.Errorf("version %d: rejected %v, want %v", version, st.Rejected, want)
 			}
-			if h := st.Health(); h.Level != HealthDegraded || !slices.Equal(h.Problems, []Problem{ProblemRoleNotAllowed, ProblemTransportNotAllowed}) {
+			if h := st.Health(); h.Level != HealthDegraded || !slices.Equal(h.Problems, []Problem{ProblemSwitchNotAllowed, ProblemTransportNotAllowed}) {
 				t.Errorf("version %d: health %+v", version, h)
 			}
 		}
@@ -262,26 +262,26 @@ func TestAServerRunsOnlyWhatItsConfigAllows(t *testing.T) {
 	})
 }
 
-// A server whose map makes it a device runs nothing of it and says so, at start
-// and while running, until a map gives it a server's section.
-func TestAServerTheMapMakesADeviceRunsNothing(t *testing.T) {
+// A node that runs closed off and whose map turns on LAN and tunnel runs nothing of it and says so, at start
+// and while running, until a map turns them off.
+func TestANodeClosedOffRunsNothingOfAMapWithLANAndTunnel(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := newTestSpace(t)
-		asDevice := func(a, b *netmap.Section) {
-			a.Node.Kind, a.Node.Listeners, a.Node.Ingress = netmap.NodeDevice, nil, false
+		lanAndTunnel := func(a, b *netmap.Section) {
+			a.Node.Switches, a.Node.Listeners = netmap.Switches{LAN: true, Tunnel: true}, nil
 			a.Inbound, a.Peers, b.Links, b.Peers = nil, nil, nil, nil
 		}
 		dir := s.nodeDir(t, s.a, 1)
-		writeFile(t, located(dir).MapPath(), s.buildBoth(t, 1, asDevice), 0o600)
+		writeFile(t, located(dir).MapPath(), s.buildBoth(t, 1, lanAndTunnel), 0o600)
 		n, sup, maps, _ := startServer(t, s, dir, everything)
 		idle := func(version uint64) {
 			t.Helper()
 			var st Status
 			soon(t, func() bool {
 				st = n.Status()
-				return st.ModeMismatch && st.MapVersion == version && st.Connection == ConnectionRemoved
+				return st.IsolationMismatch && st.MapVersion == version && st.Connection == ConnectionRemoved
 			})
-			if h := st.Health(); h.Level != HealthDown || !slices.Equal(h.Problems, []Problem{ProblemModeMismatch}) {
+			if h := st.Health(); h.Level != HealthDown || !slices.Equal(h.Problems, []Problem{ProblemIsolationMismatch}) {
 				t.Errorf("version %d: health %+v", version, h)
 			}
 			if sp, ls, _ := sup.last(); len(sp)+len(ls) != 0 {
@@ -290,8 +290,8 @@ func TestAServerTheMapMakesADeviceRunsNothing(t *testing.T) {
 		}
 		idle(1)
 		maps <- s.build(t, 2)
-		soon(t, func() bool { st := n.Status(); return st.Connection == ConnectionServing && !st.ModeMismatch })
-		maps <- s.buildBoth(t, 3, asDevice)
+		soon(t, func() bool { st := n.Status(); return st.Connection == ConnectionServing && !st.IsolationMismatch })
+		maps <- s.buildBoth(t, 3, lanAndTunnel)
 		idle(3)
 	})
 }

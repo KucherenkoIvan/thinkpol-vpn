@@ -10,16 +10,18 @@ import (
 	"sync/atomic"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/ipc"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/supervisor"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/worker"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/blobs"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
-// ServeSpace is a server's data plane for one space in its worker. A worker has no
+// ServeSpace is one space's data plane in its worker. A worker has no
 // device adapters: whatever its section says, it never touches the host's route
 // table or resolver configuration.
 func ServeSpace(log *slog.Logger, h WorkerHost) worker.Serve {
-	return serveSpace(log, DataPlane{Namespace: h, report: &report{mode: ModeServer}})
+	// Which isolation, only the supervisor knows; here it only means closed off.
+	return serveSpace(log, DataPlane{Namespace: h, report: &report{isolation: supervisor.IsolationSupervisor}})
 }
 
 // serveSpace keeps base's Namespace and private fields; the rest comes from the
@@ -211,7 +213,7 @@ func workerDataPlane(base DataPlane, first WorkerConfig, log *slog.Logger, seeds
 	dp.LinkOptions, dp.RedialInterval = first.LinkOptions, first.RedialInterval
 	// The worker's namespace forwards and SNATs, and the supervisor's
 	// tables confine it, so a server allowing egress is an exit node here.
-	dp.Forward = true
+	dp.ClosedOff = true
 	bo := base.tuning.blobOptions
 	bo.Store, bo.Log, bo.Limits.MaxHeld = seedStore{seeds}, log, blobs.ServerMaxHeldSize
 	bo.TakeMap = takeMap

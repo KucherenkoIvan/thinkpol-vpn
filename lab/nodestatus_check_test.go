@@ -42,7 +42,7 @@ func TestStatusChecksFailWithoutTheirFact(t *testing.T) {
 			Counters:  map[string]uint64{"route_table.routes": 12, "router.no_route": 1 << 40},
 		},
 		LastRunCrashed: true,
-		Reach:          &localapiv1.Reach{RelaysUp: 1, Relays: 2},
+		Reach:          &localapiv1.Reach{EntryNodesUp: 1, Relays: 2},
 	}
 	server := &localapiv1.Status{
 		Mode: localapiv1.Mode_MODE_SERVER, MapVersion: 7, Connection: localapiv1.ConnectionState_CONNECTION_STATE_SERVING,
@@ -78,7 +78,7 @@ func TestStatusChecksFailWithoutTheirFact(t *testing.T) {
 			func(s *localapiv1.Status) { s.Connection = localapiv1.ConnectionState_CONNECTION_STATE_STOPPED },
 		}},
 		{"reach", device, reach(1, 2), []func(*localapiv1.Status){
-			func(s *localapiv1.Status) { s.Reach.RelaysUp = 0 },
+			func(s *localapiv1.Status) { s.Reach.EntryNodesUp = 0 },
 			func(s *localapiv1.Status) { s.Reach.Relays = 1 },
 			func(s *localapiv1.Status) { s.Reach = nil },
 		}},

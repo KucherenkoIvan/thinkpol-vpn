@@ -33,7 +33,7 @@ func TestJSONIsByteStable(t *testing.T) {
 // in diag's status alike.
 func TestJSONSpellsEnumsAsTheTextDoes(t *testing.T) {
 	st := &localapiv1.Status{
-		Mode:       localapiv1.Mode_MODE_DEVICE,
+		Mode:       localapiv1.Mode_MODE_LAN,
 		Connection: localapiv1.ConnectionState_CONNECTION_STATE_RUNNING,
 		Health:     &localapiv1.Health{Level: localapiv1.HealthLevel_HEALTH_LEVEL_DEGRADED, Problems: []string{"no_link_up"}},
 		SpaceId:    "CONNECTION_STATE_RUNNING", // a string, not an enum: left as it is
@@ -46,7 +46,7 @@ func TestJSONSpellsEnumsAsTheTextDoes(t *testing.T) {
 			Level string `json:"level"`
 		} `json:"health"`
 	}
-	want := status{Mode: "device", Connection: "running", SpaceID: "CONNECTION_STATE_RUNNING"}
+	want := status{Mode: "lan", Connection: "running", SpaceID: "CONNECTION_STATE_RUNNING"}
 	want.Health.Level = "degraded"
 
 	var out bytes.Buffer
@@ -185,8 +185,8 @@ func TestTheTextViewNamesTheStatusEnumsAsBefore(t *testing.T) {
 		"thinkpol.localapi.v1.HEALTH_LEVEL_DEGRADED":        "degraded",
 		"thinkpol.localapi.v1.HEALTH_LEVEL_DOWN":            "down",
 		"thinkpol.localapi.v1.MODE_UNSPECIFIED":             "unspecified",
-		"thinkpol.localapi.v1.MODE_DEVICE":                  "device",
-		"thinkpol.localapi.v1.MODE_SERVER":                  "server",
+		"thinkpol.localapi.v1.MODE_TUNNEL":                  "tunnel",
+		"thinkpol.localapi.v1.MODE_LAN":                     "lan",
 	}
 	enums := []protoreflect.Enum{localapiv1.ConnectionState(0), localapiv1.HealthLevel(0), localapiv1.Mode(0)}
 	seen := 0

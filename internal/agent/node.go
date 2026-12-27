@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -100,6 +101,7 @@ func Prepare(cfg Config, logs Logs, plat Platform) (*Node, error) {
 	if err != nil {
 		return nil, err
 	}
+	st.mismatch = isolationMismatch(cfg.ClosedOff(), st.Section)
 	st.Section, st.rejected = cfg.Allowed.narrow(st.Section)
 	for _, name := range st.Unexpected {
 		logs.Warn("something that isn't the node's is in its directories; it is not used", "entry", name)
@@ -118,12 +120,12 @@ func Prepare(cfg Config, logs Logs, plat Platform) (*Node, error) {
 	}
 	n.preferences = st.Preferences
 	chosen := n.settings()
-	n.report = report{mode: cfg.Mode, space: st.Trust.SpaceID, version: st.Map.Header().Version, removed: st.Removed,
-		section: st.Section, mismatch: modeMismatch(cfg.Mode, st.Section.Node.Kind), connectOnBoot: chosen.ConnectOnBoot}
+	n.report = report{isolation: cfg.Isolation, space: st.Trust.SpaceID, version: st.Map.Header().Version, removed: st.Removed,
+		section: st.Section, mismatch: st.mismatch, connectOnBoot: chosen.ConnectOnBoot}
 	n.report.take(chosen)
-	if cfg.Mode != ModeServer {
+	if !cfg.ClosedOff() {
 		n.report.killSwitch = n.killSwitchSettings().notApplied()
-		n.report.routeScope, n.report.addressRules = chosen.RouteScope, addressRules(st.Preferences)
+		n.report.mode, n.report.addressRules = chosen.Mode, addressRules(st.Preferences)
 	}
 	return n, nil
 }
@@ -133,7 +135,7 @@ func Prepare(cfg Config, logs Logs, plat Platform) (*Node, error) {
 // or runs before the rollback can take the lock.
 func (n *Node) takeConnectChoice() {
 	connect, recorded := startConnected(n.cfg, n.settings().ConnectOnBoot, n.plat.ConnectRecord, n.logs)
-	n.conn = newConnection(connect, n.state.Removed || modeMismatch(n.cfg.Mode, n.state.Section.Node.Kind))
+	n.conn = newConnection(connect, n.state.Removed || n.state.mismatch)
 	n.bootChoice = !recorded && keepsConnect(n.cfg)
 	n.choice = !n.conn.stopped()
 	n.report.set(func(p *report) { p.conn = n.conn.state })
@@ -181,11 +183,11 @@ func (n *Node) record(pick func() bool) {
 }
 
 // PrepareService writes config.json where there is none and init's flags were
-// given, and returns the mode the service is installed for. A server in
-// container isolation is an error: the host's service manager never runs it in
+// given, and returns whether the service is installed for a node that runs closed
+// off. One in container isolation is an error: the host's service manager never runs it in
 // that container, so every start would be refused. The file is written last,
 // once everything about it was checked; note says what became of the flags.
-func PrepareService(at Config, init *ConfigInit) (mode Mode, note string, err error) {
+func PrepareService(at Config, init *ConfigInit) (closedOff bool, note string, err error) {
 	path := at.ConfigPath
 	cfg, err := readOwnerSettings(at)
 	var file []byte
@@ -193,34 +195,34 @@ func PrepareService(at Config, init *ConfigInit) (mode Mode, note string, err er
 	case init.given() && (cfg.builtin || errors.As(err, new(noConfigError))):
 		var written Config
 		file, written, err = init.file()
-		cfg.Mode, cfg.Isolation = written.Mode, written.Isolation
+		cfg.Isolation = written.Isolation
 		note = "wrote " + path
 	case init.given():
-		note = "warning: " + path + " is there already: -mode, -roles, -transports and -isolation are for a new one, and weren't used"
+		note = "warning: " + path + " is there already: -mode, -isolation, -allow and -transports are for a new one, and weren't used"
 	}
 	if err != nil {
-		return "", "", err
+		return false, "", err
 	}
-	if cfg.Mode == ModeServer && cfg.Isolation == supervisor.IsolationContainer {
-		return "", "", &ConfigError{fmt.Errorf("%s: key %q: container, the default, is a server run in a container, not by the host's service manager: "+
-			`set "server": {"isolation": "supervisor"} (for a new file, -isolation supervisor)`, path, "server.isolation")}
+	if cfg.Isolation == supervisor.IsolationContainer {
+		return false, "", &ConfigError{fmt.Errorf("%s: key %q: container is for a node that a container runs, not the host's service manager: "+
+			`set "isolation": "supervisor" (for a new file, -isolation supervisor)`, path, "isolation")}
 	}
 	if OutsideSpace(cfg) {
 		note = strings.TrimPrefix(note+"\nin no space yet: thinkpol join <join link> joins one", "\n")
 	} else if _, err := LoadState(cfg); err != nil {
-		return "", "", err
+		return false, "", err
 	}
 	if file != nil {
 		if err := createConfigFile(path, file); err != nil {
-			return "", "", err
+			return false, "", err
 		}
 	}
-	return cfg.Mode, note, nil
+	return cfg.ClosedOff(), note, nil
 }
 
-func knownDevice(cfg Config) bool {
+func knownNotClosedOff(cfg Config) bool {
 	cfg, err := readOwnerSettings(cfg)
-	return err == nil && cfg.Mode == ModeDevice
+	return err == nil && !cfg.ClosedOff()
 }
 
 func (n *Node) Status() Status { return n.report.status() }
@@ -236,8 +238,8 @@ func (n *Node) Connect(ctx context.Context) error { return n.request(ctx, true) 
 // disconnected next time. A caller whose ctx ends first while the node still runs
 // puts the node's own choice back in the record.
 func (n *Node) Disconnect(ctx context.Context) error {
-	if n.Mode() == ModeServer {
-		return ErrServerMode
+	if n.closedOff() {
+		return ErrClosedOff
 	}
 	n.record(func() bool { return false })
 	taken, err := n.ask(ctx, connectRequest{})
@@ -253,8 +255,8 @@ func (n *Node) Disconnect(ctx context.Context) error {
 
 // SetSplitTunnel's error is ErrSplitTunnelUnavailable or one of changeRules'.
 func (n *Node) SetSplitTunnel(ctx context.Context, splitTunnel string) error {
-	if n.Mode() == ModeServer {
-		return ErrServerMode
+	if n.closedOff() {
+		return ErrClosedOff
 	}
 	v, err := rules.ParseSplitTunnel(splitTunnel)
 	if err != nil {
@@ -263,28 +265,28 @@ func (n *Node) SetSplitTunnel(ctx context.Context, splitTunnel string) error {
 	return n.choose(ctx, netmap.NodeID{}, func(p *preferencesv1.Preferences) { p.SplitTunnel = splitTunnels[v].Enum() }, "split_tunnel", v)
 }
 
-// SetRouteScope sets what the device takes into the tunnel. One that is connected
+// SetMode sets what the device takes into the tunnel. One that is connected
 // has a new data plane when it returns, or a *StartError: the choice is kept, and
 // the start retried.
-func (n *Node) SetRouteScope(ctx context.Context, scope routetable.RouteScope) error {
-	if n.Mode() == ModeServer {
-		return ErrServerMode
+func (n *Node) SetMode(ctx context.Context, scope routetable.Mode) error {
+	if n.closedOff() {
+		return ErrClosedOff
 	}
-	stored := preferencesv1.RouteScope_ROUTE_SCOPE_LAN
-	if scope == routetable.RouteScopeTunnel {
-		stored = preferencesv1.RouteScope_ROUTE_SCOPE_TUNNEL
+	stored := preferencesv1.Mode_MODE_LAN
+	if scope == routetable.ModeTunnel {
+		stored = preferencesv1.Mode_MODE_TUNNEL
 		if !n.report.hasExit() {
 			return ErrNoExit
 		}
 	}
-	return ignoreUnavailable(n.choose(ctx, netmap.NodeID{}, func(p *preferencesv1.Preferences) { p.RouteScope = &stored }, "route_scope", scope))
+	return ignoreUnavailable(n.choose(ctx, netmap.NodeID{}, func(p *preferencesv1.Preferences) { p.Mode = &stored }, "mode", scope))
 }
 
 // SetAddressRules replaces the member's own rules: cidr ones, to Direct, Block or
 // rules.ToExit. Its error is one of choose's.
 func (n *Node) SetAddressRules(ctx context.Context, own []netmap.Rule) error {
-	if n.Mode() == ModeServer {
-		return ErrServerMode
+	if n.closedOff() {
+		return ErrClosedOff
 	}
 	stored := &preferencesv1.AddressRules{}
 	for _, r := range own {
@@ -296,8 +298,8 @@ func (n *Node) SetAddressRules(ctx context.Context, own []netmap.Rule) error {
 // SetExit picks one of Status.Exits, or the space's choice (empty). Its errors are
 // SetSplitTunnel's, and ErrUnknownExit.
 func (n *Node) SetExit(ctx context.Context, exit string) error {
-	if n.Mode() == ModeServer {
-		return ErrServerMode
+	if n.closedOff() {
+		return ErrClosedOff
 	}
 	if exit != "" && !slices.Contains(n.Status().Exits, exit) {
 		return ErrUnknownExit
@@ -314,11 +316,11 @@ func (n *Node) SetExit(ctx context.Context, exit string) error {
 // Disconnect, and stores nothing. A choice the data plane fails to follow is stored,
 // and retried as a map is.
 func (n *Node) SetTransports(ctx context.Context, relay netmap.NodeID, choice TransportChoice) error {
-	if n.Mode() == ModeServer {
-		return ErrServerMode
+	if n.closedOff() {
+		return ErrClosedOff
 	}
-	relays := n.Status().Relays
-	i := slices.IndexFunc(relays, func(r RelayStatus) bool { return r.ID == relay })
+	relays := n.Status().EntryNodes
+	i := slices.IndexFunc(relays, func(r EntryNodeStatus) bool { return r.ID == relay })
 	if i < 0 {
 		return ErrUnknownNode
 	}
@@ -327,7 +329,7 @@ func (n *Node) SetTransports(ctx context.Context, relay netmap.NodeID, choice Tr
 	}
 	stored := &preferencesv1.TransportChoice{Off: choice.Off}
 	for _, name := range choice.Order {
-		t := slices.IndexFunc(relays[i].Transports, func(t RelayTransport) bool { return t.Name == name })
+		t := slices.IndexFunc(relays[i].Transports, func(t EntryNodeTransport) bool { return t.Name == name })
 		switch {
 		case t < 0:
 			return ErrUnknownTransport
@@ -337,14 +339,14 @@ func (n *Node) SetTransports(ctx context.Context, relay netmap.NodeID, choice Tr
 			stored.Order = append(stored.Order, name)
 		}
 	}
-	otherOn := func(r RelayStatus) bool { return r.ID != relay && !r.Choice.Off && len(r.Transports) > 0 }
+	otherOn := func(r EntryNodeStatus) bool { return r.ID != relay && !r.Choice.Off && len(r.Transports) > 0 }
 	if choice.Off && !slices.ContainsFunc(relays, otherOn) {
 		return n.Disconnect(ctx)
 	}
 	return n.choose(ctx, relay, func(p *preferencesv1.Preferences) {
 		// An Off that isn't in force would be again with this choice.
 		maps.DeleteFunc(p.TransportChoices, func(id string, c *preferencesv1.TransportChoice) bool {
-			return c.GetOff() && slices.ContainsFunc(relays, func(r RelayStatus) bool { return r.ID.String() == id && !r.Choice.Off })
+			return c.GetOff() && slices.ContainsFunc(relays, func(r EntryNodeStatus) bool { return r.ID.String() == id && !r.Choice.Off })
 		})
 		if !choice.Off && len(stored.Order) == 0 {
 			delete(p.TransportChoices, relay.String())
@@ -420,15 +422,15 @@ func (n *Node) storeChoice(set func(*preferencesv1.Preferences), said ...any) (D
 	}
 	n.logs.Info("the device's choice set", said...)
 	s := n.settings()
-	n.report.set(func(p *report) { p.routeScope, p.addressRules = s.RouteScope, own })
+	n.report.set(func(p *report) { p.mode, p.addressRules = s.Mode, own })
 	return s, nil
 }
 
 // SetConnectOnBoot takes effect at the next boot: a start later in the same boot,
 // and the running node, are left as they are.
 func (n *Node) SetConnectOnBoot(on bool) error {
-	if n.Mode() == ModeServer {
-		return ErrServerMode
+	if n.closedOff() {
+		return ErrClosedOff
 	}
 	n.settingsMu.Lock()
 	defer n.settingsMu.Unlock()
@@ -446,8 +448,8 @@ func (n *Node) request(ctx context.Context, connect bool) error {
 }
 
 func (n *Node) ask(ctx context.Context, req connectRequest) (taken bool, err error) {
-	if n.Mode() == ModeServer {
-		return false, ErrServerMode
+	if n.closedOff() {
+		return false, ErrClosedOff
 	}
 	done := make(chan error, 1)
 	req.done = done
@@ -466,7 +468,7 @@ func (n *Node) ask(ctx context.Context, req connectRequest) (taken bool, err err
 	}
 }
 
-func (n *Node) Mode() Mode { return n.cfg.Mode }
+func (n *Node) closedOff() bool { return n.cfg.ClosedOff() }
 
 // KeepLastRun keeps and logs what TakeCrashTrace found. Call it before the node
 // runs; a file it can't empty fails the start, stderr detached.
@@ -482,7 +484,7 @@ func (n *Node) KeepLastRun(ct *CrashTrace) error {
 	}
 	n.report.set(func(p *report) { p.lastRun = ct.LastRun })
 	n.crashTrace = ct
-	if n.Mode() == ModeServer {
+	if n.closedOff() {
 		n.keepNoTrace()
 		return nil
 	}
@@ -527,7 +529,7 @@ func (n *Node) tell(f func(Event), ev Event) {
 
 // routesAll is whether the TUN takes everything, and not the other nodes' addresses alone.
 func (n *Node) routesAll() bool {
-	return n.Mode() == ModeServer || n.settings().RouteScope != routetable.RouteScopeLAN
+	return n.closedOff() || n.settings().Mode != routetable.ModeLAN
 }
 
 func (n *Node) State() State { return n.state }
@@ -538,7 +540,7 @@ func (n *Node) State() State { return n.state }
 // map file at once. Adapters takes the host's agent lock, held until the node
 // adapter returns, or the process ends. Call it once.
 func (n *Node) Adapters(reload <-chan os.Signal) ([]app.Adapter, error) {
-	if err := Supported(n.Mode()); err != nil {
+	if err := Supported(n.closedOff()); err != nil {
 		return nil, err
 	}
 	// One node agent per host, taken before anything of this node (or the
@@ -590,7 +592,7 @@ func (n *Node) openMaps(reload <-chan os.Signal) {
 	}
 	n.watcher = &mapWatcher{path: n.state.MapPath, interval: poll, reload: reload, log: n.logs.Logger, last: n.state.mapFile,
 		keys: n.state.Keys, newest: n.state.Map}
-	if n.Mode() != ModeServer {
+	if !n.closedOff() {
 		log := n.spaceLog()
 		n.p2p = deviceP2PLinks(n.state.Keys.WireGuard, log, n.asksRouter, n.p2pMemory())
 		n.blobs = blobs.NewOnNet(blobs.Options{Store: diskBlobs{dir: n.cfg.blobDir(), log: log}, Log: log, TakeMap: n.watcher.save,
@@ -604,8 +606,8 @@ func (n *Node) run(ctx context.Context, reg *transport.Registry, maps chan []byt
 	defer close(n.stopped)
 	defer n.ks.warnLeftInPlace()
 	h := n.state.Map.Header()
-	n.logs.Info("starting", "mode", n.Mode(), "space", h.SpaceID, "node", n.state.Keys.ID, "version", h.Version, "map", n.state.MapPath)
-	if n.bootChoice && n.Mode() != ModeServer {
+	n.logs.Info("starting", "isolation", cmp.Or(string(n.cfg.Isolation), "none"), "space", h.SpaceID, "node", n.state.Keys.ID, "version", h.Version, "map", n.state.MapPath)
+	if n.bootChoice && !n.closedOff() {
 		n.remember(!n.conn.stopped())
 	}
 	if !n.routesAll() {
@@ -615,7 +617,7 @@ func (n *Node) run(ctx context.Context, reg *transport.Registry, maps chan []byt
 	if !n.takeHost(ctx, reg, maps) {
 		return n.ended(nil)
 	}
-	if n.Mode() == ModeServer {
+	if n.closedOff() {
 		return n.runServer(ctx, reg, maps)
 	}
 	log := n.spaceLog()
@@ -655,7 +657,7 @@ func (n *Node) run(ctx context.Context, reg *transport.Registry, maps chan []byt
 		p2p:                n.p2p,
 	}
 	chosen := n.settings()
-	dp.Rules, dp.Transports, dp.RouteScope = chosen.Rules, chosen.Transports, chosen.RouteScope
+	dp.Rules, dp.Transports, dp.Mode = chosen.Rules, chosen.Transports, chosen.Mode
 	dp.tuning = n.tuning
 	return n.ended(RunDataPlane(ctx, dp))
 }
@@ -670,11 +672,10 @@ func (n *Node) ended(err error) error {
 // takeHost puts back what an earlier run left on the host and waits for a map
 // with a section the node runs; false once ctx ends or the member quit.
 func (n *Node) takeHost(ctx context.Context, reg *transport.Registry, maps <-chan []byte) bool {
-	mismatch := modeMismatch(n.Mode(), n.state.Section.Node.Kind)
-	// The map says the box is a server's, so a device leaves it alone until a
-	// map makes it a device. A server's own box is cleaned at once: a device
-	// run's kill switch would refuse its traffic.
-	leave := mismatch && n.Mode() == ModeDevice
+	// A machine asked to serve is left alone until a map asks what it runs. One that
+	// runs closed off is cleaned at once: an earlier run's kill switch would refuse its
+	// traffic.
+	leave := n.state.mismatch && !n.closedOff()
 	// The kill switch is narrowed first: until then a crashed run's lets
 	// out what it let out connected (on macOS DNS to the direct upstreams
 	// from any socket), and restoring the host points the OS at them.
@@ -685,7 +686,7 @@ func (n *Node) takeHost(ctx context.Context, reg *transport.Registry, maps <-cha
 	if !leave {
 		clean()
 	}
-	if (n.state.Removed || mismatch) && !n.awaitSection(ctx, maps) {
+	if (n.state.Removed || n.state.mismatch) && !n.awaitSection(ctx, maps) {
 		return false
 	}
 	if leave {
@@ -699,7 +700,7 @@ func (n *Node) takeHost(ctx context.Context, reg *transport.Registry, maps <-cha
 // what a device run on the host left: it would refuse the server's traffic but
 // to the entry nodes.
 func (n *Node) startKillSwitch(ctx context.Context, reg *transport.Registry) {
-	if n.Mode() == ModeServer {
+	if n.closedOff() {
 		n.removeDeviceKillSwitch()
 		return
 	}
@@ -725,7 +726,7 @@ func (n *Node) removeDeviceKillSwitch() {
 }
 
 func (n *Node) restoreHost() {
-	if n.Mode() != ModeServer && n.conn.state != ConnectionStarting {
+	if !n.closedOff() && n.conn.state != ConnectionStarting {
 		// A device that starts without connecting has nothing holding what a
 		// crash left in the host's routing; connecting takes it over anyway.
 		n.plat.clearNetwork(n.logs.Logger)
@@ -744,12 +745,13 @@ func (n *Node) restoreHost() {
 // restart it over and over.
 func (n *Node) awaitSection(ctx context.Context, maps <-chan []byte) bool {
 	f := mapFollower{log: n.logs.Logger, keys: n.state.Keys, report: &n.report,
-		removedMsg: "waiting for a map that includes it", mode: n.Mode(), allowed: n.cfg.Allowed}
+		removedMsg: "waiting for a map that includes it", closedOff: n.closedOff(), allowed: n.cfg.Allowed}
 	if n.state.Removed {
 		f.markRemoved(n.state.Map)
 	} else {
 		f.cur, f.section, f.rejected = n.state.Map, n.state.Section, n.state.rejected
-		f.check()
+		f.mismatch = n.state.mismatch
+		f.say(false)
 	}
 	publish := func() {
 		n.report.set(func(p *report) {
@@ -765,7 +767,7 @@ func (n *Node) awaitSection(ctx context.Context, maps <-chan []byte) bool {
 		emitter(n.emit).emit(EventRemovedFromSpace, f.cur.Header().Version)
 	}
 	sayBack := func() {
-		f.sayBack("mode", n.Mode())
+		f.sayBack()
 		emitter(n.emit).emit(EventBackInSpace, f.cur.Header().Version)
 	}
 	for {
@@ -813,8 +815,8 @@ func (n *Node) awaitSection(ctx context.Context, maps <-chan []byte) bool {
 				}
 				continue
 			}
-			n.state.Map, n.state.Section, n.state.rejected, n.state.Removed = f.cur, f.section, f.rejected, false
-			if n.Mode() != ModeServer && n.conn.state == ConnectionRemoved {
+			n.state.Map, n.state.Section, n.state.rejected, n.state.Removed, n.state.mismatch = f.cur, f.section, f.rejected, false, false
+			if !n.closedOff() && n.conn.state == ConnectionRemoved {
 				logRefused(n.logs.Logger, n.conn.resume())
 			}
 			publish()
@@ -868,7 +870,7 @@ func (n *Node) takeWaitingRules(ctx context.Context, req rulesRequest, mismatch 
 // the status says not_applied whatever an earlier enforce left in it.
 func (n *Node) keepRemovedKillSwitch(ctx context.Context, mismatch, meantUp, due bool) {
 	switch {
-	case n.Mode() != ModeDevice:
+	case n.closedOff():
 	case mismatch:
 		st := n.killSwitchSettings().notApplied()
 		n.report.set(func(p *report) { p.killSwitch = st })
@@ -961,7 +963,7 @@ func (n *Node) serverSpaces(sup spaceServer, reg *transport.Registry) *serverSpa
 		seedDir: n.cfg.seedDir(), log: n.logs.Logger,
 		follow: mapFollower{
 			log: n.logs.Logger, keys: n.state.Keys, report: &n.report, cur: n.state.Map, section: n.state.Section,
-			removedMsg: serverRemovedMsg, mode: ModeServer, allowed: n.cfg.Allowed, rejected: n.state.rejected,
+			removedMsg: serverRemovedMsg, closedOff: true, allowed: n.cfg.Allowed, rejected: n.state.rejected, mismatch: n.state.mismatch,
 		},
 		events: n.emit,
 	}
@@ -1072,7 +1074,7 @@ func (s *serverSpaces) apply() error {
 	// Egress is read again for this line: SetSpaces found the uplink again
 	// before building the tables.
 	s.log.Info("map applied", append(append([]any{"version", s.follow.cur.Header().Version, "listeners", len(ls), "inbound_skipped", len(inbound.Skipped)},
-		serverSettings(s.follow.section.Node)...), append(s.egressAttrs(s.sup.Egress()), "blobs", len(s.follow.cur.Header().Blobs))...)...)
+		switchAttrs(s.follow.section.Node)...), append(s.egressAttrs(s.sup.Egress()), "blobs", len(s.follow.cur.Header().Blobs))...)...)
 	return nil
 }
 
@@ -1112,7 +1114,7 @@ func workerDials(section netmap.Section, reg *transport.Registry, egressInterfac
 func (s *serverSpaces) run(ctx context.Context, maps <-chan []byte) error {
 	s.report.set(func(p *report) { p.serverRunning = true })
 	defer s.report.set(func(p *report) { p.serverRunning, p.serving = false, false })
-	s.follow.check()
+	s.follow.say(false)
 	var retry <-chan time.Time
 	if err := s.apply(); err != nil {
 		if !errors.As(err, new(errListeners)) {
@@ -1137,10 +1139,10 @@ func (s *serverSpaces) run(ctx context.Context, maps <-chan []byte) error {
 		case <-ctx.Done():
 			return nil
 		case req := <-s.requests:
-			req.done <- ErrServerMode
+			req.done <- ErrClosedOff
 			continue
 		case req := <-s.rulesRequests:
-			req.done <- ErrServerMode
+			req.done <- ErrClosedOff
 			continue
 		case <-retry:
 		case env, ok := <-maps:

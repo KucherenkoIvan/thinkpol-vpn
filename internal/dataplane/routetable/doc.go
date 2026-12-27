@@ -92,7 +92,7 @@
 //
 // # Mode lan
 //
-// A Want with [RouteScopeLAN] (a
+// A Want with [ModeLAN] (a
 // device beside another VPN that keeps everything else;
 // docs/design/routing.md "Mode `lan`") routes the other nodes'
 // overlay addresses alone ([Want.Nodes], from the map, following its
@@ -143,7 +143,7 @@
 // # The links' sockets
 //
 // The agent binds a device's links to the interface [netcfg.PhysicalRoute] picks,
-// another VPN's only where there is no other way; on Linux with [RouteScopeLAN]
+// another VPN's only where there is no other way; on Linux with [ModeLAN]
 // alone, where no rule looks at the mark, and not to an address of the computer itself:
 // a bound socket doesn't reach a container's published port.
 //
@@ -169,7 +169,7 @@
 // no scoped default route, and the kernel answers EHOSTUNREACH for the rest.
 // That is why the direct DNS upstreams get scoped routes (below), and the
 // endpoints where no unscoped one takes the link out by its interface: with
-// [RouteScopeLAN], and for an endpoint reached by another interface than
+// [ModeLAN], and for an endpoint reached by another interface than
 // the default route's.
 //
 // On Windows [SocketControl] does the same with IP_UNICAST_IF and
@@ -287,7 +287,7 @@
 // destination and, if scoped, its interface.
 //
 // The addresses that p2p links learned ([Want.Learned]) get the same, with either
-// route scope, each by its own way ([netcfg.Survey.Physical]). The one socket they all
+// mode, each by its own way ([netcfg.Survey.Physical]). The one socket they all
 // leave by is bound to the default route's interface, so an address that a static route
 // takes by another isn't reached.
 //

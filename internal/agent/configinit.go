@@ -12,8 +12,8 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/supervisor"
 )
 
-// ConfigInit holds init's flags: four of config.json's own under short names,
-// so init takes and refuses what up does.
+// ConfigInit holds init's flags: four of config.json's own, so init takes and
+// refuses what up does.
 type ConfigInit struct {
 	flags *ConfigFlags
 	// confined is supervisor.CheckConfined, or a test's fake.
@@ -23,18 +23,15 @@ type ConfigInit struct {
 func BindInitFlags(fs *flag.FlagSet) *ConfigInit {
 	ci := &ConfigInit{flags: BindConfigFlags(flag.NewFlagSet("", flag.ContinueOnError)), confined: supervisor.CheckConfined}
 	for _, f := range [...]struct{ name, key, help string }{
-		{"mode", "mode", "the new config.json's mode: tunnel, lan or server"},
-		{"roles", "server.roles", "the new config.json's server roles, comma-separated: ingress, relay, egress; a server needs them given"},
-		{"transports", "transports", "the new config.json's transports, comma-separated: " + strings.Join(transportNames(), ", ") + "; left out: all, but a server needs them given"},
-		{"isolation", "server.isolation", "the new config.json's server isolation: container (the default, refused outside a container) or supervisor"},
+		{"mode", "mode", "the new config.json's mode: tunnel or lan"},
+		{"isolation", "isolation", "in place of -mode, for a node that runs closed off and only serves: container (refused outside a container) or supervisor"},
+		{"allow", "allow", "what the new config.json lets the map turn on, comma-separated: ingress, relay, egress; left out: none"},
+		{"transports", "transports", "the new config.json's transports, comma-separated: " + strings.Join(transportNames(), ", ") + "; left out: all, but with -isolation they must be given"},
 	} {
 		fs.Var(ci.flags.byName[f.key], f.name, f.help)
 	}
 	return ci
 }
-
-// initFlagNames turns up's flags in an error into init's.
-var initFlagNames = strings.NewReplacer("-server.roles", "-roles", "-server.isolation", "-isolation")
 
 func (ci *ConfigInit) given() bool {
 	if ci == nil {
@@ -71,33 +68,37 @@ func configOf(data []byte) (cfg Config, err error) {
 
 func (ci *ConfigInit) render() ([]byte, error) {
 	byName := ci.flags.byName
-	server := byName["mode"].text == string(ModeServer)
+	closedOff := ci.flags.closedOff()
 	switch {
-	case !byName["mode"].set:
-		return nil, errors.New("-mode is required: tunnel, lan or server")
-	case server && (!byName["server.roles"].set || !byName["transports"].set):
-		return nil, errors.New("a server needs -roles (ingress, relay, egress) and -transports (" + strings.Join(transportNames(), ", ") + "): it does only what its owner lists")
+	case !byName["mode"].set && !closedOff:
+		return nil, errors.New("-mode tunnel or lan is required, or -isolation for a node that runs closed off")
+	case closedOff && !byName["transports"].set:
+		return nil, errors.New("a node that runs closed off needs -transports (" + strings.Join(transportNames(), ", ") + "): it listens only by what its owner lists")
 	}
 	r, err := resolveConfig(builtinConfig(ci.flags), ci.flags)
 	if err != nil {
-		return nil, errors.New(initFlagNames.Replace(err.Error()))
+		return nil, err
 	}
 	c := r.FileConfig
-	if !server {
-		c.Server = ServerConfig{}
-		return encodeConfigFile(c)
-	}
-	if c.Server.Isolation == string(supervisor.IsolationContainer) {
+	if c.Isolation == string(supervisor.IsolationContainer) {
 		if err := ci.confined(); err != nil {
-			return nil, fmt.Errorf("a server on this host itself needs -isolation supervisor: %w", err)
+			return nil, fmt.Errorf("a node that runs closed off on this host itself needs -isolation supervisor: %w", err)
 		}
 	}
-	c.Device = DeviceConfig{}
 	return encodeConfigFile(c)
 }
 
 func encodeConfigFile(c FileConfig) ([]byte, error) {
-	data, err := json.MarshalIndent(c, "", "  ")
+	var file any = c
+	if c.Isolation != "" {
+		// These hide the member's keys, which up refuses beside isolation.
+		file = struct {
+			FileConfig
+			Defaults             *MemberDefaults `json:"defaults,omitzero"`
+			FailClosedAfterCrash *bool           `json:"fail_closed_after_crash,omitzero"`
+		}{FileConfig: c}
+	}
+	data, err := json.MarshalIndent(file, "", "  ")
 	return append(data, '\n'), err
 }
 

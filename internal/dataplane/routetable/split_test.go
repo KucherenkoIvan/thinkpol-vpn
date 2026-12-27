@@ -358,10 +358,10 @@ func TestDirectUpstreamsGetScopedRoutes(t *testing.T) {
 }
 
 // A p2p link's address gets a route for the physical interface's sockets alone, with
-// each route scope, and nothing at all elsewhere.
+// each mode, and nothing at all elsewhere.
 func TestLearnedAddressesGetScopedRoutes(t *testing.T) {
-	for _, scope := range []routetable.RouteScope{routetable.RouteScopeTunnel, routetable.RouteScopeLAN} {
-		w := routetable.Want{RouteScope: scope, TUN: "utun7", Overlay: overlay, Nodes: []netip.Addr{netip.MustParseAddr("100.64.0.9")}, IPv6: true}
+	for _, scope := range []routetable.Mode{routetable.ModeTunnel, routetable.ModeLAN} {
+		w := routetable.Want{Mode: scope, TUN: "utun7", Overlay: overlay, Nodes: []netip.Addr{netip.MustParseAddr("100.64.0.9")}, IPv6: true}
 		with := w
 		with.Learned = []netip.Addr{netip.MustParseAddr("203.0.113.77"), netip.MustParseAddr("192.168.1.30")}
 		if w.Equal(with) {
@@ -401,13 +401,13 @@ func TestEndpointsGetScopedRoutes(t *testing.T) {
 		web6   = "2001:db8::9/128 via fe80::1 dev en0 scope en0"
 		by0    = "198.51.100.7/32 via 192.168.1.1 dev en0 scope en0"
 		by1    = "198.51.100.7/32 via 10.0.0.1 dev en1 scope en1"
-		tunnel = routetable.RouteScopeTunnel
-		lan    = routetable.RouteScopeLAN
+		tunnel = routetable.ModeTunnel
+		lan    = routetable.ModeLAN
 	)
 	for _, c := range []struct {
 		name  string
 		s     netcfg.Survey
-		scope routetable.RouteScope
+		scope routetable.Mode
 		want  []string
 	}{
 		{"lan", home(), lan, []string{by0, web, web6}},
@@ -416,7 +416,7 @@ func TestEndpointsGetScopedRoutes(t *testing.T) {
 		{"tunnel, two interfaces", en1, tunnel, []string{by1, by0}},
 		{"tunnel, beside a VPN with the default route", vpn, tunnel, []string{by0, web, web6}},
 	} {
-		w := routetable.Want{RouteScope: c.scope, TUN: "utun7", Overlay: overlay, IPv6: true, Learned: []netip.Addr{both},
+		w := routetable.Want{Mode: c.scope, TUN: "utun7", Overlay: overlay, IPv6: true, Learned: []netip.Addr{both},
 			Bypass:    []netip.Addr{both, netip.MustParseAddr("203.0.113.9"), netip.MustParseAddr("2001:db8::9"), netip.MustParseAddr("192.168.1.30")},
 			Upstreams: []netip.AddrPort{netip.AddrPortFrom(both, 53)}}
 		cfg := routetable.LayoutOf("darwin", w, c.s).Config

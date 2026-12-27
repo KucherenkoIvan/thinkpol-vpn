@@ -88,10 +88,10 @@ func overlay(n byte) (netip.Addr, netip.Addr) {
 func (s *testSpace) sections() (a, b netmap.Section) {
 	a4, a6 := overlay(1)
 	b4, b6 := overlay(2)
-	a.Node = netmap.NodeSettings{ID: s.a.ID, Kind: netmap.NodeServer, IPv4: a4, IPv6: a6, IPv4Network: testV4, IPv6Network: testV6,
-		Listeners: []netmap.Listener{{Transport: memory.Name, Address: s.listen}}, Ingress: true}
-	b.Node = netmap.NodeSettings{ID: s.b.ID, Kind: netmap.NodeDevice, IPv4: b4, IPv6: b6, IPv4Network: testV4, IPv6Network: testV6}
-	a.Inbound = []netmap.InboundLink{{Peer: s.b.ID, PeerKind: netmap.NodeDevice, Transport: memory.Name, Credential: s.secret}}
+	a.Node = netmap.NodeSettings{ID: s.a.ID, Switches: netmap.Switches{Ingress: true}, IPv4: a4, IPv6: a6, IPv4Network: testV4, IPv6Network: testV6,
+		Listeners: []netmap.Listener{{Transport: memory.Name, Address: s.listen}}}
+	b.Node = netmap.NodeSettings{ID: s.b.ID, Switches: netmap.Switches{LAN: true, Tunnel: true}, IPv4: b4, IPv6: b6, IPv4Network: testV4, IPv6Network: testV6}
+	a.Inbound = []netmap.InboundLink{{Peer: s.b.ID, Transport: memory.Name, Credential: s.secret}}
 	b.Links = []netmap.Link{{Peer: s.a.ID, Endpoints: []netmap.Endpoint{{Transport: memory.Name, Address: s.listen, Credential: s.secret}}}}
 	a.Peers = []netmap.Peer{{ID: s.b.ID, WireGuardKey: s.b.WireGuard.Public(), Addresses: []netip.Addr{b4, b6}, Paths: []netmap.Path{{FirstHop: s.b.ID}}}}
 	b.Peers = []netmap.Peer{{ID: s.a.ID, WireGuardKey: s.a.WireGuard.Public(), Addresses: []netip.Addr{a4, a6}, Paths: []netmap.Path{{FirstHop: s.a.ID}}}}
@@ -103,6 +103,9 @@ func (s *testSpace) sections() (a, b netmap.Section) {
 	a.Node.Egress = s.serverEgress
 	return a, b
 }
+
+// bRelays asks of b what only a node that runs closed off does.
+func bRelays(_, b *netmap.Section) { b.Node.Switches = netmap.Switches{Relay: true} }
 
 // build signs a map of the space at version.
 func (s *testSpace) build(t *testing.T, version uint64) []byte {
@@ -140,11 +143,11 @@ func (s *testSpace) buildBoth(t *testing.T, version uint64, edit func(a, b *netm
 	return env
 }
 
-// buildReaderOne signs a map at version whose section for who is marked
-// as a reader-1 builder's: the sealed section opened, its min_reader (its
-// first field) set to 1, and sealed and signed again. The schema is
+// buildNewerReader signs a map at version whose section for who needs a newer
+// reader than this build: the sealed section opened, its min_reader (its
+// first field) raised, and sealed and signed again. The schema is
 // netmap's alone, so this edits the wire bytes.
-func (s *testSpace) buildReaderOne(t *testing.T, version uint64, who NodeKeys) []byte {
+func (s *testSpace) buildNewerReader(t *testing.T, version uint64, who NodeKeys) []byte {
 	t.Helper()
 	env := s.build(t, version)
 	_, _, n := protowire.ConsumeTag(env)
@@ -168,10 +171,10 @@ func (s *testSpace) buildReaderOne(t *testing.T, version uint64, who NodeKeys) [
 		if !ok {
 			continue
 		}
-		if !bytes.HasPrefix(plain, []byte{1 << 3, netmap.MinSectionReader}) {
+		if !bytes.HasPrefix(plain, []byte{1 << 3, netmap.SectionReader}) {
 			t.Fatalf("the section starts with % x, not its min_reader", plain[:2])
 		}
-		plain[1] = 1
+		plain[1]++
 		again, err := box.SealAnonymous(nil, plain, (*[32]byte)(&pub), nil)
 		if err != nil {
 			t.Fatal(err)
@@ -182,11 +185,30 @@ func (s *testSpace) buildReaderOne(t *testing.T, version uint64, who NodeKeys) [
 	if !marked {
 		t.Fatalf("no section for %v", who.ID)
 	}
+	return s.sign(t, body)
+}
+
+// buildFormatOne signs a map at version whose body says format 1 (its first field).
+func (s *testSpace) buildFormatOne(t *testing.T, version uint64) []byte {
+	t.Helper()
+	env := s.build(t, version)
+	_, _, n := protowire.ConsumeTag(env)
+	body, _ := protowire.ConsumeBytes(env[n:])
+	if !bytes.HasPrefix(body, []byte{1 << 3, netmap.Format}) {
+		t.Fatalf("the body starts with % x, not its format", body[:2])
+	}
+	body[1] = 1
+	return s.sign(t, body)
+}
+
+// sign makes an envelope of body.
+func (s *testSpace) sign(t *testing.T, body []byte) []byte {
+	t.Helper()
 	sig, err := s.signing.Sign(nil, body, &ed25519.Options{Context: "thinkpol-vpn netmap v1"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	env = protowire.AppendBytes(protowire.AppendTag(nil, 1, protowire.BytesType), body)
+	env := protowire.AppendBytes(protowire.AppendTag(nil, 1, protowire.BytesType), body)
 	return protowire.AppendBytes(protowire.AppendTag(env, 2, protowire.BytesType), sig)
 }
 

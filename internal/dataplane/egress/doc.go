@@ -33,7 +33,7 @@
 // # A named interface
 //
 // [FindInterface] takes the way out the server's owner named instead
-// (`server.egress.interface`), such as a VPN provider's WireGuard device. It
+// (`egress.interface`), such as a VPN provider's WireGuard device. It
 // must be up, point-to-point or without ARP (a default route on it needs no
 // gateway), and have an address; its families are its addresses', private and
 // unique local ones included. The members' traffic then leaves by it, and the

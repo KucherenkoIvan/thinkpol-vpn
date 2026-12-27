@@ -71,7 +71,7 @@ func TestAnAdminsDevice(t *testing.T) {
 			t.Errorf("another map of version 2: %v", err)
 		}
 		for name, env := range map[string][]byte{"another space's": newTestSpace(t).build(t, 3), "rubbish": []byte("rubbish"),
-			"one this release doesn't read": s.buildReaderOne(t, 3, s.b)} {
+			"one this release doesn't read": s.buildNewerReader(t, 3, s.b)} {
 			if _, err := b.node.HandInMap(env); !errors.Is(err, ErrMapRefused) {
 				t.Errorf("%s: %v", name, err)
 			}

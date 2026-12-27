@@ -30,7 +30,7 @@ const configFileLimit = 64 << 10
 //   - enum: the values a string takes. min, max: a number's or a
 //     duration's bounds. check: a named check of a string or of each list
 //     entry (interface, upstream, prefix, rule).
-//   - grant: the list flag that lists the entry (a server role): a pointer,
+//   - grant: the list flag that lists the entry (a switch): a pointer,
 //     nil when neither the file nor that flag lists it. On the map of
 //     transports, every entry's: the names are the build's. Listing one is the
 //     permission to use it; only the list flags grant.
@@ -41,43 +41,36 @@ const configFileLimit = 64 << 10
 // passes it on unread; its flag takes a JSON object whose keys override
 // the file's, key by key.
 type FileConfig struct {
-	Mode                 string           `json:"mode" enum:"tunnel,lan,server" default:"" help:"tunnel (everything into the tunnel but what the rules send direct), lan (only what goes to the space's nodes, beside the host's other routes) or server; required in config.json; with -no-config, tunnel unless given"`
+	Mode                 string           `json:"mode,omitzero" enum:"tunnel,lan" default:"" help:"tunnel (everything into the tunnel but what the rules send direct) or lan (only what goes to the space's nodes, beside the host's other routes), until a member picks one; config.json has it or isolation; with -no-config, tunnel unless given"`
+	Isolation            string           `json:"isolation,omitzero" enum:"supervisor,container" default:"" help:"the node runs closed off and only serves, without a mode: in a container that isolates its one space (container), or in namespaces per space (supervisor; needs SYS_ADMIN)"`
 	InterfaceName        string           `json:"interface_name,omitzero" check:"interface" default:"" help:"the overlay TUN's name; left out: the platform's"`
 	LogLevel             string           `json:"log_level" enum:"debug,info,warn,error" default:"info" help:"debug, info, warn or error; logs go to stderr only"`
 	LinkRedialIntervalMS int              `json:"link_redial_interval_ms" min:"0" max:"3600000" default:"0" help:"the least time between two dials of one endpoint of a node, whether the first failed or its link died later, 0 to 3600000 milliseconds; with a large one a node whose links died stays without one until it is over"`
 	DNS                  DNSConfig        `json:"dns"`
-	Device               DeviceConfig     `json:"device,omitzero"`
-	Server               ServerConfig     `json:"server,omitzero"`
+	FailClosedAfterCrash bool             `json:"fail_closed_after_crash" default:"true" help:"with split tunnel off or domestic-direct, a node whose agent dies connected lets nothing but traffic to the entry nodes out until it connects again; with split tunnel space only the kill switch does that; holds nothing in mode lan"`
+	Defaults             MemberDefaults   `json:"defaults"`
+	Ingress              *SwitchConfig    `json:"ingress,omitzero" grant:"allow"`
+	Relay                *SwitchConfig    `json:"relay,omitzero" grant:"allow"`
+	Egress               *EgressConfig    `json:"egress,omitzero" grant:"allow"`
 	Transports           TransportsConfig `json:"transports" grant:"transports"`
 }
 
 type DNSConfig struct {
-	Enabled  bool     `json:"enabled" default:"true" help:"run the node's resolver: in mode tunnel the OS resolves through it, in mode lan the space's names; an exit node serves devices with it"`
-	Upstream []string `json:"upstream,omitzero" check:"upstream" default:"" help:"a device's domestic resolvers, IPs or IP:ports; empty: what the OS used; refused on a server (server.egress.dns-upstream)"`
+	Enabled  bool     `json:"enabled" default:"true" help:"run the node's resolver: in mode tunnel the OS resolves through it, in mode lan the space's names; an exit node answers the space's members with it"`
+	Upstream []string `json:"upstream,omitzero" check:"upstream" default:"" help:"the domestic resolvers, IPs or IP:ports; empty: what the OS used; refused with isolation (egress.dns-upstream)"`
 }
 
-type DeviceConfig struct {
-	FailClosedAfterCrash bool           `json:"fail_closed_after_crash" default:"true" help:"with split tunnel off or domestic-direct, a device whose agent dies connected lets nothing but traffic to the entry nodes out until it connects again; with split tunnel space only the kill switch does that; holds nothing in mode lan"`
-	Defaults             DeviceDefaults `json:"defaults"`
-}
-
-// DeviceDefaults are each used until a member sets the preference.
-type DeviceDefaults struct {
-	ConnectOnBoot     bool     `json:"connect_on_boot" default:"false" help:"a device's connect-on-boot until a member sets it"`
+// MemberDefaults are each used until a member sets the preference.
+type MemberDefaults struct {
+	ConnectOnBoot     bool     `json:"connect_on_boot" default:"false" help:"connect-on-boot until a member sets it"`
 	SplitTunnel       string   `json:"split_tunnel" enum:"space,off,domestic-direct" default:"space" help:"space, off or domestic-direct, until a member sets it"`
-	RoutingRules      []string `json:"routing_rules,omitzero" check:"rule" default:"" help:"a device's own rules ahead of the space's, each 'match -> action'"`
-	KillSwitch        bool     `json:"kill_switch" default:"false" help:"a device's kill switch until a member sets it; not applied in mode lan"`
-	AllowLocalNetwork bool     `json:"allow_local_network" default:"false" help:"whether the local network (the private subnets the device is on) goes direct, past the kill switch too, until a member sets it"`
+	RoutingRules      []string `json:"routing_rules,omitzero" check:"rule" default:"" help:"the member's own rules ahead of the space's, each 'match -> action'"`
+	KillSwitch        bool     `json:"kill_switch" default:"false" help:"the kill switch until a member sets it; not applied in mode lan"`
+	AllowLocalNetwork bool     `json:"allow_local_network" default:"false" help:"whether the local network (the private subnets the machine is on) goes direct, past the kill switch too, until a member sets it"`
 }
 
-type ServerConfig struct {
-	Isolation string        `json:"isolation" enum:"supervisor,container" default:"container" help:"container (the container the agent runs in isolates its one space) or supervisor (namespaces per space; needs SYS_ADMIN)"`
-	Ingress   *RoleConfig   `json:"ingress,omitzero" grant:"server.roles"`
-	Relay     *RoleConfig   `json:"relay,omitzero" grant:"server.roles"`
-	Egress    *EgressConfig `json:"egress,omitzero" grant:"server.roles"`
-}
-
-type RoleConfig struct{}
+// SwitchConfig listed lets the map turn the switch on.
+type SwitchConfig struct{}
 
 type EgressConfig struct {
 	Interface       string   `json:"interface,omitzero" check:"interface" default:"" help:"the interface members' internet traffic and the exit node's DNS questions leave by, such as a VPN provider's; while it is missing or down they have no internet; left out: the default route's"`

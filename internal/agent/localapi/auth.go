@@ -52,7 +52,7 @@ var methodAccess = map[string]Access{
 	localapiv1.LocalService_SetConnectOnBoot_FullMethodName:     AccessControl,
 	localapiv1.LocalService_SetKillSwitch_FullMethodName:        AccessControl,
 	localapiv1.LocalService_SetAllowLocalNetwork_FullMethodName: AccessControl,
-	localapiv1.LocalService_SetRouteScope_FullMethodName:        AccessControl,
+	localapiv1.LocalService_SetMode_FullMethodName:              AccessControl,
 	localapiv1.LocalService_SetExit_FullMethodName:              AccessControl,
 	localapiv1.LocalService_SetTransports_FullMethodName:        AccessControl,
 	localapiv1.LocalService_SetAddressRules_FullMethodName:      AccessControl,

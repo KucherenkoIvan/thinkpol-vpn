@@ -42,7 +42,7 @@ var (
 	// ErrMembershipCheckFailed: asking the OS failed otherwise; trying again
 	// won't help until the OS is fixed.
 	ErrMembershipCheckFailed = Error{code: "membership_check_failed"}
-	ErrServerMode            = Error{code: "server_mode"}
+	ErrClosedOff             = Error{code: "closed_off"}
 	// ErrNotRunning: the service answers, but its node isn't running.
 	ErrNotRunning             = Error{code: "not_running"}
 	ErrSplitTunnelUnavailable = Error{code: "split_tunnel_unavailable"}
@@ -62,7 +62,7 @@ var (
 	// ErrKillSwitchNotEnforced: the toggle is stored, but the kill switch isn't
 	// as meant. Its detail is the reason (agent.KillSwitchError).
 	ErrKillSwitchNotEnforced = Error{code: "kill_switch_not_enforced"}
-	ErrUnknownRouteScope     = Error{code: "unknown_route_scope"}
+	ErrUnknownMode           = Error{code: "unknown_mode"}
 	// ErrNoExit: refused with nothing stored.
 	ErrNoExit         = Error{code: "no_exit"}
 	ErrBadAddressRule = Error{code: "bad_address_rule"}
@@ -113,7 +113,7 @@ var refusals = []struct {
 	{ErrRootOnly, codes.PermissionDenied, "permission denied: only " + superuser + " may do that; the members of the local API's group get the status and the controls", false},
 	{ErrMembershipUnknown, codes.Unavailable, "the service couldn't find out from the OS whether you're in the local API's group: try again", false},
 	{ErrMembershipCheckFailed, codes.Internal, "the service couldn't ask the OS whether you're in the local API's group: the OS's directory service failed, and trying again won't help until it is fixed", false},
-	{ErrServerMode, codes.FailedPrecondition, "this node is a server: it serves its spaces whenever it runs", false},
+	{ErrClosedOff, codes.FailedPrecondition, "this node runs closed off (isolation in config.json): it serves its spaces whenever it runs", false},
 	{ErrNotRunning, codes.Unavailable, "the node is not running", false},
 	{ErrSplitTunnelUnavailable, codes.FailedPrecondition, "this space can't build that split tunnel (no chain, or no domestic list): it is kept, and enforced failing closed", false},
 	{ErrSplitTunnelNotEnforced, codes.FailedPrecondition, "the choice is stored, but laying it out failed before the router took it: the router keeps the split tunnel it had until a retry succeeds (see the status)", false},
@@ -122,7 +122,7 @@ var refusals = []struct {
 	{ErrDNSUnprotected, codes.FailedPrecondition, "connected, but DNS is not protected: the system may resolve names outside the tunnel; the tunnel stays up", false},
 	{ErrStartFailed, codes.FailedPrecondition, "starting the data plane failed at step %q", true},
 	{ErrKillSwitchNotEnforced, codes.FailedPrecondition, "the setting is kept, but the kill switch is not enforced: %s", true},
-	{ErrUnknownRouteScope, codes.InvalidArgument, "no such mode: tunnel or lan", false},
+	{ErrUnknownMode, codes.InvalidArgument, "no such mode: tunnel or lan", false},
 	{ErrNoExit, codes.FailedPrecondition, "this space gives this device no way out to the internet, so its mode can't be tunnel", false},
 	{ErrBadAddressRule, codes.InvalidArgument, fmt.Sprintf("not a rule for addresses: want an address or a prefix like 192.0.2.0/24 (IPv4 as IPv4), and direct, tunnel or block; at most %d", rules.MaxLocalRules), false},
 	{ErrHostNotRestored, codes.FailedPrecondition, "some of what the service changed on this machine couldn't be put back (%s), so it runs on, disconnected: try again", true},

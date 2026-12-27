@@ -22,7 +22,6 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/rules"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 	"github.com/KucherenkoIvan/thinkpol-vpn/lists"
-	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
 // The kill switch is in place while its toggle is on, or under the crash
@@ -712,8 +711,8 @@ func TestAToggleWhileTheMapMakesADeviceAServerIsNotApplied(t *testing.T) {
 		}
 		inPlace(t, host, "down")
 
-		b.maps <- s.buildBoth(t, 2, func(a, b *netmap.Section) { b.Node.Kind, a.Inbound[0].PeerKind = netmap.NodeServer, netmap.NodeServer })
-		soon(t, func() bool { return b.node.Status().ModeMismatch })
+		b.maps <- s.buildBoth(t, 2, bRelays)
+		soon(t, func() bool { return b.node.Status().IsolationMismatch })
 		for _, on := range []bool{false, true, false} {
 			err := b.node.SetKillSwitch(ctx, on)
 			var ne *KillSwitchNotEnforcedError
@@ -753,14 +752,14 @@ func TestTheKillSwitchStatusFollowsAMismatchAtOnce(t *testing.T) {
 		}
 		inPlace(t, host, "down")
 
-		b.maps <- s.buildBoth(t, 2, func(a, b *netmap.Section) { b.Node.Kind, a.Inbound[0].PeerKind = netmap.NodeServer, netmap.NodeServer })
-		soon(t, func() bool { return b.node.Status().ModeMismatch })
+		b.maps <- s.buildBoth(t, 2, bRelays)
+		soon(t, func() bool { return b.node.Status().IsolationMismatch })
 		if st := b.node.Status().KillSwitch; st.Enforced || st.Error != KillSwitchNotApplied {
 			t.Fatalf("made a server: kill switch %+v, want not applied", st)
 		}
 
 		b.maps <- s.buildWithout(t, 3, s.b)
-		soon(t, func() bool { st := b.node.Status(); return st.Removed && !st.ModeMismatch })
+		soon(t, func() bool { st := b.node.Status(); return st.Removed && !st.IsolationMismatch })
 		if st := b.node.Status().KillSwitch; !st.Enforced || st.Error != "" || !st.On {
 			t.Fatalf("removed again: kill switch %+v, want on and enforced", st)
 		}

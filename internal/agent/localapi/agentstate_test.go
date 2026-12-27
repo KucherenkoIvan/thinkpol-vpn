@@ -6,6 +6,7 @@ import (
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/service"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/supervisor"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
@@ -19,30 +20,30 @@ func TestTheAgentStateIsTheStatusReadBack(t *testing.T) {
 		want service.AgentState
 	}{
 		"a device starting, its last run crashed": {
-			st:   agent.Status{Mode: agent.ModeDevice, Connection: agent.ConnectionStarting, LastRunCrashed: true},
-			want: service.AgentState{Version: "v9", Mode: agent.ModeDevice, Connection: agent.ConnectionStarting, Crashed: true},
+			st:   agent.Status{Connection: agent.ConnectionStarting, LastRunCrashed: true},
+			want: service.AgentState{Version: "v9", Connection: agent.ConnectionStarting, Crashed: true},
 		},
 		"a device running": {
-			st:   agent.Status{Mode: agent.ModeDevice, Connection: agent.ConnectionRunning},
-			want: service.AgentState{Version: "v9", Mode: agent.ModeDevice, Connection: agent.ConnectionRunning},
+			st:   agent.Status{Connection: agent.ConnectionRunning},
+			want: service.AgentState{Version: "v9", Connection: agent.ConnectionRunning},
 		},
 		"a device stopped": {
-			st:   agent.Status{Mode: agent.ModeDevice, Connection: agent.ConnectionStopped},
-			want: service.AgentState{Version: "v9", Mode: agent.ModeDevice, Connection: agent.ConnectionStopped},
+			st:   agent.Status{Connection: agent.ConnectionStopped},
+			want: service.AgentState{Version: "v9", Connection: agent.ConnectionStopped},
 		},
 		"a device retrying": {
-			st:   agent.Status{Mode: agent.ModeDevice, Connection: agent.ConnectionRetrying},
-			want: service.AgentState{Version: "v9", Mode: agent.ModeDevice, Connection: agent.ConnectionRetrying},
+			st:   agent.Status{Connection: agent.ConnectionRetrying},
+			want: service.AgentState{Version: "v9", Connection: agent.ConnectionRetrying},
 		},
 		"a device removed": {
-			st:   agent.Status{Mode: agent.ModeDevice, Connection: agent.ConnectionRemoved},
-			want: service.AgentState{Version: "v9", Mode: agent.ModeDevice, Connection: agent.ConnectionRemoved},
+			st:   agent.Status{Connection: agent.ConnectionRemoved},
+			want: service.AgentState{Version: "v9", Connection: agent.ConnectionRemoved},
 		},
 		"a server serving, one worker ready": {
-			st: agent.Status{Mode: agent.ModeServer, Connection: agent.ConnectionServing, Workers: []agent.WorkerStatus{
+			st: agent.Status{Isolation: supervisor.IsolationContainer, Connection: agent.ConnectionServing, Workers: []agent.WorkerStatus{
 				{Space: a, Ready: true, Starts: 2}, {Space: b, Ready: false, Starts: 3},
 			}},
-			want: service.AgentState{Version: "v9", Mode: agent.ModeServer, Connection: agent.ConnectionServing,
+			want: service.AgentState{Version: "v9", ClosedOff: true, Connection: agent.ConnectionServing,
 				ReadySpaces: []string{idString(a)}, WorkerStarts: 5},
 		},
 	} {

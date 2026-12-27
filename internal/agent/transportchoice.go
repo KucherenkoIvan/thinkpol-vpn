@@ -17,9 +17,9 @@ type TransportChoice struct {
 
 type transportChoices map[netmap.NodeID]TransportChoice
 
-// relayLinks are the links of s to servers. Those to other devices, which may sleep, are
+// entryLinks are the links of s to servers. Those to other devices, which may sleep, are
 // not the member's to pick.
-func relayLinks(s netmap.Section) []netmap.Link {
+func entryLinks(s netmap.Section) []netmap.Link {
 	asleep := sleepers(s)
 	return slices.DeleteFunc(slices.Clone(s.Links), func(l netmap.Link) bool { return slices.Contains(asleep, path.NodeID(l.Peer)) })
 }
@@ -28,7 +28,7 @@ func relayLinks(s netmap.Section) []netmap.Link {
 // an order none of whose transports s has, and Off when that is every relay.
 func (c transportChoices) inForce(s netmap.Section) transportChoices {
 	out, on := transportChoices{}, false
-	for _, l := range relayLinks(s) {
+	for _, l := range entryLinks(s) {
 		choice := c[l.Peer]
 		choice.Order = slices.DeleteFunc(slices.Clone(choice.Order), func(name string) bool { return len(regular(l, name)) == 0 })
 		out[l.Peer] = choice

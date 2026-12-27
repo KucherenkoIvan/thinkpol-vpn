@@ -58,7 +58,7 @@ type updateHost struct {
 
 	mu sync.Mutex
 	// The member's state: a device connected or not; a server's spaces.
-	mode      agent.Mode
+	closedOff bool
 	connected bool
 	spaces    []string
 	// installs counts the `service install` runs; reads the agent's reads
@@ -71,14 +71,14 @@ type updateHost struct {
 	// the agent.
 	refuseInstall func(path string) bool
 	// ready, when set, is an install's check of the node (Installer.Prepare).
-	ready  func(*agent.ConfigInit) (agent.Mode, string, error)
+	ready  func(*agent.ConfigInit) (bool, string, error)
 	down   func(bin []byte) bool
 	onRead func()
 }
 
 func newUpdateHost(t *testing.T, sys System, installed []byte) *updateHost {
 	t.Helper()
-	h := &updateHost{fakeHost: newFakeHost(t), sys: sys, out: &bytes.Buffer{}, mode: agent.ModeDevice, connected: true}
+	h := &updateHost{fakeHost: newFakeHost(t), sys: sys, out: &bytes.Buffer{}, connected: true}
 	h.up = Updater{
 		Installer: Installer{rename: h.rename, remove: h.remove, Root: h.root, System: h.system(sys), CrashTrace: testCrashTrace, Out: h.out},
 		RunBinary: func(ctx context.Context, _ *os.File, path string, args ...string) (string, error) {
@@ -199,7 +199,7 @@ func (h *updateHost) agent(context.Context) (AgentState, error) {
 	}
 	h.reads++
 	f := strings.Fields(string(bin))
-	st := AgentState{Version: f[1], Mode: h.mode}
+	st := AgentState{Version: f[1], ClosedOff: h.closedOff}
 	switch f[3] {
 	case "wont-start":
 		return AgentState{}, refused
@@ -214,7 +214,7 @@ func (h *updateHost) agent(context.Context) (AgentState, error) {
 	}
 	works := f[3] != "never-connects"
 	switch {
-	case h.mode == agent.ModeServer:
+	case h.closedOff:
 		st.Connection = agent.ConnectionServing
 		if works {
 			st.ReadySpaces = h.spaces
@@ -297,13 +297,13 @@ func TestAnUpdateToABinaryThatWorksHolds(t *testing.T) {
 func TestAFailedUpdatePutsTheInstalledBinaryBack(t *testing.T) {
 	v1 := fakeBinary("v1", "linux/amd64", "works")
 	for _, behaviour := range []string{"wont-start", "never-connects", "dies-soon", "crashed"} {
-		for _, mode := range []agent.Mode{agent.ModeDevice, agent.ModeServer} {
+		for kind, closedOff := range map[string]bool{"with a mode": false, "closed off": true} {
 			for name, sys := range managers {
-				t.Run(behaviour+"/"+string(mode)+"/"+name, func(t *testing.T) {
+				t.Run(behaviour+"/"+kind+"/"+name, func(t *testing.T) {
 					t.Parallel() // it waits for the disk
 					synctest.Test(t, func(t *testing.T) {
 						h := newUpdateHost(t, sys, v1)
-						h.mode, h.spaces = mode, []string{"space-a"}
+						h.closedOff, h.spaces = closedOff, []string{"space-a"}
 						// An earlier update's previous binary stays the previous.
 						older := fakeBinary("v0", "linux/amd64", "works")
 						h.write(PreviousPath, older)
@@ -320,7 +320,7 @@ func TestAFailedUpdatePutsTheInstalledBinaryBack(t *testing.T) {
 						h.expect(v1, older)
 						st, err := h.agent(context.Background())
 						want := agent.ConnectionRunning
-						if mode == agent.ModeServer {
+						if closedOff {
 							want = agent.ConnectionServing
 						}
 						if err != nil || st.Connection != want || st.Version != "v1" {
@@ -339,7 +339,7 @@ func TestAFailedUpdatePutsTheInstalledBinaryBack(t *testing.T) {
 func TestAnUpdateWhoseWorkersRestartIsntTaken(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newUpdateHost(t, Systemd{}, fakeBinary("v1", "linux/amd64", "works"))
-		h.mode, h.spaces = agent.ModeServer, []string{"space-a"}
+		h.closedOff, h.spaces = true, []string{"space-a"}
 		err := h.up.Update(context.Background(), h.candidate("v2", fakeBinary("v2", "linux/amd64", "restarts-workers")), false)
 		if err == nil || !strings.Contains(err.Error(), "rolled back") || !strings.Contains(err.Error(), "hadn't stayed so") {
 			t.Fatalf("got %v, want a rollback\n%s", err, h.out)
@@ -441,7 +441,7 @@ func checkBack(t *testing.T, cases map[string]backCase) {
 }
 
 func device(c agent.ConnectionState) AgentState {
-	return AgentState{Mode: agent.ModeDevice, Connection: c}
+	return AgentState{Connection: c}
 }
 
 // A device is back as the member left it: running or stopped as it was; one
@@ -453,9 +453,9 @@ func TestBackAsItWasIsTheDevicesTunnel(t *testing.T) {
 		"stopped comes back running":  {before: device(agent.ConnectionStopped), now: device(agent.ConnectionRunning), known: true},
 		"running comes back starting": {before: device(agent.ConnectionRunning), now: device(agent.ConnectionStarting), known: true},
 		"starting comes back running": {before: device(agent.ConnectionStarting), now: device(agent.ConnectionRunning), known: true, back: true},
-		"a device comes back a server": {before: device(agent.ConnectionRunning), now: AgentState{Mode: agent.ModeServer, Connection: agent.ConnectionServing},
+		"a device comes back a server": {before: device(agent.ConnectionRunning), now: AgentState{ClosedOff: true, Connection: agent.ConnectionServing},
 			known: true},
-		"starting comes back a server starting": {before: device(agent.ConnectionStarting), now: AgentState{Mode: agent.ModeServer, Connection: agent.ConnectionStarting},
+		"starting comes back a server starting": {before: device(agent.ConnectionStarting), now: AgentState{ClosedOff: true, Connection: agent.ConnectionStarting},
 			known: true},
 	})
 }
@@ -463,7 +463,7 @@ func TestBackAsItWasIsTheDevicesTunnel(t *testing.T) {
 // A server is back serving with every worker that was ready ready again.
 func TestBackAsItWasIsTheServersReadyWorkers(t *testing.T) {
 	server := func(ready ...string) AgentState {
-		return AgentState{Mode: agent.ModeServer, Connection: agent.ConnectionServing, ReadySpaces: ready}
+		return AgentState{ClosedOff: true, Connection: agent.ConnectionServing, ReadySpaces: ready}
 	}
 	checkBack(t, map[string]backCase{
 		"every ready worker ready again":   {before: server("a", "b"), now: server("b", "a"), known: true, back: true},
@@ -476,11 +476,11 @@ func TestBackAsItWasIsTheServersReadyWorkers(t *testing.T) {
 // new version (any, if it doesn't say); one that crashed since the binary
 // was installed, or since before, isn't.
 func TestBackAsItWasIsTheVersionAndNoCrash(t *testing.T) {
-	crashed := AgentState{Mode: agent.ModeDevice, Connection: agent.ConnectionRunning, Crashed: true}
+	crashed := AgentState{Connection: agent.ConnectionRunning, Crashed: true}
 	checkBack(t, map[string]backCase{
 		"unknown before, answering":              {now: device(agent.ConnectionStopped), back: true},
-		"unknown before, another version":        {now: AgentState{Mode: agent.ModeDevice, Version: "v0"}},
-		"another version":                        {before: device(agent.ConnectionRunning), now: AgentState{Mode: agent.ModeDevice, Connection: agent.ConnectionRunning, Version: "v1"}, known: true},
+		"unknown before, another version":        {now: AgentState{Version: "v0"}},
+		"another version":                        {before: device(agent.ConnectionRunning), now: AgentState{Connection: agent.ConnectionRunning, Version: "v1"}, known: true},
 		"no version reported":                    {before: device(agent.ConnectionRunning), now: device(agent.ConnectionRunning), known: true, back: true},
 		"crashed since the install":              {before: device(agent.ConnectionRunning), now: crashed, known: true, installed: true},
 		"crashed, and had before, not installed": {before: crashed, now: crashed, known: true, back: true},
@@ -600,7 +600,7 @@ func TestAnUpdateWithoutAConfigLeavesTheAgentAlone(t *testing.T) {
 		h.write(PreviousPath, v0)
 		dir := trusteddirtest.TempDir(t)
 		cfg := agent.Config{ConfigPath: filepath.Join(dir, agent.ConfigFile), DataDir: dir, CacheDir: dir}
-		h.ready = func(init *agent.ConfigInit) (agent.Mode, string, error) { return agent.PrepareService(cfg, init) }
+		h.ready = func(init *agent.ConfigInit) (bool, string, error) { return agent.PrepareService(cfg, init) }
 		h.onRead = func() {
 			if !h.running() {
 				t.Error("the agent was stopped")

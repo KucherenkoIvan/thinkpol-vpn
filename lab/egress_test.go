@@ -184,7 +184,7 @@ func TestEgressThroughAnExit(t *testing.T) {
 	// server-1, the relay device-a links to (the map makes server-2 the
 	// exit again), then server-2, the exit: neither listens, so no link
 	// comes up to it and nothing is relayed or forwarded; its status says
-	// mode_mismatch, and its host's network stays as the server-mode run
+	// isolation_mismatch, and its host's network stays as the server-mode run
 	// left it on stopping.
 	waitLog(t, up["device-a"], "a newer map from a peer wasn't taken")
 	waitStatus(t, devA, mapApplied(version2))
@@ -226,7 +226,7 @@ func TestEgressThroughAnExit(t *testing.T) {
 		n.MustExec(t, "rm", configPath)
 		before := netState(n)
 		up[name] = startUp(t, n, "-no-config")
-		waitStatus(t, n, inMode("device"), problem("mode_mismatch"))
+		waitStatus(t, n, inMode("device"), problem("isolation_mismatch"))
 		if out := n.MustExec(t, "ss", "-Hlntu", "sport = :4500"); out != "" {
 			t.Errorf("%s listens:\n%s", name, out)
 		}

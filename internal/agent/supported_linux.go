@@ -2,4 +2,4 @@
 
 package agent
 
-func Supported(Mode) error { return nil }
+func Supported(bool) error { return nil }

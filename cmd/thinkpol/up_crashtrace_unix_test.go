@@ -58,7 +58,7 @@ func TestOnlyAKnownDevicesFailedStartKeepsTheTrace(t *testing.T) {
 		args []string
 		kept bool
 	}{
-		"a server by its flag":        {at(failingNode(t, "device-a"), "-no-config", "-mode", "server", "-server.roles", "relay", "-transports", "udp"), false},
+		"a server by its flag":        {at(failingNode(t, "device-a"), "-no-config", "-isolation", "container", "-allow", "relay", "-transports", "udp"), false},
 		"a server by its config.json": {at(withConfig(failingNode(t, "device-a"), serverSampleConfig)), false},
 		"a device by -no-config":      {at(failingNode(t, "device-a"), "-no-config"), false},
 		"a device by its config.json": {at(withConfig(failingNode(t, "server-1"), deviceSampleConfig)), true},

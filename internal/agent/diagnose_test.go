@@ -334,7 +334,7 @@ func TestAServersSnapshotSaysItIsOne(t *testing.T) {
 		t.Fatal(err)
 	}
 	d := n.Diagnose(context.Background(), true)
-	if d.Status.Mode != ModeServer || d.TUN.Unreadable != UnreadableServer || d.LastApply.Unreadable != UnreadableServer ||
+	if !d.Status.ClosedOff() || d.TUN.Unreadable != UnreadableClosedOff || d.LastApply.Unreadable != UnreadableClosedOff ||
 		len(insp.names()) != 0 || !d.HostParts || insp.reads() != 4 {
 		t.Fatalf("%+v; TUN asked for %q, %d host reads", d, insp.names(), insp.reads())
 	}

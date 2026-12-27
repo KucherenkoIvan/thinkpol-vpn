@@ -71,7 +71,7 @@ func TestAMemberPicksTheExitAndTheTransports(t *testing.T) {
 	linkOver := func(server, transport string) statusCheck {
 		return func(st nodeStatus) error {
 			id := ""
-			for _, r := range st.Relays {
+			for _, r := range st.EntryNodes {
 				if r.Name == server {
 					id = r.NodeID
 				}

@@ -22,8 +22,8 @@
 //     ([agent.Node.Quit]).
 //   - ListSpaces: the enrolled spaces (one per node until a device enrolls
 //     in several, TP-049).
-//   - SetSplitTunnel, SetRouteScope, SetExit, SetAddressRules and SetTransports:
-//     what goes into the tunnel, and by what ([agent.Node.SetRouteScope],
+//   - SetSplitTunnel, SetMode, SetExit, SetAddressRules and SetTransports:
+//     what goes into the tunnel, and by what ([agent.Node.SetMode],
 //     [agent.Node.SetAddressRules]).
 //   - TailLogs: the agent's in-memory log, its last lines and then, if
 //     asked, what follows.
@@ -46,7 +46,7 @@
 // ([agent.ConnectRecord]). A server
 // serves its spaces whenever it runs: it reports its workers and public
 // listeners and refuses Connect, Disconnect, Quit, SetSplitTunnel,
-// SetRouteScope, SetExit, SetAddressRules, SetTransports, SetConnectOnBoot,
+// SetMode, SetExit, SetAddressRules, SetTransports, SetConnectOnBoot,
 // SetKillSwitch and SetAllowLocalNetwork.
 //
 // SetKillSwitch and SetAllowLocalNetwork set a device's kill switch toggles
@@ -118,7 +118,7 @@
 // the service's own user may do everything; members of the group see the
 // status and the spaces, control the node (Connect, Disconnect, Quit), join a space where
 // the machine is in none (Join, WatchJoin, StopJoin), set the member's toggles
-// (SetSplitTunnel, SetRouteScope, SetExit, SetAddressRules, SetTransports,
+// (SetSplitTunnel, SetMode, SetExit, SetAddressRules, SetTransports,
 // SetConnectOnBoot, SetKillSwitch, SetAllowLocalNetwork), hand in a map,
 // watch servers and take the diagnostics without their host parts; the
 // log is root's only, because its debug lines may quote the map. A call
@@ -407,7 +407,7 @@
 // `local_network_subnets`, a public listener's `rejected` and
 // `links_rejected` to `refused` and `links_refused`, in health
 // `programs_down` to `plugins_down` and `not_allowed` to `rejected`,
-// `route_scope`'s values to `tunnel` and `lan`, and the problems
+// `mode`'s values to `tunnel` and `lan`, and the problems
 // `transport_program_down` and `exit_no_handshake` to `transport_plugin_down`
 // and `exit_node_no_handshake`; version 6 renamed `rule_preset` and `rule_preset_unavailable` to
 // `split_tunnel` and `split_tunnel_unavailable`, with new values (and the

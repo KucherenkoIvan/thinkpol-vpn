@@ -124,9 +124,9 @@ type nodeStatus struct {
 		} `json:"plugins_down"`
 	} `json:"health"`
 	Reach *struct {
-		RelaysUp int    `json:"relays_up"`
-		Relays   int    `json:"relays"`
-		Via      string `json:"via"`
+		EntryNodesUp int    `json:"relays_up"`
+		Relays       int    `json:"relays"`
+		Via          string `json:"via"`
 	} `json:"reach"`
 	DataPlane *struct {
 		MTU     int    `json:"mtu"`
@@ -151,7 +151,7 @@ type nodeStatus struct {
 		Transport string `json:"transport"`
 		Routed    string `json:"routed"`
 	} `json:"public_listeners"`
-	RouteScope     string `json:"route_scope"`
+	Mode           string `json:"mode"`
 	LastRunCrashed bool   `json:"last_run_crashed"`
 	RulesEnforced  bool   `json:"rules_enforced"`
 	Uplink         *struct {
@@ -369,7 +369,7 @@ func tunnel(want string) statusCheck {
 // reach: up of a device's relays answer, of all it has.
 func reach(up, relays int) statusCheck {
 	return func(st nodeStatus) error {
-		if st.Reach == nil || st.Reach.RelaysUp != up || st.Reach.Relays != relays {
+		if st.Reach == nil || st.Reach.EntryNodesUp != up || st.Reach.Relays != relays {
 			return fmt.Errorf("reach %+v, want %d of %d relays", st.Reach, up, relays)
 		}
 		return nil

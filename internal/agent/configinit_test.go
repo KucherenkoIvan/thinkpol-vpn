@@ -29,14 +29,16 @@ func initFlags(t *testing.T, confined error, args ...string) *ConfigInit {
 
 // In each mode init writes a file up takes, 0600, that changes nothing: up
 // reads the same settings from it as from the built-in defaults under the
-// same flags. It holds every key of the mode that has a default.
+// same flags. It holds every key that has a default, but
+// for a node that runs closed off a member's.
 func TestInitWritesTheDefaults(t *testing.T) {
 	for name, tc := range map[string]struct{ init, up []string }{
-		"tunnel":            {[]string{"-mode", "tunnel"}, []string{"-mode", "tunnel"}},
-		"lan":               {[]string{"-mode", "lan"}, []string{"-mode", "lan"}},
-		"one transport":     {[]string{"-mode", "tunnel", "-transports", "udp"}, []string{"-transports", "udp"}},
-		"server":            {[]string{"-mode", "server", "-roles", "relay", "-transports", "reality"}, []string{"-mode", "server", "-server.roles", "relay", "-transports", "reality"}},
-		"server, all of it": {[]string{"-mode", "server", "-roles", "ingress,relay,egress", "-transports", "reality,udp", "-isolation", "supervisor"}, []string{"-mode", "server", "-server.roles", "ingress,relay,egress", "-transports", "reality,udp", "-server.isolation", "supervisor"}},
+		"tunnel":                      {[]string{"-mode", "tunnel"}, []string{"-mode", "tunnel"}},
+		"lan":                         {[]string{"-mode", "lan"}, []string{"-mode", "lan"}},
+		"one transport":               {[]string{"-mode", "tunnel", "-transports", "udp"}, []string{"-transports", "udp"}},
+		"tunnel and ingress":          {[]string{"-mode", "tunnel", "-allow", "ingress"}, []string{"-mode", "tunnel", "-allow", "ingress"}},
+		"closed off, nothing allowed": {[]string{"-isolation", "container", "-transports", "reality"}, []string{"-isolation", "container", "-transports", "reality"}},
+		"closed off, all of it":       {[]string{"-isolation", "supervisor", "-allow", "ingress,relay,egress", "-transports", "reality,udp"}, []string{"-isolation", "supervisor", "-allow", "ingress,relay,egress", "-transports", "reality,udp"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			path := located(configDir(t, nil)).ConfigPath
@@ -68,11 +70,8 @@ func TestInitWritesTheDefaults(t *testing.T) {
 				t.Errorf("the file reads %+v, want %+v, %v", file, r.FileConfig, err)
 			}
 			for _, k := range configKeys() {
-				other := "server."
-				if file.Mode == "server" {
-					other = "device."
-				}
-				optional := k.field.Tag.Get("default") == "" || strings.HasPrefix(k.path, other) || k.entry != "" && !inFile[k.entry]
+				members := strings.HasPrefix(k.path, "defaults.") || k.path == "fail_closed_after_crash"
+				optional := k.field.Tag.Get("default") == "" || members && file.Isolation != "" || k.entry != "" && !inFile[k.entry]
 				if !optional && !inFile[k.path] {
 					t.Errorf("no %s in\n%s", k.path, data)
 				}
@@ -83,19 +82,17 @@ func TestInitWritesTheDefaults(t *testing.T) {
 
 // A setting that isn't its default is written as it is, a false one too.
 func TestEncodeConfigFileWritesTheSettings(t *testing.T) {
-	const file = `{"mode": "tunnel", "dns": {"enabled": false}, "device": {"fail_closed_after_crash": false},
+	const file = `{"mode": "tunnel", "dns": {"enabled": false}, "fail_closed_after_crash": false,
 		"transports": {"reality": {"redial": {"min_wait": "90s", "max_attempts_h": 7}}, "udp": {}}}`
 	want, err := resolveConfig([]byte(file), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want.Server = ServerConfig{}
 	data, err := encodeConfigFile(want.FileConfig)
 	if err != nil {
 		t.Fatal(err)
 	}
 	got, err := resolveConfig(data, nil)
-	got.Server = ServerConfig{}
 	if err != nil || !reflect.DeepEqual(got.FileConfig, want.FileConfig) {
 		t.Errorf("%v: wrote\n%s\nfor\n%s", err, data, file)
 	}
@@ -130,8 +127,8 @@ func TestInitsAtOnceWriteOneWholeFile(t *testing.T) {
 }
 
 // What init can't write a config.json from is refused as up refuses it,
-// with nothing written; a server has to be given its roles and transports,
-// and outside a container its isolation.
+// with nothing written; a node that runs closed off has to be given its
+// transports, and outside a container isolation supervisor.
 func TestInitRefuses(t *testing.T) {
 	bareHost := errors.New("a host")
 	for name, tc := range map[string]struct {
@@ -139,17 +136,13 @@ func TestInitRefuses(t *testing.T) {
 		args     []string
 		want     string
 	}{
-		"no mode":                     {nil, []string{"-transports", "udp"}, "-mode is required"},
-		"an unknown mode":             {nil, []string{"-mode", "device"}, "want tunnel, lan, server"},
-		"a server without roles":      {nil, []string{"-mode", "server", "-transports", "udp"}, "a server needs -roles"},
-		"a server without transports": {nil, []string{"-mode", "server", "-roles", "relay"}, "-transports"},
-		"a server with an empty role": {nil, []string{"-mode", "server", "-roles", "", "-transports", "udp"}, "(in the file or with -roles)"},
-		"an unknown role":             {nil, []string{"-mode", "server", "-roles", "exit", "-transports", "udp"}, `flag -roles: "exit"`},
-		"an unknown isolation":        {nil, []string{"-mode", "server", "-roles", "relay", "-transports", "udp", "-isolation", "jail"}, `flag -isolation: "jail"`},
-		"a device with roles":         {nil, []string{"-mode", "tunnel", "-roles", "relay"}, "a server's section"},
-		"a device with an isolation":  {nil, []string{"-mode", "lan", "-isolation", "supervisor"}, "a server's section"},
-		"a server on a bare host":     {bareHost, []string{"-mode", "server", "-roles", "relay", "-transports", "udp"}, "needs -isolation supervisor: a host"},
-		"container said, a bare host": {bareHost, []string{"-mode", "server", "-roles", "relay", "-transports", "udp", "-isolation", "container"}, "needs -isolation supervisor: a host"},
+		"no mode":                     {nil, []string{"-transports", "udp"}, "-mode tunnel or lan is required"},
+		"an unknown mode":             {nil, []string{"-mode", "device"}, "want tunnel, lan"},
+		"closed off, no transports":   {nil, []string{"-isolation", "container", "-allow", "relay"}, "-transports"},
+		"an unknown switch":           {nil, []string{"-mode", "lan", "-allow", "exit"}, `flag -allow: "exit"`},
+		"an unknown isolation":        {nil, []string{"-isolation", "jail", "-transports", "udp"}, `flag -isolation: "jail"`},
+		"a mode and an isolation":     {nil, []string{"-mode", "lan", "-isolation", "supervisor", "-transports", "udp"}, `not with "isolation"`},
+		"container said, a bare host": {bareHost, []string{"-isolation", "container", "-transports", "udp"}, "needs -isolation supervisor: a host"},
 	} {
 		dir := configDir(t, nil)
 		err := InitConfig(located(dir).ConfigPath, initFlags(t, tc.confined, tc.args...))
@@ -160,7 +153,7 @@ func TestInitRefuses(t *testing.T) {
 			t.Errorf("%s: left %v, %v", name, left, err)
 		}
 	}
-	if err := InitConfig(located(configDir(t, nil)).ConfigPath, initFlags(t, bareHost, "-mode", "server", "-roles", "relay", "-transports", "udp", "-isolation", "supervisor")); err != nil {
+	if err := InitConfig(located(configDir(t, nil)).ConfigPath, initFlags(t, bareHost, "-isolation", "supervisor", "-transports", "udp")); err != nil {
 		t.Errorf("supervisor on a bare host: %v", err)
 	}
 }

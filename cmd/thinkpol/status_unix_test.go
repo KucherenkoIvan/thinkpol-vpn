@@ -133,7 +133,7 @@ func serveAPI(t *testing.T, node localapi.Node, p localapi.Policy) string {
 // (no handshake yet, nothing skipped, no split tunnel problem).
 func connectedDevice(t *testing.T) *statusNode {
 	return &statusNode{t: t, st: agent.Status{
-		Mode: agent.ModeDevice, Space: netmap.SpaceID{0xab, 1}, MapVersion: 7, Connection: agent.ConnectionRunning,
+		Space: netmap.SpaceID{0xab, 1}, MapVersion: 7, Connection: agent.ConnectionRunning,
 		SplitTunnel: "space", RulesEnforced: true, Interface: "tun0",
 		DataPlane: &dataplane.Status{MTU: 1328, IPv6: true,
 			Peers:     []dataplane.PeerStatus{{ID: netmap.NodeID{0, 0, 0, 0, 0, 0, 0, 1}, Device: "overlay"}},

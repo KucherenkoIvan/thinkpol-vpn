@@ -17,12 +17,12 @@ import (
 	preferencesv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/preferences/v1"
 )
 
-// Each choice is the member's, else config.json's device.defaults, else the
+// Each choice is the member's, else config.json's defaults, else the
 // built-in one, on its own; a member's "off" stands over the owner's "on".
 func TestAChoiceFallsBackToTheOwnersThenTheBuiltIn(t *testing.T) {
 	const builtIn = `{"mode": "tunnel", "transports": {"udp": {}}}`
-	const owners = `{"mode": "tunnel", "transports": {"udp": {}}, "device": {"defaults": {
-		"connect_on_boot": true, "split_tunnel": "off", "routing_rules": ["cidr:192.0.2.0/24 -> direct"], "kill_switch": true, "allow_local_network": true}}}`
+	const owners = `{"mode": "tunnel", "transports": {"udp": {}}, "defaults": {
+		"connect_on_boot": true, "split_tunnel": "off", "routing_rules": ["cidr:192.0.2.0/24 -> direct"], "kill_switch": true, "allow_local_network": true}}`
 	own := parsedRules(t, "cidr:192.0.2.0/24 -> direct")
 	for name, tc := range map[string]struct {
 		file   string
@@ -41,15 +41,15 @@ func TestAChoiceFallsBackToTheOwnersThenTheBuiltIn(t *testing.T) {
 			DeviceSettings{ConnectOnBoot: true, Rules: rules.Local{SplitTunnel: rules.SplitTunnelOff, Rules: own}, AllowLocalNetwork: true}},
 		"no address rules, over the owner's": {owners, &preferencesv1.Preferences{AddressRules: &preferencesv1.AddressRules{}},
 			DeviceSettings{ConnectOnBoot: true, Rules: rules.Local{SplitTunnel: rules.SplitTunnelOff}, KillSwitch: true, AllowLocalNetwork: true}},
-		"the owner's mode": {`{"mode": "lan", "transports": {"udp": {}}}`, nil, DeviceSettings{RouteScope: routetable.RouteScopeLAN}},
-		"the member's mode over the owner's": {`{"mode": "lan", "transports": {"udp": {}}}`, &preferencesv1.Preferences{RouteScope: preferencesv1.RouteScope_ROUTE_SCOPE_TUNNEL.Enum()},
-			DeviceSettings{RouteScope: routetable.RouteScopeTunnel}},
+		"the owner's mode": {`{"mode": "lan", "transports": {"udp": {}}}`, nil, DeviceSettings{Mode: routetable.ModeLAN}},
+		"the member's mode over the owner's": {`{"mode": "lan", "transports": {"udp": {}}}`, &preferencesv1.Preferences{Mode: preferencesv1.Mode_MODE_TUNNEL.Enum()},
+			DeviceSettings{Mode: routetable.ModeTunnel}},
 		"a split tunnel of a newer binary": {builtIn, &preferencesv1.Preferences{SplitTunnel: preferencesv1.SplitTunnel(99).Enum()},
 			DeviceSettings{Rules: rules.Local{SplitTunnel: rules.SplitTunnelOff}}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if tc.want.RouteScope == "" {
-				tc.want.RouteScope = routetable.RouteScopeTunnel
+			if tc.want.Mode == "" {
+				tc.want.Mode = routetable.ModeTunnel
 			}
 			s := newTestSpace(t)
 			c := testConfig(withConfig(t, s.nodeDir(t, s.b, 1), tc.file))

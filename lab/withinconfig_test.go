@@ -56,7 +56,7 @@ paths:
 	// held: server-1 runs map version without what its config doesn't list.
 	held := func(version string) {
 		t.Helper()
-		st := waitStatus(t, server, mapApplied(version), problem("role_not_allowed"), problem("transport_not_allowed"))
+		st := waitStatus(t, server, mapApplied(version), problem("switch_not_allowed"), problem("transport_not_allowed"))
 		var left []string
 		for _, n := range st.Health.Rejected {
 			left = append(left, n.Item)
@@ -108,7 +108,7 @@ paths:
 		putMap(t, n, withB)
 	}
 	restart()
-	waitStatus(t, server, mapApplied(version), noProblem("role_not_allowed"), noProblem("transport_not_allowed"))
+	waitStatus(t, server, mapApplied(version), noProblem("switch_not_allowed"), noProblem("transport_not_allowed"))
 	ping(t, devA, b4)
 	if realityPort() == "" {
 		t.Error("no reality listener with reality allowed")

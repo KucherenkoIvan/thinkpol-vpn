@@ -57,7 +57,7 @@
 // (-transports.reality.redial.min-wait), so the three can't drift; a test
 // walks the struct against the flags. A transport or a server role is
 // listed by its key in the file or by the list flags -transports and
-// -server.roles, which replace the file's list; only those grant, so a
+// -allow, which replace the file's list; only those grant, so a
 // sub-key flag of an entry neither lists is refused.
 //
 // The file is strict (decodeConfigFile): keys
@@ -222,8 +222,8 @@
 // like a removed one: no listener, link, relay or egress, and the host's
 // network left alone (no TUN, route, resolver configuration or firewall, not
 // even a crashed run's clean-up: the box is a server's). The agent stays up
-// following the space's maps, the local API answers, Status has ModeMismatch
-// (health problem mode_mismatch), and the log says to set "mode": "server"
+// following the space's maps, the local API answers, Status has IsolationMismatch
+// (health problem isolation_mismatch), and the log says to set "mode": "server"
 // in config.json and restart. A newer map that makes a running device a
 // server stops its data plane the same way; one that makes it a device again
 // starts it.
@@ -253,7 +253,7 @@
 // anything reads it, in the supervisor, in a worker ([WorkerConfig]) and on a
 // device. What it cut is worked out from the config and the map each time,
 // never stored: Status.Rejected (health problems transport_not_allowed and
-// role_not_allowed) and the log name it.
+// switch_not_allowed) and the log name it.
 //
 // # Taking a new map
 //
@@ -301,7 +301,7 @@
 // its space, it comes up once a map includes the node again. -connect=false
 // starts a device stopped, which then needs the
 // local API to connect. A server serves its spaces whenever it runs and
-// refuses both ([ErrServerMode]). Its tunnel reads starting until its
+// refuses both ([ErrClosedOff]). Its tunnel reads starting until its
 // first serve of the map has ended, then serving if at least one of the
 // map's listeners serves (or it lists none), any other failed being
 // retried ([Status.Retrying], health degraded); with every listener
@@ -379,7 +379,7 @@
 // Apply, which lays out the preset the engine kept.
 //
 // The member's rules for addresses ([Node.SetAddressRules]) go the same way. So
-// does the route scope ([Node.SetRouteScope]: what `up` takes from config.json's
+// does the mode ([Node.SetMode]: what `up` takes from config.json's
 // mode, over which the member chooses), but a data plane that is up goes down
 // and comes back for it, as nothing of it is built to change scope: the
 // connection stays meant up, and the kill switch is put in place first,
@@ -389,7 +389,7 @@
 // What the member chose ([PreferencesFile], docs/design/configuration.md
 // "preferences.pb") is written only by the service, atomically, when a member of
 // the API group changes a choice. One the member hasn't made is config.json's
-// device.defaults, else the built-in default ([DeviceSettings]).
+// defaults, else the built-in default ([DeviceSettings]).
 //
 // # The kill switch
 //
@@ -402,7 +402,7 @@
 // removed), unless config.json opts out (device.fail_closed_after_crash): the
 // crash posture, so a crash leaves it. Otherwise it is removed, and
 // always on a device in mode lan
-// ([DeviceSettings.RouteScope] [routetable.RouteScopeLAN]): there it
+// ([DeviceSettings.Mode] [routetable.ModeLAN]): there it
 // would refuse everything outside the overlay, which the OS routes (another
 // VPN), so the toggle is only kept. Its rules
 // ([firewall.KillSwitchRules]) are the down shape (the endpoints the

@@ -158,7 +158,7 @@ func TestAPluginThatCantBeAddedChangesNothing(t *testing.T) {
 		"a path":           {config: device, as: "../../pigeon"},
 		"options no JSON":  {config: device, options: `{"key": `},
 		"options no {}":    {config: device, options: `[1]`},
-		"supervisor mode":  {config: `{"mode": "server", "server": {"isolation": "supervisor", "relay": {}}, "transports": {"udp": {}}}`},
+		"supervisor mode":  {config: `{"isolation": "supervisor", "relay": {}, "transports": {"udp": {}}}`},
 		"transports null":  {config: `{"mode": "tunnel", "transports": null}`},
 		"a config refused": {config: `{"mode": "tunnel", "transports": {"udp": {}}, "colour": "red"}`},
 	} {

@@ -162,7 +162,7 @@ func runServerSpacesIn(t *testing.T, s *testSpace, sup *fakeSupervisor, seedDir 
 		follow: mapFollower{
 			log:  slog.New(slog.NewTextHandler(r.log, nil)),
 			keys: s.a, report: &r.report, cur: m, section: section,
-			removedMsg: serverRemovedMsg, mode: ModeServer, allowed: everything,
+			removedMsg: serverRemovedMsg, closedOff: true, allowed: everything,
 		},
 	}
 	ss.seedDir = seedDir
@@ -337,7 +337,7 @@ func TestServerSaysAppliedOnceItsListenersServe(t *testing.T) {
 		sup := &fakeSupervisor{hold: make(chan struct{}), holding: make(chan struct{}, 8)}
 		r := runServerSpacesIn(t, s, sup, "", func(ss *serverSpaces) {
 			// As New makes it: the map read from disk.
-			ss.report.mode, ss.report.version = ModeServer, 1
+			ss.report.isolation, ss.report.version = supervisor.IsolationContainer, 1
 		})
 		t.Cleanup(func() { close(sup.hold) }) // before the server's: it may be held
 		applied := func(version int) bool {
@@ -403,7 +403,7 @@ func TestServerConnectionSaysWhetherItsListenersServe(t *testing.T) {
 		sup := &fakeSupervisor{failLists: 1}
 		retry := make(chan time.Time)
 		r := runServerSpacesIn(t, s, sup, "", func(ss *serverSpaces) {
-			ss.report.mode = ModeServer
+			ss.report.isolation = supervisor.IsolationContainer
 			ss.after = func(time.Duration) <-chan time.Time { return retry }
 		}, second)
 		failNext := func(served int) {
@@ -676,7 +676,7 @@ func TestServeSpace(t *testing.T) {
 			n.applied(t, 1)
 			asked <- struct{}{}
 			sup := stubWorkerReporter{workers: []supervisor.WorkerInfo{{Space: s.id, Ready: true}}, reports: map[netmap.SpaceID][]byte{s.id: <-reports}}
-			st := (&report{mode: ModeServer, space: s.id, workers: sup}).status()
+			st := (&report{isolation: supervisor.IsolationContainer, space: s.id, workers: sup}).status()
 			if st.DataPlane == nil || st.DataPlane.MTU == 0 || len(st.DataPlane.Peers) != 1 || st.DataPlane.Peers[0].ID != s.b.ID {
 				t.Errorf("status %+v, data plane %+v", st, st.DataPlane)
 			}
@@ -992,7 +992,7 @@ func TestServerWithoutListenersServesUntilRemoved(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := newTestSpace(t)
 		none := func(sec *netmap.Section) { sec.Node.Listeners = nil }
-		r := runServerSpacesIn(t, s, &fakeSupervisor{}, "", func(ss *serverSpaces) { ss.report.mode = ModeServer }, none)
+		r := runServerSpacesIn(t, s, &fakeSupervisor{}, "", func(ss *serverSpaces) { ss.report.isolation = supervisor.IsolationContainer }, none)
 		r.statusReads(t, "no listener listed", Status{Connection: ConnectionServing, MapVersion: 1}, HealthOK)
 		r.maps <- s.buildWithout(t, 2, s.a)
 		r.statusReads(t, "out of its space", Status{Connection: ConnectionRemoved, MapVersion: 2, Removed: true}, HealthDown, ProblemRemoved)

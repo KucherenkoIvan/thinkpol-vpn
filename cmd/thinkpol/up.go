@@ -33,7 +33,7 @@ func init() {
 var crashTracePath = agent.CrashTracePath
 
 func runUp(ctx context.Context, e env, args []string) error {
-	// First: under a device's service stderr is the crash trace file,
+	// First: under the service stderr is the crash trace file,
 	// holding the previous run's trace until the node has it.
 	errFile, _ := e.stderr.(*os.File)
 	trace, err := agent.TakeCrashTrace(crashTracePath(), errFile)
@@ -41,7 +41,7 @@ func runUp(ctx context.Context, e env, args []string) error {
 		return err
 	}
 	cfg, err := upConfig("up", e, args)
-	if derr := trace.KeepOnlyOnADevice(cfg); derr != nil {
+	if derr := trace.DropIfClosedOff(cfg); derr != nil {
 		// derr decides the exit: -h (0) or a usage error (64) would hide
 		// it, exiting as if the trace were kept.
 		if err == nil || errors.Is(err, flag.ErrHelp) || errors.Is(err, errUsagePrinted) || errors.Is(err, errUsage) {
@@ -58,7 +58,7 @@ func runUp(ctx context.Context, e env, args []string) error {
 	}
 	// nsthread logs through slog's default.
 	slog.SetDefault(logs.Logger)
-	// gRPC's errors would go to stderr: under a device's service the crash trace.
+	// gRPC's errors would go to stderr: under the service the crash trace.
 	grpckit.SetGRPCLogger(logs.Logger)
 	plat, err := runPlatform()
 	if err != nil {

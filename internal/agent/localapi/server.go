@@ -34,7 +34,7 @@ type Node interface {
 	SetConnectOnBoot(on bool) error
 	SetKillSwitch(ctx context.Context, on bool) error
 	SetAllowLocalNetwork(ctx context.Context, on bool) error
-	SetRouteScope(ctx context.Context, scope routetable.RouteScope) error
+	SetMode(ctx context.Context, scope routetable.Mode) error
 	SetAddressRules(ctx context.Context, own []netmap.Rule) error
 	Diagnose(ctx context.Context, host bool) agent.Diagnostics
 	Join(r agent.JoinRequest) (agent.JoinProgress, error)
@@ -212,7 +212,7 @@ var nodeErrors = []struct {
 	node error
 	code Error
 }{
-	{agent.ErrServerMode, ErrServerMode},
+	{agent.ErrClosedOff, ErrClosedOff},
 	{agent.ErrNoSpace, ErrNoSpace},
 	{agent.ErrAlreadyInSpace, ErrAlreadyInSpace},
 	{agent.ErrNotJoining, ErrNotJoining},
@@ -348,19 +348,19 @@ func (s *server) SetAllowLocalNetwork(ctx context.Context, req *localapiv1.SetAl
 	return &localapiv1.SetAllowLocalNetworkResponse{Status: s.status()}, nil
 }
 
-func (s *server) SetRouteScope(ctx context.Context, req *localapiv1.SetRouteScopeRequest) (*localapiv1.SetRouteScopeResponse, error) {
-	scope := routetable.RouteScopeTunnel
-	switch req.GetRouteScope() {
-	case localapiv1.RouteScope_ROUTE_SCOPE_TUNNEL:
-	case localapiv1.RouteScope_ROUTE_SCOPE_LAN:
-		scope = routetable.RouteScopeLAN
+func (s *server) SetMode(ctx context.Context, req *localapiv1.SetModeRequest) (*localapiv1.SetModeResponse, error) {
+	scope := routetable.ModeTunnel
+	switch req.GetMode() {
+	case localapiv1.Mode_MODE_TUNNEL:
+	case localapiv1.Mode_MODE_LAN:
+		scope = routetable.ModeLAN
 	default:
-		return nil, ErrUnknownRouteScope
+		return nil, ErrUnknownMode
 	}
-	if err := s.node.SetRouteScope(ctx, scope); err != nil {
+	if err := s.node.SetMode(ctx, scope); err != nil {
 		return nil, nodeError(err)
 	}
-	return &localapiv1.SetRouteScopeResponse{Status: s.status()}, nil
+	return &localapiv1.SetModeResponse{Status: s.status()}, nil
 }
 
 func (s *server) SetAddressRules(ctx context.Context, req *localapiv1.SetAddressRulesRequest) (*localapiv1.SetAddressRulesResponse, error) {

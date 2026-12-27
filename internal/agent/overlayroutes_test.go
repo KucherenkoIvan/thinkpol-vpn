@@ -97,7 +97,7 @@ type overlayScope struct {
 
 func (o *overlayScope) opt() deviceOpt {
 	return deviceOpt{prepare: func(c *Config, p *Platform) {
-		c.Defaults.RouteScope = routetable.RouteScopeLAN
+		c.Defaults.Mode = routetable.ModeLAN
 		p.NewConfigurator = func(netcfg.Owner) (netcfg.Configurator, error) { return o.ifc, nil }
 		p.NewGuard = func() routetable.Guard { return o.stale }
 		p.NewRouteTable = func(_ *slog.Logger, g routetable.Guard) (RouteEnforcer, error) {
@@ -143,7 +143,7 @@ func TestAnOverlayScopeDeviceRoutesTheOtherNodesAlone(t *testing.T) {
 			t.Fatal("the route table was never given a Want")
 		}
 		for _, w := range wants {
-			if w.RouteScope != routetable.RouteScopeLAN || len(w.Overlay) > 0 || w.Direct != nil || !slices.Equal(w.Bypass, []netip.Addr{netip.MustParseAddr("192.0.2.1")}) || len(w.Upstreams) > 0 {
+			if w.Mode != routetable.ModeLAN || len(w.Overlay) > 0 || w.Direct != nil || !slices.Equal(w.Bypass, []netip.Addr{netip.MustParseAddr("192.0.2.1")}) || len(w.Upstreams) > 0 {
 				t.Errorf("a Want with other than the node addresses and the link's endpoint: %+v", w)
 			}
 		}
@@ -168,8 +168,8 @@ func TestAnOverlayScopeDeviceRoutesTheOtherNodesAlone(t *testing.T) {
 		if k := st.KillSwitch; !k.On || k.Active || !k.Enforced || k.Error != "" {
 			t.Errorf("kill switch %+v, want on, not active, as meant", k)
 		}
-		if st.RouteScope != routetable.RouteScopeLAN {
-			t.Errorf("route scope %q", st.RouteScope)
+		if st.Mode != routetable.ModeLAN {
+			t.Errorf("mode %q", st.Mode)
 		}
 		h := st.Health()
 		for _, p := range []Problem{ProblemKillSwitch, ProblemSplitTunnelUnavailable, ProblemSplitTunnelNotEnforced, ProblemSplitTunnelIncomplete} {
@@ -207,13 +207,13 @@ func TestAnOverlayScopeDeviceRoutesTheOtherNodesAlone(t *testing.T) {
 // The direct upstreams' sockets are marked (Linux) or bound (macOS) past
 // the route table, but not with the node addresses alone, which leave
 // them to the OS's routing.
-func TestUpstreamSocketsFollowTheRouteScope(t *testing.T) {
-	if (&DataPlane{RouteTable: true, RouteScope: routetable.RouteScopeTunnel}).upstreamControl() == nil && (runtime.GOOS == "linux" || runtime.GOOS == "darwin") {
+func TestUpstreamSocketsFollowTheMode(t *testing.T) {
+	if (&DataPlane{RouteTable: true, Mode: routetable.ModeTunnel}).upstreamControl() == nil && (runtime.GOOS == "linux" || runtime.GOOS == "darwin") {
 		t.Error("route table, all routes: the upstreams' sockets get no Control")
 	}
 	for name, dp := range map[string]*DataPlane{
-		"overlay scope":  {RouteTable: true, RouteScope: routetable.RouteScopeLAN},
-		"no route table": {RouteScope: routetable.RouteScopeTunnel},
+		"overlay scope":  {RouteTable: true, Mode: routetable.ModeLAN},
+		"no route table": {Mode: routetable.ModeTunnel},
 	} {
 		if dp.upstreamControl() != nil {
 			t.Errorf("%s: the upstreams' sockets get a Control", name)
@@ -243,11 +243,11 @@ func TestAnOverlayScopeResolvesEveryOtherNameDirect(t *testing.T) {
 		Route:     func(name string) dataplane.NameRoute { return routes[name] },
 		RouteAddr: func(netip.Addr) dataplane.NameRoute { return dataplane.NameRoute{Kind: dataplane.ResolveBlock} },
 	}
-	all := dnsResolver{scope: routetable.RouteScopeTunnel}.config(c)
+	all := dnsResolver{scope: routetable.ModeTunnel}.config(c)
 	if resolveVia(all, "chain.example") != dns.RouteTunnel || resolveVia(all, "block.example") != dns.RouteBlock {
 		t.Fatal("all routes: the rules' routes don't reach the resolver")
 	}
-	d := dnsResolver{scope: routetable.RouteScopeLAN}.config(c)
+	d := dnsResolver{scope: routetable.ModeLAN}.config(c)
 	for _, name := range []string{"chain.example", "block.example", "other.example"} {
 		if got := resolveVia(d, name); got != dns.RouteDirect {
 			t.Errorf("overlay scope: %s resolves %v, want direct", name, got)
@@ -265,17 +265,17 @@ func TestAnOverlayScopeResolvesEveryOtherNameDirect(t *testing.T) {
 // route anything: none of their problems is the device's. With all
 // routes they are.
 func TestAnOverlayScopeRaisesNoProblemOfTheRules(t *testing.T) {
-	st := Status{Mode: ModeDevice, Connection: ConnectionRunning, DataPlane: &dataplane.Status{},
+	st := Status{Connection: ConnectionRunning, DataPlane: &dataplane.Status{},
 		SplitTunnel: "off", SplitTunnelUnavailable: true, RulesIncomplete: true, DefaultExitNodeUnanswered: true}
 	rulesProblems := []Problem{ProblemExitNodeNoHandshake, ProblemSplitTunnelUnavailable, ProblemSplitTunnelNotEnforced, ProblemSplitTunnelIncomplete}
-	st.RouteScope = routetable.RouteScopeTunnel
+	st.Mode = routetable.ModeTunnel
 	h := st.Health()
 	for _, p := range rulesProblems {
 		if !slices.Contains(h.Problems, p) {
 			t.Errorf("all routes: %+v, want %s", h, p)
 		}
 	}
-	st.RouteScope = routetable.RouteScopeLAN
+	st.Mode = routetable.ModeLAN
 	h = st.Health()
 	for _, p := range rulesProblems {
 		if slices.Contains(h.Problems, p) {
@@ -344,7 +344,7 @@ func TestAnOverlayScopeDevicePublishesTheSpacesResolverAlone(t *testing.T) {
 		b.applied(t, 2)
 
 		// With all the routes every name should go through it: another VPN's is told of.
-		if err := b.node.SetRouteScope(context.Background(), routetable.RouteScopeTunnel); err != nil {
+		if err := b.node.SetMode(context.Background(), routetable.ModeTunnel); err != nil {
 			t.Fatal(err)
 		}
 		sys.mu.Lock()

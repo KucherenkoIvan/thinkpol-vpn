@@ -24,7 +24,7 @@ type Layout struct {
 
 // LayoutOf is for the OS runtime.GOOS names.
 func LayoutOf(goos string, w Want, s netcfg.Survey) Layout {
-	overlayScope := w.RouteScope == RouteScopeLAN
+	overlayScope := w.Mode == ModeLAN
 	switch {
 	case goos == "windows" && overlayScope:
 		cfg, overlayAhead := adapterRoutes(w, s)
@@ -82,7 +82,7 @@ func SplitRoutes(w Want, s netcfg.Survey) netcfg.Config {
 	return cfg
 }
 
-// nodeRoutes is a RouteScopeLAN Want as routes in the main table, for
+// nodeRoutes is a ModeLAN Want as routes in the main table, for
 // macOS: one host route per node address, which outranks every foreign route
 // that contains it. The kernel holds one route per destination, so the reject
 // can't sit behind the TUN's: the watcher's re-apply changes one into the
@@ -114,7 +114,7 @@ func nodeRoutes(w Want, s netcfg.Survey) (cfg netcfg.Config, overlayAhead int) {
 	return cfg, overlayAhead
 }
 
-// adapterRoutes is a RouteScopeLAN Want for Windows: nodeRoutes without its
+// adapterRoutes is a ModeLAN Want for Windows: nodeRoutes without its
 // rejects, which Windows has none of. A foreign route to a node's own address
 // can stand beside ours, so ours goes in all the same, and one that may win is
 // counted.
@@ -387,7 +387,7 @@ func (l *splitLayout) bypassElsewhere() []netip.Addr {
 }
 
 // addScoped adds routes for the sockets bound to a physical interface, the links', the
-// p2p links' and the resolver's: only they use a route scoped to it (RTF_IFSCOPE), so
+// p2p links' and the resolver's: only they use a moded to it (RTF_IFSCOPE), so
 // nothing else goes around the tunnel, or another VPN, to that address. Each is by the
 // first of ways that has it. One that is on-link, by a way without a gateway, needs
 // none: its subnet's route is on the interface already.

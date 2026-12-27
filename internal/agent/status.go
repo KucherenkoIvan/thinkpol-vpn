@@ -17,12 +17,13 @@ import (
 )
 
 // Status is a node's state as the local API reports it. It holds no public address,
-// key or secret (PRD S1, S4): nodes are the space's opaque ids, with the names a
-// device's own section gives them, addresses are the overlay's or local-network's
+// key or secret (PRD S1, S4): nodes are the space's opaque ids, with the names the
+// node's own section gives them, addresses are the overlay's or local-network's
 // private subnets, and whatever
 // failed is named from fixed vocabularies.
 type Status struct {
-	Mode       Mode
+	// Isolation is empty for a node that doesn't run closed off.
+	Isolation  supervisor.Isolation
 	Space      netmap.SpaceID
 	MapVersion uint64
 	// MapsRefused counts maps that were invalid, or not for this node, since it
@@ -32,31 +33,32 @@ type Status struct {
 	// into one.
 	NoSpace, Joining bool
 	Removed          bool
-	// ModeMismatch: the map makes a node run in device mode a server, or the
-	// reverse; it runs nothing of the map, as while removed.
-	ModeMismatch bool
+	// IsolationMismatch: the map is for a node that runs closed off and this one
+	// doesn't, or the reverse; it runs nothing of the map, as while removed.
+	IsolationMismatch bool
 	// Rejected is what the map asks of the node and its config.json doesn't
 	// allow.
 	Rejected []Rejected
-	// NoEndpoint: the map gives a device links, and none of them has an endpoint
+	// NoEndpoint: the map gives a node that doesn't run closed off links, and none of them has an endpoint
 	// left to dial.
 	NoEndpoint bool
 	// onlyP2P are the neighbors with no other link: a way that doesn't open is no
 	// problem.
 	onlyP2P []path.NodeID
 	// sleepers are the peers that may sleep. The links to them open with traffic,
-	// so the data plane's neighbors have them only while they are up. A server has none.
+	// so the data plane's neighbors have them only while they are up. A node that runs
+	// closed off has none.
 	sleepers   []path.NodeID
 	Connection ConnectionState
-	// Retrying: a start, an Apply or (on a server) serving the map failed and
+	// Retrying: a start, an Apply or (closed off) serving the map failed and
 	// waits to be retried.
 	Retrying bool
-	// DataPlane is a device's own, or what a server's worker says of its: not to
+	// DataPlane is the node's own, or what a worker says of its: not to
 	// be trusted further than to show it. Nil while the data plane is down, or
 	// when the worker gave none (DataPlaneError).
 	DataPlane      *dataplane.Status
 	DataPlaneError DataPlaneError
-	// Listeners counts a device's.
+	// Listeners counts those outside a worker.
 	Listeners int
 	// Interface is a device's TUN while its data plane runs.
 	Interface       string
@@ -76,17 +78,17 @@ type Status struct {
 	// choice first. Exit is the one in use, to be read as SplitTunnel is.
 	Exits []string
 	Exit  string
-	// Relays are the nodes a device links to itself, connected or not.
-	Relays        []RelayStatus
+	// EntryNodes are the nodes whose links' transports the member picks, connected or not.
+	EntryNodes    []EntryNodeStatus
 	ConnectOnBoot bool
 	KillSwitch    KillSwitchStatus
-	// RouteScope is empty on a server.
-	RouteScope routetable.RouteScope
+	// Mode is empty on a node that runs closed off.
+	Mode routetable.Mode
 	// AddressRules are the member's own (Node.SetAddressRules), not config.json's.
 	AddressRules []netmap.Rule
 	// SpaceName is empty where the map gives none.
 	SpaceName string
-	// LastRunCrashed: the previous run under a device's service left a trace on
+	// LastRunCrashed: the previous run under the service left a trace on
 	// its stderr; Diagnostics has it.
 	LastRunCrashed bool
 	// LastRunUnreadable: the crash trace file was there but wasn't read;
@@ -127,17 +129,17 @@ type Status struct {
 	Plugins                   []PluginStatus
 }
 
-type RelayStatus struct {
+type EntryNodeStatus struct {
 	ID netmap.NodeID
 	// Name is the id where the map names none.
 	Name string
 	// Transports are in the space's order.
-	Transports []RelayTransport
+	Transports []EntryNodeTransport
 	// Choice is the member's as far as it is in force.
 	Choice TransportChoice
 }
 
-type RelayTransport struct {
+type EntryNodeTransport struct {
 	Name         string
 	FallbackOnly bool
 }
@@ -166,7 +168,7 @@ type PublicListenerStatus struct {
 	Refused int
 }
 
-var ErrServerMode = errors.New("agent: a server node always serves its spaces")
+var ErrClosedOff = errors.New("agent: a server node always serves its spaces")
 
 // ErrDNSUnprotected: the device is up, but its OS may resolve names outside the
 // tunnel (Status.DNSUnprotected).
@@ -195,7 +197,7 @@ func (e *StartError) Unwrap() error { return e.Err }
 // from any.
 type report struct {
 	mu          sync.Mutex
-	mode        Mode
+	isolation   supervisor.Isolation
 	space       netmap.SpaceID
 	version     uint64
 	mapsRefused uint64
@@ -205,7 +207,7 @@ type report struct {
 	noEndpoint  bool
 	conn        ConnectionState
 	retrying    bool
-	// serverRunning: a server follows its maps. serving is set once each serve
+	// serverRunning: a node that runs closed off follows its maps. serving is set once each serve
 	// of a map has ended.
 	serverRunning, serving bool
 	// engine is cleared before the engine closes, and Status calls it under
@@ -214,12 +216,12 @@ type report struct {
 	listeners     int
 	workers       workerReporter
 	connectOnBoot bool
-	// chosen is the device's choice of rules, and switching the one the data
+	// chosen is the member's choice of rules, and switching the one the data
 	// plane is laying out (zero when none); layoutFailed is about chosen.
 	chosen, switching ruleChoice
 	layoutFailed      bool
 	killSwitch        KillSwitchStatus
-	routeScope        routetable.RouteScope
+	mode              routetable.Mode
 	addressRules      []netmap.Rule
 	// section is the last one the node had, and transports are
 	// DeviceSettings.Transports.
@@ -279,6 +281,10 @@ func (p *report) inUse() netmap.Section {
 	return p.section
 }
 
+func (s Status) ClosedOff() bool { return s.Isolation != "" }
+
+func (p *report) closedOff() bool { return p.isolation != "" }
+
 func (p *report) status() Status {
 	p.mu.Lock()
 	s, workers := p.statusWith(nil), p.workers
@@ -315,15 +321,15 @@ func (p *report) lastRunTrace() LastRun {
 
 // statusWith takes the engine's status if it was read already (nil: read it now).
 func (p *report) statusWith(dp *dataplane.Status) Status {
-	s := Status{Mode: p.mode, Space: p.space, MapVersion: p.version, MapsRefused: p.mapsRefused, Removed: p.removed, ModeMismatch: p.mismatch, Rejected: p.rejected, Plugins: p.allPlugins(), NoEndpoint: p.noEndpoint, Retrying: p.retrying, Listeners: p.listeners, DNSUpstreamsRefused: p.dnsUpstreamsRefused,
+	s := Status{Isolation: p.isolation, Space: p.space, MapVersion: p.version, MapsRefused: p.mapsRefused, Removed: p.removed, IsolationMismatch: p.mismatch, Rejected: p.rejected, Plugins: p.allPlugins(), NoEndpoint: p.noEndpoint, Retrying: p.retrying, Listeners: p.listeners, DNSUpstreamsRefused: p.dnsUpstreamsRefused,
 		LastRunCrashed: p.lastRun.Crashed(), LastRunUnreadable: p.lastRun.Unreadable != "", SpaceName: p.section.SpaceName, onlyP2P: onlyP2PPeers(p.transports.dialed(p.section).Links)}
 	shown, section := p.chosen, p.inUse()
-	if p.mode != ModeServer {
-		s.ConnectOnBoot, s.Relays = p.connectOnBoot, relays(section, p.transports)
-		s.KillSwitch, s.RouteScope, s.AddressRules, s.sleepers = p.killSwitch, p.routeScope, p.addressRules, sleepers(p.section)
+	if !p.closedOff() {
+		s.ConnectOnBoot, s.EntryNodes = p.connectOnBoot, relays(section, p.transports)
+		s.KillSwitch, s.Mode, s.AddressRules, s.sleepers = p.killSwitch, p.mode, p.addressRules, sleepers(p.section)
 	}
 	switch {
-	case p.mode != ModeServer:
+	case !p.closedOff():
 		s.Connection = p.conn
 	case !p.serverRunning:
 		s.Connection = ConnectionStopped
@@ -371,7 +377,7 @@ func (p *report) statusWith(dp *dataplane.Status) Status {
 			(errors.Is(problem, dns.ErrNoSystemUpstream) || p.dnsNoUpstream != nil && p.dnsNoUpstream())
 		s.ExitNodesUnanswered, s.DefaultExitNodeUnanswered = exitNodeHandshakes(&st, p.transports.dialed(p.section).Peers, p.exitDeadline)
 	}
-	if p.mode != ModeServer {
+	if !p.closedOff() {
 		s.SplitTunnel, s.Exits, s.Exit = shown.splitTunnel, section.Presets.Exits, exitOf(section, shown)
 	}
 	if p.workers != nil {
@@ -424,17 +430,17 @@ func withoutAsleep(neighbors []path.NeighborStatus, sleepers []path.NodeID) []pa
 	})
 }
 
-func relays(s netmap.Section, choices transportChoices) []RelayStatus {
+func relays(s netmap.Section, choices transportChoices) []EntryNodeStatus {
 	names := map[netmap.NodeID]string{}
 	for _, p := range s.Peers {
 		names[p.ID] = p.Name
 	}
 	choices = choices.inForce(s)
-	var out []RelayStatus
-	for _, l := range relayLinks(s) {
-		r := RelayStatus{ID: l.Peer, Name: cmp.Or(names[l.Peer], l.Peer.String()), Choice: choices[l.Peer]}
+	var out []EntryNodeStatus
+	for _, l := range entryLinks(s) {
+		r := EntryNodeStatus{ID: l.Peer, Name: cmp.Or(names[l.Peer], l.Peer.String()), Choice: choices[l.Peer]}
 		for _, e := range l.Endpoints {
-			t := RelayTransport{Name: e.Transport, FallbackOnly: e.FallbackOnly}
+			t := EntryNodeTransport{Name: e.Transport, FallbackOnly: e.FallbackOnly}
 			if !slices.Contains(r.Transports, t) {
 				r.Transports = append(r.Transports, t)
 			}
@@ -457,7 +463,7 @@ type Reach struct {
 // Reach is nil while a device's data plane is down, and on a server, whose
 // neighbors come and go.
 func (s Status) Reach() *Reach {
-	if s.Mode == ModeServer || s.DataPlane == nil {
+	if s.ClosedOff() || s.DataPlane == nil {
 		return nil
 	}
 	r := &Reach{}
@@ -474,7 +480,7 @@ func (s Status) Reach() *Reach {
 	for _, p := range s.DataPlane.Peers {
 		names[p.ID] = p.Name
 	}
-	if s.RouteScope == routetable.RouteScopeLAN {
+	if s.Mode == routetable.ModeLAN {
 		return r
 	}
 	for _, p := range s.DataPlane.Peers {
@@ -546,11 +552,11 @@ const (
 	ProblemRemoved Problem = "removed_from_space"
 	// The map makes a node run in device mode a server, or the reverse; it
 	// carries nothing until its owner sets the other mode.
-	ProblemModeMismatch Problem = "mode_mismatch"
+	ProblemIsolationMismatch Problem = "isolation_mismatch"
 	// The map has a link's endpoint or a listener on a transport, or gives a
 	// server a role, that config.json doesn't list: it isn't used (Rejected).
 	ProblemTransportNotAllowed Problem = "transport_not_allowed"
-	ProblemRoleNotAllowed      Problem = "role_not_allowed"
+	ProblemSwitchNotAllowed    Problem = "switch_not_allowed"
 
 	// A plugin doesn't run (Plugins) and is started again.
 	ProblemTransportPluginDown Problem = "transport_plugin_down"
@@ -651,8 +657,8 @@ func (s Status) Health() Health {
 	if s.Removed {
 		add(HealthDown, ProblemRemoved)
 	}
-	if s.ModeMismatch {
-		add(HealthDown, ProblemModeMismatch)
+	if s.IsolationMismatch {
+		add(HealthDown, ProblemIsolationMismatch)
 	}
 	switch s.Connection {
 	case ConnectionStopped:
@@ -666,7 +672,7 @@ func (s Status) Health() Health {
 	}
 	switch {
 	case s.DataPlane == nil:
-	case s.Mode != ModeServer:
+	case !s.ClosedOff():
 		s.dataPlaneProblems(add)
 	case s.DataPlane.LastApplyError != "":
 		// A device that is off is no problem of the server's, so none of the
@@ -742,7 +748,7 @@ func (s Status) dataPlaneProblems(add func(HealthLevel, Problem)) {
 	}
 	// The node addresses alone route nothing to an exit or by the
 	// split tunnel: none of their problems is the device's.
-	routesAll := s.RouteScope != routetable.RouteScopeLAN
+	routesAll := s.Mode != routetable.ModeLAN
 	if routesAll {
 		s.exitProblems(add)
 	}

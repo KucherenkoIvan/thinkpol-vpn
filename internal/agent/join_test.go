@@ -347,8 +347,8 @@ func TestAMachineJoinsByALink(t *testing.T) {
 		}
 		s.publish(r)
 		n := m.joined(s)
-		if n.settings().RouteScope != routetable.RouteScopeTunnel || m.hasJoinFile() {
-			t.Errorf("joined with route scope %q, its link still there: %v", n.settings().RouteScope, m.hasJoinFile())
+		if n.settings().Mode != routetable.ModeTunnel || m.hasJoinFile() {
+			t.Errorf("joined with mode %q, its link still there: %v", n.settings().Mode, m.hasJoinFile())
 		}
 		if connect, ok, _ := m.record.Load(); !ok || !connect {
 			t.Error("a machine that has just joined starts disconnected")
@@ -516,18 +516,18 @@ func TestJoiningSurvivesACrashWhileItSaves(t *testing.T) {
 // config.json's; the kill switch is only the tunnel's to choose, and what the
 // member chose before stays.
 func TestTheSettingsFollowTheJoinsSwitches(t *testing.T) {
-	const network = `{"mode": "lan", "device": {"defaults": {"kill_switch": true}}, "transports": {"udp": {}}}`
+	const network = `{"mode": "lan", "defaults": {"kill_switch": true}, "transports": {"udp": {}}}`
 	for name, tc := range map[string]struct {
 		config             string
 		tunnel, killSwitch bool
-		scope              routetable.RouteScope
+		scope              routetable.Mode
 		on                 bool
 	}{
-		"the space's machines alone":     {"", false, true, routetable.RouteScopeLAN, false},
-		"the tunnel and the kill switch": {"", true, true, routetable.RouteScopeTunnel, true},
-		"the tunnel without the switch":  {"", true, false, routetable.RouteScopeTunnel, false},
-		"over a config.json, both":       {network, true, false, routetable.RouteScopeTunnel, false},
-		"over a config.json, no tunnel":  {network, false, false, routetable.RouteScopeLAN, true},
+		"the space's machines alone":     {"", false, true, routetable.ModeLAN, false},
+		"the tunnel and the kill switch": {"", true, true, routetable.ModeTunnel, true},
+		"the tunnel without the switch":  {"", true, false, routetable.ModeTunnel, false},
+		"over a config.json, both":       {network, true, false, routetable.ModeTunnel, false},
+		"over a config.json, no tunnel":  {network, false, false, routetable.ModeLAN, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			inJoinBubble(t, func(t *testing.T, s *joinSpace, m *joinMachine) {
@@ -548,7 +548,7 @@ func TestTheSettingsFollowTheJoinsSwitches(t *testing.T) {
 					t.Errorf("asked %+v", r)
 				}
 				s.publish(r)
-				if got := m.joined(s).settings(); got.RouteScope != tc.scope || got.KillSwitch != tc.on || !got.AllowLocalNetwork {
+				if got := m.joined(s).settings(); got.Mode != tc.scope || got.KillSwitch != tc.on || !got.AllowLocalNetwork {
 					t.Errorf("runs with %+v, want %s, kill switch %v, local-network", got, tc.scope, tc.on)
 				}
 			})
@@ -820,7 +820,7 @@ func TestOutsideSpace(t *testing.T) {
 	}{
 		"nothing at all":    {configDir(t, nil), nil, nil, true},
 		"a device's config": {configDir(t, []byte(`{"mode": "lan", "transports": {"udp": {}}}`)), nil, nil, true},
-		"a server's config": {configDir(t, []byte(`{"mode": "server", "server": {"relay": {}}, "transports": {"udp": {}}}`)), nil, nil, false},
+		"a server's config": {configDir(t, []byte(`{"isolation": "container", "relay": {}, "transports": {"udp": {}}}`)), nil, nil, false},
 		"a member":          {s.nodeDir(t, s.b, 1), []string{"-no-config"}, nil, false},
 		"-no-config":        {configDir(t, nil), []string{"-no-config"}, nil, false},
 		"a member without a map": {withConfig(t, s.nodeDir(t, s.b, 1), `{"mode": "tunnel", "transports": {"udp": {}}}`), nil, func(t *testing.T, c *Config) {
@@ -845,7 +845,7 @@ func TestOutsideSpace(t *testing.T) {
 		root, socket string
 		args         []string
 	}{
-		"a server's flags": {configDir(t, nil), "/run/none/api.sock", []string{"-mode", "server", "-server.roles", "relay", "-transports", "udp"}},
+		"a server's flags": {configDir(t, nil), "/run/none/api.sock", []string{"-isolation", "container", "-allow", "relay", "-transports", "udp"}},
 		"a member":         {s.nodeDir(t, s.b, 1), "/run/none/api.sock", nil},
 		"no local API":     {configDir(t, nil), "", nil},
 	} {

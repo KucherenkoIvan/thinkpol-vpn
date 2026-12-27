@@ -22,11 +22,11 @@ import (
 
 // statusProto copies only what agent.Status holds, which is free of public
 // addresses, keys and secrets by construction. What comes from the map, a
-// transport or a server's worker is sanitized here too, besides by every client.
+// transport or a worker is sanitized here too, besides by every client.
 func statusProto(st agent.Status, version string) *localapiv1.Status {
 	h := st.Health()
 	out := &localapiv1.Status{
-		Mode:       modeProto(st.Mode),
+		Isolation:  string(st.Isolation),
 		SpaceId:    idString(st.Space),
 		MapVersion: st.MapVersion, MapsRefused: st.MapsRefused,
 		Removed:     st.Removed,
@@ -34,7 +34,7 @@ func statusProto(st agent.Status, version string) *localapiv1.Status {
 		Retrying:    st.Retrying,
 		Health:      &localapiv1.Health{Level: healthProto(h.Level), Problems: problemCodes(h.Problems), DnsCauses: dnsCauses(st), Rejected: rejected(st), PluginsDown: pluginsDown(st)},
 		SplitTunnel: st.SplitTunnel, RulesEnforced: st.RulesEnforced, SplitTunnelUnavailable: st.SplitTunnelUnavailable,
-		ConnectOnBoot: st.ConnectOnBoot, RouteScope: routeScopeProto(st.RouteScope), LastRunCrashed: st.LastRunCrashed, LastRunUnreadable: st.LastRunUnreadable,
+		ConnectOnBoot: st.ConnectOnBoot, Mode: modeProto(st.Mode), LastRunCrashed: st.LastRunCrashed, LastRunUnreadable: st.LastRunUnreadable,
 		AgentVersion: version, DataPlaneError: string(st.DataPlaneError), Plugins: plugins(st),
 		SpaceName: st.SpaceName,
 	}
@@ -42,9 +42,9 @@ func statusProto(st agent.Status, version string) *localapiv1.Status {
 		out.AddressRules = append(out.AddressRules, &localapiv1.AddressRule{Prefix: r.Match.Prefix.String(), Action: addressActions[r.Action]})
 	}
 	if r := st.Reach(); r != nil {
-		out.Reach = &localapiv1.Reach{RelaysUp: uint32(r.Up), Relays: uint32(r.Total), Via: r.Via}
+		out.Reach = &localapiv1.Reach{EntryNodesUp: uint32(r.Up), EntryNodes: uint32(r.Total), Via: r.Via}
 	}
-	if st.Mode != agent.ModeServer {
+	if !st.ClosedOff() {
 		k := st.KillSwitch
 		out.KillSwitch = &localapiv1.KillSwitch{On: k.On, AllowLocalNetwork: k.AllowLocalNetwork, Active: k.Active, Enforced: k.Enforced, Error: string(k.Error)}
 		for _, p := range k.LocalNetwork {
@@ -54,17 +54,17 @@ func statusProto(st agent.Status, version string) *localapiv1.Status {
 		for _, name := range st.Exits {
 			out.Exits = append(out.Exits, &localapiv1.Exit{Name: name})
 		}
-		for _, r := range st.Relays {
-			rp := &localapiv1.Relay{NodeId: idString(r.ID), Name: r.Name, Choice: &localapiv1.TransportChoice{Off: r.Choice.Off, Order: r.Choice.Order}}
+		for _, r := range st.EntryNodes {
+			rp := &localapiv1.EntryNode{NodeId: idString(r.ID), Name: r.Name, Choice: &localapiv1.TransportChoice{Off: r.Choice.Off, Order: r.Choice.Order}}
 			for _, t := range r.Transports {
-				rp.Transports = append(rp.Transports, &localapiv1.RelayTransport{Transport: t.Name, FallbackOnly: t.FallbackOnly})
+				rp.Transports = append(rp.Transports, &localapiv1.EntryNodeTransport{Transport: t.Name, FallbackOnly: t.FallbackOnly})
 			}
-			out.Relays = append(out.Relays, rp)
+			out.EntryNodes = append(out.EntryNodes, rp)
 		}
 	}
 	if dp := st.DataPlane; dp != nil {
 		out.DataPlane = dataPlaneProto(dp, st.Listeners, st.Interface)
-		if st.RouteScope != routetable.RouteScopeLAN {
+		if st.Mode != routetable.ModeLAN {
 			for _, s := range dp.Rules.Skipped {
 				out.DataPlane.Skipped = append(out.DataPlane.Skipped, &localapiv1.Skip{Item: fmt.Sprintf("%v rule %d", s.Origin, s.Index+1), Reason: s.Reason.String()})
 			}
@@ -254,24 +254,14 @@ func duration(d time.Duration) *durationpb.Duration {
 	return durationpb.New(d)
 }
 
-func modeProto(m agent.Mode) localapiv1.Mode {
-	switch m {
-	case agent.ModeDevice:
-		return localapiv1.Mode_MODE_DEVICE
-	case agent.ModeServer:
-		return localapiv1.Mode_MODE_SERVER
+func modeProto(r routetable.Mode) localapiv1.Mode {
+	switch r {
+	case routetable.ModeTunnel:
+		return localapiv1.Mode_MODE_TUNNEL
+	case routetable.ModeLAN:
+		return localapiv1.Mode_MODE_LAN
 	}
 	return localapiv1.Mode_MODE_UNSPECIFIED
-}
-
-func routeScopeProto(r routetable.RouteScope) localapiv1.RouteScope {
-	switch r {
-	case routetable.RouteScopeTunnel:
-		return localapiv1.RouteScope_ROUTE_SCOPE_TUNNEL
-	case routetable.RouteScopeLAN:
-		return localapiv1.RouteScope_ROUTE_SCOPE_LAN
-	}
-	return localapiv1.RouteScope_ROUTE_SCOPE_UNSPECIFIED
 }
 
 var addressActions = map[netmap.Action]localapiv1.AddressAction{
@@ -315,13 +305,6 @@ func parsePrefix(s string) (netip.Prefix, error) {
 	}
 	m, err := netmap.ParseMatch("cidr:" + p.Masked().String())
 	return m.Prefix, err
-}
-
-func ModeOf(m localapiv1.Mode) agent.Mode {
-	if m == localapiv1.Mode_MODE_SERVER {
-		return agent.ModeServer
-	}
-	return agent.ModeDevice
 }
 
 func ConnectionStateOf(t localapiv1.ConnectionState) agent.ConnectionState {

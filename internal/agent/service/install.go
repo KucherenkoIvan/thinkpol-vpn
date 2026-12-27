@@ -56,10 +56,10 @@ type Installer struct {
 	// Executable is the running thinkpol, copied to BinaryPath.
 	Executable string
 	// Prepare writes a missing config.json, checks the node can run before
-	// anything is installed, and says which mode the definition is for.
-	Prepare func(init *agent.ConfigInit) (mode agent.Mode, note string, err error)
-	// CrashTrace is the device's crash trace file, as the definition names
-	// it. A server keeps none.
+	// anything is installed, and says whether it runs closed off.
+	Prepare func(init *agent.ConfigInit) (closedOff bool, note string, err error)
+	// CrashTrace is the crash trace file, as the definition names it. A node
+	// that runs closed off keeps none.
 	CrashTrace string
 	// LockHost fails with agent.ErrAnotherAgent while an agent holds the lock.
 	LockHost func() (func(), error)
@@ -124,7 +124,7 @@ func (in Installer) Install(ctx context.Context, opts Options) error {
 	if err := in.binaryDirTrusted(); err != nil {
 		return err
 	}
-	mode, note, err := in.Prepare(opts.Config)
+	closedOff, note, err := in.Prepare(opts.Config)
 	if err != nil {
 		return fmt.Errorf("this node can't run yet: %w", err)
 	}
@@ -135,7 +135,7 @@ func (in Installer) Install(ctx context.Context, opts Options) error {
 	if err != nil {
 		return fmt.Errorf("group %s: %w", Group, err)
 	}
-	def := in.definition(mode, groupID)
+	def := in.definition(closedOff, groupID)
 	if err := in.installed(groupID); err != nil && !errors.Is(err, ErrNotInstalled) {
 		in.say("warning: %v; installing anew", err)
 	}
@@ -288,18 +288,18 @@ func (in Installer) installed(groupID string) error {
 	if err != nil {
 		return err
 	}
-	// Either mode's: the node's mode may have changed since.
-	for _, mode := range []agent.Mode{agent.ModeDevice, agent.ModeServer} {
-		if bytes.Equal(data, in.System.Render(in.definition(mode, groupID))) {
+	// Either: config.json's isolation may have changed since.
+	for _, closedOff := range []bool{false, true} {
+		if bytes.Equal(data, in.System.Render(in.definition(closedOff, groupID))) {
 			return nil
 		}
 	}
 	return fmt.Errorf("%w: %s; install again", ErrDefinitionChanged, in.System.DefinitionPath())
 }
 
-func (in Installer) definition(mode agent.Mode, groupID string) Definition {
+func (in Installer) definition(closedOff bool, groupID string) Definition {
 	d := Definition{Binary: BinaryPath, GroupID: groupID}
-	if mode != agent.ModeServer {
+	if !closedOff {
 		d.CrashTrace = in.CrashTrace
 	}
 	return d

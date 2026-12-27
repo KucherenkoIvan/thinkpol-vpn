@@ -186,9 +186,9 @@ func randomBytes(n int) []byte {
 func handMadeSpace(t testing.TB, dialers ...dialer) sharedSpace {
 	t.Helper()
 	sp := sharedSpace{ID: netmap.NewSpaceID(), Dialers: dialers}
-	section := netmap.Section{Node: netmap.NodeSettings{ID: netmap.NodeID(randomBytes(8)), Kind: netmap.NodeServer, Ingress: true}}
+	section := netmap.Section{Node: netmap.NodeSettings{ID: netmap.NodeID(randomBytes(8)), Switches: netmap.Switches{Ingress: true}}}
 	for _, d := range dialers {
-		section.Inbound = append(section.Inbound, netmap.InboundLink{Peer: d.Node, PeerKind: netmap.NodeDevice, Transport: udp.Name, Credential: d.Secret, Previous: d.Previous})
+		section.Inbound = append(section.Inbound, netmap.InboundLink{Peer: d.Node, Transport: udp.Name, Credential: d.Secret, Previous: d.Previous})
 	}
 	reg, err := transport.NewRegistry(udp.New(udp.Options{}))
 	if err != nil {

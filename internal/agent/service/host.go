@@ -59,6 +59,6 @@ func HostUpdater(out io.Writer, readAgent func(context.Context) (AgentState, err
 	}, nil
 }
 
-func prepareNode(init *agent.ConfigInit) (agent.Mode, string, error) {
+func prepareNode(init *agent.ConfigInit) (bool, string, error) {
 	return agent.PrepareService(agent.DefaultConfig(), init)
 }

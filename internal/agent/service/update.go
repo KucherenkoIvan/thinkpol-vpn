@@ -49,13 +49,13 @@ var (
 type AgentState struct {
 	// Version is "" from an agent too old to report it.
 	Version    string
-	Mode       agent.Mode
+	ClosedOff  bool
 	Connection agent.ConnectionState
-	// ReadySpaces are the spaces whose worker is ready (a server's);
+	// ReadySpaces are the spaces whose worker is ready (closed off);
 	// WorkerStarts counts all their workers' starts.
 	ReadySpaces  []string
 	WorkerStarts uint64
-	// Crashed: the run before this one under the service crashed (a device's).
+	// Crashed: the run before this one under the service crashed. A node that runs closed off can't tell.
 	Crashed bool
 }
 
@@ -519,8 +519,8 @@ func notBackReason(before AgentState, known bool, now AgentState, version string
 	if !known {
 		return nil
 	}
-	if now.Mode != before.Mode {
-		return fmt.Errorf("it runs as a %s, it was a %s", now.Mode, before.Mode)
+	if now.ClosedOff != before.ClosedOff {
+		return fmt.Errorf("it runs closed off: %v, it was: %v", now.ClosedOff, before.ClosedOff)
 	}
 	up := before.Connection == agent.ConnectionRunning || before.Connection == agent.ConnectionServing
 	if now.Connection != before.Connection && (up || before.Connection == agent.ConnectionStopped || now.Connection == agent.ConnectionStopped) {

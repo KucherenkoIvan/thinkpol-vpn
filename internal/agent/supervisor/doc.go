@@ -387,7 +387,7 @@
 // the mark the prerouting chain sets, since its overlay addresses aren't
 // known here, and the worker's sockets by its user, after the main table's
 // routes other than the default one: the overlay's, but the container
-// network's too, so a resolver there (server.egress.dns_upstream) can't be
+// network's too, so a resolver there (egress.dns_upstream) can't be
 // asked. While the interface is up the uplink also takes what the table
 // can't tell from the interface's own packets, which carry the socket of the
 // question inside them: unmarked, not TCP. The questions are marked

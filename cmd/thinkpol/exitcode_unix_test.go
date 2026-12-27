@@ -50,7 +50,7 @@ func (n *exitNode) SetExit(context.Context, string) error            { return n.
 func (n *exitNode) SetConnectOnBoot(bool) error                      { return n.change() }
 func (n *exitNode) SetKillSwitch(context.Context, bool) error        { return n.change() }
 func (n *exitNode) SetAllowLocalNetwork(context.Context, bool) error { return n.change() }
-func (n *exitNode) SetRouteScope(context.Context, routetable.RouteScope) error {
+func (n *exitNode) SetMode(context.Context, routetable.Mode) error {
 	return n.change()
 }
 func (n *exitNode) SetAddressRules(context.Context, []netmap.Rule) error { return n.change() }
@@ -143,7 +143,7 @@ func TestEveryCommandExitsBySysexits(t *testing.T) {
 	notEnforced := func(reason agent.KillSwitchError, st *agent.KillSwitchStatus) partial {
 		return partial{&agent.KillSwitchNotEnforcedError{Reason: reason}, "kill_switch_not_enforced", st, `kill switch: .*\(not enforced: ` + string(reason)}
 	}
-	serverMode := partial{err: agent.ErrServerMode, code: "server_mode"}
+	serverMode := partial{err: agent.ErrClosedOff, code: "closed_off"}
 
 	var rows []exitRow
 	for _, c := range []apiCommandLine{

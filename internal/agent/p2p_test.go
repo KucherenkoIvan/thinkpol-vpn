@@ -366,7 +366,7 @@ func TestADeviceListensOnlyForP2PLinks(t *testing.T) {
 			if version > 1 {
 				b.maps <- s.buildEditing(t, uint64(version), s.b, func(sec *netmap.Section) {
 					if version == 2 {
-						sec.Inbound = []netmap.InboundLink{{Peer: s.a.ID, PeerKind: netmap.NodeServer, Transport: p2p.Name, Credential: s.secret}}
+						sec.Inbound = []netmap.InboundLink{{Peer: s.a.ID, WithoutIngress: true, Transport: p2p.Name, Credential: s.secret}}
 					}
 				})
 			}

@@ -94,10 +94,10 @@ func WriteStatus(w io.Writer, st *localapiv1.Status, now time.Time) error {
 }
 
 func reachText(r *localapiv1.Reach) string {
-	if r.GetRelaysUp() == 0 {
+	if r.GetEntryNodesUp() == 0 {
 		return "none (no relay answers)"
 	}
-	s := fmt.Sprintf("%d of %d relays", r.GetRelaysUp(), r.GetRelays())
+	s := fmt.Sprintf("%d of %d entry nodes", r.GetEntryNodesUp(), r.GetEntryNodes())
 	if r.GetVia() != "" {
 		s += ", via " + r.GetVia()
 	}
@@ -398,7 +398,7 @@ func byteCount(n uint64) string {
 func writeDeviceSettings(line func(string, ...any), st *localapiv1.Status) {
 	if p := st.GetSplitTunnel(); p != "" {
 		switch {
-		case st.GetRouteScope() == localapiv1.RouteScope_ROUTE_SCOPE_LAN:
+		case st.GetMode() == localapiv1.Mode_MODE_LAN:
 			p += " (doesn't apply in mode lan)"
 		case st.GetSplitTunnelUnavailable():
 			p += " (unavailable in this space: failing closed)"
@@ -414,13 +414,13 @@ func writeDeviceSettings(line func(string, ...any), st *localapiv1.Status) {
 	if len(st.GetExits()) > 1 {
 		line("exit:\t%s", cmp.Or(st.GetExit(), "none: the space's rules keep the internet out of the tunnel"))
 	}
-	if st.GetRouteScope() == localapiv1.RouteScope_ROUTE_SCOPE_LAN {
+	if st.GetMode() == localapiv1.Mode_MODE_LAN {
 		line("mode:\tlan (only the other nodes' addresses go through the space; everything else follows the system's routing and resolves direct; the kill switch isn't applied and there is no IPv6 guard)")
 	}
 	if n := len(st.GetAddressRules()); n > 0 {
 		line("address rules:\t%d (thinkpol address lists them)", n)
 	}
-	if st.GetMode() != localapiv1.Mode_MODE_SERVER {
+	if st.GetIsolation() == "" {
 		line("connect-on-boot:\t%s", onOff(st.GetConnectOnBoot()))
 		if k := st.GetKillSwitch(); k != nil {
 			line("kill switch:\t%s", KillSwitchText(k))

@@ -33,7 +33,7 @@ func runTransport(ctx context.Context, e env, args []string) error {
 		return err
 	}
 	server := cmd.Arg(0)
-	for _, r := range st.GetRelays() {
+	for _, r := range st.GetEntryNodes() {
 		if r.GetName() == server {
 			server = r.GetNodeId()
 		}

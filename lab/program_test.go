@@ -62,7 +62,7 @@ func (j *joinSpace) carry(device int, transport string, port uint16) netip.AddrP
 	server.Node.Listeners = append(server.Node.Listeners, netmap.Listener{Transport: transport, Address: at})
 	for i, in := range server.Inbound {
 		if in.Peer == dials.Node.ID {
-			server.Inbound[i] = netmap.InboundLink{Peer: in.Peer, PeerKind: in.PeerKind, Transport: transport, Credential: credential}
+			server.Inbound[i] = netmap.InboundLink{Peer: in.Peer, WithoutIngress: in.WithoutIngress, Transport: transport, Credential: credential}
 		}
 	}
 	return at

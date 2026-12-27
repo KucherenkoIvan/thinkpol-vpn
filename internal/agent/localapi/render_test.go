@@ -27,14 +27,14 @@ func TestTheSplitTunnelLineSaysWhetherItIsEnforced(t *testing.T) {
 			"split tunnel:\toff (in place; laying out the rest of it failed, retrying)\n"},
 		{"unavailable", &localapiv1.Status{SplitTunnel: "off", RulesEnforced: true, SplitTunnelUnavailable: true, DataPlane: &localapiv1.DataPlane{}},
 			"split tunnel:\toff (unavailable in this space: failing closed)\n"},
-		{"mode lan", &localapiv1.Status{SplitTunnel: "off", SplitTunnelUnavailable: true, DataPlane: &localapiv1.DataPlane{}, RouteScope: localapiv1.RouteScope_ROUTE_SCOPE_LAN},
+		{"mode lan", &localapiv1.Status{SplitTunnel: "off", SplitTunnelUnavailable: true, DataPlane: &localapiv1.DataPlane{}, Mode: localapiv1.Mode_MODE_LAN},
 			"split tunnel:\toff (doesn't apply in mode lan)\n" +
 				"mode:\tlan (only the other nodes' addresses go through the space; everything else follows the system's routing and resolves direct; the kill switch isn't applied and there is no IPv6 guard)\n"},
-		{"mode tunnel", &localapiv1.Status{SplitTunnel: "space", RulesEnforced: true, DataPlane: &localapiv1.DataPlane{}, RouteScope: localapiv1.RouteScope_ROUTE_SCOPE_TUNNEL}, "split tunnel:\tspace\n"},
+		{"mode tunnel", &localapiv1.Status{SplitTunnel: "space", RulesEnforced: true, DataPlane: &localapiv1.DataPlane{}, Mode: localapiv1.Mode_MODE_TUNNEL}, "split tunnel:\tspace\n"},
 	} {
 		var b strings.Builder
 		line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
-		tc.st.Mode = localapiv1.Mode_MODE_SERVER // the preset line alone
+		tc.st.Isolation = "container" // the preset line alone
 		writeDeviceSettings(line, tc.st)
 		if b.String() != tc.want {
 			t.Errorf("%s: got %q, want %q", tc.name, b.String(), tc.want)
@@ -45,7 +45,7 @@ func TestTheSplitTunnelLineSaysWhetherItIsEnforced(t *testing.T) {
 func TestTheStatusOfAMachineInNoSpaceShowsNoSpaceOfZeros(t *testing.T) {
 	for _, problem := range []string{"no_space", "joining"} {
 		var b strings.Builder
-		st := &localapiv1.Status{Mode: localapiv1.Mode_MODE_DEVICE, SpaceId: "00000000", Health: &localapiv1.Health{Problems: []string{problem}}}
+		st := &localapiv1.Status{SpaceId: "00000000", Health: &localapiv1.Health{Problems: []string{problem}}}
 		if err := WriteStatus(&b, st, time.Now()); err != nil {
 			t.Fatal(err)
 		}

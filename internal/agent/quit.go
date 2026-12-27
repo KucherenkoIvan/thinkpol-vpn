@@ -29,8 +29,8 @@ func (e *HostNotRestoredError) Error() string {
 // would leave the machine blocked. A node that ends meanwhile for another reason
 // (ErrNotRunning) comes back disconnected, the kill switch off.
 func (n *Node) Quit(ctx context.Context) error {
-	if n.Mode() == ModeServer {
-		return ErrServerMode
+	if n.closedOff() {
+		return ErrClosedOff
 	}
 	off := false
 	n.settingsMu.Lock()

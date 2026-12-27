@@ -390,8 +390,8 @@ func (k *twoDevices) fallsSilent(t *testing.T, past string) {
 	t.Helper()
 	for _, n := range []*lab.Node{k.a, k.b} {
 		st := waitStatusFor(t, n, 5*time.Minute, nil, noActiveLink("p2p"), reach(1, 1), health("ok"))
-		if len(st.DataPlane.Neighbors) != 1 || len(st.Relays) != 1 {
-			t.Errorf("%s shows more than the server: %+v, %+v", n.Name, st.DataPlane.Neighbors, st.Relays)
+		if len(st.DataPlane.Neighbors) != 1 || len(st.EntryNodes) != 1 {
+			t.Errorf("%s shows more than the server: %+v, %+v", n.Name, st.DataPlane.Neighbors, st.EntryNodes)
 		}
 	}
 	time.Sleep(15 * time.Second) //nolint:forbidigo // nothing says that the last ACKs and probes are over

@@ -222,8 +222,7 @@ func exitSpaces(t *testing.T, ups ...netip.AddrPort) (*serverSpaces, *bytes.Buff
 	t.Helper()
 	var buf bytes.Buffer
 	// A server serving its map: its health is the upstreams'.
-	s := &serverSpaces{dns: true, report: &report{mode: ModeServer, serverRunning: true, serving: true}, dnsUpstreams: ups}
-	s.follow.section.Node.Kind = netmap.NodeServer
+	s := &serverSpaces{dns: true, report: &report{isolation: supervisor.IsolationContainer, serverRunning: true, serving: true}, dnsUpstreams: ups}
 	s.follow.section.Node.Egress = true
 	s.log = slog.New(slog.NewTextHandler(&buf, nil))
 	return s, &buf
@@ -254,7 +253,7 @@ func TestAWorkerWithEveryUpstreamRefusedHasNone(t *testing.T) {
 	}
 	section.Node.Egress = true // an exit's worker: the resolver warns
 	// A worker has no Device: the host's resolvers aren't there to ask.
-	r := &runner{dp: DataPlane{DNS: true, DNSUpstreams: ups, Forward: true, Log: s.log},
+	r := &runner{dp: DataPlane{DNS: true, DNSUpstreams: ups, ClosedOff: true, Log: s.log},
 		follow: mapFollower{section: section}}
 	if res := r.newResolver(); res == nil {
 		t.Fatal("no resolver")
@@ -334,10 +333,10 @@ func TestAnUpstreamTheEgressRefusesIsNotAskedAndNamed(t *testing.T) {
 			continue
 		}
 		if strings.Contains(l, "169.254.169.254") || strings.Contains(l, "168.63.129.16") {
-			if !strings.HasSuffix(l, "hint=server.egress.dns_upstream") {
+			if !strings.HasSuffix(l, "hint=egress.dns_upstream") {
 				t.Errorf("the hint for a metadata address isn't the upstreams' key alone: %s", l)
 			}
-		} else if !strings.Contains(l, `hint="server.egress.dns_upstream or server.egress.private_prefixes"`) {
+		} else if !strings.Contains(l, `hint="egress.dns_upstream or egress.private_prefixes"`) {
 			t.Errorf("the hint for a private upstream doesn't name private_prefixes: %s", l)
 		}
 	}
@@ -385,16 +384,14 @@ func TestAnUpstreamTheEgressRefusesIsNotAskedAndNamed(t *testing.T) {
 	}
 }
 
-// A server whose section allows no egress is not an exit, and neither is
-// a device's that allows it: no device asks their resolvers, so refused
+// A node with egress off is not an exit: no node asks its resolver, so refused
 // upstreams are neither counted in health nor logged, though the
 // resolver still gets none of them.
 func TestAServerWithoutEgressReportsNoRefusedUpstreams(t *testing.T) {
 	var buf bytes.Buffer
-	s := &serverSpaces{dns: true, report: &report{mode: ModeServer},
+	s := &serverSpaces{dns: true, report: &report{isolation: supervisor.IsolationContainer},
 		dnsUpstreams: []netip.AddrPort{netip.MustParseAddrPort("192.168.1.53:53"), netip.MustParseAddrPort("9.9.9.9:53")}}
 	s.log = slog.New(slog.NewTextHandler(&buf, nil))
-	s.follow.section.Node.Kind = netmap.NodeServer
 	if got := s.workerUpstreams(supervisor.EgressInfo{}); !slices.Equal(got, []netip.AddrPort{netip.MustParseAddrPort("9.9.9.9:53")}) {
 		t.Fatalf("kept: %v", got)
 	}
@@ -403,19 +400,6 @@ func TestAServerWithoutEgressReportsNoRefusedUpstreams(t *testing.T) {
 	}
 	if strings.Contains(buf.String(), "refuses the upstream") {
 		t.Errorf("a non-exit reported a refused upstream:\n%s", buf.String())
-	}
-
-	// A device's Egress doesn't make its worker an exit's either.
-	s.follow.section.Node.Kind = netmap.NodeDevice
-	s.follow.section.Node.Egress = true
-	if got := s.workerUpstreams(supervisor.EgressInfo{}); !slices.Equal(got, []netip.AddrPort{netip.MustParseAddrPort("9.9.9.9:53")}) {
-		t.Fatalf("a device's kept: %v", got)
-	}
-	if st := s.report.status(); st.DNSUpstreamsRefused != 0 || slices.Contains(st.Health().Problems, ProblemDNSUpstreamRefused) {
-		t.Fatalf("a device's status says refused upstreams: %+v", st.Health())
-	}
-	if strings.Contains(buf.String(), "refuses the upstream") {
-		t.Errorf("a device's resolver reported a refused upstream:\n%s", buf.String())
 	}
 }
 

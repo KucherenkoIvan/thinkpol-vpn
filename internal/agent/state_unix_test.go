@@ -55,7 +55,6 @@ func TestEveryPlaceIsChecked(t *testing.T) {
 			}
 			load := func() error {
 				c := c
-				c.Mode = ModeDevice
 				if err := ApplySettings(&c, configFlags(t)); err != nil {
 					return err
 				}
