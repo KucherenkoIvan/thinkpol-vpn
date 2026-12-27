@@ -18,7 +18,18 @@ import (
 // ignore the field. A node that refuses its section keeps its last map and
 // stops taking newer ones (revocations included), so a field whose absence
 // fails open is better kept out of the map by Build, as ingress is.
-const SectionReader = 2
+const SectionReader = 3
+
+// readerFor is the lowest reader that understands s: 3 for
+// Endpoint.ByExitInterface.
+func readerFor(s *Section) uint32 {
+	for _, l := range s.Links {
+		if slices.ContainsFunc(l.Endpoints, func(e Endpoint) bool { return e.ByExitInterface }) {
+			return 3
+		}
+	}
+	return MinSectionReader
+}
 
 // MinSectionReader is the oldest section this package reads. Reader 1's layout
 // doesn't overlap reader 2's: an old section must be refused, or it would read
@@ -168,6 +179,8 @@ type Endpoint struct {
 	Previous *PreviousCredential
 	// FallbackOnly: the device's member may not put it first.
 	FallbackOnly bool
+	// ByExitInterface: a server dials it by its egress interface alone.
+	ByExitInterface bool
 }
 
 // PreviousCredential is a link's credential before the space's secrets last
@@ -526,6 +539,9 @@ func (s *Section) validateLinks() (map[NodeID]bool, error) {
 			if err := CheckTransport(e.Transport); err != nil {
 				return nil, fmt.Errorf("link to %v: %w", l.Peer, err)
 			}
+			if e.ByExitInterface && n.Kind != NodeServer {
+				return nil, fmt.Errorf("link to %v: only a server has an exit interface", l.Peer)
+			}
 			if err := checkAddrPort(e.Transport, e.Address); err != nil {
 				return nil, fmt.Errorf("link to %v: %w", l.Peer, err)
 			}
@@ -741,7 +757,7 @@ func checkSettings(settings []byte, shapingBytes ...[]byte) error {
 
 func sectionToProto(s *Section, h *Header) *netmapv1.Section {
 	pb := &netmapv1.Section{
-		MinReader:  SectionReader,
+		MinReader:  readerFor(s),
 		SpaceId:    h.SpaceID[:],
 		KeyEpoch:   h.KeyEpoch,
 		MapVersion: h.Version,
@@ -773,7 +789,7 @@ func sectionToProto(s *Section, h *Header) *netmapv1.Section {
 		for _, e := range l.Endpoints {
 			pl.Endpoints = append(pl.Endpoints, &netmapv1.Endpoint{
 				Transport: e.Transport, Address: AddrPortString(e.Address), Credential: e.Credential, Settings: e.Settings, Shaping: e.Shaping, LinkMtu: e.LinkMTU,
-				Previous: previousToProto(e.Previous), FallbackOnly: e.FallbackOnly,
+				Previous: previousToProto(e.Previous), FallbackOnly: e.FallbackOnly, ByExitInterface: e.ByExitInterface,
 			})
 		}
 		pb.Links = append(pb.Links, pl)
@@ -942,7 +958,7 @@ func linksFromProto(pbs []*netmapv1.Link) ([]Link, error) {
 			l.Endpoints = append(l.Endpoints, Endpoint{
 				Transport: e.GetTransport(), Address: addr, Credential: e.GetCredential(), Settings: e.GetSettings(), Shaping: e.GetShaping(),
 				LinkMTU: e.GetLinkMtu(), Previous: previousFromProto(e.GetPrevious()),
-				FallbackOnly: e.GetFallbackOnly(),
+				FallbackOnly: e.GetFallbackOnly(), ByExitInterface: e.GetByExitInterface(),
 			})
 		}
 		links = append(links, l)

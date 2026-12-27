@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"net"
 	"net/netip"
 	"os"
 	"os/exec"
@@ -169,6 +170,24 @@ func defaultByUplink(t *testing.T) {
 	}
 }
 
+// exitInterfaceOptions are egressOptions with the egress interface, in a root namespace
+// made ready for the mode.
+func exitInterfaceOptions(t *testing.T, mode supervisor.Isolation) supervisor.Options {
+	t.Helper()
+	opts := egressOptions(t)
+	opts.EgressInterface = exitName
+	if mode != supervisor.IsolationContainer {
+		rootSysctls(t, "1", "net/ipv4/conf/all/rp_filter")
+		return opts
+	}
+	rootSysctls(t, "1", "net/ipv4/ip_forward", "net/ipv6/conf/all/forwarding")
+	rootSysctls(t, "2", "net/ipv4/conf/all/rp_filter")
+	defaultByUplink(t)
+	opts.Isolation = mode
+	opts, _ = supervisor.WithContainerSysctls(opts)
+	return opts
+}
+
 // TestEgressInterface: with an egress interface the members' traffic, new flows and
 // open ones, leaves by it from its addresses and is answered, under strict reverse-path
 // filtering too. Whatever becomes of the interface none of it leaves by the uplink,
@@ -187,20 +206,12 @@ func testEgressInterface(t *testing.T, mode supervisor.Isolation) {
 	atUplink, dialed := listenIn(t, inet, probePort), listenIn(t, inet, probePort+1)
 	expired, unreachable := icmpListenIn(t, inet, icmpTimeExceeded), icmpListenIn(t, inet, icmpUnreachable)
 	atExit := &arrivals{}
-	opts := egressOptions(t)
-	opts.EgressInterface = exitName
+	opts := exitInterfaceOptions(t, mode)
 	tags := []string{"dns4", "dns6", "member"}
 	if mode == supervisor.IsolationContainer {
-		rootSysctls(t, "1", "net/ipv4/ip_forward", "net/ipv6/conf/all/forwarding")
-		rootSysctls(t, "2", "net/ipv4/conf/all/rp_filter")
-		defaultByUplink(t)
-		opts.Isolation = mode
-		opts, _ = supervisor.WithContainerSysctls(opts)
 		// Here a member's packets to the dial's endpoint are told from the dial,
 		// and leave by the interface.
 		tags = append(tags, "member to the dial")
-	} else {
-		rootSysctls(t, "1", "net/ipv4/conf/all/rp_filter")
 	}
 	s, err := supervisor.New(opts)
 	if err != nil {
@@ -392,4 +403,139 @@ func testEgressInterface(t *testing.T, mode supervisor.Isolation) {
 	if got := atUplink.list(); len(got) > 0 {
 		t.Errorf("members' traffic left by the uplink: %q", got)
 	}
+}
+
+// TestDialByTheEgressInterface: such a dial leaves by the interface and never by the
+// uplink, whatever becomes of the interface and whether members may leave or not, from
+// the moment SetSpaces that says so returns. The other dials keep the uplink.
+func TestDialByTheEgressInterface(t *testing.T) {
+	needsLab(t)
+	for _, mode := range []supervisor.Isolation{supervisor.IsolationSupervisor, supervisor.IsolationContainer} {
+		t.Run(string(mode), func(t *testing.T) { testDialByTheEgressInterface(t, mode) })
+	}
+}
+
+func testDialByTheEgressInterface(t *testing.T, mode supervisor.Isolation) {
+	inet, _ := labInternet(t)
+	atUplink, others := listenIn(t, inet, probePort+1), listenIn(t, inet, probePort+2)
+	atExit := &arrivals{}
+	opts := exitInterfaceOptions(t, mode)
+	s, err := supervisor.New(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	space := netmap.NewSpaceID()
+	tagged := func(tag string) string { return "space=" + space.String() + "#" + tag }
+	// serve gives the two dials another tag each time, so the ones of the map before
+	// are told apart.
+	var by4, by6 string
+	serve := func(name string, byExit bool, egress supervisor.EgressGrant) {
+		t.Helper()
+		by4, by6 = tagged(name+"4"), tagged(name+"6")
+		sp := supervisor.Space{ID: space, Egress: egress}
+		var targets []string
+		for _, d := range []struct {
+			addr netip.Addr
+			port uint16
+			tag  string
+			by   bool
+		}{{internet4, probePort + 1, name + "4", byExit}, {internet6, probePort + 1, name + "6", byExit}, {internet4, probePort + 2, "other", false}} {
+			at := netip.AddrPortFrom(d.addr, d.port)
+			targets = append(targets, at.String()+"#"+d.tag)
+			sp.Dials = append(sp.Dials, supervisor.Dial{Address: at, Network: "udp", ByExitInterface: d.by})
+		}
+		sp.Config = []byte(strings.Join(targets, "\n"))
+		if err := s.SetSpaces([]supervisor.Space{sp}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// check waits for the state, then for a second of the other dial.
+	check := func(what string, there bool) {
+		t.Helper()
+		supervisor.Await(t, 10*time.Second, what+": the status", func() error {
+			if e := s.Egress(); e.IPv4 != there || e.IPv6 != there {
+				return fmt.Errorf("%+v", e)
+			}
+			return nil
+		})
+		more := func(n int) {
+			t.Helper()
+			before := others.count(tagged("other"))
+			supervisor.Await(t, 10*time.Second, what+": the other dial goes on", func() error {
+				if got := others.count(tagged("other")); got < before+n {
+					return fmt.Errorf("%d more, want %d", got-before, n)
+				}
+				return nil
+			})
+		}
+		more(2)
+		before4, before6 := atExit.count(by4), atExit.count(by6)
+		more(10)
+		if got4, got6 := atExit.count(by4) > before4, atExit.count(by6) > before6; got4 != there || got6 != there {
+			t.Errorf("%s: left by the interface: IPv4 %v, IPv6 %v; want %v", what, got4, got6, there)
+		}
+		if n := atUplink.count(by4) + atUplink.count(by6); n > 0 {
+			t.Fatalf("%s: %d left by the uplink", what, n)
+		}
+		if n := atExit.count(tagged("other")); n > 0 {
+			t.Fatalf("%s: %d of the other dial left by the interface", what, n)
+		}
+	}
+
+	none, all := supervisor.EgressGrant{}, supervisor.EgressGrant{IPv4: true, IPv6: true}
+	serve("first", true, none)
+	waitReady(t, s, space)
+	check("missing at the start", false)
+	exit := atExit.openExit(t)
+	check("there", true)
+	ip(t, "link", "set", exitName, "down")
+	check("down", false)
+	exitUp(t, exitName)
+	check("up again", true)
+	_ = exit.Close()
+	check("deleted", false)
+
+	serve("direct", false, none)
+	supervisor.Await(t, 10*time.Second, "the dials by the uplink", func() error {
+		if a, b := atUplink.count(by4), atUplink.count(by6); a == 0 || b == 0 {
+			return fmt.Errorf("IPv4 %d, IPv6 %d", a, b)
+		}
+		return nil
+	})
+	serve("back", true, all)
+	check("back by the missing interface", false)
+	atExit.openExit(t)
+	check("made again", true)
+	if mode != supervisor.IsolationContainer {
+		return
+	}
+
+	// The kernel ends a dead worker's connections, with no user to tell them by, when
+	// the routes that kept them on the interface are gone.
+	end, err := net.DialUDP("udp", &net.UDPAddr{IP: exitAddr4.AsSlice()}, &net.UDPAddr{IP: internet4.AsSlice(), Port: probePort + 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = end.Close() }()
+	if _, err := end.Write([]byte("the end")); err != nil {
+		t.Fatal(err)
+	}
+	supervisor.Await(t, 10*time.Second, "a connection by the interface", func() error {
+		if atExit.count("the end") == 0 {
+			return errors.New("none")
+		}
+		return nil
+	})
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if _, err := supervisor.ClearLeftovers(opts); err != nil {
+			t.Error(err)
+		}
+	})
+	before := dropped(t, "output")
+	_, _ = end.Write([]byte("the end")) // the firewall's refusal is an error here
+	awaitDrops(t, "output", before, 1)
 }

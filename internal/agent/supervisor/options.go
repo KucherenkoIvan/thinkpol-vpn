@@ -58,7 +58,7 @@ type Space struct {
 	// where the uplink carries them.
 	Egress EgressGrant
 	// Dials are the endpoints the space's worker dials. They leave by the
-	// uplink whatever Egress says.
+	// uplink, or Options.EgressInterface, whatever Egress says.
 	Dials []Dial
 	// Inbound is, per transport name, the links the space's own map says to
 	// accept. Each link's Space is stamped with ID, whatever it said.
@@ -76,6 +76,17 @@ type EgressGrant struct {
 type Dial struct {
 	Address netip.AddrPort
 	Network string
+	// ByExitInterface: by Options.EgressInterface, which must be set, and nothing
+	// else.
+	ByExitInterface bool
+}
+
+// wayOut is the interface d leaves by, of the two waysOut has.
+func (d Dial) wayOut(uplink, exit string) string {
+	if d.ByExitInterface {
+		return exit
+	}
+	return uplink
 }
 
 type EgressInfo struct {
@@ -191,7 +202,7 @@ type Options struct {
 	// Uplink finds the node's uplink (egress.FindUplink).
 	Uplink func() (egress.Uplink, error)
 	// EgressInterface, if set, is what the spaces' members leave by; their
-	// dials still take the uplink. While it is missing or down the members have
+	// dials still take the uplink, but those with Dial.ByExitInterface. While it is missing or down the members have
 	// no internet.
 	EgressInterface string
 	// EgressAllowed are destinations spaces may reach although egressBlocked

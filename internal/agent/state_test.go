@@ -231,7 +231,7 @@ func TestWorkerConfigRoundTrip(t *testing.T) {
 	}}
 	c := WorkerConfig{Keys: s.a, Trust: s.trust(), Map: s.build(t, 3), Interface: "tp0",
 		LinkOptions:      links,
-		TransportOptions: map[string]json.RawMessage{"reality": json.RawMessage(`{"connect_timeout":"3s"}`), "udp": json.RawMessage(`{}`)}, DNS: true, DNSUpstreams: []netip.AddrPort{netip.MustParseAddrPort("192.0.2.53:53"), netip.MustParseAddrPort("[2001:db8::53]:5353")}, MarkDNS: true}
+		TransportOptions: map[string]json.RawMessage{"reality": json.RawMessage(`{"connect_timeout":"3s"}`), "udp": json.RawMessage(`{}`)}, DNS: true, DNSUpstreams: []netip.AddrPort{netip.MustParseAddrPort("192.0.2.53:53"), netip.MustParseAddrPort("[2001:db8::53]:5353")}, ExitInterface: true}
 	b, err := c.Encode()
 	if err != nil {
 		t.Fatal(err)
@@ -241,7 +241,7 @@ func TestWorkerConfigRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !got.sameNode(c) || !bytes.Equal(got.Map, c.Map) || got.Interface != "tp0" ||
-		!reflect.DeepEqual(got.LinkOptions, links) || !got.DNS || !got.MarkDNS || !slices.Equal(got.DNSUpstreams, c.DNSUpstreams) ||
+		!reflect.DeepEqual(got.LinkOptions, links) || !got.DNS || !got.ExitInterface || !slices.Equal(got.DNSUpstreams, c.DNSUpstreams) ||
 		!reflect.DeepEqual(got.TransportOptions, c.TransportOptions) {
 		t.Fatalf("round trip: %v", got)
 	}

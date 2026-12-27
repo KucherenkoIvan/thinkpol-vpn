@@ -238,7 +238,7 @@ func probe(ctx context.Context, s worker.Session) error {
 }
 
 // dnsMark is the control message that marks a datagram as a worker's DNS questions
-// are (agent's WorkerConfig.MarkDNS).
+// are (agent's WorkerConfig.ExitInterface).
 func dnsMark() []byte {
 	b := make([]byte, unix.CmsgSpace(4))
 	h := (*unix.Cmsghdr)(unsafe.Pointer(&b[0]))

@@ -34,9 +34,9 @@ func linkOptions(reg *transport.Registry, given map[string]path.LinkOptions) map
 // PathConfigFrom skips what only the map builder rules out: the map's reader
 // checks only that a section is well formed. A peer whose first hops are all
 // skipped stays, with none: its packets are dropped until a map gives it a
-// path.
-func PathConfigFrom(s netmap.Section, reg *transport.Registry) PathConfig {
-	b := pathConfigBuilder{self: s.Node.ID, adjacent: make(map[netmap.NodeID]bool)}
+// path. exitInterface is EngineConfig.ExitInterface.
+func PathConfigFrom(s netmap.Section, reg *transport.Registry, exitInterface bool) PathConfig {
+	b := pathConfigBuilder{self: s.Node.ID, exitInterface: exitInterface, adjacent: make(map[netmap.NodeID]bool)}
 	for _, in := range s.Inbound {
 		if s.Node.AcceptsInbound(in) {
 			b.adjacent[in.Peer] = true
@@ -50,9 +50,10 @@ func PathConfigFrom(s netmap.Section, reg *transport.Registry) PathConfig {
 
 // adjacent are the nodes dialed, or allowed to connect.
 type pathConfigBuilder struct {
-	c        PathConfig
-	self     netmap.NodeID
-	adjacent map[netmap.NodeID]bool
+	c             PathConfig
+	self          netmap.NodeID
+	exitInterface bool
+	adjacent      map[netmap.NodeID]bool
 }
 
 func (b *pathConfigBuilder) skip(node netmap.NodeID, what Item, reason Reason, err error) {
@@ -69,7 +70,7 @@ func (b *pathConfigBuilder) links(links []netmap.Link, reg *transport.Registry) 
 		var mtus []int
 		set := false
 		for i, e := range l.Endpoints {
-			ep, reason, err := pathEndpoint(e, reg)
+			ep, reason, err := pathEndpoint(e, reg, b.exitInterface)
 			if err != nil {
 				b.skip(l.Peer, ItemEndpoint, reason, fmt.Errorf("endpoint %d: %w", i, err))
 				continue
@@ -138,10 +139,13 @@ func (b *pathConfigBuilder) peers(peers []netmap.Peer, device bool) {
 	}
 }
 
-func pathEndpoint(e netmap.Endpoint, reg *transport.Registry) (path.Endpoint, Reason, error) {
+func pathEndpoint(e netmap.Endpoint, reg *transport.Registry, exitInterface bool) (path.Endpoint, Reason, error) {
 	tr, ok := reg.Get(e.Transport)
 	if !ok {
 		return path.Endpoint{}, ReasonUnknownTransport, fmt.Errorf("unknown transport %q", e.Transport)
+	}
+	if _, program := tr.(transport.SelfRouted); e.ByExitInterface && (program || !exitInterface) {
+		return path.Endpoint{}, ReasonNoExitInterface, fmt.Errorf("%s by the exit interface", e.Transport)
 	}
 	// With no address at all, the transport's own check decides.
 	if a := e.Address; a != (netip.AddrPort{}) && (!a.IsValid() || a.Port() == 0 || a.Addr().IsUnspecified()) {
@@ -156,6 +160,8 @@ func pathEndpoint(e netmap.Endpoint, reg *transport.Registry) (path.Endpoint, Re
 		Dialer:    tr.Dialer(),
 		Address:   netmap.AddrPortString(e.Address),
 		Config:    transport.DialConfig{Credential: e.Credential, Settings: e.Settings, Shaping: shaping},
+
+		ByExitInterface: e.ByExitInterface,
 	}
 	if err := tr.CheckEndpoint(ep.Address, ep.Config); err != nil {
 		return path.Endpoint{}, ReasonRefused, err

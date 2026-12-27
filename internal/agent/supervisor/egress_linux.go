@@ -20,8 +20,8 @@ import (
 const SpaceTableName = "thinkpol-space"
 
 // spaceEgress: on is whether the space has egress at all: granted, with a way out, or
-// with one named, whose absence is refused aloud. dials are Space.Dials with
-// Options.EgressInterface, else nil.
+// with one named, whose absence is refused aloud. dials are those of Space.Dials that
+// leave by another way than the members, with Options.EgressInterface; else nil.
 type spaceEgress struct {
 	on     bool
 	family [2]bool

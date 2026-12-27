@@ -170,7 +170,17 @@ func (s *Supervisor) SetSpaces(spaces []Space) error {
 	// later Close must not wait on them), and what the tables are built from is
 	// put back to what they still enforce, so the next SetSpaces sees the
 	// difference and applies it.
-	if err := s.applyTables(before); err != nil {
+	err = s.applyTables(before)
+	// A running worker gets its config only now, so what it dials leaves the way the
+	// config says.
+	s.mu.Lock()
+	for _, sp := range spaces {
+		if w := s.workers[sp.ID]; w != nil {
+			w.setConfig(sp.Config, sp.Seeds)
+		}
+	}
+	s.mu.Unlock()
+	if err != nil {
 		s.rollback(started)
 		s.restoreEgress(was)
 		return err
@@ -227,7 +237,6 @@ func (s *Supervisor) updateWorkers(spaces []Space) (before map[*worker]spaceEgre
 		if w, ok := s.workers[sp.ID]; ok {
 			w.inbound = sp.Inbound
 			w.setEgress(sp.Egress, sp.Dials)
-			w.setConfig(sp.Config, sp.Seeds)
 			continue
 		}
 		slot := 0
@@ -270,15 +279,15 @@ func (s *Supervisor) applyTables(before map[*worker]spaceEgress) error {
 	return nil
 }
 
-// forwardingWanted counts dials too: they leave by the uplink whatever the egress.
+// forwardingWanted counts dials too: they leave whatever the egress.
 func forwardingWanted(st tableState) [2]bool {
 	var want [2]bool
 	for _, r := range st.rules {
 		want[0], want[1] = want[0] || r.egress[0], want[1] || r.egress[1]
-		if st.uplink == "" {
-			continue
-		}
 		for _, d := range r.dials {
+			if d.wayOut(st.uplink, st.exit) == "" {
+				continue
+			}
 			if d.Address.Addr().Unmap().Is4() {
 				want[0] = true
 			} else {
@@ -306,6 +315,7 @@ func (s *Supervisor) spaceEgress(w *worker) spaceEgress {
 	if s.opts.EgressInterface == "" {
 		dials = nil
 	}
+	dials = slices.DeleteFunc(dials, func(d Dial) bool { return d.ByExitInterface })
 	return spaceEgress{on: s.refuses() && (grant.IPv4 || grant.IPv6), family: s.effective(grant), dials: dials}
 }
 

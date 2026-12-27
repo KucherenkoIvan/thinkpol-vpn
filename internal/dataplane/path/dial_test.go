@@ -577,6 +577,14 @@ func TestNothingIsLeftOfALinkStoppedMidMove(t *testing.T) {
 				l := f.node("A").table.Links[0]
 				f.node("A").Update(path.Table{Links: []path.Link{{Node: l.Node, Endpoints: l.Endpoints[1:]}}})
 			}, true},
+			{"another way out", func(f *fabric) {
+				l := f.node("A").table.Links[0]
+				all := slices.Clone(l.Endpoints)
+				for i := range all {
+					all[i].ByExitInterface = true
+				}
+				f.node("A").Update(path.Table{Links: []path.Link{{Node: l.Node, Endpoints: all}}})
+			}, true},
 			{"node closed", func(f *fabric) { _ = f.node("A").Close() }, false},
 		} {
 			t.Run(phase.name+", "+stop.name, func(t *testing.T) {

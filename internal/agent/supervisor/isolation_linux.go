@@ -44,7 +44,7 @@ import (
 //	  chain space_accept {
 //	    per slot and family with egress: iifname tp-spaceN oifname <exit> meta nfproto <family>
 //	              ct original saddr <the slot's transit address> accept
-//	    per slot and dial: iifname tp-spaceN oifname <uplink> daddr A meta l4proto <proto> th dport P
+//	    per slot and dial: iifname tp-spaceN oifname <uplink or exit> daddr A meta l4proto <proto> th dport P
 //	              ct original saddr <the slot's transit address> accept
 //	    drop }
 //	  chain input { hook input priority filter;
@@ -65,8 +65,8 @@ import (
 //	  chain input { hook input priority filter; iifname tp-space* drop }
 //	}
 //
-// <exit> is what the members leave by, <uplink> what the spaces' dials do: the same
-// interface without Options.EgressInterface. With it, the routes that bring each
+// <exit> is what the members leave by, and the dials that must
+// (Dial.ByExitInterface), <uplink> what the spaces' other dials do: the same interface without Options.EgressInterface. With it, the routes that bring each
 // packet to its own are routeExit's, and these accepts hold whatever the routes say.
 // The maxseg rule keeps the segments a site sends within the exit's MTU, which is
 // often below the site's own; what a member sends is cut by the ICMP errors the root
@@ -325,15 +325,16 @@ func (r *rules) addSpaceAccept(st tableState) {
 					ctOriginal(st.unbound, expr.CtKeySRC, a), accept())...)
 			}
 		}
-		if st.uplink == "" {
-			continue
-		}
 		for _, d := range sr.dials {
+			out := d.wayOut(st.uplink, st.exit)
+			if out == "" {
+				continue
+			}
 			a := sr.src[0]
 			if !d.Address.Addr().Unmap().Is4() {
 				a = sr.src[1]
 			}
-			r.add(r.spaceAccept, all(linkExact(expr.MetaKeyIIFNAME, sr.link), linkExact(expr.MetaKeyOIFNAME, st.uplink),
+			r.add(r.spaceAccept, all(linkExact(expr.MetaKeyIIFNAME, sr.link), linkExact(expr.MetaKeyOIFNAME, out),
 				dialMatch(d), ctOriginal(st.unbound, expr.CtKeySRC, a), accept())...)
 		}
 	}
