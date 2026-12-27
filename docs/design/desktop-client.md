@@ -15,7 +15,7 @@ When the entry in use belongs to another space, the tray labels it **`owned by <
 What a member sees and picks (owner, 2026-12-27). The Mac comes first (TP-049), then Windows, then Linux; each with its system's own controls.
 
 - **An eye in the menu bar:** open when connected, crossed out when not, red with an exclamation mark when no server answers, orange while the kill switch is off (red wins), a spinner for a pupil while connecting, an hourglass while an admin decides on a joining. It moves only when something changes.
-- **A menu and one window.** The window has the mode, the exit, the split tunnel, the connections with their transports, the kill switch, allow-LAN and connect-at-start. Kinds of split tunnel thinkpol can't do yet are shown and can't be used.
+- **A menu and one window.** The window has the mode, the exit, the split tunnel, the connections with their transports, the kill switch, allow-LAN and connect-at-start. Kinds of split tunnel thinkpol can't do yet are shown and can't be used. Under the servers, the connections list each device while a link to it is open; there is nothing to pick for one.
 - **Mode:** Tunnel or LAN. In LAN only the space's own machines go through thinkpol; the exit, the split tunnel and the kill switch don't apply.
 - **Exit:** a member picks among those the admin offers to that machine, and sees no other.
 - **Transports, per server:** *automatic* (the space's order), the member's own order, or *off*.
