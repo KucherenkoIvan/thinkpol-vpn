@@ -40,3 +40,4 @@ In the command and in the app a member picks an order of their own, Automatic an
 
 ## Log
 - 2026-12-27 created in in-progress; owner: agent-link-picker, branch: tp-390-pick-the-transports
+- 2026-12-27 in-progress → review — built in the service, the command and the Mac app, and reviewed once by two reviewers. Fixed after it: in mode network, what only a server that was off leads to went out past the tunnel; its exit was shown as working. The ticket's "list" is called an order, as a list is a set of addresses. `make lint`, `make test` and the lab tests for picks, chains, exits, p2p, the local API and mode network pass on ab9c3e7e; the full lab was not run. The app was tried only against a stand-in of the service
