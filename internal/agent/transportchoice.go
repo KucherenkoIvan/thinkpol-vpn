@@ -17,8 +17,8 @@ type TransportChoice struct {
 
 type transportChoices map[netmap.NodeID]TransportChoice
 
-// entryLinks are the links of s to servers. Those to other devices, which may sleep, are
-// not the member's to pick.
+// entryLinks are the links of s to entry nodes. Those to other members' nodes, which may
+// sleep, are not the member's to pick.
 func entryLinks(s netmap.Section) []netmap.Link {
 	asleep := sleepers(s)
 	return slices.DeleteFunc(slices.Clone(s.Links), func(l netmap.Link) bool { return slices.Contains(asleep, path.NodeID(l.Peer)) })

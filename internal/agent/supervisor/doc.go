@@ -439,7 +439,7 @@
 // Whatever fails authentication, is stale or replayed, or authenticates as
 // a space no longer served goes to the listener's camouflage, and never
 // reaches a worker. On a node with ingress off,
-// dataplane.AcceptedInbound keeps only other servers' links, so a
+// dataplane.AcceptedInbound keeps only the links that need none, so a
 // device's credential is unauthenticated there and gets the camouflage,
 // whatever inbound links the section lists. A datagram listener's
 // camouflage is its [Listener.Camouflage], nil dropping it
