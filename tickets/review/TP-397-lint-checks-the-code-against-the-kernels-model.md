@@ -31,6 +31,8 @@ branch: tp-397-lint-checks-the-model
 ## Won't handle
 - Drawing the boards: that tool stays where it is.
 - Rust, and the admin app's page.
+- A value of the domain with an unexported `id` is taken for an entity, and an adapter that makes a domain error only to read its code for one that makes an error. Both are rare, and a comment lets them through.
+- What the checker can't see stands in go-kernel's `docs/guides/archcheck.md`: mostly a domain error or an aggregate's state that goes through a helper function.
 
 ## Done when
 The checker and go-kernel's template service pass without an exception, `make lint` runs the check in both repositories, and a broken rule of each sort fails it.
@@ -38,3 +40,4 @@ The checker and go-kernel's template service pass without an exception, `make li
 ## Log
 - 2026-12-27 created in backlog
 - 2026-12-27 in progress: branch tp-397-lint-checks-the-model here, krn-007-archcheck in go-kernel
+- 2026-12-27 to review: go-kernel archcheck/v0.1.0 is released and pinned here; the admin app gets the pin after TP-398
