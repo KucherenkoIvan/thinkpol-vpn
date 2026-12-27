@@ -40,25 +40,7 @@ func TestMachinesMeetWithoutTheirServers(t *testing.T) {
 	goneServer(t, l)
 	sent := l.Node(elsewhere).Capture(t, "")
 	moved := time.Now()
-	dev.MustExec(t, "ip", "route", "replace", "default", "via", l.Node(elsewhere).IPv4(lab.NetDevices).String())
-	own := dev.Capture(t, "")
-	for time.Since(moved) < 33*time.Second {
-		if _, err := execRead(dev, 5*time.Second, "ping", "-c", "1", "-W", "1", site.String()); err == nil {
-			break
-		}
-	}
-	if time.Since(moved) > 30*time.Second { // DEBUG
-		for _, p := range own.Stop() {
-			t.Log("dev", p)
-		}
-		for _, p := range sent.Stop() {
-			t.Log("elsewhere", p)
-		}
-		out, _ := execRead(dev, 5*time.Second, "sh", "-c", "ip rule; ip route; nft list ruleset")
-		t.Log(out)
-		out, _ = execRead(l.Node(elsewhere), 5*time.Second, "sh", "-c", "ip rule; ip route; ip a; nft list ruleset; sysctl net.ipv4.ip_forward")
-		t.Log(out)
-	}
+	moves(t, l)
 	reaches(t, dev, site, 30*time.Second)
 	t.Logf("server-2 is reached %v after the move", time.Since(moved))
 	for _, came := range []string{"nostr", "stun"} {
@@ -108,7 +90,7 @@ func TestNobodyOutsideTheSpaceIsAsked(t *testing.T) {
 	came := inet.Capture(t, "tcp port 443 or udp port 3478")
 	meetingSpace(t, l, "")
 	goneServer(t, l)
-	dev.MustExec(t, "ip", "route", "replace", "default", "via", l.Node(elsewhere).IPv4(lab.NetDevices).String())
+	moves(t, l)
 	lost := func(st nodeStatus) error {
 		if activeLink("p2p")(st) == nil {
 			return errors.New("still linked")
@@ -145,6 +127,13 @@ func meetingSpace(t *testing.T, l *lab.Lab, more string) []*lab.Process {
 	up := []*lab.Process{startUp(t, home), startUp(t, dev)}
 	waitStatusFor(t, dev, 2*time.Minute, nil, mapApplied(version), activeLink("p2p"), health("ok"))
 	return up
+}
+
+// moves puts device-a behind the other router.
+func moves(t *testing.T, l *lab.Lab) {
+	t.Helper()
+	dev := l.Node(lab.DeviceA)
+	dev.MustExec(t, "ip", "route", "replace", "default", "via", l.Node(elsewhere).IPv4(lab.NetDevices).String(), "dev", dev.Interface(lab.NetDevices))
 }
 
 func goneServer(t *testing.T, l *lab.Lab) {

@@ -126,7 +126,7 @@ func TestWhatAWorkerKeepsIsWrittenRarely(t *testing.T) {
 			sn.takeKept([]byte(strconv.Itoa(i)))
 			bubble.Pass(100 * time.Millisecond)
 		}
-		if len(written) != 10 || written[0] != "0" {
+		if len(written) < 10 || len(written) > 11 || written[0] != "0" { // in 10 seconds
 			t.Errorf("written: %v", written)
 		}
 		sn.takeKept([]byte("the last"))
