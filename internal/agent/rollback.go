@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 )
 
@@ -113,7 +114,7 @@ func readNextStart(cfg Config) nextStart {
 	switch {
 	case cfg.ClosedOff():
 		return nextStart{closedOff: true}
-	case isolationMismatch(false, st.Section):
+	case !domain.Fits(false, st.Section):
 		return nextStart{idle: true}
 	case d.Mode == routetable.ModeLAN:
 		return nextStart{lan: true}

@@ -72,10 +72,9 @@ func (n *Node) leaveHost() error {
 	if len(left) > 0 {
 		return &HostNotRestoredError{Left: left}
 	}
-	// Nothing puts it back as the node ends, a toggle stored meanwhile included.
-	n.ks = killSwitchKeeper{log: n.ks.log}
-	n.quit = true
-	return nil
+	err := n.conn.Quit()
+	logRefused(n.logs.Logger, err)
+	return err
 }
 
 // Quit ends the service; a joining goes on at the next start.

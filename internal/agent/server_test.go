@@ -18,6 +18,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/ipc"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/logring"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/supervisor"
@@ -149,21 +150,10 @@ func runServerSpacesIn(t *testing.T, s *testSpace, sup *fakeSupervisor, seedDir 
 	_, reg := memoryRegistry(t)
 	r := &runningServer{sup: sup, log: logring.New(1 << 20), maps: make(chan []byte, 1), done: make(chan error, 1)}
 	m := s.verified(t, 1)
-	section, err := openSection(m, s.a)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, edit := range edits {
-		edit(&section)
-	}
 	ss := &serverSpaces{
 		sup: sup, reg: reg, trust: s.trust(), retryAfter: testRetry,
 		log: slog.New(slog.NewTextHandler(r.log, nil)), report: &r.report,
-		follow: mapFollower{
-			log:  slog.New(slog.NewTextHandler(r.log, nil)),
-			keys: s.a, report: &r.report, cur: m, section: section,
-			removedMsg: serverRemovedMsg, closedOff: true, allowed: everything,
-		},
+		keys: s.a, allowed: everything, membership: membershipOf(t, m, s.a, true, everything, edits...), conn: domain.NewConnection(true, false),
 	}
 	ss.seedDir = seedDir
 	if tweak != nil {
@@ -297,7 +287,7 @@ func TestTheWorkerConfigCarriesTheLinksSettings(t *testing.T) {
 	if !reflect.DeepEqual(dp.LinkOptions, links) {
 		t.Fatalf("the worker's data plane's link options %+v", dp.LinkOptions)
 	}
-	r := &runner{dp: dp, follow: mapFollower{cur: s.verified(t, 1)}}
+	r := &runner{dp: dp}
 	got := r.engineConfig(startPorts{}, nil).Path
 	if !reflect.DeepEqual(got.Links, links) || got.RedialInterval != time.Minute {
 		t.Fatalf("the engine's link options %+v, redial interval %v", got.Links, got.RedialInterval)
@@ -557,13 +547,8 @@ func TestServerStopsTheSpaceWhileRemoved(t *testing.T) {
 		if sp, ls, _ := sup.last(); len(sp) != 0 || len(ls) != 0 {
 			t.Fatalf("still serving %+v on %+v", sp, ls)
 		}
-		r.maps <- s.buildWithout(t, 3, s.a)
-		soon(t, func() bool { _, _, n := sup.last(); return n == 3 })
-		if c := strings.Count(r.log.String(), "removed from space"); c != 1 {
-			t.Fatalf("%d removal messages", c)
-		}
-		r.maps <- s.build(t, 4)
-		heard.are(t, Event{EventRemovedFromSpace, 2}, Event{EventBackInSpace, 4})
+		r.maps <- s.build(t, 3)
+		heard.are(t, Event{EventRemovedFromSpace, 2}, Event{EventBackInSpace, 3})
 		soon(t, func() bool { sp, _, _ := sup.last(); return len(sp) == 1 })
 	})
 }
@@ -578,8 +563,7 @@ func TestRejoiningTheSpaceLogsTheRefusedUpstreamsAgain(t *testing.T) {
 		r := runServerSpacesIn(t, s, sup, "", func(ss *serverSpaces) {
 			ss.dns = true
 			ss.dnsUpstreams = []netip.AddrPort{netip.MustParseAddrPort("192.168.1.53:53")}
-			ss.follow.section.Node.Egress = true
-		})
+		}, func(sec *netmap.Section) { sec.Node.Egress = true })
 		soon(t, func() bool { _, _, n := sup.last(); return n == 1 })
 		if n := strings.Count(r.log.String(), "refuses the upstream"); n != 1 {
 			t.Fatalf("the refused upstream was logged %d times, want once", n)
@@ -633,7 +617,7 @@ func TestServeSpace(t *testing.T) {
 		n := newRunningNode()
 		t.Cleanup(n.stop)
 		_, reg := memoryRegistry(t)
-		base := n.dataPlane(reg, NodeKeys{}, nil)
+		base := n.dataPlane(t, reg, NodeKeys{}, nil)
 		done := make(chan error, 1)
 		go func() {
 			done <- serveSpace(slog.New(slog.NewTextHandler(n.log, &slog.HandlerOptions{Level: slog.LevelDebug})), base)(n.ctx, sess.Session)
@@ -718,7 +702,7 @@ func TestServeSpace(t *testing.T) {
 			n := newRunningNode()
 			_, reg := memoryRegistry(t)
 			asked := false
-			base := n.dataPlane(reg, NodeKeys{}, nil)
+			base := n.dataPlane(t, reg, NodeKeys{}, nil)
 			base.tuning.dnsPort = 5353
 			base.Device.SystemUpstreams = func([]netip.Addr) ([]netip.Addr, error) {
 				asked = true
@@ -766,7 +750,7 @@ func TestServeSpace(t *testing.T) {
 		sess.config <- config(1, x.address)
 		n := newRunningNode()
 		_, reg := memoryRegistry(t)
-		base := n.dataPlane(reg, NodeKeys{}, nil)
+		base := n.dataPlane(t, reg, NodeKeys{}, nil)
 		base.tuning.dnsPort, base.tuning.dnsListen = freePort(t), netip.MustParseAddr("127.0.0.1")
 		running := make(chan struct{}, 1)
 		base.events = func(Event) { running <- struct{}{} }

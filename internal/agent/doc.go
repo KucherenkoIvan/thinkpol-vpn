@@ -212,30 +212,22 @@
 // -isolation over it. A node that starts removed from its space runs the same way,
 // and no newer map changes it.
 //
-// What the map asks of the node has to fit that ([isolationMismatch]). A node that
-// doesn't run closed off runs no section with relay, egress or listeners, which
-// would open the map's public listeners and pass on others' traffic on a member's
-// machine; one that runs closed off runs none with LAN or tunnel on. Such a node is
-// handled like a removed one: no listener, link, relay or egress, and the host's
-// network left alone (no TUN, route, resolver configuration or firewall, not
-// even a crashed run's clean-up). The agent stays up
-// following the space's maps, the local API answers, Status has IsolationMismatch
-// (health problem isolation_mismatch), and the log says what to change in
-// config.json. A newer map that stops fitting stops the data plane the same way;
-// one that fits again starts it.
+// What a map makes of the node, one it doesn't fit included, is package domain's to say.
+// While the node is out of its map, the agent runs no listener, link, relay or egress,
+// follows the space's maps, and answers on the local API. A mismatch shows in Status
+// (IsolationMismatch, health problem isolation_mismatch), and the log says what to change
+// in config.json.
 //
 // Failing closed costs this: a member's machine that crashed while connected and
 // comes back on a map that asks what needs a closed off node keeps what the crashed
-// run left (its resolver configuration, the route table's rules, its kill
-// switch) until a map fits again, or `thinkpol rollback`
-// ([Rollback]) or `thinkpol service uninstall` clears the host
-// ([Platform.ClearHost]) while no agent runs. `thinkpol disconnect` and
+// run left: its kill switch until another map comes, its resolver configuration and the
+// route table's rules until one fits. `thinkpol rollback` ([Rollback]) or
+// `thinkpol service uninstall` clears the host ([Platform.ClearHost]) while no agent
+// runs. `thinkpol disconnect` and
 // `thinkpol kill-switch off` in that state clear none of it: the
 // disconnect reports success (the connection down, as asked, the host
 // left alone); a kill switch toggle is stored and refused as not applied
-// ([KillSwitchNotEnforcedError], `not_applied`), as is one set while a
-// node that waited removed from its space then gets such a map: its
-// status says not_applied from then on, whatever it enforced before. A
+// ([KillSwitchNotEnforcedError], `not_applied`). A
 // mismatch is told to no subscriber: no event says it starts or ends
 // (nothing subscribes in production yet), only Status and the log.
 //
@@ -257,9 +249,7 @@
 // SIGHUP; what it reads goes to the node latest-wins. The node takes it
 // only through [netmap.Map.Next]: valid, signed by the space and newer
 // than the map it has; otherwise it keeps running on the current one.
-// A node that runs closed off, one that doesn't and one waiting while removed all take maps
-// through the same follower, so what a newer map means can't drift
-// between them. The map is all a node takes: it never asks the admin app.
+// The map is all a node takes: it never asks the admin app.
 //
 // A newer map that a peer handed over (package blobs, "Maps") takes the same
 // way: mapWatcher.save checks it against the newest map known and replaces the
@@ -270,38 +260,20 @@
 // what the space didn't sign ends the worker. A node that can't write the file
 // logs it and keeps its map.
 //
-// A valid newer map without a section for the node means it was removed
-// from the space. The data plane stops (on a server, the space's worker
-// and listeners), the agent stays up and idle following the space's maps,
-// and the data plane starts again when a later map includes the node. A
-// node that finds itself removed when it starts (its map, valid, has no
-// section for it) starts the same way, idle, rather than failing and being
-// restarted over and over by its service manager.
-//
 // # A device's connection
 //
-// A device's connection is one state with its transitions (connection), the
-// [Tunnel] its [Status] shows: stopped (down on purpose, still following the
-// space's maps), starting, running, removed (meant to be up while its map has
-// no section for the node) and retrying (meant to be up, but a start failed:
-// it starts again after [RetryAfter], on a newer map, or on a Connect). A
-// move its state can't make is refused, logged as a bug, and leaves it
-// where it was. Running says nothing of whether an entry node answers:
-// [Status.Reach] does.
+// Package domain has its states and what leads between them; [Status] shows them. A move
+// its state can't make is logged as a bug. A failed start is retried after [RetryAfter].
 //
 // [Node.Connect] and [Node.Disconnect] (the local API's) bring a device's
 // data plane up and down while the service keeps running and following its
 // space's maps. Connect starts it at once on the current map and returns
-// once it is up, or with the step it failed at (a [*StartError]); out of
-// its space, it comes up once a map includes the node again. -connect=false
+// once it is up, or with the step it failed at (a [*StartError]). -connect=false
 // starts a device stopped, which then needs the
 // local API to connect. A server serves its spaces whenever it runs and
-// refuses both ([ErrClosedOff]). Its tunnel reads starting until its
-// first serve of the map has ended, then serving if at least one of the
-// map's listeners serves (or it lists none), any other failed being
-// retried ([Status.Retrying], health degraded); with every listener
-// failed, or out of its space, it reads retrying
-// or removed (health down). A listener serves once the worker of
+// refuses both ([ErrClosedOff]). It serves if at least one of the
+// map's listeners does (or it lists none), any other failed being
+// retried ([Status.Retrying], health degraded). A listener serves once the worker of
 // each space it may be routed to is routed to and knows it, or after the
 // supervisor's StopTimeout, when a worker not routed to yet reads not
 // ready (health down: worker_down). A later map shows its version once its
@@ -376,10 +348,8 @@
 // The member's rules for addresses ([Node.SetAddressRules]) go the same way. So
 // does the mode ([Node.SetMode]: what `up` takes from config.json's
 // mode, over which the member chooses), but a data plane that is up goes down
-// and comes back for it, as nothing of it is built to change mode: the
-// connection stays meant up, and the kill switch is put in place first,
-// whatever its toggle, and is as meant again once the new one runs or failed to
-// start. A failed start is retried in the new mode.
+// and comes back for it, as nothing of it is built to change mode, with the kill switch
+// put in place first.
 //
 // What the member chose ([PreferencesFile], docs/design/configuration.md
 // "preferences.pb") is written only by the service, atomically, when a member of
@@ -390,27 +360,12 @@
 //
 // A device's kill switch ([KillSwitch], the host's: package firewall) is
 // kept by the goroutine that runs the node, never by the route table: it
-// outlives a disconnect, a stop and a crash. It is in place when the
-// toggle is on (the member's, else config.json's default), and,
-// the toggle off, with split tunnel "off" or "domestic-direct"
-// while the connection is meant up (connecting, connected, retrying,
-// removed), unless config.json opts out (fail_closed_after_crash): the
-// crash posture, so a crash leaves it. Otherwise it is removed, and
-// always on a device in mode lan
-// ([DeviceSettings.Mode] [routetable.ModeLAN]): there it
-// would refuse everything outside the overlay, which the OS routes (another
-// VPN), so the toggle is only kept. Its rules
-// ([firewall.KillSwitchRules]) are the down shape (the endpoints the
-// device's links can dial, none while removed, and with the local network allowed
-// the subnets it sends direct ([rules.Local]'s LocalNetwork, and
-// [firewall.LocalNetworkScoped]), but no DNS to them, an entry node there included (on
-// Linux the links' sockets pass by their mark before the refusals; on
-// macOS an entry node whose transport is on port 53 or 853 is spared), as
-// the OS is back on its own resolvers, a router that forwards lookups in
-// the clear; owner, 2026-11-12) or, while the data plane is up, the connected
-// one: the TUN, and the direct destinations and upstreams the route
-// table exempts (routetable.GuardFor of the last Want) on top, and with
-// the local network allowed all of it, DNS included.
+// outlives a disconnect, a stop and a crash. When it is in place and what goes past it is
+// package domain's; the agent brings it the endpoints the device's links can dial and the
+// subnets it sends direct ([rules.Local]'s LocalNetwork, and
+// [firewall.LocalNetworkScoped]), and puts it as [firewall.KillSwitchRules]: with the
+// data plane up, the TUN, and the direct destinations and upstreams the route table
+// exempts (routetable.GuardFor of the last Want) on top.
 //
 // When: at start, before connecting and before the resolver configuration a
 // crash left is put back (a crashed or stopped run's rules are narrowed to
@@ -430,9 +385,8 @@
 // tunnel ([Node.Connect], [Node.Disconnect], [Node.SetSplitTunnel]) also
 // return only once the kill switch followed them, so the Status a caller
 // reads then (and the CLI prints) is the kill switch after the change, a
-// failed apply or remove included; their error doesn't say it. A stop is no
-// deliberate disconnect: the node returning leaves the down shape in place
-// if it was meant up or the toggle is on, as a crash would, and warns so
+// failed apply or remove included; their error doesn't say it. The node returning leaves
+// the kill switch that holds, narrowed as without a data plane, and warns so
 // ([KillSwitchStopNote]) whenever rules are in place, an apply that put them
 // there but failed ([firewall.ErrKillSwitchInPlace]) included. Only a
 // deliberate disconnect with the toggle off (or no crash posture), a start
@@ -623,7 +577,7 @@
 //   - On a server, the supervisor's nftables tables and the forwarding it
 //     turned on, recorded in /run/thinkpol (package supervisor).
 //
-//archcheck:ports-only until its rules move to internal/agent/domain with TP-384 and TP-385, and its use cases with TP-404
+//archcheck:ports-only until the rest of its rules move to internal/agent/domain with TP-385, and its use cases with TP-404
 //archcheck:ignore logic-imports-adapter until TP-386 its ports speak the supervisor's and the firewall's types
 //archcheck:ignore port-bound-outside-root until TP-386 it makes the transports and what p2p needs itself
 //archcheck:ignore logic-reaches-host until the space's folder gets an adapter with TP-385, plugins and the crash trace with TP-406; starting a worker is all system calls

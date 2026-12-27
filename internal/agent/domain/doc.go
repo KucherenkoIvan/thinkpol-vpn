@@ -1,0 +1,64 @@
+// Package domain holds the rules of what a node is in its space and how it is
+// connected. It knows no file, network, clock or log: callers bring it maps and tell it
+// what happened, it says what to do ([Step]) and records what is worth telling
+// ([Event]).
+//
+// # Membership
+//
+// The newest map of the space makes of the node one of three things ([Membership]):
+//
+//   - it has a section that the node runs, cut to what the node's config.json allows
+//     (what is cut is rejected);
+//   - it has a section that asks for what the node doesn't do as it runs, a mismatch
+//     ([Fits]): a member's machine would open the map's public listeners and pass on
+//     others' traffic. How a node runs is its own, and no map changes it;
+//   - it has no section for the node: it is removed.
+//
+// In the last two the node is out: it runs nothing of the map, idles, and follows the
+// space's maps until one has a place for it again. No older map brings it back.
+//
+// A node that is out still keeps its machine's network as it means it, the kill switch
+// first. The one exception is a member's machine that starts on a mismatch: it leaves
+// a crashed run's kill switch as found until another map comes, and the rest of what
+// that run left until a map fits.
+//
+// # The connection
+//
+// One table for every node. A device moves by all of it; a closed off node is always
+// meant to be up, is never asked to connect or disconnect, and serves instead of runs.
+// "Refused" is a bug in the caller ([InvalidMoveError]); "-" changes nothing. Until both
+// loops are one (TP-404), a closed off node whose retry is due applies its map in place.
+//
+//	             stopped    starting   running    removed    retrying   serving
+//	connect      starting   refused    -          -          starting   refused
+//	 while out   removed    refused    -          -          removed    refused
+//	disconnect   -          refused    stopped    stopped    stopped    refused
+//	map fits     -          refused    apply      starting   starting   apply
+//	map is out   -          removed    removed    removed    removed    removed
+//	retry due    -          -          apply      -          starting   -
+//	mode changed -          -          starting   -          starting   -
+//	started      refused    running    refused    refused    refused    refused
+//	start failed refused    see below  refused    refused    refused    refused
+//	served       refused    serving    refused    -          serving    serving
+//	 nothing     refused    retrying   refused    -          retrying   retrying
+//	quit         -          refused    refused    refused    refused    refused
+//	node ends    stopped    stopped    stopped    stopped    stopped    stopped
+//
+// A failed start is retried, unless it is the member's own Connect from stopped: that one
+// is told, and leaves the device stopped. The node's first start ends the node.
+//
+// Every state but stopped is meant up. A stop is no disconnect: the node ends meant up,
+// and a restart in the same boot connects again ([StartsConnected]). A quit is a
+// disconnect whose end is final.
+//
+// # What may leave
+//
+// The kill switch holds ([Connection.Holds]) while its toggle is on, connected or not;
+// with the toggle off, on a device whose split tunnel isn't the space's, while the
+// connection is meant up (the crash posture), unless config.json opts out; and, whatever
+// was chosen, from a change of mode until its start ended. Otherwise a device in mode
+// lan has none: it would refuse everything outside the overlay, which the OS routes.
+// After a quit nothing holds.
+//
+// What goes past it is [Connection.MayLeave].
+package domain

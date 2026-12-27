@@ -15,6 +15,7 @@ import (
 
 	wgtun "golang.zx2c4.com/wireguard/tun"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/bubble"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/firewall"
@@ -24,93 +25,32 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/lists"
 )
 
-// The kill switch is in place while its toggle is on, or under the crash
-// posture (split tunnel off or domestic-direct) while the connection is meant
-// up, unless opted out; its rules are the entries, the direct
-// destinations and the TUN while connected, and the local network, where it is allowed.
-func TestKillSwitchSettingsDecide(t *testing.T) {
-	for _, c := range []struct {
-		name    string
-		s       killSwitchSettings
-		meantUp bool
-		want    bool
-	}{
-		{"off", killSwitchSettings{failClosed: true}, true, false},
-		{"on, down on purpose", killSwitchSettings{on: true}, false, true},
-		{"off, meant up", killSwitchSettings{failClosed: true, splitTunnel: rules.SplitTunnelOff}, true, true},
-		{"domestic-direct, meant up", killSwitchSettings{failClosed: true, splitTunnel: rules.SplitTunnelDomesticDirect}, true, true},
-		{"off, disconnected", killSwitchSettings{failClosed: true, splitTunnel: rules.SplitTunnelOff}, false, false},
-		{"off, opted out", killSwitchSettings{splitTunnel: rules.SplitTunnelOff}, true, false},
-		{"space, meant up", killSwitchSettings{failClosed: true, splitTunnel: rules.SplitTunnelSpace}, true, false},
-	} {
-		if got := c.s.active(c.meantUp); got != c.want {
-			t.Errorf("%s: active %v, want %v", c.name, got, c.want)
-		}
-	}
-
-	entry := dataplane.DialedEndpoint{Address: netip.MustParseAddrPort("203.0.113.50:443")}
+// What may leave reaches the host's kill switch whole: the tunnel with what the route
+// table exempts once connected, and multicast of link-local and site-local scope only,
+// mDNS and SSDP, not what may be routed beyond the local network.
+func TestTheHostsKillSwitchGetsWhatMayLeave(t *testing.T) {
+	c := domain.NewConnection(true, false)
 	direct := mustSet(t, "198.51.100.0/24", "2001:db8:d0::/48")
-	up := &routetable.Exempt{TUN: "thinkpol0", Mark: routetable.Mark, Direct: direct, Upstreams: []netip.AddrPort{netip.MustParseAddrPort("192.0.2.53:53")}}
-	down := killSwitchSettings{}.rules(killSwitchView{endpoints: []dataplane.DialedEndpoint{entry}})
-	if down.TUN != "" || down.Mark != routetable.Mark || !down.Allow.Equal(mustSet(t, "203.0.113.50/32")) || down.Upstreams != nil {
-		t.Errorf("down shape %+v %v", down, down.Allow.Prefixes())
+	v := killSwitchView{
+		connected: &routetable.Exempt{Direct: direct, Upstreams: []netip.AddrPort{netip.MustParseAddrPort("192.0.2.53:53")}}, tun: "thinkpol0",
+		endpoints: []dataplane.DialedEndpoint{{Address: netip.MustParseAddrPort("203.0.113.50:443")}}, learned: make([]firewall.LearnedWay, 1),
 	}
-	lan := []netip.Prefix{netip.MustParsePrefix("192.168.1.0/24"), netip.MustParsePrefix("fd00::/64")}
-	conn := killSwitchSettings{allowLocalNetwork: true}.rules(killSwitchView{endpoints: []dataplane.DialedEndpoint{entry}, connected: up, tun: "thinkpol0", localNetwork: lan})
+	if r := v.rules(c, domain.KillSwitchSettings{}); r.TUN != "" || r.Mark != routetable.Mark || !r.Allow.Equal(mustSet(t, "203.0.113.50/32")) || r.Direct != nil || r.Upstreams != nil || r.Learned != nil {
+		t.Errorf("starting: %+v", r)
+	}
+	if err := c.Started(); err != nil {
+		t.Fatal(err)
+	}
+	r := v.rules(c, domain.KillSwitchSettings{AllowLocalNetwork: true})
+	if r.TUN != "thinkpol0" || !r.Direct.Equal(direct) || len(r.Upstreams) != 1 || len(r.Learned) != 1 {
+		t.Errorf("connected: %+v", r)
+	}
 	for a, want := range map[string]bool{
-		"203.0.113.50": true, "192.168.1.3": true, "fd00::3": true, "fe80::1": true, "ff02::fb": true,
-		"192.168.2.3": false, "10.1.2.3": false, "fd00:0:0:1::3": false, "169.254.1.1": true,
-	} {
-		if got := conn.Allow.Contains(netip.MustParseAddr(a)); got != want {
-			t.Errorf("the connected shape with the local network allowed lets %s out: %v, want %v", a, got, want)
-		}
-	}
-	if !conn.Direct.Equal(direct) || conn.Allow.Contains(netip.MustParseAddr("198.51.100.7")) {
-		t.Errorf("the direct destinations aren't the connected shape's Direct alone: %v, %v", conn.Direct.Prefixes(), conn.Allow.Prefixes())
-	}
-	if conn.Allow.Contains(netip.MustParseAddr("203.0.113.7")) || conn.TUN != "thinkpol0" || len(conn.Upstreams) != 1 {
-		t.Errorf("connected shape %+v %v", conn, conn.Allow.Prefixes())
-	}
-	// Multicast of link-local and site-local scope only: mDNS and SSDP,
-	// not what may be routed beyond the local network.
-	for a, want := range map[string]bool{
-		"224.0.0.251": true, "239.255.255.250": true, "255.255.255.255": true, "ff02::fb": true, "ff02::c": true, "ff05::c": true,
+		"fe80::1": true, "169.254.1.1": true, "224.0.0.251": true, "239.255.255.250": true, "255.255.255.255": true, "ff02::fb": true, "ff05::c": true,
 		"224.0.1.1": false, "233.252.0.1": false, "239.1.2.3": false, "ff0e::1": false, "ff08::1": false, "ff15::1": false,
 	} {
-		if got := conn.Allow.Contains(netip.MustParseAddr(a)); got != want {
+		if got := r.Allow.Contains(netip.MustParseAddr(a)); got != want {
 			t.Errorf("allow_local_network lets %s out: %v, want %v", a, got, want)
-		}
-	}
-	if !conn.NoDNS.IsEmpty() || !down.NoDNS.IsEmpty() {
-		t.Errorf("DNS refused connected (%v) or down without the local network allowed (%v)", conn.NoDNS.Prefixes(), down.NoDNS.Prefixes())
-	}
-	// Down with the local network allowed, DNS to the local network is refused, an entry on it that
-	// is also the local network's resolver included: on Linux its link's sockets
-	// pass by their mark anyway; on macOS (no mark) only an entry whose
-	// transport is on a DNS port is spared, or its link couldn't come up.
-	lanEntries := []dataplane.DialedEndpoint{
-		entry,
-		{Address: netip.MustParseAddrPort("192.168.1.10:443")}, // and the local network's resolver
-		{Address: netip.MustParseAddrPort("192.168.1.20:53")},
-		{Address: netip.MustParseAddrPort("[fd00::853]:853")},
-	}
-	for _, c := range []struct {
-		os     string
-		marked bool
-		spared []string
-	}{{"linux", true, nil}, {"darwin", false, []string{"192.168.1.20", "fd00::853"}}} {
-		downLAN := killSwitchSettings{allowLocalNetwork: true, marked: c.marked}.rules(killSwitchView{endpoints: lanEntries, localNetwork: lan})
-		for _, a := range []string{"192.168.1.11", "fe80::1", "fd00::53", "192.168.1.10", "192.168.1.20", "fd00::853"} {
-			want := !slices.Contains(c.spared, a)
-			if got := downLAN.NoDNS.Contains(netip.MustParseAddr(a)); got != want {
-				t.Errorf("%s, down with the local network allowed: DNS to %s refused %v, want %v", c.os, a, got, want)
-			}
-		}
-		if downLAN.NoDNS.Contains(entry.Address.Addr()) {
-			t.Errorf("%s: the NoDNS set reaches beyond the local network: %v", c.os, downLAN.NoDNS.Prefixes())
-		}
-		if !downLAN.Allow.Contains(netip.MustParseAddr("192.168.1.10")) || downLAN.Allow.Contains(netip.MustParseAddr("10.1.2.3")) {
-			t.Errorf("%s: down with the local network allowed lets out %v", c.os, downLAN.Allow.Prefixes())
 		}
 	}
 }
@@ -216,7 +156,8 @@ func TestTheKillSwitchFollowsItsToggle(t *testing.T) {
 
 // Under the off preset with the toggle off, the kill switch is in
 // place while the connection is meant up, so a crash or a stop leaves it
-// (in the down shape for a stop); a deliberate disconnect removes it.
+// (in the down shape for a stop), removed from the space too, with no entry
+// node to let out then; a deliberate disconnect removes it.
 // Opted out, it never goes in.
 func TestTheCrashPostureHoldsWhileMeantUp(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
@@ -240,6 +181,11 @@ func TestTheCrashPostureHoldsWhileMeantUp(t *testing.T) {
 			t.Fatal(err)
 		}
 		inPlace(t, host, "connected")
+		b.maps <- s.buildWithout(t, 2, s.b)
+		b.tunnel(t, ConnectionRemoved)
+		if r := inPlace(t, host, "down"); !r.Allow.IsEmpty() {
+			t.Errorf("removed, it lets out %v", r.Allow.Prefixes())
+		}
 		b.stop()
 		select {
 		case <-b.done:
@@ -261,6 +207,38 @@ func TestTheCrashPostureHoldsWhileMeantUp(t *testing.T) {
 		if st := o.node.Status().KillSwitch; out.rules() != nil || st.Active {
 			t.Errorf("opted out, the kill switch went in: %+v", st)
 		}
+	})
+}
+
+// A Connect that fails leaves the device down on purpose, a start nobody asked for
+// that fails is tried again: only the second still fails closed.
+func TestTheCrashPostureFollowsAFailedStart(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := newTestSpace(t)
+		_, reg := memoryRegistry(t)
+		startNode(t, reg, s.a, s.verified(t, 1))
+		host := &memKillSwitches{}
+		b := startDevice(t, s, reg, false, withKillSwitch(host, nil), withSplitTunnel(rules.SplitTunnelOff))
+		b.failTUN <- struct{}{}
+		if err := b.node.Connect(t.Context()); !errors.As(err, new(*StartError)) {
+			t.Fatalf("got %v, want a StartError", err)
+		}
+		if st := b.node.Status(); st.Connection != ConnectionStopped || st.KillSwitch.Active || host.rules() != nil {
+			t.Fatalf("after a failed Connect: %s, %+v, %+v", st.Connection, st.KillSwitch, host.rules())
+		}
+		if err := b.node.Connect(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		b.maps <- s.buildWithout(t, 2, s.b)
+		b.tunnel(t, ConnectionRemoved)
+		b.failTUN <- struct{}{}
+		b.maps <- s.build(t, 3)
+		st := b.tunnel(t, ConnectionRetrying)
+		if r := inPlace(t, host, "down"); !st.KillSwitch.Active || !r.Allow.Contains(s.listen.Addr()) {
+			t.Fatalf("retrying: %+v, lets out %v", st.KillSwitch, r.Allow.Prefixes())
+		}
+		b.tunnel(t, ConnectionRunning)
+		inPlace(t, host, "connected")
 	})
 }
 
@@ -570,7 +548,7 @@ func TestAKillSwitchInPlaceButFailingIsRetriedAtTheTick(t *testing.T) {
 		if ks.applies != applies {
 			t.Fatalf("at %v: %d applies, want %d", at, ks.applies, applies)
 		}
-		if st := k.status(killSwitchSettings{on: true}, true); st.Enforced != enforced || !enforced && st.Error != KillSwitchApplyFailed {
+		if st := k.status(domain.KillSwitchSettings{On: true}, true); st.Enforced != enforced || !enforced && st.Error != KillSwitchApplyFailed {
 			t.Fatalf("at %v: status %+v, want enforced %v", at, st, enforced)
 		}
 	}
@@ -605,7 +583,7 @@ func TestAKillSwitchInPlaceButFailingIsRetriedAtTheTick(t *testing.T) {
 	stepDue(5*every+every/4, r2, 11, false, true) // the stop's or a toggle's
 	clock = time.Unix(1_000_000, 0).Add(5*every + every/3)
 	k.keep(context.Background(), false, r2, false) // off
-	if st := k.status(killSwitchSettings{}, false); !st.Enforced {
+	if st := k.status(domain.KillSwitchSettings{}, false); !st.Enforced {
 		t.Fatalf("off: status %+v, want enforced", st)
 	}
 	step(5*every+every/2, r2, 12, false) // on again, the same rules, within the hold
@@ -624,7 +602,7 @@ func TestARemovedKillSwitchIsClosedOnce(t *testing.T) {
 		if ks.closes != 1 {
 			t.Fatalf("off %d (due %v): %d Closes, want 1", i, due, ks.closes)
 		}
-		if st := k.status(killSwitchSettings{}, false); !st.Enforced {
+		if st := k.status(domain.KillSwitchSettings{}, false); !st.Enforced {
 			t.Fatalf("off %d: status %+v, want enforced", i, st)
 		}
 	}
@@ -691,80 +669,59 @@ func TestAToggleSaysWhetherTheKillSwitchIsEnforced(t *testing.T) {
 	})
 }
 
-// A device removed from its space enforces its kill switch while it
-// waits; once a newer map makes it a server, the host is left alone, so
-// a toggle is refused as not applied instead of trusting what the kill
-// switch was before. A map that makes it a device again enforces the
-// toggle stored meanwhile.
-func TestAToggleWhileTheMapMakesADeviceAServerIsNotApplied(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		s := newTestSpace(t)
-		_, reg := memoryRegistry(t)
-		host := &memKillSwitches{}
-		b := startDevice(t, s, reg, false, withKillSwitch(host, nil), deviceOpt{prepare: func(c *Config, _ *Platform) {
-			writeFile(t, c.MapPath(), s.buildWithout(t, 1, s.b), 0o600)
-		}})
-		ctx := context.Background()
-		soon(t, func() bool { return b.node.Status().Removed })
-		if err := b.node.SetKillSwitch(ctx, true); err != nil {
-			t.Fatalf("on while removed: %v", err)
-		}
-		inPlace(t, host, "down")
+// A device that already took its machine's network keeps enforcing its kill switch on a
+// map that asks it to serve, whether it ran before or waited without a section, and
+// follows the toggle: only one started on such a map leaves the machine alone, until
+// another map comes.
+func TestTheKillSwitchOnAMapThatAsksADeviceToServe(t *testing.T) {
+	for name, tc := range map[string]struct {
+		first func(*testing.T, *testSpace) []byte
+		left  bool
+	}{
+		"ran before":        {first: func(t *testing.T, s *testSpace) []byte { return s.build(t, 1) }},
+		"waited without it": {first: func(t *testing.T, s *testSpace) []byte { return s.buildWithout(t, 1, s.b) }},
+		"started on it":     {first: func(t *testing.T, s *testSpace) []byte { return s.buildBoth(t, 1, bRelays) }, left: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				s := newTestSpace(t)
+				_, reg := memoryRegistry(t)
+				startNode(t, reg, s.a, s.verified(t, 1))
+				host := &memKillSwitches{}
+				host.put(&firewall.KillSwitchRules{TUN: "thinkpol0", Mark: routetable.Mark}) // a crashed run's
+				b := startDevice(t, s, reg, false, withKillSwitch(host, nil), deviceOpt{prepare: func(c *Config, _ *Platform) {
+					writeFile(t, c.MapPath(), tc.first(t, s), 0o600)
+				}})
+				b.maps <- s.buildBoth(t, 2, bRelays)
+				soon(t, func() bool { st := b.node.Status(); return st.MapVersion == 2 && st.IsolationMismatch })
+				for _, on := range []bool{true, false, true} {
+					err := b.node.SetKillSwitch(t.Context(), on)
+					st, r := b.node.Status().KillSwitch, host.rules()
+					if tc.left {
+						var ne *KillSwitchNotEnforcedError
+						if !errors.As(err, &ne) || ne.Reason != KillSwitchNotApplied || st.On != on || st.Enforced || st.Error != KillSwitchNotApplied || r == nil || r.TUN == "" {
+							t.Fatalf("%s: %v, status %+v, on the host %+v; want the crashed run's left", onOff(on), err, st, r)
+						}
+						continue
+					}
+					if err != nil || st.On != on || !st.Enforced || (r != nil) != on || r != nil && (r.TUN != "" || !r.Allow.IsEmpty()) {
+						t.Fatalf("%s: %v, status %+v, on the host %+v; want it followed", onOff(on), err, st, r)
+					}
+				}
 
-		b.maps <- s.buildBoth(t, 2, bRelays)
-		soon(t, func() bool { return b.node.Status().IsolationMismatch })
-		for _, on := range []bool{false, true, false} {
-			err := b.node.SetKillSwitch(ctx, on)
-			var ne *KillSwitchNotEnforcedError
-			if !errors.As(err, &ne) || ne.Reason != KillSwitchNotApplied {
-				t.Fatalf("%s while mismatched: %v, want %s", onOff(on), err, KillSwitchNotApplied)
-			}
-			if st := b.node.Status().KillSwitch; st.On != on || st.Enforced || st.Error != KillSwitchNotApplied {
-				t.Fatalf("status after %s: %+v, want not applied", onOff(on), st)
-			}
-		}
-		if host.rules() == nil {
-			t.Fatal("the mismatched node touched the host's kill switch")
-		}
-
-		b.maps <- s.build(t, 3)
-		inPlace(t, host, "none")
-		soon(t, func() bool { st := b.node.Status().KillSwitch; return st.Enforced && st.Error == "" && !st.On })
-	})
-}
-
-// A map that moves a waiting device into or out of mismatch brings the
-// kill switch's status along with it, not at the next re-apply
-// (killSwitchReapply): Status never shows the mismatch and a kill switch
-// status from before it together.
-func TestTheKillSwitchStatusFollowsAMismatchAtOnce(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		s := newTestSpace(t)
-		_, reg := memoryRegistry(t)
-		host := &memKillSwitches{}
-		b := startDevice(t, s, reg, false, withKillSwitch(host, nil), deviceOpt{prepare: func(c *Config, _ *Platform) {
-			writeFile(t, c.MapPath(), s.buildWithout(t, 1, s.b), 0o600)
-		}})
-		ctx := context.Background()
-		soon(t, func() bool { return b.node.Status().Removed })
-		if err := b.node.SetKillSwitch(ctx, true); err != nil {
-			t.Fatalf("on while removed: %v", err)
-		}
-		inPlace(t, host, "down")
-
-		b.maps <- s.buildBoth(t, 2, bRelays)
-		soon(t, func() bool { return b.node.Status().IsolationMismatch })
-		if st := b.node.Status().KillSwitch; st.Enforced || st.Error != KillSwitchNotApplied {
-			t.Fatalf("made a server: kill switch %+v, want not applied", st)
-		}
-
-		b.maps <- s.buildWithout(t, 3, s.b)
-		soon(t, func() bool { st := b.node.Status(); return st.Removed && !st.IsolationMismatch })
-		if st := b.node.Status().KillSwitch; !st.Enforced || st.Error != "" || !st.On {
-			t.Fatalf("removed again: kill switch %+v, want on and enforced", st)
-		}
-		inPlace(t, host, "down")
-	})
+				b.maps <- s.buildWithout(t, 3, s.b)
+				soon(t, func() bool { return b.node.Status().Removed })
+				if st, r := b.node.Status().KillSwitch, host.rules(); !st.On || !st.Enforced || r == nil || r.TUN != "" || !r.Allow.IsEmpty() {
+					t.Fatalf("removed: status %+v, on the host %+v", st, r)
+				}
+				b.maps <- s.build(t, 4)
+				soon(t, func() bool { return b.node.Status().MapVersion == 4 })
+				if r := inPlace(t, host, "down"); !r.Allow.Contains(s.listen.Addr()) {
+					t.Fatalf("back on its map it lets out %v", r.Allow.Prefixes())
+				}
+			})
+		})
+	}
 }
 
 // countingKillSwitch counts its Applies, keeps the direct timeout set
@@ -914,7 +871,7 @@ func TestAStopWarnsWhileRulesAreInPlace(t *testing.T) {
 			k.keep(context.Background(), want, r, false)
 		}
 		if errors.Is(k.failed, firewall.ErrKillSwitchInPlace) {
-			if st := k.status(killSwitchSettings{on: true}, true); st.Enforced || st.Error != KillSwitchApplyFailed {
+			if st := k.status(domain.KillSwitchSettings{On: true}, true); st.Enforced || st.Error != KillSwitchApplyFailed {
 				t.Errorf("%s: status %+v, want apply_failed", c.name, st)
 			}
 		}

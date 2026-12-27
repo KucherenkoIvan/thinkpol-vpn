@@ -191,7 +191,7 @@ Connect-on-boot is the member's toggle (`thinkpol connect-on-boot on|off`, local
 | Surface | Behaviour |
 |---|---|
 | `config.json` `mode` or `isolation`, flags `-mode`, `-isolation` | `mode` is `tunnel` (the default under `-no-config`) or `lan`; `isolation` stands in its place on a node that runs closed off (TP-395). The map never picks how a node runs (PRD A4). Any other value exits 78 |
-| a section with relay, egress or a listener on a node without `isolation`, or with LAN or tunnel on one with it | runs nothing of the map: no listener, link, relay or egress, and the host's network is left alone; status shows `isolation_mismatch`, and the log says what to change in `config.json`. A new map that asks a running node for it stops its data plane the same way |
+| a section with relay, egress or a listener on a node without `isolation`, or with LAN or tunnel on one with it | runs nothing of the map: no listener, link, relay or egress, and a node that starts so leaves the host's network alone; status shows `isolation_mismatch`, and the log says what to change in `config.json`. A new map that asks a running node for it stops its data plane, and its kill switch stays as chosen |
 | `service install` | a node in a space without a `config.json` is refused (78), unless `config init`'s flags are given, with which it writes one first (TP-311) |
 
 

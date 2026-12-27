@@ -140,4 +140,5 @@
 // keys ([ErrKeysChanged]).
 //
 //archcheck:ports-only tpol-admin imports it too
+//archcheck:domain-may-import what a node is in its space is read from its map, whose types have no adapter in them
 package netmap

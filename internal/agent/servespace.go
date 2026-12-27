@@ -9,6 +9,7 @@ import (
 	"slices"
 	"sync/atomic"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/ipc"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/supervisor"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/worker"
@@ -66,7 +67,10 @@ func serveSpace(log *slog.Logger, base DataPlane) worker.Serve {
 		go followPrograms(ctx, s.Programs, attachedPrograms{reg}, log)
 
 		dp := workerDataPlane(base, first, log, seeds, s.HandMap, ways)
-		dp.Map, dp.Maps, dp.Registry = m, maps, reg
+		if dp.membership, err = newMembership(m, first.Keys, true, first.Allowed); err != nil {
+			return err
+		}
+		dp.Maps, dp.Registry = maps, reg
 		dp.Inbound = programInbound{SharedInbound(ctx, reg, s.Listeners), reg}
 		dp.dnsUpstreams = ups.changed
 		// The space's own figures only.
@@ -208,12 +212,9 @@ func sharedAttrs(s worker.Session, counters *ipc.SharedCounters) []any {
 func workerDataPlane(base DataPlane, first WorkerConfig, log *slog.Logger, seeds *worker.Seeds, takeMap func([]byte) error, ways *p2pLinks) DataPlane {
 	dp := base
 	dp.Device, dp.RouteTable = nil, false
-	dp.Keys, dp.Allowed = first.Keys, first.Allowed
+	dp.Keys = first.Keys
 	dp.Interface, dp.Log = first.Interface, log
 	dp.LinkOptions, dp.RedialInterval = first.LinkOptions, first.RedialInterval
-	// The worker's namespace forwards and SNATs, and the supervisor's
-	// tables confine it, so a server allowing egress is an exit node here.
-	dp.ClosedOff = true
 	bo := base.tuning.blobOptions
 	bo.Store, bo.Log, bo.Limits.MaxHeld = seedStore{seeds}, log, blobs.ServerMaxHeldSize
 	bo.TakeMap = takeMap
@@ -221,8 +222,7 @@ func workerDataPlane(base DataPlane, first WorkerConfig, log *slog.Logger, seeds
 	dp.p2p = ways
 	dp.Blobs, dp.ServeBlobs = blobs.NewOnNet(bo, base.Namespace.BlobNet), true
 	dp.DNS, dp.DNSUpstreams, dp.egressInterface = first.DNS, first.DNSUpstreams, first.EgressInterface
-	conn := newConnection(true, false) // a worker's: always meant to be up
-	dp.conn = &conn
+	dp.conn = domain.NewConnection(true, false) // a worker's: always meant to be up
 	return dp
 }
 

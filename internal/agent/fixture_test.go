@@ -16,6 +16,7 @@ import (
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/memory"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/trusteddir/trusteddirtest"
 	"github.com/KucherenkoIvan/thinkpol-vpn/lists"
@@ -102,6 +103,24 @@ func (s *testSpace) sections() (a, b netmap.Section) {
 	b.SpaceName = s.deviceSpaceName
 	a.Node.Egress = s.serverEgress
 	return a, b
+}
+
+// member is what m makes of keys' node; edits change the section m gives it, and no
+// later map's.
+func membershipOf(t *testing.T, m *netmap.Map, keys NodeKeys, closedOff bool, allowed Allowed, edits ...func(*netmap.Section)) *domain.Membership {
+	t.Helper()
+	mem, err := domain.NewMembership(m, keys.Map, keys.ID, closedOff, func(sec netmap.Section) (netmap.Section, []Rejected) {
+		sec, left := allowed.narrow(sec)
+		for _, edit := range edits {
+			edit(&sec)
+		}
+		edits = nil
+		return sec, left
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return mem
 }
 
 // bRelays asks of b what only a node that runs closed off does.
