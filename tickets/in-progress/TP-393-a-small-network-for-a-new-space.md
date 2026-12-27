@@ -22,14 +22,15 @@ A space that names no IPv4 network takes all of `100.64.0.0/10`, the range inter
 - A space with more machines than a /24 holds names a bigger network in its spec, as today.
 
 ## Won't handle
-- A space that has a map with addresses from the whole range and names no network: it names `100.64.0.0/10` in its spec, or its machines get new addresses.
+- A space that has a map with addresses from the whole range and names no network: it names `100.64.0.0/10` in its spec and builds a map, or its machines get new addresses. Until then every build, and every join link, is refused with that advice.
+- A space whose last map has a node with a fixed `ipv4` and names no network: the admin app and the link commands refuse to open it until its spec names one and `tpol-admin map build` ran.
 
 ## Done when
 A new space made by `tpol-admin` has a /24 of its own, two spaces have different ones, a spec's `ipv4` still wins, and the error for a full network says how to get a bigger one.
 
 ## Notes
 - A node's fixed `ipv4` needs the space's network in the spec, as a fixed `ipv6` does.
-- The last address of a network is never given out: in a /24 it is the broadcast address.
+- The last address of a network is assigned to nobody: in a /24 it is the broadcast address. A fixed one may still be it.
 - The lab's maps whose addresses the tests know name `100.64.0.0/10`, so that the lab can move to a `tpol-admin` with this.
 
 ## Log

@@ -17,7 +17,7 @@ go-kernel 0.24 has what this repo wrote for itself: gRPC's log goes through slog
 
 ## Decisions
 - The owner, 2026-12-27: yes, now, before the agent's bigger clean-up.
-- A fatal gRPC error no longer goes to stderr as well: it is in the log, and gRPC itself ends the process with a trace.
+- A fatal gRPC error no longer goes to stderr as well: it is in the log, and gRPC itself ends the process, with status 1 and no trace.
 
 ## Won't handle
 - The other helpers go-kernel got since (assets, rate limits, dead letters): nothing here needs them.
@@ -27,7 +27,7 @@ go-kernel 0.24 has what this repo wrote for itself: gRPC's log goes through slog
 
 ## Notes
 - gRPC's lines in the log carry `library=grpc`, before `component=grpc`.
-- After a fatal error gRPC exits with status 1 and prints no trace, so on a device the reason is lost with the log in memory. grpc-go calls it only for a service registered wrongly, which every start and every test of the local API would hit.
+- On a device the reason of a fatal gRPC error is lost with the log in memory. grpc-go has one only for a service registered wrongly, which every start and every test of the local API would hit.
 
 ## Log
 - 2026-12-27 created in backlog
