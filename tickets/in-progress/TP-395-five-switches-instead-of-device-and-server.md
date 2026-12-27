@@ -50,8 +50,8 @@ No code asks for a node's kind. A space of the same machines behaves as before i
 | What a new `config.json` allows | nothing of ingress, relay and egress; `-allow` lists them | `config init` |
 | Who is an entry node in the status | a node this one has a link to that doesn't sleep | `agent.entryNodes` |
 | Health, `status` and `diag` of a node that serves | `isolation` | `agent/status.go`, `diagnose.go` |
-| Whose link sleeps, who picks entry nodes, whether two nodes talk, who has to answer before a map is cut over; in the admin app also the canvas' two rows, *server* and *device* in the texts, which lines are drawn for whom | **no switch says it.** `devmap.Node.RunsClosedOff`: LAN and tunnel off, and ingress, relay, egress or an endpoint there. So a member's machine whose switches are all off stays a member's | thinkpol-admin's `devmap`, `features/network` |
-| Which exits a node may pick in the admin app; who may be one | tunnel on; egress on | `domain/pull.go`, `edits.go` |
+| Whose link sleeps, who picks entry nodes, whether two nodes talk, who has to answer before a map is cut over; in the admin app also the canvas' two rows, *server* and *device* in the texts, which lines are drawn for whom | **no switch says it.** `devmap.Node.RunsClosedOff`: LAN and tunnel off, and ingress, relay, egress or a listener there. So a member's machine whose switches are all off stays a member's | thinkpol-admin's `devmap`, `features/network` |
+| Which exits a node may pick in the admin app; who may be one | not one that runs closed off (picking an exit turns tunnel on); egress on | `domain/pull.go`, `edits.go` |
 
 - Compared once: every lab map built by the old builder from the old file and by the new one from the new, with the same keys. After the words that changed, the sections are the same, but that a link by `p2p` between two members' machines now says it needs no ingress, which was implied.
 - `lab/devicetest/safety` still says "server" and "device" for its machines: it is frozen, and they are only names there.

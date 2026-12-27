@@ -21,7 +21,8 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// The mode. Its type keeps the name it was stored under.
+// The mode. Its type keeps its old name: with another, buf breaking wants another field
+// number, and the member's stored mode would be lost.
 type RouteScope int32
 
 const (

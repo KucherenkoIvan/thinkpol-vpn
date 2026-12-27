@@ -24,19 +24,19 @@ type Layout struct {
 
 // LayoutOf is for the OS runtime.GOOS names.
 func LayoutOf(goos string, w Want, s netcfg.Survey) Layout {
-	overlayScope := w.Mode == ModeLAN
+	lan := w.Mode == ModeLAN
 	switch {
-	case goos == "windows" && overlayScope:
+	case goos == "windows" && lan:
 		cfg, overlayAhead := adapterRoutes(w, s)
 		return Layout{Config: cfg, OverlayAhead: overlayAhead}
-	case goos == "darwin" && overlayScope:
+	case goos == "darwin" && lan:
 		cfg, overlayAhead := nodeRoutes(w, s)
 		addScoped(&cfg, slices.Concat(w.Bypass, w.Learned), s.Physical, w, s)
 		return Layout{Config: cfg, OverlayAhead: overlayAhead}
 	case goos == "darwin" || goos == "windows":
 		cfg, ahead, overlayAhead := splitRoutes(w, s, goos == "windows")
 		return Layout{Config: cfg, Ahead: ahead, OverlayAhead: overlayAhead}
-	case overlayScope:
+	case lan:
 		return Layout{Config: nodeRouting(w, s), Ahead: rulesAhead(s, PriorityOverlay)}
 	}
 	return Layout{Config: PolicyRouting(w, s), Ahead: rulesAhead(s, PriorityTunnel)}
@@ -387,7 +387,7 @@ func (l *splitLayout) bypassElsewhere() []netip.Addr {
 }
 
 // addScoped adds routes for the sockets bound to a physical interface, the links', the
-// p2p links' and the resolver's: only they use a moded to it (RTF_IFSCOPE), so
+// p2p links' and the resolver's: only they use a route scoped to it (RTF_IFSCOPE), so
 // nothing else goes around the tunnel, or another VPN, to that address. Each is by the
 // first of ways that has it. One that is on-link, by a way without a gateway, needs
 // none: its subnet's route is on the interface already.

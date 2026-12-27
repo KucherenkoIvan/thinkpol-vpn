@@ -27,7 +27,8 @@ message TransportChoice {
   repeated string order = 2;
 }
 
-// The mode. Its type keeps the name it was stored under.
+// The mode. Its type keeps its old name: with another, buf breaking wants another field
+// number, and the member's stored mode would be lost.
 enum RouteScope {
   ROUTE_SCOPE_UNSPECIFIED = 0;
   ROUTE_SCOPE_TUNNEL = 1;

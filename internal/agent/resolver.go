@@ -108,10 +108,10 @@ type dnsGuard struct {
 	err error // pointing the OS failed
 }
 
-func (g *dnsGuard) scope(s routetable.Mode) {
+func (g *dnsGuard) setMode(m routetable.Mode) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	g.supplemental = s == routetable.ModeLAN
+	g.supplemental = m == routetable.ModeLAN
 }
 
 func (g *dnsGuard) set(on bool, sys dns.System, err error) {

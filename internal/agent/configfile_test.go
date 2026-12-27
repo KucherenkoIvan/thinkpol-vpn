@@ -621,7 +621,7 @@ func TestSettingsOfAConfigPath(t *testing.T) {
 		args []string
 		want string
 	}{
-		"no file":                      {Config{ConfigPath: none}, nil, "no " + none + ": write one with `thinkpol config init -config " + none + " -mode tunnel|lan`, or run on the built-in defaults with `thinkpol up -config " + none + " -no-config`"},
+		"no file":                      {Config{ConfigPath: none}, nil, "no " + none + ": write one with `thinkpol config init -config " + none + " -mode tunnel|lan`, with -isolation supervisor|container in place of -mode on a node that only serves, or run on the built-in defaults with `thinkpol up -config " + none + " -no-config`"},
 		"no file, every flag":          {Config{ConfigPath: none}, []string{"-mode", "tunnel", "-transports", "udp"}, "thinkpol config init"},
 		"-no-config beside a file":     {Config{ConfigPath: good, NoConfig: true}, nil, good + " exists"},
 		"-no-config beside a bad file": {Config{ConfigPath: bad, NoConfig: true}, nil, bad + " exists"},
@@ -631,7 +631,7 @@ func TestSettingsOfAConfigPath(t *testing.T) {
 		}
 	}
 	// The service's path goes without saying.
-	if got, want := (noConfigError{DefaultConfigPath}).Error(), "`thinkpol config init -mode tunnel|lan`, or run on the built-in defaults with `thinkpol up -no-config`"; !strings.Contains(got, want) {
+	if got, want := (noConfigError{DefaultConfigPath}).Error(), "`thinkpol config init -mode tunnel|lan`, with -isolation supervisor|container in place of -mode on a node that only serves, or run on the built-in defaults with `thinkpol up -no-config`"; !strings.Contains(got, want) {
 		t.Errorf("no file at the default path: %q, want %q", got, want)
 	}
 }

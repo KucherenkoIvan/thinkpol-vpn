@@ -520,7 +520,7 @@ func TestTheSettingsFollowTheJoinsSwitches(t *testing.T) {
 	for name, tc := range map[string]struct {
 		config             string
 		tunnel, killSwitch bool
-		scope              routetable.Mode
+		mode               routetable.Mode
 		on                 bool
 	}{
 		"the space's machines alone":     {"", false, true, routetable.ModeLAN, false},
@@ -548,8 +548,8 @@ func TestTheSettingsFollowTheJoinsSwitches(t *testing.T) {
 					t.Errorf("asked %+v", r)
 				}
 				s.publish(r)
-				if got := m.joined(s).settings(); got.Mode != tc.scope || got.KillSwitch != tc.on || !got.AllowLocalNetwork {
-					t.Errorf("runs with %+v, want %s, kill switch %v, local-network", got, tc.scope, tc.on)
+				if got := m.joined(s).settings(); got.Mode != tc.mode || got.KillSwitch != tc.on || !got.AllowLocalNetwork {
+					t.Errorf("runs with %+v, want %s, kill switch %v, local-network", got, tc.mode, tc.on)
 				}
 			})
 		})

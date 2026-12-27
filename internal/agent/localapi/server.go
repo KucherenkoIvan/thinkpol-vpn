@@ -34,7 +34,7 @@ type Node interface {
 	SetConnectOnBoot(on bool) error
 	SetKillSwitch(ctx context.Context, on bool) error
 	SetAllowLocalNetwork(ctx context.Context, on bool) error
-	SetMode(ctx context.Context, scope routetable.Mode) error
+	SetMode(ctx context.Context, mode routetable.Mode) error
 	SetAddressRules(ctx context.Context, own []netmap.Rule) error
 	Diagnose(ctx context.Context, host bool) agent.Diagnostics
 	Join(r agent.JoinRequest) (agent.JoinProgress, error)
@@ -349,15 +349,15 @@ func (s *server) SetAllowLocalNetwork(ctx context.Context, req *localapiv1.SetAl
 }
 
 func (s *server) SetMode(ctx context.Context, req *localapiv1.SetModeRequest) (*localapiv1.SetModeResponse, error) {
-	scope := routetable.ModeTunnel
+	mode := routetable.ModeTunnel
 	switch req.GetMode() {
 	case localapiv1.Mode_MODE_TUNNEL:
 	case localapiv1.Mode_MODE_LAN:
-		scope = routetable.ModeLAN
+		mode = routetable.ModeLAN
 	default:
 		return nil, ErrUnknownMode
 	}
-	if err := s.node.SetMode(ctx, scope); err != nil {
+	if err := s.node.SetMode(ctx, mode); err != nil {
 		return nil, nodeError(err)
 	}
 	return &localapiv1.SetModeResponse{Status: s.status()}, nil

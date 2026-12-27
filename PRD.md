@@ -77,7 +77,7 @@ Scale is small on purpose: a handful of servers, up to ~20 devices per space, a 
 
 **Managing the fleet**
 - As an admin, I see the network as a canvas, like Packet Tracer: nodes, links, transports, chains drawn as paths, live health and traffic on top. I edit topology there: drag a link, assign a transport, build a chain.
-- As an admin, I decide per server node whether devices may connect to it (ingress), whether it forwards other nodes' traffic (relay) and whether internet traffic may leave from it (egress). A node that serves others without ingress stays hidden from all that don't (owner, 2026-12-13).
+- As an admin, I decide per node whether other nodes may connect to it (ingress), whether it forwards other nodes' traffic (relay) and whether internet traffic may leave from it (egress). A node with relay or egress on and ingress off stays hidden from nodes with none of the three on (owner, 2026-12-13).
 - As an admin, I see node health, connected devices, traffic rates, transports in use and active routes.
 - As an admin, I remove a member or a lost device, and it loses access everywhere at the next map update.
 - As an admin, I can switch the admin app off; the network keeps working, it just stops changing.
@@ -100,7 +100,7 @@ Milestones as in [Release plan](#release-plan). Priority: **must** for the MVP, 
 | N5 | A server node serves several spaces; each gets its own isolated network stack on the node (addresses, routes, firewall, NAT, keys); no traffic or route crosses spaces | must | M4; the agent is structured for it from M0 |
 | N6 | Spaces sharing a node share its public address and port; the transport's authentication decides which space a connection belongs to | must | M4 |
 | N7 | Bandwidth cap per guest space, set by the node owner; fair share between spaces under load | must | M4 |
-| N8 | Per-node **allow ingress**, **relay** and **allow egress** settings, all off by default and changeable without reinstalling. With ingress off, a node that serves others accepts only nodes that do so too, and only they learn its address; without relay, it forwards no other node's traffic (owner, 2026-12-13) | must | M1 |
+| N8 | Per-node **allow ingress**, **relay** and **allow egress** settings, all off by default and changeable without reinstalling. With ingress off, a node with relay or egress on accepts only nodes with ingress, relay or egress on, and only they learn its address; without relay, it forwards no other node's traffic (owner, 2026-12-13) | must | M1 |
 | N9 | Chains are valid only if the first hop allows ingress and relay, every hop in between relay, and the last egress (for a guest space: as granted); for a hop group, every member. The last hop is one server, never a hop group: when it dies, the chain stops (owner, 2026-12-23) | must | M3 |
 
 ### Egress and routing

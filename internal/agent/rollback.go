@@ -92,9 +92,9 @@ func (r *RollbackReport) err() error {
 // carries nothing then and leaves the host alone. err: the node's settings can't
 // be read, so none of it is known. A machine in no space has a device's zero one.
 type nextStart struct {
-	closedOff, idle, network bool
-	killSwitch               bool
-	err                      error
+	closedOff, idle, lan bool
+	killSwitch           bool
+	err                  error
 }
 
 func readNextStart(cfg Config) nextStart {
@@ -116,7 +116,7 @@ func readNextStart(cfg Config) nextStart {
 	case isolationMismatch(false, st.Section):
 		return nextStart{idle: true}
 	case d.Mode == routetable.ModeLAN:
-		return nextStart{network: true}
+		return nextStart{lan: true}
 	}
 	return nextStart{killSwitch: d.KillSwitch}
 }
@@ -156,7 +156,7 @@ func (r *RollbackReport) recordLine() string {
 		return "recorded: disconnected, as this boot's connect choice; a node that runs closed off doesn't read it"
 	case r.RecordErr != nil:
 		line := fmt.Sprintf("NOT RECORDED: this boot's connect choice: %v; a service's next start in this boot may connect", r.RecordErr)
-		if r.next.network || r.next.idle {
+		if r.next.lan || r.next.idle {
 			return line
 		}
 		return line + " and put the kill switch back"
@@ -183,7 +183,7 @@ func (r *RollbackReport) directLine() string {
 			"its toggle is on (`thinkpol kill-switch off` once the agent runs)"
 	}
 	why := "the kill switch's toggle is off"
-	if r.next.network {
+	if r.next.lan {
 		why = "mode lan has no kill switch"
 	}
 	return direct + ", and stays so at a service's next start in this boot: " + why

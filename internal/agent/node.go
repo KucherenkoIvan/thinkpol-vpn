@@ -268,18 +268,18 @@ func (n *Node) SetSplitTunnel(ctx context.Context, splitTunnel string) error {
 // SetMode sets what the device takes into the tunnel. One that is connected
 // has a new data plane when it returns, or a *StartError: the choice is kept, and
 // the start retried.
-func (n *Node) SetMode(ctx context.Context, scope routetable.Mode) error {
+func (n *Node) SetMode(ctx context.Context, mode routetable.Mode) error {
 	if n.closedOff() {
 		return ErrClosedOff
 	}
 	stored := preferencesv1.RouteScope_ROUTE_SCOPE_LAN
-	if scope == routetable.ModeTunnel {
+	if mode == routetable.ModeTunnel {
 		stored = preferencesv1.RouteScope_ROUTE_SCOPE_TUNNEL
 		if !n.report.hasExit() {
 			return ErrNoExit
 		}
 	}
-	return ignoreUnavailable(n.choose(ctx, netmap.NodeID{}, func(p *preferencesv1.Preferences) { p.Mode = &stored }, "mode", scope))
+	return ignoreUnavailable(n.choose(ctx, netmap.NodeID{}, func(p *preferencesv1.Preferences) { p.Mode = &stored }, "mode", mode))
 }
 
 // SetAddressRules replaces the member's own rules: cidr ones, to Direct, Block or

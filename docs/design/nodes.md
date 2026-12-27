@@ -21,7 +21,7 @@ They are five equal switches, shown as one list (owner, 2026-12-27). Ingress, re
 - **A hidden node:** one that relays or lets traffic out, with ingress off, is linked only to nodes with ingress, relay or egress on, and only those learn its address.
 - **`p2p` between two nodes that talk to each other** needs no ingress: nothing passes through for others.
 - **A node with LAN and tunnel off can run closed off,** in a container or with a worker for each space. `isolation` in its `config.json` says so, not the map ([server agent](server-agent.md)).
-- **Who dials:** the node without a public address dials the one with it, and of two with one, the one listed first. By `p2p` between two without, the one with ingress off dials the one with it on, and of two alike the one listed first.
+- **Who dials:** the node without a public address dials the one with it, and of two with one, the one listed first. By `p2p` between two without, the one with ingress off dials the one with it on, and of two alike a member's machine dials one that runs closed off, else the one listed first dials.
 
 ## What can't run yet
 

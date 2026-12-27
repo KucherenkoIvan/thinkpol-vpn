@@ -376,10 +376,10 @@
 // The member's rules for addresses ([Node.SetAddressRules]) go the same way. So
 // does the mode ([Node.SetMode]: what `up` takes from config.json's
 // mode, over which the member chooses), but a data plane that is up goes down
-// and comes back for it, as nothing of it is built to change scope: the
+// and comes back for it, as nothing of it is built to change mode: the
 // connection stays meant up, and the kill switch is put in place first,
 // whatever its toggle, and is as meant again once the new one runs or failed to
-// start. A failed start is retried in the new scope.
+// start. A failed start is retried in the new mode.
 //
 // What the member chose ([PreferencesFile], docs/design/configuration.md
 // "preferences.pb") is written only by the service, atomically, when a member of

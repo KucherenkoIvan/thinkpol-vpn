@@ -108,7 +108,7 @@ $ thinkpol up -mode bogus -log-level loud
 thinkpol up: /etc/thinkpol/config.json: flag -mode: "bogus": want tunnel, lan
 flag -log-level: "loud": want debug, info, warn, error
 $ thinkpol up
-thinkpol up: no /etc/thinkpol/config.json: write one with `thinkpol config init -mode tunnel|lan`, or run on the built-in defaults with `thinkpol up -no-config`
+thinkpol up: no /etc/thinkpol/config.json: write one with `thinkpol config init -mode tunnel|lan`, with -isolation supervisor|container in place of -mode on a node that only serves, or run on the built-in defaults with `thinkpol up -no-config`
 ```
 
 So do `a device that starts disconnected needs the local API to connect: set an API socket` and `API socket %q: want an absolute path`.
@@ -699,12 +699,12 @@ recorded: disconnected, as this boot's connect choice: a service's next start in
 the host has no tunnel: traffic goes direct, and stays so at a service's next start in this boot: the kill switch's toggle is off
 ```
 
-`none left` means none of that part is on the host now, whether or not the dead agent left any of it. A server's part prints an `undid: …` line for each thing it undid, as uninstall's. The last line depends on the node's settings: with the toggle on, ``the host has no tunnel: traffic goes direct until a service's next start in this boot puts the kill switch back, in the down shape: its toggle is on (`thinkpol kill-switch off` once the agent runs)``; on a server, `recorded: …; a server's start doesn't read it` and `… traffic goes direct until a service's next start runs the server again`; in mode `lan`, `…: mode lan has no kill switch`; on a node without `isolation` whose map asks for what needs it, `…; a service's next start carries nothing: the map asks for what only a node that runs closed off does, and config.json has no "isolation"`; settings that can't be read, a missing `config.json` included, say so, and that the toggle decides.
+`none left` means none of that part is on the host now, whether or not the dead agent left any of it. A server's part prints an `undid: …` line for each thing it undid, as uninstall's. The last line depends on the node's settings: with the toggle on, ``the host has no tunnel: traffic goes direct until a service's next start in this boot puts the kill switch back, in the down shape: its toggle is on (`thinkpol kill-switch off` once the agent runs)``; on a node that runs closed off, `recorded: …; a node that runs closed off doesn't read it` and `… traffic goes direct until a service's next start serves the space again`; in mode `lan`, `…: mode lan has no kill switch`; on a node without `isolation` whose map asks for what needs it, `…; a service's next start carries nothing: the map asks for what only a node that runs closed off does, and config.json has no "isolation"`; settings that can't be read, a missing `config.json` included, say so, and that the toggle decides.
 
 Exit codes:
 
 - 0: nothing of a dead agent's is left, and the choice is recorded.
-- 1: a part failed: it prints `LEFT: <part>: <error>` instead of `none left`, the last line is missing, and the error is ``part of what a dead agent left is still on the host (above): fix what failed and run `thinkpol rollback` again``. Or, on a device, the record failed: `NOT RECORDED: this boot's connect choice: <error>; a service's next start in this boot may connect and put the kill switch back` (without the kill switch where it never comes back: network mode, or a server whose `config.json` says a device), with ``this boot's connect choice wasn't recorded (above): a service's next start in this boot may connect; fix what failed and run `thinkpol rollback` again``. A human looks at what failed.
+- 1: a part failed: it prints `LEFT: <part>: <error>` instead of `none left`, the last line is missing, and the error is ``part of what a dead agent left is still on the host (above): fix what failed and run `thinkpol rollback` again``. Or, on a device, the record failed: `NOT RECORDED: this boot's connect choice: <error>; a service's next start in this boot may connect and put the kill switch back` (without the kill switch where it never comes back: mode `lan`, or a node without `isolation` whose map needs it), with ``this boot's connect choice wasn't recorded (above): a service's next start in this boot may connect; fix what failed and run `thinkpol rollback` again``. A human looks at what failed.
 - 75 (EX_TEMPFAIL): refused, nothing touched, nothing on stdout; the error ends with the host lock's own, naming the lock file; stop the service (or wait for the install, uninstall or rollback) and run it again:
 
 ```

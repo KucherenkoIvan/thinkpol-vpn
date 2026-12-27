@@ -282,7 +282,7 @@ const tunMTU = 1420
 
 // start fails with a *StartError, having undone what it set up, last first.
 func (r *runner) start(ctx context.Context) error {
-	r.guard.scope(r.dp.Mode)
+	r.guard.setMode(r.dp.Mode)
 	r.followLocalNetwork()
 	var undo undoStack
 	ports, err := r.openPorts(&undo)
@@ -414,13 +414,13 @@ func (r *runner) engineConfig(p startPorts, resolver *dns.Server) dataplane.Engi
 	}
 	cfg.Path.Links, cfg.Path.RedialInterval = r.dp.LinkOptions, r.dp.RedialInterval
 	if p.ifc != nil {
-		cfg.Interface = overlayInterface{c: p.ifc, scope: r.dp.Mode}
+		cfg.Interface = overlayInterface{c: p.ifc, mode: r.dp.Mode}
 	}
 	if p.routes != nil {
 		cfg.RouteTable = p.routes
 	}
 	if resolver != nil {
-		cfg.DNS = dnsResolver{s: resolver, listen: r.dp.tuning.dnsListen, scope: r.dp.Mode}
+		cfg.DNS = dnsResolver{s: resolver, listen: r.dp.tuning.dnsListen, mode: r.dp.Mode}
 	}
 	if b := r.dp.Blobs; b != nil {
 		cfg.Path.OnUp = b.AskAgain
@@ -622,7 +622,7 @@ func (r *runner) takeRules(ctx context.Context, req rulesRequest) error {
 	r.dp.Rules, r.dp.Transports = s.Rules, s.Transports
 	switch {
 	case s.Mode != r.dp.Mode:
-		err = r.changeScope(ctx, s.Mode)
+		err = r.changeMode(ctx, s.Mode)
 	case r.engine == nil:
 	case req.entry != (netmap.NodeID{}):
 		r.apply(ctx, req.entry) // logged, retried and in the status
@@ -641,13 +641,13 @@ func (r *runner) takeRules(ctx context.Context, req rulesRequest) error {
 	return err
 }
 
-// changeScope brings a data plane that is meant up down and up again. The kill
+// changeMode brings a data plane that is meant up down and up again. The kill
 // switch, whatever its toggle, refuses everything meanwhile: with the tunnel's
 // routes gone, traffic for the space's machines too would leave in the clear.
-// After a start that fails it is as meant for the new scope.
-func (r *runner) changeScope(ctx context.Context, scope routetable.Mode) error {
+// After a start that fails it is as meant for the new mode.
+func (r *runner) changeMode(ctx context.Context, mode routetable.Mode) error {
 	if r.conn.stopped() || r.follow.out() {
-		r.dp.Mode = scope
+		r.dp.Mode = mode
 		return nil
 	}
 	if r.dp.killSwitch != nil {
@@ -659,7 +659,7 @@ func (r *runner) changeScope(ctx context.Context, scope routetable.Mode) error {
 	}
 	r.stop()
 	r.updateBlobs()
-	r.dp.Mode = scope
+	r.dp.Mode = mode
 	return r.startResumed(ctx)
 }
 

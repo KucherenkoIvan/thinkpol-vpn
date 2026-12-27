@@ -25,7 +25,7 @@ Hop groups, chains and rule sets live in the controller with their invariants en
 - [ ] the controller sets a custom rule for one device, and only that device's part of the map carries it (lab)
 
 ## Notes
-- **From TP-013 (ingress/egress):** topology policy works with `NodeSettings.AllowIngress`/`AllowEgress` (servers only, both off by default). Turning ingress off removes every link between the server and devices from both sides of the map (Build refuses anything else); devices then reach that server only through relays that allow ingress. Never leave device links on an ingress-off server for the node to filter: a node on an older reader would keep admitting them.
+- **From TP-013 (ingress/egress):** topology policy works with `NodeSettings.Ingress`/`Egress` (servers only, both off by default). Turning ingress off removes every link between the server and devices from both sides of the map (Build refuses anything else); devices then reach that server only through relays that allow ingress. Never leave device links on an ingress-off server for the node to filter: a node on an older reader would keep admitting them.
 - **Defaults from the space** are TP-409 and TP-410 (owner, 2026-12-27). Groups of nodes: not for now (docs/design/configuration.md "Defaults from the space").
 
 ## Log

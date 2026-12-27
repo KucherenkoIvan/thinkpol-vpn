@@ -18,11 +18,11 @@ var (
 	nodeAddrs = []netip.Addr{netip.MustParseAddr("100.64.5.9"), netip.MustParseAddr("100.64.5.10"), netip.MustParseAddr("fd12:3456:789a::9")}
 )
 
-// overlayScope is a ModeLAN Want that also carries what an
+// overlayAlone is a ModeLAN Want that also carries what an
 // all-routes Want would (the space's networks, direct prefixes,
 // endpoints, upstreams): none of it may be laid out, but the endpoints'
 // scoped routes on macOS.
-func overlayScope(t testing.TB, tun string) routetable.Want {
+func overlayAlone(t testing.TB, tun string) routetable.Want {
 	t.Helper()
 	return routetable.Want{Mode: routetable.ModeLAN, TUN: tun, Nodes: slices.Clone(nodeAddrs), IPv6: true,
 		Overlay: spaceNet, Direct: localPlus(t, "203.0.113.0/24"),
@@ -82,12 +82,12 @@ func via(s netcfg.Survey, cfg netcfg.Config, a netip.Addr) string {
 	return best
 }
 
-// Overlay scope on macOS: beside another VPN's full tunnel, only the
+// Mode lan on macOS: beside another VPN's full tunnel, only the
 // space's node addresses go into the utun. The other VPN's subnet around
 // them, its exit and everything else stay its own.
-func TestOverlayScopeOnMacOSRoutesTheNodeAddressesAlone(t *testing.T) {
+func TestModeLANOnMacOSRoutesTheNodeAddressesAlone(t *testing.T) {
 	s := otherVPN()
-	w := overlayScope(t, "utun7")
+	w := overlayAlone(t, "utun7")
 	cfg, overlayAhead := routetable.NodeRoutes(w, s)
 	darwinValid(t, cfg)
 	want := []string{"100.64.5.9/32 dev utun7", "100.64.5.10/32 dev utun7", "fd12:3456:789a::9/128 dev utun7"}
@@ -124,14 +124,14 @@ func TestOverlayScopeOnMacOSRoutesTheNodeAddressesAlone(t *testing.T) {
 // A dead utun never sends a node address to a foreign route: each gets
 // its reject, also under a foreign route that contains it. One a foreign
 // route holds exactly can't be taken: it is left alone and counted.
-func TestOverlayScopeOnMacOSRejectsTheNodesWhileTheTUNIsDown(t *testing.T) {
+func TestModeLANOnMacOSRejectsTheNodesWhileTheTUNIsDown(t *testing.T) {
 	s := otherVPN()
 	s.Routes = append(s.Routes,
 		netcfg.Route{Dst: pfx("100.64.5.0/24"), Gateway: netip.MustParseAddr("192.168.1.1"), Interface: "en0"},  // a DHCP classless route
 		netcfg.Route{Dst: pfx("100.64.5.10/32"), Gateway: netip.MustParseAddr("192.168.1.1"), Interface: "en0"}, // on a node address
 	)
 	s.Held = append(s.Held, pfx("100.64.5.0/24"), pfx("100.64.5.10/32"))
-	w := overlayScope(t, "utun7")
+	w := overlayAlone(t, "utun7")
 	for name, s := range map[string]netcfg.Survey{"up": s, "down": tunDown(s, "utun7")} {
 		cfg, overlayAhead := routetable.NodeRoutes(w, s)
 		darwinValid(t, cfg)
@@ -162,15 +162,15 @@ func TestOverlayScopeOnMacOSRejectsTheNodesWhileTheTUNIsDown(t *testing.T) {
 	}
 }
 
-// Overlay scope on Windows: a route per node address into the TUN, none that
+// Mode lan on Windows: a route per node address into the TUN, none that
 // rejects, and none while it is down. A foreign route to a node's own address
 // stands beside ours, so ours goes in all the same; the survey names it only
 // where it may win, and then it is counted.
-func TestOverlayScopeOnWindowsRoutesTheNodeAddressesAlone(t *testing.T) {
+func TestModeLANOnWindowsRoutesTheNodeAddressesAlone(t *testing.T) {
 	s := netcfg.Survey{Links: []netcfg.Link{{Name: "Ethernet", Up: true}, {Name: "thinkpol", Up: true}, {Name: "other", Up: true}}}
 	ahead := s
 	ahead.Held = []netip.Prefix{pfx("100.64.5.10/32"), pfx("100.64.5.77/32")}
-	w := overlayScope(t, "thinkpol")
+	w := overlayAlone(t, "thinkpol")
 	noIPv6 := w
 	noIPv6.IPv6 = false
 	v4 := []string{"100.64.5.9/32 dev thinkpol", "100.64.5.10/32 dev thinkpol"}
@@ -200,13 +200,13 @@ func TestOverlayScopeOnWindowsRoutesTheNodeAddressesAlone(t *testing.T) {
 	}
 }
 
-// Overlay scope on Linux: one lookup of the tunnel's table, which holds
+// Mode lan on Linux: one lookup of the tunnel's table, which holds
 // the node addresses alone, each with its unreachable route behind, and
 // the same two routes per node address in main. No other rule:
 // everything else, the other VPN's subnet around the nodes included,
 // goes on to main.
-func TestOverlayScopeOnLinuxLooksUpTheNodeAddressesAlone(t *testing.T) {
-	w := overlayScope(t, "thinkpol0")
+func TestModeLANOnLinuxLooksUpTheNodeAddressesAlone(t *testing.T) {
+	w := overlayAlone(t, "thinkpol0")
 	s := up("192.168.1.0/24", "fe80::/64")
 	cfg := routetable.NodeRouting(w, s)
 	if err := cfg.Validate(); err != nil {
@@ -297,8 +297,8 @@ func mainFirst(cfg netcfg.Config, a netip.Addr) string {
 // own table with a default in it (NetBird with an exit node), the node
 // addresses still go into the TUN, or are dropped while it is down; its
 // subnet around them and everything else stay its own.
-func TestOverlayScopeOnLinuxAnswersAheadOfAnotherVPNsRules(t *testing.T) {
-	w := overlayScope(t, "thinkpol0")
+func TestModeLANOnLinuxAnswersAheadOfAnotherVPNsRules(t *testing.T) {
+	w := overlayAlone(t, "thinkpol0")
 	s := up("192.168.1.0/24")
 	s.ForeignRules = []int{105, 110}
 	for name, c := range map[string]struct {
@@ -323,8 +323,8 @@ func TestOverlayScopeOnLinuxAnswersAheadOfAnotherVPNsRules(t *testing.T) {
 // rules ahead of the node addresses' lookup (5299), not those between it
 // and the catch-all it doesn't lay; on macOS nothing but a foreign route
 // on a node address.
-func TestOverlayScopeCountsOnlyWhatComesBeforeTheNodes(t *testing.T) {
-	all := overlayScope(t, "")
+func TestModeLANCountsOnlyWhatComesBeforeTheNodes(t *testing.T) {
+	all := overlayAlone(t, "")
 	all.Mode, all.Nodes = routetable.ModeTunnel, nil
 	if runtime.GOOS == "darwin" {
 		s := otherVPN()
@@ -333,8 +333,8 @@ func TestOverlayScopeCountsOnlyWhatComesBeforeTheNodes(t *testing.T) {
 		if n := routetable.Ahead(all, s); n == 0 {
 			t.Fatalf("all routes: nothing ahead, want the host routes")
 		}
-		if n := routetable.Ahead(overlayScope(t, "utun7"), s); n != 0 {
-			t.Errorf("overlay scope: %d ahead, want none", n)
+		if n := routetable.Ahead(overlayAlone(t, "utun7"), s); n != 0 {
+			t.Errorf("mode lan: %d ahead, want none", n)
 		}
 		return
 	}
@@ -344,15 +344,15 @@ func TestOverlayScopeCountsOnlyWhatComesBeforeTheNodes(t *testing.T) {
 	if n := routetable.Ahead(all, s); n != 3 {
 		t.Errorf("all routes: %d rules ahead, want 3", n)
 	}
-	if n := routetable.Ahead(overlayScope(t, "thinkpol0"), s); n != 2 {
-		t.Errorf("overlay scope: %d rules ahead, want those before 5299 (2)", n)
+	if n := routetable.Ahead(overlayAlone(t, "thinkpol0"), s); n != 2 {
+		t.Errorf("mode lan: %d rules ahead, want those before 5299 (2)", n)
 	}
 }
 
 // A map update that adds a node adds its route: Wants differing in their
-// nodes or scope differ, and the Enforcer applies the new one.
-func TestOverlayScopeFollowsTheNodes(t *testing.T) {
-	a := overlayScope(t, "thinkpol0")
+// nodes or mode differ, and the Enforcer applies the new one.
+func TestModeLANFollowsTheNodes(t *testing.T) {
+	a := overlayAlone(t, "thinkpol0")
 	b := a
 	b.Nodes = append(slices.Clone(a.Nodes), netip.MustParseAddr("100.64.5.11"))
 	if a.Equal(b) || b.Equal(a) {
@@ -361,7 +361,7 @@ func TestOverlayScopeFollowsTheNodes(t *testing.T) {
 	c := a
 	c.Mode = routetable.ModeTunnel
 	if a.Equal(c) {
-		t.Error("an overlay-scope Want equals an all-routes one")
+		t.Error("a mode lan Want equals an all-routes one")
 	}
 	f := &fakeConfigurator{events: make(chan struct{}), survey: up()}
 	e := routetable.Open(f, nil)

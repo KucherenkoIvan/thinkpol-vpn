@@ -239,17 +239,17 @@ func TestTheAddressesBehindARelayThatIsOffStayInTheTunnel(t *testing.T) {
 		s := newTestSpace(t)
 		_, reg := memoryRegistry(t)
 		startNode(t, reg, s.a, s.verified(t, 1))
-		scope := newOverlayScope()
-		b := startDevice(t, s, reg, true, scope.opt())
+		lan := newOverlayAlone()
+		b := startDevice(t, s, reg, true, lan.opt())
 		b.maps <- s.withGone(t, 2)
 		b.applied(t, 2)
 		if err := b.node.SetTransports(context.Background(), gone, TransportChoice{Off: true}); err != nil {
 			t.Fatal(err)
 		}
 		soon(t, func() bool { return len(neighborsOf(b.node.Status())) == 1 })
-		scope.table.mu.Lock()
-		defer scope.table.mu.Unlock()
-		nodes := scope.table.wants[len(scope.table.wants)-1].Nodes
+		lan.table.mu.Lock()
+		defer lan.table.mu.Unlock()
+		nodes := lan.table.wants[len(lan.table.wants)-1].Nodes
 		v4, v6 := overlay(9)
 		if !slices.Contains(nodes, v4) || !slices.Contains(nodes, v6) {
 			t.Errorf("the tunnel takes %v, want %v and %v among them", nodes, v4, v6)

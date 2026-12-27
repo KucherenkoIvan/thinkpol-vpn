@@ -340,9 +340,9 @@ func TestTheRollbackReportSaysWhatIsLeftAndWhatComesNext(t *testing.T) {
 			"undid: the space link tp-space1\nnone left: a server's leftovers\n" + dns + ks +
 				"recorded: disconnected, as this boot's connect choice; a node that runs closed off doesn't read it\n" +
 				direct + " until a service's next start serves the space again\n", nil},
-		{"mode lan", &RollbackReport{Parts: clear, next: nextStart{network: true}}, dns + ks + recorded +
+		{"mode lan", &RollbackReport{Parts: clear, next: nextStart{lan: true}}, dns + ks + recorded +
 			direct + ", and stays so at a service's next start in this boot: mode lan has no kill switch\n", nil},
-		{"mode lan, not recorded", &RollbackReport{Parts: left, RecordErr: readOnly, next: nextStart{network: true}}, dns + "LEFT: the kill switch (the table): nft refused\n" +
+		{"mode lan, not recorded", &RollbackReport{Parts: left, RecordErr: readOnly, next: nextStart{lan: true}}, dns + "LEFT: the kill switch (the table): nft refused\n" +
 			"NOT RECORDED: this boot's connect choice: a read-only /run; a service's next start in this boot may connect\n",
 			[]error{errRollbackLeft, errRollbackNotRecorded}},
 		{"a server configured as a device", &RollbackReport{Parts: clear, next: nextStart{idle: true}}, dns + ks + recorded + direct + idle, nil},
@@ -404,7 +404,7 @@ func TestRollbackReadsTheNextStartFromTheNode(t *testing.T) {
 	}
 	network := withConfig(t, s.nodeDir(t, s.b, 1), `{"mode": "lan", "transports": {"udp": {}}}`)
 	writePreferences(t, located(network), &preferencesv1.Preferences{KillSwitch: proto.Bool(true)})
-	if got := readNextStart(located(network)); got != (nextStart{network: true}) {
+	if got := readNextStart(located(network)); got != (nextStart{lan: true}) {
 		t.Errorf("the member's toggle on in mode lan: %+v", got)
 	}
 	writePreferences(t, located(network), &preferencesv1.Preferences{KillSwitch: proto.Bool(true), Mode: preferencesv1.RouteScope_ROUTE_SCOPE_TUNNEL.Enum()})

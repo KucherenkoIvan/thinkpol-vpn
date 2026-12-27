@@ -205,13 +205,13 @@ func (n *fakeNode) SetKillSwitch(_ context.Context, on bool) error {
 	return n.toggleErr
 }
 
-func (n *fakeNode) SetMode(_ context.Context, scope routetable.Mode) error {
+func (n *fakeNode) SetMode(_ context.Context, mode routetable.Mode) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if n.st.ClosedOff() {
 		return agent.ErrClosedOff
 	}
-	n.st.Mode = scope
+	n.st.Mode = mode
 	return n.toggleErr
 }
 
@@ -421,12 +421,12 @@ func TestTheCLIControlsTheNode(t *testing.T) {
 	if _, err := c.SetSplitTunnel(ctx, "nope"); !errors.Is(err, ErrUnknownSplitTunnel) {
 		t.Fatalf("got %v, want ErrUnknownSplitTunnel", err)
 	}
-	for _, scope := range []localapiv1.Mode{localapiv1.Mode_MODE_LAN, localapiv1.Mode_MODE_TUNNEL} {
-		if st, err := c.SetMode(ctx, scope); err != nil || st.GetMode() != scope {
-			t.Fatalf("mode %s: %v, %v", scope, st, err)
+	for _, mode := range []localapiv1.Mode{localapiv1.Mode_MODE_LAN, localapiv1.Mode_MODE_TUNNEL} {
+		if st, err := c.SetMode(ctx, mode); err != nil || st.GetMode() != mode {
+			t.Fatalf("mode %s: %v, %v", mode, st, err)
 		}
-		if got, err := c.Mode(ctx); err != nil || got != scope {
-			t.Fatalf("the mode is %s (%v), want %s", got, err, scope)
+		if got, err := c.Mode(ctx); err != nil || got != mode {
+			t.Fatalf("the mode is %s (%v), want %s", got, err, mode)
 		}
 	}
 	if _, err := c.SetMode(ctx, 99); !errors.Is(err, ErrUnknownMode) {

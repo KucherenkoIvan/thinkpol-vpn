@@ -82,9 +82,9 @@ func (g *closedGuard) count() int {
 	return g.closes
 }
 
-// overlayScope is device b's view of its route table, TUN configurator
+// overlayAlone is device b's view of its route table, TUN configurator
 // and leak guard, in mode lan.
-type overlayScope struct {
+type overlayAlone struct {
 	table *wantsTable
 	ifc   *addrsConfigurator
 	// stale is the host's guard (a crashed run's); given is the guard
@@ -95,7 +95,7 @@ type overlayScope struct {
 	opened int
 }
 
-func (o *overlayScope) opt() deviceOpt {
+func (o *overlayAlone) opt() deviceOpt {
 	return deviceOpt{prepare: func(c *Config, p *Platform) {
 		c.Defaults.Mode = routetable.ModeLAN
 		p.NewConfigurator = func(netcfg.Owner) (netcfg.Configurator, error) { return o.ifc, nil }
@@ -109,8 +109,8 @@ func (o *overlayScope) opt() deviceOpt {
 	}}
 }
 
-func newOverlayScope() *overlayScope {
-	return &overlayScope{table: &wantsTable{}, ifc: &addrsConfigurator{}, stale: &closedGuard{}}
+func newOverlayAlone() *overlayAlone {
+	return &overlayAlone{table: &wantsTable{}, ifc: &addrsConfigurator{}, stale: &closedGuard{}}
 }
 
 // A device that routes the overlay alone: the route table gets the
@@ -126,19 +126,19 @@ func TestAnOverlayScopeDeviceRoutesTheOtherNodesAlone(t *testing.T) {
 		startNode(t, reg, s.a, s.verified(t, 1))
 		host := &memKillSwitches{}
 		host.put(&firewall.KillSwitchRules{TUN: "thinkpol0", Mark: routetable.Mark, Allow: mustSet(t, "192.0.2.0/24")})
-		scope := newOverlayScope()
+		lan := newOverlayAlone()
 		storedOn := deviceOpt{prepare: func(c *Config, _ *Platform) {
 			writePreferences(t, *c, &preferencesv1.Preferences{KillSwitch: proto.Bool(true)})
 		}}
-		b := startDevice(t, s, reg, true, storedOn, withKillSwitch(host, nil), withSplitTunnel(rules.SplitTunnelOff), scope.opt())
+		b := startDevice(t, s, reg, true, storedOn, withKillSwitch(host, nil), withSplitTunnel(rules.SplitTunnelOff), lan.opt())
 		b.tunnel(t, ConnectionRunning)
 		a4, a6 := overlay(1)
 		b4, b6 := overlay(2)
 		b.ping(t, b4, a4)
 
-		scope.table.mu.Lock()
-		wants := slices.Clone(scope.table.wants)
-		scope.table.mu.Unlock()
+		lan.table.mu.Lock()
+		wants := slices.Clone(lan.table.wants)
+		lan.table.mu.Unlock()
 		if len(wants) == 0 {
 			t.Fatal("the route table was never given a Want")
 		}
@@ -150,16 +150,16 @@ func TestAnOverlayScopeDeviceRoutesTheOtherNodesAlone(t *testing.T) {
 		if got := wants[len(wants)-1].Nodes; !slices.Equal(got, []netip.Addr{a4, a6}) {
 			t.Errorf("nodes %v, want the server's %v", got, []netip.Addr{a4, a6})
 		}
-		if got, want := scope.ifc.last(), []netip.Prefix{netip.PrefixFrom(b4, 32), netip.PrefixFrom(b6, 128)}; !slices.Equal(got, want) {
+		if got, want := lan.ifc.last(), []netip.Prefix{netip.PrefixFrom(b4, 32), netip.PrefixFrom(b6, 128)}; !slices.Equal(got, want) {
 			t.Errorf("the TUN's addresses %v, want host routes %v", got, want)
 		}
-		scope.mu.Lock()
-		given := slices.Clone(scope.given)
-		scope.mu.Unlock()
+		lan.mu.Lock()
+		given := slices.Clone(lan.given)
+		lan.mu.Unlock()
 		if len(given) == 0 || slices.ContainsFunc(given, func(g routetable.Guard) bool { return g != nil }) {
 			t.Errorf("the route table was opened with guards %v, want none", given)
 		}
-		if n := scope.stale.count(); n != len(given) {
+		if n := lan.stale.count(); n != len(given) {
 			t.Errorf("a crashed run's guard removed %d times for %d starts", n, len(given))
 		}
 
@@ -212,7 +212,7 @@ func TestUpstreamSocketsFollowTheMode(t *testing.T) {
 		t.Error("route table, all routes: the upstreams' sockets get no Control")
 	}
 	for name, dp := range map[string]*DataPlane{
-		"overlay scope":  {RouteTable: true, Mode: routetable.ModeLAN},
+		"mode lan":       {RouteTable: true, Mode: routetable.ModeLAN},
 		"no route table": {Mode: routetable.ModeTunnel},
 	} {
 		if dp.upstreamControl() != nil {
@@ -243,21 +243,21 @@ func TestAnOverlayScopeResolvesEveryOtherNameDirect(t *testing.T) {
 		Route:     func(name string) dataplane.NameRoute { return routes[name] },
 		RouteAddr: func(netip.Addr) dataplane.NameRoute { return dataplane.NameRoute{Kind: dataplane.ResolveBlock} },
 	}
-	all := dnsResolver{scope: routetable.ModeTunnel}.config(c)
+	all := dnsResolver{mode: routetable.ModeTunnel}.config(c)
 	if resolveVia(all, "chain.example") != dns.RouteTunnel || resolveVia(all, "block.example") != dns.RouteBlock {
 		t.Fatal("all routes: the rules' routes don't reach the resolver")
 	}
-	d := dnsResolver{scope: routetable.ModeLAN}.config(c)
+	d := dnsResolver{mode: routetable.ModeLAN}.config(c)
 	for _, name := range []string{"chain.example", "block.example", "other.example"} {
 		if got := resolveVia(d, name); got != dns.RouteDirect {
-			t.Errorf("overlay scope: %s resolves %v, want direct", name, got)
+			t.Errorf("mode lan: %s resolves %v, want direct", name, got)
 		}
 	}
 	if d.RouteAddr != nil && d.RouteAddr(netip.MustParseAddr("192.0.2.1")).Kind != dns.RouteDirect {
-		t.Error("overlay scope: an address's reverse name isn't direct")
+		t.Error("mode lan: an address's reverse name isn't direct")
 	}
 	if !slices.Equal(d.Zones, []string{"space.internal"}) {
-		t.Errorf("overlay scope: zones %q, want the space's names still answered", d.Zones)
+		t.Errorf("mode lan: zones %q, want the space's names still answered", d.Zones)
 	}
 }
 
@@ -279,11 +279,11 @@ func TestAnOverlayScopeRaisesNoProblemOfTheRules(t *testing.T) {
 	h = st.Health()
 	for _, p := range rulesProblems {
 		if slices.Contains(h.Problems, p) {
-			t.Errorf("overlay scope: %+v raises %s", h, p)
+			t.Errorf("mode lan: %+v raises %s", h, p)
 		}
 	}
 	if h.Level == HealthDown {
-		t.Errorf("overlay scope: %+v, down for an exit it doesn't use", h)
+		t.Errorf("mode lan: %+v, down for an exit it doesn't use", h)
 	}
 }
 
@@ -308,7 +308,7 @@ func TestAnOverlayScopeDevicePublishesTheSpacesResolverAlone(t *testing.T) {
 			},
 			tuning: func(t *tuning) { t.dnsPort = 5353 },
 		}
-		b := startDevice(t, s, reg, false, newOverlayScope().opt(), withDNS)
+		b := startDevice(t, s, reg, false, newOverlayAlone().opt(), withDNS)
 		if err := b.node.Connect(context.Background()); err != nil {
 			t.Fatalf("Connect with the resolver not published yet: %v", err)
 		}

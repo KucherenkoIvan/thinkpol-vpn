@@ -18,7 +18,7 @@ const (
 	// A device's data plane is up.
 	ConnectionRunning
 	// Meant to be up, but the map has no section for the node, or
-	// (Status.IsolationMismatch) one its mode doesn't run; it starts once a map has a
+	// (Status.IsolationMismatch) one it can't run; it starts once a map has a
 	// place for it again.
 	ConnectionRemoved
 	// Meant to be up, but a device's start failed, or a server serves none of

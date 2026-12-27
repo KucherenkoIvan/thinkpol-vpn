@@ -51,7 +51,7 @@
 // and when it is removed (under the route table's owner lock, also by
 // [routetable.Clear] after a crash) is the [routetable.Enforcer]'s. A
 // device that routes the other nodes' overlay addresses alone (mode
-// network, [routetable.ModeLAN]) has no guard: its
+// lan, [routetable.ModeLAN]) has no guard: its
 // IPv6 is meant to go around the tunnel. The agent opens its route table
 // without one and removes a crashed run's at the start.
 //

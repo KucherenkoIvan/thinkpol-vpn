@@ -345,7 +345,7 @@ Both spell 64-bit numbers as strings (`"mapVersion": "1793188210"`) and enums as
 
 - `rules preset everything` stores and enforces the preset (failing closed), yet exits 1 with an error.
 - `connect` that comes up without DNS protection exits 1 and prints no status, though the tunnel is up.
-- "Not running", "permission denied", "server mode" and a real failure are all 1. A script can tell them apart only by parsing stderr prose, and the CLI never shows the machine code (`closed_off`).
+- "Not running", "permission denied", "runs closed off" and a real failure are all 1. A script can tell them apart only by parsing stderr prose, and the CLI never shows the machine code (`closed_off`).
 - `service uninstall` with nothing installed exits 0.
 - TP-133 adds a "fell back" case. The kill-switch and harness scripts will branch on these.
 - **Suggested verdict: change.** Define a small table: for example 0 done, 1 failed, 2 usage, 3 not running, 4 permission denied, 5 done with a warning (print the status, put the warning on stderr). Or keep 0/1/2, make partial successes exit 0 with a warning on stderr, and put the machine code in the message.

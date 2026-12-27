@@ -117,20 +117,20 @@ func TestAConnectedDeviceChangesItsMode(t *testing.T) {
 				host.taken()
 				a4, _ := overlay(1)
 				b4, _ := overlay(2)
-				for _, scope := range []routetable.Mode{routetable.ModeLAN, routetable.ModeTunnel} {
-					if err := b.node.SetMode(t.Context(), scope); err != nil {
+				for _, mode := range []routetable.Mode{routetable.ModeLAN, routetable.ModeTunnel} {
+					if err := b.node.SetMode(t.Context(), mode); err != nil {
 						t.Fatal(err)
 					}
 					st := b.node.Status()
-					if st.Connection != ConnectionRunning || st.Mode != scope || st.KillSwitch.On != tc.on || !st.KillSwitch.Enforced {
-						t.Errorf("%s: status %+v", scope, st)
+					if st.Connection != ConnectionRunning || st.Mode != mode || st.KillSwitch.On != tc.on || !st.KillSwitch.Enforced {
+						t.Errorf("%s: status %+v", mode, st)
 					}
-					all := scope == routetable.ModeTunnel
+					all := mode == routetable.ModeTunnel
 					if got := host.want().Mode == routetable.ModeLAN; got == all {
-						t.Errorf("%s: the routes are the overlay's alone: %v", scope, got)
+						t.Errorf("%s: the routes are the overlay's alone: %v", mode, got)
 					}
 					if b.node.routesAll() != all {
-						t.Errorf("%s: the TUN takes everything: %v", scope, !all)
+						t.Errorf("%s: the TUN takes everything: %v", mode, !all)
 					}
 					left := "none"
 					if all {
@@ -139,11 +139,11 @@ func TestAConnectedDeviceChangesItsMode(t *testing.T) {
 					inPlace(t, &host.memKillSwitches, left)
 					seen := host.taken()
 					if len(seen) < 2 {
-						t.Fatalf("%s: the routes went and came %d times", scope, len(seen))
+						t.Fatalf("%s: the routes went and came %d times", mode, len(seen))
 					}
 					for _, r := range seen {
 						if r == nil || r.TUN != "" || !r.Allow.Contains(s.listen.Addr()) || len(r.Allow.Ranges()) != 1 {
-							t.Errorf("%s: with the routes away the kill switch holds %+v, want the link's entry let out alone", scope, r)
+							t.Errorf("%s: with the routes away the kill switch holds %+v, want the link's entry let out alone", mode, r)
 						}
 					}
 					b.ping(t, b4, a4)
@@ -153,7 +153,7 @@ func TestAConnectedDeviceChangesItsMode(t *testing.T) {
 	}
 }
 
-// A start that fails in the change is told, and tried again in the scope chosen,
+// A start that fails in the change is told, and tried again in the mode chosen,
 // with the kill switch holding till then.
 func TestAStartThatFailsInAChangeOfScopeIsRetried(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
@@ -184,7 +184,7 @@ func TestAStartThatFailsInAChangeOfScopeIsRetried(t *testing.T) {
 	})
 }
 
-// Down, a device takes the scope at its next start, in this run or another.
+// Down, a device takes the mode at its next start, in this run or another.
 func TestAModeChosenWhileDownIsTheNextStarts(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := newTestSpace(t)
@@ -242,7 +242,7 @@ func TestEverythingNeedsAWayOut(t *testing.T) {
 			t.Errorf("got %v, want ErrNoExit", err)
 		}
 		if n.settings().Mode != routetable.ModeLAN {
-			t.Error("the refused scope is chosen")
+			t.Error("the refused mode is chosen")
 		}
 		a, err := Prepare(serverConfig(s.nodeDir(t, s.a, 1)), Logs{}, testPlatform())
 		if err != nil {

@@ -34,10 +34,10 @@ func (n *settingNode) SetKillSwitch(_ context.Context, on bool) error {
 	return nil
 }
 
-func (n *settingNode) SetMode(_ context.Context, scope routetable.Mode) error {
+func (n *settingNode) SetMode(_ context.Context, mode routetable.Mode) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	n.st.Mode = scope
+	n.st.Mode = mode
 	return nil
 }
 
@@ -84,11 +84,11 @@ func TestASettingIsShownWithNoValueAndSetWithOne(t *testing.T) {
 func TestTheModeIsShownAndSet(t *testing.T) {
 	node := &settingNode{exitNode: exitNode{st: connectedDevice(t).st}}
 	socket := serveStatus(t, node)
-	for mode, scope := range map[string]routetable.Mode{"tunnel": routetable.ModeTunnel, "lan": routetable.ModeLAN} {
-		if code, _, stderr := runCLI(t, "mode", "-socket", socket, mode); code != exitOK || node.Status().Mode != scope {
+	for arg, mode := range map[string]routetable.Mode{"tunnel": routetable.ModeTunnel, "lan": routetable.ModeLAN} {
+		if code, _, stderr := runCLI(t, "mode", "-socket", socket, arg); code != exitOK || node.Status().Mode != mode {
 			t.Errorf("mode %s: exit %d, mode %q\n%s", mode, code, node.Status().Mode, stderr)
 		}
-		if code, stdout, _ := runCLI(t, "mode", "-socket", socket); code != exitOK || stdout != "mode: "+mode+"\n" {
+		if code, stdout, _ := runCLI(t, "mode", "-socket", socket); code != exitOK || stdout != "mode: "+arg+"\n" {
 			t.Errorf("after mode %s: exit %d, %q", mode, code, stdout)
 		}
 	}
