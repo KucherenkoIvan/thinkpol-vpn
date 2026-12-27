@@ -94,7 +94,7 @@ func newDeviceOn(t *testing.T, connect, egress bool) *device {
 	}
 	d.mapFor = mapFor
 	d.DeviceCommands = &usecases.DeviceCommands{
-		MapCommands: usecases.MapCommands{Member: member, Choices: store{d}, Report: d, Log: slog.New(slog.DiscardHandler)},
+		MapCommands: usecases.MapCommands{Member: member, SettingsQuery: usecases.SettingsQuery{Choices: store{d}}, Report: d, Log: slog.New(slog.DiscardHandler)},
 		Turns:       turns{d}, Record: record{d}, Plane: plane{d}, KillSwitch: killSwitch{d}, Host: d, View: d,
 	}
 	d.Restore(false)

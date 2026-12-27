@@ -101,7 +101,7 @@ func Prepare(cfg Config, logs Logs, plat Platform) (*Node, error) {
 	}
 	n.DeviceCommands = &usecases.DeviceCommands{
 		MapCommands: usecases.MapCommands{Member: member, Conn: domain.NewConnection(cfg.ClosedOff(), member.Out()),
-			Choices: st.choices, Defaults: cfg.Defaults, Report: &n.report, Log: n.spaceLog()},
+			SettingsQuery: usecases.SettingsQuery{Choices: st.choices, Defaults: cfg.Defaults}, Report: &n.report, Log: n.spaceLog()},
 		Turns: n.turns, Plane: n.runner, KillSwitch: n.runner, Host: n, View: n.runner,
 	}
 	n.runner.commands = n.DeviceCommands

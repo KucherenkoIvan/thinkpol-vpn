@@ -159,7 +159,7 @@ func (r *runner) init(dp DataPlane) error {
 	}
 	if r.commands == nil {
 		r.commands = &usecases.DeviceCommands{
-			MapCommands: usecases.MapCommands{Member: dp.membership, Conn: dp.conn, Defaults: dp.Defaults, Report: dp.report, Log: dp.Log},
+			MapCommands: usecases.MapCommands{Member: dp.membership, Conn: dp.conn, SettingsQuery: usecases.SettingsQuery{Defaults: dp.Defaults}, Report: dp.report, Log: dp.Log},
 			Plane:       r, KillSwitch: r, View: r,
 		}
 		r.commands.TakeDefaults()
