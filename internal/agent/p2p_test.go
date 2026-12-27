@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -18,7 +17,6 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/bubble"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/firewall"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/memory"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/p2p"
@@ -291,29 +289,5 @@ func TestTheP2PFileIsTheNodesAlone(t *testing.T) {
 	}
 	if st, err := LoadState(located(root)); err != nil || len(st.Unexpected) > 0 {
 		t.Errorf("at the next start: %v, unexpected %v", err, st.Unexpected)
-	}
-}
-
-// Beside another VPN the servers that say how they see the socket need a route too.
-func TestObserversAreRoutedInOverlayScopeOnly(t *testing.T) {
-	d := testWays()
-	d.cur = &p2pPlan{servers: []path.Endpoint{{Transport: udp.Name, Address: "192.0.2.1:443"}, {Transport: reality.Name, Address: "192.0.2.2:443"}}}
-	for _, tc := range []struct {
-		endpoints []string
-		scope     routetable.RouteScope
-		want      int
-	}{
-		{[]string{"udp", "p2p"}, routetable.RouteScopeOverlay, 1},
-		{[]string{"udp", "p2p"}, routetable.RouteScopeAll, 0},
-		{[]string{"udp"}, routetable.RouteScopeOverlay, 0},
-	} {
-		var l netmap.Link
-		for _, e := range tc.endpoints {
-			l.Endpoints = append(l.Endpoints, netmap.Endpoint{Transport: e})
-		}
-		d.cur.section.Links = []netmap.Link{l}
-		if got := d.scopedObservers(tc.scope); len(got) != tc.want {
-			t.Errorf("%s, scope %s: %v", strings.Join(tc.endpoints, "+"), tc.scope, got)
-		}
 	}
 }

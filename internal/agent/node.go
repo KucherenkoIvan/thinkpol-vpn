@@ -509,7 +509,7 @@ func (n *Node) tell(f func(Event), ev Event) {
 	f(ev)
 }
 
-// routesAll is whether the links' sockets have a tunnel to go around.
+// routesAll is whether the TUN takes everything, and not the other nodes' addresses alone.
 func (n *Node) routesAll() bool {
 	return n.Mode() == ModeServer || n.settings().RouteScope != routetable.RouteScopeOverlay
 }
@@ -541,10 +541,8 @@ func (n *Node) Adapters(reload <-chan os.Signal) ([]app.Adapter, error) {
 	if n.p2p != nil {
 		ways = n.p2p.transport
 	}
-	// Overlay-only routes leave the links to the OS's routing, another
-	// VPN's included: nothing would route them into the TUN.
 	reg, err := n.plat.Transports(TransportOptions{
-		MarkSockets: n.routesAll, Options: n.cfg.TransportOptions, P2P: ways, Log: n.logs.Logger,
+		RoutesAll: n.routesAll, Options: n.cfg.TransportOptions, P2P: ways, Log: n.logs.Logger,
 	})
 	if err != nil {
 		unlock()
@@ -594,7 +592,7 @@ func (n *Node) run(ctx context.Context, reg *transport.Registry, maps chan []byt
 		n.remember(!n.conn.stopped())
 	}
 	if !n.routesAll() {
-		n.logs.Info("routes: overlay only: the route table takes the other nodes' overlay addresses alone, and everything else follows the system's routing (another VPN's too); the space's rules, chains and the split tunnel don't apply, names outside the space resolve direct, the kill switch isn't applied, and there is no IPv6 leak guard",
+		n.logs.Info("routes: overlay only: the route table takes the other nodes' overlay addresses alone, and everything else but the links follows the system's routing (another VPN's too); the space's rules, chains and the split tunnel don't apply, names outside the space resolve direct, the kill switch isn't applied, and there is no IPv6 leak guard",
 			"kill_switch", onOff(n.killSwitchSettings().on))
 	}
 	if !n.takeHost(ctx, reg, maps) {

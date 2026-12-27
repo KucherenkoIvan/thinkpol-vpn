@@ -454,13 +454,16 @@ func (n *Newcomer) show(j *joining, change func(*JoinProgress)) {
 
 func (n *Newcomer) attempt(ctx context.Context, j *joining) (JoinState, error) {
 	cfg := n.none.cfg
-	// As in mode network: nothing is routed into the TUN that a link's socket
-	// would have to go around.
-	reg, err := n.none.plat.Transports(TransportOptions{Options: cfg.TransportOptions, Log: n.none.logs.Logger})
+	reg, err := n.none.plat.Transports(TransportOptions{RoutesAll: func() bool { return false }, Options: cfg.TransportOptions, Log: n.none.logs.Logger})
+	if err != nil {
+		return 0, err
+	}
+	forget, err := n.routeTo(ctx, j.link.Server)
 	if err != nil {
 		return 0, err
 	}
 	a, err := n.askServer(ctx, j, reg)
+	forget() // firstMap has a route table of its own
 	if err != nil {
 		return 0, err
 	}
@@ -481,6 +484,25 @@ func (n *Newcomer) attempt(ctx context.Context, j *joining) (JoinState, error) {
 		return 0, fmt.Errorf("the first map: %w", err)
 	}
 	return JoinJoined, n.save(j, keys, m)
+}
+
+// routeTo gives a Mac's link to the server the route it needs beside another VPN
+// (routetable's doc.go, "The links' sockets").
+func (n *Newcomer) routeTo(ctx context.Context, server netmap.Endpoint) (forget func(), err error) {
+	if runtime.GOOS != "darwin" || !server.Address.IsValid() {
+		return func() {}, nil
+	}
+	rt, err := n.none.plat.NewRouteTable(n.none.logs.Logger, nil)
+	if err != nil {
+		return nil, err
+	}
+	forget = func() { _ = rt.Close() }
+	w := routetable.Want{RouteScope: routetable.RouteScopeOverlay, TUN: tun.DefaultName, Bypass: []netip.Addr{server.Address.Addr()}}
+	if err := rt.Enforce(ctx, w); err != nil {
+		forget()
+		return nil, err
+	}
+	return forget, nil
 }
 
 // askServer returns the answer that decides, or Ended where the link is dead and

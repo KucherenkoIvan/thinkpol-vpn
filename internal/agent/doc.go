@@ -470,8 +470,8 @@
 // meeting at the map's Nostr relays); the network's gateway; what it remembers (P2PFile, a
 // worker's by its supervisor); and leave to send to the addresses it learned. On a
 // server the supervisor gives leave. A device checks them by the same rules (package
-// learned) and binds the socket to the physical network whatever the route scope.
-// On Linux the kill switch and the routes know the socket by
+// learned) and binds the socket to the physical network, as it does the links' (package
+// routetable, "The links' sockets"). On Linux the kill switch and the routes know the socket by
 // the links' mark, on Windows by the program; on macOS the runner first puts a scoped
 // route and the kill switch's rule in place for each address, and leave waits for them.
 // With the kill switch on and allow-LAN off the router isn't asked for a port.
@@ -508,7 +508,8 @@
 // Join writes the link and fresh keys to [JoinFile] and returns; from there the
 // service does the work, whoever watches. It asks at the link's server over the
 // link's transport ([dataplane.AskToJoin]) and stays connected until the answer is
-// final. Approved, it opens a tunnel to that server and to nothing else, with no
+// final, by the physical network, for which macOS holds a route meanwhile. Approved,
+// it opens a tunnel to that server and to nothing else, with no
 // exit and no names, and fetches the map through it ([blobs.Service.FirstMap]). The
 // map is taken only if the link's key signed it and it has this machine's section.
 // Then the files of a node are written: config.json if there was none (mode tunnel,
