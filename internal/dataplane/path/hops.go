@@ -199,6 +199,9 @@ func (n *Node) upLink(hop NodeID) *link {
 	return nil
 }
 
+// LinkUp reports whether a link to hop is up.
+func (n *Node) LinkUp(hop NodeID) bool { return n.upLink(hop) != nil }
+
 func (n *Node) candidate(h NodeID, now int64) candidate {
 	c := candidate{hop: h}
 	if nb := n.lookupNeighbor(h); nb != nil {

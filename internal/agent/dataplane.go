@@ -15,6 +15,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/blobs"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/firewall"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/netcfg"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
@@ -113,6 +114,7 @@ type DataPlane struct {
 	dropKillSwitch func(context.Context) error
 	leaveHost      func() error
 	programUsers   *programUsers // nil: no transport is a program
+	direct         *directWays   // nil: no direct ways
 
 	tuning tuning
 }
@@ -222,16 +224,16 @@ type connectRequest struct {
 	done chan<- error
 }
 
-// rulesRequest changes a device's own rules, its route scope or, with transports,
-// which transport goes first to a relay. The goroutine that runs the device calls
+// rulesRequest changes a device's own rules, its route scope or, with relay,
+// which transport goes first to it. The goroutine that runs the device calls
 // take once it has the request (a stopped node's caller calls it instead): take
 // stores the choice and returns what the device now runs with, or fails having
 // changed nothing. done must have room for take's error or what enforcing the choice
 // said.
 type rulesRequest struct {
-	take       func() (DeviceSettings, error)
-	transports bool
-	done       chan<- error
+	take  func() (DeviceSettings, error)
+	relay netmap.NodeID
+	done  chan<- error
 }
 
 type runner struct {
@@ -251,6 +253,7 @@ type runner struct {
 	resolver  *dns.Server
 	routes    *routeTable
 	upstreams []netip.AddrPort
+	learned   []firewall.LearnedWay // openDirectWays
 	// upstreamsUnknown is set while the OS's own resolvers couldn't be read
 	// yet: the OS configuration tells them at its first good read, from its
 	// own goroutine.
@@ -317,9 +320,11 @@ func (r *runner) start(ctx context.Context) error {
 	// Before Apply brings links up: a busy one tells its far end's map version
 	// once.
 	r.runBlobs(engine)
+	r.followDirect(engine)
 	engine.SetMapVersion(r.follow.cur.Header().Version)
 	if err := engine.Apply(ctx, withPicked(r.follow.section, r.dp.Transports)); err != nil {
 		step := engine.Status().LastApplyError
+		r.followDirect(nil)
 		undo.run()
 		r.updateBlobs()
 		return &StartError{Step: step, Err: fmt.Errorf("applying map version %d: %w", r.follow.cur.Header().Version, err)}
@@ -330,6 +335,7 @@ func (r *runner) start(ctx context.Context) error {
 			r.dp.Log.Warn("DNS: keeping the direct upstreams reachable failed", "err", path.RedactError(err))
 		}
 	}
+	r.openDirectWays(ctx)
 	r.pointSystem()
 	r.listeners = newListenerSet(engine, r.dp.Log, r.dp.tuning.retryAfter)
 	r.retryAt, r.rulesPending, r.applyFailed = time.Time{}, false, failedApply{}
@@ -444,6 +450,7 @@ func (r *runner) stop() {
 	}
 	engine, listeners, resolver := r.engine, r.listeners, r.resolver
 	r.engine, r.listeners, r.resolver, r.routes = nil, nil, nil, nil
+	r.followDirect(nil)
 	r.retryAt = time.Time{}
 	r.publish()
 	r.restoreSystem()
@@ -505,10 +512,35 @@ func (r *runner) keepKillSwitch(ctx context.Context, meantUp, due bool) {
 	}
 	if r.engine != nil && r.routes != nil {
 		if e, ok := r.routes.exempt(); ok {
-			v.connected = &e
+			v.connected, v.learned = &e, r.learned
 		}
 	}
 	r.dp.killSwitch(ctx, v)
+}
+
+func (r *runner) followDirect(engine *dataplane.Engine) {
+	r.dp.direct.follow(r.follow.cur.Header().SpaceID, r.follow.section, r.dp.Registry, engine, r.dp.Blobs)
+}
+
+// openDirectWays puts in place what a Mac's direct ways may send to, and takes away
+// what they gave back.
+func (r *runner) openDirectWays(ctx context.Context) {
+	if r.dp.direct.changed() == nil {
+		return
+	}
+	ways, placed := r.dp.direct.opened.now()
+	defer placed()
+	r.learned = ways
+	if r.routes != nil {
+		addrs := r.dp.direct.scopedObservers(r.dp.RouteScope)
+		for _, w := range ways {
+			addrs = append(addrs, w.To.Addr())
+		}
+		if err := r.routes.SetLearned(ctx, addrs); err != nil {
+			r.dp.Log.Warn("routes to a direct way failed", "err", path.RedactError(err))
+		}
+	}
+	r.enforceKillSwitch(ctx, false)
 }
 
 func (r *runner) loop(ctx context.Context) error {
@@ -529,7 +561,7 @@ func (r *runner) loop(ctx context.Context) error {
 		}
 		var ended <-chan struct{}
 		if r.listeners != nil {
-			r.listeners.reconcile(ctx, r.dp.Inbound.Listeners(r.follow.section))
+			r.listeners.reconcile(ctx, append(r.dp.Inbound.Listeners(r.follow.section), r.dp.direct.listener(r.follow.section, r.dp.Registry)...))
 			ended = r.listeners.ended
 		}
 		var networkChanged <-chan struct{}
@@ -553,6 +585,8 @@ func (r *runner) loop(ctx context.Context) error {
 			}
 			r.next(ctx, env)
 		case <-r.dp.Inbound.Changed():
+		case <-r.dp.direct.changed():
+			r.openDirectWays(ctx)
 		case <-ended:
 		case <-retry.C:
 			r.retry(ctx)
@@ -591,9 +625,8 @@ func (r *runner) takeRules(ctx context.Context, req rulesRequest) error {
 	case s.RouteScope != r.dp.RouteScope:
 		err = r.changeScope(ctx, s.RouteScope)
 	case r.engine == nil:
-	case req.transports:
-		r.engine.TryPreferred()
-		r.apply(ctx) // logged, retried and in the status
+	case req.relay != (netmap.NodeID{}):
+		r.apply(ctx, req.relay) // logged, retried and in the status
 	default:
 		r.dp.report.set(func(p *report) { p.switching = choiceOf(s.Rules) })
 		err = r.layOutRules()
@@ -800,7 +833,7 @@ func (r *runner) retry(ctx context.Context) {
 	case TunnelRetrying:
 		r.tryStart(ctx)
 	case TunnelRunning:
-		r.apply(ctx)
+		r.apply(ctx, netmap.NodeID{})
 	}
 }
 
@@ -827,7 +860,7 @@ func (r *runner) next(ctx context.Context, envelope []byte) {
 	case TunnelRemoved, TunnelRetrying:
 		r.tryStart(ctx)
 	case TunnelRunning:
-		r.apply(ctx)
+		r.apply(ctx, netmap.NodeID{})
 	}
 }
 
@@ -853,9 +886,11 @@ func (r *runner) startResumed(ctx context.Context) error {
 	return nil
 }
 
-// A successful Apply also lays out rules whose layout failed (rulesPending).
-func (r *runner) apply(ctx context.Context) {
-	if err := r.engine.Apply(ctx, withPicked(r.follow.section, r.dp.Transports)); err != nil {
+// A successful Apply also lays out rules whose layout failed (rulesPending). picked
+// is the relay a transport was just picked for, if one was.
+func (r *runner) apply(ctx context.Context, picked netmap.NodeID) {
+	r.followDirect(r.engine)
+	if err := r.engine.ApplyPicked(ctx, withPicked(r.follow.section, r.dp.Transports), picked); err != nil {
 		r.retryAt = time.Now().Add(r.dp.tuning.retryAfter)
 		failed := failedApply{version: r.follow.cur.Header().Version, step: r.engine.Status().LastApplyError}
 		level := slog.LevelWarn
@@ -873,6 +908,7 @@ func (r *runner) apply(ctx context.Context) {
 		r.dp.Log.Info("rules laid out", "split_tunnel", r.dp.Rules.SplitTunnel)
 	}
 	r.retryAt = time.Time{}
+	r.openDirectWays(ctx)
 	r.pointSystem()
 	r.applied()
 }

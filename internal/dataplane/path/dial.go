@@ -279,7 +279,7 @@ func (d *dialLoop) carry(l *link, first time.Duration) int {
 		}
 		if !l.until.IsZero() && time.Until(l.until) <= previousEndsEarly {
 			old := l
-			if l = d.move(old, int(old.endpoint.Load()), "its previous credential ends"); l == old {
+			if l = d.move(old, int(old.endpoint.Load()), "its previous credential ends"); l == old && d.ctx.Err() == nil {
 				l.close("its previous credential ended", nil)
 			}
 		} else if i, why := d.better(l, h); why != "" {

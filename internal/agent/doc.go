@@ -462,6 +462,21 @@
 // connect. A server has none, and removes at its start what a device run on
 // the host left: it would refuse the server's traffic.
 //
+// # Direct ways
+//
+// The direct transport asks its data plane for five things (directWays): a socket,
+// the servers that can tell it its address, a way to ask the far end (package blobs,
+// only while a path to it is up), the network's gateway, and leave to send to the
+// addresses it learned. On a server the supervisor gives leave. A device checks them by
+// the same rules ([supervisor.Grants]) and binds the socket to the physical network
+// whatever the route scope. On Linux the kill switch and the routes know the socket by
+// the links' mark, on Windows by the program; on macOS the runner first puts a scoped
+// route and the kill switch's rule in place for each address, and leave waits for them.
+// With the kill switch on and allow-LAN off the router isn't asked for a port.
+//
+// A neighbour with nothing but a direct link that is down doesn't count against
+// the node's health: its traffic has another path.
+//
 // # Events
 //
 // What happens to a node is told as typed events ([Event]) to whoever

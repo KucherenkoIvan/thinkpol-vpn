@@ -4,6 +4,7 @@ package supervisor
 
 import (
 	"context"
+	"net/netip"
 	"slices"
 	"sync"
 	"time"
@@ -35,6 +36,8 @@ type worker struct {
 	config         []byte
 	egress         EgressGrant
 	dials          []Dial
+	networks       []netip.Prefix
+	grants         *Grants // the running process's
 	seeds          func() [][]byte
 	pid            int
 	ready          bool
@@ -50,19 +53,20 @@ type worker struct {
 func (s *Supervisor) newWorker(sp Space, slot int) *worker {
 	ctx, cancel := context.WithCancel(context.Background())
 	w := &worker{
-		space:   sp.ID,
-		slot:    slot,
-		uid:     s.opts.UIDBase + uint32(slot),
-		egress:  sp.Egress,
-		dials:   slices.Clone(sp.Dials),
-		inbound: sp.Inbound,
-		config:  sp.Config,
-		seeds:   sp.Seeds,
-		output:  logring.New(s.opts.OutputBytes),
-		ctx:     ctx,
-		cancel:  cancel,
-		done:    make(chan struct{}),
-		notify:  make(chan struct{}, 1),
+		space:    sp.ID,
+		slot:     slot,
+		uid:      s.opts.UIDBase + uint32(slot),
+		egress:   sp.Egress,
+		dials:    slices.Clone(sp.Dials),
+		networks: sp.Networks,
+		inbound:  sp.Inbound,
+		config:   sp.Config,
+		seeds:    sp.Seeds,
+		output:   logring.New(s.opts.OutputBytes),
+		ctx:      ctx,
+		cancel:   cancel,
+		done:     make(chan struct{}),
+		notify:   make(chan struct{}, 1),
 
 		listenersChanged: make(chan struct{}, 1),
 		egressChanged:    make(chan struct{}, 1),
@@ -73,10 +77,10 @@ func (s *Supervisor) newWorker(sp Space, slot int) *worker {
 	return w
 }
 
-func (w *worker) setConfig(config []byte, seeds func() [][]byte) {
+func (w *worker) setConfig(config []byte, seeds func() [][]byte, networks []netip.Prefix) {
 	w.mu.Lock()
 	same := string(w.config) == string(config)
-	w.config, w.seeds = config, seeds
+	w.config, w.seeds, w.networks = config, seeds, networks
 	w.mu.Unlock()
 	if !same {
 		w.signal(w.notify)

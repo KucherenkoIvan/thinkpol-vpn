@@ -299,6 +299,10 @@ func (s *Service) serveConn(ctx context.Context, c net.Conn) {
 		s.serveWatch(ctx, c, remote, key, q)
 		return
 	}
+	if q, ok := decodeDirectRequest(b); ok {
+		s.serveDirect(ctx, c, key, q)
+		return
+	}
 	req, rest, ok := s.findBlob(c, b)
 	if !ok {
 		return

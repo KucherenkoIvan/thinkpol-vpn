@@ -31,6 +31,8 @@ type KillSwitchRules struct {
 	// Upstreams are the direct DNS upstreams, for macOS: Linux has the mark, and
 	// Windows lets all of thinkpol out.
 	Upstreams []netip.AddrPort
+	// Learned are the direct ways, for macOS, as Upstreams are.
+	Learned []LearnedWay
 	// NoDNS are destinations DNS (UDP and TCP ports 53 and 853) is refused to
 	// even where Allow lets the rest out, so the OS's own resolvers (a home
 	// router forwarding in the clear) get no lookups while the tunnel is down.
@@ -38,7 +40,17 @@ type KillSwitchRules struct {
 	NoDNS *lists.Set
 }
 
+// LearnedWay lets root's UDP from one local port to one address and port, IPv4.
+type LearnedWay struct {
+	From uint16
+	To   netip.AddrPort
+}
+
 func (r KillSwitchRules) Equal(o KillSwitchRules) bool {
+	return slices.Equal(r.Learned, o.Learned) && r.equalButLearned(o)
+}
+
+func (r KillSwitchRules) equalButLearned(o KillSwitchRules) bool {
 	return r.TUN == o.TUN && r.Mark == o.Mark && r.Allow.Equal(o.Allow) && r.Direct.Equal(o.Direct) &&
 		slices.Equal(r.Upstreams, o.Upstreams) && r.NoDNS.Equal(o.NoDNS)
 }

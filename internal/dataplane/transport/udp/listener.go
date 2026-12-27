@@ -186,6 +186,11 @@ func (l *Listener) receive(d []byte, from net.Addr) bool {
 	if v < deliver {
 		return false
 	}
+	if v == toAnswer {
+		l.answer(e, d, o.sender, from, now)
+		l.counters.received(0)
+		return true
+	}
 	f := l.flows[string(e.link.Verifier)]
 	if o.packets == 0 {
 		// Cover keeps a link's address current, as data does, but carries

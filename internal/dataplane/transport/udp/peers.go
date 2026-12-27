@@ -32,10 +32,15 @@ var (
 type peerSet struct {
 	bySecret map[string]*peerEntry
 	epoch    int64
-	byID     map[connID]*peerEntry
+	byID     map[connID]idOwner
 	rejected []transport.PeerError // by indexPeers
 	refused  map[string]refusal    // by secret: links checkInbound refused
 	collided []transport.PeerError // by the latest reindex
+}
+
+type idOwner struct {
+	*peerEntry
+	dir direction // toListener or toBeAnswered
 }
 
 type refusal struct {
@@ -77,13 +82,17 @@ func indexPeers(links []transport.PeerLink, epoch int64) *peerSet {
 // reindex: should two secrets ever derive the same id, both lose it.
 func (ps *peerSet) reindex(epoch int64) {
 	ps.epoch = epoch
-	ps.byID = make(map[connID]*peerEntry, 3*len(ps.bySecret))
+	ps.byID = make(map[connID]idOwner, 6*len(ps.bySecret))
 	ps.collided = nil
 	collided := map[connID]bool{}
 	for _, e := range ps.bySecret {
-		for ep := epoch - 1; ep <= epoch+1; ep++ {
-			id := connIDFor(e.link.Verifier, toListener, ep)
-			if other, ok := ps.byID[id]; (ok && other != e) || collided[id] {
+		for i := range 6 {
+			own := idOwner{e, toListener}
+			if i >= 3 {
+				own.dir = toBeAnswered
+			}
+			id := connIDFor(e.link.Verifier, own.dir, epoch-1+int64(i%3))
+			if other, ok := ps.byID[id]; (ok && other != own) || collided[id] {
 				if ok {
 					ps.collided = append(ps.collided, transport.PeerError{Peer: other.link.Peer, Err: errConnIDCollision})
 				}
@@ -92,14 +101,15 @@ func (ps *peerSet) reindex(epoch int64) {
 				ps.collided = append(ps.collided, transport.PeerError{Peer: e.link.Peer, Err: errConnIDCollision})
 				continue
 			}
-			ps.byID[id] = e
+			ps.byID[id] = own
 		}
 	}
 }
 
-func (ps *peerSet) lookup(id connID, epoch int64) *peerEntry {
+func (ps *peerSet) lookup(id connID, epoch int64) (*peerEntry, direction) {
 	if epoch != ps.epoch {
 		ps.reindex(epoch)
 	}
-	return ps.byID[id]
+	own := ps.byID[id]
+	return own.peerEntry, own.dir
 }

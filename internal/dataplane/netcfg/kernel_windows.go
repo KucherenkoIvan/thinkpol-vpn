@@ -228,13 +228,20 @@ func (osKernel) watch(ctx context.Context, events *watchTally) (<-chan struct{},
 // interface of the family's default route that leads out of the machine. It asks
 // Windows per call, so a socket opened after the network changed follows it.
 func DefaultInterface(f Family) (name string, index int, err error) {
-	c := newWindows(OwnerRouteTable, osKernel{}, nil)
-	v, err := c.view()
+	r, index, err := PhysicalDefault(f)
+	return r.Interface, index, err
+}
+
+func PhysicalDefault(f Family) (Route, int, error) {
+	v, err := newWindows(OwnerRouteTable, osKernel{}, nil).view()
 	if err != nil {
-		return "", 0, err
+		return Route{}, 0, err
 	}
-	_, l, err := v.uplink(f)
-	return l.name, l.index, err
+	r, l, err := v.uplink(f)
+	if err != nil {
+		return Route{}, 0, err
+	}
+	return winRouteOf(r, l), l.index, nil
 }
 
 // AdapterLUID is what Windows' firewall knows thinkpol's TUN of this name by, a

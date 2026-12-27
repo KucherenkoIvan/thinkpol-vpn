@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"slices"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/direct"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
@@ -59,6 +60,13 @@ func (a Allowed) narrow(s netmap.Section) (netmap.Section, []LeftOut) {
 			return true
 		})
 	}
+	s.Inbound = slices.DeleteFunc(slices.Clone(s.Inbound), func(in netmap.InboundLink) bool {
+		if in.Transport != direct.Name || slices.Contains(a.Transports, direct.Name) {
+			return false // the others need a listener
+		}
+		leave(ProblemTransportNotAllowed, "links in over "+direct.Name)
+		return true
+	})
 	s.Node.Listeners = slices.DeleteFunc(slices.Clone(s.Node.Listeners), func(l netmap.Listener) bool {
 		if slices.Contains(a.Transports, l.Transport) {
 			return false

@@ -62,6 +62,9 @@ import (
 //	    oifname lo accept
 //	    meta oiftype none accept
 //	    ct state new ct count over <MaxFlowsPerSpace> drop
+//	    per learned address (grants): oifname <uplink> daddr A meta l4proto udp
+//	      th sport <the worker's> th dport P accept
+//	      and drop, whatever the interface
 //	    daddr in EgressAllowed goto worker_accept
 //	    daddr in egressBlocked drop
 //	    goto worker_accept }
@@ -310,7 +313,7 @@ type containerState struct {
 	// egress are the families granted and carried; granted those granted,
 	// carried or not.
 	egress, granted [2]bool
-	dials           []Dial
+	dials, learned  []Dial
 	programs        []uint32
 	maxFlows        int
 	egressAllowed   []netip.Prefix
@@ -329,7 +332,7 @@ func (s *Supervisor) containerState() (containerState, error) {
 		}
 		st.uid = w.uid
 		grant, dials := w.egressRules()
-		st.egress, st.dials = s.effective(grant), dials
+		st.egress, st.dials, st.learned = s.effective(grant), dials, w.learned()
 		st.granted = [2]bool{grant.IPv4, grant.IPv6}
 	}
 	return st, nil
@@ -381,6 +384,7 @@ func buildContainerTable(st containerState) error {
 	add(workerOut, all(linkExact(expr.MetaKeyOIFNAME, "lo"), accept())...)
 	add(workerOut, all(toSpace, accept())...)
 	addFlowCap(add, workerOut, st.maxFlows)
+	st.addLearned(add, workerOut)
 	addRefusals(add, workerOut, workerAccept, st.egressAllowed, egressBlocked)
 	st.addAccepts(add, spaceAccept, workerAccept)
 	if len(st.programs) > 0 {
@@ -399,6 +403,17 @@ func buildContainerTable(st containerState) error {
 		return fmt.Errorf("nftables: the container's table: %w", err)
 	}
 	return nil
+}
+
+// addLearned come before the refusals: a provider's inner networks are among those. By
+// the uplink or not at all: the accepts below have the egress interface too.
+func (st *containerState) addLearned(add func(*nftables.Chain, ...expr.Any), worker *nftables.Chain) {
+	for _, d := range st.learned {
+		if st.uplink != "" {
+			add(worker, all(linkExact(expr.MetaKeyOIFNAME, st.uplink), dialMatch(d), accept())...)
+		}
+		add(worker, drop(dialMatch(d))...)
+	}
 }
 
 // holdToExit keeps what the kernel itself sends off the other interfaces: its ICMP

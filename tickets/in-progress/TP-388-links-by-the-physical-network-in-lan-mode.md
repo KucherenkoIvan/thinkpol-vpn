@@ -8,8 +8,8 @@ repo: thinkpol-vpn
 size: M
 depends_on: [TP-378]
 refs: [D3, docs/design/routing.md#overlay-only-routes]
-owner: ""
-branch: ""
+owner: agent-lan-links
+branch: tp-388-links-by-physical-network
 ---
 
 ## Goal
@@ -30,3 +30,4 @@ In the lab, a device in LAN mode beside another VPN's full tunnel reaches the sp
 
 ## Log
 - 2026-12-27 created in backlog
+- 2026-12-27 backlog → in-progress, owner: agent-lan-links, branch: tp-388-links-by-physical-network

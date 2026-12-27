@@ -278,6 +278,9 @@
 // direct routes. In netcfg, and in its record, a route's identity is its
 // destination and, if scoped, its interface.
 //
+// The addresses that direct ways learned ([Want.Learned]) get the same, with either
+// route scope.
+//
 // The same upstreams, with their ports, are what the leak guard exempts
 // for DNS ([Exempt.Upstreams], [GuardFor]), for a guard on an OS without
 // socket marks (TP-078): one source for both. The engine never sees them:

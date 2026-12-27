@@ -161,6 +161,35 @@ func TestKillSwitchConnectedShape(t *testing.T) {
 	}
 }
 
+// A learned way passes root's UDP between its two ports alone, and coming and going it
+// cuts no flow that the table doesn't hold.
+func TestKillSwitchLearnedWays(t *testing.T) {
+	r := newRig(t)
+	k := r.killSwitch()
+	apply := func(rules KillSwitchRules) string {
+		t.Helper()
+		if err := k.Apply(context.Background(), rules); err != nil {
+			t.Fatal(err)
+		}
+		return strings.Join(r.pf.anchors[KillSwitchAnchor].rules, "\n")
+	}
+	apply(upRules(t))
+	inTunnel := fakeState{"tcp", netip.AddrPortFrom(ownV4, 50000), netip.MustParseAddrPort("203.0.113.7:443"), true}
+	r.pf.set(func(f *fakePF) { f.states = []fakeState{inTunnel} })
+	with := upRules(t)
+	with.Learned = []LearnedWay{{From: 40001, To: netip.MustParseAddrPort("192.0.2.77:50123")}}
+	const rule = "pass out quick inet proto udp from any port = 40001 to 192.0.2.77 port = 50123 user root no state"
+	if got := apply(with); strings.Count(got, "192.0.2.77") != 1 || !strings.Contains(got, rule) {
+		t.Errorf("no %q alone for the address in:\n%s", rule, got)
+	}
+	if got := apply(upRules(t)); strings.Contains(got, "192.0.2.77") {
+		t.Errorf("still there once given back:\n%s", got)
+	}
+	if got := r.pf.stateList(); !slices.Equal(got, []fakeState{inTunnel}) {
+		t.Errorf("states left %v, want %v", got, inTunnel)
+	}
+}
+
 // The kill switch's reference is its own: the guard closing (a
 // disconnect) leaves pf on, and the kill switch closing leaves the
 // guard's.

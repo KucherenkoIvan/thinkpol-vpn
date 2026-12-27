@@ -31,8 +31,31 @@ func (t *Transport) Dial(ctx context.Context, endpoint string, cfg transport.Dia
 	return t.dialOn(conn, transport.NewBatchConn(conn.(*net.UDPConn)), cfg), nil
 }
 
+// DialOn makes a link to the listener at to of a socket that isn't connected. The
+// link owns pc from then on, and is its only reader.
+func (t *Transport) DialOn(pc transport.BatchConn, to net.Addr, cfg transport.DialConfig) transport.Link {
+	c := connected{pc, to}
+	return t.dialOn(c, c, cfg)
+}
+
+type connected struct {
+	transport.BatchConn
+	to net.Addr
+}
+
+func (c connected) WriteBatch(ds [][]byte, _ net.Addr) error { return c.BatchConn.WriteBatch(ds, c.to) }
+
+func (c connected) RemoteAddr() net.Addr { return c.to }
+
+// remoteConn is what a dialed link needs of its socket besides reading and writing.
+type remoteConn interface {
+	LocalAddr() net.Addr
+	RemoteAddr() net.Addr
+	Close() error
+}
+
 // dialOn owns conn, which pc reads and writes.
-func (t *Transport) dialOn(conn net.Conn, pc transport.BatchConn, cfg transport.DialConfig) *dialLink {
+func (t *Transport) dialOn(conn remoteConn, pc transport.BatchConn, cfg transport.DialConfig) *dialLink {
 	secret := cfg.Credential
 	dl := &dialLink{
 		conn:   conn,
@@ -50,7 +73,7 @@ func (t *Transport) dialOn(conn net.Conn, pc transport.BatchConn, cfg transport.
 }
 
 type dialLink struct {
-	conn   net.Conn // read and written through the writer's pc
+	conn   remoteConn // read and written through the writer's pc
 	secret []byte
 	recv   cipher.AEAD
 	writer

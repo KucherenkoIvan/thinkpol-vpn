@@ -816,7 +816,7 @@ func (f *fabric) pick(from string, endpoint int) {
 	eps := slices.Clone(n.table.Links[0].Endpoints)
 	picked := eps[endpoint]
 	n.table.Links[0].Endpoints = slices.Insert(slices.Delete(eps, endpoint, endpoint+1), 0, picked)
-	n.TryPreferred()
+	n.TryPreferred(n.table.Links[0].Node)
 	n.Update(n.table)
 }
 
@@ -903,6 +903,32 @@ func TestAPickOfAnotherEndpointMovesTheLink(t *testing.T) {
 		k.during(time.Minute)
 		if _, n := f.on(from, to); n != 1 || k.lost != 0 {
 			t.Errorf("%d links, %d messages lost", n, k.lost)
+		}
+	})
+}
+
+// A pick for one machine leaves the link to another alone, a move under way too, and
+// its waits.
+func TestAPickLeavesTheOtherLinksAlone(t *testing.T) {
+	inBubble(t, memory.Stream, func(t *testing.T, f *fabric) {
+		f.add("A", "B", "C")
+		f.dialEndpoints("A", "B", "one", "other")
+		f.dialEndpoints("A", "C", "one", "other")
+		k := f.talk("A", "C")
+		k.fallBack("A", "C")
+		k.coolDown("A", "C")
+		f.silence("A", "C/0", false)
+		tries := len(f.dials("A", "C/0"))
+		f.pick("A", 0)
+		k.during(10 * time.Second)
+		if i, _ := f.on("A", "C"); i != 1 || len(f.dials("A", "C/0")) != tries {
+			t.Errorf("on endpoint %d after %d tries, want the pick to try none", i, len(f.dials("A", "C/0"))-tries)
+		}
+		k.until("back on the preferred endpoint", 7*time.Minute, func() bool { i, _ := f.on("A", "C"); return i == 0 })
+		f.pick("A", 0)
+		k.during(time.Second)
+		if _, n := f.on("A", "C"); n != 2 || k.lost != 0 {
+			t.Errorf("%d links, %d messages lost, want both open until the overlap ends", n, k.lost)
 		}
 	})
 }

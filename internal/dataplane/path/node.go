@@ -232,7 +232,7 @@ type Node struct {
 	mu    sync.Mutex // the table, the dials and the Binds' peers
 	dials map[NodeID]*dialLoop
 	// tryPreferred is for the next Update.
-	tryPreferred bool
+	tryPreferred NodeID
 	binds        map[*Bind]struct{}
 
 	nmu       sync.RWMutex
@@ -325,13 +325,13 @@ func (n *Node) spawn(f func()) bool {
 	return true
 }
 
-// TryPreferred makes the next Update try each link's first endpoints at once,
-// whatever became of them before (doc.go, "Switching"). Each link carries on
+// TryPreferred makes the next Update try the first endpoints of the link to id at
+// once, whatever became of them before (doc.go, "Switching"). The link carries on
 // meanwhile if its endpoint is still in the table, in whatever place.
-func (n *Node) TryPreferred() {
+func (n *Node) TryPreferred(id NodeID) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	n.tryPreferred = true
+	n.tryPreferred = id
 }
 
 // Update keeps links whose endpoints didn't change, and the state of routes
@@ -384,14 +384,14 @@ func (n *Node) Update(t Table) {
 	for id, d := range n.dials {
 		eps, ok := want[id]
 		switch {
-		case ok && n.tryPreferred:
+		case ok && id == n.tryPreferred:
 			n.dials[id] = n.startDial(id, eps, d)
 		case !ok || !sameEndpoints(d.endpoints, eps):
 			d.stop()
 			delete(n.dials, id)
 		}
 	}
-	n.tryPreferred = false
+	n.tryPreferred = NodeID{}
 	for id, eps := range want {
 		if _, ok := n.dials[id]; !ok {
 			n.dials[id] = n.startDial(id, eps, nil)
