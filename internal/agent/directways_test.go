@@ -80,7 +80,7 @@ func TestADevicesLearnedAddressesComeAndGo(t *testing.T) {
 
 func TestAskingByTheTunnel(t *testing.T) {
 	relay, home := netmap.NodeID{1}, netmap.NodeID{2}
-	at := netip.MustParseAddr("100.64.7.2")
+	at := netip.MustParseAddr("10.213.77.2")
 	up, asked := map[netmap.NodeID]bool{}, 0
 	d := newDirectWays(nil)
 	ask := func() (direct.Answer, error) {
@@ -91,13 +91,13 @@ func TestAskingByTheTunnel(t *testing.T) {
 	}
 	d.cur = &directPlan{
 		section: netmap.Section{
-			Node:  netmap.NodeSettings{IPv4Network: netip.MustParsePrefix("100.64.7.0/24")},
+			Node:  netmap.NodeSettings{IPv4Network: netip.MustParsePrefix("10.213.77.0/24")},
 			Peers: []netmap.Peer{{ID: home, Addresses: []netip.Addr{at}, Paths: []netmap.Path{{FirstHop: home}, {FirstHop: relay}}}},
 		},
 		linkUp: func(n netmap.NodeID) bool { return up[n] },
 		ask: func(context.Context, netip.Addr, direct.Request) (direct.Answer, error) {
 			asked++
-			return direct.Answer{Addrs: aps("100.64.7.9:5000", "192.0.2.7:5000", "127.0.0.1:5000", "192.0.2.7:22")}, nil
+			return direct.Answer{Addrs: aps("10.213.77.9:5000", "192.0.2.7:5000", "127.0.0.1:5000", "192.0.2.7:22")}, nil
 		},
 	}
 	if _, err := ask(); !errors.Is(err, direct.ErrNoTunnel) || asked > 0 {
