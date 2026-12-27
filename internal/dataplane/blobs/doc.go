@@ -1,8 +1,9 @@
 // Package blobs fetches content-addressed files (lists, later releases)
 // from peers by hash, verifies, caches and serves them, with no outside
 // server (PRD R9, A9; docs/design/routing.md "Lists"). It also carries the
-// newest map between a device and its servers (PRD A5; "Maps" below), and tells the
-// admin's device what a server knows ("A server's news").
+// newest map between a device and its servers (PRD A5; "Maps" below), tells the
+// admin's device what a server knows ("A server's news"), and brings the question for
+// a p2p link to a peer ("P2P links").
 //
 // The signed map says which blobs exist: its header lists every blob the
 // space uses (the availability set servers hold and pass on), and each
@@ -21,8 +22,13 @@
 // WireGuard peers, and only for blobs it holds, all of which a signed map
 // of its space listed.
 //
-// Devices only fetch: a device holds the blobs its section names, and
-// nothing on a device answers on the blob port ([Plan].Listen is empty).
+// A device holds the blobs its section names and passes none on. It answers one
+// question, the one for a p2p link, and listens ([Plan].Listen) only while its map
+// lets a peer in over p2p.
+//
+// So each kind of question has an [Answer], and a node gives the service those for
+// the kinds it answers ([Options].Answers). Any other kind gets statusBadRequest.
+// A peer that may sleep ([Peer].Sleeps) is asked for nothing but a p2p link.
 //
 // # Protocol
 //
@@ -87,10 +93,9 @@
 // # Maps
 //
 // Nodes tell their neighbors the version of the map they run in every probe
-// (path.Node.SetVersion). A difference makes a device ask, and only a
-// device: it opens the connection, to a server's port, and whichever end has
-// the newer map sends it whole, so nothing listens on a device. The request is
-// as long as a blob's:
+// (path.Node.SetVersion). A difference makes a node ask that doesn't answer this
+// question itself, a device: it opens the connection, to a server's port, and
+// whichever end has the newer map sends it whole. The request is as long as a blob's:
 //
 //	request:  "TPM" | version 1 | newest map taken [8] | version run [8] | its envelope's length [8] | zeros
 //	response: status [1]
@@ -113,8 +118,7 @@
 //   - a peer that tells another version;
 //   - every peer, once its map was replaced, or once a neighbor tells an older
 //     version than the map it started with: servers it has no link to tell it
-//     nothing. The map doesn't say which peers are servers, so it tries the
-//     other devices too, whose port is closed;
+//     nothing;
 //   - every peer, when a server on the way that is no peer tells a newer
 //     version: that one can't hand it over, those behind it may.
 //
@@ -166,8 +170,8 @@
 //	addresses: how many [1], at most 8 | for each: IPv4 [4], port [2]
 //
 // The peer is who WireGuard says it is; whether it may have a p2p link, and which
-// addresses may be sent to, is for [Options].AnswerP2P. An answer takes one of the
-// transfers' places.
+// addresses may be sent to, is for the function given to [AnswerP2P]. An answer takes
+// one of the transfers' places.
 //
 // # What it shows
 //

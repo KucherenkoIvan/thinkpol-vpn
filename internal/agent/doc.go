@@ -474,8 +474,18 @@
 // route and the kill switch's rule in place for each address, and leave waits for them.
 // With the kill switch on and allow-LAN off the router isn't asked for a port.
 //
+// The far end is a server or another device. A device whose map lets a peer in over
+// p2p listens on its overlay addresses for that one question (package blobs), and
+// answers with a socket held as tightly as the one it dials with. To another device
+// the link is there only while there is traffic (package path, "Links on demand").
+//
+// This socket may send to the addresses of the device's own networks too, since two in
+// one house meet there, but not to the device itself or a broadcast address
+// (RESIDUAL-RISKS.md RR105). A server refuses its own networks' addresses.
+//
 // A neighbour with nothing but a p2p link that is down doesn't count against
-// the node's health: its traffic has another path.
+// the node's health: its traffic has another path. One that may sleep is in the status
+// only while a link to it is up.
 //
 // # Events
 //

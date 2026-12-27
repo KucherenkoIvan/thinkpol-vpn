@@ -1,0 +1,32 @@
+# The lab's map of two devices that reach each other by a p2p link (TP-381), and
+# through server-1 without one. Development tooling; the format is in
+# `tpol-admin map spec`.
+
+nodes:
+  - name: server-1
+    kind: server
+    endpoints:
+      - udp://${SERVER_1_IPV4}:4500
+    ingress: true
+    relay: true
+    egress: true
+  - name: device-a
+    kind: device
+  - name: device-b
+    kind: device
+
+paths:
+  - [device-a, server-1]
+  - [device-b, server-1]
+  - [device-a, device-b]
+  - [device-a, server-1, device-b]
+
+links:
+  - {between: [device-a, device-b], transports: [p2p]}
+
+rules:
+  - default -> chain:out
+
+chains:
+  - name: out
+    exit: server-1

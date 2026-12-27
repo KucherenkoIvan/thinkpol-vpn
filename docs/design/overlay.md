@@ -32,16 +32,18 @@ The overlay: the data plane's layers, IPv6 addressing, destination routing, dire
 
 ## P2P links (hole punching)
 
-The transport `p2p` ([mechanism](../../internal/dataplane/transport/p2p/doc.go)) opens a UDP way between two machines behind NATs. It is one more transport in a link's list, without an address: its place says when it is tried, and the others, the relay among them, stay the fallback.
+The transport `p2p` ([mechanism](../../internal/dataplane/transport/p2p/doc.go)) opens a UDP way between two machines behind NATs, a server and a device or two devices. It is one more transport in a link's list, without an address: its place says when it is tried, and the others, the relay among them, stay the fallback.
 
 - **The two ends meet through the tunnel.** The dialing one sends its addresses and a one-time secret inside the overlay, by a way that already works, and gets the other's back; nobody in between reads them. Then both send, and what runs over the way that opens is `udp`.
 - **A machine learns its public address from the space's own servers**, never from public STUN: a sealed question to a server's `udp` listener and one answer, no longer than the question, which touch no link (owner, 2026-12-27).
 - **The machine's own router is asked to open a port** for as long as the attempt or its link lives (UPnP; owner, 2026-12-27). Two customers of one operator need that, or a router that lets strangers in: the operator's NAT turns nothing around between them.
 - **No way opens** where both NATs use another port for every destination, or over IPv6. Attempts then get rarer, up to half an hour apart, until the network changes.
-- **On only where the space's admin lists `p2p`** for a link, between a device and a server so far. The two need a path to each other that works without it; the server then needs no endpoint. A machine answers only a neighbour that the map lets in over `p2p`.
-- **An address learned from the far end is narrower than one of the map's.** Only the socket of that attempt or link may send there, UDP from its own port to that address and port, on a server ([supervisor](../../internal/agent/supervisor/doc.go), "Learned addresses") and past a device's kill switch ([agent](../../internal/agent/doc.go), "P2P links"). Ports below 1024 and the space's and the machine's own networks are refused, and what was opened goes with the attempt or link.
+- **On only where the space's admin lists `p2p`** for a link of a device. The two need a path to each other that works without it; a server then needs no endpoint. Of two devices the one listed first in the spec dials. A machine answers only a neighbour that the map lets in over `p2p`.
+- **An address learned from the far end is narrower than one of the map's.** Only the socket of that attempt or link may send there, UDP from its own port to that address and port, on a server ([supervisor](../../internal/agent/supervisor/doc.go), "Learned addresses") and past a device's kill switch ([agent](../../internal/agent/doc.go), "P2P links"). Ports below 1024 and the space's own network are refused, and what was opened goes with the attempt or link. A server refuses its host's networks too; a device doesn't, since two in one house meet there (RR105).
+- **Two devices have a link only while they have something to say** (owner, 2026-12-27). Traffic goes by the servers at once and wakes the link behind it; after 3 minutes without any the dialing end closes it ([`path`](../../internal/dataplane/path/doc.go), "Links on demand"). So a phone with nothing to say sends nothing for its p2p links.
+- **A device answers one question on its overlay address,** the one for a p2p link, and only while its map lets a peer in that way ([`blobs`](../../internal/dataplane/blobs/doc.go), "Roles"). It hands out no lists and no maps.
 - **A p2p link leaves by the physical network**: beside another VPN, and on a server whose members leave by an egress interface.
-- P2P links reveal each end's real IP to the other and show the censor encrypted UDP between home IPs, so they are a per-space setting. Under a whitelist, traffic between two home or mobile IPs may simply not get through.
+- P2P links reveal each end's real IP to the other (RR104) and show the censor encrypted UDP between home IPs, so they are a per-space setting. Under a whitelist, traffic between two home or mobile IPs may simply not get through.
 
 ## Node agent
 
