@@ -9,12 +9,12 @@ import (
 	netmapv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/netmap/v1"
 )
 
-// Outside is who outside the space helps its machines find each other when they reach
+// Outside is who outside the space helps its nodes find each other when they reach
 // none of its servers. Zero: nobody hears of them.
 type Outside struct {
-	// STUN servers tell a machine its outside address.
+	// STUN servers tell a node its outside address.
 	STUN []netip.AddrPort
-	// Relays pass on the machines' sealed notes. All sections have them in one order.
+	// Relays pass on the nodes' sealed notes. All sections have them in one order.
 	Relays []NostrRelay
 }
 

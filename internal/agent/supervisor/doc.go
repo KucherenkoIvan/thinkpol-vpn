@@ -193,7 +193,8 @@
 //     and of the transit ranges;
 //   - an accept out of the uplink, per family in its effective grant, and
 //     for each of [Space.Dials] (the endpoints its own section dials:
-//     relays, chains; with p2p links the map's STUN servers and Nostr relays) by address, protocol and port whatever its egress;
+//     relays, chains; with p2p links the map's STUN servers and Nostr relays) by
+//     address, protocol and port whatever its egress;
 //     each only for the space's own flows (original-direction source its
 //     transit address). Everything else is dropped.
 //
@@ -219,7 +220,9 @@
 // customers may meet there. A worker holds at most 32 grants of 8 addresses, and
 // after 32 gets one in 2 s. They leave by the uplink or not at all: a request with the
 // address and port of a udp dial by the egress interface is refused, and a map that
-// brings such a dial takes that address from the grants held. A grant ends when the worker gives it back, stops or dies,
+// brings such a dial takes that address from the grants held. What came from the address
+// to that port before the grant is forgotten by conntrack, or the worker's packets would
+// leave from another port. A grant ends when the worker gives it back, stops or dies,
 // and its flows with it.
 //
 // What a worker's p2p links remember, for a day and past a restart, it can't write

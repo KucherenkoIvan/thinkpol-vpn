@@ -12,7 +12,7 @@ import (
 // rememberFor is how long the last way to a peer is worth a try after it closed.
 const rememberFor = 24 * time.Hour
 
-// remembered is the last way between this machine and a peer. Both ends keep its
+// remembered is the last way between this node and a peer. Both ends keep its
 // secret, so either finds the other's next packets genuine.
 type remembered struct {
 	Secret []byte         `json:"secret"`

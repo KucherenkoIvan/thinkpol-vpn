@@ -56,7 +56,7 @@ func deriveKeys(secret []byte, info string) (k keys) {
 	return k
 }
 
-// requestKeys are for notes from the machine with the WireGuard key asking to that with
+// requestKeys are for notes from the node with the WireGuard key asking to that with
 // asked; own is one of the two's, and other the other.
 func requestKeys(own netmap.WireGuardPrivateKey, other, asking, asked netmap.WireGuardKey) (keys, error) {
 	shared, err := curve25519.X25519(own[:], other[:])

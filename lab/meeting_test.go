@@ -14,17 +14,17 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/lab"
 )
 
-// TestMachinesMeetWithoutTheirServers: device-a and server-2, each behind a home router
+// TestNodesMeetWithoutTheirServers: device-a and server-2, each behind a home router
 // (homes), with the relay between them gone.
 //
 //   - device-a moves behind another router. By a relay for notes and a STUN server on the
 //     internet node they find each other within half a minute, and device-a reaches what
 //     is behind server-2.
-//   - Those gone too, and both machines restarted: neither moved, so the last way is
+//   - Those gone too, and both nodes restarted: neither moved, so the last way is
 //     found again.
 //
 // The kill switch is on all along, and lets nothing else out to those two.
-func TestMachinesMeetWithoutTheirServers(t *testing.T) {
+func TestNodesMeetWithoutTheirServers(t *testing.T) {
 	t.Parallel()
 	l := homes(t, false)
 	dev, home, inet := l.Node(lab.DeviceA), l.Node(lab.Server2), l.Node(lab.Internet)
@@ -70,10 +70,6 @@ func TestMachinesMeetWithoutTheirServers(t *testing.T) {
 	_ = meet.Stop()
 	for _, p := range up {
 		_ = p.Stop()
-	}
-	for _, n := range []*lab.Node{home, dev} { // DEBUG
-		out, err := execRead(n, 5*time.Second, "cat", "/var/lib/thinkpol/space/p2p.json")
-		t.Log(n.Name, out, err)
 	}
 	again := time.Now()
 	for _, n := range []*lab.Node{home, dev} {
@@ -125,8 +121,8 @@ func meetingSpace(t *testing.T, l *lab.Lab, more string) []*lab.Process {
 		space.install(t, n, n.Name, envelope)
 	}
 	configure(t, relay, allowed)
-	configure(t, home, allowed, `{"log_level": "debug"}`)
-	configure(t, dev, `{"log_level": "debug", "device": {"defaults": {"kill_switch": true}}}`)
+	configure(t, home, allowed)
+	configure(t, dev, `{"device": {"defaults": {"kill_switch": true}}}`)
 	startUp(t, relay)
 	up := []*lab.Process{startUp(t, home), startUp(t, dev)}
 	waitStatusFor(t, dev, 2*time.Minute, nil, mapApplied(version), activeLink("p2p"), health("ok"))

@@ -46,6 +46,7 @@ Each package's `doc.go` holds its mechanism; this table is the way in.
 | [`agent`](internal/agent/doc.go) | the node agent: maps, modes, host lock, connection, events, what a node keeps |
 | [`agent/service`](internal/agent/service/doc.go) | installing the agent as the host's service: the systemd unit, the launchd daemon, listing the unit's (unsupported) drop-ins |
 | [`agent/supervisor`](internal/agent/supervisor/doc.go) | servers: shared listeners, isolation, egress; the planned gatekeeper |
+| [`agent/learned`](internal/agent/learned/learned.go) | the rule for addresses learned from a peer, and how many a node may send to |
 | [`agent/worker`](internal/agent/worker/doc.go), [`agent/ipc`](internal/agent/ipc/doc.go) | a space's sandboxed data plane and its protocol |
 | [`agent/localapi`](internal/agent/localapi/doc.go) | the local API: socket, gates, limits |
 | [`agent/logring`](internal/agent/logring/doc.go) | the bounded in-memory log ring |

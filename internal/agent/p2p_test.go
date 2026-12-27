@@ -194,7 +194,7 @@ func TestWhoIsAskedOutsideTheSpace(t *testing.T) {
 	}
 }
 
-func TestAServerListensWhileAMachineIsMissing(t *testing.T) {
+func TestAServerListensWhileANodeIsMissing(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var dialed, dials atomic.Int32
 		d := testWays()

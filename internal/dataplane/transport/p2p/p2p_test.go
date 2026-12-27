@@ -28,7 +28,7 @@ func (e *end) dial(ctx context.Context) (transport.Link, error) {
 	return e.Dial(ctx, "", transport.DialConfig{Credential: make([]byte, 32), Settings: peerSettings})
 }
 
-// pair is a device and the machine it dials, which has a link for it.
+// pair is a device and the node it dials, which has a link for it.
 func pair(t *testing.T, a, b *end) transport.Listener {
 	a.far = b
 	b.peers.Set([]transport.PeerLink{{Peer: a.id, Verifier: make([]byte, 32)}})
@@ -207,7 +207,7 @@ func openOf(e *end) (open []*simConn) {
 	return open
 }
 
-// home is two machines behind strict NATs, and a server.
+// home is two nodes behind strict NATs, and a server.
 func home(t *testing.T) (w *world, a, b *end, l transport.Listener) {
 	w, internet := newWorld(t)
 	sv := newServer(t, internet)

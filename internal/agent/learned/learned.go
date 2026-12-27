@@ -1,4 +1,4 @@
-// Package learned is where a machine may send to that it knows of only from a peer: the
+// Package learned is where a node may send to that it knows of only from a peer: the
 // rule for such an address, and how many a device or a server's worker process may have
 // open at once (transport p2p).
 package learned

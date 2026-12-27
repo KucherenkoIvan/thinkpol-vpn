@@ -239,7 +239,7 @@ func (q question) Answer(d []byte) (netip.AddrPort, bool) {
 	return netip.MustParseAddrPort(s), true
 }
 
-// end is one machine.
+// end is one node.
 type end struct {
 	*Transport
 	w     *world

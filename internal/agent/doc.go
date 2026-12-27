@@ -470,7 +470,8 @@
 // meeting at the map's relays); the network's gateway; what it remembers (P2PFile, a
 // worker's by its supervisor); and leave to send to the addresses it learned. On a
 // server the supervisor gives leave. A device checks them by the same rules (package
-// learned) and binds the socket to the physical network whatever the route scope. On Linux the kill switch and the routes know the socket by
+// learned) and binds the socket to the physical network whatever the route scope.
+// On Linux the kill switch and the routes know the socket by
 // the links' mark, on Windows by the program; on macOS the runner first puts a scoped
 // route and the kill switch's rule in place for each address, and leave waits for them.
 // With the kill switch on and allow-LAN off the router isn't asked for a port.

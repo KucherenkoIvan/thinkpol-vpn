@@ -1,4 +1,4 @@
-// Package p2p is the transport of two machines behind NATs. They learn of each
+// Package p2p is the transport of two nodes behind NATs. They learn of each
 // other through the tunnel, where one already works by another way, then both send, so
 // that each one's router takes the other's packets for answers. What runs over the
 // way that opens is udp, with a secret made for this one attempt.
@@ -42,8 +42,9 @@
 //     its router goes on letting it in. This finds each other as long as neither end's
 //     outside address changed; the dialing end's may, where the other's router lets
 //     strangers in.
-//   - once there has been no tunnel for 15 seconds, the other couriers. They take
-//     longer, so Dial may last 30 seconds then ([Transport.DialTimeout]).
+//   - once there has been no tunnel for 15 seconds, the other couriers. A Dial in the
+//     second half of that time waits for its end. They take longer, so Dial may last 30
+//     seconds then ([Transport.DialTimeout]).
 //
 // Both ends' last ways are in [Options].Memory, so a restart doesn't end them. A day
 // after a way closed it is forgotten; the listening end forgets it as soon as the peer

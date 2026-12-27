@@ -284,7 +284,7 @@ const (
 	sessionFor = 180 * time.Second
 )
 
-// missing is whether a machine with a p2p link to this one may be cut off. One that is
+// missing is whether a node with a p2p link to this one may be cut off. One that is
 // connected through other servers and silent counts too: nothing tells it from one that
 // is gone.
 func (p *p2pPlan) missing(now time.Time) bool {
@@ -305,7 +305,7 @@ func (p *p2pPlan) links(id netmap.NodeID) bool {
 	return slices.ContainsFunc(p.section.Inbound, func(in netmap.InboundLink) bool { return in.Peer == id && isP2PInbound(in) })
 }
 
-// listenWhileMissing listens at the meeting place, until ctx ends, while a machine with
+// listenWhileMissing listens at the meeting place, until ctx ends, while a node with
 // a p2p link to this one is missing: for all of them, so that who reads along doesn't
 // learn which.
 func (d *p2pLinks) listenWhileMissing(ctx context.Context) {

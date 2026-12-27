@@ -50,7 +50,7 @@ type Router interface {
 	Open(ctx, life context.Context, n Network, port uint16) netip.AddrPort
 }
 
-// Memory keeps what a machine needs to find the far ends again after a restart. It
+// Memory keeps what a node needs to find the far ends again after a restart. It
 // names their addresses and holds secrets.
 type Memory interface {
 	Load() []byte // nil for nothing

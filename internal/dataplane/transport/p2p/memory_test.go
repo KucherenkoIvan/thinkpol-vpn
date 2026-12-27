@@ -36,7 +36,7 @@ func (e *end) restart(d *disk) {
 	e.Transport = New(o)
 }
 
-// apart is home's two machines after a way between them was open and the servers and
+// apart is home's two nodes after a way between them was open and the servers and
 // so the tunnel went away: only what they remember is left.
 func apart(t *testing.T) (w *world, a, b *end, l transport.Listener, da, db *disk) {
 	w, a, b, l = home(t)
