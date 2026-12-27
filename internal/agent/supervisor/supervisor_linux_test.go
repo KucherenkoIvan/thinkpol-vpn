@@ -182,6 +182,7 @@ func probe(ctx context.Context, s worker.Session) error {
 				err := deleteSpaceTable()
 				say("deleted the space table: %v", err)
 			}
+			askDirect(ctx, s, cfg, say)
 			parsed := parseTargets(cfg)
 			tmu.Lock()
 			tgts, rounds = parsed, 0
@@ -237,8 +238,35 @@ func probe(ctx context.Context, s worker.Session) error {
 	}
 }
 
+// heldDirect gives back what the latest config's "direct=" lines were granted.
+var heldDirect []func()
+
+// askDirect asks for each "direct=<address:port>[,...]" of a config, from the probe's
+// socket's port, having given back the last config's.
+func askDirect(ctx context.Context, s worker.Session, cfg []byte, say func(string, ...any)) {
+	for _, release := range heldDirect {
+		release()
+	}
+	heldDirect = nil
+	for _, f := range strings.Fields(string(cfg)) {
+		list, ok := strings.CutPrefix(f, "direct=")
+		if !ok {
+			continue
+		}
+		var to []netip.AddrPort
+		for _, a := range strings.Split(list, ",") {
+			to = append(to, netip.MustParseAddrPort(a))
+		}
+		release, err := s.AllowDirect(ctx, probePort, to)
+		if err == nil {
+			heldDirect = append(heldDirect, release)
+		}
+		say("direct %s granted=%v", list, err == nil)
+	}
+}
+
 // dnsMark is the control message that marks a datagram as a worker's DNS questions
-// are (agent's WorkerConfig.MarkDNS).
+// are (agent's WorkerConfig.ExitInterface).
 func dnsMark() []byte {
 	b := make([]byte, unix.CmsgSpace(4))
 	h := (*unix.Cmsghdr)(unsafe.Pointer(&b[0]))

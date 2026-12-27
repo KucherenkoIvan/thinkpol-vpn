@@ -1,0 +1,35 @@
+---
+id: TP-381
+title: "Two devices of a space reach each other directly"
+milestone: M5
+area: dataplane, agent, builder, lab
+stream: transports
+repo: thinkpol-vpn
+size: L
+depends_on: [TP-378]
+refs: [N4, docs/design/overlay.md#direct-paths-hole-punching]
+owner: agent-device-ways
+branch: tp-381-device-to-device
+---
+
+## Goal
+Two devices behind different routers, with different providers, open a direct way to each other instead of passing everything through a server. Two in the same house find each other there.
+
+## Decisions
+- It comes right after the first direct ways (owner, 2026-12-27).
+- The space turns it on by listing a link between the two devices; the builder says which end dials.
+- The two swap addresses through any machine both still reach. Without a direct way traffic goes through the servers as before.
+- A direct way exists only while the two have something to say to each other, so that a phone sleeps.
+- A device answers a request for a direct way on its overlay address and nothing else: no lists, no maps. So the service between machines (`blobs`) gets one handler per kind of question, and each node registers the ones it answers.
+- Addresses on the machine's own network are allowed for thinkpol's own socket, for this only.
+
+## Won't handle
+- Two networks whose routers both pick a new port for every address, with none that opens one when asked: the servers carry the traffic.
+- Devices as relays or exits for each other.
+
+## Done when
+In the lab, two devices behind home routers of two providers talk directly, and through the server again when the way is blocked; two behind one router talk inside the house. A member whose space is LAN only gets the same. With the kill switch on nothing but thinkpol's own packets leaves on the way. Two devices with nothing to say send each other nothing.
+
+## Log
+- 2026-12-27 created in backlog
+- 2026-12-27 backlog → in-progress, owner: agent-device-ways, branch: tp-381-device-to-device

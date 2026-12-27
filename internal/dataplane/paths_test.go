@@ -10,6 +10,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/program"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/transporttest"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/udp"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
@@ -27,7 +28,7 @@ func TestTheDevicePicksTheFastestPath(t *testing.T) {
 			Inbound: []netmap.InboundLink{{Peer: nid(2), PeerKind: netmap.NodeServer}},
 			Peers:   []netmap.Peer{{ID: nid(3), Paths: []netmap.Path{{FirstHop: nid(2)}}, Fastest: true}},
 			Routes:  []netmap.Route{{Destination: nid(3), NextHops: []netmap.NodeID{nid(2)}, Follow: true}},
-		}, nil)
+		}, nil, false)
 		if len(c.Peers) != 1 || c.Peers[0].Fastest != want.Fastest || c.Peers[0].Follow != want.Follow {
 			t.Errorf("%v: peers %+v, want %+v", kind, c.Peers, want)
 		}
@@ -82,7 +83,7 @@ func TestPathConfigSkipsWhatItCannotUse(t *testing.T) {
 			{ID: nid(self), Paths: []netmap.Path{{FirstHop: nid(relay)}}},
 		},
 	}
-	c := dataplane.PathConfigFrom(s, reg)
+	c := dataplane.PathConfigFrom(s, reg, false)
 
 	if len(c.Table.Links) != 1 || c.Table.Links[0].Node != pid(relay) || len(c.Table.Links[0].Endpoints) != 1 {
 		t.Fatalf("links %+v, want the relay with its one good endpoint", c.Table.Links)
@@ -131,6 +132,47 @@ func TestPathConfigSkipsWhatItCannotUse(t *testing.T) {
 	for s := range got {
 		if strings.Contains(s.String(), "192.0.2") || strings.Contains(s.String(), "carrier-pigeon") {
 			t.Errorf("skip %q quotes the map", s)
+		}
+	}
+}
+
+// An endpoint by the exit interface is one more way in the link's order: used where the
+// server has the interface, and skipped, saying so, where it has none. A program would
+// dial it by the uplink.
+func TestAnEndpointByTheExitInterface(t *testing.T) {
+	reg, err := transport.NewRegistry(udp.New(udp.Options{}), program.New("pigeon"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret := bytes.Repeat([]byte{7}, udp.MinSecretSize)
+	at := func(address, name string, byExit bool) netmap.Endpoint {
+		return netmap.Endpoint{Transport: name, Address: netip.MustParseAddrPort(address), Credential: secret, ByExitInterface: byExit}
+	}
+	s := netmap.Section{
+		Node: netmap.NodeSettings{ID: nid(1), Kind: netmap.NodeServer},
+		Links: []netmap.Link{{Peer: nid(2), Endpoints: []netmap.Endpoint{
+			at("192.0.2.1:7000", "pigeon", true), at("192.0.2.1:4500", "udp", true), at("192.0.2.1:4501", "udp", false),
+		}}},
+	}
+	for exitInterface, want := range map[bool][]string{true: {"192.0.2.1:4500", "192.0.2.1:4501"}, false: {"192.0.2.1:4501"}} {
+		c := dataplane.PathConfigFrom(s, reg, exitInterface)
+		var got []string
+		for _, e := range c.Table.Links[0].Endpoints {
+			got = append(got, e.Address)
+			if e.ByExitInterface != (e.Address == "192.0.2.1:4500") {
+				t.Errorf("%s by the exit interface: %v", e.Address, e.ByExitInterface)
+			}
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("exit interface %v: endpoints %v, want %v", exitInterface, got, want)
+		}
+		if len(c.Skipped) != 3-len(want) {
+			t.Errorf("exit interface %v: skipped %v", exitInterface, c.Skipped)
+		}
+		for _, d := range c.Skipped {
+			if d.Skip != (dataplane.Skip{Node: nid(2), What: dataplane.ItemEndpoint, Reason: dataplane.ReasonNoExitInterface}) {
+				t.Errorf("skipped %v", d.Skip)
+			}
 		}
 	}
 }

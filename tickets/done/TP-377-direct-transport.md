@@ -40,3 +40,4 @@ With simulated NATs in tests: a way opens between two ends that each let in only
 - 2026-12-27 created in in-progress, owner: agent-direct-transport, branch: tp-377-direct-transport
 - 2026-12-27 built and reviewed by go-paranoid and Grok. Fixed: a missed or restarted router was remembered for good; two slow routers took the whole Dial; a replayed packet was answered each time. On the way: a flaky path test, `TestOnlyUnansweredProbesMoveTheTraffic`. Not checked: real NATs and routers, and the way through the supervisor, which come with TP-378's lab.
 - 2026-12-27 in-progress → review
+- 2026-12-27 review → done

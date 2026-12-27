@@ -31,6 +31,7 @@ func LayoutOf(goos string, w Want, s netcfg.Survey) Layout {
 		return Layout{Config: cfg, OverlayAhead: overlayAhead}
 	case goos == "darwin" && overlayScope:
 		cfg, overlayAhead := nodeRoutes(w, s)
+		cfg.Routes = append(cfg.Routes, scopedRoutes(w.Learned, w, s)...)
 		return Layout{Config: cfg, OverlayAhead: overlayAhead}
 	case goos == "darwin" || goos == "windows":
 		cfg, ahead, overlayAhead := splitRoutes(w, s, goos == "windows")
@@ -169,7 +170,7 @@ func splitRoutes(w Want, s netcfg.Survey, windows bool) (cfg netcfg.Config, ahea
 		return l.cfg, l.ahead, l.overlayAhead
 	}
 	l.directRoutes()
-	l.upstreamRoutes()
+	l.cfg.Routes = append(l.cfg.Routes, scopedRoutes(slices.Concat(upstreamAddrs(w.Upstreams), w.Learned), w, s)...)
 	l.shadowForeign()
 	slices.SortStableFunc(l.cfg.Routes, func(a, b netcfg.Route) int {
 		if fa, fb := family(a.Dst), family(b.Dst); fa != fb {
@@ -374,26 +375,32 @@ func (l *splitLayout) foreign(p netip.Prefix) bool {
 	return slices.ContainsFunc(l.s.Routes, func(r netcfg.Route) bool { return r.Dst == p })
 }
 
-// upstreamRoutes are for the resolver's sockets bound to the physical
-// interface: only they use a route scoped to it (RTF_IFSCOPE), so nothing else
-// goes around the tunnel to that address. An on-link upstream needs none: its
+// scopedRoutes are for sockets bound to the physical interface, the resolver's and
+// the direct ways': only they use a route scoped to it (RTF_IFSCOPE), so nothing
+// else goes around the tunnel to that address. One that is on-link needs none: its
 // subnet's route is on the interface already.
-func (l *splitLayout) upstreamRoutes() {
+func scopedRoutes(to []netip.Addr, w Want, s netcfg.Survey) (out []netcfg.Route) {
 	heldScoped := map[netcfg.Route]bool{}
-	for _, r := range l.s.HeldScoped {
+	for _, r := range s.HeldScoped {
 		heldScoped[netcfg.Route{Dst: r.Dst, Scope: r.Scope}] = true
 	}
-	for _, a := range upstreamAddrs(l.w.Upstreams) {
+	overlay := prefixes(w.Overlay)
+	for _, a := range bypass(to) {
 		p := netip.PrefixFrom(a, a.BitLen())
-		gw, ok := l.gateways[family(p)]
+		i := slices.IndexFunc(s.Defaults, func(d netcfg.Route) bool { return family(d.Dst) == family(p) })
+		if i < 0 {
+			continue
+		}
+		gw := s.Defaults[i]
 		switch {
-		case !ok || !gw.Gateway.IsValid() || gw.Interface == "":
-		case within(p, osScoped) || overlaps(p, l.overlay) || insideOnLink(p, l.s.OnLink):
+		case !gw.Gateway.IsValid() || gw.Interface == "":
+		case within(p, osScoped) || overlaps(p, overlay) || insideOnLink(p, s.OnLink):
 		case heldScoped[netcfg.Route{Dst: p, Scope: gw.Interface}]:
 		default:
-			l.cfg.Routes = append(l.cfg.Routes, netcfg.Route{Dst: p, Gateway: gw.Gateway, Interface: gw.Interface, Scope: gw.Interface})
+			out = append(out, netcfg.Route{Dst: p, Gateway: gw.Gateway, Interface: gw.Interface, Scope: gw.Interface})
 		}
 	}
+	return out
 }
 
 func (l *splitLayout) shadowForeign() {

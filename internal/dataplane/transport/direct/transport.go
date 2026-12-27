@@ -4,16 +4,16 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log/slog"
 	"net/netip"
 	"sync/atomic"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/udp"
+	"github.com/KucherenkoIvan/thinkpol-vpn/linksettings"
 )
 
-const Name = "direct"
+const Name = linksettings.Direct
 
 // Request asks the far end for a direct way. Nobody but the two ends may read it.
 type Request struct {
@@ -118,17 +118,6 @@ func New(o Options) *Transport {
 	return t
 }
 
-// EncodeSettings is an endpoint's settings: whom to ask.
-func EncodeSettings(peer netip.Addr) []byte { return []byte(peer.String()) }
-
-func decodeSettings(b []byte) (netip.Addr, error) {
-	peer, err := netip.ParseAddr(string(b))
-	if err != nil {
-		return peer, fmt.Errorf("direct: settings: whom to ask: %w", err)
-	}
-	return peer, nil
-}
-
 func (t *Transport) Name() string { return Name }
 
 func (t *Transport) Configure(options json.RawMessage) error {
@@ -143,10 +132,7 @@ func (t *Transport) Overhead(s transport.Shaping) int         { return t.udp.Ove
 func (t *Transport) CheckInbound(pl transport.PeerLink) error { return t.udp.CheckInbound(pl) }
 
 func (t *Transport) CheckEndpoint(endpoint string, cfg transport.DialConfig) error {
-	if endpoint != "" {
-		return fmt.Errorf("direct: endpoint %q: want none, the two ends find each other", endpoint)
-	}
-	if _, err := decodeSettings(cfg.Settings); err != nil {
+	if _, err := linksettings.ParseDirectDial(endpoint, cfg.Credential, cfg.Settings); err != nil {
 		return err
 	}
 	return t.udp.CheckInbound(transport.PeerLink{Verifier: cfg.Credential, Shaping: cfg.Shaping})

@@ -66,7 +66,7 @@ func TestAWorkersMapIsReadAsAStrangers(t *testing.T) {
 					return errors.New("not a map")
 				}
 				return nil
-			})
+			}, nil)
 			files := tc.files(t)
 			for _, m := range []ipc.Message{{Kind: ipc.KindReady}, {Kind: ipc.KindMap, Files: files}} {
 				if err := w.Send(m); err != nil {

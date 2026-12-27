@@ -175,6 +175,13 @@ func (s *Supervisor) SetSpaces(spaces []Space) error {
 		s.restoreEgress(was)
 		return err
 	}
+	// A running worker gets its config only now, so what it dials leaves the way the
+	// config says.
+	s.mu.Lock()
+	for _, sp := range spaces {
+		s.workers[sp.ID].setConfig(sp.Config, sp.Seeds, sp.Networks)
+	}
+	s.mu.Unlock()
 	for _, w := range started {
 		go s.supervise(w)
 	}
@@ -227,7 +234,6 @@ func (s *Supervisor) updateWorkers(spaces []Space) (before map[*worker]spaceEgre
 		if w, ok := s.workers[sp.ID]; ok {
 			w.inbound = sp.Inbound
 			w.setEgress(sp.Egress, sp.Dials)
-			w.setConfig(sp.Config, sp.Seeds)
 			continue
 		}
 		slot := 0
@@ -270,15 +276,15 @@ func (s *Supervisor) applyTables(before map[*worker]spaceEgress) error {
 	return nil
 }
 
-// forwardingWanted counts dials too: they leave by the uplink whatever the egress.
+// forwardingWanted counts dials too: they leave whatever the egress.
 func forwardingWanted(st tableState) [2]bool {
 	var want [2]bool
 	for _, r := range st.rules {
 		want[0], want[1] = want[0] || r.egress[0], want[1] || r.egress[1]
-		if st.uplink == "" {
-			continue
-		}
-		for _, d := range r.dials {
+		for _, d := range slices.Concat(r.dials, r.learned) {
+			if d.wayOut(st.uplink, st.exit) == "" {
+				continue
+			}
 			if d.Address.Addr().Unmap().Is4() {
 				want[0] = true
 			} else {
@@ -305,6 +311,10 @@ func (s *Supervisor) spaceEgress(w *worker) spaceEgress {
 	grant, dials := w.egressRules()
 	if s.opts.EgressInterface == "" {
 		dials = nil
+	}
+	for _, d := range w.learned() {
+		d.From = 0 // a member's port is another once past this table
+		dials = append(dials, d)
 	}
 	return spaceEgress{on: s.refuses() && (grant.IPv4 || grant.IPv6), family: s.effective(grant), dials: dials}
 }
@@ -462,9 +472,7 @@ func (s *Supervisor) saveEgress() egressBeforeRebuild {
 }
 
 // restoreEgress puts back, after a failed rebuild, what the tables are built from to
-// what they still enforce. Only that: a config and seeds pushed meanwhile stay, since
-// sendSeeds never sends a seed twice to one process, and so do the inbound
-// credentials. A worker that restarted meanwhile wired its namespace's table for what
+// what they still enforce. Only that: the inbound credentials stay. A worker that restarted meanwhile wired its namespace's table for what
 // is being undone: its run loop rewrites it.
 func (s *Supervisor) restoreEgress(in egressBeforeRebuild) {
 	s.mu.Lock()

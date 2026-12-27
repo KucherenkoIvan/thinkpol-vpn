@@ -14,6 +14,7 @@ import (
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/udp"
+	"github.com/KucherenkoIvan/thinkpol-vpn/linksettings"
 )
 
 const (
@@ -40,7 +41,7 @@ func (t *Transport) Dial(ctx context.Context, endpoint string, cfg transport.Dia
 	if err := t.CheckEndpoint(endpoint, cfg); err != nil {
 		return nil, err
 	}
-	peer, _ := decodeSettings(cfg.Settings) // checked
+	peer, _ := linksettings.ParseDirectDial(endpoint, cfg.Credential, cfg.Settings) // checked
 	n := t.o.Network()
 	err := ErrNoTunnel
 	for _, w := range t.ways(peer) {

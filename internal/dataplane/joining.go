@@ -157,7 +157,7 @@ func (e *Engine) Waiting() (map[netmap.NodeID][join.SealedSize]byte, <-chan stru
 // A secret the server doesn't know gets no answer at all, only a camouflage site
 // or silence; opts.OnLinks and its Log tell of connections.
 func AskToJoin(ctx context.Context, reg *transport.Registry, l join.Link, ask join.Ask, opts path.Options, onAnswer func(join.Answer)) error {
-	ep, _, err := pathEndpoint(l.Server, reg)
+	ep, _, err := pathEndpoint(l.Server, reg, false)
 	if err != nil {
 		return fmt.Errorf("dataplane: the link's server: %w", err)
 	}

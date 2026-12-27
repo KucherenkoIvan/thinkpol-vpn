@@ -644,6 +644,10 @@ func TestHealth(t *testing.T) {
 		{"one down", Status{Tunnel: TunnelRunning, DataPlane: &dataplane.Status{Neighbors: []path.NeighborStatus{up, down},
 			LastApplyError: dataplane.StepRouter, Skipped: []dataplane.Skip{{}}}},
 			Health{HealthDegraded, []Problem{ProblemApplyFailed, ProblemNeighborDown, ProblemSkipped}}},
+		{"a direct way not open", Status{Tunnel: TunnelRunning, onlyDirect: []path.NodeID{{7}}, DataPlane: &dataplane.Status{
+			Neighbors: []path.NeighborStatus{up, {Node: path.NodeID{7}}}}}, Health{}},
+		{"a direct way alone open", Status{Tunnel: TunnelRunning, onlyDirect: []path.NodeID{{7}}, DataPlane: &dataplane.Status{
+			Neighbors: []path.NeighborStatus{down, {Node: path.NodeID{7}, Up: true}}}}, Health{HealthDegraded, []Problem{ProblemNeighborDown}}},
 		{"route table not enforced", Status{Tunnel: TunnelRunning, DataPlane: &dataplane.Status{
 			RouteTable: dataplane.RouteTableStatus{Error: dataplane.RouteTableReapplyFailed, Routes: 9}}},
 			Health{HealthDown, []Problem{ProblemRouteTable}}},

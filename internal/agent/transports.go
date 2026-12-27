@@ -1,15 +1,18 @@
 package agent
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"log/slog"
 	"maps"
+	"net"
 	"slices"
 	"syscall"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/direct"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/program"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/reality"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/udp"
@@ -21,7 +24,9 @@ type TransportOptions struct {
 	// Options are config.json's options objects by transport name. A name that
 	// isn't the build's is a program's (program.Transport, not attached).
 	Options map[string]json.RawMessage
-	Log     *slog.Logger
+	// Direct zero opens no direct way.
+	Direct direct.Options
+	Log    *slog.Logger
 }
 
 // Transports is the node's transport registry: every transport a map may name.
@@ -42,7 +47,10 @@ func Transports(o TransportOptions) (*transport.Registry, error) {
 		}
 		ro.Control = uo.Control
 	}
-	all := []transport.Transport{udp.New(uo), reality.New(ro)}
+	if o.Direct.Listen == nil {
+		o.Direct.Listen = func(context.Context) (*net.UDPConn, error) { return nil, errNoDirectWays }
+	}
+	all := []transport.Transport{udp.New(uo), reality.New(ro), direct.New(o.Direct)}
 	names := slices.Sorted(maps.Keys(o.Options))
 	for _, name := range names {
 		if !slices.ContainsFunc(all, func(t transport.Transport) bool { return t.Name() == name }) {

@@ -309,6 +309,11 @@ message Endpoint {
   // The device's member may not put it first. It comes after the endpoints
   // that aren't.
   bool fallback_only = 8;
+  // Dialed by the server's egress interface (config.json's
+  // server.egress.interface) alone; a node without one skips it. A node from
+  // before this field would dial it directly, so a section with one has
+  // min_reader 3: that node refuses the map and keeps the one it has.
+  bool by_exit_interface = 9;
 }
 
 // PreviousCredential is what a link's credential was before the latest

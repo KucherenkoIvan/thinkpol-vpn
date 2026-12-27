@@ -33,13 +33,13 @@ func TestASectionIsNarrowedToWhatTheConfigAllows(t *testing.T) {
 				{Peer: named, Endpoints: []netmap.Endpoint{udp, reality}},
 				{Peer: unnamed, Endpoints: []netmap.Endpoint{udp}},
 			},
-			Inbound: []netmap.InboundLink{{Peer: named, PeerKind: netmap.NodeServer, Transport: "udp"}},
+			Inbound: []netmap.InboundLink{{Peer: named, PeerKind: netmap.NodeServer, Transport: "udp"}, {Peer: unnamed, Transport: "direct"}},
 			Routes:  []netmap.Route{{Destination: unnamed, NextHops: []netmap.NodeID{named}}},
 			Chains:  []netmap.Chain{{Name: "out"}},
 		}
 	}
 	all := func() Allowed {
-		return Allowed{Transports: []string{"reality", "udp"}, Ingress: true, Relay: true, Egress: true}
+		return Allowed{Transports: []string{"direct", "reality", "udp"}, Ingress: true, Relay: true, Egress: true}
 	}
 	for _, tc := range []struct {
 		name  string
@@ -54,15 +54,17 @@ func TestASectionIsNarrowedToWhatTheConfigAllows(t *testing.T) {
 			[]LeftOut{{"relay", ProblemRoleNotAllowed}}},
 		{"no egress", func(a *Allowed) { a.Egress = false }, func(s *netmap.Section) { s.Node.AllowEgress = false },
 			[]LeftOut{{"egress", ProblemRoleNotAllowed}}},
-		{"no udp", func(a *Allowed) { a.Transports = []string{"reality"} }, func(s *netmap.Section) {
+		{"no udp", func(a *Allowed) { a.Transports = []string{"direct", "reality"} }, func(s *netmap.Section) {
 			s.Links[0].Endpoints, s.Links[1].Endpoints = []netmap.Endpoint{reality}, []netmap.Endpoint{}
 			s.Node.Listeners = s.Node.Listeners[1:2]
 		}, []LeftOut{{"link to relay-1 over udp", ProblemTransportNotAllowed}, {"link to " + unnamed.String() + " over udp", ProblemTransportNotAllowed},
 			{"udp listener", ProblemTransportNotAllowed}}},
-		{"no reality", func(a *Allowed) { a.Transports = []string{"udp"} }, func(s *netmap.Section) {
+		{"no reality", func(a *Allowed) { a.Transports = []string{"direct", "udp"} }, func(s *netmap.Section) {
 			s.Links[0].Endpoints = []netmap.Endpoint{udp}
 			s.Node.Listeners = []netmap.Listener{s.Node.Listeners[0], s.Node.Listeners[2]}
 		}, []LeftOut{{"link to relay-1 over reality", ProblemTransportNotAllowed}, {"reality listener", ProblemTransportNotAllowed}}},
+		{"no direct", func(a *Allowed) { a.Transports = []string{"reality", "udp"} }, func(s *netmap.Section) { s.Inbound = s.Inbound[:1] },
+			[]LeftOut{{"links in over direct", ProblemTransportNotAllowed}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			allowed, given, want := all(), asked(), asked()
@@ -153,7 +155,7 @@ func TestAWorkerForwardsOnlyWithRelayAllowed(t *testing.T) {
 					t.Fatal(err)
 				}
 				a := newRunningNode()
-				dp := workerDataPlane(a.dataPlane(reg, NodeKeys{}, nil), config, slog.New(slog.NewTextHandler(a.log, nil)), worker.NewSeeds(), nil)
+				dp := workerDataPlane(a.dataPlane(reg, NodeKeys{}, nil), config, slog.New(slog.NewTextHandler(a.log, nil)), worker.NewSeeds(), nil, newDirectWays(nil))
 				dp.Map, dp.Inbound = m, DirectInbound(reg)
 				a.run(t, dp)
 				startNode(t, reg, c, m)

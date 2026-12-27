@@ -123,7 +123,7 @@
 // Reader 2, the configuration revision's section
 // (docs/design/config-revision.md), is the one exception: a new layout,
 // not fields added to the old one, so it took the reader bump with no
-// rollout. Every section is reader 2, and reader 2 reads no reader-1
+// rollout. No section is older, and no later reader reads a reader-1
 // section ([MinSectionReader]): a reader-1 node refuses a new map, and a
 // node of this release refuses an old one, both as
 // [ErrUnsupportedFormat]. A node moves across by a cutover: stopped, its

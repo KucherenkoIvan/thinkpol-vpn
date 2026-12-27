@@ -38,6 +38,9 @@ The transport `direct` ([mechanism](../../internal/dataplane/transport/direct/do
 - **A machine learns its public address from the space's own servers**, never from public STUN: a sealed question to a server's `udp` listener and one answer, no longer than the question, which touch no link (owner, 2026-12-27).
 - **The machine's own router is asked to open a port** for as long as the attempt or its link lives (UPnP; owner, 2026-12-27). Two customers of one operator need that, or a router that lets strangers in: the operator's NAT turns nothing around between them.
 - **No way opens** where both NATs use another port for every destination, or over IPv6. Attempts then get rarer, up to half an hour apart, until the network changes.
+- **On only where the space's admin lists `direct`** for a link, between a device and a server so far. The two need a path to each other that works without it; the server then needs no endpoint. A machine answers only a neighbour that the map lets in over `direct`.
+- **An address learned from the far end is narrower than one of the map's.** Only the socket of that attempt or link may send there, UDP from its own port to that address and port, on a server ([supervisor](../../internal/agent/supervisor/doc.go), "Learned addresses") and past a device's kill switch ([agent](../../internal/agent/doc.go), "Direct ways"). Ports below 1024 and the space's and the machine's own networks are refused, and what was opened goes with the attempt or link.
+- **A direct link leaves by the physical network**: beside another VPN, and on a server whose members leave by an egress interface.
 - Direct ways reveal each end's real IP to the other and show the censor encrypted UDP between home IPs, so they are a per-space setting. Under a whitelist, traffic between two home or mobile IPs may simply not get through.
 
 ## Node agent

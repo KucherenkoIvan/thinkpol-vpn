@@ -58,8 +58,10 @@ type Space struct {
 	// where the uplink carries them.
 	Egress EgressGrant
 	// Dials are the endpoints the space's worker dials. They leave by the
-	// uplink whatever Egress says.
+	// uplink, or Options.EgressInterface, whatever Egress says.
 	Dials []Dial
+	// Networks are the space's own: no direct way goes there (CheckLearned).
+	Networks []netip.Prefix
 	// Inbound is, per transport name, the links the space's own map says to
 	// accept. Each link's Space is stamped with ID, whatever it said.
 	Inbound map[string][]transport.PeerLink
@@ -72,10 +74,15 @@ type EgressGrant struct {
 	IPv4, IPv6 bool
 }
 
-// Dial is an endpoint a space's worker dials; Network is "udp" or "tcp".
+// Dial is an endpoint a space's worker dials; Network is "udp" or "tcp". From, if set,
+// is the source port: a worker's own socket's, on an address learned from a peer.
 type Dial struct {
 	Address netip.AddrPort
 	Network string
+	From    uint16
+	// ByExitInterface: by Options.EgressInterface, which must be set, and nothing
+	// else.
+	ByExitInterface bool
 }
 
 type EgressInfo struct {
@@ -190,9 +197,9 @@ type Options struct {
 	CountersInterval time.Duration
 	// Uplink finds the node's uplink (egress.FindUplink).
 	Uplink func() (egress.Uplink, error)
-	// EgressInterface, if set, is what the spaces' members leave by; their
-	// dials still take the uplink. While it is missing or down the members have
-	// no internet.
+	// EgressInterface, if set, is what the spaces' members leave by, and the dials
+	// with Dial.ByExitInterface; the others still take the uplink. While it is
+	// missing or down the members have no internet.
 	EgressInterface string
 	// EgressAllowed are destinations spaces may reach although egressBlocked
 	// holds them (a provider network that is the internet to this node).

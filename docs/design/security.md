@@ -32,7 +32,7 @@ What the censor finds once it knows an exit's address and looks up which address
 
 So the exit takes connections from other servers abroad only: no device links to it, and it is no entry for another space.
 
-The table is for an exit that members leave by its own address. With [`server.egress.interface`](server-agent.md) sites see a VPN provider's address, shared with its other users, and an app that reports it names no server of the space, even where one server is both the entry and the exit.
+The table is for an exit that members leave by its own address. With [`server.egress.interface`](server-agent.md) sites see a VPN provider's address, shared with its other users, and an app that reports it names no server of the space, even where one server is both the entry and the exit. A server's link to the next one can leave by that interface too: then the first server's network shows only the provider, and the next server only the provider's address.
 
 ## Rules
 

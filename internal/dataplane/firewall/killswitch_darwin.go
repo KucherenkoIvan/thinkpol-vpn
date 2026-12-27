@@ -97,6 +97,8 @@ func (k *KillSwitch) Apply(ctx context.Context, r KillSwitchRules) (err error) {
 	if err != nil {
 		return err
 	}
+	// The learned ways' rules keep no state.
+	learnedOnly := k.applied != nil && k.applied.rules.equalButLearned(r) && k.intact(ctx, k.applied)
 	passed := passedBefore(main, r.TUN)
 	if k.passed && passed == nil {
 		k.killStates = true // the rule is gone, not the states it made
@@ -130,7 +132,8 @@ func (k *KillSwitch) Apply(ctx context.Context, r KillSwitchRules) (err error) {
 		if err != nil {
 			return err
 		}
-		k.applied, k.killStates, k.uncheckedKilled = a, true, ""
+		k.applied, k.uncheckedKilled = a, ""
+		k.killStates = k.killStates || !learnedOnly
 	}
 	after, err := k.enable(ctx)
 	if err == nil && k.killStates {
@@ -196,7 +199,7 @@ func (k *KillSwitch) load(ctx context.Context, r KillSwitchRules) (a *appliedKil
 	if r.NoDNS != nil {
 		noDNS = r.NoDNS.Prefixes()
 	}
-	rules := killSwitchRules(r.TUN, upstreams)
+	rules := killSwitchRules(r.TUN, upstreams, r.Learned)
 	text := tableDef(killSwitchNoDNS, noDNS) + tableText(killSwitchTable, table, rules)
 	if _, err := k.pf.run(ctx, []byte(text), "-a", KillSwitchAnchor, "-f", "-", "-o", "none"); err != nil {
 		return nil, false, fmt.Errorf("firewall: load the kill switch: %w", err)
@@ -294,6 +297,7 @@ func killSwitchUpstreams(ups []netip.AddrPort) []netip.AddrPort {
 //	block return out quick proto { tcp, udp } from any to <thinkpol_killswitch_nodns> port 853
 //	pass out quick from any to <thinkpol_killswitch> no state
 //	pass out quick proto { tcp, udp } from any to <upstream> port <its port> no state (each upstream)
+//	pass out quick inet proto udp from any port <from> to <address> port <port> user root no state (each learned way)
 //	pass out quick inet proto udp from any port 68 to any port 67 no state            (DHCPv4)
 //	pass out quick inet6 proto udp from any port 546 to { ff02::1:2, fe80::/10 } port 547 no state (DHCPv6, two rules)
 //	pass out quick inet6 proto ipv6-icmp all icmp6-type { 133, 134, 135, 136, 137 } no state
@@ -302,7 +306,7 @@ func killSwitchUpstreams(ups []netip.AddrPort) []netip.AddrPort {
 //
 // pf can't match a hop limit, so neighbour discovery passes to any destination
 // by its ICMPv6 type (a router could forward it), and MLD only to multicast.
-func killSwitchRules(tun string, upstreams []netip.AddrPort) []guardRule {
+func killSwitchRules(tun string, upstreams []netip.AddrPort, learned []LearnedWay) []guardRule {
 	pass := func(w ...string) []string { return append([]string{"pass", "out", "quick"}, w...) }
 	rules := []guardRule{{"pass out quick on lo0 all no state", 1, pass("on", "lo0")}}
 	if tun != "" {
@@ -317,6 +321,11 @@ func killSwitchRules(tun string, upstreams []netip.AddrPort) []guardRule {
 	for _, u := range upstreams {
 		a, p := u.Addr().String(), strconv.Itoa(int(u.Port()))
 		rules = append(rules, guardRule{"pass out quick proto { tcp, udp } from any to " + a + " port " + p + " no state", 2, pass(a, "port", p)})
+	}
+	for _, l := range learned {
+		from, a, p := strconv.Itoa(int(l.From)), l.To.Addr().String(), strconv.Itoa(int(l.To.Port()))
+		rules = append(rules, guardRule{"pass out quick inet proto udp from any port " + from + " to " + a + " port " + p + " user root no state", 1,
+			pass("inet", "udp", from, a, p, "user")})
 	}
 	return append(rules,
 		guardRule{"pass out quick inet proto udp from any port 68 to any port 67 no state", 1, pass("inet", "udp", "67")},

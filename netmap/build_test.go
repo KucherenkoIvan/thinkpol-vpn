@@ -114,6 +114,11 @@ func TestBuildRejectsInvalidContents(t *testing.T) {
 		// a server with ingress off: no link with a device either way, no
 		// spoofed peer kind, its address under no other id
 		{"device links to a server with ingress off", entry(func(s *Section) { s.Node.AllowIngress = false })},
+		{"device dials by an exit interface", device(func(s *Section) {
+			e := s.Links[0].Endpoints[0]
+			e.ByExitInterface = true
+			s.Links[0] = Link{Peer: s.Links[0].Peer, Endpoints: []Endpoint{e}}
+		})},
 		{"device dials a server with ingress off", device(func(s *Section) {
 			s.Links = append(s.Links, Link{Peer: exitID, Endpoints: []Endpoint{
 				{Transport: "udp", Address: netip.MustParseAddrPort("192.0.2.99:4500"), Credential: []byte("the exit's secret")},
@@ -482,8 +487,8 @@ func TestIngressOffAcceptsOnlyServers(t *testing.T) {
 			t.Fatalf("recipient %d: %v", i, err)
 		}
 		want := f.contents.Recipients[i].Section.Node
-		if got.Node.AllowIngress != want.AllowIngress || got.Node.AllowEgress != want.AllowEgress || got.Node.AllowRelay != want.AllowRelay || got.MinReader != SectionReader {
-			t.Errorf("recipient %d: settings %+v, reader %d; want %+v, reader %d", i, got.Node, got.MinReader, want, SectionReader)
+		if got.Node.AllowIngress != want.AllowIngress || got.Node.AllowEgress != want.AllowEgress || got.Node.AllowRelay != want.AllowRelay || got.MinReader != MinSectionReader {
+			t.Errorf("recipient %d: settings %+v, reader %d; want %+v, reader %d", i, got.Node, got.MinReader, want, MinSectionReader)
 		}
 	}
 }

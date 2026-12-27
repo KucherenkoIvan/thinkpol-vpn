@@ -39,6 +39,10 @@ type Session struct {
 	// HandMap gives the supervisor a newer map a peer handed over; the
 	// supervisor checks it itself.
 	HandMap func(envelope []byte) error
+	// AllowDirect lets the UDP socket on port from send to addresses learned from a
+	// peer, until release. It fails if all are refused; what is sent to one of several
+	// that is refused goes nowhere.
+	AllowDirect func(ctx context.Context, from uint16, to []netip.AddrPort) (release func(), err error)
 	// Programs delivers each start and end of a transport's program.
 	Programs <-chan Program
 	// Seeds holds each blob before the config whose map names it is delivered.

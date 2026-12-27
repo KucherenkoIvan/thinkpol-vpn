@@ -23,6 +23,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/netcfg"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/direct"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/reality"
 )
 
@@ -169,7 +170,10 @@ func TestTransportsMarkSocketsPerMode(t *testing.T) {
 				if got[i].MarkSockets() != tc.mark {
 					t.Errorf("sockets marked: %v, want %v", !tc.mark, tc.mark)
 				}
-				got[i].MarkSockets = nil
+				if got[i].Direct.Listen == nil || got[i].Direct.Control == nil {
+					t.Error("no direct ways, or not kept on the physical network")
+				}
+				got[i].MarkSockets, got[i].Direct = nil, direct.Options{}
 			}
 			if !reflect.DeepEqual(got, []TransportOptions{want}) {
 				t.Errorf("transports asked %+v", got)
@@ -201,7 +205,14 @@ func TestTransportsMarkSocketsPerMode(t *testing.T) {
 			if asks.unloggedCalls() != 0 {
 				t.Error("a worker's transports asked for without its logger")
 			}
-			if got := asks.got(); !reflect.DeepEqual(got, []TransportOptions{{
+			got := asks.got()
+			for i := range got {
+				if got[i].Direct.Listen == nil || got[i].Direct.Control != nil {
+					t.Error("a worker without direct ways, or with a device's")
+				}
+				got[i].Direct = direct.Options{}
+			}
+			if !reflect.DeepEqual(got, []TransportOptions{{
 				Options: map[string]json.RawMessage{"reality": json.RawMessage(`{"coalesce":false}`)}}}) {
 				t.Errorf("transports asked %+v", got)
 			}

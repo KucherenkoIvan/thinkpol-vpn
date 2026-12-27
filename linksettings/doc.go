@@ -1,5 +1,5 @@
-// Package linksettings is what the map says about a udp or reality link, for
-// both who writes it (a map builder) and who reads it (the transports): the
-// sizes of its secrets, the checks of its settings, and the MTU it leaves the
-// overlay. It imports neither the map nor the data plane.
+// Package linksettings is what the map says about a udp, reality or direct
+// link, for both who writes it (a map builder) and who reads it (the
+// transports): the sizes of its secrets, the checks of its settings, and the MTU
+// it leaves the overlay. It imports neither the map nor the data plane.
 package linksettings

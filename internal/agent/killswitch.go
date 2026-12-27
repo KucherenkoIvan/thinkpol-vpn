@@ -108,6 +108,8 @@ type killSwitchView struct {
 	connected *routetable.Exempt
 	tun       string
 	entries   []netip.AddrPort
+	// learned are for connected only.
+	learned []firewall.LearnedWay
 	// lan is Node.lan, empty without allow-LAN.
 	lan []netip.Prefix
 	// due: put it as meant now, not waiting for the re-apply period.
@@ -155,7 +157,7 @@ func (s killSwitchSettings) rules(v killSwitchView) firewall.KillSwitchRules {
 		}
 	}
 	if v.connected != nil {
-		r.TUN, r.Direct, r.Upstreams = v.tun, v.connected.Direct, slices.Clone(v.connected.Upstreams)
+		r.TUN, r.Direct, r.Upstreams, r.Learned = v.tun, v.connected.Direct, slices.Clone(v.connected.Upstreams), v.learned
 	}
 	return r
 }

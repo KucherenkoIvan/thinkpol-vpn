@@ -319,6 +319,23 @@ func TestBuiltSectionsAreReader2(t *testing.T) {
 	}
 }
 
+// TestALinkByTheExitInterfaceNeedsReader3: a server that doesn't know the field would
+// dial by its uplink, so it must refuse the section. The others' stay as they are.
+func TestALinkByTheExitInterfaceNeedsReader3(t *testing.T) {
+	f := newFixture(t, 2, 1)
+	f.contents.Recipients[0].Section.Links[0].Endpoints[0].ByExitInterface = true
+	m := f.verify(t, f.build(t))
+	for i, want := range []uint32{3, 2, 2} {
+		s, err := m.Open(f.keys[i])
+		if err != nil || s.MinReader != want {
+			t.Errorf("recipient %d: reader %d, err %v; want reader %d", i, s.MinReader, err, want)
+		}
+		if i == 0 && !s.Links[0].Endpoints[0].ByExitInterface {
+			t.Error("the endpoint lost its way out")
+		}
+	}
+}
+
 // TestReaderRefusesReaderOneSections: a section from a reader-1 builder is
 // refused as unsupported, never parsed with this layout (where its fields
 // would be unknown and the node would read as one with no addresses or
