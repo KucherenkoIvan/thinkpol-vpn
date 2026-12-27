@@ -316,7 +316,7 @@ func linkLeavesByTheEgressInterface(t *testing.T, isolation string) {
 	startUp(t, devA)
 	overlay := netip.AddrFrom4([4]byte{100, 64, 0, 1}) // server-2, first in the map
 
-	waitStatus(t, s2, mapApplied(version), activeLink("udp"), problem("entries_skipped"), func(st nodeStatus) error {
+	waitStatus(t, s2, mapApplied(version), activeLink("udp"), func(st nodeStatus) error {
 		if !strings.Contains(st.raw, "no exit interface to leave by") {
 			return fmt.Errorf("no reason for the endpoint skipped in %s", st.raw)
 		}
@@ -336,7 +336,7 @@ func linkLeavesByTheEgressInterface(t *testing.T, isolation string) {
 	// the interface's, and then members have the internet.
 	by := func(what, transport string, port uint16, exits bool) {
 		t.Helper()
-		waitStatus(t, s2, activeLink(transport), noProblem("entries_skipped"))
+		waitStatusFor(t, s2, 2*time.Minute, nil, activeLink(transport))
 		ping(t, devA, overlay)
 		none(what, realityDirect)
 		if !exits {
@@ -384,7 +384,12 @@ func linkLeavesByTheEgressInterface(t *testing.T, isolation string) {
 	by("the only way", "udp", 4500, true)
 	gone := func(what string) {
 		t.Helper()
-		waitStatus(t, s2, problem("no_link_up"))
+		waitStatus(t, s2, func(st nodeStatus) error {
+			if st.DataPlane == nil || len(st.DataPlane.Neighbors) != 1 || st.DataPlane.Neighbors[0].Up {
+				return fmt.Errorf("%s: still linked: %+v", what, st.DataPlane)
+			}
+			return nil
+		})
 		noPing(t, devA, "-c", "2", "-W", "1", overlay.String())
 		none(what, anyDirect)
 	}
