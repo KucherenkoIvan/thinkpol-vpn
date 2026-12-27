@@ -26,6 +26,9 @@ A node is no longer a device or a server. Ingress, relay, egress, LAN and tunnel
 ## Won't handle
 - Anything a node couldn't do before: TP-396 and TP-063 add that.
 - The admin app's pages beyond what the word `kind` forces: they are being redesigned.
+- A map made past the space's file that links a member's machine to a closed-off node with ingress, relay and egress all off: `netmap.Build` signs it. The admin app refuses to build it, and the node refuses the link, as the map doesn't mark it as one that needs no ingress.
+- A machine that was waiting to join while the admin app was updated: the canvas shows it with tunnel off until it joins. Its section isn't affected.
+- What a map may hold that a node can't run is noted in three places of the agent (the state, the map's follower, the status). It could be one.
 
 ## Done when
 No code asks for a node's kind. A space of the same machines behaves as before in the full lab, with sections that name nobody to a node that only serves. A map that asks for what can't run yet is refused with its reason.
