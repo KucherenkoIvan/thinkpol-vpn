@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/netip"
 	"reflect"
 	"regexp"
@@ -26,7 +27,9 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/worker"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/bubble"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/rules"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/memory"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/program"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
@@ -254,6 +257,12 @@ func TestTheWorkerConfigCarriesTheLinksSettings(t *testing.T) {
 		"reality": {WakeupLimit: new(8 * time.Second), IdleCheck: &netmap.IdleCheck{Min: time.Minute, Max: 2 * time.Minute}}}}
 	cfg := serverConfig(s.nodeDir(t, s.a, 1))
 	cfg.LossRedial, cfg.Defaults = redial, defaults
+	cfg.Allowed.Transports = []string{memory.Name, "reality", "udp"}
+	// The map's stand for what config.json leaves out, but a member's.
+	five := &netmap.IdleCheck{Min: 5 * time.Second, Max: 5 * time.Second}
+	writeFile(t, cfg.MapPath(), s.buildEditing(t, 1, s.a, func(a *netmap.Section) {
+		a.Node.Defaults = netmap.Defaults{SplitTunnel: netmap.SplitTunnelOff, Links: map[string]netmap.LinkTiming{"udp": {IdleCheck: five}, "reality": {IdleCheck: five}}}
+	}), 0o600)
 	cfg.TransportOptions = map[string]json.RawMessage{"reality": json.RawMessage(`{"coalesce":true}`), "udp": json.RawMessage(`{"max_send_mtu":1400}`)}
 	n, err := Prepare(cfg, Logs{}, testPlatform())
 	if err != nil {
@@ -281,9 +290,21 @@ func TestTheWorkerConfigCarriesTheLinksSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := r.engineConfig(startPorts{}, nil).Path
-	want := map[string]path.LinkOptions{"reality": {WakeupLimit: new(8 * time.Second), IdleCheck: &path.Range{Min: time.Minute, Max: 2 * time.Minute}, LossRedial: redial["reality"]}}
+	want := map[string]path.LinkOptions{"reality": {WakeupLimit: new(8 * time.Second), IdleCheck: &path.Range{Min: time.Minute, Max: 2 * time.Minute}, LossRedial: redial["reality"]},
+		"udp": {IdleCheck: &path.Range{Min: five.Min, Max: five.Max}}}
 	if !reflect.DeepEqual(got.Links, want) || got.RedialInterval != time.Minute {
 		t.Fatalf("the engine's link options %+v, redial interval %v", got.Links, got.RedialInterval)
+	}
+	if r.settings.Rules.SplitTunnel != rules.SplitTunnelSpace {
+		t.Error("a node with no member took a member's default")
+	}
+	st := n.Status()
+	if want := (map[string]domain.Source{"link_redial_interval_ms": domain.FromConfig, "transports.reality.wakeup_limit_seconds": domain.FromConfig,
+		"transports.reality.idle_check": domain.FromConfig, "transports.udp.idle_check": domain.FromSpace}); !maps.Equal(st.Sources, want) {
+		t.Errorf("sources %v, want %v", st.Sources, want)
+	}
+	if want := []Rejected{{What: "split_tunnel", Why: domain.DefaultNotUsable}}; !slices.Equal(st.Rejected, want) || !slices.Contains(st.Health().Problems, ProblemDefaultNotUsable) {
+		t.Errorf("rejected %v, health %v", st.Rejected, st.Health())
 	}
 }
 

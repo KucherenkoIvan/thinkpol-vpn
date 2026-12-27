@@ -751,22 +751,34 @@ func TestTheDirectUpstreamsReachTheRouteTable(t *testing.T) {
 // A configured upstream reaches the route table with its port: the
 // leak guard on macOS exempts DNS to it on that port only.
 func TestAConfiguredUpstreamReachesTheRouteTableWithItsPort(t *testing.T) {
+	up := []netip.AddrPort{netip.MustParseAddrPort("[2001:db8::53]:5353")}
+	t.Run("config.json's", func(t *testing.T) {
+		configuredUpstream(t, up, func(_ *testSpace, c *Config) { c.Defaults.DNSUpstreams = &up })
+	})
+	t.Run("the space's", func(t *testing.T) {
+		configuredUpstream(t, up, func(s *testSpace, c *Config) {
+			writeFile(t, c.MapPath(), s.buildDefaults(t, 1, netmap.Defaults{DNSUpstreams: up}), 0o600)
+		})
+	})
+}
+
+func configuredUpstream(t *testing.T, up []netip.AddrPort, configure func(*testSpace, *Config)) {
 	synctest.Test(t, func(t *testing.T) {
 		s := newTestSpace(t)
 		_, reg := memoryRegistry(t)
 		startNode(t, reg, s.a, s.verified(t, 1))
 		table := &wantsTable{}
-		up := netip.MustParseAddrPort("[2001:db8::53]:5353")
 		b := startDevice(t, s, reg, true, deviceOpt{
 			prepare: func(c *Config, p *Platform) {
-				c.DNS, c.Defaults.DNSUpstreams = true, &[]netip.AddrPort{up}
+				c.DNS = true
+				configure(s, c)
 				p.NewRouteTable = func(*slog.Logger, routetable.Guard) (RouteEnforcer, error) { return table, nil }
 				p.SetSystemDNS = (&fakeSystem{}).Set
 			},
 			tuning: func(t *tuning) { t.dnsPort = 5353 },
 		})
 		b.tunnel(t, ConnectionRunning)
-		soon(t, func() bool { return slices.Equal(table.upstreams(), []netip.AddrPort{up}) })
+		soon(t, func() bool { return slices.Equal(table.upstreams(), up) })
 	})
 }
 
