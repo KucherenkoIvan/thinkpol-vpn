@@ -28,6 +28,10 @@ An admin with a rented machine gets a working node without a page of commands: d
 ## Won't handle
 - What the design leaves out of the first version.
 - A machine behind a firewall of its provider: the app can't open it. The window says that the port isn't reached.
+- A machine that has its public address on its provider's side only (1:1 NAT): it is refused as one without a public address.
+- Tunnel: the machine's answers to the admin's `ssh` would go through the space. The window greys it out.
+- An older thinkpol on the machine: it is refused, to be updated there.
+- `Include` in the admin's `ssh` settings: `ssh` follows it, but the hosts in such a file aren't offered.
 
 ## Done when
 In the lab, a bare machine with an SSH server becomes a node that a device reaches the internet through, from the app alone. Run again it changes nothing; cut off at any step, the second run finishes. Nothing of thinkpol's log is on its disk.
