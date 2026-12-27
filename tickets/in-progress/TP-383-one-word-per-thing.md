@@ -8,8 +8,8 @@ repo: thinkpol-vpn
 size: M
 depends_on: [TP-380, TP-382]
 refs: [D8, docs/design/configuration.md#configjson]
-owner: ""
-branch: ""
+owner: "agent-words"
+branch: "tp-383-one-word-for-each-thing"
 ---
 
 ## Goal
@@ -43,3 +43,4 @@ The command, `config.json`, API, status, docs, the desktop app and the admin app
 - 2026-12-27 created in backlog
 - 2026-12-27 the owner answered the glossary draft: node everywhere, entry and exit node, join request, join code, rejected; the glossary is in docs/design, the words for device and server wait
 - 2026-12-27 the owner approved one rank of nodes: the words for device and server are TP-395's
+- 2026-12-27 backlog → in-progress — owner: agent-words, branch: tp-383-one-word-for-each-thing
