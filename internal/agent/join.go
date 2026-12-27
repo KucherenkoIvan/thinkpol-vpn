@@ -381,7 +381,7 @@ func (n *Newcomer) Adapters() ([]app.Adapter, error) {
 
 func (n *Newcomer) run(ctx context.Context) error {
 	defer close(n.stopped)
-	n.none.logs.Info("this machine is in no space: `thinkpol join <link>` joins one")
+	n.none.logs.Info("this machine is in no space: `thinkpol join <join link>` joins one")
 	for {
 		n.mu.Lock()
 		if n.quit {

@@ -126,10 +126,10 @@ var refusals = []struct {
 	{ErrNoExit, codes.FailedPrecondition, "this space gives this device no way out to the internet, so its mode can't be tunnel", false},
 	{ErrBadAddressRule, codes.InvalidArgument, fmt.Sprintf("not a rule for addresses: want an address or a prefix like 192.0.2.0/24 (IPv4 as IPv4), and direct, tunnel or block; at most %d", rules.MaxLocalRules), false},
 	{ErrHostNotRestored, codes.FailedPrecondition, "some of what the service changed on this machine couldn't be put back (%s), so it runs on, disconnected: try again", true},
-	{ErrNoSpace, codes.FailedPrecondition, "this machine isn't in a space yet: `thinkpol join <link>` joins one", false},
+	{ErrNoSpace, codes.FailedPrecondition, "this machine isn't in a space yet: `thinkpol join <join link>` joins one", false},
 	{ErrAlreadyInSpace, codes.FailedPrecondition, "this machine is already in a space. To leave it: `thinkpol service uninstall`, delete " +
 		filepath.Join(agent.DefaultDataDir, agent.SpaceDir) + ", then install thinkpol again as the first time", false},
-	{ErrNotJoining, codes.FailedPrecondition, "this machine isn't joining a space: `thinkpol join <link>` starts it", false},
+	{ErrNotJoining, codes.FailedPrecondition, "this machine isn't joining a space: `thinkpol join <join link>` starts it", false},
 	{ErrBadLink, codes.InvalidArgument, "this isn't a whole join link: copy it again, from thinkpol:// to its end", false},
 	{ErrNothingAsked, codes.InvalidArgument, "-lan and -tunnel are both off: leave at least one on", false},
 	{ErrBadName, codes.InvalidArgument, "a name has 1 to 63 lowercase letters, digits and dashes, and starts and ends with a letter or digit", false},

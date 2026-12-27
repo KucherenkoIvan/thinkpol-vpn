@@ -322,7 +322,7 @@ func (e *KillSwitchNotEnforcedError) Error() string {
 func (e *KillSwitchNotEnforcedError) Is(target error) bool { return target == ErrKillSwitchNotEnforced }
 
 // SetKillSwitch stores a device's toggle and returns once the node acted on it:
-// nil only when the kill switch is then as meant: with overlay-only routes, not
+// nil only when the kill switch is then as meant: in mode lan, not
 // applied. ErrNotRunning is a stopped node, which takes the stored toggle at its
 // next start.
 func (n *Node) SetKillSwitch(ctx context.Context, on bool) error {

@@ -163,7 +163,7 @@ func TestDNSFollowsTheRules(t *testing.T) {
 			t.Errorf("thinkpol up: %v\n%s", err, up2.Output())
 		}
 
-		// Mode network: the system asks the node for the space's names alone,
+		// Mode lan: the system asks the node for the space's names alone,
 		// so a name in neither zone is asked of the node itself.
 		up3 := startUp(t, devB, "-mode", "lan")
 		waitLog(t, up3, "the system asks the node for the space's names alone")

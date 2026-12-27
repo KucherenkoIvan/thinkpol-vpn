@@ -405,7 +405,7 @@
 // its traffic onto another path of the map or keep it, as it can by dropping
 // packets; it can't add a path.
 //
-// # The fastest entry
+// # The fastest entry node
 //
 // With [Peer.Fastest] the device measures the whole round trip to the peer
 // through each first hop that works, with probes like those above, and puts the

@@ -56,7 +56,7 @@ func (e noConfigError) Error() string {
 	if e.path != DefaultConfigPath {
 		at = " -config " + e.path
 	}
-	return fmt.Sprintf("no %s: write one with `thinkpol config init%s -mode tunnel|network|server`, or run on the built-in defaults with `thinkpol up%s -no-config`",
+	return fmt.Sprintf("no %s: write one with `thinkpol config init%s -mode tunnel|lan|server`, or run on the built-in defaults with `thinkpol up%s -no-config`",
 		e.path, at, at)
 }
 

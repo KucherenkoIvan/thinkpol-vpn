@@ -206,7 +206,7 @@ func PrepareService(at Config, init *ConfigInit) (mode Mode, note string, err er
 			`set "server": {"isolation": "supervisor"} (for a new file, -isolation supervisor)`, path, "server.isolation")}
 	}
 	if OutsideSpace(cfg) {
-		note = strings.TrimPrefix(note+"\nin no space yet: thinkpol join <link> joins one", "\n")
+		note = strings.TrimPrefix(note+"\nin no space yet: thinkpol join <join link> joins one", "\n")
 	} else if _, err := LoadState(cfg); err != nil {
 		return "", "", err
 	}
@@ -1127,7 +1127,7 @@ func (s *serverSpaces) run(ctx context.Context, maps <-chan []byte) error {
 	for {
 		s.report.set(func(p *report) {
 			p.version, p.removed, p.retrying = s.follow.cur.Header().Version, s.follow.removed, retry != nil
-			p.mismatch, p.rejected, p.serving, p.section = s.follow.mismatch, s.follow.notAllowed(), s.servesMap(), s.follow.section
+			p.mismatch, p.rejected, p.serving, p.section = s.follow.mismatch, s.follow.rejectedParts(), s.servesMap(), s.follow.section
 		})
 		for _, kind := range told {
 			s.events.emit(kind, s.follow.cur.Header().Version)

@@ -137,7 +137,7 @@ func TestTransportsSocketsPerMode(t *testing.T) {
 	}{
 		{"device", s.b, ModeDevice, routetable.RouteScopeTunnel, true},
 		{"supervisor", s.a, ModeServer, routetable.RouteScopeTunnel, true},
-		{"device, overlay only", s.b, ModeDevice, routetable.RouteScopeLAN, false},
+		{"device, mode lan", s.b, ModeDevice, routetable.RouteScopeLAN, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var asks markAsks

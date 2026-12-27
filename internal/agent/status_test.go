@@ -655,7 +655,7 @@ func TestHealth(t *testing.T) {
 	}{
 		{"running", Status{Connection: ConnectionRunning, DataPlane: &dataplane.Status{Neighbors: []path.NeighborStatus{up}}}, Health{}},
 		{"no neighbors yet", Status{Connection: ConnectionRunning, DataPlane: &dataplane.Status{}}, Health{}},
-		{"no neighbors yet, an endpoint left out", Status{Connection: ConnectionRunning, DataPlane: &dataplane.Status{}, Rejected: []Rejected{{"link to a over udp", ProblemTransportNotAllowed}}},
+		{"no neighbors yet, an endpoint rejected", Status{Connection: ConnectionRunning, DataPlane: &dataplane.Status{}, Rejected: []Rejected{{"link to a over udp", ProblemTransportNotAllowed}}},
 			Health{HealthDegraded, []Problem{ProblemTransportNotAllowed}}},
 		{"stopped", Status{Connection: ConnectionStopped}, Health{HealthDown, []Problem{ProblemStopped}}},
 		{"starting", Status{Connection: ConnectionStarting}, Health{HealthDown, []Problem{ProblemStarting}}},

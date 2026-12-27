@@ -707,7 +707,7 @@ func (r *runner) publish() {
 		p.section = r.follow.section
 		p.engine, p.version, p.removed, p.retrying, p.listeners, p.conn, p.dns =
 			r.engine, r.follow.cur.Header().Version, r.follow.removed, !r.retryAt.IsZero(), n, r.conn.state, r.guard.problem
-		p.mismatch, p.rejected, p.noEndpoint, p.layoutFailed = r.follow.mismatch, r.follow.notAllowed(), noEndpoint, r.rulesPending
+		p.mismatch, p.rejected, p.noEndpoint, p.layoutFailed = r.follow.mismatch, r.follow.rejectedParts(), noEndpoint, r.rulesPending
 		p.dnsNoUpstream = r.noUpstream()
 		p.exitDeadline = r.dp.tuning.exitDeadline
 	})

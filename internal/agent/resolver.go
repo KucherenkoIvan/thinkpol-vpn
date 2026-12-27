@@ -65,7 +65,7 @@ func (r *runner) newResolver() *dns.Server {
 // leave around the tunnel whatever the route table holds. On macOS and Windows they
 // are bound to the physical interface instead. On macOS that reaches only what a
 // route on it reaches: routeTable.SetDirectUpstreams gives each upstream one, and exempts them
-// from the leak guard. Overlay-only routes leave them to the OS's routing: bound,
+// from the leak guard. Mode lan leaves them to the OS's routing: bound,
 // they would reach nothing another VPN's routes cover.
 func (dp *DataPlane) upstreamControl() func(network, address string, c syscall.RawConn) error {
 	if !dp.egressInterface && (!dp.RouteTable || dp.RouteScope == routetable.RouteScopeLAN) {

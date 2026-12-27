@@ -74,7 +74,7 @@ func (s *m0Space) asks(t *testing.T, code string) string {
 	lab.Eventually(t, 90*time.Second, func() error {
 		res, err := s.tpolAdmin(t, "link", "list")
 		if list = res.Stdout; err != nil || !strings.Contains(list, code) {
-			return fmt.Errorf("no machine asks with the code %s: %w\n%s%s", code, err, list, res.Stderr)
+			return fmt.Errorf("no machine asks with the join code %s: %w\n%s%s", code, err, list, res.Stderr)
 		}
 		return nil
 	})
@@ -89,7 +89,7 @@ func shownCode(t *testing.T, p *lab.Process) string {
 	var code string
 	lab.Eventually(t, time.Minute, func() error {
 		if code = joinCode.FindString(p.Output()); code == "" {
-			return fmt.Errorf("no code in %q", p.Output())
+			return fmt.Errorf("no join code in %q", p.Output())
 		}
 		return nil
 	})
@@ -190,7 +190,7 @@ func TestAMachineJoinsByALink(t *testing.T) {
 			window = next.Start(t, "thinkpol", "join", space.newLink(t, "bob"))
 			space.asks(t, shownCode(t, window))
 			space.mustTpolAdmin(t, "link", "decline", "bob")
-			ends(t, window, false, "Not accepted.")
+			ends(t, window, false, "Declined.")
 			waitStatus(t, next, problem("no_space"))
 		})
 	}

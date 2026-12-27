@@ -107,7 +107,7 @@ What the tests don't tell you:
 
 You need both machines, thinkpol, and `tpol-admin` from
 [thinkpol-admin](https://github.com/KucherenkoIvan/thinkpol-admin), which makes the map: the
-signed file that tells machines about each other. Here the server is 192.0.2.1 and the
+signed file that tells nodes about each other. Here the server is 192.0.2.1 and the
 transport is called `pass-through`; yours is called what you like.
 
 **1. The map.** On your own computer, in an empty folder, write `spec.yaml`:

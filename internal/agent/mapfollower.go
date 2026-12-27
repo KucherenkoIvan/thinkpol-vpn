@@ -89,13 +89,13 @@ func (f *mapFollower) check() {
 	case was && !f.mismatch:
 		f.log.Info("the map fits this node's mode again", "version", version, "mode", f.mode)
 	}
-	for _, l := range f.notAllowed() {
-		f.log.Warn("left out of the map: config.json doesn't allow it", "what", l.What, "problem", l.Why, "version", version)
+	for _, l := range f.rejectedParts() {
+		f.log.Warn("rejected from the map: config.json doesn't allow it", "what", l.What, "problem", l.Why, "version", version)
 	}
 }
 
-// notAllowed is empty while the node runs nothing of the map anyway.
-func (f *mapFollower) notAllowed() []Rejected {
+// rejectedParts is empty while the node runs nothing of the map anyway.
+func (f *mapFollower) rejectedParts() []Rejected {
 	if f.out() {
 		return nil
 	}

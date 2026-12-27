@@ -618,8 +618,8 @@
 //     original kept inside the file and put back when the device
 //     disconnects or stops; on macOS overrides in configd's in-memory
 //     store, the originals kept there; on Windows a name rule in the
-//     registry, for every name, which a restart clears too. In network
-//     mode only a
+//     registry, for every name, which a restart clears too. In mode
+//     lan only a
 //     resolver for the space's names: resolved's routing-only domain on
 //     the TUN, the node's own service in configd's store, or on Windows a
 //     name rule in the registry; nothing else is overridden, and no

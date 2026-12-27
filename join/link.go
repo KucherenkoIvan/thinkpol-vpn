@@ -23,7 +23,7 @@ var linkEncoding = base64.RawURLEncoding
 // maxLink is several times a real link's length.
 const maxLink = 2048
 
-var ErrLink = errors.New("join: not a whole thinkpol link")
+var ErrLink = errors.New("join: not a whole join link")
 
 // Link reserves a place in a space for one machine, on one server.
 type Link struct {

@@ -90,11 +90,11 @@
 // ([Status.RulesAhead]; health `policy_rules_ahead`): they may route
 // around the tunnel.
 //
-// # Overlay-only routes
+// # Mode lan
 //
-// A Want with [RouteScopeLAN] (mode lan: a
+// A Want with [RouteScopeLAN] (a
 // device beside another VPN that keeps everything else;
-// docs/design/routing.md "Overlay-only routes") routes the other nodes'
+// docs/design/routing.md "Mode `lan`") routes the other nodes'
 // overlay addresses alone ([Want.Nodes], from the map, following its
 // updates), never the space's whole network: another VPN's subnet inside
 // it (a mesh VPN's /16 inside 100.64.0.0/10) keeps its traffic. The

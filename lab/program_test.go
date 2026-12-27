@@ -200,8 +200,8 @@ func TestContainerTransportPlugin(t *testing.T) {
 	devA.MustExec(t, "sh", "-c", "echo y | thinkpol plugin remove "+transport)
 	startUp(t, devA)
 	waitStatus(t, devA, tunnelRunning, func(st nodeStatus) error {
-		if len(st.Health.NotAllowed) == 0 || len(st.Health.PluginsDown) > 0 || linkUp(st) == nil {
-			return fmt.Errorf("the link over the removed plugin isn't left out: %+v", st.Health)
+		if len(st.Health.Rejected) == 0 || len(st.Health.PluginsDown) > 0 || linkUp(st) == nil {
+			return fmt.Errorf("the link over the removed plugin isn't rejected: %+v", st.Health)
 		}
 		return nil
 	})

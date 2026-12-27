@@ -24,7 +24,7 @@ type Rejected struct {
 	Why  Problem
 }
 
-// narrow is s with only what a allows, and what it left out of it. Everything that
+// narrow is s with only what a allows, and what it rejected of it. Everything that
 // runs a section gets it from here, so nothing further down checks a.
 func (a Allowed) narrow(s netmap.Section) (netmap.Section, []Rejected) {
 	var out []Rejected

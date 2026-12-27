@@ -76,7 +76,7 @@ func TestASectionIsNarrowedToWhatTheConfigAllows(t *testing.T) {
 				t.Errorf("got  %+v\nwant %+v", got, want)
 			}
 			if !slices.Equal(left, tc.left) {
-				t.Errorf("left out %v, want %v", left, tc.left)
+				t.Errorf("rejected %v, want %v", left, tc.left)
 			}
 			if !reflect.DeepEqual(given, asked()) {
 				t.Errorf("the section given was changed: %+v", given)
@@ -89,7 +89,7 @@ func TestASectionIsNarrowedToWhatTheConfigAllows(t *testing.T) {
 func TestNothingIsLeftOutOfAMapThatAsksForLess(t *testing.T) {
 	_, b := newTestSpace(t).sections()
 	if _, left := (Allowed{Transports: []string{memory.Name}}).narrow(b); left != nil {
-		t.Errorf("left out %v", left)
+		t.Errorf("rejected %v", left)
 	}
 }
 
@@ -237,7 +237,7 @@ func TestAServerRunsOnlyWhatItsConfigAllows(t *testing.T) {
 			}
 			st := n.Status()
 			if want := []Rejected{{"egress", ProblemRoleNotAllowed}, {"udp listener", ProblemTransportNotAllowed}}; !slices.Equal(st.Rejected, want) {
-				t.Errorf("version %d: left out %v, want %v", version, st.Rejected, want)
+				t.Errorf("version %d: rejected %v, want %v", version, st.Rejected, want)
 			}
 			if h := st.Health(); h.Level != HealthDegraded || !slices.Equal(h.Problems, []Problem{ProblemRoleNotAllowed, ProblemTransportNotAllowed}) {
 				t.Errorf("version %d: health %+v", version, h)
@@ -306,7 +306,7 @@ func TestADeviceWithNoAllowedTransportHasNoLink(t *testing.T) {
 		b := startDevice(t, s, reg, true, deviceOpt{prepare: func(c *Config, _ *Platform) { c.Allowed.Transports = []string{"udp"} }})
 		st := b.tunnel(t, ConnectionRunning)
 		if want := []Rejected{{"link to " + s.a.ID.String() + " over " + memory.Name, ProblemTransportNotAllowed}}; !slices.Equal(st.Rejected, want) {
-			t.Errorf("left out %v, want %v", st.Rejected, want)
+			t.Errorf("rejected %v, want %v", st.Rejected, want)
 		}
 		h := st.Health()
 		if len(neighborsOf(st)) != 0 || h.Level != HealthDown || !slices.Contains(h.Problems, ProblemNoLinkUp) || !slices.Contains(h.Problems, ProblemTransportNotAllowed) {

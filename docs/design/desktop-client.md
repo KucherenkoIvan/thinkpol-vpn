@@ -25,7 +25,7 @@ What a member sees and picks (owner, 2026-12-27). The Mac comes first (TP-049), 
   - **A choice that leaves nothing to dial doesn't count:** an order the map has no transport of, or a map with only servers that are off, is automatic.
 - **Quit** ends the service too, until the app is opened again or the machine restarts. It turns the kill switch off, and the app says so before it does; the switch stays off until the member turns it on. The app starts a service that isn't running, which doesn't connect by itself then.
 - **Another user of the Mac:** the service answers only the group it was installed for, so the app offers them "Allow this user", which takes an administrator's password (TP-376).
-- **Joining:** a click on a link opens the app's join window: the machine's name, the two switches (other machines, internet through the space) and the kill switch, on whenever internet is.
+- **Joining:** a click on a join link opens the app's join window: the machine's name, the two switches (other nodes, internet through the space) and the kill switch, on whenever internet is.
 
 ## The local API
 

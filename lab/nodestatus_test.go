@@ -112,11 +112,11 @@ type nodeStatus struct {
 	Health     struct {
 		Level    string   `json:"level"`
 		Problems []string `json:"problems"`
-		// NotAllowed is what config.json doesn't let the node take of its map.
-		NotAllowed []struct {
+		// Rejected is what config.json doesn't let the node take of its map.
+		Rejected []struct {
 			Item   string `json:"item"`
 			Reason string `json:"reason"`
-		} `json:"not_allowed"`
+		} `json:"rejected"`
 		// PluginsDown are the transports whose program doesn't run.
 		PluginsDown []struct {
 			Item   string `json:"item"`

@@ -37,7 +37,7 @@ func WriteStatus(w io.Writer, st *localapiv1.Status, now time.Time) error {
 	problems := st.GetHealth().GetProblems()
 	switch {
 	case slices.Contains(problems, string(agent.ProblemNoSpace)):
-		line("space:\tnone yet: thinkpol join <link> joins one")
+		line("space:\tnone yet: thinkpol join <join link> joins one")
 	case slices.Contains(problems, string(agent.ProblemJoining)):
 		line("space:\tnone yet, joining one: thinkpol join shows how it goes")
 	default:
