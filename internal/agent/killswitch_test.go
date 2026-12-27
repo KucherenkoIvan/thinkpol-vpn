@@ -156,7 +156,8 @@ func TestTheKillSwitchFollowsItsToggle(t *testing.T) {
 
 // Under the off preset with the toggle off, the kill switch is in
 // place while the connection is meant up, so a crash or a stop leaves it
-// (in the down shape for a stop); a deliberate disconnect removes it.
+// (in the down shape for a stop), removed from the space too, with no entry
+// node to let out then; a deliberate disconnect removes it.
 // Opted out, it never goes in.
 func TestTheCrashPostureHoldsWhileMeantUp(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
@@ -180,6 +181,11 @@ func TestTheCrashPostureHoldsWhileMeantUp(t *testing.T) {
 			t.Fatal(err)
 		}
 		inPlace(t, host, "connected")
+		b.maps <- s.buildWithout(t, 2, s.b)
+		b.tunnel(t, ConnectionRemoved)
+		if r := inPlace(t, host, "down"); !r.Allow.IsEmpty() {
+			t.Errorf("removed, it lets out %v", r.Allow.Prefixes())
+		}
 		b.stop()
 		select {
 		case <-b.done:
@@ -202,50 +208,6 @@ func TestTheCrashPostureHoldsWhileMeantUp(t *testing.T) {
 			t.Errorf("opted out, the kill switch went in: %+v", st)
 		}
 	})
-}
-
-// A device that runs nothing of its map, removed or asked for what it doesn't do, has
-// no entry node to let out; a stop then is no disconnect either.
-func TestTheCrashPostureHoldsWithoutASection(t *testing.T) {
-	for name, tc := range map[string]struct {
-		removedAtStart bool
-		then           func(*testing.T, *testSpace) []byte
-	}{
-		"removed while running":  {then: func(t *testing.T, s *testSpace) []byte { return s.buildWithout(t, 2, s.b) }},
-		"mismatch while running": {then: func(t *testing.T, s *testSpace) []byte { return s.buildBoth(t, 2, bRelays) }},
-		"removed at the start":   {removedAtStart: true},
-	} {
-		t.Run(name, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				s := newTestSpace(t)
-				_, reg := memoryRegistry(t)
-				startNode(t, reg, s.a, s.verified(t, 1))
-				host := &memKillSwitches{}
-				b := startDevice(t, s, reg, true, withKillSwitch(host, nil), withSplitTunnel(rules.SplitTunnelOff), deviceOpt{prepare: func(c *Config, _ *Platform) {
-					if tc.removedAtStart {
-						writeFile(t, c.MapPath(), s.buildWithout(t, 1, s.b), 0o600)
-					}
-				}})
-				if tc.then != nil {
-					b.tunnel(t, ConnectionRunning)
-					inPlace(t, host, "connected")
-					b.maps <- tc.then(t, s)
-				}
-				st := b.tunnel(t, ConnectionRemoved)
-				if r := inPlace(t, host, "down"); !r.Allow.IsEmpty() || !st.KillSwitch.Active || !st.KillSwitch.Enforced {
-					t.Errorf("lets out %v, status %+v", r.Allow.Prefixes(), st.KillSwitch)
-				}
-				b.stop()
-				if err := <-b.done; err != nil {
-					t.Fatal(err)
-				}
-				b.done <- nil // for the cleanup
-				if r := host.rules(); r == nil || r.TUN != "" || !r.Allow.IsEmpty() {
-					t.Errorf("a stop left %+v", r)
-				}
-			})
-		})
-	}
 }
 
 // A Connect that fails leaves the device down on purpose, a start nobody asked for

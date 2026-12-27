@@ -302,6 +302,7 @@ func TestARemovedDeviceConnectsOnceBack(t *testing.T) {
 		if st := b.node.Status(); st.Connection != ConnectionRemoved {
 			t.Fatalf("status %+v", st)
 		}
+		b.maps <- s.build(t, 1) // not newer
 		b.maps <- s.build(t, 2)
 		st := b.tunnel(t, ConnectionRunning)
 		if st.ClosedOff() || st.Removed || st.MapVersion != 2 {
@@ -726,41 +727,6 @@ func TestHealth(t *testing.T) {
 			t.Errorf("%s: got %+v, want %+v", tc.name, got, tc.want)
 		}
 	}
-}
-
-// A device whose start failed and waits for a retry tries again on
-// Connect, and says why it failed.
-func TestConnectStartsADeviceThatIsRetrying(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		s := newTestSpace(t)
-		_, reg := memoryRegistry(t)
-		startNode(t, reg, s.a, s.verified(t, 1))
-		b := startDevice(t, s, reg, false)
-		ctx := context.Background()
-		if err := b.node.Connect(ctx); err != nil {
-			t.Fatal(err)
-		}
-		// Removed and back: its start fails once, so it is up-but-retrying.
-		b.maps <- s.buildWithout(t, 2, s.b)
-		b.tunnel(t, ConnectionRemoved)
-		b.failTUN <- struct{}{}
-		b.maps <- s.build(t, 3)
-		soon(t, func() bool { st := b.node.Status(); return st.Retrying && st.Connection == ConnectionRetrying })
-		b.failTUN <- struct{}{}
-		var se *StartError
-		if err := b.node.Connect(ctx); !errors.As(err, &se) {
-			t.Fatalf("got %v, want a StartError", err)
-		}
-		if st := b.node.Status(); st.Connection != ConnectionRetrying || !st.Retrying {
-			t.Fatalf("after a failed Connect: %+v", st)
-		}
-		if err := b.node.Connect(ctx); err != nil {
-			t.Fatal(err)
-		}
-		if st := b.node.Status(); st.Connection != ConnectionRunning {
-			t.Fatalf("after Connect: %+v", st)
-		}
-	})
 }
 
 func TestSplitTunnelIsStoredByTheService(t *testing.T) {

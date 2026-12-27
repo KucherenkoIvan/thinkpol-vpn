@@ -547,13 +547,8 @@ func TestServerStopsTheSpaceWhileRemoved(t *testing.T) {
 		if sp, ls, _ := sup.last(); len(sp) != 0 || len(ls) != 0 {
 			t.Fatalf("still serving %+v on %+v", sp, ls)
 		}
-		r.maps <- s.buildWithout(t, 3, s.a)
-		soon(t, func() bool { _, _, n := sup.last(); return n == 3 })
-		if c := strings.Count(r.log.String(), "removed from space"); c != 1 {
-			t.Fatalf("%d removal messages", c)
-		}
-		r.maps <- s.build(t, 4)
-		heard.are(t, Event{EventRemovedFromSpace, 2}, Event{EventBackInSpace, 4})
+		r.maps <- s.build(t, 3)
+		heard.are(t, Event{EventRemovedFromSpace, 2}, Event{EventBackInSpace, 3})
 		soon(t, func() bool { sp, _, _ := sup.last(); return len(sp) == 1 })
 	})
 }

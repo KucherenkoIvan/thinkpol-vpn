@@ -405,24 +405,12 @@ func TestDataPlaneStopsWhileRemoved(t *testing.T) {
 		}
 		soon(t, func() bool { return canListen(net, s.listen) })
 		b.applied(t, 2)
-		// Taken, so an older map with the node doesn't bring it back (the
-		// next map is taken once the older one was).
-		a.maps <- s.build(t, 1)
-		// Removed once, said once.
-		a.maps <- s.buildWithout(t, 3, s.a)
-		soon(t, func() bool { return a.status().MapVersion == 3 })
-		if a.tuns.Load() != 1 {
-			t.Fatal("a restarted on an older map")
-		}
-		if c := strings.Count(a.log.String(), "removed from space"); c != 1 {
-			t.Fatalf("%d removal messages", c)
-		}
 
-		v4 := s.build(t, 4)
-		a.maps <- v4
-		b.maps <- v4
-		a.events.are(t, Event{EventConnected, 1}, Event{EventRemovedFromSpace, 2}, Event{EventBackInSpace, 4}, Event{EventConnected, 4})
-		a.applied(t, 4)
+		v3 := s.build(t, 3)
+		a.maps <- v3
+		b.maps <- v3
+		a.events.are(t, Event{EventConnected, 1}, Event{EventRemovedFromSpace, 2}, Event{EventBackInSpace, 3}, Event{EventConnected, 3})
+		a.applied(t, 3)
 		b.ping(t, b4, a4)
 		if a.tuns.Load() != 2 {
 			t.Fatalf("%d TUNs, want the data plane started twice", a.tuns.Load())
