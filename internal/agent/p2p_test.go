@@ -206,7 +206,7 @@ func TestWhoIsAskedOutsideTheSpace(t *testing.T) {
 				t.Errorf("%s: a Mac opens %v, want %v", name, got, want)
 			}
 			var allowed []firewall.LearnedWay
-			for _, x := range dials(s, reg, true) {
+			for _, x := range workerDials(s, reg, true) {
 				if !x.ByExitInterface && x.Address.Addr() != netip.MustParseAddr("192.0.2.1") {
 					allowed = append(allowed, firewall.LearnedWay{TCP: x.Network == "tcp", To: x.Address})
 				}

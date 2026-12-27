@@ -13,6 +13,7 @@ import (
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/supervisor"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/worker"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/packettest"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/memory"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
@@ -311,7 +312,7 @@ func TestADeviceWithNoAllowedTransportHasNoLink(t *testing.T) {
 		if len(neighborsOf(st)) != 0 || h.Level != HealthDown || !slices.Contains(h.Problems, ProblemNoLinkUp) || !slices.Contains(h.Problems, ProblemTransportNotAllowed) {
 			t.Errorf("health %+v, neighbors %+v", h, neighborsOf(st))
 		}
-		if e := entries(b.node.state.Section, reg); len(e) != 0 {
+		if e := dataplane.LinkAddresses(b.node.state.Section, reg, false); len(e) != 0 {
 			t.Errorf("the kill switch lets out %v", e)
 		}
 	})

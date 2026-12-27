@@ -16,6 +16,7 @@ import (
 	wgtun "golang.zx2c4.com/wireguard/tun"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/bubble"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/firewall"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/rules"
@@ -48,15 +49,15 @@ func TestKillSwitchSettingsDecide(t *testing.T) {
 		}
 	}
 
-	entry := netip.MustParseAddrPort("203.0.113.50:443")
+	entry := dataplane.LinkAddress{Address: netip.MustParseAddrPort("203.0.113.50:443")}
 	direct := mustSet(t, "198.51.100.0/24", "2001:db8:d0::/48")
 	up := &routetable.Exempt{TUN: "thinkpol0", Mark: routetable.Mark, Direct: direct, Upstreams: []netip.AddrPort{netip.MustParseAddrPort("192.0.2.53:53")}}
-	down := killSwitchSettings{}.rules(killSwitchView{entries: []netip.AddrPort{entry}})
+	down := killSwitchSettings{}.rules(killSwitchView{entries: []dataplane.LinkAddress{entry}})
 	if down.TUN != "" || down.Mark != routetable.Mark || !down.Allow.Equal(mustSet(t, "203.0.113.50/32")) || down.Upstreams != nil {
 		t.Errorf("down shape %+v %v", down, down.Allow.Prefixes())
 	}
 	lan := []netip.Prefix{netip.MustParsePrefix("192.168.1.0/24"), netip.MustParsePrefix("fd00::/64")}
-	conn := killSwitchSettings{allowLAN: true}.rules(killSwitchView{entries: []netip.AddrPort{entry}, connected: up, tun: "thinkpol0", lan: lan})
+	conn := killSwitchSettings{allowLAN: true}.rules(killSwitchView{entries: []dataplane.LinkAddress{entry}, connected: up, tun: "thinkpol0", lan: lan})
 	for a, want := range map[string]bool{
 		"203.0.113.50": true, "192.168.1.3": true, "fd00::3": true, "fe80::1": true, "ff02::fb": true,
 		"192.168.2.3": false, "10.1.2.3": false, "fd00:0:0:1::3": false, "169.254.1.1": true,
@@ -88,11 +89,11 @@ func TestKillSwitchSettingsDecide(t *testing.T) {
 	// is also the LAN's resolver included: on Linux its link's sockets
 	// pass by their mark anyway; on macOS (no mark) only an entry whose
 	// transport is on a DNS port is spared, or its link couldn't come up.
-	lanEntries := []netip.AddrPort{
+	lanEntries := []dataplane.LinkAddress{
 		entry,
-		netip.MustParseAddrPort("192.168.1.10:443"), // and the LAN's resolver
-		netip.MustParseAddrPort("192.168.1.20:53"),
-		netip.MustParseAddrPort("[fd00::853]:853"),
+		{Address: netip.MustParseAddrPort("192.168.1.10:443")}, // and the LAN's resolver
+		{Address: netip.MustParseAddrPort("192.168.1.20:53")},
+		{Address: netip.MustParseAddrPort("[fd00::853]:853")},
 	}
 	for _, c := range []struct {
 		os     string
@@ -106,7 +107,7 @@ func TestKillSwitchSettingsDecide(t *testing.T) {
 				t.Errorf("%s, down with allow-LAN: DNS to %s refused %v, want %v", c.os, a, got, want)
 			}
 		}
-		if downLAN.NoDNS.Contains(entry.Addr()) {
+		if downLAN.NoDNS.Contains(entry.Address.Addr()) {
 			t.Errorf("%s: the NoDNS set reaches beyond the LAN: %v", c.os, downLAN.NoDNS.Prefixes())
 		}
 		if !downLAN.Allow.Contains(netip.MustParseAddr("192.168.1.10")) || downLAN.Allow.Contains(netip.MustParseAddr("10.1.2.3")) {

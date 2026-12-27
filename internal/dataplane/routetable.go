@@ -9,7 +9,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 	"github.com/KucherenkoIvan/thinkpol-vpn/lists"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
@@ -104,19 +103,13 @@ const (
 	RouteTableGuardUnsupported RouteTableError = "guard_unsupported"
 )
 
-func endpointsOf(pc PathConfig) []netip.Addr {
+// bypassOf ignores the port and the protocol: a route has neither.
+func bypassOf(links []LinkAddress) []netip.Addr {
 	var out []netip.Addr
-	for _, l := range pc.Table.Links {
-		for _, ep := range l.Endpoints {
-			if _, own := ep.Dialer.(transport.SelfRouted); own {
-				continue
-			}
-			if ap, err := netip.ParseAddrPort(ep.Address); err == nil {
-				out = append(out, ap.Addr().Unmap())
-			}
-		}
+	for _, l := range links {
+		out = append(out, l.Address.Addr())
 	}
-	slices.SortFunc(out, func(a, b netip.Addr) int { return a.Compare(b) })
+	slices.SortFunc(out, netip.Addr.Compare)
 	return slices.Compact(out)
 }
 

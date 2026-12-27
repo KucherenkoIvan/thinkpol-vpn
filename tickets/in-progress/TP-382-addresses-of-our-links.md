@@ -23,6 +23,25 @@ The kill switch, a server's workers and the route table each work out which addr
 ## Done when
 There is one function, the three are gone, and a table test covers it with a program's endpoint, no port, an exit interface and a learned address. The kill switch, relay and direct way labs pass.
 
+## Notes
+What each of the three did with an endpoint of the section:
+
+| An endpoint | kill switch (`entries`) | worker (`dials`) | routes (`endpointsOf`) | now, all three |
+|---|---|---|---|---|
+| a program's | out | out | out | out |
+| of an unknown transport | **let out** | out | out | out |
+| by the exit interface, there is one | – (devices have none) | in, marked | in | in, marked |
+| by the exit interface, there is none | **let out** | out | out | out |
+| without an address (`p2p`) | out | out | out | out |
+| with an address but no port | **let out** | out | out | out |
+| at `0.0.0.0` or `::` | **let out** | **let out** | out | out |
+| its transport refuses: credential, settings, shaping | **let out** | **let out** | out | out |
+| too small a `link_mtu` for the overlay | **let out** | **let out** | out | out |
+| on a link to no node, or to itself | **let out** | **let out** | out | out |
+
+- The routes were the strictest in every row, as they were made from what the engine dials. So `LinkAddresses` is made from that too, and no link can miss an address left out now: none was ever dialed there. What changes is only that, with the kill switch in place, other programs don't reach such an address any more either, unless another endpoint of the links is at it.
+- Learned addresses are left out, against the Decisions and "Done when". They don't come from the section but from a running `p2p` link's grant, with a source port and an end, and have a type and a path of their own to each of the three: joining them would add code. The map's STUN servers and Nostr relays aren't in it either: they are no links, and only a worker's dials and a Mac's learned ways have them.
+
 ## Log
 - 2026-12-27 created in backlog
 - 2026-12-27 backlog → in-progress — owner: agent-link-addresses, branch: tp-382-one-place-for-our-links-addresses
