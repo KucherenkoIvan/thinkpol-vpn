@@ -28,6 +28,8 @@ The admin app follows go-kernel's architecture docs all the way, before its page
 - New looks, new buttons, new settings on the page.
 - The words in `spec.yaml` and the kinds of nodes: TP-383 and the open question about them.
 - `devmap`, the library that reads and writes `spec.yaml` and builds maps, beyond what the use cases need.
+- Whose a public key file is stays worked out in the folder's adapter, from the files; the refusal is the domain's.
+- `link new`, `link approve`, `link decline` and `map build` stay over `links` and `devmap`, which the app uses too: the use cases need the app's database, a published map and the folder to themselves, so sharing them makes more code.
 
 ## Done when
 The rules above hold, a linter keeps the domain and the use cases from importing an adapter, and the app's tests, the page's test and a join by link in the lab pass with the page unchanged.
@@ -35,3 +37,4 @@ The rules above hold, a linter keeps the domain and the use cases from importing
 ## Log
 - 2026-12-27 created in backlog
 - 2026-12-27 backlog → in-progress — owner: agent-tp-394, branch: tp-394-go-kernel-layout
+- 2026-12-27 in-progress → review. `Space` keeps its state, the view and the canvas' layout are in the use cases, refusals have codes, and a disk, a database or a thinkpol that fails is a failure with its reason on the page, on an edit too. Two refusals of a spec that changed have one text now, "spec.yaml was changed, look again". The page's types are the same byte for byte, its test passes, and a database written by the app before is read whole. A machine joins by a link in the lab over udp and reality, with the lab pinned to the branch; the pin is out again. The code grew by about 190 lines, tests aside: the state, the view and the saved row are types of their own now. Reviewed by two. Not checked: a real space, and the app on Linux or Windows outside the lab.
