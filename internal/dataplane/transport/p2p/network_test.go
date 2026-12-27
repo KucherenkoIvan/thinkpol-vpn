@@ -7,6 +7,7 @@ import (
 	"math/rand/v2"
 	"net"
 	"net/netip"
+	"slices"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -39,15 +40,18 @@ type segment struct {
 	nats  map[netip.Addr]*nat
 }
 
-// nat doesn't turn a packet to its own outside address around.
 type nat struct {
 	inside, outside *segment
 	addr            netip.Addr
 	perDestination  bool // another outside port for every destination
 	letsAllIn       bool // else only addresses and ports sent to
-	ports           map[natKey]uint16
-	in              map[uint16]netip.AddrPort
-	sent            map[natKey]bool // outside port and destination
+	// turnsAround: a packet from inside to an outside port goes back in, its sender
+	// unchanged, while something went out by the port in the last 15 seconds.
+	turnsAround bool
+	used        map[uint16]time.Time
+	ports       map[natKey]uint16
+	in          map[uint16]netip.AddrPort
+	sent        map[natKey]bool // outside port and destination
 }
 
 type natKey struct {
@@ -66,7 +70,7 @@ func (w *world) segment(up *nat) *segment {
 
 // behind is a new network behind a NAT with the outside address addr in s.
 func (s *segment) behind(addr string) *segment {
-	n := &nat{outside: s, addr: netip.MustParseAddr(addr), ports: map[natKey]uint16{}, in: map[uint16]netip.AddrPort{}, sent: map[natKey]bool{}}
+	n := &nat{outside: s, addr: netip.MustParseAddr(addr), ports: map[natKey]uint16{}, in: map[uint16]netip.AddrPort{}, sent: map[natKey]bool{}, used: map[uint16]time.Time{}}
 	n.inside = s.w.segment(n)
 	s.nats[n.addr] = n
 	return n.inside
@@ -90,6 +94,8 @@ func (s *segment) route(from, to netip.AddrPort, d []byte) {
 	}
 	if to.Addr() != s.up.addr {
 		s.up.outside.route(s.up.translate(from, to), to, d)
+	} else if s.up.turnsAround && time.Since(s.up.used[to.Port()]) < 15*time.Second {
+		s.route(from, s.up.in[to.Port()], d)
 	}
 }
 
@@ -104,6 +110,7 @@ func (n *nat) translate(from, to netip.AddrPort) netip.AddrPort {
 		p = n.outside.w.port
 		n.ports[key], n.in[p] = p, from
 	}
+	n.used[p] = time.Now()
 	out := netip.AddrPortFrom(n.addr, p)
 	n.sent[natKey{out, to}] = true
 	return out
@@ -212,6 +219,7 @@ type end struct {
 	allowed map[netip.AddrPort]int
 	grants  int // not released
 	refuse  bool
+	refused netip.Addr    // nothing is allowed to it
 	slow    time.Duration // Allow
 	conns   []*simConn
 	network Network
@@ -259,6 +267,15 @@ func newEnd(t *testing.T, s *segment, ip string, sv *server) *end {
 	return e
 }
 
+// opensAPort has the router of e's network open e's port.
+func (e *end) opensAPort(lan *segment, sv *server) {
+	e.mapPort = func(_ context.Context, s *socket, _ Network) netip.AddrPort {
+		e.w.mu.Lock()
+		defer e.w.mu.Unlock()
+		return lan.up.translate(addrPort(s.LocalAddr()), sv.at)
+	}
+}
+
 func (e *end) may(to netip.AddrPort) bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -272,7 +289,7 @@ func (e *end) allow(_ context.Context, from uint16, to []netip.AddrPort) (func()
 	if from != e.conns[len(e.conns)-1].addr.Port() {
 		e.w.t.Errorf("allowed for port %d, not the socket's", from)
 	}
-	if e.refuse {
+	if e.refuse || slices.ContainsFunc(to, func(a netip.AddrPort) bool { return a.Addr() == e.refused }) {
 		return nil, fmt.Errorf("refused")
 	}
 	for _, a := range to {
