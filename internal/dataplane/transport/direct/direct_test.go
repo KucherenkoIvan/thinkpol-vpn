@@ -160,7 +160,7 @@ func TestAWayOpens(t *testing.T) {
 
 func TestNoWayOpens(t *testing.T) {
 	tests := map[string]func(t *testing.T, a, b *end){
-		"both give every destination another port": func(_ *testing.T, a, b *end) {},
+		"both give every destination another port": nil,
 		"the dialing end may not send there":       func(_ *testing.T, a, b *end) { a.refuse = true },
 		"the far end may not":                      func(_ *testing.T, a, b *end) { b.refuse = true },
 		"the far end has no link for it":           func(_ *testing.T, a, b *end) { b.peers.Set(nil) },
@@ -172,10 +172,13 @@ func TestNoWayOpens(t *testing.T) {
 				w, internet := newWorld(t)
 				sv := newServer(t, internet)
 				one, other := internet.behind("198.51.100.1"), internet.behind("198.51.100.2")
-				one.up.perDestination, other.up.perDestination = true, true
+				// Else only the change is in the way.
+				one.up.perDestination, other.up.perDestination = change == nil, change == nil
 				a, b := newEnd(t, one, "10.1.0.2", sv), newEnd(t, other, "10.2.0.2", sv)
 				pair(t, a, b)
-				change(t, a, b)
+				if change != nil {
+					change(t, a, b)
+				}
 				synctest.Wait()
 				start := time.Now()
 				if _, err := a.dial(context.Background()); err == nil {
@@ -391,7 +394,7 @@ func TestClosingTheListenerEndsEverything(t *testing.T) {
 	})
 }
 
-// A stranger that knows both ends' addresses, and holds everything they sent.
+// A stranger that knows both ends' addresses and sends what it can make up.
 func TestStrangersChangeNothing(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		w, internet := newWorld(t)
@@ -438,6 +441,34 @@ func TestStrangersChangeNothing(t *testing.T) {
 		}
 		_, _ = la.Close(), lb.Close()
 		w.nothingLeft(2, a, b)
+	})
+}
+
+// The secret proven again and again from an address, by a copy: it is asked there no
+// more often than the far end's own addresses are.
+func TestACopyOfAPacketIsNoWayToFloodAnybody(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		_, internet := newWorld(t)
+		a := newEnd(t, internet, "192.0.2.10", nil)
+		victim := internet.listen("203.0.113.66", nil)
+		defer func() { _ = victim.Close() }()
+		var packet []byte
+		a.Transport.o.Ask = func(_ context.Context, _ netip.Addr, r Request) (Answer, error) {
+			packet = a.udp.Unasked(r.Secret[:])
+			go func() {
+				for range 5000 {
+					a.conns[0].receive(victim.addr, packet)
+					bubble.Sleep(time.Millisecond)
+				}
+			}()
+			return Answer{}, nil
+		}
+		if _, err := a.dial(context.Background()); err == nil {
+			t.Fatal("a way opened")
+		}
+		if n := len(victim.queue); n == 0 || n > 45 { // 6 s, at least 150 ms apart
+			t.Errorf("%d packets went there", n)
+		}
 	})
 }
 

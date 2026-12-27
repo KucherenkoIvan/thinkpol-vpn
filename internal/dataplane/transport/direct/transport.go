@@ -27,7 +27,8 @@ type Answer struct {
 	Addrs []netip.AddrPort
 }
 
-// Observer is a server's udp endpoint, and how this machine dials it.
+// Observer is a server's udp endpoint, at a public address, and how this machine
+// dials it.
 type Observer struct {
 	Address string
 	Config  transport.DialConfig

@@ -254,7 +254,7 @@ func (f *fakeRouter) inBubble(t *testing.T) (*router, *socket) {
 	s.ctx, s.cancel = context.WithCancel(context.Background())
 	r := newRouter(New(Options{}).o)
 	r.client = &http.Client{Transport: inMemory{f}}
-	r.asked, r.of, r.found = true, loopbackNetwork, &gateway{control: "http://127.0.0.1/control", service: "x:1"}
+	r.of, r.found = loopbackNetwork, &gateway{control: "http://127.0.0.1/control", service: "x:1"}
 	return r, s
 }
 
@@ -282,6 +282,35 @@ func TestAnOpenPortIsRenewed(t *testing.T) {
 		bubble.Pass(2 * lease)
 		if len(f.requests) != 0 {
 			t.Error("still asking after the link closed")
+		}
+	})
+}
+
+// It may have restarted with its control elsewhere.
+func TestARouterThatStopsAnsweringIsLookedForAgain(t *testing.T) {
+	f := newFakeRouter(t)
+	r, s := f.asker(t)
+	r.of, r.found = loopbackNetwork, &gateway{control: "http://127.0.0.1:1/control", service: "x:1"}
+	if got := r.open(context.Background(), s, loopbackNetwork); got.IsValid() {
+		t.Fatalf("got %v", got)
+	}
+	if got := r.open(context.Background(), s, loopbackNetwork); !got.IsValid() {
+		t.Error("not found again")
+	}
+}
+
+func TestAMissedRouterIsLookedForAgainLater(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		searches := 0
+		r := &router{log: New(Options{}).o.Log, listen: func(context.Context) (*net.UDPConn, error) {
+			searches++
+			return nil, net.ErrClosed
+		}}
+		for _, want := range []int{1, 1, 2} {
+			if r.find(context.Background(), loopbackNetwork) != nil || searches != want {
+				t.Fatalf("%d searches, want %d", searches, want)
+			}
+			bubble.Pass(missFor/2 + time.Second)
 		}
 	})
 }
