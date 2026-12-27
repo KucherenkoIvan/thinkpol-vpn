@@ -8,7 +8,6 @@ repo: thinkpol-vpn
 size: S
 depends_on: [TP-378]
 refs: [docs/design/overlay.md#p2p-links-hole-punching]
-needs_human: macos
 owner: "orchestrator"
 branch: "tp-389-the-way-that-stays-open"
 ---
@@ -32,3 +31,4 @@ In a simulated operator's network whose NAT turns packets around and forgets a p
 - 2026-12-27 found on the first p2p link between two real homes; a test with plain sockets showed the outside address silent after 14 s and the inside one open for all 40
 - 2026-12-27 reviewed by two, no defect found: a sentence of the design corrected, a check added to a test; the two orderings under "Won't handle" not worth their code. How long a Mac takes to allow an address is to be seen on the device: more than half a second would bring the second-best way back
 - 2026-12-27 merged; stays in review until the link between the two homes held
+- 2026-12-27 on a Mac beside another VPN the link home held for as long as it was watched, idle and under load, at 6 ms; done
