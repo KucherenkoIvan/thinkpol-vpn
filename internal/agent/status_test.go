@@ -617,7 +617,7 @@ func TestReachCountsTheRelaysThatAnswer(t *testing.T) {
 		"another device in reach": {func() Status {
 			st := device(false, true, relay2)
 			st.DataPlane.Neighbors = append(st.DataPlane.Neighbors, path.NeighborStatus{Node: path.NodeID{9}, Up: true})
-			st.devices = []path.NodeID{{9}}
+			st.sleepers = []path.NodeID{{9}}
 			return st
 		}(), &Reach{1, 2, relay2.String()}},
 		"stopped":                {Status{Tunnel: TunnelStopped}, nil},

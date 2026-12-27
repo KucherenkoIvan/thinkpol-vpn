@@ -85,8 +85,8 @@ func TestP2PLinksAreAskedForAndAnswered(t *testing.T) {
 	})
 }
 
-// Nothing goes to another device for a list or about maps: a phone would wake for it.
-func TestDevicesAreAskedForNothing(t *testing.T) {
+// A phone would wake for a question about lists or maps.
+func TestWhatSleepsIsAskedForNothing(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		tn := blobstest.New()
 		s := newMapSpace(t)
@@ -96,7 +96,7 @@ func TestDevicesAreAskedForNothing(t *testing.T) {
 		server := startMapNode(t, tn, 3, true, s.build(t, 2), 1)
 		_, ref := geoip(t, "ru", "192.0.2.0/24")
 		device.plan.Want = []netmap.BlobRef{ref}
-		device.plan.Peers = []Peer{{ID: netmap.NodeID{2}, Addrs: []netip.Addr{overlay(2)}, Device: true}, {ID: netmap.NodeID{3}, Addrs: []netip.Addr{server.addr}}}
+		device.plan.Peers = []Peer{{ID: netmap.NodeID{2}, Addrs: []netip.Addr{overlay(2)}, Sleeps: true}, {ID: netmap.NodeID{3}, Addrs: []netip.Addr{server.addr}}}
 		device.Update(device.plan)
 		device.MapVersionHeard(netmap.NodeID{2}, 2) // the other device has a newer map
 		bubble.Pass(time.Hour)

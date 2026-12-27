@@ -142,8 +142,9 @@ type Peer struct {
 	// Fastest: the device of the two ends puts the path with the shortest round
 	// trip first, and the other end follows it.
 	Fastest bool
-	// Device: the peer is one. A map from before the field says it of none.
-	Device bool
+	// Sleeps: the peer may, as a phone does, so it is left alone while there is no
+	// traffic with it. A map from before the field says it of none.
+	Sleeps bool
 	// Name is a DNS label, in devices' sections only, so a node is named only
 	// to the devices that have it as a peer.
 	Name string
@@ -766,7 +767,7 @@ func sectionToProto(s *Section, h *Header) *netmapv1.Section {
 		pb.Dns = &netmapv1.DNS{Hostname: s.Node.Name, SpaceName: s.SpaceName}
 	}
 	for _, p := range s.Peers {
-		pp := &netmapv1.Peer{Id: idBytes(p.ID), WireguardPublicKey: p.WireGuardKey[:], Name: p.Name, Fastest: presence[netmapv1.Fastest](p.Fastest), PeerDevice: presence[netmapv1.PeerDevice](p.Device)}
+		pp := &netmapv1.Peer{Id: idBytes(p.ID), WireguardPublicKey: p.WireGuardKey[:], Name: p.Name, Fastest: presence[netmapv1.Fastest](p.Fastest), Sleeps: presence[netmapv1.Sleeps](p.Sleeps)}
 		for _, a := range p.Addresses {
 			pp.Addresses = append(pp.Addresses, addrString(a))
 		}
@@ -907,7 +908,7 @@ func peersFromProto(pbs []*netmapv1.Peer) ([]Peer, error) {
 	var peers []Peer
 	var err error
 	for _, pp := range pbs {
-		p := Peer{Name: pp.GetName(), Fastest: pp.GetFastest() != nil, Device: pp.GetPeerDevice() != nil}
+		p := Peer{Name: pp.GetName(), Fastest: pp.GetFastest() != nil, Sleeps: pp.GetSleeps() != nil}
 		if p.ID, err = toArray[NodeID]("peer id", pp.GetId()); err != nil {
 			return nil, err
 		}

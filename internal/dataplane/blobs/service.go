@@ -115,8 +115,8 @@ type Options struct {
 type Peer struct {
 	ID    netmap.NodeID
 	Addrs []netip.Addr
-	// Device: it answers for no lists and maps.
-	Device bool
+	// Sleeps: it is asked for no lists and maps.
+	Sleeps bool
 }
 
 type Plan struct {
@@ -690,7 +690,7 @@ func (s *Service) obtain(ctx context.Context, gen uint64, ref netmap.BlobRef) {
 	}
 	p := s.snapshot()
 	for _, peer := range p.Peers {
-		if peer.Device {
+		if peer.Sleeps {
 			continue
 		}
 		if ctx.Err() != nil || !s.current(gen) {

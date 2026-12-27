@@ -68,7 +68,7 @@ func (b *pathConfigBuilder) links(s netmap.Section, reg *transport.Registry) {
 			continue
 		}
 		link := path.Link{Node: path.NodeID(l.Peer),
-			OnDemand: slices.ContainsFunc(s.Peers, func(p netmap.Peer) bool { return p.ID == l.Peer && p.Device })}
+			OnDemand: slices.ContainsFunc(s.Peers, func(p netmap.Peer) bool { return p.ID == l.Peer && p.Sleeps })}
 		var mtus []int
 		set := false
 		for i, e := range l.Endpoints {

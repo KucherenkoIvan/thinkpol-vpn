@@ -1326,9 +1326,9 @@ type Peer struct {
 	// Present, the device of the two ends puts the path with the shortest round
 	// trip first, and the other end follows it.
 	Fastest *Fastest `protobuf:"bytes,6,opt,name=fastest,proto3" json:"fastest,omitempty"`
-	// Present exactly when the peer is a device: it holds no maps or lists, and
-	// a link to it is open only while there is traffic for it.
-	PeerDevice    *PeerDevice `protobuf:"bytes,7,opt,name=peer_device,json=peerDevice,proto3" json:"peer_device,omitempty"`
+	// Present, the peer may sleep, as a phone does: it is asked for no maps or
+	// lists, and a link to it is open only while there is traffic with it.
+	Sleeps        *Sleeps `protobuf:"bytes,7,opt,name=sleeps,proto3" json:"sleeps,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1405,9 +1405,9 @@ func (x *Peer) GetFastest() *Fastest {
 	return nil
 }
 
-func (x *Peer) GetPeerDevice() *PeerDevice {
+func (x *Peer) GetSleeps() *Sleeps {
 	if x != nil {
-		return x.PeerDevice
+		return x.Sleeps
 	}
 	return nil
 }
@@ -1448,26 +1448,26 @@ func (*Fastest) Descriptor() ([]byte, []int) {
 	return file_thinkpol_netmap_v1_netmap_proto_rawDescGZIP(), []int{17}
 }
 
-type PeerDevice struct {
+type Sleeps struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *PeerDevice) Reset() {
-	*x = PeerDevice{}
+func (x *Sleeps) Reset() {
+	*x = Sleeps{}
 	mi := &file_thinkpol_netmap_v1_netmap_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *PeerDevice) String() string {
+func (x *Sleeps) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*PeerDevice) ProtoMessage() {}
+func (*Sleeps) ProtoMessage() {}
 
-func (x *PeerDevice) ProtoReflect() protoreflect.Message {
+func (x *Sleeps) ProtoReflect() protoreflect.Message {
 	mi := &file_thinkpol_netmap_v1_netmap_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -1479,8 +1479,8 @@ func (x *PeerDevice) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use PeerDevice.ProtoReflect.Descriptor instead.
-func (*PeerDevice) Descriptor() ([]byte, []int) {
+// Deprecated: Use Sleeps.ProtoReflect.Descriptor instead.
+func (*Sleeps) Descriptor() ([]byte, []int) {
 	return file_thinkpol_netmap_v1_netmap_proto_rawDescGZIP(), []int{18}
 }
 
@@ -2362,19 +2362,17 @@ const file_thinkpol_netmap_v1_netmap_proto_rawDesc = "" +
 	"\bListener\x12\x1c\n" +
 	"\ttransport\x18\x01 \x01(\tR\ttransport\x12\x18\n" +
 	"\aaddress\x18\x02 \x01(\tR\aaddress\x12\x1a\n" +
-	"\bsettings\x18\x03 \x01(\fR\bsettings\"\xa2\x02\n" +
+	"\bsettings\x18\x03 \x01(\fR\bsettings\"\x95\x02\n" +
 	"\x04Peer\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\fR\x02id\x120\n" +
 	"\x14wireguard_public_key\x18\x02 \x01(\fR\x12wireguardPublicKey\x12\x1c\n" +
 	"\taddresses\x18\x03 \x03(\tR\taddresses\x12.\n" +
 	"\x05paths\x18\x04 \x03(\v2\x18.thinkpol.netmap.v1.PathR\x05paths\x12\x12\n" +
 	"\x04name\x18\x05 \x01(\tR\x04name\x125\n" +
-	"\afastest\x18\x06 \x01(\v2\x1b.thinkpol.netmap.v1.FastestR\afastest\x12?\n" +
-	"\vpeer_device\x18\a \x01(\v2\x1e.thinkpol.netmap.v1.PeerDeviceR\n" +
-	"peerDevice\"\t\n" +
-	"\aFastest\"\f\n" +
-	"\n" +
-	"PeerDevice\"#\n" +
+	"\afastest\x18\x06 \x01(\v2\x1b.thinkpol.netmap.v1.FastestR\afastest\x122\n" +
+	"\x06sleeps\x18\a \x01(\v2\x1a.thinkpol.netmap.v1.SleepsR\x06sleeps\"\t\n" +
+	"\aFastest\"\b\n" +
+	"\x06Sleeps\"#\n" +
 	"\x04Path\x12\x1b\n" +
 	"\tfirst_hop\x18\x01 \x01(\fR\bfirstHop\"V\n" +
 	"\x04Link\x12\x12\n" +
@@ -2493,7 +2491,7 @@ var file_thinkpol_netmap_v1_netmap_proto_goTypes = []any{
 	(*Listener)(nil),             // 18: thinkpol.netmap.v1.Listener
 	(*Peer)(nil),                 // 19: thinkpol.netmap.v1.Peer
 	(*Fastest)(nil),              // 20: thinkpol.netmap.v1.Fastest
-	(*PeerDevice)(nil),           // 21: thinkpol.netmap.v1.PeerDevice
+	(*Sleeps)(nil),               // 21: thinkpol.netmap.v1.Sleeps
 	(*Path)(nil),                 // 22: thinkpol.netmap.v1.Path
 	(*Link)(nil),                 // 23: thinkpol.netmap.v1.Link
 	(*Endpoint)(nil),             // 24: thinkpol.netmap.v1.Endpoint
@@ -2533,7 +2531,7 @@ var file_thinkpol_netmap_v1_netmap_proto_depIdxs = []int32{
 	18, // 22: thinkpol.netmap.v1.ServerSettings.listeners:type_name -> thinkpol.netmap.v1.Listener
 	22, // 23: thinkpol.netmap.v1.Peer.paths:type_name -> thinkpol.netmap.v1.Path
 	20, // 24: thinkpol.netmap.v1.Peer.fastest:type_name -> thinkpol.netmap.v1.Fastest
-	21, // 25: thinkpol.netmap.v1.Peer.peer_device:type_name -> thinkpol.netmap.v1.PeerDevice
+	21, // 25: thinkpol.netmap.v1.Peer.sleeps:type_name -> thinkpol.netmap.v1.Sleeps
 	24, // 26: thinkpol.netmap.v1.Link.endpoints:type_name -> thinkpol.netmap.v1.Endpoint
 	25, // 27: thinkpol.netmap.v1.Endpoint.previous:type_name -> thinkpol.netmap.v1.PreviousCredential
 	29, // 28: thinkpol.netmap.v1.InboundLink.peer_server:type_name -> thinkpol.netmap.v1.PeerServer

@@ -132,7 +132,7 @@ func newFixture(t testing.TB, servers, devices int) *fixture {
 		}
 	}
 	peer := func(i int, paths []Path) Peer {
-		return Peer{ID: ids[i], WireGuardKey: wg[i], Addresses: addrs(i), Paths: paths, Device: i >= servers}
+		return Peer{ID: ids[i], WireGuardKey: wg[i], Addresses: addrs(i), Paths: paths, Sleeps: i >= servers}
 	}
 
 	for i := range servers {

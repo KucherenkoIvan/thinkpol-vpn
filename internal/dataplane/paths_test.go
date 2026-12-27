@@ -39,7 +39,7 @@ func TestTheDevicePicksTheFastestPath(t *testing.T) {
 	}
 }
 
-func TestLinksToDevicesAreOnDemand(t *testing.T) {
+func TestLinksToWhatSleepsAreOnDemand(t *testing.T) {
 	reg, err := transport.NewRegistry(udp.New(udp.Options{}))
 	if err != nil {
 		t.Fatal(err)
@@ -48,7 +48,7 @@ func TestLinksToDevicesAreOnDemand(t *testing.T) {
 	c := dataplane.PathConfigFrom(netmap.Section{
 		Node:  netmap.NodeSettings{ID: nid(1), Kind: netmap.NodeDevice},
 		Links: []netmap.Link{{Peer: nid(2), Endpoints: eps}, {Peer: nid(3), Endpoints: eps}, {Peer: nid(4), Endpoints: eps}},
-		Peers: []netmap.Peer{{ID: nid(2)}, {ID: nid(3), Device: true}},
+		Peers: []netmap.Peer{{ID: nid(2)}, {ID: nid(3), Sleeps: true}},
 	}, reg, false)
 	got := map[path.NodeID]bool{}
 	for _, l := range c.Table.Links {

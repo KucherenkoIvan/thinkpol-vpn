@@ -67,7 +67,7 @@ func PlanFrom(header []netmap.BlobRef, s netmap.Section, ipv6 bool, iface string
 			}
 		}
 		if addrs := append(v4, v6...); len(addrs) > 0 {
-			p.Peers = append(p.Peers, Peer{ID: peer.ID, Addrs: addrs, Device: peer.Device})
+			p.Peers = append(p.Peers, Peer{ID: peer.ID, Addrs: addrs, Sleeps: peer.Sleeps})
 		}
 	}
 	for _, a := range []netip.Addr{s.Node.IPv4, s.Node.IPv6} {

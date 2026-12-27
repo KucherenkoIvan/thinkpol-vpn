@@ -32,7 +32,7 @@ type mapState struct {
 	// have is the newest version taken, version until then: one that take
 	// failed on isn't asked for again.
 	have uint64
-	// peers are the plan's servers, on a node that asks (a device).
+	// peers are those of the plan that don't sleep, on a node that asks (a device).
 	peers map[netmap.NodeID]*mapPeer
 	// behind: a peer told an older version since the plan's map came.
 	behind bool
@@ -61,7 +61,7 @@ func (s *Service) updateMapLocked() {
 		return
 	}
 	for _, peer := range p.Peers {
-		if peer.Device {
+		if peer.Sleeps {
 			continue
 		}
 		mp := previous[peer.ID]
@@ -118,8 +118,8 @@ func (s *Service) MapVersionHeard(from netmap.NodeID, version uint64) {
 	case version > m.have && mp != nil:
 		s.askLaterLocked(mp)
 	case version > m.have:
-		// A device, or a server on the way to others that is no peer, hands
-		// nothing over; the servers that are peers may have the map.
+		// One that sleeps, or is no peer but on the way to others, hands
+		// nothing over; the other peers may have the map.
 		for _, mp := range m.peers {
 			s.askLaterLocked(mp)
 		}
