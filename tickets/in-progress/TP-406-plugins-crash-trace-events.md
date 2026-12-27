@@ -8,8 +8,8 @@ repo: thinkpol-vpn
 size: M
 depends_on: [TP-404]
 refs: [docs/design/overlay.md#node-agent]
-owner: ""
-branch: ""
+owner: "agent-core"
+branch: "tp-406-plugins-and-crash-trace"
 ---
 
 ## Goal
@@ -26,3 +26,4 @@ Both sets of rules have tests without files, and installing, removing and a plug
 
 ## Log
 - 2026-12-27 created in backlog
+- 2026-12-28 backlog → in-progress — owner: agent-core, branch: tp-406-plugins-and-crash-trace, cut from TP-404, which it depends on, before that was merged
