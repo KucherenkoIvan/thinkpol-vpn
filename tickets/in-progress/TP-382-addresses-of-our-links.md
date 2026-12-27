@@ -8,8 +8,8 @@ repo: thinkpol-vpn
 size: S
 depends_on: [TP-378, TP-379]
 refs: [S4, docs/design/server-agent.md#server-agent-one-worker-per-space]
-owner: ""
-branch: ""
+owner: agent-link-addresses
+branch: tp-382-one-place-for-our-links-addresses
 ---
 
 ## Goal
@@ -25,3 +25,4 @@ There is one function, the three are gone, and a table test covers it with a pro
 
 ## Log
 - 2026-12-27 created in backlog
+- 2026-12-27 backlog → in-progress — owner: agent-link-addresses, branch: tp-382-one-place-for-our-links-addresses
