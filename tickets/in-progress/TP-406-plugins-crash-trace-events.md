@@ -27,3 +27,7 @@ Both sets of rules have tests without files, and installing, removing and a plug
 ## Log
 - 2026-12-27 created in backlog
 - 2026-12-28 backlog → in-progress — owner: agent-core, branch: tp-406-plugins-and-crash-trace, cut from TP-404, which it depends on, before that was merged
+- 2026-12-28 built. The rules are `domain` (`Plugin.InstalledAs`, `KeepsCrashTrace`, `LastRunOf`) and the use cases `PluginCommands` and `CrashTraceCommands`; the files are `adapters/plugins` and `adapters/crashtrace`. A plugin's file is copied, the copy is tried and the same copy is moved into place, under one lock; `program.Run` still checks the file and its folders right before each start. The crash trace is changed only through stderr's own descriptor, or after a check in the same call that the name is still that file.
+- 2026-12-28 node events are gone: nothing listened. The domain's are logged as before, and the status says the rest.
+- 2026-12-28 `logic-reaches-host` ended for the whole agent: what asks the interfaces is netcfg's, Windows' elevation winhost's, placing the binary there the service's. Left with a reason at the line: p2p's two sockets (TP-386) and the worker, whose start is all system calls. The two new adapters import `adapters/folder`, with a reason: it alone makes and checks the data directory.
+- 2026-12-28 the edit of `config.json` stays in `internal/agent` as the adapter of `ports.PluginConfig`: it is checked by the same parser that a start uses.
