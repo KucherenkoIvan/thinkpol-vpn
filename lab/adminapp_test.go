@@ -29,6 +29,7 @@ type adminView struct {
 	CantBuild  string
 	Changes    []struct{ ID string }
 	Nodes      []adminNode
+	Machines   []adminMachine
 }
 
 type adminNode struct{ ID, Name, InviteURL, JoinCode string }
@@ -44,9 +45,9 @@ func (v adminView) named(name string) adminNode {
 
 // openAdminApp starts the app in the space's folder on n and opens its link, as a
 // browser does.
-func openAdminApp(t *testing.T, n *lab.Node, dir string) *adminApp {
+func openAdminApp(t *testing.T, n *lab.Node, dir string, flags ...string) *adminApp {
 	t.Helper()
-	serving := n.Start(t, "tpol-admin", "serve", "-no-open", dir)
+	serving := n.Start(t, append(append([]string{"tpol-admin", "serve", "-no-open"}, flags...), dir)...)
 	link := said(t, serving, 1, `^(http://\S+)/open\?token=\S+$`)
 	a := &adminApp{node: n, origin: link[1], jar: "/tmp/cookies"}
 	page := n.MustExec(t, "curl", "-sS", "--fail", "-m", "10", "-c", a.jar, link[0])

@@ -8,8 +8,8 @@ repo: thinkpol-admin
 size: L
 depends_on: [TP-395]
 refs: [A4, S2, docs/design/control-plane.md#a-machine-set-up-over-ssh]
-owner: ""
-branch: ""
+owner: agent-ssh
+branch: tp-038-set-up-over-ssh
 ---
 
 ## Goal
@@ -28,6 +28,11 @@ An admin with a rented machine gets a working node without a page of commands: d
 ## Won't handle
 - What the design leaves out of the first version.
 - A machine behind a firewall of its provider: the app can't open it. The window says that the port isn't reached.
+- A machine that has its public address on its provider's side only (1:1 NAT): it is refused as one without a public address.
+- Tunnel: the machine's answers to the admin's `ssh` would go through the space. The window greys it out.
+- An older thinkpol on the machine: it is refused, to be updated there.
+- `Include` in the admin's `ssh` settings: `ssh` follows it, but the hosts in such a file aren't offered.
+- A server that is to share its network instead, or the other way round: `config.json` is its owner's file, so Set up refuses until its mode is changed there.
 
 ## Done when
 In the lab, a bare machine with an SSH server becomes a node that a device reaches the internet through, from the app alone. Run again it changes nothing; cut off at any step, the second run finishes. Nothing of thinkpol's log is on its disk.
@@ -49,3 +54,7 @@ In the lab, a bare machine with an SSH server becomes a node that a device reach
 - 2026-10-18 notes: provisioning sets the node's ceiling (TP-111)
 - 2026-11-07 notes: the node ceiling is TP-183 now (split from TP-111, owner's MVP cut)
 - 2026-12-27 rewritten to the design the owner approved; the start of a space is TP-408
+- 2026-12-27 backlog → in-progress — owner: agent-ssh, branch: tp-038-set-up-over-ssh (the same in thinkpol-admin)
+- 2026-12-28 built; `lab/setup_test.go` is the "Done when": the connection breaks once during each command that goes over SSH. RR32 and RR40 are closed
+- 2026-12-28 in-progress → review
+- 2026-12-28 merged; PRD S2 keeps its old wording until the owner has seen the new one
