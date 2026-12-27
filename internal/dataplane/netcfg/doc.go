@@ -174,7 +174,8 @@
 // blackhole routes, the kernel's clones, local and broadcast entries and
 // ICMP redirects' host routes are left out of Routes. [DefaultInterface]
 // asks the kernel for the default route's interface on each call
-// (RTM_GET), for sockets bound to it.
+// (RTM_GET), for sockets bound to it. [PhysicalDefault], on every OS, passes over
+// another VPN's.
 //
 // # Windows
 //

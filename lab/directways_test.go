@@ -66,7 +66,8 @@ func homes(t *testing.T, oneProvider bool) *lab.Lab {
 		n := l.Node(router)
 		n.MustExec(t, "nft", fmt.Sprintf(`table inet nat {
 			chain out { type nat hook postrouting priority 100; oifname %[1]s masquerade; }
-			chain in { type filter hook forward priority 0; iifname %[1]s ct status dnat accept; iifname %[1]s ct state new drop; }
+			chain through { type filter hook forward priority 0; iifname %[1]s ct status dnat accept; iifname %[1]s ct state new drop; }
+			chain in { type filter hook input priority 0; iifname %[1]s ct state new drop; }
 		}`, n.Interface(outside)))
 	}
 	return l
@@ -108,7 +109,7 @@ func directWayBetweenHomes(t *testing.T, oneProvider bool) {
 		// Without it the router isn't asked.
 		settings = `{"device": {"defaults": {"kill_switch": true, "allow_lan": true}}}`
 	}
-	const size = 5_000_000
+	const size = 1_000_000
 	inet.Start(t, "socat", "TCP-LISTEN:5001,reuseaddr,fork", fmt.Sprintf("SYSTEM:head -c %d /dev/zero", size))
 	waitListeners(t, inet, 5001, 1)
 
@@ -136,14 +137,19 @@ func directWayBetweenHomes(t *testing.T, oneProvider bool) {
 		}
 		return n
 	}
-	before := relayed()
-	got, err := execRead(dev, 60*time.Second, "sh", "-c", fmt.Sprintf("socat -u TCP:%v:5001,connect-timeout=20 - | wc -c", site))
-	if strings.TrimSpace(got) != strconv.Itoa(size) {
-		t.Errorf("the download brought %q: %v", got, err)
+	// Traffic comes to a way only once it has been up for a while.
+	downloads := func() error {
+		before := relayed()
+		got, err := execRead(dev, 60*time.Second, "sh", "-c", fmt.Sprintf("socat -u TCP:%v:5001,connect-timeout=20 - | wc -c", site))
+		if strings.TrimSpace(got) != strconv.Itoa(size) {
+			return fmt.Errorf("the download brought %q: %w", got, err)
+		}
+		if n := relayed() - before; n > size/10 {
+			return fmt.Errorf("%d bytes came to the relay during a download of %d", n, size)
+		}
+		return nil
 	}
-	if n := relayed() - before; n > size/10 {
-		t.Errorf("%d bytes came to the relay during a download of %d by the direct way", n, size)
-	}
+	lab.Eventually(t, 90*time.Second, downloads)
 
 	// The way is what carried the most.
 	type way struct {
@@ -174,7 +180,10 @@ func directWayBetweenHomes(t *testing.T, oneProvider bool) {
 
 	routerB.MustExec(t, "nft", fmt.Sprintf(`table inet cut { chain forward { type filter hook forward priority -10; ip protocol udp ip saddr != %[1]v ip daddr != %[1]v drop; }; }`, relay4))
 	cut := time.Now()
-	lab.Eventually(t, deadBound, func() error { _, err := execRead(dev, 5*time.Second, "ping", "-c", "1", "-W", "1", site.String()); return err })
+	lab.Eventually(t, deadBound, func() error {
+		_, err := execRead(dev, 5*time.Second, "ping", "-c", "1", "-W", "1", site.String())
+		return err
+	})
 	t.Logf("the relay carries the traffic %v after the cut", time.Since(cut))
 	waitStatus(t, dev, health("ok"), func(st nodeStatus) error {
 		if activeLink("direct")(st) == nil {
@@ -184,7 +193,7 @@ func directWayBetweenHomes(t *testing.T, oneProvider bool) {
 	})
 	routerB.MustExec(t, "nft", "delete", "table", "inet", "cut")
 	// A minute after an attempt that failed is the next.
-	waitStatusFor(t, dev, 4*time.Minute, nil, activeLink("direct"))
+	lab.Eventually(t, 4*time.Minute, downloads)
 	t.Logf("the direct way is back %v after the cut", time.Since(cut))
 
 	if err := sent.Complete(); err != nil {

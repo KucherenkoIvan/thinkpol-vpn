@@ -204,6 +204,19 @@
 // Other tables' drops still win (a container runtime's or a host
 // firewall's FORWARD policy): provisioning's concern.
 //
+// # Learned addresses
+//
+// A worker's direct ways (transport direct) go to addresses that its peers name, so
+// it asks for each attempt over the ipc channel ([ipc.KindDirect]), with the port it
+// sends from. What [CheckLearned] lets pass, checked here again, becomes a Dial
+// with that source port: the namespace's tables, the container's and the egress
+// interface's rules then have it like the map's. Refused are IPv6, ports below 1024,
+// addresses that are never a machine behind a router, and the space's and this
+// machine's own networks; a provider's inner networks are not, since two of its
+// customers may meet there. A worker holds at most 32 grants of 8 addresses, and
+// after 32 gets one in 2 s. A grant ends when the worker gives it back, stops or dies,
+// and its flows with it.
+//
 // # The egress interface
 //
 // With [Options.EgressInterface] the egress accepts, and the space's own
