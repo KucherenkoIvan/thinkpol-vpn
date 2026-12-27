@@ -39,19 +39,19 @@ kill -9 $PPID
 // server becomes a node that a device reaches the internet through. While it is set up
 // the connection breaks once during each of the commands. Then it is set up again,
 // which changes nothing, and stops relaying. Another machine becomes a member that
-// shares its network. The first one's addresses, the site's and the internet's are
+// shares its network. Their addresses, the site's and the internet's are
 // documentation ones: a node refuses private ones, as the lab's are.
 func TestAMachineIsSetUpOverSSH(t *testing.T) {
 	t.Parallel()
 	const bare, bareAddr, internetAddr = "rented", "203.0.113.5", "203.0.113.80"
-	const home = "at-home"
+	const home, homeAddr = "at-home", "203.0.113.6"
 	withSystemd := func(name string) lab.NodeSpec {
 		return lab.NodeSpec{Name: name, Networks: []string{lab.NetServers}, Gateway: lab.Router, Systemd: true}
 	}
 	l := lab.Start(t, lab.Upstream().With(withSystemd(bare), withSystemd(home)).
 		Only(lab.Router, lab.Server1, lab.DeviceA, lab.DeviceB, lab.Internet, lab.Camouflage, bare, home))
 	admin, device, machine, internet := l.Node(lab.DeviceA), l.Node(lab.DeviceB), l.Node(bare), l.Node(lab.Internet)
-	for name, addr := range map[string]string{lab.Router: "203.0.113.254", bare: bareAddr, lab.Internet: internetAddr} {
+	for name, addr := range map[string]string{lab.Router: "203.0.113.254", bare: bareAddr, home: homeAddr, lab.Internet: internetAddr} {
 		n := l.Node(name)
 		n.MustExec(t, "ip", "addr", "add", addr+"/24", "dev", n.Interface(lab.NetServers))
 	}
@@ -63,7 +63,7 @@ func TestAMachineIsSetUpOverSSH(t *testing.T) {
 
 	admin.MustExec(t, "sh", "-ec", `mkdir -p /tmp/ssh && ssh-keygen -q -t ed25519 -N '' -f /tmp/ssh/key
 		printf 'Host %s\n HostName %s\n User root\n IdentityFile /tmp/ssh/key\n' "$@" >/tmp/ssh/config`,
-		"sh", bare, bareAddr, home, l.Node(home).IPv4(lab.NetServers).String())
+		"sh", bare, bareAddr, home, homeAddr)
 	for _, name := range []string{bare, home} {
 		startSSH(t, admin, l.Node(name))
 	}
