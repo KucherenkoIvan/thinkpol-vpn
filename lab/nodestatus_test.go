@@ -46,10 +46,10 @@ func startUpEnv(t *testing.T, n *lab.Node, env string, args ...string) *lab.Proc
 // configure writes node n's config.json: the lab's default for a node of
 // its name, with each of over, a JSON object of what the test sets
 // otherwise, merged into it in turn (objects key by key, anything else
-// replaced). A server-* is a server with every role and a namespace per
-// worker, any other node a tunnel device; both have every transport. A
-// node runs as a server only when its config.json says so, whatever its
-// kind in the map (TP-111).
+// replaced). A server-* runs closed off, a namespace per worker, and allows
+// ingress, relay and egress; any other node starts in mode tunnel. Both have
+// every transport. Only config.json has a node run closed off, never its map
+// (TP-111).
 func configure(t *testing.T, n *lab.Node, over ...string) {
 	t.Helper()
 	base := `{"mode": "tunnel", "transports": {"reality": {}, "udp": {}, "p2p": {}}}`
@@ -86,14 +86,14 @@ func merge(into, over map[string]any) map[string]any {
 	return into
 }
 
-// containerIsolation is a server in container mode (configure).
-const containerIsolation = `{"server": {"isolation": "container"}}`
+// containerIsolation is for a node whose container closes it off (configure).
+const containerIsolation = `{"isolation": "container"}`
 
 // egressTo is a server whose egress and dials may reach prefixes
 // (configure): the lab's networks are private, which both refuse.
 func egressTo(prefixes ...netip.Prefix) string {
 	b, _ := json.Marshal(prefixes)
-	return `{"server": {"egress": {"private_prefixes": ` + string(b) + `}}}`
+	return `{"egress": {"private_prefixes": ` + string(b) + `}}`
 }
 
 // maxSendMTU is udp's options object capping its links' network MTU.
@@ -103,7 +103,7 @@ func maxSendMTU(mtu int) string { return fmt.Sprintf(`{"max_send_mtu": %d}`, mtu
 // (the localapi package doc, "JSON"; the Status message in
 // proto/thinkpol/localapi/v1/localapi.proto). 64-bit integers are strings.
 type nodeStatus struct {
-	Mode       string `json:"mode"`
+	Isolation  string `json:"isolation"`
 	SpaceID    string `json:"space_id"`
 	MapVersion string `json:"map_version"`
 	Removed    bool   `json:"removed"`
@@ -124,8 +124,8 @@ type nodeStatus struct {
 		} `json:"plugins_down"`
 	} `json:"health"`
 	Reach *struct {
-		EntryNodesUp int    `json:"relays_up"`
-		Relays       int    `json:"relays"`
+		EntryNodesUp int    `json:"entry_nodes_up"`
+		EntryNodes   int    `json:"entry_nodes"`
 		Via          string `json:"via"`
 	} `json:"reach"`
 	DataPlane *struct {
@@ -166,11 +166,11 @@ type nodeStatus struct {
 	Exits []struct {
 		Name string `json:"name"`
 	} `json:"exits"`
-	Exit   string `json:"exit"`
-	Relays []struct {
+	Exit       string `json:"exit"`
+	EntryNodes []struct {
 		NodeID string `json:"node_id"`
 		Name   string `json:"name"`
-	} `json:"relays"`
+	} `json:"entry_nodes"`
 	SchemaVersion int `json:"schema_version"`
 
 	raw string
@@ -340,11 +340,11 @@ func (st nodeStatus) counter(name string) (uint64, bool) {
 	return v, err == nil
 }
 
-// inMode: the node runs in mode ("device" or "server").
-func inMode(mode string) statusCheck {
+// closedOff: whether the node runs closed off, and otherwise in a mode.
+func closedOff(want bool) statusCheck {
 	return func(st nodeStatus) error {
-		if st.Mode != mode {
-			return fmt.Errorf("mode %q, want %q", st.Mode, mode)
+		if got := st.Isolation != ""; got != want || got == (st.Mode == "tunnel" || st.Mode == "lan") {
+			return fmt.Errorf("isolation %q, mode %q, want closed off %t", st.Isolation, st.Mode, want)
 		}
 		return nil
 	}
@@ -366,18 +366,18 @@ func tunnel(want string) statusCheck {
 	}
 }
 
-// reach: up of a device's relays answer, of all it has.
-func reach(up, relays int) statusCheck {
+// reach: up of a node's entry nodes answer, of all it has.
+func reach(up, all int) statusCheck {
 	return func(st nodeStatus) error {
-		if st.Reach == nil || st.Reach.EntryNodesUp != up || st.Reach.Relays != relays {
-			return fmt.Errorf("reach %+v, want %d of %d relays", st.Reach, up, relays)
+		if st.Reach == nil || st.Reach.EntryNodesUp != up || st.Reach.EntryNodes != all {
+			return fmt.Errorf("reach %+v, want %d of %d entry nodes", st.Reach, up, all)
 		}
 		return nil
 	}
 }
 
-// mapApplied: the node runs map version, applied: a server serves it, a
-// device's data plane is up on it, and nothing is being retried. A
+// mapApplied: the node runs map version, applied: one that runs closed off serves it,
+// any other's data plane is up on it, and nothing is being retried. A
 // server's version shows once its serve of that map has ended; serving
 // and nothing retried mean every listener of it serves. It passes only
 // with at least one worker, each ready: sandboxed, and routed to by the
@@ -393,7 +393,7 @@ func mapApplied(version string) statusCheck {
 			return fmt.Errorf("retrying map version %s", version)
 		case st.Removed:
 			return fmt.Errorf("removed from its space in map version %s", version)
-		case st.Mode == "server":
+		case st.Isolation != "":
 			if len(st.Workers) == 0 {
 				return fmt.Errorf("map version %s, no workers yet", version)
 			}

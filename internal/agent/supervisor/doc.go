@@ -337,7 +337,7 @@
 // "Container mode"), and nothing above that needs SYS_ADMIN happens: no
 // namespaces, veth, transit addresses, cgroups, root forwarding record or
 // arp table. New picks the mode's isolator once (isolator_linux.go:
-// namespacesIsolation, containerIsolation); nothing else asks the mode.
+// namespacesIsolation, containerIsolation); nothing else asks which it is.
 //
 // Before it touches anything (the root configurator, the lock directory,
 // a table) container mode checks where it runs, reading only. It refuses

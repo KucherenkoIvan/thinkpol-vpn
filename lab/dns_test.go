@@ -179,7 +179,7 @@ func TestDNSFollowsTheRules(t *testing.T) {
 }
 
 // TestDNSFollowsTheRulesOnAServerExit is the R4 leak check with the exit
-// running as a server: its resolver asks its upstream on the internet
+// running closed off: its resolver asks its upstream on the internet
 // node, and the foreign resolver sees the queries from the exit's own
 // address. device-a resolves tunnel-bound names through it and leaks
 // nothing; the domestic resolver is never asked a tunnel or overlay name.

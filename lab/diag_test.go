@@ -419,7 +419,7 @@ func TestDiagShowsWhatTheHostHolds(t *testing.T) {
 	// The crash posture (TP-048) would put the kill switch in place under
 	// "domestic-direct", and its chain would refuse the guard's test
 	// ping before the guard's counts it: both are last at output.
-	up := startUp(t, dev, "-device.fail-closed-after-crash=false")
+	up := startUp(t, dev, "-fail-closed-after-crash=false")
 	waitLog(t, srv, workerApplied(v1))
 	waitStatus(t, dev, mapApplied(v1), routeTableEnforced)
 	waitLog(t, up, `msg="blob fetched" .*name=dm`)

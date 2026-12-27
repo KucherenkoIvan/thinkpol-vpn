@@ -104,7 +104,7 @@ func TestChains(t *testing.T) {
 	for _, n := range servers {
 		space.install(t, n, n.Name, envelope)
 		configure(t, n, egressTo(netip.PrefixFrom(n.IPv4(lab.NetServers), 24).Masked()),
-			fmt.Sprintf(`{"server": {"egress": {"dns_upstream": ["%s:5353"]}}}`, resolver))
+			fmt.Sprintf(`{"egress": {"dns_upstream": ["%s:5353"]}}`, resolver))
 		up[n] = startUp(t, n)
 	}
 	space.install(t, devA, "device-a", envelope)

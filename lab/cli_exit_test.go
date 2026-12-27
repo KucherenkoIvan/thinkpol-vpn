@@ -33,7 +33,7 @@ func TestTheCLIExitsBySysexits(t *testing.T) {
 	startResolved(t, devB, router.IPv4(lab.NetServers))
 	devB.MustExec(t, "resolvectl", "domain", devB.Interface(lab.NetDevices), "~example.org")
 	up := startUp(t, devB, "-connect=false")
-	waitStatus(t, devB, inMode("device"), tunnelStopped)
+	waitStatus(t, devB, closedOff(false), tunnelStopped)
 	s4, _ := space.overlay(1)
 
 	res, err := cli(t, devB, as("", "", "connect"))

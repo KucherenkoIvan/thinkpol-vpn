@@ -43,11 +43,11 @@ func keepUpGlobals(t *testing.T) {
 	})
 }
 
-// A start of a node that isn't known to be a device, under a device's
-// definition, keeps no trace even when it fails before the node runs:
-// the file is gone and its error goes nowhere. A device's failed start
-// keeps the previous run's trace: one its config.json names a device,
-// whatever its map. A device mode by -no-config doesn't name one.
+// A start of a node that isn't known not to run closed off, under a definition for one
+// that doesn't, keeps no trace even when it fails before the node runs:
+// the file is gone and its error goes nowhere. A member's node's failed start
+// keeps the previous run's trace: one whose config.json has a mode, whatever its map.
+// A mode by -no-config doesn't count.
 func TestOnlyAKnownDevicesFailedStartKeepsTheTrace(t *testing.T) {
 	keepUpGlobals(t)
 	withConfig := func(state, file string) string {

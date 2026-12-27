@@ -60,7 +60,7 @@ func newSendQueueLabOn(t *testing.T, spec string) *sendQueueLab {
 	k := &sendQueueLab{t: t, router: router, dev: dev, server: server, ifaces: ifaces, target: target, version: version, space: space}
 	configure(t, server, containerIsolation)
 	k.serverUp = startUp(t, server)
-	waitStatus(t, server, inMode("server"), mapApplied(version))
+	waitStatus(t, server, closedOff(true), mapApplied(version))
 	waitLog(t, k.serverUp, workerApplied(version))
 	return k
 }

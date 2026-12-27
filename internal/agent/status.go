@@ -550,11 +550,11 @@ const (
 
 	ProblemStopped Problem = "stopped"
 	ProblemRemoved Problem = "removed_from_space"
-	// The map makes a node run in device mode a server, or the reverse; it
-	// carries nothing until its owner sets the other mode.
+	// The map asks what needs a node that runs closed off of one that doesn't, or
+	// the reverse; it carries nothing until its config.json or the map changes.
 	ProblemIsolationMismatch Problem = "isolation_mismatch"
-	// The map has a link's endpoint or a listener on a transport, or gives a
-	// server a role, that config.json doesn't list: it isn't used (Rejected).
+	// The map has a link's endpoint or a listener on a transport, or turns
+	// a switch on, that config.json doesn't list: it isn't used (Rejected).
 	ProblemTransportNotAllowed Problem = "transport_not_allowed"
 	ProblemSwitchNotAllowed    Problem = "switch_not_allowed"
 

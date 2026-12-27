@@ -227,7 +227,7 @@ message NodeSettings {
   repeated Listener listeners = 20;
 
   // Were kind, ipv4, ipv6, ipv4_network, ipv6_network, listeners,
-  // allow_ingress, allow_egress and name, and later a server's settings.
+  // allow_ingress, allow_egress and name, and later the settings of a kind.
   reserved 2 to 10, 13;
 }
 

@@ -936,7 +936,7 @@ func TestServerEgressAndDials(t *testing.T) {
 	}
 }
 
-// The "map applied" line names every role a server's section gives it,
+// The "map applied" line names every switch a section turns on,
 // relay included.
 func TestMapAppliedLogsTheServersRoles(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {

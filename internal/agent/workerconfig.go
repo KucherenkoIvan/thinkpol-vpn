@@ -39,7 +39,7 @@ type WorkerConfig struct {
 
 // workerConfigVersion changes with the encoding; supervisor and worker are
 // always one build, so a mismatch is a bug, refused.
-const workerConfigVersion = 10
+const workerConfigVersion = 11
 
 // workerConfigJSON is the worker socket's own encoding, not a key file's; it
 // changes with workerConfigVersion only.

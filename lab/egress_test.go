@@ -13,8 +13,8 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/lab"
 )
 
-// TestEgressThroughAnExit runs lab/maps/egress.yaml with every server in
-// server mode: device-a's chain ends at server-2, relayed by server-1,
+// TestEgressThroughAnExit runs lab/maps/egress.yaml with every server
+// closed off: device-a's chain ends at server-2, relayed by server-1,
 // whose worker dials server-2 out of its namespace with its own egress
 // off. device-a fetches from the internet node through server-2 over IPv4
 // and IPv6, and the internet sees only server-2's own addresses. Without
@@ -23,8 +23,8 @@ import (
 // through it still works. device-a keeps an older map (same link secrets)
 // that still sends its internet traffic to server-2: its disk is made
 // read-only, or it would take the servers' new one. Last, server-1 and
-// then server-2 are restarted with no mode set: in device mode, which
-// runs no server's section, each takes no link, relays and forwards
+// then server-2 are restarted without their isolation: a node that isn't
+// closed off runs no section with relay, egress or listeners, so each takes no link, relays and forwards
 // nothing, and leaves its host's network alone (TP-111).
 func TestEgressThroughAnExit(t *testing.T) {
 	t.Parallel()
@@ -179,12 +179,12 @@ func TestEgressThroughAnExit(t *testing.T) {
 		t.Fatalf("%d packets reached the internet with egress off, the first from %s", len(leaked), leaked[0].Src)
 	}
 
-	// No mode set (TP-111): a server restarted on the built-in defaults
-	// (-no-config) runs in device mode, which runs no server's section. First
+	// No isolation (TP-111): a server restarted on the built-in defaults
+	// (-no-config) isn't closed off, and doesn't run what its map asks. First
 	// server-1, the relay device-a links to (the map makes server-2 the
 	// exit again), then server-2, the exit: neither listens, so no link
 	// comes up to it and nothing is relayed or forwarded; its status says
-	// isolation_mismatch, and its host's network stays as the server-mode run
+	// isolation_mismatch, and its host's network stays as the closed off run
 	// left it on stopping.
 	waitLog(t, up["device-a"], "a newer map from a peer wasn't taken")
 	waitStatus(t, devA, mapApplied(version2))
@@ -226,7 +226,7 @@ func TestEgressThroughAnExit(t *testing.T) {
 		n.MustExec(t, "rm", configPath)
 		before := netState(n)
 		up[name] = startUp(t, n, "-no-config")
-		waitStatus(t, n, inMode("device"), problem("isolation_mismatch"))
+		waitStatus(t, n, closedOff(false), problem("isolation_mismatch"))
 		if out := n.MustExec(t, "ss", "-Hlntu", "sport = :4500"); out != "" {
 			t.Errorf("%s listens:\n%s", name, out)
 		}

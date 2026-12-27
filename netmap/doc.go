@@ -50,9 +50,9 @@
 // Each section holds only what its node needs, every other node known by
 // an opaque id:
 //
-//   - a server gets its roles (ingress, relay, egress: each off unless its
-//     section says so) and listeners;
-//   - an entry node gets the device ids it accepts ([Section].Inbound), the
+//   - every node gets its [Switches], each off unless its section says so;
+//   - a node that others dial gets its listeners;
+//   - an entry node gets the ids it accepts ([Section].Inbound), the
 //     transport's verifier for each one's credential (a hash or public key
 //     where the transport allows, so a seized node can't impersonate its
 //     peers; the shared secret for a symmetric transport), the link's previous
@@ -61,14 +61,16 @@
 //   - an entry node also gets its places ([Section].Places): what lets a machine
 //     that isn't in the space yet connect and ask to join, and nothing else,
 //     until an end date. A reader refuses one whose id also is a node's in the
-//     section; Build also one that is anybody's in the map, on two servers, or
-//     on a server with ingress off;
+//     section; Build also one that is anybody's in the map, on two entry nodes, or
+//     on a node with ingress off;
 //   - a relay, and only a relay, gets its forwarding table
-//     ([Section].Routes): a reader refuses routes in a section without the
-//     relay role;
-//   - an exit node gets the WireGuard keys and overlay addresses of the devices
+//     ([Section].Routes): a reader refuses routes in a section with relay
+//     off;
+//   - an exit node gets the WireGuard keys and overlay addresses of the nodes
 //     allowed to use it ([Section].Peers);
-//   - a device gets its rules, chains and rule presets, its reachable peers
+//   - a node with tunnel on gets rules, chains and rule presets, and one with LAN
+//     or tunnel on names; nobody else has either;
+//   - every node gets its reachable peers
 //     with their candidate first hops ([Peer].Paths), and the entry nodes'
 //     endpoints ([Section].Links).
 //
@@ -105,29 +107,22 @@
 //
 // # Format changes
 //
-// [Format] is 1. Every format keeps the format number and the header,
-// with its layout, where format 1 has them (field 1 and field 2 of the
+// [Format] is 2. Every format keeps the format number and the header,
+// with its layout, where format 1 had them (field 1 and field 2 of the
 // body), so any node can tell which space and version a newer envelope is
-// even when it can't read the rest; Verify reports such an envelope as
-// [ErrUnsupportedFormat]. New fields are added without a bump and ignored
-// by older nodes. Fields older nodes must not ignore are rolled out per
-// section first: Build marks each section with the lowest reader that
+// even when it can't read the rest; Verify reports an envelope of any other format,
+// older or newer, as [ErrUnsupportedFormat]. Fields older nodes may ignore are added
+// without a bump. Those they must not ignore are rolled out per
+// section: Build marks each section with the lowest reader that
 // understands it ([SectionReader]), and Open refuses a section that needs
 // a newer reader than the node's. A node that refuses its section keeps
 // its last map and stops taking newer ones (revocations included), so a
 // field whose absence would fail open is better kept out of the map by
-// Build. The format number is bumped only after the release that reads
-// the new format has rolled out through format-1 maps, so no node is left
-// unable to read its space's maps.
+// Build.
 //
-// Reader 2, the configuration revision's section
-// (docs/design/config-revision.md), is the one exception: a new layout,
-// not fields added to the old one, so it took the reader bump with no
-// rollout. No section is older, and no later reader reads a reader-1
-// section ([MinSectionReader]): a reader-1 node refuses a new map, and a
-// node of this release refuses an old one, both as
-// [ErrUnsupportedFormat]. A node moves across by a cutover: stopped, its
-// binary and its map replaced together, started again.
+// Format 2 has the five [Switches] in place of a node's kind. Nothing reads
+// format 1: a node moves across by a cutover, stopped, its binary and its map
+// replaced together, started again.
 //
 // # Recovery key
 //

@@ -50,7 +50,7 @@ const (
 	KillSwitchRemoveFailed KillSwitchError = "remove_failed"
 	KillSwitchUnsupported  KillSwitchError = "unsupported"
 	// The node hasn't put it as meant yet: it hasn't started, or waits as a
-	// server's section in device mode, leaving the host as it is.
+	// section that needs a closed off node on one that isn't, leaving the host as it is.
 	KillSwitchNotApplied KillSwitchError = "not_applied"
 )
 

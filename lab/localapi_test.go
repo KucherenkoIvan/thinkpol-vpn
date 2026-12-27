@@ -98,7 +98,7 @@ func TestLocalAPI(t *testing.T) {
 		"device-b": startUp(t, devB, "-api-socket", "/run/foreign-api/api.sock"),
 	}
 	waitLog(t, up["server-1"], workerApplied(""))
-	waitStatus(t, devA, inMode("device"))
+	waitStatus(t, devA, closedOff(false))
 	s4, s6 := space.overlay(1)
 	b4, _ := space.overlay(3)
 
@@ -248,7 +248,7 @@ func TestLocalAPI(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		st := checkStatus(t, server, inMode("server"), tunnelServing, activeLink("udp"))
+		st := checkStatus(t, server, closedOff(true), tunnelServing, activeLink("udp"))
 		if ls := st.PublicListeners; len(ls) == 0 || ls[0].Transport != "udp" || ls[0].Routed == "0" {
 			t.Errorf("public listeners %+v, want udp routing datagrams", ls)
 		}
@@ -314,7 +314,7 @@ func TestDisconnectLeavesNothingBehind(t *testing.T) {
 	exit := startServerExit(t, server, inetIP, v1, netip.PrefixFrom(inetIP, 24).Masked())
 	devBUp := startUp(t, devB)
 	up := startUp(t, devA, "-connect=false")
-	waitStatus(t, devA, inMode("device"))
+	waitStatus(t, devA, closedOff(false))
 
 	wantConnected := func(connected bool) error {
 		rules4, rules6, err := policyRules(devA, pollTimeout)

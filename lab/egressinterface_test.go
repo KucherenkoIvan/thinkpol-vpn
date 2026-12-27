@@ -123,7 +123,7 @@ func membersLeaveByTheEgressInterface(t *testing.T, isolation string) {
 	}
 	allowed := egressTo(netip.PrefixFrom(site4, 24).Masked(), netip.PrefixFrom(site6, 64).Masked())
 	configure(t, s1, allowed)
-	configure(t, s2, allowed, fmt.Sprintf(`{"server": {"isolation": %q, "egress": {"interface": "wg0", "dns_upstream": ["%s"]}}}`, isolation, site4))
+	configure(t, s2, allowed, fmt.Sprintf(`{"isolation": %q, "egress": {"interface": "wg0", "dns_upstream": ["%s"]}}`, isolation, site4))
 	devA.WriteFile(t, "/etc/resolv.conf", osResolvConf(site4))
 
 	// What the router carries that isn't the device's is server-2's own uplink,
@@ -297,7 +297,7 @@ func linkLeavesByTheEgressInterface(t *testing.T, isolation string) {
 	}
 	allowed := egressTo(netip.PrefixFrom(site4, 24).Masked())
 	configure(t, s1, allowed)
-	server2 := fmt.Sprintf(`{"server": {"isolation": %q}}`, isolation)
+	server2 := fmt.Sprintf(`{"isolation": %q}`, isolation)
 	configure(t, s2, allowed, server2)
 
 	// The router carries between server-1 and server-2 what leaves by server-2's
@@ -329,7 +329,7 @@ func linkLeavesByTheEgressInterface(t *testing.T, isolation string) {
 		<-exit.Done()
 		exit = startUp(t, s2)
 	}
-	configure(t, s2, allowed, server2, `{"server": {"egress": {"interface": "wg0"}}}`)
+	configure(t, s2, allowed, server2, `{"egress": {"interface": "wg0"}}`)
 	restart()
 
 	// by: the link is carried by transport, from the provider's address where that is

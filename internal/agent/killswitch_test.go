@@ -1060,7 +1060,7 @@ func TestADisconnectTheCallerAbandonsLeavesTheNodesChoiceRecorded(t *testing.T) 
 // kill switch would refuse the server's traffic.
 func TestAServerStartRemovesWhatADeviceRunLeft(t *testing.T) {
 	s := newTestSpace(t)
-	for name, id := range map[string]NodeKeys{"a server's section": s.a, "a device's section": s.b} {
+	for name, id := range map[string]NodeKeys{"a closed off node's section": s.a, "a member's section": s.b} {
 		t.Run(name, func(t *testing.T) {
 			host := &memKillSwitches{}
 			host.put(&firewall.KillSwitchRules{Mark: routetable.Mark, Allow: mustSet(t, "203.0.113.50/32")})
