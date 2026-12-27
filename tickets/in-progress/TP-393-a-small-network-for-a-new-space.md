@@ -8,8 +8,8 @@ repo: thinkpol-admin
 size: S
 depends_on: []
 refs: [docs/design/overlay.md#ipv6-addressing]
-owner: ""
-branch: ""
+owner: agent-392-393
+branch: tp-393-a-small-network
 ---
 
 ## Goal
@@ -29,3 +29,4 @@ A new space made by `tpol-admin` has a /24 of its own, two spaces have different
 
 ## Log
 - 2026-12-27 created in backlog
+- 2026-12-27 backlog → in-progress — owner: agent-392-393, branch: tp-393-a-small-network
