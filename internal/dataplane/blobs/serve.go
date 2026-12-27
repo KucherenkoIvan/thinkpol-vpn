@@ -150,7 +150,7 @@ func (s *Service) openListener(addr netip.AddrPort, iface string) (net.Listener,
 		return s.net.Listen(addr)
 	}
 	lc := net.ListenConfig{Control: bindTo(iface)}
-	return lc.Listen(context.Background(), "tcp", addr.String())
+	return lc.Listen(context.Background(), "tcp", addr.String()) //archcheck:ignore logic-reaches-host its one way in, which tests replace
 }
 
 type activeConns struct {

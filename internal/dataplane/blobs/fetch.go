@@ -156,5 +156,5 @@ func (s *Service) openConn(ctx context.Context, iface string, local netip.Addr, 
 		return s.net.Dial(ctx, local, remote)
 	}
 	d := net.Dialer{LocalAddr: net.TCPAddrFromAddrPort(netip.AddrPortFrom(local, 0)), Control: bindTo(iface)}
-	return d.DialContext(ctx, "tcp", remote.String())
+	return d.DialContext(ctx, "tcp", remote.String()) //archcheck:ignore logic-reaches-host its one way out, which tests replace
 }

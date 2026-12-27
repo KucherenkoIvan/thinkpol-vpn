@@ -24,9 +24,10 @@ BUF_VERSION := v1.73.0
 PROTOC_GEN_GO_VERSION := v1.36.12
 PROTOC_GEN_GO_GRPC_VERSION := v1.6.2
 GOVULNCHECK_VERSION := v1.9.0
+ARCHCHECK_VERSION := v0.1.0
 
 TOOLS := $(CURDIR)/bin/tools
-TOOLS_STAMP := $(TOOLS)/.installed-$(GOTOOLCHAIN)-$(GOLANGCI_LINT_VERSION)-$(BUF_VERSION)-$(PROTOC_GEN_GO_VERSION)-$(PROTOC_GEN_GO_GRPC_VERSION)-$(GOVULNCHECK_VERSION)
+TOOLS_STAMP := $(TOOLS)/.installed-$(GOTOOLCHAIN)-$(GOLANGCI_LINT_VERSION)-$(BUF_VERSION)-$(PROTOC_GEN_GO_VERSION)-$(PROTOC_GEN_GO_GRPC_VERSION)-$(GOVULNCHECK_VERSION)-$(ARCHCHECK_VERSION)
 
 VERSION := $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 
@@ -87,11 +88,13 @@ plugin-test: ## test a transport plugin's program: PROGRAM=/path/to/it (docs/wri
 	@test -x "$$THINKPOL_PLUGIN" || { echo "PROGRAM=/path/to/the/program is required" >&2; exit 2; }
 	$(TEST_UMASK) && go test -count=1 -run '^TestConformance$$' ./internal/dataplane/transport/program $(if $(V),-v)
 
-lint: $(TOOLS_STAMP) ## gofmt, then go vet + golangci-lint per OS (lab tests included), the Android build, the no-cgo check and vulncheck
+lint: $(TOOLS_STAMP) ## gofmt, archcheck, then go vet + golangci-lint per OS (lab tests included), the Android build, the no-cgo check and vulncheck
 	@python3 tickets/test_board.py -q 2>&1 | tail -1 | grep -qx OK || { python3 tickets/test_board.py; exit 1; }
 	@goroot=$$(go env GOROOT) || exit 1; \
 	out=$$("$$goroot/bin/gofmt" -l . 2>&1) || { echo "$$out"; exit 1; }; \
 	if [ -n "$$out" ]; then echo "gofmt needed:"; echo "$$out"; exit 1; fi
+	@echo "archcheck: go-kernel's architecture docs"
+	@$(TOOLS)/archcheck
 	@for os in $(LINT_GOOS); do \
 		echo "go vet + golangci-lint, GOOS=$$os"; \
 		GOOS=$$os go vet -tags lab ./... || exit 1; \
@@ -155,6 +158,7 @@ $(TOOLS_STAMP):
 	GOBIN=$(TOOLS) go install google.golang.org/protobuf/cmd/protoc-gen-go@$(PROTOC_GEN_GO_VERSION)
 	GOBIN=$(TOOLS) go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@$(PROTOC_GEN_GO_GRPC_VERSION)
 	GOBIN=$(TOOLS) go install golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION)
+	GOBIN=$(TOOLS) go install github.com/KucherenkoIvan/go-kernel/archcheck/cmd/archcheck@$(ARCHCHECK_VERSION)
 	touch $@
 
 # The lab (lab/README.md): every run in one Docker container of its own.
