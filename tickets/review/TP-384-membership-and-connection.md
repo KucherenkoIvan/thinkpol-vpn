@@ -40,3 +40,4 @@ The states and what leads between them stand in one table of the domain's `doc.g
 - 2026-12-27 created in backlog
 - 2026-12-27 rewritten to the plan the owner approved (go-kernel's layout for the agent, step by step)
 - 2026-12-27 backlog → in-progress — owner: agent-tp-384, branch: tp-384-membership-and-connection
+- 2026-12-28 in-progress → review — lint, unit tests and the full lab pass. `-race` passes on the agent's packages but for `TestAKilledUpdatesChildHoldsTheLock` (`internal/agent/service`), which races with itself on `master` too. Not checked: a real macOS or Windows machine. Changed on purpose: a device that waits removed and then gets a map asking it to serve keeps enforcing its kill switch, as a running one did. Docs corrected: DESIGN.md, overlay.md, glossary.md, api-overview.md and the docs of `agent` and `localapi`. The change adds lines in all, though the agent's own files shrink.
