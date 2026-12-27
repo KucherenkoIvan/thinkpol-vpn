@@ -52,13 +52,12 @@ type Options struct {
 	// Allow.
 	Observers func() []Observer
 	// Ask brings the request to the far end by the tunnel; peer is its overlay
-	// address. It should fail at once where no way there is open yet.
+	// address. It fails at once, with ErrNoTunnel, where no way there is open yet.
 	Ask func(ctx context.Context, peer netip.Addr, r Request) (Answer, error)
-	// Allow lets the socket reach these addresses until release is called. It
-	// refuses all or none; refused several, direct asks for each alone, and does
-	// with those it gets. It is asked again, for one, when a packet proves the
-	// secret from an address that wasn't on the list.
-	Allow func(ctx context.Context, to []netip.AddrPort) (release func(), err error)
+	// Allow lets the socket on local port from reach these addresses until release
+	// is called. It refuses all or none, and is asked again, for one, when a packet
+	// proves the secret from an address that wasn't on the list.
+	Allow func(ctx context.Context, from uint16, to []netip.AddrPort) (release func(), err error)
 	Log   *slog.Logger
 }
 
@@ -71,6 +70,9 @@ var (
 	_ transport.Transport        = (*Transport)(nil)
 	_ transport.LinkMTUDefaulter = (*Transport)(nil)
 )
+
+// ErrNoTunnel is Ask's: an attempt that ends with it doesn't count as failed.
+var ErrNoTunnel = errors.New("direct: no way to the far end is open yet")
 
 var errNotBuilt = errors.New("direct: not built yet")
 
