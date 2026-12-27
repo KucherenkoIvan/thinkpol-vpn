@@ -397,14 +397,15 @@ func TestOnlyUnansweredProbesMoveTheTraffic(t *testing.T) {
 				for range 20 {
 					c.step(upload)
 				}
-				// Every other one is lost at the entry.
-				n := 0
-				c.lose(func(from, _ string, kind byte) bool {
+				// Every other one is lost at the entry, each way: two in a row would
+				// move the traffic rightly.
+				n := map[string]int{}
+				c.lose(func(from, to string, kind byte) bool {
 					if from != "RU1" || kind != tc.lost {
 						return false
 					}
-					n++
-					return n%2 == 1
+					n[to]++
+					return n[to]%2 == 1
 				})
 				for range 600 { // a minute of a stream nothing answers
 					_ = c.d.Send([][]byte{wgMsg("one way")}, c.toNL)
