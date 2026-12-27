@@ -3,11 +3,8 @@ package agent
 import (
 	"context"
 	"errors"
-	"log/slog"
 	"net"
 	"net/netip"
-	"os"
-	"path/filepath"
 	"runtime"
 	"slices"
 	"sync/atomic"
@@ -15,6 +12,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/learned"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/bubble"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/blobs"
@@ -52,7 +50,7 @@ func TestADevicesLearnedAddressesComeAndGo(t *testing.T) {
 		startNode(t, reg, s.a, s.verified(t, 1))
 		host := &breakHost{}
 		on := true
-		b := startDevice(t, s, reg, true, host.opt(nil), deviceOpt{node: func(n *Node) { n.preferences.KillSwitch = &on }})
+		b := startDevice(t, s, reg, true, host.opt(nil), deviceOpt{node: func(n *Node) { _ = n.state.choices.Change(domain.Choices{KillSwitch: &on}) }})
 		b.tunnel(t, ConnectionRunning)
 		holds := func() (routes []netip.Addr, rules []firewall.LearnedWay) {
 			synctest.Wait()
@@ -162,7 +160,7 @@ func TestAP2PLinkTheMemberDoesntWantIsNotOpened(t *testing.T) {
 		choice TransportChoice
 		opens  bool
 	}{{TransportChoice{}, true}, {TransportChoice{Order: []string{p2p.Name}}, true}, {TransportChoice{Order: []string{udp.Name}}, false}, {TransportChoice{Off: true}, false}} {
-		dialed := transportChoices{b.ID: c.choice}.dialed(s)
+		dialed := domain.TransportChoices{b.ID: c.choice}.Dialed(s)
 		p := d.run(dialed, func(netmap.NodeID) bool { return false })
 		if got := slices.ContainsFunc(dialed.Links, hasP2P); got != c.opens {
 			t.Errorf("%+v: dialed over p2p %v", c.choice, got)
@@ -326,27 +324,6 @@ func TestAServerListensWhileANodeIsMissing(t *testing.T) {
 			t.Error("listens on")
 		}
 	})
-}
-
-func TestTheP2PFileIsTheNodesAlone(t *testing.T) {
-	s := newTestSpace(t)
-	root := s.nodeDir(t, s.b, 1)
-	dir := located(root).spaceDir()
-	m := p2pMemory{dir, slog.New(slog.DiscardHandler)}
-	if b := m.Load(); b != nil {
-		t.Errorf("%q in no file", b)
-	}
-	m.Save([]byte("first"))
-	m.Save([]byte("second"))
-	if b := m.Load(); string(b) != "second" {
-		t.Errorf("read %q", b)
-	}
-	if fi, err := os.Stat(filepath.Join(dir, P2PFile)); err != nil || runtime.GOOS != "windows" && fi.Mode().Perm() != 0o600 {
-		t.Errorf("%v, %v", fi.Mode(), err)
-	}
-	if st, err := LoadState(located(root)); err != nil || len(st.Unexpected) > 0 {
-		t.Errorf("at the next start: %v, unexpected %v", err, st.Unexpected)
-	}
 }
 
 // A device answers on the overlay for as long as its map has another dial it over p2p.

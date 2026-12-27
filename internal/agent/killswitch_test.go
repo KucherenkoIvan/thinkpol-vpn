@@ -81,7 +81,7 @@ func withKillSwitch(host *memKillSwitches, set func(*Config)) deviceOpt {
 
 // withSplitTunnel starts device b with the member's choice of p.
 func withSplitTunnel(p rules.SplitTunnel) deviceOpt {
-	return deviceOpt{node: func(n *Node) { n.preferences.SplitTunnel = splitTunnels[p].Enum() }}
+	return deviceOpt{node: func(n *Node) { _ = n.state.choices.Change(domain.Choices{SplitTunnel: &p}) }}
 }
 
 // inPlace waits until host's kill switch holds what want says: nothing
@@ -148,7 +148,7 @@ func TestTheKillSwitchFollowsItsToggle(t *testing.T) {
 			t.Fatal(err)
 		}
 		inPlace(t, host, "none")
-		if p := storedPreferences(t, b.node.cfg); p.KillSwitch == nil || p.GetKillSwitch() || !p.GetAllowLocalNetwork() {
+		if p := domain.Settle(storedChoices(t, b.node.cfg), domain.Choices{KillSwitch: new(true)}); p.KillSwitch || !p.AllowLocalNetwork {
 			t.Errorf("stored %v", p)
 		}
 	})
@@ -396,7 +396,7 @@ func TestAFailingKillSwitchIsReportedAndRetried(t *testing.T) {
 		startNode(t, reg, s.a, s.verified(t, 1))
 		host := &memKillSwitches{}
 		host.failWith(errors.New("nftables says no"))
-		b := startDevice(t, s, reg, true, withKillSwitch(host, func(c *Config) { c.Defaults.KillSwitch = true }))
+		b := startDevice(t, s, reg, true, withKillSwitch(host, func(c *Config) { c.Defaults.KillSwitch = new(true) }))
 		b.tunnel(t, ConnectionRunning)
 		soon(t, func() bool {
 			st := b.node.Status().KillSwitch
@@ -431,7 +431,7 @@ func TestAKillSwitchPfSkipsIsReported(t *testing.T) {
 		startNode(t, reg, s.a, s.verified(t, 1))
 		host := &memKillSwitches{}
 		host.failWith(pfSkip("en0"))
-		b := startDevice(t, s, reg, true, withKillSwitch(host, func(c *Config) { c.Defaults.KillSwitch = true }),
+		b := startDevice(t, s, reg, true, withKillSwitch(host, func(c *Config) { c.Defaults.KillSwitch = new(true) }),
 			deviceOpt{prepare: func(_ *Config, p *Platform) { p.KillSwitchReapply = 200 * time.Millisecond }})
 		b.tunnel(t, ConnectionRunning)
 		soon(t, func() bool {
@@ -462,7 +462,7 @@ func TestAStopAndAToggleApplyAHeldKillSwitch(t *testing.T) {
 			_, reg := memoryRegistry(t)
 			host := &memKillSwitches{}
 			host.failWith(pfSkip("en0"))
-			opts := []deviceOpt{withKillSwitch(host, func(c *Config) { c.Defaults.KillSwitch = true })}
+			opts := []deviceOpt{withKillSwitch(host, func(c *Config) { c.Defaults.KillSwitch = new(true) })}
 			if removed {
 				opts = append(opts, deviceOpt{prepare: func(c *Config, _ *Platform) {
 					writeFile(t, c.MapPath(), s.buildWithout(t, 1, s.b), 0o600)
@@ -663,7 +663,7 @@ func TestAToggleSaysWhetherTheKillSwitchIsEnforced(t *testing.T) {
 		if err := b.node.SetKillSwitch(ctx, true); !errors.Is(err, ErrNotRunning) {
 			t.Fatalf("on with the node stopped: %v, want ErrNotRunning", err)
 		}
-		if p := storedPreferences(t, b.node.cfg); !p.GetKillSwitch() {
+		if p := domain.Settle(storedChoices(t, b.node.cfg), domain.Choices{}); !p.KillSwitch {
 			t.Errorf("the stopped node's toggle isn't stored: %v", p)
 		}
 	})
@@ -1047,7 +1047,7 @@ func TestAKillSwitchNotAppliedYetIsSaidSo(t *testing.T) {
 	plat := testPlatform()
 	plat.NewKillSwitch = (&memKillSwitches{}).new
 	cfg := testConfig(s.nodeDir(t, s.b, 1))
-	cfg.Defaults.KillSwitch = true
+	cfg.Defaults.KillSwitch = new(true)
 	n, err := Prepare(cfg, Logs{}, plat)
 	if err != nil {
 		t.Fatal(err)

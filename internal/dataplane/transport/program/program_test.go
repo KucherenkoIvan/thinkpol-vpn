@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/program"
@@ -108,8 +110,9 @@ func (takesOne) Link(stream pluginv1.TransportService_LinkServer) error {
 	return nil
 }
 
-func TestDialEndsWhenTheProgramTakesNoMoreCalls(t *testing.T) {
-	t.Parallel()
+// attached is a transport over a program that is server.
+func attached(t *testing.T, server pluginv1.TransportServiceServer, opts ...grpc.ServerOption) *program.Transport {
+	t.Helper()
 	dir, err := os.MkdirTemp("", "tp")
 	if err != nil {
 		t.Fatal(err)
@@ -119,8 +122,8 @@ func TestDialEndsWhenTheProgramTakesNoMoreCalls(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := grpc.NewServer(grpc.MaxConcurrentStreams(1))
-	pluginv1.RegisterTransportServiceServer(s, takesOne{})
+	s := grpc.NewServer(opts...)
+	pluginv1.RegisterTransportServiceServer(s, server)
 	go func() { _ = s.Serve(l) }()
 	t.Cleanup(s.Stop)
 	c, err := net.Dial("unix", l.Addr().String())
@@ -132,6 +135,12 @@ func TestDialEndsWhenTheProgramTakesNoMoreCalls(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { tr.Detach(errors.New("done")) })
+	return tr
+}
+
+func TestDialEndsWhenTheProgramTakesNoMoreCalls(t *testing.T) {
+	t.Parallel()
+	tr := attached(t, takesOne{}, grpc.MaxConcurrentStreams(1))
 	if _, err := tr.Dial(t.Context(), "", transport.DialConfig{}); err != nil {
 		t.Fatal(err)
 	}
@@ -211,6 +220,33 @@ func TestFloodIsHeldBack(t *testing.T) {
 	for _, l := range links {
 		if err := l.Close(); err != nil {
 			t.Error(err)
+		}
+	}
+}
+
+// endsEveryLink is a program that ends each link with a status, before it is open.
+type endsEveryLink struct {
+	takesOne
+	err error
+}
+
+func (p endsEveryLink) Link(pluginv1.TransportService_LinkServer) error { return p.err }
+
+// A dial is refused only if the program says so: any other failure may pass.
+func TestAProgramSaysThatTheFarEndRefused(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		err  error
+		want bool
+	}{
+		"unauthenticated": {status.Error(codes.Unauthenticated, "it answered as another site"), true},
+		"unavailable":     {status.Error(codes.Unavailable, "no route"), false},
+		"no status":       {errors.New("no route"), false},
+		"ended":           {nil, false},
+	} {
+		l, err := attached(t, endsEveryLink{err: tc.err}).Dial(t.Context(), "", transport.DialConfig{})
+		if l != nil || err == nil || errors.Is(err, transport.ErrRefused) != tc.want {
+			t.Errorf("%s: %v, want it refused: %v", name, err, tc.want)
 		}
 	}
 }

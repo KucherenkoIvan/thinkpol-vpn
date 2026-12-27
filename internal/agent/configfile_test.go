@@ -12,10 +12,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/supervisor"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/rules"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/reality"
@@ -220,7 +220,7 @@ func TestEveryConfigKeyHasAFlagAndADefault(t *testing.T) {
 // server's into a container-isolated exit.
 func TestTheNotesSamplesResolve(t *testing.T) {
 	dev := mustResolve(t, deviceSample)
-	if dev.ClosedOff() || dev.Defaults.Mode != routetable.ModeTunnel || !dev.Defaults.KillSwitch || text(dev.DNSUpstreams) != "192.0.2.53:53" || !dev.FailClosedAfterCrash ||
+	if dev.ClosedOff() || *dev.Defaults.Mode != domain.ModeTunnel || !*dev.Defaults.KillSwitch || text(dev.DNSUpstreams) != "192.0.2.53:53" || !dev.FailClosedAfterCrash ||
 		dev.LinkOptions["reality"].LossRedial != (path.LossRedial{MinWait: 2 * time.Minute, MaxPerHour: 4}) {
 		t.Errorf("device sample: %+v", dev)
 	}
@@ -228,14 +228,14 @@ func TestTheNotesSamplesResolve(t *testing.T) {
 		t.Errorf("device sample's options %q", got)
 	}
 	srv := mustResolve(t, serverSample)
-	if !srv.ClosedOff() || srv.Isolation != supervisor.IsolationContainer || text(srv.DNSUpstreams) != "192.0.2.53:53" || srv.EgressAllowed != nil || srv.Defaults.KillSwitch {
+	if !srv.ClosedOff() || srv.Isolation != supervisor.IsolationContainer || text(srv.DNSUpstreams) != "192.0.2.53:53" || srv.EgressAllowed != nil || srv.Defaults.KillSwitch != nil {
 		t.Errorf("server sample: %+v", srv)
 	}
 	if err := srv.Validate(); err != nil {
 		t.Errorf("server sample: %v", err)
 	}
 	net := mustResolve(t, `{"mode": "lan", "transports": {"udp": {}}}`)
-	if net.ClosedOff() || net.Defaults.Mode != routetable.ModeLAN {
+	if net.ClosedOff() || *net.Defaults.Mode != domain.ModeLAN {
 		t.Errorf("mode lan: %+v", net)
 	}
 	sup := mustResolve(t, `{"isolation": "supervisor", "ingress": {}, "transports": {"udp": {}}}`)
@@ -578,11 +578,11 @@ func TestSettingsOfAConfigPath(t *testing.T) {
 		}, ""},
 		"a file refused": {`{"mode": "tunnel"}`, nil, nil, "config.json: key \"transports\": no transport listed"},
 		"-no-config": {"", nil, func(c Config) bool {
-			return !c.ClosedOff() && reflect.DeepEqual(c.Defaults, DeviceSettings{Mode: routetable.ModeTunnel}) && c.FailClosedAfterCrash && c.DNS &&
+			return !c.ClosedOff() && reflect.DeepEqual(c.Defaults, domain.Choices{Mode: new(domain.ModeTunnel)}) && c.FailClosedAfterCrash && c.DNS &&
 				c.LogLevel == "info" && len(c.TransportOptions) == 3 && c.LinkOptions["reality"].LossRedial == path.LossRedial{MinWait: 2 * time.Minute, MaxPerHour: 4}
 		}, ""},
 		"-no-config, flags": {"", []string{"-mode", "lan", "-transports", "reality", "-log-level", "warn"}, func(c Config) bool {
-			return !c.ClosedOff() && c.Defaults.Mode == routetable.ModeLAN && len(c.TransportOptions) == 1 && c.LogLevel == "warn"
+			return !c.ClosedOff() && *c.Defaults.Mode == domain.ModeLAN && len(c.TransportOptions) == 1 && c.LogLevel == "warn"
 		}, ""},
 		"-no-config, closed off": {"", []string{"-isolation", "container", "-transports", "udp", "-allow", "relay"}, func(c Config) bool {
 			return c.ClosedOff() && c.Isolation == supervisor.IsolationContainer && len(c.TransportOptions) == 1
@@ -647,12 +647,12 @@ func TestTheActingKeysCarryOver(t *testing.T) {
    "fail_closed_after_crash": false, "defaults": { "connect_on_boot": true, "split_tunnel": "off", "routing_rules": ["cidr:192.0.2.0/24 -> direct"], "kill_switch": true, "allow_local_network": true } ,
   "transports": { "udp": {} }
 }`)
-	if dev.Interface != "tp9" || dev.LogLevel != "debug" || dev.DNS || dev.FailClosedAfterCrash || !reflect.DeepEqual(dev.Defaults, DeviceSettings{
-		ConnectOnBoot: true, Rules: rules.Local{SplitTunnel: rules.SplitTunnelOff, Rules: parsedRules(t, "cidr:192.0.2.0/24 -> direct")}, KillSwitch: true, AllowLocalNetwork: true, Mode: routetable.ModeTunnel}) {
+	if dev.Interface != "tp9" || dev.LogLevel != "debug" || dev.DNS || dev.FailClosedAfterCrash || !reflect.DeepEqual(dev.Defaults, domain.Choices{
+		ConnectOnBoot: new(true), SplitTunnel: new(rules.SplitTunnelOff), AddressRules: new(parsedRules(t, "cidr:192.0.2.0/24 -> direct")), KillSwitch: new(true), AllowLocalNetwork: new(true), Mode: new(domain.ModeTunnel)}) {
 		t.Errorf("device: %+v", dev)
 	}
 	def := mustResolve(t, `{"mode": "tunnel", "transports": {"udp": {}}}`)
-	if def.Interface != "" || def.LogLevel != "info" || !def.DNS || !def.FailClosedAfterCrash || !reflect.DeepEqual(def.Defaults, DeviceSettings{Mode: routetable.ModeTunnel}) {
+	if def.Interface != "" || def.LogLevel != "info" || !def.DNS || !def.FailClosedAfterCrash || !reflect.DeepEqual(def.Defaults, domain.Choices{Mode: new(domain.ModeTunnel)}) {
 		t.Errorf("device defaults: %+v", def)
 	}
 	srv := mustResolve(t, `{

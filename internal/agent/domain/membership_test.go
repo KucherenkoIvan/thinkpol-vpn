@@ -170,3 +170,25 @@ func TestWhatANodeRunsAsItRuns(t *testing.T) {
 		}
 	}
 }
+
+// A map the space signed is no use to a machine it has no section for, nor to one it takes
+// for another.
+func TestAMapIsOpenedForItsNodeAlone(t *testing.T) {
+	s := newSpace()
+	b, trust := s.build(t, 1, uses), netmap.Trust{SpaceID: s.id, SigningKey: s.signing.Public().(ed25519.PublicKey)}
+	foreign := trust
+	foreign.SpaceID = netmap.NewSpaceID()
+	var others *domain.OtherNodesSectionError
+	if m, sec, err := domain.OpenMap(b, trust, s.key, s.node); err != nil || m == nil || sec.Node.ID != s.node {
+		t.Errorf("its own: %v", err)
+	}
+	if m, _, err := domain.OpenMap(b, trust, netmap.GenerateNodeKey(), s.node); !errors.Is(err, netmap.ErrNotRecipient) || m == nil {
+		t.Errorf("no section: %v", err)
+	}
+	if _, _, err := domain.OpenMap(b, trust, s.key, netmap.NodeID{2}); !errors.As(err, &others) {
+		t.Errorf("another node's: %v", err)
+	}
+	if m, _, err := domain.OpenMap(b, foreign, s.key, s.node); err == nil || m != nil {
+		t.Errorf("another space's: %v", err)
+	}
+}

@@ -222,9 +222,9 @@ type report struct {
 	mode              routetable.Mode
 	addressRules      []netmap.Rule
 	// section is the last one the node had, and transports are
-	// DeviceSettings.Transports.
+	// domain.Settings.Transports.
 	section    netmap.Section
-	transports transportChoices
+	transports domain.TransportChoices
 	lastRun    LastRun
 	// dns says why a device's OS may resolve outside its resolver.
 	dns func() error
@@ -251,8 +251,16 @@ func routedChoice(st dataplane.RuleStatus) ruleChoice {
 }
 
 // take runs under mu once p is shared.
-func (p *report) take(s DeviceSettings) {
+func (p *report) take(s domain.Settings) {
 	p.chosen, p.transports = choiceOf(s.Rules), s.Transports
+}
+
+// chose shows the member's own beside s, which came of it, before the data plane follows.
+func (p *report) chose(own domain.Choices, s domain.Settings) {
+	p.mode, p.addressRules = routetable.Mode(s.Mode), nil
+	if own.AddressRules != nil {
+		p.addressRules = *own.AddressRules
+	}
 }
 
 func (p *report) set(f func(p *report)) {
@@ -264,11 +272,11 @@ func (p *report) set(f func(p *report)) {
 	f(p)
 }
 
-// hasExit is by the last section the node had: it may be back in the space with it.
-func (p *report) hasExit() bool {
+// sections are the last one the node had, and inUse.
+func (p *report) sections() (last, inUse netmap.Section) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return rules.Exit(p.section.Rules, p.section.Presets) != ""
+	return p.section, p.inUse()
 }
 
 // inUse is the section while the node runs it, else empty.
@@ -320,7 +328,7 @@ func (p *report) lastRunTrace() LastRun {
 // statusWith takes the engine's status if it was read already (nil: read it now).
 func (p *report) statusWith(dp *dataplane.Status) Status {
 	s := Status{Isolation: p.isolation, Space: p.space, MapVersion: p.version, MapsRefused: p.mapsRefused, Removed: p.removed, IsolationMismatch: p.mismatch, Rejected: p.rejected, Plugins: p.allPlugins(), NoEndpoint: p.noEndpoint, Retrying: p.retrying, Listeners: p.listeners, DNSUpstreamsRefused: p.dnsUpstreamsRefused,
-		LastRunCrashed: p.lastRun.Crashed(), LastRunUnreadable: p.lastRun.Unreadable != "", SpaceName: p.section.SpaceName, onlyP2P: onlyP2PPeers(p.transports.dialed(p.section).Links)}
+		LastRunCrashed: p.lastRun.Crashed(), LastRunUnreadable: p.lastRun.Unreadable != "", SpaceName: p.section.SpaceName, onlyP2P: onlyP2PPeers(p.transports.Dialed(p.section).Links)}
 	shown, section := p.chosen, p.inUse()
 	s.Connection = p.conn
 	if !p.closedOff() {
@@ -360,7 +368,7 @@ func (p *report) statusWith(dp *dataplane.Status) Status {
 		// Unknown upstreams (stale) aren't absent ones: one cause, one code.
 		s.DNSNoUpstream = !s.DNSUpstreamsStale &&
 			(errors.Is(problem, dns.ErrNoSystemUpstream) || p.dnsNoUpstream != nil && p.dnsNoUpstream())
-		s.ExitNodesUnanswered, s.DefaultExitNodeUnanswered = exitNodeHandshakes(&st, p.transports.dialed(p.section).Peers, p.exitDeadline)
+		s.ExitNodesUnanswered, s.DefaultExitNodeUnanswered = exitNodeHandshakes(&st, p.transports.Dialed(p.section).Peers, p.exitDeadline)
 	}
 	if !p.closedOff() {
 		s.SplitTunnel, s.Exits, s.Exit = shown.splitTunnel, section.Presets.Exits, exitOf(section, shown)
@@ -415,14 +423,14 @@ func withoutAsleep(neighbors []path.NeighborStatus, sleepers []path.NodeID) []pa
 	})
 }
 
-func entryNodes(s netmap.Section, choices transportChoices) []EntryNodeStatus {
+func entryNodes(s netmap.Section, choices domain.TransportChoices) []EntryNodeStatus {
 	names := map[netmap.NodeID]string{}
 	for _, p := range s.Peers {
 		names[p.ID] = p.Name
 	}
-	choices = choices.inForce(s)
+	choices = choices.InForce(s)
 	var out []EntryNodeStatus
-	for _, l := range entryLinks(s) {
+	for _, l := range domain.EntryLinks(s) {
 		r := EntryNodeStatus{ID: l.Peer, Name: cmp.Or(names[l.Peer], l.Peer.String()), Choice: choices[l.Peer]}
 		for _, e := range l.Endpoints {
 			t := EntryNodeTransport{Name: e.Transport, FallbackOnly: e.FallbackOnly}

@@ -20,7 +20,7 @@ import (
 
 // ErrNotAuthenticated: the far end answered with a certificate of its own (a real
 // site the connection was spliced to, or a man in the middle).
-var ErrNotAuthenticated = errors.New("reality: the server didn't authenticate")
+var ErrNotAuthenticated = fmt.Errorf("reality: the server didn't authenticate: %w", transport.ErrRefused)
 
 func (t *Transport) Dial(ctx context.Context, endpoint string, cfg transport.DialConfig) (transport.Link, error) {
 	dt, err := checkDial(endpoint, cfg)

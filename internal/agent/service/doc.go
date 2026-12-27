@@ -148,8 +148,8 @@
 //
 // Both run `thinkpol up -service` and set nothing else, no flag and no
 // variable: the node's settings are in its config.json (agent.ConfigFile),
-// the member's, connect-on-boot among them, in its preferences.pb
-// (agent.PreferencesFile). -service has the device's connect-on-boot decide a
+// the member's, connect-on-boot among them, in its preferences.pb.
+// -service has the device's connect-on-boot decide a
 // boot's first start (off unless the member turns it on, PRD D5) and keep
 // its connect choice for the boot, so a start in the same boot (after a
 // crash, a restart) comes back as the device was left, whatever

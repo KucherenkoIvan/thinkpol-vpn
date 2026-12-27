@@ -10,13 +10,11 @@ import (
 	"testing"
 	"testing/synctest"
 
-	"google.golang.org/protobuf/proto"
-
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/firewall"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/rules"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
-	preferencesv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/preferences/v1"
 )
 
 // withExit gives device b a way out to the internet, through a.
@@ -117,7 +115,9 @@ func TestAConnectedDeviceChangesItsMode(t *testing.T) {
 					prepare: func(_ *Config, p *Platform) {
 						p.Subnets = func() []netip.Prefix { return []netip.Prefix{netip.MustParsePrefix("192.168.1.0/24")} }
 					},
-					node:   func(n *Node) { n.preferences.KillSwitch, n.preferences.AllowLocalNetwork = &tc.on, &tc.local },
+					node: func(n *Node) {
+						_ = n.state.choices.Change(domain.Choices{KillSwitch: &tc.on, AllowLocalNetwork: &tc.local})
+					},
 					tuning: func(tu *tuning) { tu.tableFault = func() error { host.see(); return nil } },
 				})
 				b.tunnel(t, ConnectionRunning)
@@ -170,8 +170,8 @@ func TestAStartThatFailsInAChangeOfScopeIsRetried(t *testing.T) {
 		_, reg := memoryRegistry(t)
 		startNode(t, reg, s.a, s.verified(t, 1))
 		host := &breakHost{}
-		b := startDevice(t, s, reg, true, host.opt(func(c *Config) { c.Defaults.Mode = routetable.ModeLAN }),
-			deviceOpt{node: func(n *Node) { n.preferences.KillSwitch = proto.Bool(true) }})
+		b := startDevice(t, s, reg, true, host.opt(func(c *Config) { c.Defaults.Mode = new(domain.ModeLAN) }),
+			deviceOpt{node: func(n *Node) { _ = n.state.choices.Change(domain.Choices{KillSwitch: new(true)}) }})
 		b.tunnel(t, ConnectionRunning)
 		b.failTUN <- struct{}{}
 		var se *StartError
@@ -218,7 +218,7 @@ func TestAModeChosenWhileDownIsTheNextStarts(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if n.settings().Mode != routetable.ModeLAN || n.Status().Mode != routetable.ModeLAN {
+		if n.settings().Mode != domain.ModeLAN || n.Status().Mode != routetable.ModeLAN {
 			t.Errorf("after a restart: %+v", n.Status())
 		}
 
@@ -241,7 +241,7 @@ func TestEverythingNeedsAWayOut(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) { // a call that waits for the node ends as a deadlock
 		s := newTestSpace(t)
 		cfg := testConfig(s.nodeDir(t, s.b, 1))
-		cfg.Defaults.Mode = routetable.ModeLAN
+		cfg.Defaults.Mode = new(domain.ModeLAN)
 		n, err := Prepare(cfg, Logs{}, testPlatform())
 		if err != nil {
 			t.Fatal(err)
@@ -249,7 +249,7 @@ func TestEverythingNeedsAWayOut(t *testing.T) {
 		if err := n.SetMode(t.Context(), routetable.ModeTunnel); !errors.Is(err, ErrNoExit) {
 			t.Errorf("got %v, want ErrNoExit", err)
 		}
-		if n.settings().Mode != routetable.ModeLAN {
+		if n.settings().Mode != domain.ModeLAN {
 			t.Error("the refused mode is chosen")
 		}
 		a, err := Prepare(serverConfig(s.nodeDir(t, s.a, 1)), Logs{}, testPlatform())
@@ -280,7 +280,7 @@ func TestAMemberSendsAddressesTheirOwnWay(t *testing.T) {
 		startNode(t, reg, s.a, s.verified(t, 1))
 		host := &breakHost{}
 		b := startDevice(t, s, reg, true, host.opt(func(c *Config) {
-			c.Defaults.Rules.Rules = []netmap.Rule{addressRule("198.51.100.0/24", netmap.Direct)}
+			c.Defaults.AddressRules = &[]netmap.Rule{addressRule("198.51.100.0/24", netmap.Direct)}
 		}), withSplitTunnel(rules.SplitTunnelOff))
 		b.tunnel(t, ConnectionRunning)
 		direct := func(address string) bool { return host.want().Direct.Contains(netip.MustParseAddr(address)) }
@@ -316,16 +316,4 @@ func TestAMemberSendsAddressesTheirOwnWay(t *testing.T) {
 			t.Error("a rule left after the last was removed")
 		}
 	})
-}
-
-// A newer binary's choices, read by this one, let nothing out.
-func TestChoicesOfANewerBinaryLetNothingOut(t *testing.T) {
-	got := DeviceSettings{Mode: routetable.ModeLAN}.with(&preferencesv1.Preferences{
-		Mode: preferencesv1.RouteScope(99).Enum(),
-		AddressRules: &preferencesv1.AddressRules{Rules: []*preferencesv1.AddressRule{
-			{Prefix: "192.0.2.0/24", Action: preferencesv1.AddressAction(99)}}},
-	})
-	if got.Mode != routetable.ModeTunnel || !slices.Equal(got.Rules.Rules, []netmap.Rule{addressRule("192.0.2.0/24", netmap.Block)}) {
-		t.Errorf("%+v", got)
-	}
 }

@@ -1,7 +1,7 @@
-// Package domain holds the rules of what a node is in its space and how it is
-// connected. It knows no file, network, clock or log: callers bring it maps and tell it
-// what happened, it says what to do ([Step]) and records what is worth telling
-// ([Event]).
+// Package domain holds the rules of what a node is in its space, how it is
+// connected, what its member may choose and how a machine joins. It knows no file, network,
+// clock or log: callers bring it maps and tell it what happened, it says what to do
+// ([Step]) and records what is worth telling ([Event]).
 //
 // # Membership
 //
@@ -61,4 +61,25 @@
 // After a quit nothing holds.
 //
 // What goes past it is [Connection.MayLeave].
+//
+// # What a member chooses
+//
+// Each of a device's [Settings] is the member's choice, else the owner's in config.json,
+// else the built-in one ([Settle]), a member's "off" over an owner's "on" too. A choice is
+// checked against the map when it is made ([PickMode], [PickExit],
+// [TransportChoices.PickTransports]) and stays when a later map no longer has what it
+// names, which then counts as not chosen. config.json's word on what a map may use is no
+// default: nothing goes past it ([Allowed.Narrow]).
+//
+// # Joining
+//
+// A [Joining] is over at one of the final states of [JoinState]. A dead link can't be told
+// from a wrong clock: a server answers both as somebody else, or not at all ([JoinEnded]).
+// Three such refusals in a row end it, but not while the server has the join request and
+// the link hasn't ended, for then the server may only be starting.
+//
+// Until the server has the request, asking ends with the link. While the request waits,
+// it goes on for 10 minutes more, for an answer lost with a connection. A machine that was
+// off, and whose request was kept, asks until 7 days after the link's end: it may have been
+// approved meanwhile, and the link's secret works that long after an approval.
 package domain

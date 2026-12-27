@@ -99,4 +99,6 @@
 //
 // [CompileNames] reads the same list by name, for the DNS resolver: which
 // upstream answers a name ([Names]).
+//
+//archcheck:domain-may-import what a member chooses is said in its words: split tunnels, exits and rules for addresses
 package rules

@@ -1,4 +1,4 @@
-package agent
+package domain_test
 
 import (
 	"fmt"
@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
@@ -42,30 +43,30 @@ func TestWhatIsDialedIsWhatTheMemberChose(t *testing.T) {
 	phone := peer(5, netmap.NodeID{5}, second)
 	phone.Sleeps = true
 	withDevice.Peers = []netmap.Peer{phone}
-	order := func(names ...string) TransportChoice { return TransportChoice{Order: names} }
-	off := TransportChoice{Off: true}
+	order := func(names ...string) domain.TransportChoice { return domain.TransportChoice{Order: names} }
+	off := domain.TransportChoice{Off: true}
 	for _, c := range []struct {
 		name    string
 		section netmap.Section
-		choices transportChoices
+		choices domain.TransportChoices
 		links   []string
 		peers   string
 	}{
 		{"nothing chosen", section, nil, []string{allOfFirst, allOfSecond}, allPeers},
-		{"the member's order, and no others", section, transportChoices{first: order("udp", "reality")}, []string{"1: udp0 reality1 reality2", allOfSecond}, allPeers},
-		{"one the map has no more", section, transportChoices{first: order("tls", "udp")}, []string{"1: udp0", allOfSecond}, allPeers},
-		{"none the map has", section, transportChoices{first: order("tls")}, []string{allOfFirst, allOfSecond}, allPeers},
-		{"a fallback now", section, transportChoices{first: order("xhttp")}, []string{allOfFirst, allOfSecond}, allPeers},
-		{"off", section, transportChoices{second: off}, []string{allOfFirst}, "1<1 2< 3<1 4<"},
-		{"all off", section, transportChoices{first: off, second: off}, []string{allOfFirst, allOfSecond}, allPeers},
-		{"the only one the map has is off", onlySecond, transportChoices{first: order("udp"), second: off}, []string{allOfSecond}, allPeers},
-		{"off, and the other has nothing to dial", noEndpoint, transportChoices{second: off}, []string{"1:", allOfSecond}, allPeers},
-		{"off, and another device is no relay", withDevice, transportChoices{second: off}, []string{allOfSecond, "5: p2p0 udp0"}, "5<5,2"},
-		{"nor is it picked for", withDevice, transportChoices{{5}: order("udp"), first: off}, []string{allOfSecond, "5: p2p0 udp0"}, "5<5,2"},
+		{"the member's order, and no others", section, domain.TransportChoices{first: order("udp", "reality")}, []string{"1: udp0 reality1 reality2", allOfSecond}, allPeers},
+		{"one the map has no more", section, domain.TransportChoices{first: order("tls", "udp")}, []string{"1: udp0", allOfSecond}, allPeers},
+		{"none the map has", section, domain.TransportChoices{first: order("tls")}, []string{allOfFirst, allOfSecond}, allPeers},
+		{"a fallback now", section, domain.TransportChoices{first: order("xhttp")}, []string{allOfFirst, allOfSecond}, allPeers},
+		{"off", section, domain.TransportChoices{second: off}, []string{allOfFirst}, "1<1 2< 3<1 4<"},
+		{"all off", section, domain.TransportChoices{first: off, second: off}, []string{allOfFirst, allOfSecond}, allPeers},
+		{"the only one the map has is off", onlySecond, domain.TransportChoices{first: order("udp"), second: off}, []string{allOfSecond}, allPeers},
+		{"off, and the other has nothing to dial", noEndpoint, domain.TransportChoices{second: off}, []string{"1:", allOfSecond}, allPeers},
+		{"off, and another device is no relay", withDevice, domain.TransportChoices{second: off}, []string{allOfSecond, "5: p2p0 udp0"}, "5<5,2"},
+		{"nor is it picked for", withDevice, domain.TransportChoices{{5}: order("udp"), first: off}, []string{allOfSecond, "5: p2p0 udp0"}, "5<5,2"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			before := fmt.Sprint(c.section)
-			got := c.choices.dialed(c.section)
+			got := c.choices.Dialed(c.section)
 			var links, peers []string
 			for _, l := range got.Links {
 				text := fmt.Sprintf("%d:", l.Peer[0])

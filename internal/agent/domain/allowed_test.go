@@ -1,0 +1,86 @@
+package domain_test
+
+import (
+	"reflect"
+	"slices"
+	"testing"
+
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
+	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
+)
+
+// Each transport and switch config.json doesn't list goes, named, and nothing else
+// of the section does.
+func TestASectionIsNarrowedToWhatTheConfigAllows(t *testing.T) {
+	named, unnamed := netmap.NodeID{1}, netmap.NodeID{2}
+	udp, reality := netmap.Endpoint{Transport: "udp", LinkMTU: 1}, netmap.Endpoint{Transport: "reality", LinkMTU: 2}
+	asked := func() netmap.Section {
+		return netmap.Section{
+			Node: netmap.NodeSettings{Switches: netmap.Switches{Ingress: true, Relay: true, Egress: true},
+				// Two of udp's, as on a dual-stack server.
+				Listeners: []netmap.Listener{{Transport: "udp", Settings: []byte{4}}, {Transport: "reality"}, {Transport: "udp", Settings: []byte{6}}}},
+			Peers: []netmap.Peer{{ID: named, Name: "relay-1"}, {ID: unnamed}},
+			Links: []netmap.Link{
+				{Peer: named, Endpoints: []netmap.Endpoint{udp, reality}},
+				{Peer: unnamed, Endpoints: []netmap.Endpoint{udp}},
+			},
+			Inbound: []netmap.InboundLink{{Peer: named, Transport: "udp"}, {Peer: unnamed, Transport: "p2p"}},
+			Routes:  []netmap.Route{{Destination: unnamed, NextHops: []netmap.NodeID{named}}},
+			Chains:  []netmap.Chain{{Name: "out"}},
+		}
+	}
+	all := func() domain.Allowed {
+		return domain.Allowed{Transports: []string{"p2p", "reality", "udp"}, Ingress: true, Relay: true, Egress: true}
+	}
+	for _, tc := range []struct {
+		name  string
+		allow func(*domain.Allowed)
+		want  func(*netmap.Section)
+		left  []domain.Rejected
+	}{
+		{"everything", func(*domain.Allowed) {}, func(*netmap.Section) {}, nil},
+		{"no ingress", func(a *domain.Allowed) { a.Ingress = false }, func(s *netmap.Section) { s.Node.Ingress = false },
+			[]domain.Rejected{{What: "ingress", Why: domain.SwitchNotAllowed}}},
+		{"no relay", func(a *domain.Allowed) { a.Relay = false }, func(s *netmap.Section) { s.Node.Relay, s.Routes = false, nil },
+			[]domain.Rejected{{What: "relay", Why: domain.SwitchNotAllowed}}},
+		{"no egress", func(a *domain.Allowed) { a.Egress = false }, func(s *netmap.Section) { s.Node.Egress = false },
+			[]domain.Rejected{{What: "egress", Why: domain.SwitchNotAllowed}}},
+		{"no udp", func(a *domain.Allowed) { a.Transports = []string{"p2p", "reality"} }, func(s *netmap.Section) {
+			s.Links[0].Endpoints, s.Links[1].Endpoints = []netmap.Endpoint{reality}, []netmap.Endpoint{}
+			s.Node.Listeners = s.Node.Listeners[1:2]
+		}, []domain.Rejected{{What: "link to relay-1 over udp", Why: domain.TransportNotAllowed}, {What: "link to " + unnamed.String() + " over udp", Why: domain.TransportNotAllowed},
+			{What: "udp listener", Why: domain.TransportNotAllowed}}},
+		{"no reality", func(a *domain.Allowed) { a.Transports = []string{"p2p", "udp"} }, func(s *netmap.Section) {
+			s.Links[0].Endpoints = []netmap.Endpoint{udp}
+			s.Node.Listeners = []netmap.Listener{s.Node.Listeners[0], s.Node.Listeners[2]}
+		}, []domain.Rejected{{What: "link to relay-1 over reality", Why: domain.TransportNotAllowed}, {What: "reality listener", Why: domain.TransportNotAllowed}}},
+		{"no p2p", func(a *domain.Allowed) { a.Transports = []string{"reality", "udp"} }, func(s *netmap.Section) { s.Inbound = s.Inbound[:1] },
+			[]domain.Rejected{{What: "links in over p2p", Why: domain.TransportNotAllowed}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			allowed, given, want := all(), asked(), asked()
+			tc.allow(&allowed)
+			tc.want(&want)
+			got, left := allowed.Narrow(given, p2pAlone)
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("got  %+v\nwant %+v", got, want)
+			}
+			if !slices.Equal(left, tc.left) {
+				t.Errorf("rejected %v, want %v", left, tc.left)
+			}
+			if !reflect.DeepEqual(given, asked()) {
+				t.Errorf("the section given was changed: %+v", given)
+			}
+		})
+	}
+}
+
+// A switch the map doesn't give isn't reported as refused.
+func TestNothingIsLeftOutOfAMapThatAsksForLess(t *testing.T) {
+	asked := netmap.Section{Links: []netmap.Link{{Endpoints: []netmap.Endpoint{{Transport: "udp"}}}}}
+	if _, left := (domain.Allowed{Transports: []string{"udp"}}).Narrow(asked, p2pAlone); left != nil {
+		t.Errorf("rejected %v", left)
+	}
+}
+
+func p2pAlone(transport string) bool { return transport == "p2p" }

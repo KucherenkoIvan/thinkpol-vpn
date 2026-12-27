@@ -1,13 +1,12 @@
 //go:build unix
 
-package agent
+package folder
 
 import (
 	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"syscall"
 
@@ -16,29 +15,9 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/trusteddir"
 )
 
-// trustedDir is a directory whose files a node may believe, checked by package
-// trusteddir. Files are opened relative to its descriptor, without following a
-// symlink and without blocking on a FIFO, and checked on the open descriptor.
-type trustedDir struct {
-	f    *os.File
-	path string
-}
-
-func openTrustedDir(path string) (*trustedDir, error) { return trust(trusteddir.Open(path)) }
-
-// makeTrustedDir makes what is missing on the way, 0700.
-func makeTrustedDir(path string) (*trustedDir, error) { return trust(trusteddir.Make(path)) }
-
-func trust(f *os.File, err error) (*trustedDir, error) {
-	if err != nil {
-		return nil, refused(err)
-	}
-	return &trustedDir{f: f, path: f.Name()}, nil
-}
-
-// openPrivateDir also refuses a directory others can look into.
-func openPrivateDir(path string) (*trustedDir, error) {
-	d, err := openTrustedDir(path)
+// OpenPrivateDir also refuses a directory others can look into.
+func OpenPrivateDir(path string) (*Dir, error) {
+	d, err := OpenDir(path)
 	if err != nil {
 		return nil, err
 	}
@@ -53,27 +32,14 @@ func openPrivateDir(path string) (*trustedDir, error) {
 	return d, nil
 }
 
-// refused makes a failed check a ConfigError. A file that is missing or can't be
-// opened stays an fs.PathError.
-func refused(err error) error {
-	if err == nil || errors.As(err, new(*fs.PathError)) {
-		return err
-	}
-	return &ConfigError{err}
-}
-
-func (d *trustedDir) Close() error { return d.f.Close() }
-
-func (d *trustedDir) names() ([]string, error) {
-	return d.f.Readdirnames(-1)
-}
-
-func (d *trustedDir) read(name string, limit int64) ([]byte, os.FileInfo, error) {
+// Read opens name relative to the directory's descriptor, without following a symlink and
+// without blocking on a FIFO, and checks the open descriptor.
+func (d *Dir) Read(name string, limit int64) ([]byte, os.FileInfo, error) {
 	data, fi, err := d.readFile(name, limit)
-	return data, fi, refused(err)
+	return data, fi, AsConfigError(err)
 }
 
-func (d *trustedDir) readFile(name string, limit int64) ([]byte, os.FileInfo, error) {
+func (d *Dir) readFile(name string, limit int64) ([]byte, os.FileInfo, error) {
 	path := d.path + string(os.PathSeparator) + name
 	fd, err := unix.Openat(int(d.f.Fd()), name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 	if err != nil {
@@ -118,9 +84,9 @@ func trusted(path string, fi os.FileInfo) error {
 	return nil
 }
 
-// write makes the file 0600. It is atomic and synced, so a crash leaves the old
+// Write makes the file 0600. It is atomic and synced, so a crash leaves the old
 // file or the new one, never a part.
-func (d *trustedDir) write(name string, data []byte) error {
+func (d *Dir) Write(name string, data []byte) error {
 	dirfd := int(d.f.Fd())
 	tmp, err := d.writeAside("."+name+".new", data)
 	if err == nil {
@@ -133,11 +99,11 @@ func (d *trustedDir) write(name string, data []byte) error {
 	return d.f.Sync()
 }
 
-// create is write for a file that must not be there yet: anything of that name, a
+// Create is Write for a file that must not be there yet: anything of that name, a
 // symlink too, is fs.ErrExist and stays as it is. The name aside is random, so two
 // at once, in two containers of one volume with the same pid too, can't write into
 // each other's.
-func (d *trustedDir) create(name string, data []byte) error {
+func (d *Dir) Create(name string, data []byte) error {
 	dirfd := int(d.f.Fd())
 	tmp, err := d.writeAside("."+name+"."+rand.Text()+".new", data)
 	if err == nil {
@@ -152,7 +118,7 @@ func (d *trustedDir) create(name string, data []byte) error {
 
 // writeAside returns tmp for the caller to move into place or remove, on an error
 // too.
-func (d *trustedDir) writeAside(tmp string, data []byte) (string, error) {
+func (d *Dir) writeAside(tmp string, data []byte) (string, error) {
 	dirfd := int(d.f.Fd())
 	_ = unix.Unlinkat(dirfd, tmp, 0)
 	fd, err := unix.Openat(dirfd, tmp, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o600)
@@ -164,6 +130,6 @@ func (d *trustedDir) writeAside(tmp string, data []byte) (string, error) {
 	return tmp, errors.Join(err, f.Close())
 }
 
-func (d *trustedDir) remove(name string) error {
+func (d *Dir) Remove(name string) error {
 	return trusteddir.RemoveEntry(d.f, name)
 }

@@ -11,6 +11,7 @@ import (
 
 	wgtun "golang.zx2c4.com/wireguard/tun"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/bubble"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/rules"
 )
@@ -90,7 +91,7 @@ func TestQuitLeavesTheHostAsItWas(t *testing.T) {
 				if up, ok, _ := record.Load(); up || !ok {
 					t.Error("the next start connects")
 				}
-				if p := storedPreferences(t, b.node.cfg); p.KillSwitch == nil || p.GetKillSwitch() {
+				if p := domain.Settle(storedChoices(t, b.node.cfg), domain.Choices{KillSwitch: new(true)}); p.KillSwitch {
 					t.Errorf("the next start's preferences: %v", p)
 				}
 				if err := b.node.Quit(gone); !errors.Is(err, ErrNotRunning) {

@@ -6,7 +6,6 @@ import (
 	"io"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 )
 
 type RollbackReport struct {
@@ -110,13 +109,13 @@ func readNextStart(cfg Config) nextStart {
 	if err != nil {
 		return nextStart{err: err}
 	}
-	d := cfg.Defaults.with(st.Preferences)
+	d := domain.Settle(st.choices.Get(), cfg.Defaults)
 	switch {
 	case cfg.ClosedOff():
 		return nextStart{closedOff: true}
 	case !domain.Fits(false, st.Section):
 		return nextStart{idle: true}
-	case d.Mode == routetable.ModeLAN:
+	case d.Mode == domain.ModeLAN:
 		return nextStart{lan: true}
 	}
 	return nextStart{killSwitch: d.KillSwitch}

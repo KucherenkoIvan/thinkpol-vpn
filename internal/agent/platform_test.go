@@ -18,6 +18,7 @@ import (
 
 	wgtun "golang.zx2c4.com/wireguard/tun"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/supervisor"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/firewall"
@@ -133,19 +134,19 @@ func TestTransportsSocketsPerMode(t *testing.T) {
 		name      string
 		keys      NodeKeys
 		isolation supervisor.Isolation
-		mode      routetable.Mode
+		mode      domain.Mode
 		all       bool
 	}{
-		{"device", s.b, "", routetable.ModeTunnel, true},
-		{"supervisor", s.a, supervisor.IsolationSupervisor, routetable.ModeTunnel, true},
-		{"device, mode lan", s.b, "", routetable.ModeLAN, false},
+		{"device", s.b, "", domain.ModeTunnel, true},
+		{"supervisor", s.a, supervisor.IsolationSupervisor, domain.ModeTunnel, true},
+		{"device, mode lan", s.b, "", domain.ModeLAN, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var asks markAsks
 			plat := testPlatform()
 			plat.Transports = asks.transports(reg)
 			cfg := testConfig(s.nodeDir(t, tc.keys, 1))
-			cfg.Isolation, cfg.Defaults.Mode = tc.isolation, tc.mode
+			cfg.Isolation, cfg.Defaults.Mode = tc.isolation, &tc.mode
 			cfg.TransportOptions = map[string]json.RawMessage{"udp": json.RawMessage(`{"max_send_mtu":1400}`)}
 			n, err := Prepare(cfg, Logs{}, plat)
 			if err != nil {

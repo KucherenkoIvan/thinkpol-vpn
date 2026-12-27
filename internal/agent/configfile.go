@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"reflect"
 	"time"
+
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/folder"
 )
 
 // ConfigFile is the node's owner's (docs/design/configuration.md "config.json"),
@@ -157,11 +159,11 @@ func (r Redial) MarshalJSON() ([]byte, error) {
 
 // readConfigFile returns false when there is no file, or no directory for it.
 func readConfigFile(path string) ([]byte, bool, error) {
-	d, err := openTrustedDir(filepath.Dir(path))
+	d, err := folder.OpenDir(filepath.Dir(path))
 	if err == nil {
 		defer func() { _ = d.Close() }()
 		var data []byte
-		if data, _, err = d.read(filepath.Base(path), configFileLimit); err == nil {
+		if data, _, err = d.Read(filepath.Base(path), configFileLimit); err == nil {
 			return data, true, nil
 		}
 	}

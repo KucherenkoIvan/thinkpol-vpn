@@ -1,0 +1,225 @@
+package domain
+
+import (
+	"fmt"
+	"slices"
+	"time"
+
+	"github.com/KucherenkoIvan/thinkpol-vpn/join"
+	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
+)
+
+const (
+	// refusedInARow is how many times in a row the server has to answer as
+	// somebody else before the link counts as dead.
+	refusedInARow = 3
+	// afterEnd is how long past the link's end a machine that was off may still
+	// find that it was approved: the link's secret works for this long after an
+	// approval. One that was waiting all along would have heard of it, but for
+	// a connection lost just then (waitingAfterEnd).
+	afterEnd        = 7 * 24 * time.Hour
+	waitingAfterEnd = 10 * time.Minute
+
+	joinRetryMin = 2 * time.Second
+	joinRetryMax = time.Minute
+)
+
+type JoinRequest struct {
+	Link string
+	// Name empty is the host's.
+	Name        string
+	LAN, Tunnel bool
+	// KillSwitch is ignored without Tunnel.
+	KillSwitch bool
+}
+
+// Choices are the first a member makes, over whatever was chosen on the machine before.
+func (r JoinRequest) Choices() Choices {
+	if !r.Tunnel {
+		return Choices{Mode: new(ModeLAN)}
+	}
+	return Choices{Mode: new(ModeTunnel), KillSwitch: &r.KillSwitch}
+}
+
+// JoinKeys are what a machine makes to join by.
+type JoinKeys struct {
+	Map       netmap.NodePrivateKey
+	WireGuard netmap.WireGuardPrivateKey
+}
+
+// JoinRecord is what a joining goes on from after a restart.
+type JoinRecord struct {
+	JoinRequest
+	JoinKeys
+	// Kept: the server had the join request once, so it may have been approved
+	// since, however the link looks now.
+	Kept bool
+}
+
+type JoinState uint8
+
+const (
+	JoinConnecting JoinState = iota + 1
+	JoinWaiting
+	JoinApproved
+	// The rest are final.
+	JoinJoined
+	JoinUsed
+	JoinDeclined
+	// JoinEnded: or this machine's clock is wrong, which looks the same.
+	JoinEnded
+)
+
+func (s JoinState) String() string {
+	switch s {
+	case JoinConnecting:
+		return "connecting"
+	case JoinWaiting:
+		return "waiting"
+	case JoinApproved:
+		return "approved"
+	case JoinJoined:
+		return "joined"
+	case JoinUsed:
+		return "used"
+	case JoinDeclined:
+		return "declined"
+	case JoinEnded:
+		return "ended"
+	}
+	return "unknown"
+}
+
+func (s JoinState) Final() bool { return s >= JoinJoined }
+
+type JoinProgress struct {
+	State JoinState
+	// JoinCode is empty until the server keeps the join request.
+	JoinCode string
+	Until    time.Time
+}
+
+// Joining is one machine's way into a space by one link.
+type Joining struct {
+	record   JoinRecord
+	link     join.Link
+	progress JoinProgress
+	// deadline is when asking the server is over; refused and retry count since the
+	// server was asked and since the joining began.
+	deadline time.Time
+	refused  int
+	retry    time.Duration
+}
+
+// ResumeJoining goes on from r.
+func ResumeJoining(r JoinRecord) (*Joining, error) {
+	link, err := join.ParseLink(r.Link)
+	if err != nil {
+		return nil, err
+	}
+	return &Joining{record: r, link: link, progress: JoinProgress{State: JoinConnecting, Until: link.Until}}, nil
+}
+
+// Join is the joining that r asks for, on a machine whose config.json lists transports
+// (nil: it has none and takes any). It is j itself while the same link is under way.
+// Another link replaces j, which may be nil. The same link after its end is tried again as
+// the machine the server may know; else it is a new one, with the fresh keys.
+func (j *Joining) Join(r JoinRequest, transports []string, fresh JoinKeys) (*Joining, error) {
+	link, err := join.ParseLink(r.Link)
+	if err != nil {
+		return nil, err
+	}
+	if !r.LAN && !r.Tunnel {
+		return nil, join.ErrNothingAsked
+	}
+	if r.Name != "" {
+		if err := netmap.CheckLabel(r.Name); err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrBadJoinName, err)
+		}
+	}
+	if transports != nil && !slices.Contains(transports, link.Server.Transport) {
+		return nil, ErrConfigDiffers
+	}
+	if r.Link, err = link.Encode(); err != nil {
+		return nil, err
+	}
+	next := JoinRecord{JoinRequest: r, JoinKeys: fresh}
+	switch {
+	case j != nil && j.progress.State == JoinJoined:
+		return nil, ErrAlreadyInSpace
+	case j == nil || j.record.Link != r.Link:
+	case !j.progress.State.Final():
+		return j, nil
+	default:
+		next.JoinKeys, next.Kept = j.record.JoinKeys, j.record.Kept
+	}
+	return ResumeJoining(next)
+}
+
+func (j *Joining) Record() JoinRecord { return j.record }
+
+func (j *Joining) Link() join.Link { return j.link }
+
+func (j *Joining) Progress() JoinProgress { return j.progress }
+
+// Deadline is when to call Passed, unless the server has answered finally by then.
+func (j *Joining) Deadline() time.Time { return j.deadline }
+
+// Ask begins a connection to the server, unless the time for it is over.
+func (j *Joining) Ask(now time.Time) {
+	j.refused, j.deadline = 0, j.link.Until
+	if j.record.Kept {
+		j.deadline = j.deadline.Add(afterEnd)
+	}
+	if !now.Before(j.deadline) {
+		j.progress.State = JoinEnded
+	}
+}
+
+// Dialed is how a dial to the server went; refused: it answered as somebody else. A
+// request that was kept outlives refusals until the link's end: the server may only be
+// starting. After it, the request is still down as kept, so a restart, or the same link
+// again, may find an approval.
+func (j *Joining) Dialed(refused bool, now time.Time) {
+	if !refused {
+		j.refused = 0
+		return
+	}
+	if j.refused++; j.refused >= refusedInARow && (!j.record.Kept || !now.Before(j.link.Until)) {
+		j.progress.State = JoinEnded
+	}
+}
+
+// Answered takes the server's word. One that keeps the request is waited for a little
+// past the link's end.
+func (j *Joining) Answered(o join.Outcome) {
+	j.record.Kept = o == join.Kept || o == join.Approved
+	switch o {
+	case join.Kept:
+		j.deadline = j.link.Until.Add(waitingAfterEnd)
+	case join.Approved:
+		j.progress.State = JoinApproved
+	case join.Used:
+		j.progress.State = JoinUsed
+	case join.Declined:
+		j.progress.State = JoinDeclined
+	default:
+		j.progress.State = JoinEnded
+	}
+}
+
+// Wait has the member wait for the admin, who compares code.
+func (j *Joining) Wait(code string) { j.progress.State, j.progress.JoinCode = JoinWaiting, code }
+
+// Passed ends the joining at its deadline. That the request was kept is forgotten, so a
+// restart says so at once.
+func (j *Joining) Passed() { j.record.Kept, j.progress.State = false, JoinEnded }
+
+// Failed is about how long to wait before the server is asked again.
+func (j *Joining) Failed() time.Duration {
+	j.retry = min(max(2*j.retry, joinRetryMin), joinRetryMax)
+	return j.retry
+}
+
+// Joined: what makes the machine a node of its space is saved.
+func (j *Joining) Joined() { j.progress.State = JoinJoined }

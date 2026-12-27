@@ -9,6 +9,8 @@ import (
 	"runtime"
 	"time"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/folder"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/supervisor"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
@@ -28,7 +30,7 @@ type Config struct {
 	// always serves its spaces.
 	Connect bool `flag:"connect" help:"a device connects when it starts; otherwise it waits for thinkpol connect (not read with -service)"`
 	// Service: the device keeps its connect choice for the boot
-	// (ConnectRecord), and its connect-on-boot (DeviceSettings) decides the
+	// (ConnectRecord), and its connect-on-boot (domain.Settings) decides the
 	// boot's first start.
 	Service   bool   `flag:"service" help:"run as the host's service: the device's connect-on-boot decides a boot's first start, a later start in the same boot comes back as the device was left"`
 	APISocket string `flag:"api-socket" help:"the local API's socket, in a directory of its own (on Windows, its pipe); empty: no local API"`
@@ -62,9 +64,9 @@ type Config struct {
 	// EgressInterface is what an exit node's members leave by; empty is the default
 	// route's (supervisor.Options.EgressInterface).
 	EgressInterface string
-	// Defaults are a device's choices until a member makes their own through the
-	// local API (PreferencesFile).
-	Defaults DeviceSettings
+	// Defaults are what config.json or a flag chooses for a device, until a member makes
+	// their own choice through the local API.
+	Defaults domain.Choices
 	// FailClosedAfterCrash keeps the kill switch's rules in place after a
 	// crash with split tunnel "off" or "domestic-direct" even with
 	// the toggle off (PRD D4, "Crash posture").
@@ -94,13 +96,6 @@ func DefaultConfig() Config {
 	return Config{ConfigPath: DefaultConfigPath, DataDir: DefaultDataDir, CacheDir: DefaultCacheDir, Connect: true, APISocket: DefaultAPISocket(), APIGroup: "thinkpol"}
 }
 
-// ConfigError is a configuration `thinkpol up` can't run with. The command
-// exits with EX_CONFIG (78).
-type ConfigError struct{ Err error }
-
-func (e *ConfigError) Error() string { return e.Err.Error() }
-func (e *ConfigError) Unwrap() error { return e.Err }
-
 func parseEgressPrefix(s string) (netip.Prefix, error) {
 	p, err := netip.ParsePrefix(s)
 	if err != nil || p.Addr().Zone() != "" || p.Addr().Is4In6() {
@@ -125,16 +120,16 @@ func DefaultAPISocket() string {
 	return "/run/thinkpol-api/api.sock"
 }
 
-func (c Config) MapPath() string {
+func (c Config) folder() folder.Folder {
+	f := folder.In(c.DataDir)
 	if c.MapFile != "" {
-		return c.MapFile
+		f.Map = c.MapFile
 	}
-	return filepath.Join(c.spaceDir(), MapFileName)
+	return f
 }
 
-func (c Config) spaceDir() string { return filepath.Join(c.DataDir, SpaceDir) }
-func (c Config) seedDir() string  { return filepath.Join(c.spaceDir(), SeedDir) }
-func (c Config) blobDir() string  { return filepath.Join(c.CacheDir, BlobDir) }
+func (c Config) MapPath() string { return c.folder().Map }
+func (c Config) blobDir() string { return filepath.Join(c.CacheDir, BlobDir) }
 
 // Validate checks how a node is located and run; the settings are checked in
 // ApplySettings.
@@ -153,7 +148,7 @@ func (c Config) Validate() error {
 		errs = append(errs, fmt.Errorf("API socket %q: want an absolute path", c.APISocket))
 	}
 	if err := errors.Join(errs...); err != nil {
-		return &ConfigError{err}
+		return &ConfigError{Err: err}
 	}
 	return nil
 }

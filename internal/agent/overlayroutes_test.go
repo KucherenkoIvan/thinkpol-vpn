@@ -12,15 +12,13 @@ import (
 	"testing"
 	"testing/synctest"
 
-	"google.golang.org/protobuf/proto"
-
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/firewall"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/netcfg"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/rules"
-	preferencesv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/preferences/v1"
 )
 
 // addrsConfigurator is an overlay configurator that keeps the TUN's
@@ -97,7 +95,7 @@ type overlayAlone struct {
 
 func (o *overlayAlone) opt() deviceOpt {
 	return deviceOpt{prepare: func(c *Config, p *Platform) {
-		c.Defaults.Mode = routetable.ModeLAN
+		c.Defaults.Mode = new(domain.ModeLAN)
 		p.NewConfigurator = func(netcfg.Owner) (netcfg.Configurator, error) { return o.ifc, nil }
 		p.NewGuard = func() routetable.Guard { return o.stale }
 		p.NewRouteTable = func(_ *slog.Logger, g routetable.Guard) (RouteEnforcer, error) {
@@ -128,7 +126,7 @@ func TestAnOverlayScopeDeviceRoutesTheOtherNodesAlone(t *testing.T) {
 		host.put(&firewall.KillSwitchRules{TUN: "thinkpol0", Mark: routetable.Mark, Allow: mustSet(t, "192.0.2.0/24")})
 		lan := newOverlayAlone()
 		storedOn := deviceOpt{prepare: func(c *Config, _ *Platform) {
-			writePreferences(t, *c, &preferencesv1.Preferences{KillSwitch: proto.Bool(true)})
+			choose(t, *c, domain.Choices{KillSwitch: new(true)})
 		}}
 		b := startDevice(t, s, reg, true, storedOn, withKillSwitch(host, nil), withSplitTunnel(rules.SplitTunnelOff), lan.opt())
 		b.tunnel(t, ConnectionRunning)
@@ -187,7 +185,7 @@ func TestAnOverlayScopeDeviceRoutesTheOtherNodesAlone(t *testing.T) {
 			if k := b.node.Status().KillSwitch; k.On != on || k.Active || k.Error != "" || !k.Enforced {
 				t.Errorf("after %v: %+v", on, k)
 			}
-			if got := storedPreferences(t, b.node.cfg).GetKillSwitch(); got != on {
+			if got := domain.Settle(storedChoices(t, b.node.cfg), domain.Choices{}).KillSwitch; got != on {
 				t.Errorf("stored %v after %v", got, on)
 			}
 		}

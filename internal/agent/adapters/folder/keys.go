@@ -1,4 +1,4 @@
-package agent
+package folder
 
 import (
 	"crypto/ed25519"
@@ -57,9 +57,7 @@ func keyFields(path string, data []byte, layout keyfile.File) (map[string]string
 	return fields, nil
 }
 
-type NodeKeys = keyfile.NodeKeys
-
-func nodeKeyText(k NodeKeys) []byte {
+func nodeKeyText(k keyfile.NodeKeys) []byte {
 	return keyfile.NodeKey().Text("This node's own: private, they never leave it", map[keyfile.Field]string{
 		keyfile.NodeID(): k.ID.String(), keyfile.MapPrivateKey(): hex.EncodeToString(k.Map[:]), keyfile.WireGuardPrivateKey(): hex.EncodeToString(k.WireGuard[:]),
 	})
@@ -71,24 +69,24 @@ func trustText(t netmap.Trust) []byte {
 	})
 }
 
-func parseNodeKeys(path string, data []byte) (NodeKeys, error) {
+func parseNodeKeys(path string, data []byte) (keyfile.NodeKeys, error) {
 	f, err := keyFields(path, data, keyfile.NodeKey())
 	if err != nil {
-		return NodeKeys{}, err
+		return keyfile.NodeKeys{}, err
 	}
-	var k NodeKeys
+	var k keyfile.NodeKeys
 	if k.ID, err = netmap.ParseNodeID(f[keyfile.NodeID().Name]); err != nil {
-		return NodeKeys{}, fmt.Errorf("%s: node-id: %w", path, err)
+		return keyfile.NodeKeys{}, fmt.Errorf("%s: node-id: %w", path, err)
 	}
 	if k.ID.IsZero() {
-		return NodeKeys{}, fmt.Errorf("%s: node-id is zero", path)
+		return keyfile.NodeKeys{}, fmt.Errorf("%s: node-id is zero", path)
 	}
 	// Parse errors name the field, never the value.
 	if k.Map, err = netmap.ParseNodePrivateKey(f[keyfile.MapPrivateKey().Name]); err != nil {
-		return NodeKeys{}, fmt.Errorf("%s: %s: must be 32 hex bytes", path, keyfile.MapPrivateKey().Name)
+		return keyfile.NodeKeys{}, fmt.Errorf("%s: %s: must be 32 hex bytes", path, keyfile.MapPrivateKey().Name)
 	}
 	if k.WireGuard, err = netmap.ParseWireGuardPrivateKey(f[keyfile.WireGuardPrivateKey().Name]); err != nil {
-		return NodeKeys{}, fmt.Errorf("%s: %s: must be 32 hex bytes", path, keyfile.WireGuardPrivateKey().Name)
+		return keyfile.NodeKeys{}, fmt.Errorf("%s: %s: must be 32 hex bytes", path, keyfile.WireGuardPrivateKey().Name)
 	}
 	return k, nil
 }
