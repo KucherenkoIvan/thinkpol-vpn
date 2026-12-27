@@ -1,0 +1,32 @@
+---
+id: TP-388
+title: "In LAN mode too, a device's links leave by the physical network"
+milestone: M5
+area: agent, dataplane/routetable, dataplane/netcfg
+stream: core
+repo: thinkpol-vpn
+size: M
+depends_on: [TP-378]
+refs: [D3, docs/design/routing.md#overlay-only-routes]
+owner: ""
+branch: ""
+---
+
+## Goal
+In LAN mode the links follow the system's routes, so beside another VPN with a full tunnel they run inside it. When that VPN gets slow or breaks, the space goes with it, though the network itself is fine: seen on a real device, with several seconds of delay for minutes.
+
+## Decisions
+- The links' sockets are bound to the physical network in LAN mode, as in Tunnel mode and as direct ways are in both (owner, 2026-12-27; it replaces "their sockets are neither marked nor bound" of 2026-12-01).
+- Everything else stays the system's: names outside the space, other programs' traffic, the other VPN's own packets and routes.
+- Where a system needs a route for that (macOS), it is one per endpoint and scoped to the physical interface, so no other program follows it.
+
+## Won't handle
+- A network that blocks the servers directly and is only passable through the other VPN: the links stay down there (owner, 2026-12-27).
+- Another VPN whose own firewall refuses what doesn't go through it: the same.
+- Programs' transports: they dial by themselves.
+
+## Done when
+In the lab, a device in LAN mode beside another VPN's full tunnel reaches the space's machines with that VPN's far end dead, and the servers see the device's own address. The other VPN's traffic goes as before, and nothing of the device's other traffic leaves by the physical network. A change of network moves the links, as in Tunnel mode. On macOS and Windows the routes and bindings are checked against fakes, then on the real device at the next mesh update.
+
+## Log
+- 2026-12-27 created in backlog

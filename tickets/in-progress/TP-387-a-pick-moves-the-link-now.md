@@ -1,0 +1,31 @@
+---
+id: TP-387
+title: "A picked transport is tried at once, and the app says when it doesn't answer"
+milestone: M5
+area: dataplane/path, agent, thinkpol-tray
+stream: clients
+repo: thinkpol-vpn
+size: S
+depends_on: []
+refs: [D3, docs/design/desktop-client.md#the-desktop-app]
+owner: agent-pick
+branch: tp-387-a-pick-moves-now
+---
+
+## Goal
+A member whose link fell back from `reality` to `udp` picks `reality`, and nothing happens. The space's order already has `reality` first, so the pick changes no order, `path.Update` keeps the dial loop, and `reality` stays left alone for up to five minutes after its last failure. The app shows the pick beside the other transport's name without a word about it.
+
+## Decisions
+- A pick is tried at once, whatever failed before and whenever the endpoint was dialed last. "Automatic" does the same with the space's order.
+- The link in use carries on until the picked one was answered.
+- When the picked one doesn't answer, the others carry on as today, and it is tried again as today (owner, 2026-12-27: others take over).
+- The app says beside the link in use that the picked one doesn't answer.
+
+## Won't handle
+- The six seconds a dial may take: on a network with several seconds of delay `reality`, which needs more round trips than `udp`, doesn't come up.
+
+## Done when
+With the link on `udp` after `reality` failed a few times, picking `reality` moves it there within a second once `reality` answers again, with no packet lost on the way. While it doesn't, the app shows the transport in use and that the picked one doesn't answer.
+
+## Log
+- 2026-12-27 created in in-progress, found on a real device; owner: agent-pick, branch: tp-387-a-pick-moves-now
