@@ -12,6 +12,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/bubble"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/transporttest"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/udp"
@@ -22,6 +23,7 @@ type world struct {
 	t     *testing.T
 	delay time.Duration
 	loss  float64
+	first int // this many packets are lost before any arrives
 	rng   *rand.Rand
 
 	mu   sync.Mutex
@@ -154,7 +156,9 @@ func (c *simConn) WriteBatch(ds [][]byte, to net.Addr) error {
 	c.s.w.mu.Lock()
 	defer c.s.w.mu.Unlock()
 	for _, d := range ds {
-		if c.s.w.rng.Float64() >= c.s.w.loss {
+		if c.s.w.first > 0 {
+			c.s.w.first--
+		} else if c.s.w.rng.Float64() >= c.s.w.loss {
 			c.s.route(c.addr, a, bytes.Clone(d))
 		}
 	}
@@ -203,6 +207,7 @@ type end struct {
 	allowed map[netip.AddrPort]int
 	grants  int // not released
 	refuse  bool
+	slow    time.Duration // Allow
 	conns   []*simConn
 	network Network
 	far     *end // whom Ask reaches; nil: no tunnel
@@ -256,6 +261,7 @@ func (e *end) may(to netip.AddrPort) bool {
 }
 
 func (e *end) allow(_ context.Context, from uint16, to []netip.AddrPort) (func(), error) {
+	bubble.Sleep(e.slow)
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if from != e.conns[len(e.conns)-1].addr.Port() {
