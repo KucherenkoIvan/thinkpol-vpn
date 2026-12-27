@@ -43,10 +43,10 @@ func (o Outside) validate() error {
 	}
 	for _, r := range o.NostrRelays {
 		if err := errors.Join(CheckNostrURL(r.URL), checkOutside(r.Address)); err != nil {
-			return fmt.Errorf("Nostr relay: %w", err)
+			return fmt.Errorf("nostr relay: %w", err)
 		}
 		if seen[r.URL] {
-			return fmt.Errorf("Nostr relay %s listed twice", r.URL)
+			return fmt.Errorf("nostr relay %s listed twice", r.URL)
 		}
 		seen[r.URL] = true
 	}
@@ -91,7 +91,7 @@ func outsideFromProto(pb *netmapv1.Section) (o Outside, err error) {
 	for _, r := range pb.GetNostrRelays() {
 		a, err := parseAddrPort(r.GetAddress())
 		if err != nil {
-			return o, fmt.Errorf("Nostr relay: %w", err)
+			return o, fmt.Errorf("nostr relay: %w", err)
 		}
 		o.NostrRelays = append(o.NostrRelays, NostrRelay{URL: r.GetUrl(), Address: a})
 	}
