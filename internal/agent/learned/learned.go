@@ -46,8 +46,8 @@ func NeverAMachine(addr netip.Addr) bool {
 		slices.ContainsFunc(Never, func(p netip.Prefix) bool { return p.Contains(addr) })
 }
 
-// Check refuses an address learned from a peer, for a machine with the networks own
-// (its space's and Attached).
+// Check refuses an address learned from a peer, for a machine that keeps its ways out of
+// own: a server its space's networks and Attached.
 func Check(to netip.AddrPort, own []netip.Prefix) error {
 	switch a := to.Addr(); {
 	case !a.Is4():
@@ -57,7 +57,7 @@ func Check(to netip.AddrPort, own []netip.Prefix) error {
 	case NeverAMachine(a):
 		return fmt.Errorf("%v is never a machine behind a router", a)
 	case slices.ContainsFunc(own, func(p netip.Prefix) bool { return p.Contains(a) }):
-		return fmt.Errorf("%v is in one of the space's or this machine's networks", a)
+		return fmt.Errorf("%v is the space's or this machine's own", a)
 	}
 	return nil
 }
@@ -77,7 +77,7 @@ func Usable(to []netip.AddrPort, own []netip.Prefix) (ok []netip.AddrPort, err e
 	return nil, err
 }
 
-// Attached are the networks of the interfaces' addresses.
+// Attached are the interfaces' addresses, with their networks' lengths.
 func Attached() ([]netip.Prefix, error) {
 	addrs, err := net.InterfaceAddrs()
 	if err != nil {
@@ -89,7 +89,7 @@ func Attached() ([]netip.Prefix, error) {
 			ip, _ := netip.AddrFromSlice(n.IP)
 			ones, _ := n.Mask.Size()
 			if p := netip.PrefixFrom(ip.Unmap(), ones); p.IsValid() {
-				out = append(out, p.Masked())
+				out = append(out, p)
 			}
 		}
 	}

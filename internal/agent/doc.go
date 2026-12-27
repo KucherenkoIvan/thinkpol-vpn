@@ -481,6 +481,10 @@
 // when it dials and has no tunnel. A server listens at the meeting place while a peer that
 // may open a p2p link to it is missing (p2pPlan.missing), and a minute longer.
 //
+// A p2p link's socket may send to the addresses of the device's own networks too, since two in
+// one house meet there, but not to the device itself or a broadcast address
+// (RESIDUAL-RISKS.md RR105). A server refuses its own networks' addresses.
+//
 // A neighbour with nothing but a p2p link that is down doesn't count against
 // the node's health: its traffic has another path.
 //

@@ -206,7 +206,8 @@ type dialing struct {
 // betterWay is how long a way whose answers come from another address waits for one
 // to that address. Nothing the far end sends keeps its NAT's port open for the first:
 // an operator's that turns packets around to its own customers forgets it in seconds.
-const betterWay = time.Second
+// A Mac lays a route to that address first.
+const betterWay = 2 * time.Second
 
 func (d *dialing) ask(a netip.AddrPort) {
 	_ = d.s.WriteBatch([][]byte{d.asker.Question(a)}, net.UDPAddrFromAddrPort(a))
