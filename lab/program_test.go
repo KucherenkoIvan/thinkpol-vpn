@@ -68,6 +68,12 @@ func (j *joinSpace) carry(device int, transport string, port uint16) netip.AddrP
 	return at
 }
 
+// blockAll has a device's rules send nothing direct, which the kill switch would let
+// everybody do.
+func blockAll(device *netmap.Section) {
+	device.Rules = []netmap.Rule{{Match: netmap.Match{Kind: netmap.MatchDefault}, Action: netmap.Block}}
+}
+
 // reachesAs is tcpReaches for a user of node n's.
 func reachesAs(t *testing.T, n *lab.Node, uid int, to netip.AddrPort) bool {
 	t.Helper()
@@ -118,6 +124,7 @@ func TestContainerTransportProgram(t *testing.T) {
 	plan := newJoinSpace(t, space, "server-1", "device-a", "device-b")
 	const transport = "pass-through"
 	at := plan.carry(1, transport, 7000)
+	blockAll(&plan.recipients[1].Section)
 	envelope := plan.build(t)
 	for name, n := range map[string]*lab.Node{"server-1": server, "device-a": devA, "device-b": devB} {
 		space.install(t, n, name, envelope)
@@ -219,6 +226,7 @@ func TestBadTransportProgramsHurtOnlyThemselves(t *testing.T) {
 	bad := slices.Sorted(maps.Keys(ends))
 	bad = append(bad, "floods", "leaves", "loops")
 	section := &plan.recipients[1].Section
+	blockAll(section)
 	good := section.Links[0].Peer
 	for _, name := range bad {
 		section.Links = append(section.Links, netmap.Link{Peer: netmap.NewNodeID(), Endpoints: []netmap.Endpoint{
@@ -280,8 +288,10 @@ func TestBadTransportProgramsHurtOnlyThemselves(t *testing.T) {
 	anywhere := []netip.AddrPort{serveTCP(t, router, router.IPv4(lab.NetServers), 7100), serveTCP(t, router, router.IPv6(lab.NetServers), 7101)}
 	loops := firstProgramUID + slices.Index(slices.Sorted(slices.Values(bad)), "loops")
 	for _, to := range anywhere {
-		if !reachesAs(t, dev, loops, to) || reachesAs(t, dev, 1234, to) {
-			t.Errorf("to %s, the kill switch doesn't let out the running programs' users alone", to)
+		for uid, want := range map[int]bool{loops: true, 1234: false} {
+			if got := reachesAs(t, dev, uid, to); got != want {
+				t.Errorf("user %d reaches %s: %v, want %v", uid, to, got, want)
+			}
 		}
 	}
 	dev.MustExec(t, "pkill", "-KILL", "-x", "thinkpol")

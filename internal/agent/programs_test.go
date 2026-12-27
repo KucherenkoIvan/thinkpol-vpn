@@ -163,7 +163,6 @@ type noSink struct{}
 func (noSink) programUp(context.Context, string, program.Dial) error { return nil }
 func (noSink) programDown(string, error)                             {}
 
-// A machine in no space has its programs run only while it asks to join.
 func TestAProgramNoLongerRunIsNotShownAsRunning(t *testing.T) {
 	r := &report{}
 	stop := runPrograms(t.Context(), map[string]string{"pigeon": "/nonexistent"}, slog.New(slog.DiscardHandler), r, nil, noSink{})

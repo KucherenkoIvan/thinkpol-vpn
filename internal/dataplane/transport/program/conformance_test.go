@@ -63,7 +63,7 @@ func TestConformance(t *testing.T) {
 
 // freeAddress has a port below those the system gives to connections, which the suite's
 // own would take otherwise.
-func freeAddress(t *testing.T, last *atomic.Int64) string {
+func freeAddress(t testing.TB, last *atomic.Int64) string {
 	t.Helper()
 	for range 1000 {
 		address := fmt.Sprintf("127.0.0.1:%d", 20000+(int64(os.Getpid())*37+last.Add(1))%10000)
@@ -77,13 +77,16 @@ func freeAddress(t *testing.T, last *atomic.Int64) string {
 }
 
 // build makes the program of an example.
-func build(t *testing.T, name string) string {
+func build(t testing.TB, name string) string {
 	t.Helper()
 	return buildFrom(t, "./"+filepath.Join("..", "..", "..", "..", "examples", name), name)
 }
 
-func buildFrom(t *testing.T, from, name string) string {
+func buildFrom(t testing.TB, from, name string) string {
 	t.Helper()
+	if os.Getenv("THINKPOL_LAB") != "" {
+		t.Skip("a lab node has no go: make test runs this")
+	}
 	out := filepath.Join(t.TempDir(), name)
 	if b, err := exec.Command("go", "build", "-o", out, from).CombinedOutput(); err != nil {
 		t.Fatalf("build %s: %v\n%s", name, err, b)
@@ -91,7 +94,7 @@ func buildFrom(t *testing.T, from, name string) string {
 	return out
 }
 
-func newProgram(t *testing.T, path string) *program.Program {
+func newProgram(t testing.TB, path string) *program.Program {
 	t.Helper()
 	dir, err := os.MkdirTemp("", "tp") // t.TempDir's paths are too long for a socket's
 	if err != nil {
@@ -103,7 +106,7 @@ func newProgram(t *testing.T, path string) *program.Program {
 
 // run keeps the program running until the test ends, and returns its transport once
 // it's up.
-func run(t *testing.T, path string) *program.Transport {
+func run(t testing.TB, path string) *program.Transport {
 	t.Helper()
 	p := newProgram(t, path)
 	tr := program.New("tested")

@@ -187,7 +187,10 @@ func TestAPluginThatCantBeAddedChangesNothing(t *testing.T) {
 
 func TestAPluginOfTheOperatorsOwnKeepsItsFile(t *testing.T) {
 	theirs := filepath.Join(t.TempDir(), "pigeon")
-	h := newPluginHost(t, `{"mode": "tunnel", "transports": {"udp": {}, "pigeon": {"program": "`+theirs+`"}}}`)
+	h := newPluginHost(t, `{
+  "mode": "tunnel",
+  "transports": {"udp": {}, "pigeon": {"program": "`+theirs+`"}}
+}`)
 	h.file(theirs, "")
 	if err := h.Remove("pigeon", func() bool { return true }); err != nil {
 		t.Error(err)

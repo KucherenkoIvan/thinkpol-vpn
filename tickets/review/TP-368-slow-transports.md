@@ -48,3 +48,4 @@ Core carries traffic over a transport that needs seconds for an answer and that 
 - 2026-12-26 the owner went through the design: timings are settings, the map's order decides, no "last resort"
 - 2026-12-26 the owner agreed to the rest, going back to an earlier endpoint as today included
 - 2026-12-26 in-progress → review — both reviews answered; lint and unit tests pass; the lab hasn't run on this branch
+- 2026-12-27 in the lab, in TP-369's and TP-370's tests: links over `reality` and over a plugin come up and stay up. The full lab runs once this is joined with the desktop app's branch

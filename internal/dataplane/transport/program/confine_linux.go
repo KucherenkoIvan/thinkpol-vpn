@@ -3,6 +3,7 @@
 package program
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -72,14 +73,19 @@ func (p *Program) command() *exec.Cmd {
 		Setsid:     true,
 		Pdeathsig:  syscall.SIGKILL,
 	}
-	hdr := unix.CapUserHeader{Version: unix.LINUX_CAPABILITY_VERSION_3}
-	var caps [2]unix.CapUserData
-	if unix.Capget(&hdr, &caps[0]) == nil && caps[0].Effective&(1<<unix.CAP_SYS_ADMIN) != 0 {
-		// With the program, as the first of its PID namespace, the kernel also
-		// kills whatever it started. A container's end does that in a container.
+	if ownNamespace() {
 		cmd.SysProcAttr.Cloneflags = unix.CLONE_NEWPID
 	}
 	return cmd
+}
+
+// ownNamespace says whether a program is the first of a PID namespace of its own: then
+// the kernel kills whatever it started with it, before anyone hears of its end. In a
+// container, which may not make one, killUser and the container's end do that.
+func ownNamespace() bool {
+	hdr := unix.CapUserHeader{Version: unix.LINUX_CAPABILITY_VERSION_3}
+	var caps [2]unix.CapUserData
+	return unix.Capget(&hdr, &caps[0]) == nil && caps[0].Effective&(1<<unix.CAP_SYS_ADMIN) != 0
 }
 
 // RunConfined becomes the program at path, which runs with what this process has left:
@@ -94,6 +100,11 @@ func RunConfined(path string) error {
 	}
 	if err := os.WriteFile("/proc/self/oom_score_adj", []byte("1000"), 0); err != nil {
 		return err
+	}
+	// The signal that ends this process with thinkpol doesn't come if thinkpol was
+	// killed before it was asked for. Standard input has ended then.
+	if n, _ := unix.Poll([]unix.PollFd{{Fd: 0}}, 0); n != 0 {
+		return errors.New("thinkpol is gone")
 	}
 	env := os.Environ()
 	for what, max := range map[int]uint64{unix.RLIMIT_CORE: 0, unix.RLIMIT_NPROC: maxThreads, unix.RLIMIT_DATA: maxMemory} {
@@ -126,10 +137,11 @@ func (p *Program) as(user uint32, f func() error) error {
 	return <-done
 }
 
-// killUser ends every process of the program's user. The first run finds what a
-// thinkpol that was killed left where no PID namespace did it.
+// killUser ends every process of the program's user, where no PID namespace does. The
+// first run finds what a thinkpol that was killed left. With a namespace it would only
+// find others': a host sees its containers' processes, whose programs have the same users.
 func (p *Program) killUser() error {
-	if p.UID == 0 {
+	if p.UID == 0 || ownNamespace() {
 		return nil
 	}
 	for end := time.Now().Add(endWithin); ; {
