@@ -74,7 +74,7 @@ func established(match []expr.Any) []expr.Any {
 //
 //	table inet thinkpol-space {
 //	  chain forward { hook forward priority filter; policy drop;
-//	    with Options.EgressInterface, per dial: oifname veth0 daddr A
+//	    with Options.EgressInterface, per dial by the uplink: oifname veth0 daddr A
 //	      meta l4proto <proto> th dport P reject with icmpx no-route
 //	    ct state established,related accept
 //	    per family with egress: oifname veth0 meta nfproto <family> accept
@@ -88,8 +88,7 @@ func established(match []expr.Any) []expr.Any {
 // The worker owns this table's namespace and could change it, so the root
 // namespace enforces the same egress again. A family the node can't egress is
 // refused at once, so clients fall back to the other instead of timing out. Past this
-// table a member's packet to a dial's endpoint looks like the worker's own, which
-// leaves by the uplink. The
+// table a member's packet to a dial's endpoint looks like the worker's own. The
 // SNAT's source port is within the range the root's masquerade keeps.
 func applySpaceTable(ns *os.File, t transit, e spaceEgress) error {
 	c, err := nftables.New(nftables.WithNetNSFd(int(ns.Fd())))

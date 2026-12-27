@@ -66,7 +66,8 @@ import (
 //	}
 //
 // <exit> is what the members leave by, and the dials that must
-// (Dial.ByExitInterface), <uplink> what the spaces' other dials do: the same interface without Options.EgressInterface. With it, the routes that bring each
+// (Dial.ByExitInterface), <uplink> what the spaces' other dials do: the same
+// interface without Options.EgressInterface. With it, the routes that bring each
 // packet to its own are routeExit's, and these accepts hold whatever the routes say.
 // The maxseg rule keeps the segments a site sends within the exit's MTU, which is
 // often below the site's own; what a member sends is cut by the ICMP errors the root

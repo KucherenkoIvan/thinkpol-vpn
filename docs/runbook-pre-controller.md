@@ -294,7 +294,8 @@ Apps on members' phones ask sites what address they come from. By default the
 answer is the exit's. With `server.egress.interface` members' internet traffic
 and the exit's DNS questions leave by a network interface you name, such as a
 WireGuard tunnel to a VPN provider, and sites see the provider's address. The
-links between your servers keep the server's own.
+links between your servers keep the server's own, but for those you send out by it
+too (below).
 
 The interface is yours to make. Take the provider's WireGuard configuration,
 and in its `[Interface]` section
@@ -327,6 +328,34 @@ have no internet, never the server's address instead: the status then says
 `egress_interface_down`. When the interface is up but the provider doesn't
 answer, traffic stops and the status doesn't say why: `wg show exit0` has the
 last handshake.
+
+**The link to the next server** can leave by the interface too. In the map's
+spec, name the transports that do:
+
+```yaml
+links:
+  - between: [server-1, server-2]   # server-1 comes first in nodes, so it dials
+    transports: [reality, udp]
+    by_exit_interface: [reality]
+```
+
+server-1 needs `"egress": {"interface": "exit0"}` in its `config.json`, also when
+it is no exit in the map. `reality` then goes by the interface and by nothing
+else; `udp`, not named, takes over by the server's own uplink while the
+interface is gone. Leave `udp` out and the link stops instead. A server without
+the interface in its `config.json` passes such a transport over: `thinkpol
+status -json` has it under `skipped`, "no exit interface to leave by". Update
+server-1 first: an older version refuses the map and keeps the one it has.
+
+- It hides server-2 from whoever watches server-1's network, who sees only the
+  tunnel to the provider, and server-1's address from server-2 and its network,
+  who see the provider's.
+- It hides neither from the provider, and whoever sees both ends, the provider
+  included, can still match the traffic by time and size. A fallback by the
+  uplink shows server-2 on server-1's network each time it takes over.
+- `reality` fits any interface. `udp` by the interface needs `link_mtu` on
+  server-1: the interface's MTU, plus 20 if server-2's address is IPv4. Below
+  1460 the paths through that link carry no IPv6 inside the space.
 
 **A server in a container** needs the interface inside the container's network
 namespace, under the name in its `config.json`. A WireGuard interface made on

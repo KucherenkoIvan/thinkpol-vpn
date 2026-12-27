@@ -91,7 +91,7 @@ A server's:
 | `server.ingress` | object | `{}` | absent: forbidden | the role is allowed by being listed; no keys yet |
 | `server.relay` | object | `{}` | absent: forbidden | as above; relaying is explicit, no longer implied |
 | `server.egress` | object | `{}` | absent: forbidden | as above, with the three keys below |
-| `server.egress.interface` | string | `"wg0"` | the default route's | what members' internet traffic and the exit's DNS questions for them leave by, for every space; the node's links keep the default route. Missing, down or without an address: members have no internet ([server-agent](server-agent.md)). The agent neither creates nor configures it |
+| `server.egress.interface` | string | `"wg0"` | the default route's | what members' internet traffic and the exit's DNS questions for them leave by, for every space, and the links to other servers that the map sends by it (`by_exit_interface`); the node's other links keep the default route. Missing, down or without an address: members have no internet, and those links are down ([server-agent](server-agent.md)). The agent neither creates nor configures it |
 | `server.egress.private_prefixes` | list of prefixes | `["192.0.2.0/24"]` | none | private ranges the exit may still reach; no zone, no 4-in-6 |
 | `server.egress.dns_upstream` | list of `IP` or `IP:port` | `["192.0.2.53"]` | public resolvers | the exit's resolvers; asked by `server.egress.interface` when that is set, so one on the server's own network then doesn't answer |
 | `transports.reality` | object | `{}` | absent: forbidden | listing it allows `reality` |

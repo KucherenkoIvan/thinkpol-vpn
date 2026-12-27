@@ -101,8 +101,7 @@ import (
 // which take the main table's route, are dropped, and so is all else of a flow that
 // went by the egress interface: with the interface or the rules gone the kernel would
 // send the last packets of a dead worker's connections, which no user owns, by the
-// uplink. <exit> and <uplink> are as in
-// namespaces mode. Every packet the space forwards goes through space_out, not
+// uplink. <exit> and <uplink> are as in namespaces mode. Every packet the space forwards goes through space_out, not
 // only a flow's first, so a grant taken back needs no conntrack flush. The input
 // chain keeps a neighbour on the Docker network from reaching an overlay address
 // on the worker's devices, which Linux would otherwise accept on any interface.
