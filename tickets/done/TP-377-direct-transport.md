@@ -7,7 +7,7 @@ stream: transports
 repo: thinkpol-vpn
 size: L
 depends_on: []
-refs: [N4, docs/design/overlay.md#direct-paths-hole-punching]
+refs: [N4, docs/design/overlay.md#p2p-links-hole-punching]
 owner: agent-direct-transport
 branch: tp-377-direct-transport
 ---
