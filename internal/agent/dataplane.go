@@ -532,7 +532,7 @@ func (r *runner) openDirectWays(ctx context.Context) {
 	defer placed()
 	r.learned = ways
 	if r.routes != nil {
-		addrs := r.dp.direct.scopedObservers(r.dp.RouteScope)
+		var addrs []netip.Addr
 		for _, w := range ways {
 			addrs = append(addrs, w.To.Addr())
 		}

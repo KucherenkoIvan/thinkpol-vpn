@@ -7,9 +7,12 @@ import (
 	"log/slog"
 	"maps"
 	"net"
+	"net/netip"
 	"slices"
 	"syscall"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/ifbind"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/netcfg"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/direct"
@@ -19,8 +22,9 @@ import (
 )
 
 type TransportOptions struct {
-	// MarkSockets is asked at every dial; nil: never.
-	MarkSockets func() bool
+	// Control is every socket's of the links; nil leaves them to the OS's routing.
+	// Programs' transports dial by themselves.
+	Control func(network, address string, c syscall.RawConn) error
 	// Options are config.json's options objects by transport name. A name that
 	// isn't the build's is a program's (program.Transport, not attached).
 	Options map[string]json.RawMessage
@@ -29,28 +33,27 @@ type TransportOptions struct {
 	Log    *slog.Logger
 }
 
-// Transports is the node's transport registry: every transport a map may name.
-//
-// MarkSockets makes every link's socket bypass the TUN however the route table
-// routes its destination: routetable.Mark on Linux, bound to the physical
-// interface on macOS and Windows. A server's workers don't mark: their namespaces route
-// nothing into the TUN, and marking needs CAP_NET_ADMIN over the namespace.
-func Transports(o TransportOptions) (*transport.Registry, error) {
-	var uo udp.Options
-	ro := reality.Options{NotSentAuto: true, Log: o.Log}
-	if control := routetable.SocketControl(); control != nil && o.MarkSockets != nil {
-		uo.Control = func(network, address string, c syscall.RawConn) error {
-			if !o.MarkSockets() {
-				return nil
-			}
-			return control(network, address, c)
+// physicalControl has a device's links leave by the physical network, around the TUN
+// and another VPN. With no way there the socket doesn't open. The mark is what Linux's
+// kill switch and routes know a link by.
+func physicalControl(network, address string, c syscall.RawConn) error {
+	if linksMarked {
+		if err := routetable.SocketControl()(network, address, c); err != nil {
+			return err
 		}
-		ro.Control = uo.Control
 	}
+	return ifbind.Control(func(to netip.Addr) (ifbind.Interface, error) {
+		r, index, err := netcfg.PhysicalRoute(to)
+		return ifbind.Interface{Name: r.Interface, Index: index}, err
+	})(network, address, c)
+}
+
+// Transports is the node's transport registry: every transport a map may name.
+func Transports(o TransportOptions) (*transport.Registry, error) {
 	if o.Direct.Listen == nil {
 		o.Direct.Listen = func(context.Context) (*net.UDPConn, error) { return nil, errNoDirectWays }
 	}
-	all := []transport.Transport{udp.New(uo), reality.New(ro), direct.New(o.Direct)}
+	all := []transport.Transport{udp.New(udp.Options{Control: o.Control}), reality.New(reality.Options{Control: o.Control, NotSentAuto: true, Log: o.Log}), direct.New(o.Direct)}
 	names := slices.Sorted(maps.Keys(o.Options))
 	for _, name := range names {
 		if !slices.ContainsFunc(all, func(t transport.Transport) bool { return t.Name() == name }) {

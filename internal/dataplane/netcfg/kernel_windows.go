@@ -224,24 +224,23 @@ func (osKernel) watch(ctx context.Context, events *watchTally) (<-chan struct{},
 	return ch, nil
 }
 
-// DefaultInterface is what the links' sockets are bound to (IP_UNICAST_IF): the
-// interface of the family's default route that leads out of the machine. It asks
-// Windows per call, so a socket opened after the network changed follows it.
+// DefaultInterface is what the direct DNS upstream's sockets are bound to
+// (IP_UNICAST_IF): the interface of the family's default route that leads out of the
+// machine. It asks Windows per call, so a socket opened after the network changed
+// follows it.
 func DefaultInterface(f Family) (name string, index int, err error) {
 	r, index, err := PhysicalDefault(f)
 	return r.Interface, index, err
 }
 
-func PhysicalDefault(f Family) (Route, int, error) {
+// PhysicalRoute is the route to an address by the physical network, another VPN's
+// default route only where there is no other, and its interface's index.
+func PhysicalRoute(to netip.Addr) (Route, int, error) {
 	v, err := newWindows(OwnerRouteTable, osKernel{}, nil).view()
 	if err != nil {
 		return Route{}, 0, err
 	}
-	r, l, err := v.uplink(f)
-	if err != nil {
-		return Route{}, 0, err
-	}
-	return winRouteOf(r, l), l.index, nil
+	return wayTo(to, v.ways())
 }
 
 // AdapterLUID is what Windows' firewall knows thinkpol's TUN of this name by, a

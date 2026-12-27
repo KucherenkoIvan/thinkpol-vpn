@@ -1159,8 +1159,9 @@ func TestDefaultRoute(t *testing.T) {
 	}
 }
 
-// Another VPN's default route is the way out only where there is no other.
-func TestPhysicalDefault(t *testing.T) {
+// Another VPN's default route is the way out only where there is no other, and its
+// other routes never are.
+func TestPhysicalRoute(t *testing.T) {
 	n := newTestNS(t)
 	n.dummy(t, "eth9")
 	n.ip(t, "link", "set", "eth9", "up")
@@ -1169,6 +1170,11 @@ func TestPhysicalDefault(t *testing.T) {
 	n.ip(t, "link", "add", "vpn9", "type", "wireguard")
 	n.ip(t, "link", "set", "vpn9", "up")
 	n.ip(t, "route", "add", "default", "dev", "vpn9", "metric", "50")
+	n.ip(t, "route", "add", "0.0.0.0/1", "dev", "vpn9")
+	n.dummy(t, "eth8")
+	n.ip(t, "link", "set", "eth8", "up")
+	n.ip(t, "addr", "add", "198.51.100.10/24", "dev", "eth8")
+	n.ip(t, "route", "add", "203.0.113.0/24", "via", "198.51.100.1")
 	runtime.LockOSThread() // for good: the thread stays in the namespace, and ends with the test
 	if err := netns.Set(n.ns); err != nil {
 		t.Fatal(err)
@@ -1182,8 +1188,20 @@ func TestPhysicalDefault(t *testing.T) {
 			t.Errorf("index %d is %v, %v, want %s", index, ifc, err, want)
 		}
 		if want == "eth9" {
+			if got, _, err := netcfg.PhysicalRoute(addr("9.9.9.9")); err != nil || got.Interface != want {
+				t.Errorf("beside split defaults: %v, %v", got, err)
+			}
 			n.ip(t, "route", "del", "default", "via", "192.0.2.1")
 		}
+		for _, to := range []string{"198.51.100.7", "203.0.113.7"} {
+			if got, _, err := netcfg.PhysicalRoute(addr(to)); err != nil || got.Interface != "eth8" {
+				t.Errorf("%s by %v, %v, want eth8", to, got, err)
+			}
+		}
+	}
+	n.ip(t, "route", "del", "default", "dev", "vpn9")
+	if got, _, err := netcfg.PhysicalRoute(addr("9.9.9.9")); !errors.Is(err, netcfg.ErrNoDefaultRoute) {
+		t.Errorf("offline, by another VPN's split defaults: %v, %v", got, err)
 	}
 }
 

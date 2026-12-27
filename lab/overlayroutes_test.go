@@ -21,8 +21,7 @@ import (
 // ahead of thinkpol's for every packet without its own mark, after a rule
 // that looks main up first, its defaults suppressed (otherVPNRules). Main
 // holds its own /16 inside the space's network (100.64.0.0/10), which
-// holds the node addresses and their neighbours. The links to server-1
-// go through it.
+// holds the node addresses and their neighbours.
 const (
 	otherVPN      = "othervpn0"
 	otherVPNPort  = "51999"
@@ -38,17 +37,18 @@ var otherVPNRules = [][]string{
 }
 
 // sentCounters is an nftables table on device-a that counts what it sends:
-// marked, with the links' firewall mark (0x7470), which in mode network the
-// links' sockets must not carry; and into the other VPN, links' packets
-// and those for the space's network.
+// into the other VPN, links' packets (marked 0x7470) and those for the space's
+// network; and by the physical networks, what is neither a link's nor the other
+// VPN's own (stray).
 const sentCounters = "tp296"
 
 // TestOverlayRoutesLeaveTheRestToAnotherVPN runs device-a with routes
 // "overlay" beside a stand-in for another VPN's full tunnel whose rules
 // come ahead of thinkpol's: only the other nodes' overlay addresses go
 // into the TUN; the other VPN keeps its subnet inside the space's network
-// (the node addresses' neighbours too), its exit, and the links to
-// server-1, which carry no mark. A crash that takes the TUN along leaves
+// (the node addresses' neighbours too) and its exit. The links alone leave by
+// the physical network, so server-1 sees device-a's own address, and the space
+// works with the other VPN's far end dead and on another network. A crash that takes the TUN along leaves
 // the node addresses unreachable, never sent to the other VPN's routes
 // around them or, in its own table, on one of them exactly. A route of
 // its own in main on a node address keeps that address (the start isn't
@@ -58,8 +58,13 @@ const sentCounters = "tp296"
 // VPN's routes as they were.
 func TestOverlayRoutesLeaveTheRestToAnotherVPN(t *testing.T) {
 	t.Parallel()
-	l := lab.Start(t, tunnelTopology)
+	const cafe = "cafe"
+	l := lab.Start(t, tunnelTopology.WithNetworks(lab.Network{Name: cafe}).With(
+		lab.NodeSpec{Name: lab.Router, Networks: []string{lab.NetDevices, cafe, lab.NetServers}, Forward: true},
+		lab.NodeSpec{Name: lab.DeviceA, Networks: []string{lab.NetDevices, cafe}, Gateway: lab.Router},
+	))
 	server, dev, router := l.Node(lab.Server1), l.Node(lab.DeviceA), l.Node(lab.Router)
+	dev.MustExec(t, "ip", "link", "set", dev.Interface(cafe), "down")
 	space := newM0Space(t, router, server)
 	envelope, v1 := space.build(t)
 	space.install(t, server, "server-1", envelope)
@@ -107,17 +112,17 @@ func TestOverlayRoutesLeaveTheRestToAnotherVPN(t *testing.T) {
 	}
 	before := otherRoutes()
 	dev.WriteFile(t, "/tmp/counters.nft", fmt.Appendf(nil, `table inet %s {
-	counter marked {}
 	counter links {}
 	counter space {}
+	counter stray {}
 	chain out {
 		type filter hook output priority 0;
-		meta mark 0x7470 counter name marked
-		oifname %[2]s ip daddr %[3]s counter name links
-		oifname %[2]s ip6 daddr %[4]s counter name links
+		oifname %[2]s meta mark 0x7470 counter name links
 		oifname %[2]s ip daddr 100.64.0.0/10 counter name space
+		oifname { %[3]s, %[4]s } meta mark != { 0x7470, %[5]s } icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert, nd-router-solicit, mld2-listener-report } accept
+		oifname { %[3]s, %[4]s } meta mark != { 0x7470, %[5]s } counter name stray
 	}
-}`, sentCounters, otherVPN, link4, link6))
+}`, sentCounters, otherVPN, dev.Interface(lab.NetDevices), dev.Interface(cafe), otherVPNMark))
 	dev.MustExec(t, "nft", "-f", "/tmp/counters.nft")
 	sent := func(counter string) uint64 {
 		t.Helper()
@@ -151,6 +156,9 @@ func TestOverlayRoutesLeaveTheRestToAnotherVPN(t *testing.T) {
 			dev.MustExec(t, "ip", "-6", "route", "show", "table", "main", "proto", "86")
 	}
 
+	const otherVPN4, otherVPN6 = "10.97.0.2", "fd97::2"
+	atServer := server.Capture(t, fmt.Sprintf("(tcp or udp) and (src host %s or src host %s or src host %s or src host %s)",
+		dev.IPv4(lab.NetDevices), dev.IPv6(lab.NetDevices), otherVPN4, otherVPN6))
 	srv := startUp(t, server)
 	up := startUp(t, dev, "-mode", "network")
 	waitLog(t, srv, workerApplied(v1))
@@ -159,14 +167,16 @@ func TestOverlayRoutesLeaveTheRestToAnotherVPN(t *testing.T) {
 		t.Errorf("status route_scope %q, want overlay", st.RouteScope)
 	}
 	waitLog(t, up, `routes: overlay only`)
-	tx := sent("links")
 	ping(t, dev, s4)
 	ping(t, dev, s6)
-	if got := sent("links"); got <= tx {
-		t.Errorf("the overlay's pings sent nothing through the other VPN: the links didn't go through it")
+	links := atServer.Stop()
+	if len(links) == 0 {
+		t.Error("server-1 saw nothing of the links")
 	}
-	if n := sent("marked"); n != 0 {
-		t.Errorf("%d packets left with the links' mark", n)
+	for _, p := range links {
+		if p.Src != dev.IPv4(lab.NetDevices) && p.Src != dev.IPv6(lab.NetDevices) {
+			t.Fatalf("server-1 got a link's packet from %s", p.Src)
+		}
 	}
 
 	routes("connected", map[string]string{
@@ -175,9 +185,9 @@ func TestOverlayRoutesLeaveTheRestToAnotherVPN(t *testing.T) {
 		"100.64.0.9": otherVPN, "100.64.200.1": otherVPN, // the other VPN's subnet, around the node addresses
 		"100.80.0.1":  otherVPN,                             // the space's network, no node: the OS's routing (the exit)
 		"203.0.113.7": otherVPN, "2001:db8:ab::7": otherVPN, // the other VPN's exit
-		link4.String(): otherVPN, link6.String(): otherVPN, // the links, unmarked
+		link4.String(): otherVPN, link6.String(): otherVPN, // other programs' to the links' endpoints
 	})
-	tx = sent("space")
+	tx := sent("space")
 	if _, _, err := pingAnswers(dev, pingNoReplyOrRoute, "-c", "2", "-W", "1", "100.64.0.9"); err != nil {
 		t.Fatal(err)
 	}
@@ -225,6 +235,10 @@ func TestOverlayRoutesLeaveTheRestToAnotherVPN(t *testing.T) {
 		t.Errorf("the TUN gone, no unreachable routes left in main:\n%s\n%s", v4, v6)
 	}
 
+	if links, stray := sent("links"), sent("stray"); links != 0 || stray != 0 {
+		t.Errorf("%d of the links' packets went into the other VPN, %d others by the physical network", links, stray)
+	}
+
 	// A start in tunnel mode takes over the crashed run's routes:
 	// none of the node routes in main is left.
 	all := startUp(t, dev)
@@ -235,8 +249,10 @@ func TestOverlayRoutesLeaveTheRestToAnotherVPN(t *testing.T) {
 	if err := all.Stop(); err != nil {
 		t.Errorf("device-a, routes all: %v", err)
 	}
-	allMarked := sent("marked") // routes "all" marks its links' packets
 
+	router.MustExec(t, "ip", "link", "set", otherVPN, "down")
+	noPing(t, dev, "-c", "2", "-W", "1", link4.String())
+	stray, inVPN := sent("stray"), sent("links") // mode tunnel's marks go through main
 	up = startUp(t, dev, "-mode", "network")
 	waitStatus(t, dev, mapApplied(v1), routeTableEnforced, linkUp)
 	ping(t, dev, s4)
@@ -259,6 +275,14 @@ func TestOverlayRoutesLeaveTheRestToAnotherVPN(t *testing.T) {
 		t.Errorf("device-b gone, its routes are left:\n%s\n%s", v4, v6)
 	}
 	ping(t, dev, s4)
+
+	// The device moves to another network.
+	dev.MustExec(t, "ip", "link", "set", dev.Interface(lab.NetDevices), "down")
+	dev.MustExec(t, "ip", "link", "set", dev.Interface(cafe), "up")
+	dev.MustExec(t, "ip", "route", "replace", "default", "via", router.IPv4(cafe).String(), "dev", dev.Interface(cafe))
+	moved := time.Now()
+	ping(t, dev, s4)
+	t.Logf("the links moved in %v", time.Since(moved).Round(time.Millisecond))
 	if err := up.Stop(); err != nil {
 		t.Errorf("device-a: %v", err)
 	}
@@ -270,8 +294,11 @@ func TestOverlayRoutesLeaveTheRestToAnotherVPN(t *testing.T) {
 	} else if v4 != "" || v6 != "" {
 		t.Errorf("route-table routes left after the stop:\n%s\n%s", v4, v6)
 	}
-	if n := sent("marked"); n != allMarked {
-		t.Errorf("%d packets left with the links' mark", n-allMarked)
+	if n := sent("stray") - stray; n != 0 {
+		t.Errorf("%d packets that aren't a link's left by the physical network", n)
+	}
+	if n := sent("links") - inVPN; n != 0 {
+		t.Errorf("%d of the links' packets went into the other VPN", n)
 	}
 	if err := srv.Stop(); err != nil {
 		t.Errorf("server-1: %v", err)

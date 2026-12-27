@@ -545,41 +545,32 @@ func defaultRoute(v view, thinkpol map[rkey]bool, f Family) (Route, error) {
 	return routeOf(v, r), nil
 }
 
-// PhysicalDefault is the family's default route out of the machine, another VPN's
-// only where there is no other, and its interface's index. A VPN that takes the
-// unscoped default over leaves the physical interface's, scoped to it.
-func PhysicalDefault(f Family) (Route, int, error) {
+// PhysicalRoute is the route to an address by the physical network, another VPN's
+// default route only where there is no other, and its interface's index.
+func PhysicalRoute(to netip.Addr) (Route, int, error) {
 	v, err := (&darwinConfigurator{k: &osKernel{rt: -1}}).view()
 	if err != nil {
 		return Route{}, 0, err
 	}
-	return physicalDefault(v, f)
+	return wayTo(to, v.ways())
 }
 
-func physicalDefault(v view, f Family) (Route, int, error) {
-	var best *kroute
-	rank := func(r kroute) []int {
-		k := []int{0, 0, r.index}
-		if v.byIdx[r.index].p2p {
-			k[0] = 1
-		}
-		if r.key().scope != 0 {
-			k[1] = 1
-		}
-		return k
-	}
-	for _, r := range v.routes {
-		if r.dst.Bits() != 0 || FamilyOf(r.dst.Addr()) != f || !usable(r) || r.flags&routeFlag != 0 || !v.byIdx[r.index].up {
+// ways has scoped default routes too: a VPN that takes the unscoped one over leaves
+// the physical interface's, scoped to it.
+func (v view) ways() []wayOut {
+	var out []wayOut
+	for k, r := range v.routes {
+		l := v.byIdx[r.index]
+		if !usable(r) || r.flags&routeFlag != 0 || !l.up || k.scope != 0 && r.dst.Bits() != 0 {
 			continue
 		}
-		if best == nil || slices.Compare(rank(r), rank(*best)) < 0 {
-			best = &r
+		w := wayOut{Route: routeOf(v, r), index: r.index, tunnel: l.p2p}
+		if k.scope != 0 {
+			w.metric = 1
 		}
+		out = append(out, w)
 	}
-	if best == nil {
-		return Route{}, 0, fmt.Errorf("%w (%v)", ErrNoDefaultRoute, f)
-	}
-	return routeOf(v, *best), best.index, nil
+	return physicalWays(out)
 }
 
 func routeOf(v view, r kroute) Route {
@@ -642,6 +633,9 @@ func survey(v view, thinkpol map[rkey]bool) Survey {
 		if d, err := defaultRoute(v, thinkpol, f); err == nil {
 			s.Defaults = append(s.Defaults, d)
 		}
+	}
+	for _, w := range v.ways() {
+		s.Physical = append(s.Physical, w.Route)
 	}
 	const skip = unix.RTF_REJECT | unix.RTF_BLACKHOLE | unix.RTF_LOCAL | unix.RTF_BROADCAST
 	for _, r := range v.routes {

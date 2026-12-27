@@ -17,10 +17,8 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/blobs"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/firewall"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/ifbind"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/netcfg"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/direct"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/udp"
@@ -71,10 +69,10 @@ func workerDirectWays(log *slog.Logger, allow func(ctx context.Context, from uin
 	return d
 }
 
-// deviceDirectWays are bound to the physical network whatever the route scope, beside
-// another VPN too. On Linux they carry the links' mark, by which the kill switch and
-// the routes know them, and on Windows the kill switch knows the program; on macOS
-// each address needs a route and a rule, which the runner puts in place (opened).
+// deviceDirectWays are bound to the physical network, as the links are. On Linux the
+// kill switch and the routes know them by the mark, and on Windows the kill switch
+// knows the program; on macOS each address needs a route and a rule, which the runner
+// puts in place (opened).
 func deviceDirectWays(log *slog.Logger, askRouter func() bool) *directWays {
 	d := newDirectWays(log)
 	d.options.Control = physicalControl
@@ -100,18 +98,6 @@ func listenDirect(control func(network, address string, c syscall.RawConn) error
 		}
 		return c.(*net.UDPConn), nil
 	}
-}
-
-func physicalControl(network, address string, c syscall.RawConn) error {
-	if linksMarked {
-		if err := routetable.SocketControl()(network, address, c); err != nil {
-			return err
-		}
-	}
-	return ifbind.Control(func(bool) (ifbind.Interface, error) {
-		r, index, err := netcfg.PhysicalDefault(netcfg.IPv4)
-		return ifbind.Interface{Name: r.Interface, Index: index}, err
-	})(network, address, c)
 }
 
 func physicalNetwork(askRouter bool) (n direct.Network) {
@@ -192,21 +178,6 @@ func (d *directWays) changed() <-chan struct{} {
 		return nil
 	}
 	return d.opened.changed
-}
-
-// scopedObservers need routes of their own only with RouteScopeOverlay, beside
-// another VPN: with the other scope the links' endpoints have them.
-func (d *directWays) scopedObservers(scope routetable.RouteScope) (out []netip.Addr) {
-	p := d.plan()
-	if scope != routetable.RouteScopeOverlay || p == nil || !slices.ContainsFunc(p.section.Links, hasDirect) {
-		return nil
-	}
-	for _, o := range p.observers {
-		if a, err := netip.ParseAddrPort(o.Address); err == nil {
-			out = append(out, a.Addr())
-		}
-	}
-	return out
 }
 
 func (d *directWays) own() ([]netip.Prefix, error) {

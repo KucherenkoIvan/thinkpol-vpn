@@ -75,7 +75,7 @@ func (t *routeTable) Enforce(ctx context.Context, w dataplane.RouteTableWant) er
 
 func (t *routeTable) wantOf(w dataplane.RouteTableWant) routetable.Want {
 	if t.scope == routetable.RouteScopeOverlay {
-		return routetable.Want{RouteScope: t.scope, TUN: w.TUN, Nodes: w.Nodes, IPv6: w.IPv6, Learned: t.learned}
+		return routetable.Want{RouteScope: t.scope, TUN: w.TUN, Nodes: w.Nodes, IPv6: w.IPv6, Bypass: w.Bypass, Learned: t.learned}
 	}
 	return routetable.Want{
 		TUN: w.TUN, Overlay: w.Overlay, Direct: w.Direct, Bypass: w.Bypass, IPv6: w.IPv6,

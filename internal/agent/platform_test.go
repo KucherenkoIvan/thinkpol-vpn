@@ -124,11 +124,10 @@ func (a *markAsks) got() []TransportOptions {
 	return slices.Clone(a.asks)
 }
 
-// A device's sockets and the supervisor's (the root namespace's) are
-// marked past the route table; a worker's, in its namespace, are not,
-// nor a device's that routes the overlay alone (the OS routes its links).
-// Each gets config.json's transport options, a worker through its config.
-func TestTransportsMarkSocketsPerMode(t *testing.T) {
+// A device's sockets, whatever it routes, and the supervisor's (the root
+// namespace's) go past the route table; a worker's, in its namespace, are left
+// to it. Each gets config.json's transport options, a worker through its config.
+func TestTransportsSocketsPerMode(t *testing.T) {
 	s := newTestSpace(t)
 	_, reg := memoryRegistry(t)
 	for _, tc := range []struct {
@@ -136,11 +135,10 @@ func TestTransportsMarkSocketsPerMode(t *testing.T) {
 		keys  NodeKeys
 		mode  Mode
 		scope routetable.RouteScope
-		mark  bool
 	}{
-		{"device", s.b, ModeDevice, routetable.RouteScopeAll, true},
-		{"supervisor", s.a, ModeServer, routetable.RouteScopeAll, true},
-		{"device, overlay only", s.b, ModeDevice, routetable.RouteScopeOverlay, false},
+		{"device", s.b, ModeDevice, routetable.RouteScopeAll},
+		{"supervisor", s.a, ModeServer, routetable.RouteScopeAll},
+		{"device, overlay only", s.b, ModeDevice, routetable.RouteScopeOverlay},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var asks markAsks
@@ -167,13 +165,13 @@ func TestTransportsMarkSocketsPerMode(t *testing.T) {
 			}
 			got := asks.got()
 			for i := range got {
-				if got[i].MarkSockets() != tc.mark {
-					t.Errorf("sockets marked: %v, want %v", !tc.mark, tc.mark)
+				if got[i].Control == nil {
+					t.Error("the links' sockets are left to the OS's routing")
 				}
 				if got[i].Direct.Listen == nil || got[i].Direct.Control == nil {
 					t.Error("no direct ways, or not kept on the physical network")
 				}
-				got[i].MarkSockets, got[i].Direct = nil, direct.Options{}
+				got[i].Control, got[i].Direct = nil, direct.Options{}
 			}
 			if !reflect.DeepEqual(got, []TransportOptions{want}) {
 				t.Errorf("transports asked %+v", got)
