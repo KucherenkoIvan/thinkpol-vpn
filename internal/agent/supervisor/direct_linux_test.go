@@ -158,11 +158,14 @@ func testDirectWays(t *testing.T, mode supervisor.Isolation) {
 	awaitLine(fmt.Sprintf("direct %v,%v granted=false", learned, public))
 	space.Dials = nil
 
-	if mode == supervisor.IsolationSupervisor { // in the container it has no route then
+	// Without the uplink's route the rest of the routing has the exit interface's; a
+	// container's worker gets none.
+	if mode == supervisor.IsolationSupervisor {
+		defaultByUplink(t)
 		configure(granted...)
 		arrive(at, "the worker at a public address", "public", 1)
 		count, before = exit.count(tagged("public")), dropped(t, chain)
-		ip(t, "route", "del", internet4.String()+"/32")
+		ip(t, "-4", "route", "flush", "default")
 		awaitDrops(t, chain, before, 5)
 		if n := exit.count(tagged("public")); n != count {
 			t.Errorf("%d packets to a learned address left by the exit interface", n-count)
