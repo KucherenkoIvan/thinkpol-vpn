@@ -470,7 +470,7 @@ func (ps *peerState) use(n *Node, hop NodeID, now int64) {
 	}
 	hops := *ps.hops.Load()
 	ps.current, ps.since = hop, now
-	if !ps.follows && slices.Index(hops, prev) < slices.Index(hops, hop) && prev != (NodeID{}) && n.candidate(prev, now).up && ps.trial(prev).failed == 0 {
+	if !ps.follows && slices.Index(hops, prev) < slices.Index(hops, hop) && prev != (NodeID{}) && n.candidate(prev, now).Up && ps.trial(prev).failed == 0 {
 		ps.fail(n, prev, now) // it went silent
 	}
 	// Relays that follow may still be on the hop of this node's last session.
@@ -526,7 +526,7 @@ func (ps *peerState) unanswered(n *Node) {
 		ps.asked = 0
 		return
 	}
-	up := n.candidate(ps.current, now).up
+	up := n.candidate(ps.current, now).Up
 	if up && ps.probes < maxPathProbes {
 		ps.probeCurrent(n, now)
 		return

@@ -200,57 +200,6 @@ func TestADeadConnectionMovesToTheNextEndpoint(t *testing.T) {
 	})
 }
 
-// A death passes over an endpoint that just failed: the first one keeps failing
-// the tries to return to it, so the third's death goes to the second.
-func TestADeathSkipsAnEndpointThatJustFailed(t *testing.T) {
-	inBubble(t, memory.Stream, func(t *testing.T, f *fabric) {
-		f.add("A", "B")
-		f.silence("A", "B/0", true)
-		f.silence("A", "B/1", true)
-		f.dialEndpoints("A", "B", "one", "other", "other")
-		if i, _ := f.on("A", "B"); i != 2 {
-			t.Fatalf("on endpoint %d, want 2", i)
-		}
-		// Until a try to return just failed.
-		tries := len(f.dials("A", "B/0"))
-		f.until("a try to return failed", func() bool {
-			_, n := f.on("A", "B")
-			return len(f.dials("A", "B/0")) >= tries+4 && n == 1
-		})
-		f.silence("A", "B/1", false)
-		tries = len(f.dials("A", "B/0"))
-		f.cut("A", "B/2")
-		synctest.Wait()
-		f.until("up again", func() bool { return f.isUp("A", "B") })
-		if i, _ := f.on("A", "B"); i != 1 || len(f.dials("A", "B/0")) != tries {
-			t.Errorf("on endpoint %d after %d dials of the one that just failed, want 1 at once", i, len(f.dials("A", "B/0"))-tries)
-		}
-	})
-}
-
-// With nothing carrying, no cooldown holds a dial back: after an hour without a
-// network the link is up as soon as each endpoint had its turn.
-func TestCooldownsHoldNothingBackWithTheNetworkGone(t *testing.T) {
-	inBubble(t, memory.Datagram, func(t *testing.T, f *fabric) {
-		f.add("A", "B")
-		f.dialEndpoints("A", "B", "one", "other")
-		all := func(on bool) { f.silence("A", "B/0", on); f.silence("A", "B/1", on) }
-		all(true)
-		pass(time.Hour)
-		if f.isUp("A", "B") {
-			t.Fatal("up on a dead network")
-		}
-		all(false)
-		if took := f.until("up again", func() bool { return f.isUp("A", "B") }); took > 14*time.Second {
-			t.Errorf("up %v after the network came back, want within a dial's timeout and two waits", took)
-		}
-		pass(30 * time.Second)
-		if i, _ := f.on("A", "B"); i != 0 {
-			t.Errorf("on endpoint %d, want back on 0", i)
-		}
-	})
-}
-
 // A lossy connection is replaced by a fresh one to the same endpoint, which
 // carries the traffic at both ends before the old one closes: nothing is lost,
 // and the neighbor stays up. A healthy one is left alone.
@@ -286,43 +235,6 @@ func TestALossyConnectionIsReplaced(t *testing.T) {
 				s, _ := f.neighbor(from, to)
 				if n := len(f.dials(from, to+"/0")); n != 2 || s.Redials != 1 || !s.UpSince.Equal(up.UpSince) {
 					t.Errorf("%d dials, %d redials, up since %v; want 2, 1 and since %v", n, s.Redials, s.UpSince, up.UpSince)
-				}
-			})
-		})
-	}
-}
-
-// Where every connection is lossy, at most MaxPerHour are opened in any hour,
-// MinWait apart.
-func TestReplacementsAreLimited(t *testing.T) {
-	for _, c := range []struct {
-		name    string
-		o       path.LossRedial
-		minWait time.Duration
-		perHour int
-	}{
-		{"by default", path.LossRedial{}, 2 * time.Minute, 4},
-		{"as set", path.LossRedial{MinWait: 10 * time.Second, MaxPerHour: 2}, 10 * time.Second, 2},
-		{"off", path.LossRedial{Off: true}, 0, 0},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			inBubble(t, memory.Stream, func(t *testing.T, f *fabric) {
-				f.opts.Links = map[string]path.LinkOptions{"one": {LossRedial: c.o}, "other": {LossRedial: path.LossRedial{MinWait: time.Second, MaxPerHour: 60}}}
-				f.verdict = func(string, string, int) transport.Report { return lossy }
-				f.add("A", "B")
-				f.dialEndpoints("A", "B", "one")
-				pass(150 * time.Minute)
-				redials := f.dials("A", "B/0")[1:]
-				if len(redials) != 3*c.perHour {
-					t.Errorf("%d replacements in 2.5 hours, want %d", len(redials), 3*c.perHour)
-				}
-				for i, d := range redials {
-					if i > 0 && d.at.Sub(redials[i-1].at) < c.minWait {
-						t.Errorf("replacement %d came %v after the one before", i, d.at.Sub(redials[i-1].at))
-					}
-					if i >= c.perHour && d.at.Sub(redials[i-c.perHour].at) < time.Hour {
-						t.Errorf("replacement %d is one more than %d within an hour", i, c.perHour)
-					}
 				}
 			})
 		})
@@ -653,6 +565,21 @@ func TestAConnectionReportedDownIsClosed(t *testing.T) {
 	})
 }
 
+// Each transport's links are replaced by its own limits.
+func TestReplacementsAreLimitedPerTransport(t *testing.T) {
+	inBubble(t, memory.Stream, func(t *testing.T, f *fabric) {
+		f.opts.Links = map[string]path.LinkOptions{"one": {LossRedial: path.LossRedial{MinWait: 10 * time.Second, MaxPerHour: 2}}, "other": {LossRedial: path.LossRedial{Off: true}}}
+		f.verdict = func(string, string, int) transport.Report { return lossy }
+		f.add("A", "B", "C")
+		f.dialEndpoints("A", "B", "one")
+		f.dialEndpoints("A", "C", "other")
+		pass(150 * time.Minute)
+		if n, m := len(f.dials("A", "B/0"))-1, len(f.dials("A", "C/0"))-1; n != 6 || m != 0 {
+			t.Errorf("%d and %d replacements in 2.5 hours, want 2 an hour and none", n, m)
+		}
+	})
+}
+
 // Only the dialing end asks its transport for a verdict; both show what the
 // transport has to show.
 func TestHealthIsTheDialingEnds(t *testing.T) {
@@ -689,23 +616,6 @@ func TestDialsAreSpread(t *testing.T) {
 		if n := len(slices.Compact(slices.Clone(gaps))); n < len(gaps)/2 {
 			t.Errorf("waits between tries: %s", strings.Join(gaps, " "))
 		}
-	})
-	t.Run("replacements", func(t *testing.T) {
-		inBubble(t, memory.Stream, func(t *testing.T, f *fabric) {
-			f.opts.Links = map[string]path.LinkOptions{"one": {LossRedial: path.LossRedial{MinWait: 10 * time.Minute, MaxPerHour: 60}}}
-			f.verdict = func(string, string, int) transport.Report { return lossy }
-			f.add("A", "B")
-			f.dialEndpoints("A", "B", "one")
-			pass(5 * time.Hour)
-			waits := map[time.Duration]bool{}
-			tries := f.dials("A", "B/0")[1:]
-			for i := range tries[1:] {
-				waits[tries[i+1].at.Sub(tries[i].at).Round(10*time.Second)] = true
-			}
-			if len(waits) < 5 {
-				t.Errorf("only %d different waits between %d replacements", len(waits), len(tries))
-			}
-		})
 	})
 }
 

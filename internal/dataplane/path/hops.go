@@ -8,6 +8,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path/decide"
 )
 
 const defaultHoldDown = 20 * time.Second
@@ -32,59 +34,7 @@ type trial struct {
 	retry  int64  // when a failed hop may be probed again
 }
 
-type candidate struct {
-	hop NodeID
-	// up: a link to hop was answered and hasn't closed since. upFor is how long
-	// it has been up without a gap.
-	up     bool
-	upFor  time.Duration
-	linked bool  // a link exists, up or not yet proven
-	failed int64 // trial.failed
-}
-
-func (c candidate) works() bool { return c.up && c.failed == 0 }
-
-// selectHop follows the priority order with hysteresis: an earlier hop takes
-// over only once its link has been up for hold, so a flapping one doesn't pull
-// traffic back and forth. A follower takes the hop the leader's packets come
-// through (followed) and never returns on its own; a leader takes the
-// follower's only once its own went silent. With nothing working, the hop that
-// failed longest ago is tried. The zero id: no hop is linked.
-func selectHop(hold time.Duration, current, followed NodeID, follows bool, cands []candidate) NodeID {
-	for _, c := range cands {
-		if c.hop == followed && c.works() {
-			return c.hop
-		}
-	}
-	for i, c := range cands {
-		if c.hop != current || !c.works() {
-			continue
-		}
-		if !follows {
-			for _, better := range cands[:i] {
-				if better.works() && better.upFor >= hold {
-					return better.hop
-				}
-			}
-		}
-		return current
-	}
-	var oldest, linked candidate
-	for _, c := range cands {
-		switch {
-		case c.works():
-			return c.hop
-		case c.up && (!oldest.up || c.failed < oldest.failed):
-			oldest = c
-		case c.linked && !linked.linked:
-			linked = c
-		}
-	}
-	if oldest.up {
-		return oldest.hop
-	}
-	return linked.hop
-}
+type candidate = decide.Candidate[NodeID]
 
 // choose picks a hop, never exclude, and probes the failed ones before it that
 // are due, as if from src. Callers hold c.mu.
@@ -96,19 +46,19 @@ func (c *hopChoice) choose(n *Node, now int64, src, followed, exclude NodeID, fo
 		}
 		cand := n.candidate(h, now)
 		if t := c.trials[h]; t != nil {
-			cand.failed = t.failed
+			cand.Failed = t.failed
 		}
 		cands = append(cands, cand)
 	}
 	c.cands = cands
-	hop := selectHop(n.opts.HoldDown, c.current, followed, follows, cands)
+	hop := decide.Hop(n.opts.HoldDown, c.current, followed, follows, cands)
 	for _, cand := range cands {
-		if cand.hop == hop {
+		if cand.Hop == hop {
 			break
 		}
-		if t := c.trials[cand.hop]; cand.up && cand.failed != 0 && now >= t.retry {
+		if t := c.trials[cand.Hop]; cand.Up && cand.Failed != 0 && now >= t.retry {
 			t.retry = n.retryAt(now)
-			c.probe(n, src, cand.hop)
+			c.probe(n, src, cand.Hop)
 		}
 	}
 	return hop
@@ -140,7 +90,7 @@ func (c *hopChoice) failEarlier(n *Node, hop NodeID, now int64) {
 		if h == hop {
 			return
 		}
-		if n.candidate(h, now).up && c.trial(h).failed == 0 {
+		if n.candidate(h, now).Up && c.trial(h).failed == 0 {
 			c.fail(n, h, now)
 		}
 	}
@@ -172,7 +122,7 @@ func (c *hopChoice) setHops(hops []NodeID) {
 // destination is out of reach through it.
 func (c *hopChoice) works(n *Node, now int64) bool {
 	t := c.trials[c.current]
-	return n.candidate(c.current, now).up && (t == nil || t.failed == 0)
+	return n.candidate(c.current, now).Up && (t == nil || t.failed == 0)
 }
 
 func (c *hopChoice) probe(n *Node, src, hop NodeID) {
@@ -203,12 +153,12 @@ func (n *Node) upLink(hop NodeID) *link {
 func (n *Node) LinkUp(hop NodeID) bool { return n.upLink(hop) != nil }
 
 func (n *Node) candidate(h NodeID, now int64) candidate {
-	c := candidate{hop: h}
+	c := candidate{Hop: h}
 	if nb := n.lookupNeighbor(h); nb != nil {
 		l, up := nb.pick()
-		c.up, c.linked = up, l != nil
+		c.Up, c.Linked = up, l != nil
 		if up {
-			c.upFor = time.Duration(now - nb.upSince(l))
+			c.UpFor = time.Duration(now - nb.upSince(l))
 		}
 	}
 	return c

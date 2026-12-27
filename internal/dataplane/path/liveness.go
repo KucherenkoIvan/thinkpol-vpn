@@ -4,64 +4,13 @@ import (
 	crand "crypto/rand"
 	"encoding/binary"
 	"io"
-	"math"
-	"math/bits"
 	"math/rand/v2"
 	"slices"
 	"sync"
 	"time"
+
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path/decide"
 )
-
-// The rules are docs/design/path-liveness.md's.
-const (
-	// A link never answered probes this often, until Options.DialTimeout.
-	firstProbeEvery = 2 * time.Second
-	// closeGrace is how long a dead link waits for its close notice to leave (a
-	// write may be blocked on a stalled stream).
-	closeGrace = 50 * time.Millisecond
-	// A frame further than reorderWindow behind the newest seq read isn't
-	// reordered but from a new link at the far end (a redial onto this one, its
-	// seq drawn afresh), and its seq is acked from then on.
-	reorderWindow = 1024
-	// A seq this far from the newest read, either way, is a new link's at the far
-	// end, not frames lost: its node may have restarted unseen (udp).
-	newFarEnd = 1 << 16
-)
-
-// The link's lmu guards it. Times are node times (zero: never).
-type liveness struct {
-	// Serial numbers: latest is the newest seq written, highAck the newest ack
-	// read that counted, recv the newest seq read (haveRecv once there is one).
-	latest, highAck, recv uint32
-	haveRecv              bool
-
-	clock   int64 // P: the latest answer, or the latest burst's first frame
-	prev    int64 // the previous frame that expects an answer
-	spacing int64 // S, drawn at each answer
-
-	suspectAt int64 // the earliest standing deadline for an answer
-	idleAt    int64 // the latest answer plus I
-	// untoldSince is when the node's map version changed, until the far end
-	// answers a probe sent since (0). Meanwhile packets don't put idleAt off, so
-	// a busy link probes once too.
-	untoldSince int64
-
-	writing int64 // when the transport call in progress began (heldLocked)
-
-	suspectSince int64 // suspect since then: probed, waiting up to T
-	siblings     bool  // the second probe goes to the siblings too
-	secondSent   bool
-	secondAt     int64
-	deadAt       int64
-
-	closeAt  int64 // dead: closes then, notice sent or not
-	closeWhy string
-
-	srtt, rttvar int64 // probes' round trips; measured once one came back
-	measured     bool
-
-	nextProbe int64 // while never answered
-}
 
 func (n *Node) linkRand() io.Reader {
 	if n.opts.Rand != nil {
@@ -91,84 +40,19 @@ func (l *link) drawLocked(b []byte) {
 	}
 }
 
-func within(r Range, u uint32) int64 {
-	hi, _ := bits.Mul64(uint64(r.Max-r.Min), uint64(u)<<32)
-	return int64(r.Min) + int64(hi)
-}
-
 // initLiveness runs before anyone else can see the link.
-func (l *link) initLiveness(now int64) {
-	var b [12]byte
-	l.drawLocked(b[:])
-	first := binary.BigEndian.Uint32(b[:4])
-	l.lv = liveness{latest: first - 1, highAck: first - 1, clock: now, nextProbe: now + int64(firstProbeEvery)}
-	l.waitsLocked(now, b[4:])
-}
-
-// b is 8 random bytes.
-func (l *link) waitsLocked(now int64, b []byte) {
-	o := &l.node.opts
-	s := Range{o.Burst.Min, max(o.Burst.Min, o.Burst.Max-time.Duration(l.delay))}
-	l.lv.spacing = within(s, binary.BigEndian.Uint32(b[:4]))
-	l.lv.idleAt = now + within(l.idle, binary.BigEndian.Uint32(b[4:8]))
-}
-
-// responseLocked is R.
-func (l *link) responseLocked() int64 {
-	r := l.node.opts.Response
-	if !l.lv.measured {
-		return int64(r.Max)
-	}
-	return min(max(l.lv.srtt+4*l.lv.rttvar, int64(r.Min)), int64(r.Max))
-}
-
-// answerBy is when a link never answered closes.
-func (l *link) answerBy() int64 { return l.created + int64(l.node.dialTimeout(l.transport)) }
-
-// holdLocked is T: a probe's longest round trip, held at both ends and
-// shaped by both, and the transport's wakeup limit.
-func (l *link) holdLocked() int64 {
-	return 2*int64(l.node.opts.ControlHold) + l.delay + int64(l.node.wakeupLimit(l.transport)) + l.responseLocked()
-}
-
-func (l *link) sampleLocked(rtt int64) {
-	lv := &l.lv
-	if !lv.measured {
-		lv.srtt, lv.rttvar, lv.measured = rtt, rtt/2, true
-	} else {
-		d := lv.srtt - rtt
-		if d < 0 {
-			d = -d
-		}
-		lv.rttvar = (3*lv.rttvar + d) / 4
-		lv.srtt = (7*lv.srtt + rtt) / 8
-	}
-	l.rtt.Store(max(lv.srtt, 1))
-}
-
-// An answer's ack is newer than any before, or covers the latest frame
-// written. One ahead of that frame, or 2³¹ behind it, is ignored.
-func (l *link) ackAnswerLocked(ack uint32) bool {
-	lv := &l.lv
-	if d := int32(ack - lv.latest); d > 0 || d == math.MinInt32 {
-		return false
-	}
-	if int32(ack-lv.highAck) > 0 {
-		lv.highAck = ack
-		return true
-	}
-	return ack == lv.latest
+func (l *link) initLiveness(now int64, t decide.Timing) {
+	var random [12]byte
+	l.drawLocked(random[:])
+	l.lv = decide.NewLiveness(t, now, random)
 }
 
 // answeredLocked reports whether the link came up with this answer.
-func (l *link) answeredLocked(now int64) bool {
-	var b [8]byte
-	l.drawLocked(b[:])
-	lv := &l.lv
+func (l *link) answeredLocked(now int64, packet bool) bool {
+	var random [8]byte
+	l.drawLocked(random[:])
+	l.lv.Answered(now, packet, random)
 	l.lastAnswer.Store(now)
-	lv.clock = now
-	lv.suspectAt, lv.suspectSince, lv.secondAt, lv.deadAt = 0, 0, 0, 0
-	l.waitsLocked(now, b[:])
 	if l.upSince.Load() == 0 {
 		l.upSince.Store(now)
 		close(l.upCh)
@@ -177,100 +61,21 @@ func (l *link) answeredLocked(now int64) bool {
 	return false
 }
 
-// wroteLocked applies the busy rules to a frame that expects an answer. A
-// deadline stands until an answer.
-func (l *link) wroteLocked(w int64) {
-	lv := &l.lv
-	if due := l.dueLocked(w); due != 0 {
-		if w-lv.prev >= lv.spacing {
-			lv.clock = w
-		}
-		if lv.suspectAt == 0 || due < lv.suspectAt {
-			lv.suspectAt = due
-		}
-	}
-	lv.prev = w
-}
-
-// dueLocked returns 0 for a frame that starts no deadline. One that opens a
-// burst is due within S + R, one within a burst within R.
-func (l *link) dueLocked(w int64) int64 {
-	lv := &l.lv
-	switch {
-	case w-lv.clock < lv.spacing:
-		return 0
-	case w-lv.prev >= lv.spacing:
-		return w + lv.spacing + l.responseLocked()
-	}
-	return w + l.responseLocked()
-}
-
 // Only the writer calls beginWriteLocked, before every transport call that can
 // block; endWriteLocked follows once the call returned.
 func (l *link) beginWriteLocked() int64 {
 	w := l.node.now()
-	l.lv.writing = w
+	l.lv.Writing = w
 	l.armLocked(w)
 	return w
 }
 
-func (l *link) endWriteLocked() { l.lv.writing = 0 }
-
-// heldLocked is when the write in progress makes the link suspect if the
-// transport still holds it (0: never): a full send buffer holds it, and the
-// frames queued behind it never reach the busy rules. One begun sooner than S
-// after the clock counts as written S after it.
-func (l *link) heldLocked() int64 {
-	lv := &l.lv
-	if lv.writing == 0 {
-		return 0
-	}
-	if due := l.dueLocked(lv.writing); due != 0 {
-		return due
-	}
-	return lv.clock + lv.spacing + l.responseLocked()
-}
-
-// siblings: the second probe goes to them too.
-func (l *link) suspectLocked(now int64, siblings bool) {
-	t := l.holdLocked()
-	lv := &l.lv
-	lv.suspectSince, lv.siblings, lv.secondSent = now, siblings, false
-	lv.secondAt, lv.deadAt = now+t/2, now+t
-}
-
-func (l *link) nextLocked() int64 {
-	lv := &l.lv
-	if lv.closeAt != 0 {
-		return lv.closeAt
-	}
-	var next int64
-	at := func(t int64) {
-		if t != 0 && (next == 0 || t < next) {
-			next = t
-		}
-	}
-	switch {
-	case l.lastAnswer.Load() == 0:
-		at(l.answerBy())
-		at(lv.nextProbe)
-	case lv.suspectSince != 0:
-		if !lv.secondSent {
-			at(lv.secondAt)
-		}
-		at(lv.deadAt)
-	default:
-		at(lv.suspectAt)
-		at(l.heldLocked())
-		at(lv.idleAt)
-	}
-	return next
-}
+func (l *link) endWriteLocked() { l.lv.Writing = 0 }
 
 // armLocked only ever moves the timer earlier: a deadline that moved later
 // costs one early fire, which sets the timer anew, not a reset per frame.
 func (l *link) armLocked(now int64) {
-	next := l.nextLocked()
+	next := l.lv.Next()
 	if next == 0 || l.armed != 0 && next >= l.armed || l.closed() {
 		return
 	}
@@ -283,69 +88,29 @@ func (l *link) armLocked(now int64) {
 	l.timer.Reset(d)
 }
 
-// actions are done outside the link's lock.
-type actions struct {
-	probe, siblings, notice bool
-	close                   string
-}
-
 func (l *link) fire() {
 	now := l.node.now()
 	l.lmu.Lock()
 	l.armed = 0
-	a := l.checkLocked(now)
+	a := l.lv.Check(now)
 	l.armLocked(now)
 	l.lmu.Unlock()
 	l.act(a, now)
 }
 
-func (l *link) checkLocked(now int64) actions {
-	lv := &l.lv
-	var a actions
-	unanswered := l.lastAnswer.Load() == 0
+// act runs outside the link's lock.
+func (l *link) act(a decide.Actions, now int64) {
 	switch {
-	case lv.closeAt != 0:
-		if now >= lv.closeAt {
-			a.close = lv.closeWhy
-		}
-	case unanswered && now >= l.answerBy():
-		a.close = "no answer within " + time.Duration(l.answerBy()-l.created).String()
-	case unanswered:
-		if now >= lv.nextProbe {
-			lv.nextProbe = now + int64(firstProbeEvery)
-			a.probe = true
-		}
-	case lv.suspectSince != 0:
-		switch {
-		case now >= lv.deadAt:
-			lv.closeAt, lv.closeWhy = now+int64(closeGrace), "no answer within T of turning suspect"
-			a.notice = true
-		case !lv.secondSent && now >= lv.secondAt:
-			lv.secondSent = true
-			a.probe, a.siblings = true, lv.siblings
-		}
-	default:
-		held := l.heldLocked()
-		if lv.suspectAt != 0 && now >= lv.suspectAt || held != 0 && now >= held || now >= lv.idleAt {
-			l.suspectLocked(now, true)
-			a.probe = true
-		}
-	}
-	return a
-}
-
-func (l *link) act(a actions, now int64) {
-	switch {
-	case a.close != "":
-		l.close(a.close, nil)
+	case a.Close != "":
+		l.close(a.Close, nil)
 		return
-	case a.notice:
+	case a.Notice:
 		l.sendNotice()
 	}
-	if a.probe {
+	if a.Probe {
 		l.probe(now)
 	}
-	if a.siblings {
+	if a.Siblings {
 		for _, s := range l.node.siblings(l) {
 			s.nudge(l.node.now(), false)
 		}
@@ -356,22 +121,21 @@ func (l *link) act(a actions, now int64) {
 // probe nudges none of its own.
 func (l *link) nudge(now int64, siblings bool) {
 	l.lmu.Lock()
-	lv := &l.lv
-	if lv.suspectSince != 0 || lv.closeAt != 0 || l.lastAnswer.Load() == 0 {
-		l.lmu.Unlock()
-		return
+	nudged := l.lv.Nudge(now, siblings)
+	if nudged {
+		l.armLocked(now)
 	}
-	l.suspectLocked(now, siblings)
-	l.armLocked(now)
 	l.lmu.Unlock()
-	l.probe(now)
+	if nudged {
+		l.probe(now)
+	}
 }
 
 // Call hint when frames of the link's neighbor, or of a peer it carried,
 // arrive another way.
 func (l *link) hint(now int64) {
 	l.lmu.Lock()
-	silent := now-l.lastIn.Load() >= l.responseLocked()
+	silent := now-l.lastIn.Load() >= l.lv.R()
 	l.lmu.Unlock()
 	if silent {
 		l.nudge(now, true)
@@ -383,32 +147,17 @@ func (l *link) hint(now int64) {
 func (l *link) onFrame(now int64, f []byte, off int, probeSent int64) {
 	l.lmu.Lock()
 	lv := &l.lv
-	answered := probeSent != 0
-	if answered {
-		l.sampleLocked(now - probeSent)
+	if probeSent != 0 {
+		l.rtt.Store(lv.Probed(now, probeSent))
 		l.pace.probedLocked(now-probeSent, now)
-		if probeSent > lv.untoldSince {
-			lv.untoldSince = 0
-		}
 	}
 	seq, ack := binary.BigEndian.Uint32(f[off:]), binary.BigEndian.Uint32(f[off+4:])
-	d := int32(seq - lv.recv)
-	restarted := lv.haveRecv && (d > newFarEnd || d < -newFarEnd)
+	restarted := lv.Read(seq)
 	if restarted {
 		l.asking.answered, l.asking.askedAt = false, 0
 	}
-	if !lv.haveRecv || d > 0 || d < -reorderWindow {
-		lv.recv, lv.haveRecv = seq, true
-	}
-	l.pace.ackedLocked(ack, lv.latest, now, int64(l.node.opts.Response.Max))
-	if l.ackAnswerLocked(ack) {
-		answered = true
-	}
-	idleAt := lv.idleAt
-	up := answered && lv.closeAt == 0 && l.answeredLocked(now)
-	if lv.untoldSince != 0 && f[0] == kindPacket && idleAt > now {
-		lv.idleAt = idleAt
-	}
+	l.pace.ackedLocked(ack, lv.Latest, now, int64(l.node.opts.Response.Max))
+	up := lv.Answers(ack, probeSent != 0) && l.answeredLocked(now, f[0] == kindPacket)
 	l.armLocked(now)
 	ask := l.dueToAskLocked(now)
 	l.lmu.Unlock()
@@ -424,7 +173,7 @@ func (l *link) onFrame(now int64, f []byte, off int, probeSent int64) {
 	}
 }
 
-// The writer closes the link once the notice is out, or closeGrace closes it
+// The writer closes the link once the notice is out, or decide.CloseGrace closes it
 // without.
 func (l *link) sendNotice() {
 	b := getBuf()
@@ -442,9 +191,7 @@ func (l *link) sendNotice() {
 func (l *link) retire(why string) {
 	now := l.node.now()
 	l.lmu.Lock()
-	if l.lv.closeAt == 0 {
-		l.lv.closeAt, l.lv.closeWhy = now+int64(closeGrace), why
-	}
+	l.lv.Retire(now, why)
 	l.armLocked(now)
 	l.lmu.Unlock()
 	l.sendNotice()
@@ -455,12 +202,12 @@ func (l *link) livenessAttrs(now int64) []any {
 	defer l.lmu.Unlock()
 	lv := &l.lv
 	ms := func(d int64) time.Duration { return time.Duration(d).Round(time.Millisecond) }
-	attrs := []any{"burst_spacing", ms(lv.spacing)}
-	if lv.suspectSince != 0 {
-		attrs = append(attrs, "suspect_for", ms(now-lv.suspectSince))
+	attrs := []any{"burst_spacing", ms(lv.Spacing)}
+	if lv.SuspectSince != 0 {
+		attrs = append(attrs, "suspect_for", ms(now-lv.SuspectSince))
 	}
-	if lv.writing != 0 {
-		attrs = append(attrs, "write_blocked", ms(now-lv.writing))
+	if lv.Writing != 0 {
+		attrs = append(attrs, "write_blocked", ms(now-lv.Writing))
 	}
 	return attrs
 }
@@ -468,7 +215,7 @@ func (l *link) livenessAttrs(now int64) []any {
 func (l *link) closeReason() string {
 	l.lmu.Lock()
 	defer l.lmu.Unlock()
-	return l.lv.closeWhy
+	return l.lv.CloseWhy
 }
 
 // siblings are the links a suspect link's second probe also goes to: its

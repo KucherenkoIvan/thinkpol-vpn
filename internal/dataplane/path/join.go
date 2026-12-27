@@ -72,7 +72,7 @@ func (l *link) identity() transport.Identity {
 
 // HangUp closes the links of a machine that asks to join, telling the far end,
 // which connects again and asks again: its answer has changed. It returns once
-// they are closed, within closeGrace.
+// they are closed, within decide.CloseGrace.
 func (n *Node) HangUp(place NodeID) {
 	n.nmu.RLock()
 	nb := n.places[place]
