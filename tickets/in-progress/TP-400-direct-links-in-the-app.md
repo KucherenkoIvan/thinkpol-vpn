@@ -8,8 +8,8 @@ repo: thinkpol-tray
 size: S
 depends_on: [TP-381]
 refs: [docs/design/desktop-client.md#the-desktop-app]
-owner: ""
-branch: ""
+owner: "agent-tp-400"
+branch: "tp-400-direct-links-in-the-app"
 ---
 
 ## Goal
@@ -29,3 +29,4 @@ With a stand-in status that has a link to a device, the window shows the row; wh
 
 ## Log
 - 2026-12-27 created in backlog
+- 2026-12-27 backlog → in-progress — owner: agent-tp-400, branch: tp-400-direct-links-in-the-app (the same name in thinkpol-tray)
