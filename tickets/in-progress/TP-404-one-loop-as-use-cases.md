@@ -28,6 +28,8 @@ A change to connecting is made once. Today `Node.awaitSection` (no place in the 
 - What serves a space on a closed off node (`serverSpaces.run`) stays a loop of its own beside the device's: it has no engine, no kill switch and no member's request, and brings its supervisor to the newest map. It takes a map by the same use case.
 - The status and diagnose stay where they are. The status asks no aggregate: it is put together from what the loop last showed and what the engine says, whose types are the data plane's until TP-386.
 - Plugins: TP-406.
+- What only the node's own goroutine may call (`Begin`, `End`, `TakeMap`, `Retry`) is reachable on the exported `Node`, by the use cases it embeds (go-paranoid). Nothing calls it from elsewhere.
+- A start that fails on a member's Connect sets a retry that then finds nothing to do, 5 s later (go-paranoid).
 
 ## Done when
 There is one loop and one handler for each request, and the second set is gone. The full lab passes, and the agent has fewer lines than before.
