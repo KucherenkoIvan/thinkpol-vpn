@@ -155,7 +155,7 @@ func TestAWorkerForwardsOnlyWithRelayAllowed(t *testing.T) {
 					t.Fatal(err)
 				}
 				a := newRunningNode()
-				dp := workerDataPlane(a.dataPlane(reg, NodeKeys{}, nil), config, slog.New(slog.NewTextHandler(a.log, nil)), worker.NewSeeds(), nil, newP2PLinks(nil))
+				dp := workerDataPlane(a.dataPlane(reg, NodeKeys{}, nil), config, slog.New(slog.NewTextHandler(a.log, nil)), worker.NewSeeds(), nil, testWays())
 				dp.Map, dp.Inbound = m, DirectInbound(reg)
 				a.run(t, dp)
 				startNode(t, reg, c, m)

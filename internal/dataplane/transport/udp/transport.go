@@ -109,7 +109,7 @@ func (t *Transport) Listen(ctx context.Context, cfg transport.ListenConfig, admi
 	if err != nil {
 		return nil, err
 	}
-	return t.ListenOn(pc, admission), nil
+	return t.ListenOn(transport.NewBatchConn(pc), admission), nil
 }
 
 func (t *Transport) ListenPacket(ctx context.Context, cfg transport.ListenConfig) (*net.UDPConn, error) {
@@ -147,8 +147,8 @@ func listenNetwork(ap netip.AddrPort) string {
 
 // ListenOn owns pc from now on. A worker behind a shared listener uses
 // ListenForwarded instead.
-func (t *Transport) ListenOn(pc *net.UDPConn, admission transport.Admission) *Listener {
-	return newListener(t, transport.NewBatchConn(pc), admission.Peers, admission.Camouflage, startedAt(t))
+func (t *Transport) ListenOn(pc transport.BatchConn, admission transport.Admission) *Listener {
+	return newListener(t, pc, admission.Peers, admission.Camouflage, startedAt(t))
 }
 
 func (t *Transport) PacketRouter(peers transport.Peers) transport.PacketRouter {

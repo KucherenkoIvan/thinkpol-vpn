@@ -23,7 +23,6 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/netcfg"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/p2p"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/reality"
 )
 
@@ -168,10 +167,10 @@ func TestTransportsSocketsPerMode(t *testing.T) {
 				if got[i].RoutesAll() != tc.all {
 					t.Errorf("the TUN takes everything: %v, want %v", !tc.all, tc.all)
 				}
-				if got[i].P2P.Listen == nil || got[i].P2P.Control == nil {
-					t.Error("no p2p links, or not kept on the physical network")
+				if (got[i].P2P != nil) != (tc.mode == ModeDevice) {
+					t.Error("a device's p2p links are its own, a server's its workers'")
 				}
-				got[i].RoutesAll, got[i].P2P = nil, p2p.Options{}
+				got[i].RoutesAll, got[i].P2P = nil, nil
 			}
 			if !reflect.DeepEqual(got, []TransportOptions{want}) {
 				t.Errorf("transports asked %+v", got)
@@ -205,10 +204,10 @@ func TestTransportsSocketsPerMode(t *testing.T) {
 			}
 			got := asks.got()
 			for i := range got {
-				if got[i].P2P.Listen == nil || got[i].P2P.Control != nil {
-					t.Error("a worker without p2p links, or with a device's")
+				if got[i].P2P == nil {
+					t.Error("a worker without p2p links")
 				}
-				got[i].P2P = p2p.Options{}
+				got[i].P2P = nil
 			}
 			if !reflect.DeepEqual(got, []TransportOptions{{
 				Options: map[string]json.RawMessage{"reality": json.RawMessage(`{"coalesce":false}`)}}}) {

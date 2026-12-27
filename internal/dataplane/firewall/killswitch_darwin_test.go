@@ -177,10 +177,13 @@ func TestKillSwitchLearnedWays(t *testing.T) {
 	inTunnel := fakeState{"tcp", netip.AddrPortFrom(ownV4, 50000), netip.MustParseAddrPort("203.0.113.7:443"), true}
 	r.pf.set(func(f *fakePF) { f.states = []fakeState{inTunnel} })
 	with := upRules(t)
-	with.Learned = []LearnedWay{{From: 40001, To: netip.MustParseAddrPort("192.0.2.77:50123")}}
+	with.Learned = []LearnedWay{{From: 40001, To: netip.MustParseAddrPort("192.0.2.77:50123")}, {TCP: true, To: netip.MustParseAddrPort("192.0.2.78:443")}}
+	const relay = "pass out quick inet proto tcp from any to 192.0.2.78 port = 443 user root no state"
 	const rule = "pass out quick inet proto udp from any port = 40001 to 192.0.2.77 port = 50123 user root no state"
 	if got := apply(with); strings.Count(got, "192.0.2.77") != 1 || !strings.Contains(got, rule) {
 		t.Errorf("no %q alone for the address in:\n%s", rule, got)
+	} else if !strings.Contains(got, relay) {
+		t.Errorf("no %q in:\n%s", relay, got)
 	}
 	if got := apply(upRules(t)); strings.Contains(got, "192.0.2.77") {
 		t.Errorf("still there once given back:\n%s", got)

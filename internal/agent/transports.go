@@ -1,12 +1,10 @@
 package agent
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"log/slog"
 	"maps"
-	"net"
 	"net/netip"
 	"slices"
 	"syscall"
@@ -29,8 +27,8 @@ type TransportOptions struct {
 	// Options are config.json's options objects by transport name. A name that
 	// isn't the build's is a program's (program.Transport, not attached).
 	Options map[string]json.RawMessage
-	// P2P zero opens no p2p link.
-	P2P p2p.Options
+	// P2P nil is one that opens no way.
+	P2P *p2p.Transport
 	Log *slog.Logger
 }
 
@@ -54,8 +52,8 @@ func physicalControl(network, address string, c syscall.RawConn) error {
 // alone takes a link around it, by whichever interface main has now; a server's
 // listeners are on all of them.
 func Transports(o TransportOptions) (*transport.Registry, error) {
-	if o.P2P.Listen == nil {
-		o.P2P.Listen = func(context.Context) (*net.UDPConn, error) { return nil, errNoP2P }
+	if o.P2P == nil {
+		o.P2P = p2p.New(p2p.Options{})
 	}
 	var control func(network, address string, c syscall.RawConn) error
 	if o.RoutesAll != nil {
@@ -66,7 +64,7 @@ func Transports(o TransportOptions) (*transport.Registry, error) {
 			return physicalControl(network, address, c)
 		}
 	}
-	all := []transport.Transport{udp.New(udp.Options{Control: control}), reality.New(reality.Options{Control: control, NotSentAuto: true, Log: o.Log}), p2p.New(o.P2P)}
+	all := []transport.Transport{udp.New(udp.Options{Control: control}), reality.New(reality.Options{Control: control, NotSentAuto: true, Log: o.Log}), o.P2P}
 	names := slices.Sorted(maps.Keys(o.Options))
 	for _, name := range names {
 		if !slices.ContainsFunc(all, func(t transport.Transport) bool { return t.Name() == name }) {

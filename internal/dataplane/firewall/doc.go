@@ -706,7 +706,7 @@
 //	block return out quick proto { tcp, udp } from any to <thinkpol_killswitch_nodns> port 853
 //	pass out quick from any to <thinkpol_killswitch> no state
 //	pass out quick proto { tcp, udp } from any to <upstream> port <its port> no state (each upstream, connected)
-//	pass out quick inet proto udp from any port <from> to <address> port <its port> user root no state (each of Learned)
+//	pass out quick inet proto udp from any port <from> to <address> port <its port> user root no state (each of Learned; or tcp, or from any port)
 //	pass out quick inet proto udp from any port 68 to any port 67 no state
 //	pass out quick inet6 proto udp from any port 546 to { ff02::1:2, fe80::/10 } port 547 no state
 //	pass out quick inet6 proto ipv6-icmp all icmp6-type { 133, 134, 135, 136, 137 } no state

@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/learned"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/logring"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
@@ -37,7 +38,7 @@ type worker struct {
 	egress         EgressGrant
 	dials          []Dial
 	networks       []netip.Prefix
-	grants         *Grants // the running process's
+	grants         *learned.Grants // the running process's
 	seeds          func() [][]byte
 	pid            int
 	ready          bool

@@ -5,10 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
-	"net"
 	"net/netip"
 	"sync/atomic"
-	"syscall"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/udp"
@@ -17,7 +15,7 @@ import (
 
 const Name = linksettings.P2P
 
-// Request asks the far end for a p2p link. It travels inside the tunnel.
+// Request asks the far end for a p2p link. Nobody but the two ends may read it.
 type Request struct {
 	Secret [32]byte // of this attempt only
 	Addrs  []netip.AddrPort
@@ -27,11 +25,36 @@ type Answer struct {
 	Addrs []netip.AddrPort
 }
 
-// Observer is a server's udp endpoint, at a public address, and how this machine
-// dials it.
-type Observer struct {
-	Address string
-	Config  transport.DialConfig
+// Observer tells a socket how it is seen from outside. The question goes out by the
+// socket itself, because a router gives each socket an address of its own. An Observer
+// is one attempt's.
+type Observer interface {
+	At() netip.AddrPort
+	Question() []byte
+	// Answer reads one; ok is false for any other datagram.
+	Answer(d []byte) (seen netip.AddrPort, ok bool)
+}
+
+// Courier brings a request to the far end and its answer back. peer is the far end's
+// overlay address.
+type Courier interface {
+	// Ready is whether it may reach peer now. It is asked every few seconds.
+	Ready(peer netip.Addr) bool
+	Ask(ctx context.Context, peer netip.Addr, r Request) (Answer, error)
+}
+
+// Router opens a port of the machine's router to everybody.
+type Router interface {
+	// Open returns the outside address of this machine's UDP port, or the zero AddrPort.
+	// The port is open until life ends.
+	Open(ctx, life context.Context, n Network, port uint16) netip.AddrPort
+}
+
+// Memory keeps what a node needs to find the far ends again after a restart. It
+// names their addresses and holds secrets.
+type Memory interface {
+	Load() []byte // nil for nothing
+	Save(b []byte)
 }
 
 // Network is where this machine's physical network leaves it: fields are zero
@@ -42,20 +65,22 @@ type Network struct {
 }
 
 type Options struct {
-	// Listen opens one attempt's socket on the physical network, IPv4.
-	Listen func(ctx context.Context) (*net.UDPConn, error)
+	// Listen opens one attempt's socket on the physical network, IPv4. Port 0 is any.
+	Listen func(ctx context.Context, port uint16) (transport.BatchConn, error)
 	// Network nil is one nothing is known of. One that differs from the last ends
 	// the wait after failures.
 	Network func() Network
-	// Control, if set, keeps the connections to the router on the physical
-	// network.
-	Control func(network, address string, c syscall.RawConn) error
+	// Router nil: no port is opened.
+	Router Router
 	// Observers are asked how they see that socket, which must reach them without
-	// Allow.
-	Observers func() []Observer
-	// Ask brings the request to the far end by the tunnel; peer is its overlay
-	// address. It fails at once, with ErrNoTunnel, where no way there is open yet.
-	Ask func(ctx context.Context, peer netip.Addr, r Request) (Answer, error)
+	// Allow: each group only where the one before it didn't answer.
+	Observers func() [][]Observer
+	// Tunnel is the courier wherever it is ready. Nil: nowhere.
+	Tunnel Courier
+	// Others are tried in turn once Tunnel hasn't been ready for noTunnelFor.
+	Others []Courier
+	// Memory nil: a way that closed is forgotten.
+	Memory Memory
 	// Allow lets the socket on local port from reach these addresses until release
 	// is called. It refuses all or none, and is asked again, for one, when a packet
 	// proves the secret from an address that wasn't on the list.
@@ -63,23 +88,23 @@ type Options struct {
 	Log   *slog.Logger
 }
 
-// ErrNoTunnel is Ask's: an attempt that ends with it doesn't count as failed.
+// ErrNoTunnel ends an attempt that doesn't count as failed: nobody was asked.
 var ErrNoTunnel = errors.New("p2p: no way to the far end is open yet")
 
 type Transport struct {
 	o   Options
 	udp *udp.Transport
-	// Tests have a network of their own: open is o.Listen, mapPort asks the router.
-	open    func(ctx context.Context) (transport.BatchConn, error)
-	mapPort func(ctx context.Context, s *socket, n Network) netip.AddrPort
 
 	listener atomic.Pointer[listener]
 	failures failures
+	memory   memory
 }
 
 var (
 	_ transport.Transport        = (*Transport)(nil)
 	_ transport.LinkMTUDefaulter = (*Transport)(nil)
+	_ transport.SlowDialer       = (*Transport)(nil)
+	_ transport.SelfListening    = (*Transport)(nil)
 )
 
 func New(o Options) *Transport {
@@ -90,14 +115,7 @@ func New(o Options) *Transport {
 		o.Log = slog.New(slog.DiscardHandler)
 	}
 	t := &Transport{o: o, udp: udp.New(udp.Options{})}
-	t.open = func(ctx context.Context) (transport.BatchConn, error) {
-		c, err := o.Listen(ctx)
-		if err != nil {
-			return nil, err
-		}
-		return transport.NewBatchConn(c), nil
-	}
-	t.mapPort = newRouter(o).open
+	t.memory.load(o.Memory)
 	return t
 }
 
@@ -107,6 +125,7 @@ func (t *Transport) Configure(options json.RawMessage) error {
 	return transport.DecodeOptions(options, &struct{}{})
 }
 
+func (t *Transport) SelfListening()                           {}
 func (t *Transport) Network() string                          { return t.udp.Network() }
 func (t *Transport) Dialer() transport.Dialer                 { return t }
 func (t *Transport) DefaultTiming() transport.Timing          { return t.udp.DefaultTiming() }

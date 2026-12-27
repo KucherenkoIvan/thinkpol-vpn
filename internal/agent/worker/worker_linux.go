@@ -61,6 +61,8 @@ func Run(ctx context.Context, space netmap.SpaceID, serve Serve) error {
 	seeds := NewSeeds()
 	asks := &p2pAsks{control: control, waiting: map[uint64]chan string{}}
 	ch.p2p = asks.answered
+	kept := &Kept{save: func(b []byte) { _ = control.Send(ipc.Message{Kind: ipc.KindKept, Payload: b}) }} // lost with the supervisor
+	ch.kept = kept.set
 	go readControl(control, shared, ch, seeds, cancel)
 	go readData(data, shared, cancel)
 
@@ -77,6 +79,7 @@ func Run(ctx context.Context, space netmap.SpaceID, serve Serve) error {
 		Report:         func(b []byte) error { return control.Send(ipc.Message{Kind: ipc.KindReport, Payload: b}) },
 		HandMap:        func(envelope []byte) error { return handMap(control, envelope) },
 		AllowP2P:       asks.allow,
+		Kept:           kept,
 		Programs:       ch.programs,
 		Seeds:          seeds,
 	})
@@ -113,6 +116,12 @@ func connFromFD(fd int, name string) (*ipc.Conn, error) {
 	return conn, nil
 }
 
+func (k *Kept) set(b []byte) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	k.b = b
+}
+
 type channels struct {
 	config    chan []byte
 	listeners chan []SharedListener
@@ -120,6 +129,7 @@ type channels struct {
 	reports   chan struct{}
 	programs  chan Program
 	p2p       func(ipc.P2P)
+	kept      func([]byte)
 }
 
 // latest replaces a pending value the serve loop hasn't taken. Only the
@@ -210,11 +220,10 @@ func deliver(m ipc.Message, control *ipc.Conn, shared *sharedListeners, ch chann
 		return deliverProgram(m, ch.programs)
 	case ipc.KindP2P:
 		m.CloseFiles()
-		d, err := ipc.DecodeP2P(m)
-		if err != nil {
-			return fmt.Errorf("worker: %w", err)
-		}
-		ch.p2p(d)
+		return deliverP2P(m, ch.p2p)
+	case ipc.KindKept:
+		m.CloseFiles()
+		ch.kept(m.Payload)
 	case ipc.KindReport:
 		m.CloseFiles()
 		latest(ch.reports, struct{}{})
@@ -249,6 +258,15 @@ func answerListeners(control *ipc.Conn, known []SharedListener) error {
 	if err != nil {
 		return fmt.Errorf("worker: %w", err)
 	}
+	return nil
+}
+
+func deliverP2P(m ipc.Message, to func(ipc.P2P)) error {
+	d, err := ipc.DecodeP2P(m)
+	if err != nil {
+		return fmt.Errorf("worker: %w", err)
+	}
+	to(d)
 	return nil
 }
 

@@ -4,6 +4,8 @@ import (
 	"net/netip"
 	"slices"
 	"testing"
+
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/learned"
 )
 
 // Public destinations pass the egress: only private, link-local and
@@ -86,7 +88,7 @@ func TestEgressNotWorthAllowing(t *testing.T) {
 // a blocked prefix (the metadata service's around it included) fails
 // this test.
 func TestEgressNotWorthAllowingStaysInsideTheBlockedRanges(t *testing.T) {
-	for _, p := range egressNotWorthAllowing {
+	for _, p := range learned.Never {
 		if inside := slices.ContainsFunc(egressBlocked, func(b netip.Prefix) bool { return b.Bits() <= p.Bits() && b.Contains(p.Addr()) }); !inside {
 			t.Errorf("%s is not inside egressBlocked", p)
 		}
