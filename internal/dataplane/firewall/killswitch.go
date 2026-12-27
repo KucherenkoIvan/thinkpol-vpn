@@ -31,7 +31,8 @@ type KillSwitchRules struct {
 	// Upstreams are the direct DNS upstreams, for macOS: Linux has the mark, and
 	// Windows lets all of thinkpol out.
 	Upstreams []netip.AddrPort
-	// Learned are the p2p links, and who helps to find them, for macOS, as Upstreams
+	// Learned are the p2p links' ways, and those to the map's STUN servers and Nostr
+	// relays, for macOS, as Upstreams
 	// are.
 	Learned []LearnedWay
 	// NoDNS are destinations DNS (UDP and TCP ports 53 and 853) is refused to

@@ -42,13 +42,15 @@
 //     its router goes on letting it in. This finds each other as long as neither end's
 //     outside address changed; the dialing end's may, where the other's router lets
 //     strangers in.
-//   - once there has been no tunnel for 15 seconds, the other couriers. A Dial in the
+//   - once there has been no tunnel for 15 seconds on this network, the other couriers. A Dial in the
 //     second half of that time waits for its end. They take longer, so Dial may last 30
 //     seconds then ([Transport.DialTimeout]).
 //
-// Both ends' last ways are in [Options].Memory, so a restart doesn't end them. A day
-// after a way closed it is forgotten; the listening end forgets it as soon as the peer
-// has no p2p link in the map.
+// Both ends' last ways are in [Options].Memory, so a restart doesn't end them. A way is
+// used for a day after its link closed; the dialing end counts from its next Dial. The
+// listening end forgets it then, or as soon as the peer has no p2p link in the map. The
+// dialing end forgets it at the first Dial after that day, or with the next change or
+// start: a node that doesn't dial keeps it longer.
 // The secret stays the same on a remembered way, as it does for a link's life: udp
 // seals every packet afresh, and refuses replays from before a restart.
 //

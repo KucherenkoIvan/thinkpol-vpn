@@ -14,8 +14,8 @@ import (
 type Outside struct {
 	// STUN servers tell a node its outside address.
 	STUN []netip.AddrPort
-	// Relays pass on the nodes' sealed notes. All sections have them in one order.
-	Relays []NostrRelay
+	// NostrRelays pass on the nodes' sealed notes. All sections have them in one order.
+	NostrRelays []NostrRelay
 }
 
 type NostrRelay struct {
@@ -28,8 +28,8 @@ type NostrRelay struct {
 const maxOutside = 16
 
 func (o Outside) validate() error {
-	if len(o.STUN) > maxOutside || len(o.Relays) > maxOutside {
-		return fmt.Errorf("%d STUN servers and %d relays, at most %d of each", len(o.STUN), len(o.Relays), maxOutside)
+	if len(o.STUN) > maxOutside || len(o.NostrRelays) > maxOutside {
+		return fmt.Errorf("%d STUN servers and %d Nostr relays, at most %d of each", len(o.STUN), len(o.NostrRelays), maxOutside)
 	}
 	seen := map[any]bool{}
 	for _, a := range o.STUN {
@@ -41,12 +41,12 @@ func (o Outside) validate() error {
 		}
 		seen[a] = true
 	}
-	for _, r := range o.Relays {
-		if err := errors.Join(CheckRelayURL(r.URL), checkOutside(r.Address)); err != nil {
-			return fmt.Errorf("relay: %w", err)
+	for _, r := range o.NostrRelays {
+		if err := errors.Join(CheckNostrURL(r.URL), checkOutside(r.Address)); err != nil {
+			return fmt.Errorf("Nostr relay: %w", err)
 		}
 		if seen[r.URL] {
-			return fmt.Errorf("relay %s listed twice", r.URL)
+			return fmt.Errorf("Nostr relay %s listed twice", r.URL)
 		}
 		seen[r.URL] = true
 	}
@@ -60,13 +60,13 @@ func checkOutside(a netip.AddrPort) error {
 	return nil
 }
 
-func CheckRelayURL(s string) error {
+func CheckNostrURL(s string) error {
 	u, err := url.Parse(s)
 	if err != nil {
 		return err
 	}
 	if u.Scheme != "wss" || u.Hostname() == "" || u.User != nil || u.Fragment != "" || len(s) > 256 {
-		return fmt.Errorf("%q is not a relay's address, like wss://relay.example.net", s)
+		return fmt.Errorf("%q is not a Nostr relay's address, like wss://relay.example.net", s)
 	}
 	return nil
 }
@@ -75,7 +75,7 @@ func outsideToProto(o Outside, pb *netmapv1.Section) {
 	for _, a := range o.STUN {
 		pb.StunServers = append(pb.StunServers, AddrPortString(a))
 	}
-	for _, r := range o.Relays {
+	for _, r := range o.NostrRelays {
 		pb.NostrRelays = append(pb.NostrRelays, &netmapv1.NostrRelay{Url: r.URL, Address: AddrPortString(r.Address)})
 	}
 }
@@ -91,9 +91,9 @@ func outsideFromProto(pb *netmapv1.Section) (o Outside, err error) {
 	for _, r := range pb.GetNostrRelays() {
 		a, err := parseAddrPort(r.GetAddress())
 		if err != nil {
-			return o, fmt.Errorf("relay: %w", err)
+			return o, fmt.Errorf("Nostr relay: %w", err)
 		}
-		o.Relays = append(o.Relays, NostrRelay{URL: r.GetUrl(), Address: a})
+		o.NostrRelays = append(o.NostrRelays, NostrRelay{URL: r.GetUrl(), Address: a})
 	}
 	return o, nil
 }

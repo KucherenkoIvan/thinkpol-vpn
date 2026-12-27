@@ -75,7 +75,7 @@ type Options struct {
 	// Observers are asked how they see that socket, which must reach them without
 	// Allow: each group only where the one before it didn't answer.
 	Observers func() [][]Observer
-	// Tunnel is the courier wherever it is ready.
+	// Tunnel is the courier wherever it is ready. Nil: nowhere.
 	Tunnel Courier
 	// Others are tried in turn once Tunnel hasn't been ready for noTunnelFor.
 	Others []Courier

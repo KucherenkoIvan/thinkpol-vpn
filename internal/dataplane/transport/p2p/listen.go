@@ -359,6 +359,9 @@ func (l *listener) awaitAgain(in *inbound, from transport.Identity, r remembered
 		if link, _, err := in.udp.Accept(ctx); err == nil {
 			return link.(udpLink), nil
 		}
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			l.t.memory.taken(from) // forgets it
+		}
 		l.mu.Lock()
 		_, ok = l.linkOf(from)
 		l.mu.Unlock()

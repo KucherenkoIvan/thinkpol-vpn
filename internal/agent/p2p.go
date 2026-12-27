@@ -39,7 +39,7 @@ type p2pLinks struct {
 	transport *p2p.Transport
 	options   p2p.Options // the transport's
 	meeting   *meeting.Meeting
-	// dial reaches the relays by the physical network.
+	// dial reaches the Nostr relays by the physical network.
 	dial func(ctx context.Context, network, address string) (net.Conn, error)
 	// opened is nil where nothing but the transport itself keeps to what is allowed:
 	// a worker, whose supervisor does, and a device but on macOS (deviceP2PLinks).
@@ -59,7 +59,10 @@ type p2pPlan struct {
 	handshakes func() map[netmap.NodeID]time.Time
 }
 
-var errNoP2P = errors.New("agent: no p2p links here")
+var (
+	errNoP2P  = errors.New("agent: no p2p links here")
+	errLinked = errors.New("agent: the peer has a link here already")
+)
 
 type socketControl = func(network, address string, c syscall.RawConn) error
 
@@ -69,7 +72,7 @@ func newP2PLinks(own netmap.WireGuardPrivateKey, control socketControl, o p2p.Op
 		o.Log = slog.New(slog.DiscardHandler)
 	}
 	d := &p2pLinks{dial: (&net.Dialer{Control: control}).DialContext}
-	d.meeting = meeting.New(own, d.meetingPlan, d.answer, o.Log)
+	d.meeting = meeting.New(own, d.meetingPlan, d.answerNote, o.Log)
 	if o.Listen == nil {
 		o.Listen = func(ctx context.Context, port uint16) (transport.BatchConn, error) {
 			c, err := listenUDP(ctx, control, port)
@@ -201,7 +204,7 @@ func outsideOf(s netmap.Section) (o netmap.Outside) {
 		})
 	}
 	o.STUN = slices.DeleteFunc(slices.Clone(s.Outside.STUN), byExit)
-	o.Relays = slices.DeleteFunc(slices.Clone(s.Outside.Relays), func(r netmap.NostrRelay) bool { return byExit(r.Address) })
+	o.NostrRelays = slices.DeleteFunc(slices.Clone(s.Outside.NostrRelays), func(r netmap.NostrRelay) bool { return byExit(r.Address) })
 	return o
 }
 
@@ -240,7 +243,7 @@ func (d *p2pLinks) meetingPlan() meeting.Plan {
 	if p == nil {
 		return meeting.Plan{}
 	}
-	return meeting.Plan{Boards: d.boards(p.outside.Relays), Peers: p.peers(func(id netmap.NodeID) bool {
+	return meeting.Plan{Boards: d.boards(p.outside.NostrRelays), Peers: p.peers(func(id netmap.NodeID) bool {
 		return slices.ContainsFunc(p.section.Links, func(l netmap.Link) bool { return l.Peer == id && hasP2P(l) })
 	})}
 }
@@ -312,12 +315,12 @@ func (d *p2pLinks) listenWhileMissing(ctx context.Context) {
 		case now = <-tick.C:
 		}
 		var want place
-		if p := d.plan(); p != nil && len(p.outside.Relays) > 0 {
+		if p := d.plan(); p != nil && len(p.outside.NostrRelays) > 0 {
 			if p.missing(now) {
 				missed = now
 			}
 			if !missed.IsZero() && now.Sub(missed) < missingFor {
-				want = place{p.outside.Relays, p.peers(p.links)}
+				want = place{p.outside.NostrRelays, p.peers(p.links)}
 			}
 		}
 		if reflect.DeepEqual(want, at) {
@@ -370,7 +373,7 @@ func (d *p2pLinks) outsideWays() (out []firewall.LearnedWay) {
 	for _, a := range p.outside.STUN {
 		out = append(out, firewall.LearnedWay{To: a})
 	}
-	for _, r := range p.outside.Relays {
+	for _, r := range p.outside.NostrRelays {
 		if w := (firewall.LearnedWay{TCP: true, To: r.Address}); !slices.Contains(out, w) {
 			out = append(out, w)
 		}
@@ -412,7 +415,7 @@ func (u usableOnly) Ask(ctx context.Context, peer netip.Addr, r p2p.Request) (p2
 	return a, err
 }
 
-// answer is blobs.Options' AnswerP2P, and the meeting place's.
+// answer is blobs.Options' AnswerP2P.
 func (d *p2pLinks) answer(ctx context.Context, from netmap.NodeID, r p2p.Request) (p2p.Answer, error) {
 	p := d.plan()
 	if p == nil {
@@ -423,6 +426,15 @@ func (d *p2pLinks) answer(ctx context.Context, from netmap.NodeID, r p2p.Request
 		return p2p.Answer{}, err
 	}
 	return d.transport.Answer(ctx, transport.Identity{Space: p.space, Node: transport.NodeID(from)}, r)
+}
+
+// answerNote is the meeting place's answer. A note may come minutes late, and must not
+// close the link that opened meanwhile.
+func (d *p2pLinks) answerNote(ctx context.Context, from netmap.NodeID, r p2p.Request) (p2p.Answer, error) {
+	if p := d.plan(); p != nil && p.tunnel.LinkUp(from) {
+		return p2p.Answer{}, errLinked
+	}
+	return d.answer(ctx, from, r)
 }
 
 // listener is the one that takes the peers' p2p links, if the map has any. Nothing

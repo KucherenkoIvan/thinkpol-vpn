@@ -48,8 +48,8 @@ func TestBuildRejectsInvalidContents(t *testing.T) {
 
 	relay := func(mutate func(r *NostrRelay)) func(*Contents) {
 		return device(func(s *Section) {
-			s.Outside.Relays = slices.Clone(s.Outside.Relays)
-			mutate(&s.Outside.Relays[0])
+			s.Outside.NostrRelays = slices.Clone(s.Outside.NostrRelays)
+			mutate(&s.Outside.NostrRelays[0])
 		})
 	}
 	stun := func(servers ...string) func(*Contents) {
@@ -351,7 +351,7 @@ func TestBuildRejectsInvalidContents(t *testing.T) {
 		{"a relay without TLS", relay(func(r *NostrRelay) { r.URL = "ws://relay.example.net" })},
 		{"a relay without a host", relay(func(r *NostrRelay) { r.URL = "wss://:443" })},
 		{"a relay without an address", relay(func(r *NostrRelay) { r.Address = netip.AddrPort{} })},
-		{"a relay twice", device(func(s *Section) { s.Outside.Relays = slices.Repeat(s.Outside.Relays, 2) })},
+		{"a Nostr relay twice", device(func(s *Section) { s.Outside.NostrRelays = slices.Repeat(s.Outside.NostrRelays, 2) })},
 		{"a STUN server without a port", stun("203.0.113.200:0")},
 		{"a STUN server on IPv6", stun("[2001:db8::1]:3478")},
 		{"a STUN server twice", stun("203.0.113.200:3478", "203.0.113.200:3478")},

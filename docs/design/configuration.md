@@ -21,7 +21,7 @@ Each is wiped for its own reason, and wiping one never touches another.
 | Kind | Files | Linux | macOS | Written by | Wiping it means |
 |---|---|---|---|---|---|
 | Config | `config.json` | `/etc/thinkpol/` | `/private/etc/thinkpol/` | the operator: by hand, `config init`, `plugin add` or `remove`, or `service install`; the agent only as it joins a space by a link and finds none | no start until there is a new one |
-| Space | `node.key`, `space.pub`, `map.bin`, a server's `seeds/`, and `p2p.json`: how p2p links were last reached, a day at most, the node's own to write | `/var/lib/thinkpol/space/` | `/private/var/lib/thinkpol/space/` | whoever provisions the node, or the service as it [joins by a link](control-plane.md#a-device-joins-by-a-link) | leaving the space |
+| Space | `node.key`, `space.pub`, `map.bin`, a server's `seeds/`, and `p2p.json`: how p2p links were last reached, used for a day, the node's own to write | `/var/lib/thinkpol/space/` | `/private/var/lib/thinkpol/space/` | whoever provisions the node, or the service as it [joins by a link](control-plane.md#a-device-joins-by-a-link) | leaving the space |
 | Preferences | `preferences.pb` | `/var/lib/thinkpol/` | `/private/var/lib/thinkpol/` | the service | every choice back to its default |
 | Cache, a device's only | `blobs/` | `/var/cache/thinkpol/` | `/private/var/db/thinkpol-cache/` | the agent | nothing: fetched again from peers |
 

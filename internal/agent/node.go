@@ -1092,7 +1092,7 @@ func dials(section netmap.Section, reg *transport.Registry, exitInterface bool) 
 	for _, a := range outside.STUN {
 		out = append(out, supervisor.Dial{Address: a, Network: "udp"})
 	}
-	for _, r := range outside.Relays {
+	for _, r := range outside.NostrRelays {
 		if d := (supervisor.Dial{Address: r.Address, Network: "tcp"}); !slices.Contains(out, d) {
 			out = append(out, d)
 		}

@@ -477,6 +477,27 @@ func TestNamesOfTheDayBeforeAndAfterAreHeard(t *testing.T) {
 	}
 }
 
+// Who reads along can't tell which of one day's names is which of the next's by their
+// places in the list.
+func TestThePlaceOfANameSaysNothing(t *testing.T) {
+	l := &listening{}
+	b := newNode(100)
+	for i := range 9 {
+		p := newNode(byte(i))
+		k, err := requestKeys(b.own, p.Key, p.Key, b.Key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		l.peers = append(l.peers, listened{p.Peer, k})
+	}
+	noon := time.Date(2030, 1, 2, 12, 0, 0, 0, time.UTC)
+	names := l.names(noon)
+	slices.Reverse(l.peers)
+	if !slices.Equal(names, l.names(noon)) {
+		t.Error("the names are in the peers' order")
+	}
+}
+
 // A node without the internet for a day costs little.
 func TestListeningWithoutAnyBoardSlowsDown(t *testing.T) {
 	bs := boards(6)

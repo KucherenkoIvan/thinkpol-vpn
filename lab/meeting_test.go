@@ -17,7 +17,7 @@ import (
 // TestNodesMeetWithoutTheirServers: device-a and server-2, each behind a home router
 // (homes), with the relay between them gone.
 //
-//   - device-a moves behind another router. By a relay for notes and a STUN server on the
+//   - device-a moves behind another router. By a Nostr relay and a STUN server on the
 //     internet node they find each other within half a minute, and device-a reaches what
 //     is behind server-2.
 //   - Those gone too, and both nodes restarted: neither moved, so the last way is
@@ -55,7 +55,7 @@ func TestNodesMeetWithoutTheirServers(t *testing.T) {
 		{"socat", "-u", fmt.Sprintf("TCP:%v:443,connect-timeout=2,%s", site, past), "OPEN:/dev/null"},
 	} {
 		if _, err := execResult(dev, 10*time.Second, args...); err == nil && args[0] == "socat" {
-			t.Error("another program reached the relay past the kill switch")
+			t.Error("another program reached the Nostr relay past the kill switch")
 		}
 	}
 
@@ -80,7 +80,7 @@ func TestNodesMeetWithoutTheirServers(t *testing.T) {
 }
 
 // TestNobodyOutsideTheSpaceIsAsked: the same loss in a space without the two keys, which
-// ends the connection: not one packet goes to the relay for notes or the STUN server.
+// ends the connection: not one packet goes to the Nostr relay or the STUN server.
 func TestNobodyOutsideTheSpaceIsAsked(t *testing.T) {
 	t.Parallel()
 	l := homes(t, false)

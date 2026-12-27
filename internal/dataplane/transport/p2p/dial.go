@@ -46,7 +46,7 @@ func (t *Transport) Dial(ctx context.Context, endpoint string, cfg transport.Dia
 	peer, _ := linksettings.ParseP2PDial(endpoint, cfg.Credential, cfg.Settings) // checked
 	n := t.o.Network()
 	err := ErrNoTunnel
-	for _, w := range t.ways(peer) {
+	for _, w := range t.ways(peer, n) {
 		at := attempt{peer, w.name}
 		if left := t.failures.wait(at, n); left > 0 {
 			err = fmt.Errorf("p2p: no way opened by %s the last time: not tried for another %v", w.name, left.Round(time.Second))
@@ -74,9 +74,10 @@ type way struct {
 }
 
 // ways are those to find peer by now, in order.
-func (t *Transport) ways(peer netip.Addr) []way {
-	if t.o.Tunnel.Ready(peer) {
-		t.failures.tunnel(peer, true)
+func (t *Transport) ways(peer netip.Addr, n Network) []way {
+	_, remembered := t.memory.dialed(peer) // its day begins, with a tunnel too
+	if t.hasTunnel(peer) {
+		t.failures.tunnel(peer, n, true)
 		return []way{{"the tunnel", func(ctx context.Context, peer netip.Addr, cfg transport.DialConfig) (transport.Link, error) {
 			ctx, cancel := context.WithTimeout(ctx, tunnelFor)
 			defer cancel()
@@ -84,10 +85,10 @@ func (t *Transport) ways(peer netip.Addr) []way {
 		}}}
 	}
 	var out []way
-	if _, ok := t.memory.dialed(peer); ok {
+	if remembered {
 		out = append(out, way{"the last way", t.again})
 	}
-	left := func() time.Duration { return noTunnelFor - t.failures.tunnel(peer, false) }
+	left := func() time.Duration { return noTunnelFor - t.failures.tunnel(peer, n, false) }
 	if left() > nearly {
 		return out
 	}
@@ -99,7 +100,7 @@ func (t *Transport) ways(peer netip.Addr) []way {
 				case <-ctx.Done():
 					return nil, ctx.Err()
 				}
-				if t.o.Tunnel.Ready(peer) {
+				if t.hasTunnel(peer) {
 					return nil, fmt.Errorf("%w a moment ago, and now there is", ErrNoTunnel)
 				}
 				return t.askBy(ctx, c, peer, cfg)
@@ -107,6 +108,10 @@ func (t *Transport) ways(peer netip.Addr) []way {
 		}
 	}
 	return out
+}
+
+func (t *Transport) hasTunnel(peer netip.Addr) bool {
+	return t.o.Tunnel != nil && t.o.Tunnel.Ready(peer)
 }
 
 // askBy has the far end asked by c for a new way.
@@ -138,12 +143,7 @@ func (t *Transport) again(ctx context.Context, peer netip.Addr, cfg transport.Di
 	if err != nil {
 		return nil, err
 	}
-	l, err := t.find(ctx, d, peer, []netip.AddrPort{r.Far}, cfg)
-	if err != nil && r.Gone.IsZero() {
-		r.Gone = time.Now()
-		t.memory.setDialed(peer, r)
-	}
-	return l, err
+	return t.find(ctx, d, peer, []netip.AddrPort{r.Far}, cfg)
 }
 
 func (t *Transport) startDialing(ctx context.Context, secret []byte, port uint16) (*dialing, error) {
@@ -252,7 +252,12 @@ const (
 type failures struct {
 	mu       sync.Mutex
 	of       map[attempt]failure
-	noTunnel map[netip.Addr]time.Time // since when
+	noTunnel map[netip.Addr]noTunnel
+}
+
+type noTunnel struct {
+	n     Network
+	since time.Time
 }
 
 // attempt is at a peer by one of the ways: another may work where this one fails.
@@ -296,21 +301,22 @@ func (f *failures) clear(peer netip.Addr) {
 	delete(f.noTunnel, peer)
 }
 
-// tunnel notes whether there is one, and returns for how long there has been none.
-func (f *failures) tunnel(peer netip.Addr, ready bool) time.Duration {
+// tunnel notes whether there is one, and returns for how long there has been none on
+// this network.
+func (f *failures) tunnel(peer netip.Addr, n Network, ready bool) time.Duration {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if ready {
 		delete(f.noTunnel, peer)
 		return 0
 	}
-	since, ok := f.noTunnel[peer]
-	if !ok {
+	last, ok := f.noTunnel[peer]
+	if !ok || last.n != n {
 		if f.noTunnel == nil {
-			f.noTunnel = map[netip.Addr]time.Time{}
+			f.noTunnel = map[netip.Addr]noTunnel{}
 		}
-		since = time.Now()
-		f.noTunnel[peer] = since
+		last = noTunnel{n, time.Now()}
+		f.noTunnel[peer] = last
 	}
-	return time.Since(since)
+	return time.Since(last.since)
 }

@@ -163,7 +163,8 @@ func (l *listening) at(b Board) error {
 	}
 }
 
-// names are the peers' requests' for every clock within transport.MaxClockSkew of now.
+// names are the peers' requests' for every clock within transport.MaxClockSkew of now,
+// sorted: the peers' own order, the same each day, would tie one day's names to the next's.
 func (l *listening) names(now time.Time) (names []string) {
 	for _, at := range []time.Time{now.Add(-transport.MaxClockSkew), now.Add(transport.MaxClockSkew)} {
 		for _, p := range l.peers {
@@ -172,6 +173,7 @@ func (l *listening) names(now time.Time) (names []string) {
 			}
 		}
 	}
+	slices.Sort(names)
 	return names
 }
 

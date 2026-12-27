@@ -1,8 +1,10 @@
 package p2p
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"net/netip"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -141,16 +143,59 @@ func TestTheLastWayIsForgotten(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				w, _, b, l, _, db := apart(t)
+				if len(b.memory.Taken) != 1 {
+					t.Fatalf("remembered: %v", b.memory.Taken)
+				}
 				change(b)
 				w.nothingLeft(1, b)
 				_ = l.Close()
-				b.restart(db)
-				if len(b.memory.Taken) != 0 {
-					t.Errorf("still remembered: %v", b.memory.Taken)
+				if len(b.memory.Taken) != 0 || bytes.Contains(db.Load(), []byte("secret")) {
+					t.Errorf("still remembered: %v, on disk %s", b.memory.Taken, db.Load())
 				}
 			})
 		})
 	}
+}
+
+// The day of a way whose link closed without a word begins when either end notices, also
+// where a tunnel makes the last way needless.
+func TestTheLastWaysDayBeginsWithTheNextDial(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		_, a, b, l, da, _ := apart(t)
+		a.far, b.refuse = b, true
+		_, _ = a.dial(context.Background())
+		bubble.Pass(rememberFor)
+		a.far = nil
+		before := len(a.conns)
+		if _, err := a.dial(context.Background()); !errors.Is(err, ErrNoTunnel) {
+			t.Error("tried after a day:", err)
+		}
+		if n := len(a.conns) - before; n != 0 || bytes.Contains(da.Load(), []byte("secret")) {
+			t.Errorf("%d attempts after a day; on disk %s", n, da.Load())
+		}
+		_ = l.Close()
+	})
+}
+
+// The listener closes with the link on it, as when a device disconnects, and the
+// process goes on.
+func TestTheLastWayOutlivesTheListener(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		_, a, b, l, _, _ := apart(t)
+		la, err := a.dial(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = carries(t, la, l, a.id)
+		_, _ = la.Close(), l.Close()
+		l = b.listen(t)
+		bubble.Pass(time.Hour)
+		if la, err = a.dial(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		lb := carries(t, la, l, a.id)
+		_, _, _ = la.Close(), lb.Close(), l.Close()
+	})
 }
 
 func TestTheDialingEndGivesTheLastWayUp(t *testing.T) {
@@ -216,6 +261,12 @@ func TestAnotherCourierIsAskedOnceTheTunnelIsLongGone(t *testing.T) {
 		bubble.Pass(time.Hour)
 		if _, err := dial(); !errors.Is(err, ErrNoTunnel) {
 			t.Error("asked at once the next time:", err)
+		}
+		// A machine that was offline gives the tunnel its time on the new network.
+		bubble.Pass(noTunnelFor)
+		a.network.Local = netip.MustParseAddr("192.168.7.2")
+		if _, err := dial(); !errors.Is(err, ErrNoTunnel) || asked != 1 {
+			t.Errorf("asked at once on another network: %v, %d times", err, asked)
 		}
 		bubble.Pass(14 * time.Second)
 		a.far, b.refuse = b, true

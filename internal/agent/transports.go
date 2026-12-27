@@ -1,7 +1,6 @@
 package agent
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -18,7 +17,6 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/program"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/reality"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/udp"
-	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
 type TransportOptions struct {
@@ -55,9 +53,7 @@ func physicalControl(network, address string, c syscall.RawConn) error {
 // listeners are on all of them.
 func Transports(o TransportOptions) (*transport.Registry, error) {
 	if o.P2P == nil {
-		o.P2P = newP2PLinks(netmap.WireGuardPrivateKey{}, nil, p2p.Options{Listen: func(context.Context, uint16) (transport.BatchConn, error) {
-			return nil, errNoP2P
-		}}).transport
+		o.P2P = p2p.New(p2p.Options{})
 	}
 	var control func(network, address string, c syscall.RawConn) error
 	if o.RoutesAll != nil {

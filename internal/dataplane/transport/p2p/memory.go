@@ -18,7 +18,7 @@ type remembered struct {
 	Secret []byte         `json:"secret"`
 	Port   uint16         `json:"port"` // of this end's socket
 	Far    netip.AddrPort `json:"far"`
-	// Gone is when it closed, or failed first since; zero while a link is on it.
+	// Gone is when it was first seen closed; zero while a link is on it.
 	Gone time.Time `json:"gone,omitzero"`
 }
 
@@ -74,11 +74,22 @@ func (m *memory) save() {
 	}
 }
 
+// get is of a way that no link is on: its day begins, if it hasn't. Once that is over
+// it is forgotten.
 func (m *memory) get(of *map[string]remembered, key string) (remembered, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	r, ok := (*of)[key]
-	return r, ok && !r.over()
+	switch {
+	case ok && r.Gone.IsZero():
+		r.Gone = time.Now()
+		(*of)[key] = r
+		m.save()
+	case ok && r.over():
+		m.save()
+		return remembered{}, false
+	}
+	return r, ok
 }
 
 // set with the zero remembered forgets.

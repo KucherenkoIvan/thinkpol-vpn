@@ -225,7 +225,7 @@
 // leave from another port. A grant ends when the worker gives it back, stops or dies,
 // and its flows with it.
 //
-// What a worker's p2p links remember, for a day and past a restart, it can't write
+// What a worker's p2p links remember past a restart it can't write
 // itself: it sends that ([ipc.KindKept]), at most 64 KiB, and gets it back before its
 // first Config. [Options.Keep] stores it, at most once a second. Only the node's own
 // space has this.

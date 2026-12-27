@@ -20,7 +20,7 @@ import (
 //	  node.key        its id and private keys
 //	  space.pub       the space's public keys: what every map is verified against
 //	  map.bin         the latest map: only the node's own section is readable
-//	  p2p.json        how p2p links were last reached, a day at most (P2PFile)
+//	  p2p.json        how p2p links were last reached, used for a day (P2PFile)
 //	  seeds/          a server's lists as provisioned, named as the cache's
 //	<data>/preferences.pb  the member's choices on a device (PreferencesFile)
 //	<data>/join.json       a link this machine joins its space by, until it has (JoinFile)

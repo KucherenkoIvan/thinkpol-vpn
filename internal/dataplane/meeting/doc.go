@@ -23,12 +23,17 @@
 //
 //   - It sees that these are thinkpol's notes: their kind and length say so.
 //   - It learns which addresses left and read notes, when, and that two of them belong
-//     together. One node's notes to one other have the same name for a day; nothing
-//     ties one day's to the next but the address they come from.
+//     together. One node's notes to one other have the same name for a day. A node
+//     that listens asks for the names of all its peers, and around midnight for those of
+//     two days, on one connection. That ties the names to it, also from day to day, and
+//     so does its address. With one peer both days' names are that peer's; with several
+//     it stays open which is whose.
 //   - It can't read a note or make one up. One that doesn't open is ignored, and so is
 //     a request older than transport.MaxClockSkew, from before the process started, or
-//     no newer than the last one taken from the same node. So a note given twice, or
-//     late, opens nothing and closes no way that is open.
+//     no newer than the last one taken from the same node. So a note given twice opens
+//     nothing. One that comes late, or just after a restart as RR34 has it, is answered
+//     only while the node that wrote it has no link here (package agent), and then costs
+//     an attempt.
 //   - It can lose notes, or bury them under others with the same name: the nodes
 //     then find each other later or not at all.
 //   - Who has recorded notes and later gets one of the two WireGuard keys can read them:

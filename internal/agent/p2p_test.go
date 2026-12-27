@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net"
 	"net/netip"
@@ -103,7 +104,7 @@ func p2pSection(dials bool) netmap.Section {
 		Node: netmap.NodeSettings{IPv4Network: netip.MustParsePrefix("10.213.77.0/24")},
 		Peers: []netmap.Peer{{ID: b, WireGuardKey: netmap.GenerateWireGuardKey().Public(), Addresses: []netip.Addr{netip.MustParseAddr("10.213.77.2")},
 			Paths: []netmap.Path{{FirstHop: b}, {FirstHop: netmap.NodeID{1}}}}},
-		Outside: netmap.Outside{STUN: []netip.AddrPort{testSTUN}, Relays: []netmap.NostrRelay{testRelay}},
+		Outside: netmap.Outside{STUN: []netip.AddrPort{testSTUN}, NostrRelays: []netmap.NostrRelay{testRelay}},
 	}
 	if dials {
 		s.Links = []netmap.Link{{Peer: b, Endpoints: []netmap.Endpoint{{Transport: p2p.Name}, {Transport: udp.Name, Address: netip.MustParseAddrPort("192.0.2.1:443")}}}}
@@ -135,6 +136,23 @@ func TestAFarEndsAnswerIsChecked(t *testing.T) {
 	}
 }
 
+// A Nostr relay may hold a note back for minutes.
+func TestALateNoteLeavesALinkAlone(t *testing.T) {
+	d, b := testWays(), netmap.NodeID{2}
+	up := true
+	d.run(p2pSection(false), func(n netmap.NodeID) bool { return up && n == b })
+	if _, err := d.answerNote(t.Context(), b, p2p.Request{}); !errors.Is(err, errLinked) {
+		t.Errorf("linked: %v", err)
+	}
+	if _, err := d.answer(t.Context(), b, p2p.Request{}); errors.Is(err, errLinked) {
+		t.Error("a request by the tunnel is refused, which is how a better link opens")
+	}
+	up = false
+	if _, err := d.answerNote(t.Context(), b, p2p.Request{}); errors.Is(err, errLinked) {
+		t.Error("refused without a link")
+	}
+}
+
 // Nobody outside the space is known to any part of a node while the keys are off, or
 // where no link needs them.
 func TestWhoIsAskedOutsideTheSpace(t *testing.T) {
@@ -146,14 +164,14 @@ func TestWhoIsAskedOutsideTheSpace(t *testing.T) {
 	}{
 		"both on":   {func(*netmap.Section) {}, true, true},
 		"both off":  {func(s *netmap.Section) { s.Outside = netmap.Outside{} }, false, false},
-		"only STUN": {func(s *netmap.Section) { s.Outside.Relays = nil }, true, false},
+		"only STUN": {func(s *netmap.Section) { s.Outside.NostrRelays = nil }, true, false},
 		"no p2p link": {func(s *netmap.Section) {
 			s.Inbound = nil
 			for i := range s.Links {
 				s.Links[i].Endpoints = s.Links[i].Endpoints[1:]
 			}
 		}, false, false},
-		"a link dials the relay by the exit interface": {func(s *netmap.Section) {
+		"a link dials the Nostr relay by the exit interface": {func(s *netmap.Section) {
 			s.Links = append(s.Links, netmap.Link{Peer: netmap.NodeID{3}, Endpoints: []netmap.Endpoint{{Transport: reality.Name, Address: testRelay.Address, ByExitInterface: true}}})
 		}, true, false},
 	} {
