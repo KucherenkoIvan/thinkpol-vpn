@@ -268,7 +268,7 @@ func (h *harness) reattach(l *link) *link {
 	far.out.mu.Lock()
 	far.peer = e
 	far.out.mu.Unlock()
-	return l.node.addLink(transport.Identity{Node: l.nb.id}, e, l.dialed, l.transport, l.endpoint, transport.Shaping{})
+	return l.node.addLink(transport.Identity{Node: l.nb.id}, e, l.dialed, l.transport, int(l.endpoint.Load()), transport.Shaping{})
 }
 
 // run steps the clock for d, calling each (if any) after every step.

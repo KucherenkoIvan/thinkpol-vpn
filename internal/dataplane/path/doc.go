@@ -317,7 +317,10 @@
 //
 // Only the dialing end judges a link this way. [LinkStatus] has the verdict
 // last read while the link carried the traffic. The waits and counts belong
-// to the loop: a map change of the neighbor's endpoints starts them over.
+// to the loop: a map change of the neighbor's endpoints starts them over, with a
+// new link. So does a transport picked by hand ([Node.TryPreferred]), whether or
+// not it changes the order, but there the new loop takes over the link and tries
+// the earlier endpoints at once.
 //
 // # Paths
 //

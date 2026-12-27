@@ -604,6 +604,10 @@ func (e *Engine) TUNName() string { return e.tunName }
 // (path.Node.SetVersion).
 func (e *Engine) SetMapVersion(v uint64) { e.node.SetVersion(v) }
 
+// TryPreferred makes the next Apply try each link's first endpoints at once
+// (path.Node.TryPreferred).
+func (e *Engine) TryPreferred() { e.node.TryPreferred() }
+
 func (e *Engine) Close() error {
 	e.cancel()
 	if e.interfaceWatched != nil {

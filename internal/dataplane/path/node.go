@@ -231,7 +231,9 @@ type Node struct {
 
 	mu    sync.Mutex // the table, the dials and the Binds' peers
 	dials map[NodeID]*dialLoop
-	binds map[*Bind]struct{}
+	// tryPreferred is for the next Update.
+	tryPreferred bool
+	binds        map[*Bind]struct{}
 
 	nmu       sync.RWMutex
 	neighbors map[NodeID]*neighbor
@@ -323,6 +325,15 @@ func (n *Node) spawn(f func()) bool {
 	return true
 }
 
+// TryPreferred makes the next Update try each link's first endpoints at once,
+// whatever became of them before (doc.go, "Switching"). Each link carries on
+// meanwhile if its endpoint is still in the table, in whatever place.
+func (n *Node) TryPreferred() {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.tryPreferred = true
+}
+
 // Update keeps links whose endpoints didn't change, and the state of routes
 // that stay. Entries naming no node, the node itself, or nowhere to go are
 // skipped: the map's reader doesn't rule them out.
@@ -371,14 +382,19 @@ func (n *Node) Update(t Table) {
 	n.routes.Store(&routes)
 
 	for id, d := range n.dials {
-		if eps, ok := want[id]; !ok || !sameEndpoints(d.endpoints, eps) {
+		eps, ok := want[id]
+		switch {
+		case ok && n.tryPreferred:
+			n.dials[id] = n.startDial(id, eps, d)
+		case !ok || !sameEndpoints(d.endpoints, eps):
 			d.stop()
 			delete(n.dials, id)
 		}
 	}
+	n.tryPreferred = false
 	for id, eps := range want {
 		if _, ok := n.dials[id]; !ok {
-			n.dials[id] = n.startDial(id, eps)
+			n.dials[id] = n.startDial(id, eps, nil)
 		}
 	}
 	n.pruneLocked()
@@ -437,10 +453,12 @@ func (n *Node) allLinks() []*link {
 }
 
 func sameEndpoints(a, b []Endpoint) bool {
-	return slices.EqualFunc(a, b, func(x, y Endpoint) bool {
-		return x.Transport == y.Transport && sameDialer(x.Dialer, y.Dialer) && x.Address == y.Address && x.ByExitInterface == y.ByExitInterface &&
-			sameConfig(x.Config, y.Config) && sameConfig(x.Previous, y.Previous) && x.PreviousUntil.Equal(y.PreviousUntil)
-	})
+	return slices.EqualFunc(a, b, sameEndpoint)
+}
+
+func sameEndpoint(x, y Endpoint) bool {
+	return x.Transport == y.Transport && sameDialer(x.Dialer, y.Dialer) && x.Address == y.Address && x.ByExitInterface == y.ByExitInterface &&
+		sameConfig(x.Config, y.Config) && sameConfig(x.Previous, y.Previous) && x.PreviousUntil.Equal(y.PreviousUntil)
 }
 
 func sameConfig(x, y transport.DialConfig) bool {

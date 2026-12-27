@@ -592,6 +592,7 @@ func (r *runner) takeRules(ctx context.Context, req rulesRequest) error {
 		err = r.changeScope(ctx, s.RouteScope)
 	case r.engine == nil:
 	case req.transports:
+		r.engine.TryPreferred()
 		r.apply(ctx) // logged, retried and in the status
 	default:
 		r.dp.report.set(func(p *report) { p.switching = choiceOf(s.Rules) })
