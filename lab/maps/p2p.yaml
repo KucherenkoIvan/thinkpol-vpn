@@ -1,5 +1,5 @@
 # The lab's map of a server at home (TP-378): server-2 has no endpoints, being behind
-# a home router. device-a goes out through it, by a direct way to it when one opens,
+# a home router. device-a goes out through it, by a p2p link to it when one opens,
 # else through server-1.
 # Development tooling; the format is in `tpol-admin map spec`.
 
@@ -22,7 +22,7 @@ paths:
   - [device-a, server-1, server-2]
 
 links:
-  - {between: [device-a, server-2], transports: [direct]}
+  - {between: [device-a, server-2], transports: [p2p]}
 
 rules:
   - default -> chain:home

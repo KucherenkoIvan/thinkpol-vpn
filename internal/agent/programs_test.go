@@ -59,7 +59,7 @@ func TestATransportsProgramIsConfigured(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := reg.Names(); !slices.Equal(got, []string{"direct", "pigeon", "reality", "udp"}) {
+	if got := reg.Names(); !slices.Equal(got, []string{"p2p", "pigeon", "reality", "udp"}) {
 		t.Errorf("transports %v", got)
 	}
 }

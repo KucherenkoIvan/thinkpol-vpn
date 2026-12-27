@@ -13,8 +13,8 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/firewall"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/direct"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/memory"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/p2p"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
@@ -34,7 +34,7 @@ func TestADevicesLearnedAddressesComeAndGo(t *testing.T) {
 	}
 	synctest.Test(t, func(t *testing.T) {
 		s := newTestSpace(t)
-		reg, err := transport.NewRegistry(memory.NewNetwork(memory.Datagram), direct.New(direct.Options{}))
+		reg, err := transport.NewRegistry(memory.NewNetwork(memory.Datagram), p2p.New(p2p.Options{}))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -47,7 +47,7 @@ func TestADevicesLearnedAddressesComeAndGo(t *testing.T) {
 			synctest.Wait()
 			return host.want().Learned, host.rules().Learned
 		}
-		allow := b.node.direct.options.Allow
+		allow := b.node.p2p.options.Allow
 		to := aps("192.0.2.77:50123")
 		release, err := allow(t.Context(), 40001, to)
 		if err != nil {
@@ -83,25 +83,25 @@ func TestAskingByTheTunnel(t *testing.T) {
 	relay, home := netmap.NodeID{1}, netmap.NodeID{2}
 	at := netip.MustParseAddr("10.213.77.2")
 	up, asked := map[netmap.NodeID]bool{}, 0
-	d := newDirectWays(nil)
-	ask := func() (direct.Answer, error) {
-		return d.options.Ask(t.Context(), at, direct.Request{})
+	d := newP2PLinks(nil)
+	ask := func() (p2p.Answer, error) {
+		return d.options.Ask(t.Context(), at, p2p.Request{})
 	}
-	if _, err := ask(); !errors.Is(err, direct.ErrNoTunnel) {
+	if _, err := ask(); !errors.Is(err, p2p.ErrNoTunnel) {
 		t.Errorf("stopped: %v", err)
 	}
-	d.cur = &directPlan{
+	d.cur = &p2pPlan{
 		section: netmap.Section{
 			Node:  netmap.NodeSettings{IPv4Network: netip.MustParsePrefix("10.213.77.0/24")},
 			Peers: []netmap.Peer{{ID: home, Addresses: []netip.Addr{at}, Paths: []netmap.Path{{FirstHop: home}, {FirstHop: relay}}}},
 		},
 		linkUp: func(n netmap.NodeID) bool { return up[n] },
-		ask: func(context.Context, netip.Addr, direct.Request) (direct.Answer, error) {
+		ask: func(context.Context, netip.Addr, p2p.Request) (p2p.Answer, error) {
 			asked++
-			return direct.Answer{Addrs: aps("10.213.77.9:5000", "192.0.2.7:5000", "127.0.0.1:5000", "192.0.2.7:22")}, nil
+			return p2p.Answer{Addrs: aps("10.213.77.9:5000", "192.0.2.7:5000", "127.0.0.1:5000", "192.0.2.7:22")}, nil
 		},
 	}
-	if _, err := ask(); !errors.Is(err, direct.ErrNoTunnel) || asked > 0 {
+	if _, err := ask(); !errors.Is(err, p2p.ErrNoTunnel) || asked > 0 {
 		t.Errorf("no link up: %v, asked %d times", err, asked)
 	}
 	up[relay] = true
@@ -112,15 +112,15 @@ func TestAskingByTheTunnel(t *testing.T) {
 
 // Beside another VPN the servers that say how they see the socket need a route too.
 func TestObserversAreRoutedInOverlayScopeOnly(t *testing.T) {
-	d := newDirectWays(nil)
-	d.cur = &directPlan{observers: []direct.Observer{{Address: "192.0.2.1:443"}}}
+	d := newP2PLinks(nil)
+	d.cur = &p2pPlan{observers: []p2p.Observer{{Address: "192.0.2.1:443"}}}
 	for _, tc := range []struct {
 		endpoints []string
 		scope     routetable.RouteScope
 		want      int
 	}{
-		{[]string{"udp", "direct"}, routetable.RouteScopeOverlay, 1},
-		{[]string{"udp", "direct"}, routetable.RouteScopeAll, 0},
+		{[]string{"udp", "p2p"}, routetable.RouteScopeOverlay, 1},
+		{[]string{"udp", "p2p"}, routetable.RouteScopeAll, 0},
 		{[]string{"udp"}, routetable.RouteScopeOverlay, 0},
 	} {
 		var l netmap.Link

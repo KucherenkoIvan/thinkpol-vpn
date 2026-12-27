@@ -10,8 +10,8 @@ import (
 	"time"
 )
 
-// What a worker's direct ways may open (transport direct). A link holds its grant, so
-// maxGrants bounds the space's direct links too.
+// What a worker's p2p links may open (transport p2p). A link holds its grant, so
+// maxGrants bounds the space's p2p links too.
 const (
 	maxGrants     = 32
 	maxGrantAddrs = 8
@@ -20,7 +20,7 @@ const (
 	grantEvery = 2 * time.Second
 )
 
-var errGrantLimit = errors.New("supervisor: too many direct ways, or too often")
+var errGrantLimit = errors.New("supervisor: too many p2p links, or too often")
 
 // CheckLearned refuses an address learned from a peer, for a machine with the networks
 // own (its space's and AttachedNetworks).

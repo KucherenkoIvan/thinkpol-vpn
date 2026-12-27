@@ -1,4 +1,4 @@
-package direct
+package p2p
 
 import (
 	"context"
@@ -22,10 +22,10 @@ func (t *Transport) Dial(ctx context.Context, endpoint string, cfg transport.Dia
 	if err := t.CheckEndpoint(endpoint, cfg); err != nil {
 		return nil, err
 	}
-	peer, _ := linksettings.ParseDirectDial(endpoint, cfg.Credential, cfg.Settings) // checked
+	peer, _ := linksettings.ParseP2PDial(endpoint, cfg.Credential, cfg.Settings) // checked
 	n := t.o.Network()
 	if left := t.failures.wait(peer, n); left > 0 {
-		return nil, fmt.Errorf("direct: no way opened the last time: not tried for another %v", left.Round(time.Second))
+		return nil, fmt.Errorf("p2p: no way opened the last time: not tried for another %v", left.Round(time.Second))
 	}
 	l, err := t.dial(ctx, peer, cfg)
 	switch {
@@ -55,20 +55,20 @@ func (t *Transport) dial(ctx context.Context, peer netip.Addr, cfg transport.Dia
 	r.Addrs = t.gather(ctx, s, d.observing)
 	far, err := t.o.Ask(ctx, peer, r)
 	if err != nil {
-		return nil, fmt.Errorf("direct: asking the far end: %w", err)
+		return nil, fmt.Errorf("p2p: asking the far end: %w", err)
 	}
 	addrs := offered(far.Addrs)
 	if ok, err := s.admit(ctx, addrs); err != nil && !ok {
-		return nil, fmt.Errorf("direct: the far end's addresses: %w", err)
+		return nil, fmt.Errorf("p2p: the far end's addresses: %w", err)
 	}
 	ask := time.After(0)
 	for {
 		select {
 		case to := <-d.works:
-			t.o.Log.Debug("a direct way opened", "to", to)
+			t.o.Log.Debug("a p2p link opened", "to", to)
 			return t.udp.DialOn(s, net.UDPAddrFromAddrPort(to), transport.DialConfig{Credential: r.Secret[:], Shaping: cfg.Shaping}), nil
 		case <-ctx.Done():
-			return nil, fmt.Errorf("direct: no way opened, %d of our addresses to %d: %w", len(r.Addrs), len(addrs), ctx.Err())
+			return nil, fmt.Errorf("p2p: no way opened, %d of our addresses to %d: %w", len(r.Addrs), len(addrs), ctx.Err())
 		case from := <-d.heard:
 			// The far end, from an address it may not know of.
 			if len(addrs) < maxAllowed && !slices.Contains(addrs, from) {

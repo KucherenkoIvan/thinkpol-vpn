@@ -207,8 +207,8 @@
 //
 // # Learned addresses
 //
-// A worker's direct ways (transport direct) go to addresses that its peers name, so
-// it asks for each attempt over the ipc channel ([ipc.KindDirect]), with the port it
+// A worker's p2p links (transport p2p) go to addresses that its peers name, so
+// it asks for each attempt over the ipc channel ([ipc.KindP2P]), with the port it
 // sends from. What [CheckLearned] lets pass, checked here again, becomes a Dial
 // with that source port: the namespace's tables, the container's and the egress
 // interface's rules then have it like the map's. The space's own table refuses its

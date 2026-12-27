@@ -496,7 +496,7 @@ func testDialByTheEgressInterface(t *testing.T, mode supervisor.Isolation) {
 	_ = exit.Close()
 	check("deleted", false)
 
-	serve("direct", false, none)
+	serve("p2p", false, none)
 	supervisor.Await(t, 10*time.Second, "the dials by the uplink", func() error {
 		if a, b := atUplink.count(by4), atUplink.count(by6); a == 0 || b == 0 {
 			return fmt.Errorf("IPv4 %d, IPv6 %d", a, b)

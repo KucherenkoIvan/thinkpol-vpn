@@ -60,7 +60,7 @@ type Space struct {
 	// Dials are the endpoints the space's worker dials. They leave by the
 	// uplink, or Options.EgressInterface, whatever Egress says.
 	Dials []Dial
-	// Networks are the space's own: no direct way goes there (CheckLearned).
+	// Networks are the space's own: no p2p link goes there (CheckLearned).
 	Networks []netip.Prefix
 	// Inbound is, per transport name, the links the space's own map says to
 	// accept. Each link's Space is stamped with ID, whatever it said.

@@ -278,7 +278,7 @@
 // direct routes. In netcfg, and in its record, a route's identity is its
 // destination and, if scoped, its interface.
 //
-// The addresses that direct ways learned ([Want.Learned]) get the same, with either
+// The addresses that p2p links learned ([Want.Learned]) get the same, with either
 // route scope.
 //
 // The same upstreams, with their ports, are what the leak guard exempts

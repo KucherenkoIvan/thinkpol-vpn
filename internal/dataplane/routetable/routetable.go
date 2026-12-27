@@ -77,7 +77,7 @@ type Want struct {
 	// scoped to it unless it is on-link; Linux's sockets carry the mark
 	// instead. The guard exempts DNS to them, hence the ports.
 	Upstreams []netip.AddrPort
-	// Learned are the direct ways' addresses. Like Upstreams they get scoped
+	// Learned are the p2p links' addresses. Like Upstreams they get scoped
 	// routes on macOS, with RouteScopeOverlay too, and nothing elsewhere; the guard,
 	// which is about IPv6, doesn't know them.
 	Learned []netip.Addr

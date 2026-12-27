@@ -356,7 +356,7 @@ func TestDirectUpstreamsGetScopedRoutes(t *testing.T) {
 	}
 }
 
-// A direct way's address gets a route for the physical interface's sockets alone, with
+// A p2p link's address gets a route for the physical interface's sockets alone, with
 // each route scope, and nothing at all elsewhere.
 func TestLearnedAddressesGetScopedRoutes(t *testing.T) {
 	for _, scope := range []routetable.RouteScope{routetable.RouteScopeAll, routetable.RouteScopeOverlay} {
