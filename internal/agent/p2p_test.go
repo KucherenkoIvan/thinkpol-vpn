@@ -9,6 +9,7 @@ import (
 	"testing"
 	"testing/synctest"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/supervisor"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/firewall"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/memory"
@@ -105,5 +106,49 @@ func TestAskingByTheTunnel(t *testing.T) {
 	up[relay] = true
 	if a, err := ask(); err != nil || !slices.Equal(a.Addrs, aps("192.0.2.7:5000")) {
 		t.Errorf("by the relay: %v, %v", a.Addrs, err)
+	}
+}
+
+// Two devices behind one router meet in the house, where a server's way never leads.
+func TestADevicesP2PLinkMayStayInTheHouse(t *testing.T) {
+	attached, err := supervisor.AttachedNetworks()
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(attached, func(p netip.Prefix) bool { return p.Addr().Is4() && !p.Addr().IsLoopback() && p.Bits() <= 29 })
+	if i < 0 {
+		t.Skip("this machine is in no network")
+	}
+	self := attached[i]
+	other := self.Masked().Addr().Next()
+	if other == self.Addr() {
+		other = other.Next()
+	}
+	last := netip.PrefixFrom(self.Addr(), 32).Addr()
+	for self.Contains(last.Next()) {
+		last = last.Next()
+	}
+	at := func(all ...netip.Addr) (out []netip.AddrPort) {
+		for _, a := range all {
+			out = append(out, netip.AddrPortFrom(a, 5000))
+		}
+		return out
+	}
+	learned := at(other, self.Addr(), last)
+	if got, err := deviceP2PLinks(nil, func() bool { return false }).usable(learned); err != nil || !slices.Equal(got, at(other)) {
+		t.Errorf("a device uses %v of %v (%v), want the other machine's alone", got, learned, err)
+	}
+	if got, err := workerP2PLinks(nil, nil).usable(learned); err != nil || len(got) > 0 {
+		t.Errorf("a server uses %v (%v)", got, err)
+	}
+}
+
+// Another VPN's interface may say that its network is all of 100.0.0.0/8, which has the
+// operators' inner networks, where a peer's way that stays open may be.
+func TestADeviceRefusesOnlyItselfInAnAttachedNetwork(t *testing.T) {
+	own := selfAndBroadcast([]netip.Prefix{netip.MustParsePrefix("100.106.1.2/8"), netip.MustParsePrefix("192.0.2.9/32"), netip.MustParsePrefix("2001:db8::1/64")})
+	got, err := supervisor.Learned(aps("100.95.1.2:5000", "100.106.1.2:5000", "100.255.255.255:5000", "192.0.2.9:5000"), own)
+	if err != nil || !slices.Equal(got, aps("100.95.1.2:5000")) {
+		t.Errorf("uses %v (%v)", got, err)
 	}
 }

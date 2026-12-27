@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -180,12 +181,31 @@ func (d *p2pLinks) changed() <-chan struct{} {
 	return d.opened.changed
 }
 
+// own is what no learned address may be in: the space's network, and for a server those
+// it is attached to. Two devices in one house meet in its network, so a device refuses
+// only itself there, and the address that is everybody's.
 func (d *p2pLinks) own() ([]netip.Prefix, error) {
 	own, err := supervisor.AttachedNetworks()
+	if d.opened != nil {
+		own = selfAndBroadcast(own)
+	}
 	if p := d.plan(); err == nil && p != nil {
 		own = append(own, p.section.Node.IPv4Network)
 	}
 	return own, err
+}
+
+// selfAndBroadcast takes each interface's address with its network.
+func selfAndBroadcast(attached []netip.Prefix) (out []netip.Prefix) {
+	for _, p := range attached {
+		if !p.Addr().Is4() {
+			continue
+		}
+		last := p.Addr().As4()
+		binary.BigEndian.PutUint32(last[:], binary.BigEndian.Uint32(last[:])|uint32(1<<(32-p.Bits())-1))
+		out = append(out, netip.PrefixFrom(p.Addr(), 32), netip.PrefixFrom(netip.AddrFrom4(last), 32))
+	}
+	return out
 }
 
 // usable are the peer's addresses this machine may learn. None is no error: the peer
