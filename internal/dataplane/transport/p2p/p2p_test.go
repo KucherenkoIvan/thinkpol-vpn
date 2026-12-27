@@ -127,12 +127,7 @@ func TestAWayOpens(t *testing.T) {
 			lan := operator.behind("100.64.0.1")
 			lan.up.letsAllIn = true
 			a := newEnd(t, lan, "192.168.1.2", sv)
-			a.mapPort = func(_ context.Context, s *socket, _ Network) netip.AddrPort {
-				w := lan.w
-				w.mu.Lock()
-				defer w.mu.Unlock()
-				return lan.up.translate(addrPort(s.LocalAddr()), sv.at)
-			}
+			a.opensAPort(lan, sv)
 			return a, newEnd(t, operator.behind("100.64.0.2"), "192.168.1.3", sv), 1
 		},
 		"in one house": func(t *testing.T, _ *world, internet *segment) (*end, *end, int) {
@@ -157,6 +152,61 @@ func TestAWayOpens(t *testing.T) {
 			})
 		})
 	}
+}
+
+// The dialing end hears of the other's outside address first, where its packets come in
+// for a while.
+func TestTheWayIsOneThatBothKeepOpen(t *testing.T) {
+	operator := func(t *testing.T) (w *world, a, b *end, l transport.Listener) {
+		w, internet := newWorld(t)
+		sv := newServer(t, internet)
+		operator := internet.behind("198.51.100.9")
+		operator.up.turnsAround = true
+		lan := operator.behind("100.64.0.1")
+		lan.up.letsAllIn = true
+		a, b = newEnd(t, lan, "192.168.1.2", sv), newEnd(t, operator.behind("100.64.0.2"), "192.168.1.3", sv)
+		a.opensAPort(lan, sv)
+		a.slow = 50 * time.Millisecond // a Mac lays a route for each address
+		return w, a, b, pair(t, a, b)
+	}
+	t.Run("the far end's own address", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			w, a, b, l := operator(t)
+			la, err := a.dial(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			lb := carries(t, la, l, a.id)
+			bubble.Sleep(time.Minute)
+			defer time.AfterFunc(5*time.Second, func() { _ = lb.Close() }).Stop()
+			defer repeat(la, "a minute later")()
+			for buf := make([]byte, transport.MaxPacketSize); ; {
+				n, err := lb.ReadPacket(buf)
+				if err != nil {
+					t.Fatal("nothing comes in any more")
+				}
+				if string(buf[:n]) == "a minute later" {
+					break
+				}
+			}
+			_ = la.Close()
+			_ = lb.Close()
+			w.nothingLeft(1, a, b)
+		})
+	})
+	t.Run("the other one where that can't be reached", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			w, a, b, l := operator(t)
+			a.refused = netip.MustParseAddr("100.64.0.2")
+			la, err := a.dial(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = carries(t, la, l, a.id).Close()
+			_ = la.Close()
+			w.nothingLeft(1, a, b)
+		})
+	})
 }
 
 func TestNoWayOpens(t *testing.T) {
