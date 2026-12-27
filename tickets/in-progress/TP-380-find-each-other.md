@@ -28,7 +28,7 @@ With the space's public server blocked or down, a device away from home still fi
 - Joining a space whose servers can't be reached.
 - A Nostr relay's or STUN server's address that changed since the map was made: the others are used.
 - Networks that block UDP between homes, whitelists among them.
-- A node that reaches none of the three Nostr relays the other one listens at, or whose clock is more than 5 minutes off: they don't meet until the network or the clock changes.
+- A node that reaches none of the three Nostr relays the other one listens at, or whose clock is more than 5 minutes off (less, at Nostr relays that are stricter): they don't meet until the network or the clock changes.
 - Notes jammed by whoever fills the Nostr relays with others of the same name, or runs them (RR104).
 - An idle node connected by other ways keeps the server listening: nothing tells it from one that is gone.
 - Only the device is cut off, and the server still reaches the space's servers: the server misses it after 3 minutes, so a meeting then takes about 4. The last way opens at once.

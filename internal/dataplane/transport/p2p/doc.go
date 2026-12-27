@@ -42,9 +42,9 @@
 //     its router goes on letting it in. This finds each other as long as neither end's
 //     outside address changed; the dialing end's may, where the other's router lets
 //     strangers in.
-//   - once there has been no tunnel for 15 seconds on this network, the other couriers. A Dial in the
-//     second half of that time waits for its end. They take longer, so Dial may last 30
-//     seconds then ([Transport.DialTimeout]).
+//   - once there has been no tunnel for 15 seconds on this network, the other couriers.
+//     A Dial in the second half of that time waits for its end. They take longer, so
+//     Dial may last 30 seconds then ([Transport.DialTimeout]).
 //
 // Both ends' last ways are in [Options].Memory, so a restart doesn't end them. A way is
 // used for a day after its link closed; the dialing end counts from its next Dial. The
