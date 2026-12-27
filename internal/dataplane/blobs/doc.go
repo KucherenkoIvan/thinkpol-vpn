@@ -156,6 +156,19 @@
 // more ends its oldest, which is likely one its asker lost. Any peer of the plan may
 // ask: only the admin app can open a request.
 //
+// # Direct ways
+//
+// A machine that wants a direct way to a peer (transport direct) asks it here
+// ([Service.AskDirect]):
+//
+//	request:  "TPD" | version 1 | the attempt's secret [32] | zeros | addresses
+//	response: statusOK | addresses, or another status: refused
+//	addresses: how many [1], at most 8 | for each: IPv4 [4], port [2]
+//
+// The peer is who WireGuard says it is; whether it may have a direct way, and which
+// addresses may be sent to, is for [Options].AnswerDirect. An answer takes one of the
+// transfers' places.
+//
 // # What it shows
 //
 // The header's hashes are visible to every node holding the envelope. For

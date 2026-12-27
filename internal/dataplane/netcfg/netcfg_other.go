@@ -14,6 +14,8 @@ func New(owner Owner) (Configurator, error) {
 	return nil, errNoAdapter
 }
 
+func PhysicalDefault(Family) (Route, int, error) { return Route{}, 0, errNoAdapter }
+
 // errNoAdapter is a variable, not built in New, so that staticcheck can't
 // prove New always fails here and flag every caller's error check.
 var errNoAdapter = fmt.Errorf("netcfg: no adapter for %s: %w", runtime.GOOS, errors.ErrUnsupported)

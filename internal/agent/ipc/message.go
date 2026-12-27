@@ -12,7 +12,7 @@ import (
 
 // Version is carried in Init, so a half-replaced binary can't mismatch its
 // supervisor. Bump it on any wire change here.
-const Version = 10
+const Version = 11
 
 var ErrFull = errors.New("ipc: send buffer full")
 
@@ -39,6 +39,8 @@ const (
 	KindMap Kind = 12
 	// JSON Program, a connection to it attached while it runs.
 	KindProgram Kind = 13
+	// JSON Direct, both ways.
+	KindDirect Kind = 14
 )
 
 func (k Kind) String() string {
@@ -69,6 +71,8 @@ func (k Kind) String() string {
 		return "map"
 	case KindProgram:
 		return "program"
+	case KindDirect:
+		return "direct"
 	}
 	return fmt.Sprintf("Kind(%d)", uint8(k))
 }
@@ -231,6 +235,35 @@ func DecodeProgram(m Message) (Program, *os.File, error) {
 		return p, nil, nil
 	}
 	return p, m.Files[0], nil
+}
+
+// Direct is a worker's request to send from its UDP port From to addresses learned from
+// a peer, or, with no To, to give back what it got as ID. The supervisor answers each
+// request with its ID, and Why it refused.
+type Direct struct {
+	ID   uint64           `json:"id"`
+	From uint16           `json:"from,omitempty"`
+	To   []netip.AddrPort `json:"to,omitempty"`
+	Why  string           `json:"why,omitempty"`
+}
+
+func DirectMessage(d Direct) (Message, error) {
+	b, err := json.Marshal(d)
+	if err != nil {
+		return Message{}, fmt.Errorf("ipc: encode direct: %w", err)
+	}
+	return Message{Kind: KindDirect, Payload: b}, nil
+}
+
+func DecodeDirect(m Message) (Direct, error) {
+	var d Direct
+	if m.Kind != KindDirect {
+		return d, fmt.Errorf("ipc: expected %v, got %v", KindDirect, m.Kind)
+	}
+	if err := json.Unmarshal(m.Payload, &d); err != nil {
+		return d, fmt.Errorf("ipc: decode direct: %w", err)
+	}
+	return d, nil
 }
 
 func ListenersKnownMessage(ids []uint32) (Message, error) {

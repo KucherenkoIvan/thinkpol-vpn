@@ -459,13 +459,43 @@ func (c *linuxConfigurator) DefaultRoute(ctx context.Context, f Family) (Route, 
 	if err := ctx.Err(); err != nil {
 		return Route{}, err
 	}
+	r, _, err := defaultRouteOf(c.h, f, nil)
+	return r, err
+}
+
+// PhysicalDefault is the family's default route out of the machine, another VPN's
+// only where there is no other, and its interface's index.
+func PhysicalDefault(f Family) (Route, int, error) {
+	h, err := netlink.NewHandle(unix.NETLINK_ROUTE)
+	if err != nil {
+		return Route{}, 0, fmt.Errorf("netcfg: %w", err)
+	}
+	defer h.Close()
+	links, err := h.LinkList()
+	if err != nil {
+		return Route{}, 0, fmt.Errorf("netcfg: list interfaces: %w", err)
+	}
+	tunnels := map[int]bool{}
+	for _, l := range links {
+		if l.Attrs().Flags&net.FlagPointToPoint != 0 {
+			tunnels[l.Attrs().Index] = true
+		}
+	}
+	r, index, err := defaultRouteOf(h, f, tunnels)
+	if errors.Is(err, ErrNoDefaultRoute) {
+		r, index, err = defaultRouteOf(h, f, nil)
+	}
+	return r, index, err
+}
+
+func defaultRouteOf(h *netlink.Handle, f Family, not map[int]bool) (Route, int, error) {
 	fam := netlink.FAMILY_V4
 	if f == IPv6 {
 		fam = netlink.FAMILY_V6
 	}
-	routes, err := listRoutes(c.h, fam, &netlink.Route{Table: unix.RT_TABLE_MAIN}, netlink.RT_FILTER_TABLE)
+	routes, err := listRoutes(h, fam, &netlink.Route{Table: unix.RT_TABLE_MAIN}, netlink.RT_FILTER_TABLE)
 	if err != nil {
-		return Route{}, err
+		return Route{}, 0, err
 	}
 	const unusable = unix.RTNH_F_DEAD | unix.RTNH_F_LINKDOWN
 	var best *netlink.Route
@@ -485,12 +515,12 @@ func (c *linuxConfigurator) DefaultRoute(ctx context.Context, f Family) (Route, 
 				}
 			}
 		}
-		if ok && (best == nil || r.Priority < best.Priority) {
+		if ok && !not[idx] && (best == nil || r.Priority < best.Priority) {
 			best, gw, index = &routes[i], g, idx
 		}
 	}
 	if best == nil {
-		return Route{}, fmt.Errorf("%w (%v)", ErrNoDefaultRoute, f)
+		return Route{}, 0, fmt.Errorf("%w (%v)", ErrNoDefaultRoute, f)
 	}
 	out := Route{Dst: dstOf(*best, fam), Metric: best.Priority}
 	if a, ok := netip.AddrFromSlice(gw); ok {
@@ -500,16 +530,16 @@ func (c *linuxConfigurator) DefaultRoute(ctx context.Context, f Family) (Route, 
 		out.Gateway = a
 	}
 	if index != 0 {
-		l, err := c.h.LinkByIndex(index)
+		l, err := h.LinkByIndex(index)
 		if err != nil {
-			return Route{}, fmt.Errorf("netcfg: interface of the default route: %w", err)
+			return Route{}, 0, fmt.Errorf("netcfg: interface of the default route: %w", err)
 		}
 		out.Interface = l.Attrs().Name
 	}
 	if !out.Gateway.IsValid() && out.Interface == "" {
-		return Route{}, fmt.Errorf("netcfg: the %v default route has neither a gateway nor an interface (a nexthop object?)", f)
+		return Route{}, 0, fmt.Errorf("netcfg: the %v default route has neither a gateway nor an interface (a nexthop object?)", f)
 	}
-	return out, nil
+	return out, index, nil
 }
 
 func (c *linuxConfigurator) Close() error {

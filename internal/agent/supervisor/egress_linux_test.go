@@ -230,8 +230,11 @@ func nftDrops(t *testing.T, family, table, chain string) uint64 {
 	if err != nil {
 		t.Fatalf("nft list chain %s %s %s: %v: %s", family, table, chain, err, out)
 	}
-	var n uint64
-	for _, m := range counterRE.FindAllStringSubmatch(string(out), -1) {
+	return countersIn(string(out))
+}
+
+func countersIn(listing string) (n uint64) {
+	for _, m := range counterRE.FindAllStringSubmatch(listing, -1) {
 		v, _ := strconv.ParseUint(m[1], 10, 64)
 		n += v
 	}

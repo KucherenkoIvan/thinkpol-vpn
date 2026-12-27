@@ -179,7 +179,7 @@ func (s *Supervisor) SetSpaces(spaces []Space) error {
 	// config says.
 	s.mu.Lock()
 	for _, sp := range spaces {
-		s.workers[sp.ID].setConfig(sp.Config, sp.Seeds)
+		s.workers[sp.ID].setConfig(sp.Config, sp.Seeds, sp.Networks)
 	}
 	s.mu.Unlock()
 	for _, w := range started {
@@ -281,7 +281,7 @@ func forwardingWanted(st tableState) [2]bool {
 	var want [2]bool
 	for _, r := range st.rules {
 		want[0], want[1] = want[0] || r.egress[0], want[1] || r.egress[1]
-		for _, d := range r.dials {
+		for _, d := range slices.Concat(r.dials, r.learned) {
 			if d.wayOut(st.uplink, st.exit) == "" {
 				continue
 			}
@@ -311,6 +311,10 @@ func (s *Supervisor) spaceEgress(w *worker) spaceEgress {
 	grant, dials := w.egressRules()
 	if s.opts.EgressInterface == "" {
 		dials = nil
+	}
+	for _, d := range w.learned() {
+		d.From = 0 // a member's port is another once past this table
+		dials = append(dials, d)
 	}
 	return spaceEgress{on: s.refuses() && (grant.IPv4 || grant.IPv6), family: s.effective(grant), dials: dials}
 }

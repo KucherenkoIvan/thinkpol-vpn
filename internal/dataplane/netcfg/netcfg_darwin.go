@@ -545,6 +545,43 @@ func defaultRoute(v view, thinkpol map[rkey]bool, f Family) (Route, error) {
 	return routeOf(v, r), nil
 }
 
+// PhysicalDefault is the family's default route out of the machine, another VPN's
+// only where there is no other, and its interface's index. A VPN that takes the
+// unscoped default over leaves the physical interface's, scoped to it.
+func PhysicalDefault(f Family) (Route, int, error) {
+	v, err := (&darwinConfigurator{k: &osKernel{rt: -1}}).view()
+	if err != nil {
+		return Route{}, 0, err
+	}
+	return physicalDefault(v, f)
+}
+
+func physicalDefault(v view, f Family) (Route, int, error) {
+	var best *kroute
+	rank := func(r kroute) []int {
+		k := []int{0, 0, r.index}
+		if v.byIdx[r.index].p2p {
+			k[0] = 1
+		}
+		if r.key().scope != 0 {
+			k[1] = 1
+		}
+		return k
+	}
+	for _, r := range v.routes {
+		if r.dst.Bits() != 0 || FamilyOf(r.dst.Addr()) != f || !usable(r) || r.flags&routeFlag != 0 || !v.byIdx[r.index].up {
+			continue
+		}
+		if best == nil || slices.Compare(rank(r), rank(*best)) < 0 {
+			best = &r
+		}
+	}
+	if best == nil {
+		return Route{}, 0, fmt.Errorf("%w (%v)", ErrNoDefaultRoute, f)
+	}
+	return routeOf(v, *best), best.index, nil
+}
+
 func routeOf(v view, r kroute) Route {
 	out := Route{Dst: r.dst}
 	if r.flags&unix.RTF_GATEWAY != 0 && r.gw.IsValid() {
