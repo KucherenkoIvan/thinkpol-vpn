@@ -30,7 +30,12 @@ func (e Error) Code() string { return e.code }
 // the code alone, so the detail can't go beside it.
 func (e Error) withDetail(detail string) Error { return Error{code: e.code + ":" + detail} }
 
-func (e Error) detail(code string) (string, bool) { return strings.CutPrefix(code, e.code+":") }
+func (e Error) detail(code string) (string, bool) {
+	if detail, ok := strings.CutPrefix(code, e.code+":"); ok {
+		return detail, true
+	}
+	return "", false
+}
 
 var (
 	ErrPermissionDenied = Error{code: "permission_denied"}

@@ -258,7 +258,7 @@ func TestLocalAPI(t *testing.T) {
 		t.Logf("server-1:\n%s", res.Stdout)
 		clean(t, "server-1's status", res.Stdout)
 		res, err = cli(t, server, as("", "", "connect"))
-		if err == nil || !strings.Contains(res.Stderr, "this node is a server") {
+		if err == nil || !strings.Contains(res.Stderr, "[closed_off]") {
 			t.Fatalf("connect on a server: %v\n%s%s", err, res.Stdout, res.Stderr)
 		}
 	})
