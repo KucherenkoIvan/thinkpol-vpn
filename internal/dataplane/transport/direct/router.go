@@ -20,7 +20,8 @@ import (
 
 const (
 	searchFor = 1200 * time.Millisecond // a router may take the second MX gives it
-	callsFor  = 1500 * time.Millisecond // the requests of one attempt together
+	openFor   = 2 * time.Second         // the search and the requests: both ends' fit in one Dial
+	missFor   = 10 * time.Minute        // then a router that didn't answer is looked for again
 	deleteFor = 3 * time.Second
 	lease     = time.Hour
 
@@ -36,10 +37,10 @@ type router struct {
 	log    *slog.Logger
 	ssdp   []netip.AddrPort // the multicast address, and the gateway's own if its Addr is unset
 
-	mu    sync.Mutex
-	asked bool
-	of    Network
-	found *gateway // nil: of's router doesn't do UPnP
+	mu     sync.Mutex
+	of     Network
+	found  *gateway
+	missed time.Time // when of's router was last looked for in vain
 }
 
 type gateway struct {
@@ -65,33 +66,46 @@ func (r *router) open(ctx context.Context, s *socket, n Network) netip.AddrPort 
 	if !n.Gateway.Is4() || !n.Local.Is4() {
 		return netip.AddrPort{}
 	}
+	ctx, cancel := context.WithTimeout(ctx, openFor)
+	defer cancel()
 	g := r.find(ctx, n)
 	if g == nil {
 		return netip.AddrPort{}
 	}
-	ctx, cancel := context.WithTimeout(ctx, callsFor)
-	defer cancel()
 	m := mapping{r: r, g: g, local: n.Local, port: s.port(), lease: lease}
 	outside, err := m.outside(ctx)
 	if err == nil {
 		err = m.add(ctx)
 	}
+	refused := errors.As(err, new(refusal))
 	// Without an answer the port may be open all the same.
-	if err == nil || !errors.As(err, new(refusal)) && m.tried {
+	if m.tried && !refused {
 		go m.keep(s.ctx)
 	}
 	if err != nil {
+		if !refused {
+			r.forget(g)
+		}
 		r.log.Debug("the router opened no port", "err", err)
 		return netip.AddrPort{}
 	}
 	return netip.AddrPortFrom(outside, m.port)
 }
 
-// find remembers its answer for as long as the network is the same.
+// forget has the router looked for again: it may have restarted elsewhere.
+func (r *router) forget(g *gateway) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.found == g {
+		r.found, r.missed = nil, time.Time{}
+	}
+}
+
+// find remembers its answer while the network is the same.
 func (r *router) find(ctx context.Context, n Network) *gateway {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.asked && r.of == n {
+	if r.of == n && (r.found != nil || time.Since(r.missed) < missFor) {
 		return r.found
 	}
 	g, err := r.search(ctx, n.Gateway)
@@ -101,7 +115,7 @@ func (r *router) find(ctx context.Context, n Network) *gateway {
 	if err != nil {
 		r.log.Debug("no router to ask for a port", "err", err)
 	}
-	r.asked, r.of, r.found = true, n, g
+	r.of, r.found, r.missed = n, g, time.Now()
 	return g
 }
 
@@ -164,8 +178,6 @@ type device struct {
 }
 
 func (r *router) describe(ctx context.Context, location *url.URL, at netip.Addr) (*gateway, error) {
-	ctx, cancel := context.WithTimeout(ctx, callsFor)
-	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, location.String(), nil)
 	if err != nil {
 		return nil, err
@@ -287,7 +299,7 @@ func (m *mapping) keep(ctx context.Context) {
 		case <-ctx.Done():
 		case <-renew.C:
 			if m.lease != 0 {
-				rctx, cancel := context.WithTimeout(ctx, callsFor)
+				rctx, cancel := context.WithTimeout(ctx, openFor)
 				_ = m.add(rctx) // refused or lost, there is one more before the end
 				cancel()
 			}

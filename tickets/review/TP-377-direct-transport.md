@@ -25,7 +25,10 @@ A device away from home reaches a server that sits behind a home router without 
 ## Won't handle
 - Both ends behind NATs that use another port for every destination: they stay on the relay.
 - IPv6: both ends keep their other ways.
-- A machine that dies without closing leaves the router's port open: for the rest of its hour, or for good at a router that takes only mappings without an end.
+- thinkpol stops, or the machine leaves the network, before the router closed the port: it stays open for the rest of its hour, or for good at a router that takes only mappings without an end (RR103).
+- Someone on the path who replays an attempt's packets can keep the way from opening, or have it go through themselves where both routers let them in (RR35).
+- An observer reached inside the same network sees an inner address: that attempt offers it instead of the outside one.
+- A full send buffer holds a `udp` listener for as long as one answer takes to go out.
 - Two networks on which the machine and the router have the same addresses count as one: after failures on the first, `direct` waits up to half an hour on the second.
 - A link whose far end changed its address more than a few times dies, and is dialed again.
 - Two devices with each other: next, with the same code; nothing here may assume the far end is a server.
@@ -35,3 +38,5 @@ With simulated NATs in tests: a way opens between two ends that each let in only
 
 ## Log
 - 2026-12-27 created in in-progress, owner: agent-direct-transport, branch: tp-377-direct-transport
+- 2026-12-27 built and reviewed by go-paranoid and Grok. Fixed: a missed or restarted router was remembered for good; two slow routers took the whole Dial; a replayed packet was answered each time. On the way: a flaky path test, `TestOnlyUnansweredProbesMoveTheTraffic`. Not checked: real NATs and routers, and the way through the supervisor, which come with TP-378's lab.
+- 2026-12-27 in-progress → review

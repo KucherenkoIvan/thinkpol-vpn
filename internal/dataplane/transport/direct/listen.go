@@ -151,7 +151,7 @@ func (in *inbound) peers(pl transport.PeerLink, ok bool) []transport.PeerLink {
 	return []transport.PeerLink{{Peer: pl.Peer, Verifier: in.secret, Shaping: pl.Shaping}}
 }
 
-// Answer is where the far end's Ask ends. It returns once this end is sending too.
+// Answer is where the far end's Ask ends. It returns as this end starts to send.
 func (t *Transport) Answer(ctx context.Context, from transport.Identity, r Request) (Answer, error) {
 	l := t.listener.Load()
 	if l == nil {

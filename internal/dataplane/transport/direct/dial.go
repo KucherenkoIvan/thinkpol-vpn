@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"slices"
 	"sync"
 	"time"
 
@@ -21,10 +22,7 @@ func (t *Transport) Dial(ctx context.Context, endpoint string, cfg transport.Dia
 	if err := t.CheckEndpoint(endpoint, cfg); err != nil {
 		return nil, err
 	}
-	peer, err := linksettings.ParseDirectDial(endpoint, cfg.Credential, cfg.Settings)
-	if err != nil {
-		return nil, err
-	}
+	peer, _ := linksettings.ParseDirectDial(endpoint, cfg.Credential, cfg.Settings) // checked
 	n := t.o.Network()
 	if left := t.failures.wait(peer, n); left > 0 {
 		return nil, fmt.Errorf("direct: no way opened the last time: not tried for another %v", left.Round(time.Second))
@@ -52,7 +50,7 @@ func (t *Transport) dial(ctx context.Context, peer netip.Addr, cfg transport.Dia
 	}()
 	r := Request{}
 	_, _ = rand.Read(r.Secret[:])
-	d := &dialing{s: s, asker: t.udp.NewAsker(r.Secret[:]), observing: t.newObserving(), works: make(chan netip.AddrPort, 1)}
+	d := &dialing{s: s, asker: t.udp.NewAsker(r.Secret[:]), observing: t.newObserving(), works: make(chan netip.AddrPort, 1), heard: make(chan netip.AddrPort, maxAllowed)}
 	go d.read()
 	r.Addrs = t.gather(ctx, s, d.observing)
 	far, err := t.o.Ask(ctx, peer, r)
@@ -63,17 +61,25 @@ func (t *Transport) dial(ctx context.Context, peer netip.Addr, cfg transport.Dia
 	if ok, err := s.admit(ctx, addrs); err != nil && !ok {
 		return nil, fmt.Errorf("direct: the far end's addresses: %w", err)
 	}
+	ask := time.After(0)
 	for {
-		for _, a := range addrs {
-			d.ask(a)
-		}
 		select {
 		case to := <-d.works:
 			t.o.Log.Debug("a direct way opened", "to", to)
 			return t.udp.DialOn(s, net.UDPAddrFromAddrPort(to), transport.DialConfig{Credential: r.Secret[:], Shaping: cfg.Shaping}), nil
 		case <-ctx.Done():
 			return nil, fmt.Errorf("direct: no way opened, %d of our addresses to %d: %w", len(r.Addrs), len(addrs), ctx.Err())
-		case <-time.After(often()):
+		case from := <-d.heard:
+			// The far end, from an address it may not know of.
+			if len(addrs) < maxAllowed && !slices.Contains(addrs, from) {
+				addrs = append(addrs, from)
+				d.ask(from)
+			}
+		case <-ask:
+			for _, a := range addrs {
+				d.ask(a)
+			}
+			ask = time.After(often())
 		}
 	}
 }
@@ -85,6 +91,7 @@ type dialing struct {
 	asker     *udp.Asker
 	observing *observing
 	works     chan netip.AddrPort
+	heard     chan netip.AddrPort // where packets that prove the secret came from
 }
 
 func (d *dialing) ask(a netip.AddrPort) {
@@ -112,13 +119,15 @@ func (d *dialing) read() {
 		}
 		for _, dg := range ds {
 			to, _, ok := d.asker.Answer(dg.B)
-			switch from := addrPort(dg.From); {
+			switch {
 			case to.IsValid():
 				d.works <- to
 				return
 			case ok:
-				// The far end, from an address it may not know of.
-				d.ask(from)
+				select {
+				case d.heard <- addrPort(dg.From):
+				default: // it goes on sending
+				}
 			default:
 				d.observing.Datagram(dg.B, dg.From)
 			}
