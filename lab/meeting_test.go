@@ -41,6 +41,24 @@ func TestMachinesMeetWithoutTheirServers(t *testing.T) {
 	sent := l.Node(elsewhere).Capture(t, "")
 	moved := time.Now()
 	dev.MustExec(t, "ip", "route", "replace", "default", "via", l.Node(elsewhere).IPv4(lab.NetDevices).String())
+	own := dev.Capture(t, "")
+	for time.Since(moved) < 33*time.Second {
+		if _, err := execRead(dev, 5*time.Second, "ping", "-c", "1", "-W", "1", site.String()); err == nil {
+			break
+		}
+	}
+	if time.Since(moved) > 30*time.Second { // DEBUG
+		for _, p := range own.Stop() {
+			t.Log("dev", p)
+		}
+		for _, p := range sent.Stop() {
+			t.Log("elsewhere", p)
+		}
+		out, _ := execRead(dev, 5*time.Second, "sh", "-c", "ip rule; ip route; nft list ruleset")
+		t.Log(out)
+		out, _ = execRead(l.Node(elsewhere), 5*time.Second, "sh", "-c", "ip rule; ip route; ip a; nft list ruleset; sysctl net.ipv4.ip_forward")
+		t.Log(out)
+	}
 	reaches(t, dev, site, 30*time.Second)
 	t.Logf("server-2 is reached %v after the move", time.Since(moved))
 	for _, came := range []string{"nostr", "stun"} {

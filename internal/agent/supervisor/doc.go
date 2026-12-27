@@ -193,7 +193,7 @@
 //     and of the transit ranges;
 //   - an accept out of the uplink, per family in its effective grant, and
 //     for each of [Space.Dials] (the endpoints its own section dials:
-//     relays, chains) by address, protocol and port whatever its egress;
+//     relays, chains; with p2p links the map's STUN servers and Nostr relays) by address, protocol and port whatever its egress;
 //     each only for the space's own flows (original-direction source its
 //     transit address). Everything else is dropped.
 //
@@ -221,6 +221,11 @@
 // address and port of a udp dial by the egress interface is refused, and a map that
 // brings such a dial takes that address from the grants held. A grant ends when the worker gives it back, stops or dies,
 // and its flows with it.
+//
+// What a worker's p2p links remember, for a day and past a restart, it can't write
+// itself: it sends that ([ipc.KindKept]), at most 64 KiB, and gets it back before its
+// first Config. [Options.Keep] stores it, at most once a second. Only the node's own
+// space has this.
 //
 // # The egress interface
 //

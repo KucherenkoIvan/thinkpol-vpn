@@ -7,9 +7,14 @@ import (
 	"errors"
 	"io"
 	"os"
+	"strconv"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/ipc"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/bubble"
+	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
 // What isn't one regular file of a map's size, or doesn't check, ends the worker;
@@ -104,4 +109,31 @@ func sized(t *testing.T, size int64) *os.File {
 		t.Fatal(err)
 	}
 	return f
+}
+
+// A worker that keeps something new all the time costs one write a second, and its
+// last is written when it ends.
+func TestWhatAWorkerKeepsIsWrittenRarely(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var written []string
+		sn := &session{
+			sup: &Supervisor{opts: Options{Keep: func(_ netmap.SpaceID, b []byte) { written = append(written, string(b)) }}},
+			w:   &worker{}, p: &process{gone: make(chan struct{})}, kept: make(chan []byte, 1),
+		}
+		ended := make(chan struct{})
+		go func() { defer close(ended); sn.keep() }()
+		for i := range 100 {
+			sn.takeKept([]byte(strconv.Itoa(i)))
+			bubble.Pass(100 * time.Millisecond)
+		}
+		if len(written) != 10 || written[0] != "0" {
+			t.Errorf("written: %v", written)
+		}
+		sn.takeKept([]byte("the last"))
+		close(sn.p.gone)
+		<-ended
+		if last := written[len(written)-1]; last != "the last" {
+			t.Errorf("the last written is %q", last)
+		}
+	})
 }
