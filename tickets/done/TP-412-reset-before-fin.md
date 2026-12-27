@@ -27,3 +27,4 @@ The test passes every time, and the splice is no slower.
 ## Log
 - 2026-12-28 created: TP-038's author saw the test fail
 - 2026-12-28 built. The test, 240 times on two cores: 9 failures before, none after. Reviewed by go-paranoid and Grok: nothing found. A write without a deadline still tells the read late; only a test has one
+- 2026-12-28 in-progress → done — 0 of 2000 repeats failed; merged into `master` with TP-411, whose full lab ran on both
