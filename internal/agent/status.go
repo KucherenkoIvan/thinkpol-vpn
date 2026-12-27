@@ -44,7 +44,10 @@ type Status struct {
 	// onlyP2P are the neighbors with no other link: a way that doesn't open is no
 	// problem.
 	onlyP2P []path.NodeID
-	Tunnel  Tunnel
+	// sleepers are the peers that may sleep. The links to them open with traffic,
+	// so the data plane's neighbors have them only while they are up. A server has none.
+	sleepers []path.NodeID
+	Tunnel   Tunnel
 	// Retrying: a start, an Apply or (on a server) serving the map failed and
 	// waits to be retried.
 	Retrying bool
@@ -317,7 +320,7 @@ func (p *report) statusWith(dp *dataplane.Status) Status {
 	shown, section := p.chosen, p.inUse()
 	if p.mode != ModeServer {
 		s.ConnectOnBoot, s.Relays = p.connectOnBoot, relays(withPicked(section, p.transports), p.transports)
-		s.KillSwitch, s.RouteScope, s.AddressRules = p.killSwitch, p.routeScope, p.addressRules
+		s.KillSwitch, s.RouteScope, s.AddressRules, s.sleepers = p.killSwitch, p.routeScope, p.addressRules, sleepers(p.section)
 	}
 	switch {
 	case p.mode != ModeServer:
@@ -339,7 +342,7 @@ func (p *report) statusWith(dp *dataplane.Status) Status {
 			dp = &st
 		}
 		st := *dp
-		s.DataPlane, s.Interface = &st, p.engine.TUNName()
+		s.DataPlane, s.Interface, st.Neighbors = &st, p.engine.TUNName(), withoutAsleep(st.Neighbors, s.sleepers)
 		// The router may still enforce the previous one: Status shows
 		// the stored one, enforced only once the router is on it. A switch
 		// whose router took the new one shows it while the OS routing
@@ -424,14 +427,33 @@ func withPicked(s netmap.Section, transports map[string]string) netmap.Section {
 	return s
 }
 
+func sleepers(s netmap.Section) (out []path.NodeID) {
+	for _, p := range s.Peers {
+		if p.Sleeps {
+			out = append(out, path.NodeID(p.ID))
+		}
+	}
+	return out
+}
+
+func withoutAsleep(neighbors []path.NeighborStatus, sleepers []path.NodeID) []path.NeighborStatus {
+	return slices.DeleteFunc(slices.Clone(neighbors), func(n path.NeighborStatus) bool {
+		return !n.Up && slices.Contains(sleepers, n.Node)
+	})
+}
+
 // relays are those of a section that withPicked ordered.
 func relays(s netmap.Section, transports map[string]string) []RelayStatus {
 	names := map[netmap.NodeID]string{}
 	for _, p := range s.Peers {
 		names[p.ID] = p.Name
 	}
+	asleep := sleepers(s)
 	var out []RelayStatus
 	for _, l := range s.Links {
+		if slices.Contains(asleep, path.NodeID(l.Peer)) {
+			continue
+		}
 		r := RelayStatus{ID: l.Peer, Name: cmp.Or(names[l.Peer], l.Peer.String())}
 		for _, e := range l.Endpoints {
 			t := RelayTransport{Name: e.Transport, FallbackOnly: e.FallbackOnly}
@@ -447,7 +469,7 @@ func relays(s netmap.Section, transports map[string]string) []RelayStatus {
 	return out
 }
 
-// Reach counts a device's relays, the nodes it links to itself.
+// Reach counts a device's relays, the nodes it links to itself that never sleep.
 type Reach struct {
 	Up, Total int
 	// Via names the relay that carries the background traffic now: the first
@@ -463,9 +485,13 @@ func (s Status) Reach() *Reach {
 	if s.Mode == ModeServer || s.DataPlane == nil {
 		return nil
 	}
-	r := &Reach{Total: len(s.DataPlane.Neighbors)}
+	r := &Reach{}
 	names := map[netmap.NodeID]string{}
 	for _, n := range s.DataPlane.Neighbors {
+		if slices.Contains(s.sleepers, n.Node) {
+			continue
+		}
+		r.Total++
 		if n.Up {
 			r.Up++
 		}

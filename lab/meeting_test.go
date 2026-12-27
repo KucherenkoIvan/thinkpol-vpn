@@ -26,7 +26,7 @@ import (
 // The kill switch is on all along, and lets nothing else out to those two.
 func TestNodesMeetWithoutTheirServers(t *testing.T) {
 	t.Parallel()
-	l := homes(t, false)
+	l := homes(t, false, homeServer)
 	dev, home, inet := l.Node(lab.DeviceA), l.Node(lab.Server2), l.Node(lab.Internet)
 	site := inet.IPv4(lab.NetServers)
 	meet := inet.Start(t, "labmeet")
@@ -83,7 +83,7 @@ func TestNodesMeetWithoutTheirServers(t *testing.T) {
 // ends the connection: not one packet goes to the Nostr relay or the STUN server.
 func TestNobodyOutsideTheSpaceIsAsked(t *testing.T) {
 	t.Parallel()
-	l := homes(t, false)
+	l := homes(t, false, homeServer)
 	dev, inet := l.Node(lab.DeviceA), l.Node(lab.Internet)
 	meet := inet.Start(t, "labmeet")
 	waitListeners(t, inet, 443, 1)

@@ -81,6 +81,9 @@ type Options struct {
 	Others []Courier
 	// Memory nil: a way that closed is forgotten.
 	Memory Memory
+	// Quiet: nothing is sent to keep the last way open for the far end. It then opens
+	// only where this node's router lets that one in anyway, or in one house.
+	Quiet bool
 	// Allow lets the socket on local port from reach these addresses until release
 	// is called. It refuses all or none, and is asked again, for one, when a packet
 	// proves the secret from an address that wasn't on the list.

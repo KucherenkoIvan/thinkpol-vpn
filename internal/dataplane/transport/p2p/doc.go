@@ -44,7 +44,8 @@
 //     that link's socket for a day after it closed, and sends to where the peer was
 //     every 16 to 24 seconds, so that its router goes on letting it in. This finds each
 //     other as long as neither end's outside address changed; the dialing end's may,
-//     where the other's router lets strangers in.
+//     where the other's router lets strangers in. A listening end that is to rest
+//     ([Options].Quiet) only keeps the socket, and sends nothing.
 //   - once there has been no tunnel for 15 seconds on this network, the other couriers.
 //     A Dial in the second half of that time waits for its end. They take longer, so
 //     Dial may last 30 seconds then ([Transport.DialTimeout]).

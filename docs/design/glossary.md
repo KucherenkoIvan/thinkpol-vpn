@@ -41,6 +41,7 @@ A new business word enters this page in the commit that brings it into the code.
 | Word | Means | Not |
 |---|---|---|
 | **Link** | the connection between two neighbors | a join link |
+| **Link on demand** | a link that is open only while there is traffic for it, as every link to a device by `p2p` is | sleeping link |
 | **Neighbor** | a node there is a link to | peer |
 | **Peer** | a node encrypted traffic is exchanged with, however many nodes lie between | neighbor |
 | **Transport** | how a link looks on the wire: `udp`, `reality`, `p2p`, or a plugin's | protocol |

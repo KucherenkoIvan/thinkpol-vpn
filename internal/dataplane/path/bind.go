@@ -264,9 +264,14 @@ func (b *Bind) deliver(ps *peerState, via NodeID, buf *[]byte, now int64) {
 	}
 	ep := ps.endpoint(via)
 	// Cookie replies and junk are no sign of it either.
-	if t := wgType((*buf)[HeaderSize:]); t != 0 && t != wgCookie && ps.has(via) {
+	m := (*buf)[HeaderSize:]
+	t := wgType(m)
+	if t != 0 && t != wgCookie && ps.has(via) {
 		ep.lastSeen.Store(now)
 		b.node.peerVia(ps, via, now)
+	}
+	if t == wgData && !keepalive(m) {
+		b.node.sawTraffic(ps.to, now)
 	}
 	select {
 	case b.in <- inbound{buf: buf, ep: ep}:
@@ -286,15 +291,22 @@ func (b *Bind) Send(bufs [][]byte, ep conn.Endpoint) error {
 	if ps == nil {
 		return fmt.Errorf("%w: %s", ErrUnknownPeer, pe.peer)
 	}
-	cookies, asks := true, false
+	cookies, asks, data := true, false, false
 	for _, m := range bufs {
+		data = data || wgType(m) == wgData && !keepalive(m)
 		if wgType(m) != wgCookie {
 			cookies = false
 			asks = asks || !keepalive(m)
 		}
 	}
+	if data {
+		n.sawTraffic(pe.peer, n.now())
+	}
 	l := ps.route(n, pe, cookies, asks)
 	if l == nil {
+		if asks { // a handshake is all WireGuard sends once its session is over
+			n.sawTraffic(pe.peer, n.now())
+		}
 		n.counters.noPath.Add(uint64(len(bufs)))
 		return fmt.Errorf("%w: %s", ErrNoPath, pe.peer)
 	}

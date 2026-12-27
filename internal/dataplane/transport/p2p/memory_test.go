@@ -135,6 +135,38 @@ func TestTheLastWayOpensWhileTheFarEndHoldsIt(t *testing.T) {
 	})
 }
 
+// A phone at rest sends nothing for its links, and still takes the last way where it is open.
+func TestAQuietEndKeepsTheLastWayWithoutAWord(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		_, a, b, l, _, db := apart(t)
+		_ = l.Close()
+		b.o.Quiet = true
+		b.restart(db)
+		l = b.listen(t)
+		for round := range 3 { // the last ones after a link of this process
+			synctest.Wait()
+			nat := b.conns[len(b.conns)-1].s.up
+			nat.letsAllIn = true
+			before := time.Now()
+			bubble.Pass(time.Hour)
+			b.w.mu.Lock()
+			for to, at := range nat.sent {
+				if at.After(before) {
+					t.Errorf("round %d: sent to %v at rest", round, to.to)
+				}
+			}
+			b.w.mu.Unlock()
+			la, err := a.dial(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			lb := carries(t, la, l, a.id)
+			_, _ = la.Close(), lb.Close()
+		}
+		_ = l.Close()
+	})
+}
+
 func TestTheLastWayIsForgotten(t *testing.T) {
 	tests := map[string]func(b *end){
 		"after a day":           func(*end) { bubble.Pass(rememberFor + time.Minute) },

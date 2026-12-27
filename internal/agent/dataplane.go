@@ -948,6 +948,8 @@ func (r *runner) runBlobs(engine *dataplane.Engine) {
 	p.Map = r.follow.cur
 	if r.dp.ServeBlobs {
 		p.Waiting = engine.Waiting
+	} else if answersP2P(r.follow.section) {
+		p.Listen = p.Local
 	}
 	r.dp.Blobs.Update(p)
 }

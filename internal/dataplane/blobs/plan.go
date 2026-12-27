@@ -10,8 +10,8 @@ import (
 // device) holds the blobs its section names; one that serves holds every blob of
 // the header, the availability set it passes on. A bad reference in the section
 // is left out and reported in Skipped: readers don't check this, the builder
-// does. Only a node that serves listens: on a device nothing answers on the blob
-// port. iface is the overlay's TUN.
+// does. Only a node that serves listens: a device that answers something sets
+// Listen itself. iface is the overlay's TUN.
 func PlanFrom(header []netmap.BlobRef, s netmap.Section, ipv6 bool, iface string, serve bool) Plan {
 	inHeader := make(map[[32]byte]netmap.BlobRef, len(header))
 	for _, ref := range header {
@@ -67,7 +67,7 @@ func PlanFrom(header []netmap.BlobRef, s netmap.Section, ipv6 bool, iface string
 			}
 		}
 		if addrs := append(v4, v6...); len(addrs) > 0 {
-			p.Peers = append(p.Peers, Peer{ID: peer.ID, Addrs: addrs})
+			p.Peers = append(p.Peers, Peer{ID: peer.ID, Addrs: addrs, Sleeps: peer.Sleeps})
 		}
 	}
 	for _, a := range []netip.Addr{s.Node.IPv4, s.Node.IPv6} {

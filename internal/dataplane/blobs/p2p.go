@@ -10,7 +10,7 @@ import (
 	"net/netip"
 	"slices"
 
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/p2p"
+	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
 var (
@@ -24,16 +24,19 @@ const (
 	maxP2PAddrs = 8
 )
 
-func encodeP2PRequest(r p2p.Request) [requestSize]byte {
+// P2PRequest asks a peer for a p2p link: what the two ends prove themselves by
+// and where the asking one may be reached.
+type P2PRequest struct {
+	Secret [32]byte
+	Addrs  []netip.AddrPort
+}
+
+func encodeP2PRequest(r P2PRequest) [requestSize]byte {
 	var b [requestSize]byte
 	copy(b[:3], p2pMagic[:])
 	b[3] = protocolVersion
 	copy(b[4:36], r.Secret[:])
 	return b
-}
-
-func decodeP2PRequest(b [requestSize]byte) (p2p.Request, bool) {
-	return p2p.Request{Secret: [32]byte(b[4:36])}, [3]byte(b[:3]) == p2pMagic && b[3] == protocolVersion
 }
 
 // writeP2PAddrs leaves out what isn't IPv4, and those past maxP2PAddrs.
@@ -68,16 +71,15 @@ func readP2PAddrs(r io.Reader) ([]netip.AddrPort, error) {
 	return addrs, nil
 }
 
-// AskP2P is p2p.Options' Ask: peer is one of the plan's, by an overlay
-// address of its.
-func (s *Service) AskP2P(ctx context.Context, peer netip.Addr, r p2p.Request) (p2p.Answer, error) {
+// AskP2P returns where peer, one of the plan's by an overlay address of its, may
+// be reached.
+func (s *Service) AskP2P(ctx context.Context, peer netip.Addr, r P2PRequest) (addrs []netip.AddrPort, err error) {
 	p := s.snapshot()
 	local, ok := sourceFor(p.Local, peer)
 	if !ok || !slices.ContainsFunc(p.Peers, func(x Peer) bool { return slices.Contains(x.Addrs, peer) }) {
-		return p2p.Answer{}, errNoSource
+		return nil, errNoSource
 	}
-	var a p2p.Answer
-	err := s.ask(ctx, p.Interface, local, netip.AddrPortFrom(peer, Port), encodeP2PRequest(r), 0,
+	err = s.ask(ctx, p.Interface, local, netip.AddrPortFrom(peer, Port), encodeP2PRequest(r), 0,
 		func(_ context.Context, conn net.Conn, _ func()) error {
 			if err := writeP2PAddrs(conn, nil, r.Addrs); err != nil {
 				return err
@@ -91,28 +93,29 @@ func (s *Service) AskP2P(ctx context.Context, peer netip.Addr, r p2p.Request) (p
 			case st != statusOK:
 				return errP2PRefused
 			}
-			a.Addrs, err = readP2PAddrs(conn)
+			addrs, err = readP2PAddrs(conn)
 			return err
 		})
-	return a, err
+	return addrs, err
 }
 
-func (s *Service) serveP2P(ctx context.Context, c net.Conn, key string, r p2p.Request) {
+func (s *Service) serveP2P(ctx context.Context, q *question, answer func(context.Context, netmap.NodeID, P2PRequest) ([]netip.AddrPort, error)) {
+	r := P2PRequest{Secret: [32]byte(q.head[4:36])}
 	var err error
-	if r.Addrs, err = readP2PAddrs(c); err != nil {
+	if r.Addrs, err = readP2PAddrs(q.conn); err != nil {
 		return
 	}
 	peers := s.snapshot().Peers
-	i := slices.IndexFunc(peers, func(p Peer) bool { return p.ID.String() == key })
-	if s.answerP2P == nil || i < 0 {
-		_, _ = c.Write([]byte{byte(statusNotHere)})
+	i := slices.IndexFunc(peers, func(p Peer) bool { return p.ID.String() == q.peer })
+	if i < 0 {
+		_, _ = q.conn.Write([]byte{byte(statusNotHere)})
 		return
 	}
-	a, err := s.answerP2P(ctx, peers[i].ID, r)
+	addrs, err := answer(ctx, peers[i].ID, r)
 	if err != nil {
-		s.log.Debug("no p2p link for a peer", "peer", key, "err", err)
-		_, _ = c.Write([]byte{byte(statusNotHere)})
+		s.log.Debug("no p2p link for a peer", "peer", q.peer, "err", err)
+		_, _ = q.conn.Write([]byte{byte(statusNotHere)})
 		return
 	}
-	_ = writeP2PAddrs(c, []byte{byte(statusOK)}, a.Addrs)
+	_ = writeP2PAddrs(q.conn, []byte{byte(statusOK)}, addrs)
 }

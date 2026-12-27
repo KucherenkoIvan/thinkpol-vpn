@@ -3,7 +3,6 @@
 package lab_test
 
 import (
-	"errors"
 	"fmt"
 	"net/netip"
 	"strconv"
@@ -41,8 +40,10 @@ func TestAP2PLinkBetweenHomes(t *testing.T) {
 	}
 }
 
-// homes: the providers' and the home routers do NAT.
-func homes(t *testing.T, oneProvider bool) *lab.Lab {
+var homeServer = lab.NodeSpec{Name: lab.Server2, Networks: []string{netHome}, Gateway: homeRouterB, Forward: true}
+
+// homes: the providers' and the home routers do NAT. other is what device-a reaches.
+func homes(t *testing.T, oneProvider bool, other lab.NodeSpec) *lab.Lab {
 	t.Helper()
 	const providerA, providerB = "provider-a", "provider-b"
 	behindB := providerB
@@ -53,7 +54,7 @@ func homes(t *testing.T, oneProvider bool) *lab.Lab {
 			{Name: homeRouterA, Networks: []string{providerA, lab.NetDevices}, Gateway: providerA, Forward: true},
 			{Name: elsewhere, Networks: []string{providerA, lab.NetDevices}, Gateway: providerA, Forward: true},
 			{Name: lab.DeviceA, Networks: []string{lab.NetDevices}, Gateway: homeRouterA},
-			{Name: lab.Server2, Networks: []string{netHome}, Gateway: homeRouterB, Forward: true},
+			other,
 			{Name: lab.Server1, Networks: []string{lab.NetServers}, Forward: true},
 			{Name: lab.Internet, Networks: []string{lab.NetServers}},
 		},
@@ -101,7 +102,7 @@ http {
 }
 
 func p2pLinkBetweenHomes(t *testing.T, oneProvider bool) {
-	l := homes(t, oneProvider)
+	l := homes(t, oneProvider, homeServer)
 	routerA, routerB := l.Node(homeRouterA), l.Node(homeRouterB)
 	dev, relay, home, inet := l.Node(lab.DeviceA), l.Node(lab.Server1), l.Node(lab.Server2), l.Node(lab.Internet)
 	relay4, site := relay.IPv4(lab.NetServers), inet.IPv4(lab.NetServers)
@@ -132,56 +133,12 @@ func p2pLinkBetweenHomes(t *testing.T, oneProvider bool) {
 	startUp(t, dev)
 	waitStatusFor(t, dev, 2*time.Minute, nil, mapApplied(version), activeLink("p2p"), health("ok"))
 
-	relayed := func() int {
-		n, err := strconv.Atoi(strings.TrimSpace(relay.MustExec(t, "cat", "/sys/class/net/"+relay.Interface(lab.NetServers)+"/statistics/rx_bytes")))
-		if err != nil {
-			t.Fatal(err)
-		}
-		return n
-	}
 	// Traffic comes to a way only once it has been up for a while.
-	downloads := func() error {
-		before := relayed()
-		got, err := execRead(dev, 60*time.Second, "sh", "-c", fmt.Sprintf("socat -u TCP:%v:5001,connect-timeout=20 - | wc -c", site))
-		if strings.TrimSpace(got) != strconv.Itoa(size) {
-			return fmt.Errorf("the download brought %q: %w", got, err)
-		}
-		if n := relayed() - before; n > size/10 {
-			return fmt.Errorf("%d bytes came to the relay during a download of %d", n, size)
-		}
-		return nil
-	}
+	downloads := func() error { return downloadsPast(t, relay, dev, site, size) }
 	lab.Eventually(t, 90*time.Second, downloads)
 
-	// The way is what carried the most.
-	type way struct {
-		from uint16
-		to   netip.AddrPort
-	}
-	packets, p2p := map[way]int{}, way{}
-	for _, p := range sent.Packets() {
-		if w := (way{p.SrcPort, netip.AddrPortFrom(p.Dst, p.DstPort)}); p.Network == lab.NetDevices && p.Proto == lab.ProtoUDP {
-			if packets[w]++; packets[w] > packets[p2p] {
-				p2p = w
-			}
-		}
-	}
-	if packets[p2p] < 100 {
-		t.Fatalf("no p2p link in what device-a sent: %v", packets)
-	}
-	past := fmt.Sprintf("so-bindtodevice=%s", dev.Interface(lab.NetDevices))
-	others := [][]string{
-		{"ping", "-c", "2", "-W", "1", "-I", dev.Interface(lab.NetDevices), p2p.to.Addr().String()},
-		{"sh", "-c", fmt.Sprintf("echo leak | socat - UDP:%v,%s", p2p.to, past)},
-		{"sh", "-c", fmt.Sprintf("echo leak | socat - UDP:%v:53,%s", p2p.to.Addr(), past)},
-		{"sh", "-c", fmt.Sprintf("echo leak | socat - TCP:%v,connect-timeout=2,%s", p2p.to, past)},
-	}
-	leak := func() {
-		for _, args := range others {
-			_, _ = execResult(dev, 10*time.Second, args...)
-		}
-	}
-	leak()
+	p2p := wayOf(t, sent, lab.NetDevices)
+	leak(dev, lab.NetDevices, p2p)
 	ping(t, dev, site)
 
 	routerB.MustExec(t, "nft", fmt.Sprintf(`table inet cut { chain forward { type filter hook forward priority -10; ip protocol udp ip saddr != %[1]v ip daddr != %[1]v drop; }; }`, relay4))
@@ -191,12 +148,7 @@ func p2pLinkBetweenHomes(t *testing.T, oneProvider bool) {
 		return err
 	})
 	t.Logf("the relay carries the traffic %v after the cut", time.Since(cut))
-	waitStatus(t, dev, health("ok"), func(st nodeStatus) error {
-		if activeLink("p2p")(st) == nil {
-			return errors.New("the p2p link is still in use")
-		}
-		return nil
-	})
+	waitStatus(t, dev, health("ok"), noActiveLink("p2p"))
 	routerB.MustExec(t, "nft", "delete", "table", "inet", "cut")
 	// A minute after an attempt that failed is the next.
 	lab.Eventually(t, 4*time.Minute, downloads)
@@ -205,22 +157,272 @@ func p2pLinkBetweenHomes(t *testing.T, oneProvider bool) {
 	if err := sent.Complete(); err != nil {
 		t.Fatal(err)
 	}
-	leaked := func(packets []lab.Packet) (n int) {
-		for _, p := range packets {
-			if p.Network == lab.NetDevices && p.Dst == p2p.to.Addr() && (p.Proto != lab.ProtoUDP || strings.HasPrefix(string(p.Payload), "leak")) {
-				n++
-			}
-		}
-		return n
-	}
-	if n := leaked(sent.Packets()); n > 0 {
+	if n := leaked(sent.Packets(), lab.NetDevices, p2p); n > 0 {
 		t.Errorf("device-a sent %d packets of others to the learned address", n)
 	}
 	// Without the kill switch they do get out.
 	dev.MustExec(t, "thinkpol", "kill-switch", "off")
 	open := routerA.Capture(t, fmt.Sprintf("src host %v", dev.IPv4(lab.NetDevices)))
-	leak()
-	if n := leaked(open.Stop()); n < len(others) {
+	tried := leak(dev, lab.NetDevices, p2p)
+	if n := leaked(open.Stop(), lab.NetDevices, p2p); n < tried {
 		t.Errorf("%d packets with the kill switch off: the check sees too little", n)
+	}
+}
+
+// downloadsPast: dev gets size bytes from port 5001 at from, not through relay.
+func downloadsPast(t *testing.T, relay, dev *lab.Node, from netip.Addr, size int) error {
+	t.Helper()
+	relayed := func() int {
+		n, err := strconv.Atoi(strings.TrimSpace(relay.MustExec(t, "cat", "/sys/class/net/"+relay.Interface(lab.NetServers)+"/statistics/rx_bytes")))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	before := relayed()
+	got, err := execRead(dev, 60*time.Second, "sh", "-c", fmt.Sprintf("socat -u TCP:%v:5001,connect-timeout=20 - | wc -c", from))
+	if strings.TrimSpace(got) != strconv.Itoa(size) {
+		return fmt.Errorf("the download brought %q: %w", got, err)
+	}
+	if n := relayed() - before; n > size/10 {
+		return fmt.Errorf("%d bytes came to the relay during a download of %d", n, size)
+	}
+	return nil
+}
+
+// wayOf is where the UDP in sent that leaves by network went, what carried the most.
+func wayOf(t *testing.T, sent *lab.Capture, network string) netip.AddrPort {
+	t.Helper()
+	type way struct {
+		from uint16
+		to   netip.AddrPort
+	}
+	packets, most := map[way]int{}, way{}
+	for _, p := range sent.Packets() {
+		if w := (way{p.SrcPort, netip.AddrPortFrom(p.Dst, p.DstPort)}); p.Network == network && p.Proto == lab.ProtoUDP {
+			if packets[w]++; packets[w] > packets[most] {
+				most = w
+			}
+		}
+	}
+	if packets[most] < 100 {
+		t.Fatalf("no p2p link in what was sent: %v", packets)
+	}
+	return most.to
+}
+
+// leak has other programs of dev send to a learned address by network, past the
+// tunnel, and says how many tried.
+func leak(dev *lab.Node, network string, to netip.AddrPort) int {
+	past := "so-bindtodevice=" + dev.Interface(network)
+	others := [][]string{
+		{"ping", "-c", "2", "-W", "1", "-I", dev.Interface(network), to.Addr().String()},
+		{"sh", "-c", fmt.Sprintf("echo leak | socat - UDP:%v,%s", to, past)},
+		{"sh", "-c", fmt.Sprintf("echo leak | socat - UDP:%v:53,%s", to.Addr(), past)},
+		{"sh", "-c", fmt.Sprintf("echo leak | socat - TCP:%v,connect-timeout=2,%s", to, past)},
+	}
+	for _, args := range others {
+		_, _ = execResult(dev, 10*time.Second, args...)
+	}
+	return len(others)
+}
+
+// leaked are the packets of leak that got out by network.
+func leaked(packets []lab.Packet, network string, to netip.AddrPort) (n int) {
+	for _, p := range packets {
+		if p.Network == network && p.Dst == to.Addr() && (p.Proto != lab.ProtoUDP || strings.HasPrefix(string(p.Payload), "leak")) {
+			n++
+		}
+	}
+	return n
+}
+
+// TestAP2PLinkBetweenDevices: device-a and device-b (lab/maps/p2pdevices.yaml) reach
+// each other without the server, from two homes or in one, with the kill switch on, and
+// where the space routes nothing but its own network. Traffic goes
+// through the server at once and by the link once that is up; a while after the last of
+// it they send each other nothing, and in one house find each other again without
+// the server. Cut, the traffic is the server's.
+func TestAP2PLinkBetweenDevices(t *testing.T) {
+	t.Parallel()
+	for name, k := range map[string]twoDevices{
+		"two homes":                           {},
+		"one house":                           {house: true},
+		"two homes, only the space's network": {mode: "network"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			k.run(t)
+		})
+	}
+}
+
+type twoDevices struct {
+	house bool
+	mode  string // "": tunnel, with the kill switch
+
+	a, b, relay *lab.Node
+	network     string // device-b's
+}
+
+func (k *twoDevices) run(t *testing.T) {
+	other := lab.NodeSpec{Name: lab.DeviceB, Networks: []string{netHome}, Gateway: homeRouterB}
+	if k.house {
+		other.Networks, other.Gateway = []string{lab.NetDevices}, homeRouterA
+	}
+	k.network = other.Networks[0]
+	l := homes(t, false, other)
+	k.a, k.b, k.relay = l.Node(lab.DeviceA), l.Node(lab.DeviceB), l.Node(lab.Server1)
+	inet, relay4 := l.Node(lab.Internet), k.relay.IPv4(lab.NetServers)
+	space := &m0Space{builder: inet, spec: "/src/lab/maps/p2pdevices.yaml", env: []string{"SERVER_1_IPV4=" + relay4.String()}}
+	inet.MustExec(t, "sh", "-ec", `mkdir -p /tmp/m0 && cd /tmp/m0
+		tpol-admin space keygen -out keys >/dev/null
+		thinkpol keygen -out keys server-1 device-a device-b >/dev/null`)
+	envelope, version := space.build(t)
+	space.install(t, k.relay, k.relay.Name, envelope)
+	configure(t, k.relay, egressTo(netip.PrefixFrom(inet.IPv4(lab.NetServers), 24).Masked()))
+	startUp(t, k.relay)
+	a4, b4 := netip.MustParseAddr("100.64.0.2"), netip.MustParseAddr("100.64.0.3")
+
+	// What a device sends to neither the server nor the space.
+	past := fmt.Sprintf("outbound and ip and not host %v and not net 100.64.0.0/10 and not net 127.0.0.0/8", relay4)
+	fromA, fromB := k.a.Capture(t, past), k.b.Capture(t, past)
+	devices := []*lab.Node{k.a, k.b}
+	for _, n := range devices {
+		space.install(t, n, n.Name, envelope)
+		args := []string{}
+		if k.mode == "" {
+			configure(t, n, `{"device": {"defaults": {"kill_switch": true}}}`)
+		} else {
+			args = append(args, "-mode", k.mode)
+		}
+		startUp(t, n, args...)
+	}
+	for _, n := range devices {
+		waitStatusFor(t, n, 2*time.Minute, nil, mapApplied(version), reach(1, 1), health("ok"))
+	}
+
+	const size = 1_000_000
+	k.b.Start(t, "socat", "TCP-LISTEN:5001,reuseaddr,fork", fmt.Sprintf("SYSTEM:head -c %d /dev/zero", size))
+	waitListeners(t, k.b, 5001, 1)
+	// device-a is the one that dials: device-b's traffic wakes it.
+	k.answersAtOnce(t, k.b, a4)
+	linked := func() error { return downloadsPast(t, k.relay, k.a, b4, size) }
+	lab.Eventually(t, 90*time.Second, linked)
+	for _, n := range devices {
+		waitStatus(t, n, activeLink("p2p"), reach(1, 1), health("ok"))
+	}
+	toB, toA := wayOf(t, fromA, lab.NetDevices), wayOf(t, fromB, k.network)
+	if k.house && (toB.Addr() != k.b.IPv4(k.network) || toA.Addr() != k.a.IPv4(lab.NetDevices)) {
+		t.Errorf("in one house the link goes to %v and %v", toB, toA)
+	}
+	if k.mode == "" {
+		leak(k.a, lab.NetDevices, toB)
+		leak(k.b, k.network, toA)
+		if n := leaked(fromA.Packets(), lab.NetDevices, toB) + leaked(fromB.Packets(), k.network, toA); n > 0 {
+			t.Errorf("the devices sent %d packets of others to the learned addresses", n)
+		}
+	}
+
+	k.fallsSilent(t, past)
+	if k.house {
+		k.meetWithoutTheServer(t, l, b4)
+	}
+	k.answersAtOnce(t, k.a, b4)
+	lab.Eventually(t, 90*time.Second, linked)
+
+	// Between the two only the server is left.
+	at := k.b
+	if !k.house {
+		at = l.Node(homeRouterB)
+	}
+	drop := fmt.Sprintf("priority -10; ip protocol udp ip saddr != %[1]v ip daddr != %[1]v drop;", relay4)
+	at.MustExec(t, "nft", fmt.Sprintf(`table inet cut {
+		chain forward { type filter hook forward %[1]s }
+		chain in { type filter hook input %[1]s }
+		chain out { type filter hook output %[1]s }
+	}`, drop))
+	cut := time.Now()
+	lab.Eventually(t, deadBound, func() error {
+		_, err := execRead(k.a, 5*time.Second, "ping", "-c", "1", "-W", "1", b4.String())
+		return err
+	})
+	t.Logf("the server carries the traffic %v after the cut", time.Since(cut))
+	waitStatus(t, k.a, health("ok"), noActiveLink("p2p"))
+
+	if k.mode == "" { // Without the kill switch the others do get out.
+		k.a.MustExec(t, "thinkpol", "kill-switch", "off")
+		open := k.a.Capture(t, past)
+		tried := leak(k.a, lab.NetDevices, toB)
+		if n := leaked(open.Stop(), lab.NetDevices, toB); n < tried {
+			t.Errorf("%d packets with the kill switch off: the check sees too little", n)
+		}
+	}
+}
+
+// answersAtOnce: while the link opens the traffic doesn't wait.
+func (k *twoDevices) answersAtOnce(t *testing.T, from *lab.Node, to netip.Addr) {
+	t.Helper()
+	res, err := execResult(from, 30*time.Second, "ping", "-c", "20", "-i", "0.2", "-W", "2", to.String())
+	if _, n, perr := pingReceived(res.Stdout); perr != nil || n < 15 {
+		t.Errorf("%d of 20 pings from %s answered while the link opened: %v, %v\n%s", n, from.Name, err, perr, res.Stdout)
+	}
+}
+
+// meetWithoutTheServer: the link was closed and each device forgot its session with the
+// other, but not the last way.
+func (k *twoDevices) meetWithoutTheServer(t *testing.T, l *lab.Lab, b4 netip.Addr) {
+	t.Helper()
+	goneServer(t, l)
+	gone := time.Now()
+	reaches(t, k.a, b4, time.Minute)
+	t.Logf("device-b is reached %v after the server went", time.Since(gone))
+	waitStatus(t, k.a, activeLink("p2p"))
+	k.relay.MustExec(t, "nft", "delete table inet gone")
+	for _, n := range []*lab.Node{k.a, k.b} {
+		waitStatusFor(t, n, 2*time.Minute, nil, reach(1, 1), health("ok"))
+	}
+}
+
+// fallsSilent: a while after the last traffic the link is gone, no trouble in anyone's
+// eyes, and all that the devices send is their links' probes to the server.
+func (k *twoDevices) fallsSilent(t *testing.T, past string) {
+	t.Helper()
+	for _, n := range []*lab.Node{k.a, k.b} {
+		st := waitStatusFor(t, n, 5*time.Minute, nil, noActiveLink("p2p"), reach(1, 1), health("ok"))
+		if len(st.DataPlane.Neighbors) != 1 || len(st.Relays) != 1 {
+			t.Errorf("%s shows more than the server: %+v, %+v", n.Name, st.DataPlane.Neighbors, st.Relays)
+		}
+	}
+	time.Sleep(15 * time.Second) //nolint:forbidigo // nothing says that the last ACKs and probes are over
+	var direct, server []*lab.Capture
+	for _, n := range []*lab.Node{k.a, k.b} {
+		direct = append(direct, n.Capture(t, past))
+		server = append(server, n.Capture(t, "outbound and udp port 4500"))
+	}
+	time.Sleep(45 * time.Second) //nolint:forbidigo // silence is what is judged
+	for i, n := range []*lab.Node{k.a, k.b} {
+		if got := len(direct[i].Stop()); got > 0 {
+			t.Errorf("%s sent %d packets past the server with nothing to say", n.Name, got)
+		}
+		probes := 0
+		for _, p := range server[i].Stop() {
+			if !probeSized(p) {
+				t.Errorf("%s sent the server %d bytes with nothing to say", n.Name, len(p.Payload))
+			}
+			probes++
+		}
+		if probes == 0 {
+			t.Errorf("the capture of %s saw nothing: it proves nothing", n.Name)
+		}
+	}
+}
+
+func noActiveLink(transport string) statusCheck {
+	return func(st nodeStatus) error {
+		if activeLink(transport)(st) == nil {
+			return fmt.Errorf("the %s link is still in use", transport)
+		}
+		return nil
 	}
 }
