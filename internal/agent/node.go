@@ -14,7 +14,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/KucherenkoIvan/go-kernel/app"
@@ -515,16 +514,6 @@ func (n *Node) routesAll() bool {
 	return n.Mode() == ModeServer || n.settings().RouteScope != routetable.RouteScopeOverlay
 }
 
-// linkControl is asked at every dial. Where the TUN takes everything, Linux's mark alone
-// takes a link around it, by whichever interface main has now; a server's listeners are
-// on all of them.
-func (n *Node) linkControl(network, address string, c syscall.RawConn) error {
-	if linksMarked && n.routesAll() {
-		return routetable.SocketControl()(network, address, c)
-	}
-	return physicalControl(network, address, c)
-}
-
 func (n *Node) State() State { return n.state }
 
 // Adapters are the map watcher and the node, for the caller to run with
@@ -548,7 +537,7 @@ func (n *Node) Adapters(reload <-chan os.Signal) ([]app.Adapter, error) {
 	}
 	n.takeConnectChoice()
 	reg, err := n.plat.Transports(TransportOptions{
-		Control: n.linkControl, Options: n.cfg.TransportOptions, P2P: n.p2p.options, Log: n.logs.Logger,
+		RoutesAll: n.routesAll, Options: n.cfg.TransportOptions, P2P: n.p2p.options, Log: n.logs.Logger,
 	})
 	if err != nil {
 		unlock()

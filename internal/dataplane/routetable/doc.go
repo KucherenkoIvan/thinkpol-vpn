@@ -159,17 +159,17 @@
 // when such transports come.
 //
 // On macOS [SocketControl] binds the direct DNS upstream's sockets to the
-// interface of their family's default route (IP_BOUND_IF/IPV6_BOUND_IF
-// through package ifbind), looked up as each socket opens, as the links' is, so a link redialed after the network changed
-// follows it. A socket with no default route for its family fails to open. Bound
-// sockets never route into the utun, but reach only destinations whose
-// own route is on that interface (an on-link subnet, the layout's
-// endpoint and direct routes): the primary interface has no scoped
-// default route, and the kernel answers EHOSTUNREACH for the rest. That
-// is why the direct DNS upstreams get scoped routes (below), and the endpoints
-// where no unscoped one takes the link out by its interface: with
-// [RouteScopeOverlay], and for an endpoint reached by another interface than the
-// default route's.
+// interface of their family's default route (IP_BOUND_IF/IPV6_BOUND_IF through
+// package ifbind), looked up as each socket opens, as the links' is, so a link
+// redialed after the network changed follows it. A socket with no default
+// route for its family fails to open. Bound sockets never route into the utun,
+// but reach only destinations whose own route is on that interface (an on-link
+// subnet, the layout's endpoint and direct routes): the primary interface has
+// no scoped default route, and the kernel answers EHOSTUNREACH for the rest.
+// That is why the direct DNS upstreams get scoped routes (below), and the
+// endpoints where no unscoped one takes the link out by its interface: with
+// [RouteScopeOverlay], and for an endpoint reached by another interface than
+// the default route's.
 //
 // On Windows [SocketControl] does the same with IP_UNICAST_IF and
 // IPV6_UNICAST_IF. A bound socket there looks up the routes of its interface
@@ -286,7 +286,9 @@
 // destination and, if scoped, its interface.
 //
 // The addresses that p2p links learned ([Want.Learned]) get the same, with either
-// route scope, by the interface their sockets are bound to ([netcfg.Survey.Physical]).
+// route scope, each by its own way ([netcfg.Survey.Physical]). The one socket they all
+// leave by is bound to the default route's interface, so an address that a static route
+// takes by another isn't reached.
 //
 // The same upstreams, with their ports, are what the leak guard exempts
 // for DNS ([Exempt.Upstreams], [GuardFor]), for a guard on an OS without

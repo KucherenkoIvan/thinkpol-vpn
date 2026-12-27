@@ -484,9 +484,13 @@ func PhysicalRoute(to netip.Addr) (Route, int, error) {
 		return Route{}, 0, fmt.Errorf("netcfg: %w", err)
 	}
 	defer h.Close()
-	ways, err := mainWays(h, FamilyOf(to))
-	if err != nil {
-		return Route{}, 0, err
+	var ways []wayOut
+	for _, f := range []Family{IPv4, IPv6} {
+		of, err := mainWays(h, f)
+		if err != nil {
+			return Route{}, 0, err
+		}
+		ways = append(ways, of...)
 	}
 	return wayTo(to, physicalWays(ways))
 }

@@ -58,12 +58,11 @@ type DataPlane struct {
 	// device.
 	Forward bool
 	// RouteTable enforces the rules in the OS routing table (a device). The
-	// transports' sockets must then be marked, except with RouteScopeOverlay.
+	// transports' sockets must then go around the TUN (TransportOptions.RoutesAll).
 	RouteTable bool
 	// RouteScope is what the route table takes into the TUN. With
 	// RouteScopeOverlay there is no leak guard, every name outside the space
-	// resolves direct, and the links' and the direct upstreams' sockets aren't
-	// marked or bound.
+	// resolves direct, and the direct upstreams' sockets aren't marked or bound.
 	RouteScope routetable.RouteScope
 	// Blobs, if set, holds and fetches the lists the map names. ServeBlobs (a
 	// server's worker) also serves them, and holds the header's whole set to

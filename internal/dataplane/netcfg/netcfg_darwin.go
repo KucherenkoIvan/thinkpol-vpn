@@ -556,12 +556,13 @@ func PhysicalRoute(to netip.Addr) (Route, int, error) {
 }
 
 // ways has scoped default routes too: a VPN that takes the unscoped one over leaves
-// the physical interface's, scoped to it.
+// the physical interface's, scoped to it. macOS's own utuns have such ones for IPv6,
+// which lead nowhere.
 func (v view) ways() []wayOut {
 	var out []wayOut
 	for k, r := range v.routes {
 		l := v.byIdx[r.index]
-		if !usable(r) || r.flags&routeFlag != 0 || !l.up || k.scope != 0 && r.dst.Bits() != 0 {
+		if !usable(r) || r.flags&routeFlag != 0 || !l.up || k.scope != 0 && (r.dst.Bits() != 0 || l.p2p) {
 			continue
 		}
 		w := wayOut{Route: routeOf(v, r), index: r.index, tunnel: l.p2p}

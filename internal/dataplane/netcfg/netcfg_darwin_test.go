@@ -1576,13 +1576,22 @@ func TestPhysicalRouteBesideAnotherVPN(t *testing.T) {
 	add("128.0.0.0/1", "", 20, 0)
 	add("203.0.113.0/24", "", 20, 0)
 	expect("beside split defaults", web, "192.168.1.1", "en0")
+	const web6 = "2001:db8::9"
+	system := kroute{dst: pfx("::/0"), gw: ip("fe80::"), gwZone: 20, index: 20, flags: unix.RTF_UP | unix.RTF_GATEWAY | unix.RTF_IFSCOPE}
+	k.extra = append(k.extra, system)
+	expect("no IPv6 but macOS's own", web6, "", "")
+	add("::/0", "", 20, 0)
+	expect("no IPv6 but a VPN's", web6, "", "")
 	expect("on another interface's subnet", vm, "", "bridge100")
 	expect("by another interface's router", static, "192.168.64.2", "bridge100")
 	add("0.0.0.0/0", "", 20, 0)
 	expect("beside a VPN with the default route", web, "192.168.1.1", "en0")
-	k.extra = nil
+	k.extra = []kroute{system}
 	expect("with no other", web, "", "utun7")
+	expect("with no other", web6, "", "utun7")
 	delete(k.rs, pfx("0.0.0.0/0"))
+	delete(k.rs, pfx("::/0"))
+	expect("offline, macOS's own left", web6, "", "")
 	expect("offline, the split defaults left", web, "", "")
 	expect("offline, the split defaults left", vm, "", "bridge100")
 }

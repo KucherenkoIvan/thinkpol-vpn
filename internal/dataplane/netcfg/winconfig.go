@@ -293,7 +293,14 @@ func (v winView) ways() []wayOut {
 		out = append(out, wayOut{Route: winRouteOf(r, l), index: r.index, tunnel: bare && r.dst.Bits() == 0,
 			metric: winMetric(r.metric, l.metric(FamilyOf(r.dst.Addr())))})
 	}
-	return physicalWays(out)
+	return out
+}
+
+// uplink is a family's default route, for what isn't a link: another VPN's IPv6 one
+// does for that beside an IPv4 network.
+func (v winView) uplink(f Family) (Route, int, error) {
+	ways := slices.DeleteFunc(v.ways(), func(w wayOut) bool { return FamilyOf(w.Dst.Addr()) != f })
+	return wayTo(unspecified(f), physicalWays(ways))
 }
 
 func winRouteOf(r winRoute, l winIfc) Route {
@@ -330,9 +337,8 @@ func (c *windowsConfigurator) Survey(ctx context.Context) (Survey, error) {
 		s.Links = append(s.Links, Link{Name: l.name, Up: l.up})
 	}
 	uplinks := map[Family]int{}
-	ways := v.ways()
 	for _, f := range []Family{IPv4, IPv6} {
-		if r, index, err := wayTo(unspecified(f), ways); err == nil {
+		if r, index, err := v.uplink(f); err == nil {
 			s.Defaults, uplinks[f] = append(s.Defaults, r), index
 		}
 	}

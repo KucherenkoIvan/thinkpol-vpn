@@ -25,8 +25,10 @@ In LAN mode the links follow the system's routes, so beside another VPN with a f
 - Another VPN whose own firewall refuses what doesn't go through it: the same.
 - Programs' transports: they dial by themselves.
 - A server that only another VPN's own route reaches (a site-to-site VPN, not a full tunnel): no link in LAN mode, as in Tunnel mode on macOS and Windows.
-- Linux, whose default route is in no table but one of its own (not main): no link in LAN mode.
-- Windows: a VPN whose adapter looks like a network card with a gateway can't be told from the physical network.
+- Linux, whose physical default route is in a table of its own (not main): in LAN mode the links take another VPN's default route in main, or there is none.
+- Linux with strict reverse-path filtering (`rp_filter` 1) beside another VPN's policy routes: the kernel drops the replies, so there is no link in LAN mode.
+- Windows and Linux: a VPN whose adapter looks like a network card with a gateway (TAP) can't be told from the physical network.
+- Two physical networks on a Mac whose default route another VPN has: the links take the interface with the lowest number.
 - A link dialled while the machine had no network but the other VPN runs inside it until that link dies.
 
 ## Done when

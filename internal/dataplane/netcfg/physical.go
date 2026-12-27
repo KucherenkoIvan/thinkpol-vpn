@@ -18,7 +18,8 @@ type wayOut struct {
 
 // physicalWays puts ways in order: the first that contains an address is its way by
 // the physical network. Of another VPN's there is only the default route, for where
-// there is no other. An interface that has half of all addresses is a VPN's, too.
+// there is no other: an IPv6 one not beside a physical IPv4 one, which is a network
+// without IPv6. An interface that has half of all addresses is a VPN's, too.
 func physicalWays(ways []wayOut) []wayOut {
 	tunnels := map[int]bool{}
 	for _, w := range ways {
@@ -26,9 +27,12 @@ func physicalWays(ways []wayOut) []wayOut {
 			tunnels[w.index] = true
 		}
 	}
+	ipv4 := slices.ContainsFunc(ways, func(w wayOut) bool {
+		return !tunnels[w.index] && w.Dst.Bits() == 0 && w.Dst.Addr().Is4()
+	})
 	var out []wayOut
 	for _, w := range ways {
-		if w.tunnel = tunnels[w.index]; !w.tunnel || w.Dst.Bits() == 0 {
+		if w.tunnel = tunnels[w.index]; !w.tunnel || w.Dst.Bits() == 0 && (w.Dst.Addr().Is4() || !ipv4) {
 			out = append(out, w)
 		}
 	}

@@ -46,16 +46,16 @@ const sentCounters = "tp296"
 // "overlay" beside a stand-in for another VPN's full tunnel whose rules
 // come ahead of thinkpol's: only the other nodes' overlay addresses go
 // into the TUN; the other VPN keeps its subnet inside the space's network
-// (the node addresses' neighbours too) and its exit. The links alone leave by
-// the physical network, so server-1 sees device-a's own address, and the space
-// works with the other VPN's far end dead and on another network. A crash that takes the TUN along leaves
-// the node addresses unreachable, never sent to the other VPN's routes
-// around them or, in its own table, on one of them exactly. A route of
-// its own in main on a node address keeps that address (the start isn't
-// refused). The route table's routes in main follow the nodes: none are
-// left after a mode switch, a node leaving or a stop. The kill switch
-// is kept, never applied, there is no leak guard, and a stop leaves the other
-// VPN's routes as they were.
+// (the node addresses' neighbours too) and its exit. The links alone leave
+// by the physical network, so server-1 sees device-a's own address, and
+// the space works with the other VPN's far end dead and on another
+// network. A crash that takes the TUN along leaves the node addresses
+// unreachable, never sent to the other VPN's routes around them or, in its
+// own table, on one of them exactly. A route of its own in main on a node
+// address keeps that address (the start isn't refused). The route table's
+// routes in main follow the nodes: none are left after a mode switch, a
+// node leaving or a stop. The kill switch is kept, never applied, there is
+// no leak guard, and a stop leaves the other VPN's routes as they were.
 func TestOverlayRoutesLeaveTheRestToAnotherVPN(t *testing.T) {
 	t.Parallel()
 	const cafe = "cafe"

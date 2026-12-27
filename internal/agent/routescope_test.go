@@ -87,8 +87,8 @@ func (b *breakTable) Close() error {
 	return b.wantsTable.Close()
 }
 
-// Tunnel to LAN and back on a connected device: the routes follow, the overlay works on, and it stays a connected device. Whatever the
-// kill switch's toggle, nothing but the links leaves while the routes are away.
+// Tunnel to LAN and back on a connected device: the routes follow, the overlay works
+// on, and it stays a connected device. Whatever the kill switch's toggle, nothing but the links leaves while the routes are away.
 func TestAConnectedDeviceChangesItsRouteScope(t *testing.T) {
 	for name, tc := range map[string]struct {
 		on     bool

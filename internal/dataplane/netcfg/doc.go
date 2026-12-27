@@ -177,7 +177,8 @@
 // (RTM_GET), for sockets bound to it. [PhysicalRoute], on every OS, is the best
 // route to one address by an interface that isn't another VPN's: not a
 // point-to-point one, and not one that holds a /1. Of theirs it takes the default
-// route alone, where there is no other way. [Survey.Physical] is the same choice,
+// route alone, where there is no other way, and never IPv6's on a network that has
+// IPv4 alone. [Survey.Physical] is the same choice,
 // for the scoped routes of the sockets bound to it.
 //
 // # Windows
@@ -201,7 +202,7 @@
 //
 // The way out of the machine ([DefaultInterface], [Survey.Defaults]) is the
 // default route with a gateway and the lowest metric, on an adapter with a
-// carrier. One without a gateway is another VPN's, or a dialled
+// carrier and no /1 route. One without a gateway is another VPN's, or a dialled
 // connection's (PPPoE), taken when there is no other.
 //
 // The MTU is set for both families, IPv6's only from 1280, the least it can

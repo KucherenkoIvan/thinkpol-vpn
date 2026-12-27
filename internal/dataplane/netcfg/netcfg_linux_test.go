@@ -1171,6 +1171,7 @@ func TestPhysicalRoute(t *testing.T) {
 	n.ip(t, "link", "set", "vpn9", "up")
 	n.ip(t, "route", "add", "default", "dev", "vpn9", "metric", "50")
 	n.ip(t, "route", "add", "0.0.0.0/1", "dev", "vpn9")
+	n.ip(t, "-6", "route", "add", "default", "dev", "vpn9")
 	n.dummy(t, "eth8")
 	n.ip(t, "link", "set", "eth8", "up")
 	n.ip(t, "addr", "add", "198.51.100.10/24", "dev", "eth8")
@@ -1190,6 +1191,9 @@ func TestPhysicalRoute(t *testing.T) {
 		if want == "eth9" {
 			if got, _, err := netcfg.PhysicalRoute(addr("9.9.9.9")); err != nil || got.Interface != want {
 				t.Errorf("beside split defaults: %v, %v", got, err)
+			}
+			if got, _, err := netcfg.PhysicalRoute(addr("2001:db8::9")); !errors.Is(err, netcfg.ErrNoDefaultRoute) {
+				t.Errorf("no IPv6 but a VPN's: %v, %v", got, err)
 			}
 			n.ip(t, "route", "del", "default", "via", "192.0.2.1")
 		}

@@ -454,7 +454,7 @@ func (n *Newcomer) show(j *joining, change func(*JoinProgress)) {
 
 func (n *Newcomer) attempt(ctx context.Context, j *joining) (JoinState, error) {
 	cfg := n.none.cfg
-	reg, err := n.none.plat.Transports(TransportOptions{Control: physicalControl, Options: cfg.TransportOptions, Log: n.none.logs.Logger})
+	reg, err := n.none.plat.Transports(TransportOptions{RoutesAll: func() bool { return false }, Options: cfg.TransportOptions, Log: n.none.logs.Logger})
 	if err != nil {
 		return 0, err
 	}
