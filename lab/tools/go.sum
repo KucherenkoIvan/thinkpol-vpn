@@ -4,6 +4,8 @@ github.com/KucherenkoIvan/thinkpol-admin v0.0.0-20261227092621-763eeac68f50 h1:0
 github.com/KucherenkoIvan/thinkpol-admin v0.0.0-20261227092621-763eeac68f50/go.mod h1:X57GalAK8mAhsckAjA8PIZEQJGsSUidN6O1Yjl9fhzU=
 github.com/KucherenkoIvan/thinkpol-admin v0.0.0-20261227094014-6334f012b0d1 h1:NqWqwXV1R535bupn/2/fsl96YiQMipLC6QfSPyMeHu4=
 github.com/KucherenkoIvan/thinkpol-admin v0.0.0-20261227094014-6334f012b0d1/go.mod h1:6oSzRtTAeL+0em6GVl5J9mZsH12ZF85tpXAuSgOzrfo=
+github.com/KucherenkoIvan/thinkpol-admin v0.0.0-20261227100300-d6a999a9b355 h1:ESSFNGt1Ih2T/ohsKx52t2EM+6DMt3N8QPhrnc8zPog=
+github.com/KucherenkoIvan/thinkpol-admin v0.0.0-20261227100300-d6a999a9b355/go.mod h1:6oSzRtTAeL+0em6GVl5J9mZsH12ZF85tpXAuSgOzrfo=
 github.com/KucherenkoIvan/thinkpol-vpn v0.4.1-0.20261227092014-800d01eb627e h1:oztdcUDkFxBzwHK9eI1ehWW1FYNE8f9dE3GMJp0fOs4=
 github.com/KucherenkoIvan/thinkpol-vpn v0.4.1-0.20261227092014-800d01eb627e/go.mod h1:cbPpajhRDsp9KZplPOyMlzzx7ieuNs70IMrkKw09u6I=
 github.com/KucherenkoIvan/thinkpol-vpn v0.4.1-0.20261227093456-23f4ae5df0e0 h1:CkjKgjv/eiKeYVIiUTOoHBd+FalxJCi/TrfocnDc50k=
