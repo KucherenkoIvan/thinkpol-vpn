@@ -1,0 +1,38 @@
+---
+id: TP-384
+title: "The rules of membership and connection are a domain"
+milestone: M5
+area: agent
+stream: core
+repo: thinkpol-vpn
+size: L
+depends_on: [TP-395]
+refs: [docs/design/overlay.md#node-agent]
+owner: ""
+branch: ""
+---
+
+## Goal
+What a node is in a space and how it is connected are rules that can be read in one place and tested without files, a network or a loop. Today they are spread over `node.go`, `dataplane.go`, `place.go`, `connection.go` and `killswitch.go`, between file writes and system calls. This is the first step; the use cases follow with TP-404.
+
+## Decisions
+- The owner, 2026-12-27: the agent gets go-kernel's layout, in steps that merge one by one, each after a full lab run of its own. go-kernel's checker is the bar: no finding in the packages this step makes. An exception says its reason in the code; code isn't bent to please the tool.
+- What members see doesn't change, and the kill switch never opens, not for a moment.
+- `internal/agent/domain` holds:
+  - **membership:** the current map, what taking a newer one means (applied, older, removed, parts of it rejected);
+  - **the connection:** its states and what leads from one to the next, one table for devices and for nodes that run closed off; quitting and starting again as recorded;
+  - **what may leave** while the kill switch is on: the rule, not pf or nftables marks.
+- No files, no network, no system calls, no logging; the time is a parameter. What happened is an event the domain records, and the caller logs it. Its errors are types with go-kernel's `ddd.DomainError`.
+- It may import `netmap`, `lists` and `internal/dataplane/rules`; each says so in its code.
+- `Node.awaitSection` and `runner.loop` both stay for now and ask the domain. Nothing decides beside it.
+
+## Won't handle
+- A member's choices, what the machine's owner allows, and joining: TP-385.
+- One loop instead of two: TP-404.
+
+## Done when
+The states and what leads between them stand in one table of the domain's `doc.go`, and its tests walk through them without a goroutine. Tests that reached a rule only through a whole node go. A removed and re-added device, a quit, a change of mode and a crash at each step behave as before in the full lab.
+
+## Log
+- 2026-12-27 created in backlog
+- 2026-12-27 rewritten to the plan the owner approved (go-kernel's layout for the agent, step by step)

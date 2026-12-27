@@ -13,17 +13,19 @@ branch: ""
 ---
 
 ## Goal
-What a member may choose and how a machine joins are rules that can be read and tested without files or a network, and one adapter reads and writes the space's folder.
+What a member may choose and how a machine joins are rules that can be tested without files or a network, and one adapter reads and writes the space's folder. Today every setter writes files itself.
 
 ## Decisions
-- The owner, 2026-12-27: all of the agent's clean-up.
-- **Choices** (domain): exit, transport, mode, split tunnel, kill switch. It checks a choice against the section, not against the status. Joining writes them the same way.
-- **Joining** (domain): kept, refused, decided, ended, with its three time rules.
-- **The space's folder** is a port of the agent with one adapter: map, keys, trust, choices, join record. The protobuf stays inside it. Checking and opening a map is written once.
+- The owner, 2026-12-27: the agent gets go-kernel's layout, in steps that merge one by one, each after a full lab run of its own. go-kernel's checker is the bar: no finding in the packages this step makes. An exception says its reason in the code; code isn't bent to please the tool.
+- What members see doesn't change, and the kill switch never opens, not for a moment.
+- **Choices** (domain): exit, transports per node, mode, split tunnel, addresses, kill switch, connect at start. A choice is checked against the map's section, not against the status. What the machine's owner allows (`config.json`) limits it in the same place. Joining sets them the same way.
+- **Joining** (domain): the join request is kept, rejected, decided or over, with its three time rules.
+- **The space's folder** is one port, or one per use case that needs less, with one adapter, `adapters/folder`: map, keys, trust, choices, join record, the connect record. Protobuf stays inside it. Checking and opening a map is written once.
 - **A refusal is an error of the transport port**, so any transport can report one, a plugin's too. Joining no longer knows `reality`.
 
 ## Done when
-No file of the agent's use cases opens a file of the space or changes a protobuf message. Joining's time rules have tests without a network. A test plugin that refuses ends a join as `reality` does.
+Nothing outside `adapters/folder` opens a file of the space or changes one of its protobuf messages. Joining's time rules have tests without a network. A test plugin that refuses ends a join as `reality` does. The full lab passes.
 
 ## Log
 - 2026-12-27 created in backlog
+- 2026-12-27 rewritten to the plan the owner approved (go-kernel's layout for the agent, step by step)
