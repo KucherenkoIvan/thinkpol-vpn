@@ -23,6 +23,10 @@ An exit asks its public resolvers in order, two seconds each, and starts with th
 
 ## Won't handle
 - Asking two resolvers at once: both would see every name.
+- Three resolvers of an exit silent at once: the device gives up after 5 s, so the first name fails. The exit goes on and puts the silent ones last, so later names are answered.
+- More than 32 questions of one device at once: the rest fail at once, as before, and the OS asks again. While the first resolver is silent they wait two seconds each, once.
+- Fewer than ten questions in a minute, all without an answer: health says nothing. One name that nobody can answer, asked again and again, would look the same.
+- A resolver that is back isn't asked first again until the one in its place is silent.
 
 ## Done when
 In the lab, an exit's first resolver goes silent: a device's names go on being answered, the first within its wait and the next at once, and health says nothing. With both silent, health says it within a minute and stops when names are back.
