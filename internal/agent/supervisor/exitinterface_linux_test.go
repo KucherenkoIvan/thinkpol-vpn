@@ -485,7 +485,7 @@ func testDialByTheEgressInterface(t *testing.T, mode supervisor.Isolation) {
 
 	none, all := supervisor.EgressGrant{}, supervisor.EgressGrant{IPv4: true, IPv6: true}
 	serve("first", true, none)
-	waitReady(t, s, space)
+	pid := waitReady(t, s, space)[0].PID
 	check("missing at the start", false)
 	exit := atExit.openExit(t)
 	check("there", true)
@@ -504,6 +504,15 @@ func testDialByTheEgressInterface(t *testing.T, mode supervisor.Isolation) {
 		return nil
 	})
 	serve("back", true, all)
+	if mode != supervisor.IsolationContainer {
+		// Past the space's table a member's packet would pass for the dial.
+		supervisor.PollKernel(t, 10*time.Second, "members refused at the dial's endpoint", func() error {
+			if table := spaceTable(t, pid); !strings.Contains(table, fmt.Sprint("dport ", probePort+1)) {
+				return errors.New(table)
+			}
+			return nil
+		})
+	}
 	check("back by the missing interface", false)
 	atExit.openExit(t)
 	check("made again", true)

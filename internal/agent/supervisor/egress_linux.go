@@ -20,8 +20,8 @@ import (
 const SpaceTableName = "thinkpol-space"
 
 // spaceEgress: on is whether the space has egress at all: granted, with a way out, or
-// with one named, whose absence is refused aloud. dials are those of Space.Dials that
-// leave by another way than the members, with Options.EgressInterface; else nil.
+// with one named, whose absence is refused aloud. dials are Space.Dials with
+// Options.EgressInterface, else nil.
 type spaceEgress struct {
 	on     bool
 	family [2]bool
@@ -74,7 +74,7 @@ func established(match []expr.Any) []expr.Any {
 //
 //	table inet thinkpol-space {
 //	  chain forward { hook forward priority filter; policy drop;
-//	    with Options.EgressInterface, per dial by the uplink: oifname veth0 daddr A
+//	    with Options.EgressInterface, per dial: oifname veth0 daddr A
 //	      meta l4proto <proto> th dport P reject with icmpx no-route
 //	    ct state established,related accept
 //	    per family with egress: oifname veth0 meta nfproto <family> accept

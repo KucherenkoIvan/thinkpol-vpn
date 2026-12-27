@@ -312,7 +312,6 @@ func (s *Supervisor) spaceEgress(w *worker) spaceEgress {
 	if s.opts.EgressInterface == "" {
 		dials = nil
 	}
-	dials = slices.DeleteFunc(dials, func(d Dial) bool { return d.ByExitInterface })
 	return spaceEgress{on: s.refuses() && (grant.IPv4 || grant.IPv6), family: s.effective(grant), dials: dials}
 }
 
@@ -469,9 +468,7 @@ func (s *Supervisor) saveEgress() egressBeforeRebuild {
 }
 
 // restoreEgress puts back, after a failed rebuild, what the tables are built from to
-// what they still enforce. Only that: a config and seeds pushed meanwhile stay, since
-// sendSeeds never sends a seed twice to one process, and so do the inbound
-// credentials. A worker that restarted meanwhile wired its namespace's table for what
+// what they still enforce. Only that: the inbound credentials stay. A worker that restarted meanwhile wired its namespace's table for what
 // is being undone: its run loop rewrites it.
 func (s *Supervisor) restoreEgress(in egressBeforeRebuild) {
 	s.mu.Lock()

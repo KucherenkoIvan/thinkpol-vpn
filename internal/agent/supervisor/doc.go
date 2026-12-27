@@ -219,8 +219,8 @@
 // packet to its own way out: exitroute_linux.go has the rules. The dials are
 // told from the members' packets, which share the space's transit address,
 // by destination, protocol and port, so the space's own table refuses a
-// member's packet to the endpoint of a dial by the uplink; a second rule
-// matches the port as the source, which is how a kernel looks up the way back of the dial's answers
+// member's packet to a dial's endpoint; a second rule matches the port as the
+// source, which is how a kernel looks up the way back of the dial's answers
 // for strict reverse-path filtering. The members' own rules are by source,
 // not by a mark, for the same reason: that lookup ignores marks, and asks
 // about the interface's own addresses, which so take its table too.
@@ -367,10 +367,8 @@
 // can't tell from the interface's own packets, which carry the socket of the
 // question inside them: unmarked, not TCP. The questions are marked
 // ([routetable.Mark]) and never pass, and neither does what goes to a dial
-// with [Dial.ByExitInterface]. A connection made by the interface is marked in
-// conntrack, and nothing of it leaves by another: the kernel ends a dead
-// worker's connections itself, with no user to tell them by, and may do so
-// when the rules are gone. Close leaves the table, as in
+// with [Dial.ByExitInterface], or belongs to a connection made by the interface.
+// Close leaves the table, as in
 // namespaces mode ("The egress interface"). The worker holds NET_ADMIN in that
 // namespace, so the table binds a worker that follows its map, not one taken
 // over (RESIDUAL-RISKS.md RR68).
