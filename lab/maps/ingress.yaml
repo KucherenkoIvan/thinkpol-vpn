@@ -10,6 +10,8 @@
 #   SERVER_1_IPV4=... SERVER_2_IPV4=... SERVER_2_INGRESS=true DEVICE_B_DIALS=server-2 \
 #     tpol-admin map build -keys keys -out map.bin lab/maps/ingress.yaml
 
+space: {ipv4: 100.64.0.0/10} # the tests know the nodes' addresses
+
 nodes:
   - name: server-1
     kind: server

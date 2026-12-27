@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/KucherenkoIvan/go-kernel/app"
+	"github.com/KucherenkoIvan/go-kernel/observability"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/supervisor"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
@@ -873,7 +874,7 @@ func (n *Node) dropConnection() bool {
 const serverRemovedMsg = "its worker and listeners stop until a map includes it again"
 
 func (n *Node) runServer(ctx context.Context, reg *transport.Registry, maps chan []byte) error {
-	level, _ := ParseLevel(n.cfg.LogLevel)
+	level, _ := observability.ParseLevel(n.cfg.LogLevel)
 	own := n.state.Trust.SpaceID
 	out := &workerOutput{w: logOutput(n.logs)}
 	sup, err := supervisor.New(supervisor.Options{

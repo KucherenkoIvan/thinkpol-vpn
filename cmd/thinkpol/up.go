@@ -13,6 +13,7 @@ import (
 
 	"github.com/KucherenkoIvan/go-kernel/app"
 	"github.com/KucherenkoIvan/go-kernel/config"
+	"github.com/KucherenkoIvan/go-kernel/grpckit"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/localapi"
@@ -57,7 +58,8 @@ func runUp(ctx context.Context, e env, args []string) error {
 	}
 	// nsthread logs through slog's default.
 	slog.SetDefault(logs.Logger)
-	localapi.RouteGRPCLog(logs.Logger)
+	// gRPC's errors would go to stderr: under a device's service the crash trace.
+	grpckit.SetGRPCLogger(logs.Logger)
 	plat, err := runPlatform()
 	if err != nil {
 		return err

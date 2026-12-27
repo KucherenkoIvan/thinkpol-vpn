@@ -2,6 +2,8 @@
 # through server-1 without one. Development tooling; the format is in
 # `tpol-admin map spec`.
 
+space: {ipv4: 100.64.0.0/10} # the tests know the nodes' addresses
+
 nodes:
   - name: server-1
     kind: server

@@ -11,6 +11,8 @@
 #
 # Each node then gets map.bin, keys/space.pub and its own keys/<name>.key.
 
+space: {ipv4: 100.64.0.0/10} # the tests know the nodes' addresses
+
 nodes:
   - name: server-1
     kind: server

@@ -5,6 +5,8 @@ import (
 	"flag"
 	"log/slog"
 
+	"github.com/KucherenkoIvan/go-kernel/observability"
+
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/worker"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
@@ -34,7 +36,7 @@ func runWorker(ctx context.Context, e env, args []string) error {
 	if err != nil {
 		return err
 	}
-	level, err := agent.ParseLevel(*logLevel)
+	level, err := observability.ParseLevel(*logLevel)
 	if err != nil {
 		return err
 	}

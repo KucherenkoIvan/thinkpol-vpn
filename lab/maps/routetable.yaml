@@ -9,6 +9,8 @@
 #   SERVER_1_IPV4=... SERVER_1_IPV6=... DM_LIST=$PWD/lists/dm.geoip \
 #     tpol-admin map build -keys keys -out map.bin lab/maps/routetable.yaml
 
+space: {ipv4: 100.64.0.0/10} # the tests know the nodes' addresses
+
 lists:
   - name: dm
     file: ${DM_LIST}

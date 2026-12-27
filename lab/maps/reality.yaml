@@ -7,6 +7,8 @@
 # SERVER_1_IPV6 to server-1's on the servers network, and CAMOUFLAGE_IPV4
 # to the camouflage node's on the world network (lab.Upstream).
 
+space: {ipv4: 100.64.0.0/10} # the tests know the nodes' addresses
+
 nodes:
   - name: server-1
     kind: server

@@ -181,9 +181,9 @@ thinkpol plugin add /src/your-program     # with -v "$PWD":/src:ro
 **5. On the laptop,** in another terminal:
 
 ```sh
-thinkpol status        # the link to the server, over pass-through
+thinkpol status        # the link to the server, over pass-through, and its address inside the network
 thinkpol plugin list   # your program's version, whether it runs, how many links use it
-ping 100.64.0.1        # the server's address inside the network
+ping <that address>
 ```
 
 A newer program goes in with `plugin add` again, and `plugin remove pass-through` takes it
