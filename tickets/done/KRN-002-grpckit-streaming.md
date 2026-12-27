@@ -7,7 +7,7 @@ stream: core
 repo: go-kernel
 size: M
 depends_on: []
-refs: [docs/design/control-plane.md#control-plane-the-controller-on-go-kernel]
+refs: [docs/design/control-plane.md#control-plane-the-admin-app-on-go-kernel]
 owner: "agent-krn-002"
 branch: "krn-002-grpckit-streaming"
 ---

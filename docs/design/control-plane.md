@@ -47,7 +47,7 @@ One per space: a signed envelope with a header (space id, key epoch, version, th
 
 ## Joining
 
-- Server: `thinkpol node add root@192.0.2.10` installs the binary and a systemd unit, hardens logging, enables forwarding, configures nftables, has the node **generate its own keys**, adds it to the map with ingress and egress off, and publishes; `thinkpol node set <node> --ingress --egress` opens it up. Every step is idempotent, so re-running is how you repair a node.
+- Server: set up from the admin app; [A machine set up over SSH](#a-machine-set-up-over-ssh) below.
 - Device: `tpol join <join link>`; [A device joins by a link](#a-device-joins-by-a-link) below.
 - Sharing: the node owner runs `thinkpol grant offer <node> --ingress --cap 50mbit`, and the guest admin runs `thinkpol grant accept <token>`.
 - Updates: signed release binaries, distributed through the network like list files. The update signing key is pinned on a server when it is provisioned over SSH, which is the anchor; a node whose update fails the signature check keeps running its current binary and never bricks.

@@ -7,7 +7,7 @@ stream: core
 repo: thinkpol-vpn
 size: M
 depends_on: [TP-378]
-refs: [D3, docs/design/routing.md#overlay-only-routes]
+refs: [D3, docs/design/routing.md#mode-lan]
 owner: agent-lan-links
 branch: tp-388-links-by-physical-network
 ---

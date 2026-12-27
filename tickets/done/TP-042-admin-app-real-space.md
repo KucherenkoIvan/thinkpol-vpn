@@ -7,7 +7,7 @@ stream: administration
 repo: thinkpol-admin
 size: L
 depends_on: [TP-043, TP-361]
-refs: [A1, A5, A6, A7, docs/design/control-plane.md#control-plane-the-controller-on-go-kernel]
+refs: [A1, A5, A6, A7, docs/design/control-plane.md#control-plane-the-admin-app-on-go-kernel]
 owner: agent-admin
 branch: tp-042-real-space
 ---

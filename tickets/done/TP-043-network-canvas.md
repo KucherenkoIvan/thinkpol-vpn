@@ -7,7 +7,7 @@ stream: administration
 repo: thinkpol-admin
 size: L
 depends_on: []
-refs: [A7, docs/design/control-plane.md#control-plane-the-controller-on-go-kernel]
+refs: [A7, docs/design/control-plane.md#control-plane-the-admin-app-on-go-kernel]
 owner: "agent-canvas"
 branch: "tp-043-canvas"
 ---

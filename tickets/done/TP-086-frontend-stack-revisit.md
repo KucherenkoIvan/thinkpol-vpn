@@ -7,7 +7,7 @@ stream: administration
 repo: thinkpol-vpn
 size: M
 depends_on: []
-refs: [A6, A7, A8, D2, D3, docs/design/desktop-client.md#desktop-client, docs/design/control-plane.md#control-plane-the-controller-on-go-kernel]
+refs: [A6, A7, A8, D2, D3, docs/design/desktop-client.md#desktop-client, docs/design/control-plane.md#control-plane-the-admin-app-on-go-kernel]
 needs_human: decision
 owner: ""
 branch: ""

@@ -7,7 +7,7 @@ stream: administration
 repo: thinkpol-vpn
 size: L
 depends_on: []
-refs: [A1, docs/design/control-plane.md#control-plane-the-controller-on-go-kernel]
+refs: [A1, docs/design/control-plane.md#control-plane-the-admin-app-on-go-kernel]
 owner: agent-tp-361
 branch: tp-361-map-builder-moves-out
 ---

@@ -93,3 +93,4 @@ The command, `config.json`, API, status, docs, the desktop app and the admin app
 - 2026-12-27 renamed in thinkpol-vpn, thinkpol-admin and thinkpol-tray; the table is in the Notes. Mine, from the glossary: `by_egress_interface`, since the config key is `server.egress.interface`; `refused` for a listener's links, since rejected is a part of a map. The PRD's line on REALITY keeps "client → entry links"
 - 2026-12-27 one review, by Grok and go-paranoid. Fixed: old `join.json` read with its switch dropped, `network` in the `-mode` texts, `takeWaitingJoinRequest` for a connect, three comments with exit node for the egress interface, the TP-085 plan's status line, a tunnel "meant up" in the status, links that are join links, "New link" beside an invite, owner for admin in thinkpol-admin's rules. Wrong: `entries_skipped` (a map's entries), "no link" on a card (to a server)
 - 2026-12-27 in-progress → review
+- 2026-12-27 review → done — merged to master
