@@ -45,7 +45,7 @@ The transport `p2p` ([mechanism](../../internal/dataplane/transport/p2p/doc.go))
 
 ### When the space's servers can't be reached
 
-A device away from home still finds its server at home when the space's public servers are gone or blocked (TP-380). It tries, in this order: the tunnel, the last way that worked, a meeting place.
+A device away from home still finds its server at home when the space's public servers are gone or blocked (TP-380). It tries, in this order: the tunnel, the last way that worked, a meeting place. The last way is tried with a tunnel too, once asking through it failed: a server on the way may lose many packets, and the last way needs none.
 
 - **The last way.** For a day after a p2p link closed, both nodes can use its ports, its secret and the other's address again, also after a restart, and the listening end sends a packet every 16 to 24 s so that its router goes on letting the other in. This is enough while the listening end's outside address stays the same.
 - **A meeting place** ([mechanism](../../internal/dataplane/meeting/doc.go)): public Nostr relays, where the two leave notes for each other. The notes are sealed and named with keys only the two have, made from their WireGuard keys. A Nostr relay can lose, repeat, delay or invent notes; that costs time and opens nothing. It learns which addresses left and read notes, and that these are thinkpol's (RR106).

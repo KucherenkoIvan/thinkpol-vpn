@@ -18,12 +18,10 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/linksettings"
 )
 
-const dialTimeout = 6 * time.Second // the path layer's
-
 var peerSettings = linksettings.P2PSettings(netip.MustParseAddr("10.0.0.2"))
 
 func (e *end) dial(ctx context.Context) (transport.Link, error) {
-	ctx, cancel := context.WithTimeout(ctx, dialTimeout)
+	ctx, cancel := context.WithTimeout(ctx, e.DialTimeout()) // the path layer's
 	defer cancel()
 	return e.Dial(ctx, "", transport.DialConfig{Credential: make([]byte, 32), Settings: peerSettings})
 }
@@ -200,13 +198,22 @@ func TestTheWayIsOneThatBothKeepOpen(t *testing.T) {
 	t.Run("the other one where that can't be reached", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			w, a, b, l := operator(t)
+			_ = l.Close()
+			a.restart(&disk{})
+			b.restart(&disk{})
+			l = pair(t, a, b)
 			a.refused = netip.MustParseAddr("100.64.0.2")
-			la, err := a.dial(context.Background())
-			if err != nil {
-				t.Fatal(err)
+			for range 2 { // the second time by the last way
+				la, err := a.dial(context.Background())
+				if err != nil {
+					t.Fatal(err)
+				}
+				_ = carries(t, la, l, a.id).Close()
+				_ = la.Close()
+				synctest.Wait()
+				a.far = nil
 			}
-			_ = carries(t, la, l, a.id).Close()
-			_ = la.Close()
+			_ = l.Close()
 			w.nothingLeft(1, a, b)
 		})
 	})
@@ -238,7 +245,7 @@ func TestNoWayOpens(t *testing.T) {
 				if _, err := a.dial(context.Background()); err == nil {
 					t.Fatal("a way opened")
 				}
-				if took := time.Since(start); took > dialTimeout {
+				if took := time.Since(start); took > tunnelFor {
 					t.Errorf("it took %v", took)
 				}
 				w.nothingLeft(1+len(openOf(b)), a)
@@ -337,13 +344,13 @@ func TestASecondRequestReplacesTheFirst(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		lb := carries(t, second, l, a.id)
 		buf := make([]byte, transport.MaxPacketSize)
 		for {
 			if _, err := old.ReadPacket(buf); errors.Is(err, net.ErrClosed) {
 				break
 			}
 		}
-		lb := carries(t, second, l, a.id)
 		_ = old.Close() // must not touch the second
 		defer repeat(second, "still here")()
 		for {

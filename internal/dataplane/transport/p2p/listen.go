@@ -48,13 +48,18 @@ type accepted struct {
 	peer transport.Identity
 }
 
-// asking is a peer that has asked: it has one attempt or link at a time.
+// asking is a peer that has asked: it has one attempt and one link at a time.
 type asking struct {
 	turn sync.Mutex // one request after the other
 
 	// Under the listener's mu.
 	requests []time.Time // of the last requestsPer
-	cur      *inbound
+	next     *inbound    // the last request's, until it has a link
+	last     *inbound    // has a link or awaits it again, until next has one
+}
+
+func (a *asking) open() []*inbound {
+	return slices.DeleteFunc([]*inbound{a.next, a.last}, func(in *inbound) bool { return in == nil })
 }
 
 // inbound is one request's socket with a udp listener on it, whose only peer is
@@ -105,9 +110,7 @@ func (l *listener) Close() error {
 	l.accept.Close(nil)
 	var open []*inbound
 	for _, a := range l.of {
-		if a.cur != nil {
-			open = append(open, a.cur)
-		}
+		open = append(open, a.open()...)
 	}
 	l.mu.Unlock()
 	for _, in := range open {
@@ -129,13 +132,12 @@ func (l *listener) watchPeers(changed <-chan struct{}) {
 		l.mu.Lock()
 		l.links = links
 		for peer, a := range l.of {
-			if a.cur == nil {
-				continue
-			}
 			pl, ok := l.linkOf(peer)
-			a.cur.table.Set(a.cur.peers(pl, ok))
-			if !ok && !a.cur.linked {
-				gone = append(gone, a.cur)
+			for _, in := range a.open() {
+				in.table.Set(in.peers(pl, ok))
+				if !ok && !in.linked {
+					gone = append(gone, in)
+				}
 			}
 		}
 		l.mu.Unlock()
@@ -213,12 +215,13 @@ func (l *listener) request(from transport.Identity) (*asking, error) {
 	return a, nil
 }
 
-// begin replaces what the peer had. On a port that isn't 0 the last way goes on.
+// begin replaces the peer's last attempt. On a port that isn't 0 the last way goes on,
+// unless the peer has a newer one.
 func (l *listener) begin(ctx context.Context, a *asking, from transport.Identity, secret []byte, port uint16, observing *observing) (*inbound, error) {
 	l.mu.Lock()
-	old := a.cur
+	old := a.next
 	l.mu.Unlock()
-	if old != nil {
+	if port == 0 && old != nil {
 		_ = old.udp.Close()
 	}
 	s, err := l.t.newSocket(ctx, port)
@@ -235,9 +238,13 @@ func (l *listener) begin(ctx context.Context, a *asking, from transport.Identity
 	}
 	l.mu.Lock()
 	pl, ok := l.linkOf(from)
-	if ok = ok && !l.accept.Closed(); ok {
+	if ok = ok && !l.accept.Closed() && (port == 0 || a.last == nil); ok {
 		in.table.Set(in.peers(pl, ok))
-		a.cur = in
+		if port == 0 {
+			a.next = in
+		} else {
+			a.last = in
+		}
 	}
 	l.mu.Unlock()
 	if !ok {
@@ -247,8 +254,11 @@ func (l *listener) begin(ctx context.Context, a *asking, from transport.Identity
 	s.onClose(func() {
 		l.mu.Lock()
 		defer l.mu.Unlock()
-		if a.cur == in {
-			a.cur = nil
+		if a.next == in {
+			a.next = nil
+		}
+		if a.last == in {
+			a.last = nil
 		}
 	})
 	return in, nil
@@ -288,7 +298,14 @@ func (l *listener) serve(in *inbound, from transport.Identity, link udpLink) {
 		l.mu.Lock()
 		in.linked = true
 		_, ok := l.linkOf(from)
+		var old *inbound
+		if a := l.of[from]; a.next == in {
+			old, a.last, a.next = a.last, in, nil
+		}
 		l.mu.Unlock()
+		if old != nil {
+			_ = old.udp.Close()
+		}
 		if !ok || !l.accept.TrySend(accepted{&inboundLink{udpLink: link, closed: closed}, from}) {
 			_ = in.udp.Close()
 			return
@@ -320,13 +337,6 @@ func (l *listener) resume(from transport.Identity, r remembered) {
 	}
 	l.mu.Unlock()
 	a.turn.Lock()
-	l.mu.Lock()
-	asked := a.cur != nil
-	l.mu.Unlock()
-	if asked {
-		a.turn.Unlock()
-		return
-	}
 	in, err := l.begin(context.Background(), a, from, r.Secret, r.Port, l.t.newObserving())
 	a.turn.Unlock()
 	if err != nil {

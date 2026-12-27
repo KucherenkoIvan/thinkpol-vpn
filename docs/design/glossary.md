@@ -45,7 +45,7 @@ A new business word enters this page in the commit that brings it into the code.
 | **Peer** | a node encrypted traffic is exchanged with, however many nodes lie between | neighbor |
 | **Transport** | how a link looks on the wire: `udp`, `reality`, `p2p`, or a plugin's | protocol |
 | **`p2p`** | the transport between two nodes behind home routers, with no node between them | direct |
-| **Last way** | the ports, addresses and secret that a pair's last `p2p` link had, used for a day to open it again without a tunnel | |
+| **Last way** | the ports, addresses and secret that a pair's last `p2p` link had, used for a day to open it again without asking through the tunnel | |
 | **Meeting place** | where two nodes leave sealed *notes* for each other once none of the space's servers can be reached: Nostr relays, public or the space's own | relay, which is a node |
 | **Fallback** | a transport used only while the others fail | |
 | **Plugin** | a transport that comes as a program of its own. *Program* is only the file it runs from | |

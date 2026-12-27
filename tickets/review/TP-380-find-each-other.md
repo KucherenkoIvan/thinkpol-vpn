@@ -43,3 +43,4 @@ In the lab, with the public server gone: a device that moved behind another rout
 ## Log
 - 2026-12-27 created in in-progress, owner: agent-find-each-other, branch: tp-380-find-each-other
 - 2026-12-27 built with thinkpol-admin's branch of the same name. Lab: 22.6 s from the move to the server at home by a meeting place, 1.4 s by the last way after a restart of both. Reviewed by two: a day of the last way is now a day, a map without any helper isn't built, a late note closes no link, the tunnel gets its 15 s on a new network, names are sorted; the rest is under "Won't handle" and in RR106, RR107 and RR52
+- 2026-12-27 the last way is tried with a tunnel too, once asking through it failed (orchestrator); so that a request whose answer is lost leaves it be, the listening end keeps the link or last way it has until the new link opens

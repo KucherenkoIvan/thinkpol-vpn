@@ -35,15 +35,16 @@
 //
 // # Without a tunnel
 //
-// [Options].Tunnel carries requests wherever it is ready. Where it isn't, Dial tries, in
-// this order:
+// [Options].Tunnel carries requests wherever it is ready. Dial tries, in this order:
 //
-//   - the last way: from the port, to the address and with the secret of the last link
-//     to that peer, for 3 seconds. The listening end keeps that link's socket for a day
-//     after it closed, and sends to where the peer was every 16 to 24 seconds, so that
-//     its router goes on letting it in. This finds each other as long as neither end's
-//     outside address changed; the dialing end's may, where the other's router lets
-//     strangers in.
+//   - the tunnel, if there is one: for 6 seconds, since a server on the way may lose
+//     packets.
+//   - the last way, with a tunnel or without: from the port, to the address and with
+//     the secret of the last link to that peer, for 5 seconds. The listening end keeps
+//     that link's socket for a day after it closed, and sends to where the peer was
+//     every 16 to 24 seconds, so that its router goes on letting it in. This finds each
+//     other as long as neither end's outside address changed; the dialing end's may,
+//     where the other's router lets strangers in.
 //   - once there has been no tunnel for 15 seconds on this network, the other couriers.
 //     A Dial in the second half of that time waits for its end. They take longer, so
 //     Dial may last 30 seconds then ([Transport.DialTimeout]).
@@ -71,8 +72,8 @@
 //     those that prove the secret from elsewhere too: 12 in a socket's life. A link
 //     whose far end moved more often dies, and is dialed again.
 //   - The listening end takes only a peer that has a link in its table, 10 requests
-//     in 10 minutes, and has one socket per peer: a new request closes what the last
-//     one led to. The link ends when the peer leaves the table.
+//     in 10 minutes, and has two sockets per peer: a new request closes the attempt
+//     before it, and its link, once open, the link or last way before it. The link ends when the peer leaves the table.
 //   - A way that failed (the tunnel, the last way, each other courier) isn't tried
 //     again for a minute and then twice as long each time, up to half an hour, until
 //     another opens or [Options].Network changes.

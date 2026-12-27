@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"net/netip"
+	"slices"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -143,8 +144,8 @@ func TestTheLastWayIsForgotten(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				w, _, b, l, _, db := apart(t)
-				if len(b.memory.Taken) != 1 {
-					t.Fatalf("remembered: %v", b.memory.Taken)
+				if !bytes.Contains(db.Load(), []byte("secret")) {
+					t.Fatalf("remembered: %s", db.Load())
 				}
 				change(b)
 				w.nothingLeft(1, b)
@@ -157,13 +158,16 @@ func TestTheLastWayIsForgotten(t *testing.T) {
 	}
 }
 
-// The day of a way whose link closed without a word begins when either end notices, also
-// where a tunnel makes the last way needless.
+// The day of a way whose link closed without a word begins with the next dial, whatever
+// that tries.
 func TestTheLastWaysDayBeginsWithTheNextDial(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		_, a, b, l, da, _ := apart(t)
-		a.far, b.refuse = b, true
-		_, _ = a.dial(context.Background())
+		_ = l.Close()
+		a.far = b
+		if _, err := a.dial(context.Background()); err == nil {
+			t.Fatal("a way opened")
+		}
 		bubble.Pass(rememberFor)
 		a.far = nil
 		before := len(a.conns)
@@ -173,7 +177,6 @@ func TestTheLastWaysDayBeginsWithTheNextDial(t *testing.T) {
 		if n := len(a.conns) - before; n != 0 || bytes.Contains(da.Load(), []byte("secret")) {
 			t.Errorf("%d attempts after a day; on disk %s", n, da.Load())
 		}
-		_ = l.Close()
 	})
 }
 
@@ -319,4 +322,66 @@ func TestEachCouriersFailuresAreItsOwn(t *testing.T) {
 			t.Errorf("asked %d times in half a day, %d sockets", asked, len(a.conns)-sockets)
 		}
 	})
+}
+
+// Just after a restart the peer may ask before the last way is back.
+func TestResumingLeavesWhatIsNewerAlone(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w, a, b, l, _, _ := apart(t)
+		r := b.memory.Taken[a.id.Node.String()]
+		if _, err := b.Answer(context.Background(), a.id, Request{Addrs: []netip.AddrPort{netip.MustParseAddrPort("192.0.2.7:5000")}}); err != nil {
+			t.Fatal(err)
+		}
+		before := openOf(b)
+		go l.(*listener).resume(a.id, r)
+		synctest.Wait()
+		if now := openOf(b); len(before) != 2 || !slices.Equal(now, before) {
+			t.Errorf("the attempt's and the link's sockets: %d, then %d, or others", len(before), len(now))
+		}
+		_ = l.Close()
+		w.nothingLeft(1, a, b)
+	})
+}
+
+// A server that loses many packets carries no request, and the last way needs none.
+func TestTheLastWayIsTriedAfterTheTunnel(t *testing.T) {
+	tests := map[string]func(a, b *end){
+		"the question is lost": func(a, _ *end) {
+			a.o.Tunnel = courierFunc(func(ctx context.Context, _ Request) (Answer, error) {
+				<-ctx.Done()
+				return Answer{}, ctx.Err()
+			})
+		},
+		"the answer is lost": func(a, b *end) {
+			a.o.Tunnel = courierFunc(func(ctx context.Context, r Request) (Answer, error) {
+				_, _ = b.Answer(ctx, a.id, r)
+				<-ctx.Done()
+				return Answer{}, ctx.Err()
+			})
+		},
+	}
+	for name, lose := range tests {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				w, a, b, l, _, _ := apart(t)
+				lose(a, b)
+				la, err := a.dial(context.Background())
+				if err != nil {
+					t.Fatal(err)
+				}
+				lb := carries(t, la, l, a.id)
+				bubble.Pass(punchFor) // the attempt that went nowhere ends, and not this one
+				defer repeat(la, "still here")()
+				for buf, got := make([]byte, transport.MaxPacketSize), ""; got != "still here"; {
+					n, err := lb.ReadPacket(buf)
+					if err != nil {
+						t.Fatal(err)
+					}
+					got = string(buf[:n])
+				}
+				_, _, _ = la.Close(), lb.Close(), l.Close()
+				w.nothingLeft(1, a, b)
+			})
+		})
+	}
 }

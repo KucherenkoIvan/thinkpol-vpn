@@ -24,16 +24,16 @@ const (
 	// nearly over, a dial waits for it to end: the path layer's next may be 6 s away.
 	nearly    = noTunnelFor / 2
 	tunnelFor = 6 * time.Second // as long as any transport's dial
-	againFor  = 3 * time.Second
+	againFor  = 5 * time.Second // betterWay, and a Mac's route to each of two addresses
 	dialFor   = 30 * time.Second
 	// findFor leaves the far end's punchFor time to spare: the answer took a while.
 	findFor = punchFor - 2*time.Second
 )
 
-// DialTimeout: a courier other than the tunnel takes its time.
+// DialTimeout is for every way in turn: a courier other than the tunnel takes its time.
 func (t *Transport) DialTimeout() time.Duration {
 	if len(t.o.Others) == 0 {
-		return tunnelFor
+		return tunnelFor + againFor
 	}
 	return dialFor
 }
@@ -75,18 +75,21 @@ type way struct {
 
 // ways are those to find peer by now, in order.
 func (t *Transport) ways(peer netip.Addr, n Network) []way {
-	_, remembered := t.memory.dialed(peer) // its day begins, with a tunnel too
-	if t.hasTunnel(peer) {
-		t.failures.tunnel(peer, n, true)
-		return []way{{"the tunnel", func(ctx context.Context, peer netip.Addr, cfg transport.DialConfig) (transport.Link, error) {
+	var out []way
+	tunnel := t.hasTunnel(peer)
+	if tunnel {
+		out = append(out, way{"the tunnel", func(ctx context.Context, peer netip.Addr, cfg transport.DialConfig) (transport.Link, error) {
 			ctx, cancel := context.WithTimeout(ctx, tunnelFor)
 			defer cancel()
 			return t.askBy(ctx, t.o.Tunnel, peer, cfg)
-		}}}
+		}})
 	}
-	var out []way
-	if remembered {
+	if _, ok := t.memory.dialed(peer); ok {
 		out = append(out, way{"the last way", t.again})
+	}
+	if tunnel {
+		t.failures.tunnel(peer, n, true)
+		return out
 	}
 	left := func() time.Duration { return noTunnelFor - t.failures.tunnel(peer, n, false) }
 	if left() > nearly {
