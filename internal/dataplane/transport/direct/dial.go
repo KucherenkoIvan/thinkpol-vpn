@@ -12,6 +12,7 @@ import (
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/udp"
+	"github.com/KucherenkoIvan/thinkpol-vpn/linksettings"
 )
 
 // Dial does one whole attempt, or refuses at once while the last ones' failures
@@ -20,7 +21,7 @@ func (t *Transport) Dial(ctx context.Context, endpoint string, cfg transport.Dia
 	if err := t.CheckEndpoint(endpoint, cfg); err != nil {
 		return nil, err
 	}
-	peer, err := decodeSettings(cfg.Settings)
+	peer, err := linksettings.ParseDirectDial(endpoint, cfg.Credential, cfg.Settings)
 	if err != nil {
 		return nil, err
 	}

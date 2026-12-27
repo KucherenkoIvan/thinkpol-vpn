@@ -15,11 +15,12 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/transporttest"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/udp"
+	"github.com/KucherenkoIvan/thinkpol-vpn/linksettings"
 )
 
 const dialTimeout = 6 * time.Second // the path layer's
 
-var peerSettings = EncodeSettings(netip.MustParseAddr("10.0.0.2"))
+var peerSettings = linksettings.DirectSettings(netip.MustParseAddr("10.0.0.2"))
 
 func (e *end) dial(ctx context.Context) (transport.Link, error) {
 	ctx, cancel := context.WithTimeout(ctx, dialTimeout)
