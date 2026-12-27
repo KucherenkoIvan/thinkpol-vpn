@@ -32,7 +32,7 @@ func TestNodesMeetWithoutTheirServers(t *testing.T) {
 	meet := inet.Start(t, "labmeet")
 	waitListeners(t, inet, 443, 1)
 	inet.MustExec(t, "sh", "-c", fmt.Sprintf("echo %v www.example.net >>/etc/hosts", site))
-	up := meetingSpace(t, l, fmt.Sprintf(`space: {stun: ["%v:3478"], nostr: ["wss://www.example.net"]}`, site))
+	up := meetingSpace(t, l, fmt.Sprintf(`space: {name: lab, stun: ["%v:3478"], nostr: ["wss://www.example.net"]}`, site))
 
 	if came := meet.Output(); strings.Contains(came, "stun") {
 		t.Errorf("a STUN server was asked beside the space's own:\n%s", came)
