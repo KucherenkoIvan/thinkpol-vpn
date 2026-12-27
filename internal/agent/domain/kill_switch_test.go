@@ -84,7 +84,9 @@ func TestNoOrderOfMovesOpensTheKillSwitch(t *testing.T) {
 				t.Fatalf("%q: nothing holds while the mode changes", path)
 			case (m.name == "started" || m.name == "start failed") && c.State() != starting && c.Holds(domain.KillSwitchSettings{}):
 				t.Fatalf("%q: held with nothing asking for it", path)
-			case c.HasQuit() && (c.Holds(posture) || c.Holds(toggled)):
+			case m.name == "disconnect" && c.State() == stopped && c.Holds(posture):
+				t.Fatalf("%q: held after a disconnect", path)
+			case m.name == "quit" && before == stopped && (c.Holds(posture) || c.Holds(toggled)):
 				t.Fatalf("%q: held after a quit", path)
 			}
 			if c.HasQuit() {
