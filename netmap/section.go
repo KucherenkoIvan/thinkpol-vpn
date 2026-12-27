@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/netip"
 	"slices"
-	"strconv"
 	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/shaping"
@@ -19,23 +18,7 @@ import (
 // ignore the field. A node that refuses its section keeps its last map and
 // stops taking newer ones (revocations included), so a field whose absence
 // fails open is better kept out of the map by Build, as ingress is.
-const SectionReader = 3
-
-// readerFor is the lowest reader that understands s: 3 for
-// Endpoint.ByEgressInterface.
-func readerFor(s *Section) uint32 {
-	for _, l := range s.Links {
-		if slices.ContainsFunc(l.Endpoints, func(e Endpoint) bool { return e.ByEgressInterface }) {
-			return 3
-		}
-	}
-	return MinSectionReader
-}
-
-// MinSectionReader is the oldest section this package reads. Reader 1's layout
-// doesn't overlap reader 2's: an old section must be refused, or it would read
-// as a node with no addresses or roles (docs/design/config-revision.md).
-const MinSectionReader = 2
+const SectionReader = 1
 
 // Section is one node's need-to-know part of the map.
 type Section struct {
@@ -53,75 +36,36 @@ type Section struct {
 	Routes []Route
 	// Each blob is in the header too.
 	Blobs []BlobRef
-	// Rules are in order: the first that matches a destination decides it. A
-	// device may override them locally (dataplane/rules).
+	// Rules are in order: the first that matches a destination decides it. The
+	// node's member may override them (dataplane/rules).
 	Rules   []Rule
 	Chains  []Chain
 	Presets RulePresets
-	// SpaceName makes the zones of the space's overlay names ([Zones]). In
-	// devices' sections only: a server's holds no member names.
+	// SpaceName makes the zones of the space's overlay names ([Zones]). Names are
+	// only for nodes with LAN or tunnel on.
 	SpaceName string
 	// Outside is for nodes with a p2p link only.
 	Outside Outside
 }
 
-type NodeKind uint8
-
-const (
-	NodeServer NodeKind = iota + 1
-	NodeDevice
-)
-
-func (k NodeKind) known() bool { return k == NodeServer || k == NodeDevice }
-
-func (k NodeKind) String() string {
-	switch k {
-	case NodeServer:
-		return "server"
-	case NodeDevice:
-		return "device"
-	}
-	return "NodeKind(" + strconv.Itoa(int(k)) + ")"
-}
-
 type NodeSettings struct {
 	ID NodeID
-	// Kind is not on the wire: a node is a server exactly when its section
-	// has server settings.
-	Kind       NodeKind
+	Switches
 	IPv4, IPv6 netip.Addr
 	// The space's overlay ranges. Not on the wire: the masked network of each
 	// address, which is sent with its network's length.
 	IPv4Network, IPv6Network netip.Prefix
 	Listeners                []Listener
-	// AllowIngress lets devices connect to this server, so it can start a
-	// chain. AllowEgress lets internet traffic leave the space from it, so it
-	// can end one. AllowRelay lets it forward other nodes' packets, so it can
-	// sit inside one. Server settings, off by default.
-	AllowIngress, AllowEgress, AllowRelay bool
-	// MaxOverlayMTU is what the links between servers further on the node's
-	// paths carry, 0 when there are none.
+	// MaxOverlayMTU is what the links further on the node's paths carry, 0 when there are none.
 	MaxOverlayMTU uint32
-	// Name is a DNS label, in devices' sections only.
+	// Name is a DNS label.
 	Name string
 }
 
-// AcceptsInbound is checked by readers too, though Build never lists devices on
-// a server with ingress off: a guest space's map is not the node owner's to
-// trust.
+// AcceptsInbound is checked by readers too, though Build lets no such link into the
+// map: a guest space's map is not the node owner's to trust.
 func (n *NodeSettings) AcceptsInbound(in InboundLink) bool {
-	return !n.HiddenFromDevices() || in.PeerKind == NodeServer
-}
-
-// HiddenFromDevices means no links with devices, whichever of them dials, and
-// no address of the server in devices' sections.
-func (n *NodeSettings) HiddenFromDevices() bool {
-	return n.Kind == NodeServer && !n.AllowIngress
-}
-
-func MayLink(a, b *NodeSettings) bool {
-	return (a.Kind != NodeDevice || !b.HiddenFromDevices()) &&
-		(b.Kind != NodeDevice || !a.HiddenFromDevices())
+	return n.Ingress || in.WithoutIngress
 }
 
 type Listener struct {
@@ -141,14 +85,15 @@ type Peer struct {
 	Addresses    []netip.Addr
 	// Paths are in priority order, which is the order failover follows.
 	Paths []Path
-	// Fastest: the device of the two ends puts the path with the shortest round
-	// trip first, and the other end follows it.
+	// Fastest: this node puts the path with the shortest round trip first, and the
+	// peer follows.
 	Fastest bool
+	// Follow: the peer picks among Paths (its Fastest).
+	Follow bool
 	// Sleeps: the peer may, as a phone does, so it is left alone while there is no
-	// traffic with it. A map from before the field says it of none.
+	// traffic with it.
 	Sleeps bool
-	// Name is a DNS label, in devices' sections only, so a node is named only
-	// to the devices that have it as a peer.
+	// Name is a DNS label: a node is named only to those that have it as a peer.
 	Name string
 }
 
@@ -183,9 +128,9 @@ type Endpoint struct {
 	LinkMTU uint32
 	// Previous is nil for none.
 	Previous *PreviousCredential
-	// FallbackOnly: the device's member may not pick it.
+	// FallbackOnly: the node's member may not pick it.
 	FallbackOnly bool
-	// ByEgressInterface: a server dials it by its egress interface alone.
+	// ByEgressInterface: dialed by the node's egress interface alone.
 	ByEgressInterface bool
 }
 
@@ -201,9 +146,10 @@ type PreviousCredential struct {
 
 // InboundLink lets an adjacent node connect to this node's listener.
 type InboundLink struct {
-	Peer      NodeID
-	PeerKind  NodeKind
-	Transport string
+	Peer NodeID
+	// WithoutIngress: it is accepted with ingress off too ([WithoutIngress]).
+	WithoutIngress bool
+	Transport      string
 	// Credential is the transport's verifier for the peer's credential: a
 	// hash or public key where the transport allows, so a seized node can't
 	// impersonate its peers; for a symmetric transport, the shared secret.
@@ -215,7 +161,7 @@ type InboundLink struct {
 	Previous *PreviousCredential
 }
 
-// Place lets a machine that isn't in the space yet connect to this server and ask
+// Place lets a machine that isn't in the space yet connect to this node and ask
 // to join, and nothing else. It is no peer and no adjacent node. Once the machine
 // is approved an [InboundLink] replaces it, with the place's credential as its
 // Previous, or the waiting machine is cut off without a word.
@@ -247,7 +193,7 @@ const (
 	maxTransportName = 32
 	maxCredential    = 1024
 	maxSettings      = 4096
-	// MaxPlaces is a server's: each may cost it a request's memory.
+	// MaxPlaces is a node's: each may cost it a request's memory.
 	MaxPlaces = 32
 )
 
@@ -280,7 +226,7 @@ func (s *Section) wellFormed() error {
 	}
 	// Relaying is explicit: a node never forwards for others unless its
 	// section says it may, whatever routes it carries.
-	if len(s.Routes) > 0 && !s.Node.AllowRelay {
+	if len(s.Routes) > 0 && !s.Node.Relay {
 		return errors.New("routes on a node that doesn't relay")
 	}
 	if err := s.peersWellFormed(); err != nil {
@@ -488,16 +434,14 @@ type transportAddr struct {
 
 func (s *Section) validateNode() error {
 	n := &s.Node
-	if !n.Kind.known() {
-		return fmt.Errorf("node kind %v", n.Kind)
-	}
-	if n.Kind != NodeServer && (n.AllowIngress || n.AllowEgress || n.AllowRelay) {
-		return errors.New("ingress, relay and egress are server settings")
-	}
-	// Devices don't listen until direct paths between devices exist: a
-	// device's listener would take links the ingress rules don't cover.
-	if n.Kind == NodeDevice && len(n.Listeners) > 0 {
-		return errors.New("a device has no listeners")
+	if n.LANOrTunnel() {
+		// What can't run yet (docs/design/nodes.md "Steps").
+		switch {
+		case n.Relay || n.Egress:
+			return errors.New("relay and egress need a node that runs closed off, so without LAN and tunnel")
+		case len(n.Listeners) > 0:
+			return errors.New("a node with LAN or tunnel on accepts links by p2p only, so it has no listeners")
+		}
 	}
 
 	listeners := make(map[transportAddr]bool, len(n.Listeners))
@@ -545,8 +489,8 @@ func (s *Section) validateLinks() (map[NodeID]bool, error) {
 			if err := CheckTransport(e.Transport); err != nil {
 				return nil, fmt.Errorf("link to %v: %w", l.Peer, err)
 			}
-			if e.ByEgressInterface && n.Kind != NodeServer {
-				return nil, fmt.Errorf("link to %v: only a server has an egress interface", l.Peer)
+			if e.ByEgressInterface && n.LANOrTunnel() {
+				return nil, fmt.Errorf("link to %v: only a node that runs closed off has an egress interface", l.Peer)
 			}
 			if err := checkAddrPort(e.Transport, e.Address); err != nil {
 				return nil, fmt.Errorf("link to %v: %w", l.Peer, err)
@@ -569,11 +513,8 @@ func (s *Section) validateLinks() (map[NodeID]bool, error) {
 	credentials := make(map[transportCredential]bool, len(s.Inbound)+len(s.Places))
 	for _, in := range s.Inbound {
 		adjacent[in.Peer] = true
-		if !in.PeerKind.known() {
-			return nil, fmt.Errorf("inbound link from %v: peer kind %v", in.Peer, in.PeerKind)
-		}
 		if !n.AcceptsInbound(in) {
-			return nil, fmt.Errorf("inbound link from %v: a %v's, on a server with ingress off", in.Peer, in.PeerKind)
+			return nil, fmt.Errorf("inbound link from %v: needs ingress, which is off", in.Peer)
 		}
 		if err := CheckTransport(in.Transport); err != nil {
 			return nil, fmt.Errorf("inbound link from %v: %w", in.Peer, err)
@@ -598,8 +539,8 @@ func (s *Section) validateLinks() (map[NodeID]bool, error) {
 
 // credentials are the inbound links'.
 func (s *Section) validatePlaces(credentials map[transportCredential]bool) error {
-	if len(s.Places) > 0 && !s.Node.AllowIngress {
-		return errors.New("places on a node with ingress off")
+	if len(s.Places) > 0 && (!s.Node.Ingress || s.Node.LANOrTunnel()) {
+		return errors.New("places need a node with ingress that runs closed off, so without LAN and tunnel")
 	}
 	if len(s.Places) > MaxPlaces {
 		return fmt.Errorf("%d places, at most %d", len(s.Places), MaxPlaces)
@@ -751,7 +692,7 @@ func checkSettings(settings []byte, shapingBytes ...[]byte) error {
 
 func sectionToProto(s *Section, h *Header) *netmapv1.Section {
 	pb := &netmapv1.Section{
-		MinReader:  readerFor(s),
+		MinReader:  SectionReader,
 		SpaceId:    h.SpaceID[:],
 		KeyEpoch:   h.KeyEpoch,
 		MapVersion: h.Version,
@@ -759,17 +700,25 @@ func sectionToProto(s *Section, h *Header) *netmapv1.Section {
 			Id:        idBytes(s.Node.ID),
 			AddressV4: hostPrefixString(s.Node.IPv4, s.Node.IPv4Network),
 			AddressV6: hostPrefixString(s.Node.IPv6, s.Node.IPv6Network),
-			Server:    serverToProto(&s.Node),
 
 			MaxOverlayMtu: s.Node.MaxOverlayMTU,
+			Ingress:       presence[netmapv1.Ingress](s.Node.Ingress),
+			Relay:         presence[netmapv1.Relay](s.Node.Relay),
+			Egress:        presence[netmapv1.Egress](s.Node.Egress),
+			Lan:           presence[netmapv1.LAN](s.Node.LAN),
+			Tunnel:        presence[netmapv1.Tunnel](s.Node.Tunnel),
 		},
 		Blobs: blobsToProto(s.Blobs),
+	}
+	for _, l := range s.Node.Listeners {
+		pb.Node.Listeners = append(pb.Node.Listeners, &netmapv1.Listener{Transport: l.Transport, Address: AddrPortString(l.Address), Settings: l.Settings})
 	}
 	if s.Node.Name != "" || s.SpaceName != "" {
 		pb.Dns = &netmapv1.DNS{Hostname: s.Node.Name, SpaceName: s.SpaceName}
 	}
 	for _, p := range s.Peers {
-		pp := &netmapv1.Peer{Id: idBytes(p.ID), WireguardPublicKey: p.WireGuardKey[:], Name: p.Name, Fastest: presence[netmapv1.Fastest](p.Fastest), Sleeps: presence[netmapv1.Sleeps](p.Sleeps)}
+		pp := &netmapv1.Peer{Id: idBytes(p.ID), WireguardPublicKey: p.WireGuardKey[:], Name: p.Name,
+			Fastest: presence[netmapv1.Fastest](p.Fastest), Follow: presence[netmapv1.Follow](p.Follow), Sleeps: presence[netmapv1.Sleeps](p.Sleeps)}
 		for _, a := range p.Addresses {
 			pp.Addresses = append(pp.Addresses, addrString(a))
 		}
@@ -790,7 +739,7 @@ func sectionToProto(s *Section, h *Header) *netmapv1.Section {
 	}
 	for _, in := range s.Inbound {
 		pb.InboundAllowlist = append(pb.InboundAllowlist, &netmapv1.InboundLink{
-			Peer: idBytes(in.Peer), PeerServer: presence[netmapv1.PeerServer](in.PeerKind == NodeServer), Transport: in.Transport,
+			Peer: idBytes(in.Peer), WithoutIngress: presence[netmapv1.WithoutIngress](in.WithoutIngress), Transport: in.Transport,
 			Credential: in.Credential, Settings: in.Settings, Shaping: in.Shaping, LinkMtu: in.LinkMTU,
 			Previous: previousToProto(in.Previous),
 		})
@@ -806,27 +755,6 @@ func sectionToProto(s *Section, h *Header) *netmapv1.Section {
 	}
 	rulesToProto(s, pb)
 	outsideToProto(s.Outside, pb)
-	return pb
-}
-
-// serverToProto writes a server with no roles and no listeners as empty server
-// settings: their presence is what makes it a server. It panics rather than
-// drop a device's server settings, which validate refuses.
-func serverToProto(n *NodeSettings) *netmapv1.ServerSettings {
-	if n.Kind != NodeServer {
-		if n.AllowIngress || n.AllowRelay || n.AllowEgress || len(n.Listeners) > 0 {
-			panic("netmap: a device's section with server settings reached the encoder unvalidated")
-		}
-		return nil
-	}
-	pb := &netmapv1.ServerSettings{
-		Ingress: presence[netmapv1.Ingress](n.AllowIngress),
-		Relay:   presence[netmapv1.Relay](n.AllowRelay),
-		Egress:  presence[netmapv1.Egress](n.AllowEgress),
-	}
-	for _, l := range n.Listeners {
-		pb.Listeners = append(pb.Listeners, &netmapv1.Listener{Transport: l.Transport, Address: AddrPortString(l.Address), Settings: l.Settings})
-	}
 	return pb
 }
 
@@ -893,14 +821,10 @@ func nodeFromProto(n *netmapv1.NodeSettings) (NodeSettings, error) {
 		return node, err
 	}
 	node.MaxOverlayMTU = n.GetMaxOverlayMtu()
-	server := n.GetServer()
-	if server == nil {
-		node.Kind = NodeDevice
-		return node, nil
+	node.Switches = Switches{
+		Ingress: n.GetIngress() != nil, Relay: n.GetRelay() != nil, Egress: n.GetEgress() != nil, LAN: n.GetLan() != nil, Tunnel: n.GetTunnel() != nil,
 	}
-	node.Kind = NodeServer
-	node.AllowIngress, node.AllowRelay, node.AllowEgress = server.GetIngress() != nil, server.GetRelay() != nil, server.GetEgress() != nil
-	for _, l := range server.GetListeners() {
+	for _, l := range n.GetListeners() {
 		addr, err := parseAddrPort(l.GetAddress())
 		if err != nil {
 			return node, fmt.Errorf("listener: %w", err)
@@ -914,7 +838,7 @@ func peersFromProto(pbs []*netmapv1.Peer) ([]Peer, error) {
 	var peers []Peer
 	var err error
 	for _, pp := range pbs {
-		p := Peer{Name: pp.GetName(), Fastest: pp.GetFastest() != nil, Sleeps: pp.GetSleeps() != nil}
+		p := Peer{Name: pp.GetName(), Fastest: pp.GetFastest() != nil, Follow: pp.GetFollow() != nil, Sleeps: pp.GetSleeps() != nil}
 		if p.ID, err = toArray[NodeID]("peer id", pp.GetId()); err != nil {
 			return nil, err
 		}
@@ -969,13 +893,9 @@ func inboundFromProto(pbs []*netmapv1.InboundLink) ([]InboundLink, error) {
 	var err error
 	for _, pin := range pbs {
 		in := InboundLink{Transport: pin.GetTransport(), Credential: pin.GetCredential(), Settings: pin.GetSettings(), Shaping: pin.GetShaping(), LinkMTU: pin.GetLinkMtu(),
-			Previous: previousFromProto(pin.GetPrevious())}
+			Previous: previousFromProto(pin.GetPrevious()), WithoutIngress: pin.GetWithoutIngress() != nil}
 		if in.Peer, err = toArray[NodeID]("inbound peer", pin.GetPeer()); err != nil {
 			return nil, err
-		}
-		in.PeerKind = NodeDevice
-		if pin.GetPeerServer() != nil {
-			in.PeerKind = NodeServer
 		}
 		inbound = append(inbound, in)
 	}

@@ -1053,7 +1053,7 @@ func (s *serverSpaces) apply() error {
 	if dir, header, log := s.seedDir, s.follow.cur.Header().Blobs, s.log; dir != "" && len(header) > 0 {
 		seeds = func() [][]byte { return seedBlobs(dir, header, log) }
 	}
-	allow := s.follow.section.Node.AllowEgress
+	allow := s.follow.section.Node.Egress
 	space := supervisor.Space{
 		ID: id, Config: config, Inbound: inbound.Links, Seeds: seeds,
 		Networks: []netip.Prefix{s.follow.section.Node.IPv4Network, s.follow.section.Node.IPv6Network},
@@ -1078,7 +1078,7 @@ func (s *serverSpaces) apply() error {
 
 // egressAttrs never name a destination.
 func (s *serverSpaces) egressAttrs(e supervisor.EgressInfo) []any {
-	if !s.follow.section.Node.AllowEgress {
+	if !s.follow.section.Node.Egress {
 		return nil
 	}
 	if e.Uplink == "" {

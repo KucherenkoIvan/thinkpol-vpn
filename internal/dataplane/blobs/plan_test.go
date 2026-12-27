@@ -24,7 +24,7 @@ func TestPlanFrom(t *testing.T) {
 	paths := []netmap.Path{{FirstHop: netmap.NodeID{1}}}
 	section := netmap.Section{
 		Node: netmap.NodeSettings{
-			Kind: netmap.NodeDevice, IPv4: a("100.64.0.2"), IPv6: a("fd00:1::2"), IPv4Network: v4net, IPv6Network: v6net,
+			IPv4: a("100.64.0.2"), IPv6: a("fd00:1::2"), IPv4Network: v4net, IPv6Network: v6net,
 		},
 		Peers: []netmap.Peer{
 			{ID: netmap.NodeID{1}, Addresses: []netip.Addr{a("fd00:1::1"), a("100.64.0.1")}, Paths: paths},

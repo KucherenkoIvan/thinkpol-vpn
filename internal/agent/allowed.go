@@ -39,10 +39,10 @@ func (a Allowed) narrow(s netmap.Section) (netmap.Section, []Rejected) {
 			leave(ProblemRoleNotAllowed, name)
 		}
 	}
-	role("ingress", &s.Node.AllowIngress, a.Ingress)
-	role("relay", &s.Node.AllowRelay, a.Relay)
-	role("egress", &s.Node.AllowEgress, a.Egress)
-	if !s.Node.AllowRelay {
+	role("ingress", &s.Node.Ingress, a.Ingress)
+	role("relay", &s.Node.Relay, a.Relay)
+	role("egress", &s.Node.Egress, a.Egress)
+	if !s.Node.Relay {
 		s.Routes = nil
 	}
 

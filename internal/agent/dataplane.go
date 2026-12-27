@@ -979,7 +979,7 @@ func (r *runner) applied() {
 }
 
 func serverSettings(n netmap.NodeSettings) []any {
-	return []any{"ingress", onOff(n.AllowIngress), "relay", onOff(n.AllowRelay), "egress", onOff(n.AllowEgress)}
+	return []any{"ingress", onOff(n.Ingress), "relay", onOff(n.Relay), "egress", onOff(n.Egress)}
 }
 
 func onOff(on bool) string {

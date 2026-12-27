@@ -26,7 +26,7 @@ func TestASectionIsNarrowedToWhatTheConfigAllows(t *testing.T) {
 	udp, reality := netmap.Endpoint{Transport: "udp", LinkMTU: 1}, netmap.Endpoint{Transport: "reality", LinkMTU: 2}
 	asked := func() netmap.Section {
 		return netmap.Section{
-			Node: netmap.NodeSettings{Kind: netmap.NodeServer, AllowIngress: true, AllowRelay: true, AllowEgress: true,
+			Node: netmap.NodeSettings{Kind: netmap.NodeServer, Ingress: true, Relay: true, Egress: true,
 				// Two of udp's, as on a dual-stack server.
 				Listeners: []netmap.Listener{{Transport: "udp", Settings: []byte{4}}, {Transport: "reality"}, {Transport: "udp", Settings: []byte{6}}}},
 			Peers: []netmap.Peer{{ID: named, Name: "relay-1"}, {ID: unnamed}},
@@ -49,11 +49,11 @@ func TestASectionIsNarrowedToWhatTheConfigAllows(t *testing.T) {
 		left  []Rejected
 	}{
 		{"everything", func(*Allowed) {}, func(*netmap.Section) {}, nil},
-		{"no ingress", func(a *Allowed) { a.Ingress = false }, func(s *netmap.Section) { s.Node.AllowIngress = false },
+		{"no ingress", func(a *Allowed) { a.Ingress = false }, func(s *netmap.Section) { s.Node.Ingress = false },
 			[]Rejected{{"ingress", ProblemRoleNotAllowed}}},
-		{"no relay", func(a *Allowed) { a.Relay = false }, func(s *netmap.Section) { s.Node.AllowRelay, s.Routes = false, nil },
+		{"no relay", func(a *Allowed) { a.Relay = false }, func(s *netmap.Section) { s.Node.Relay, s.Routes = false, nil },
 			[]Rejected{{"relay", ProblemRoleNotAllowed}}},
-		{"no egress", func(a *Allowed) { a.Egress = false }, func(s *netmap.Section) { s.Node.AllowEgress = false },
+		{"no egress", func(a *Allowed) { a.Egress = false }, func(s *netmap.Section) { s.Node.Egress = false },
 			[]Rejected{{"egress", ProblemRoleNotAllowed}}},
 		{"no udp", func(a *Allowed) { a.Transports = []string{"p2p", "reality"} }, func(s *netmap.Section) {
 			s.Links[0].Endpoints, s.Links[1].Endpoints = []netmap.Endpoint{reality}, []netmap.Endpoint{}
@@ -129,7 +129,7 @@ func TestAWorkerForwardsOnlyWithRelayAllowed(t *testing.T) {
 	inC.Peer, inC.Credential = c.ID, []byte("c's link secret in the test space")
 	relay.Inbound = append(relay.Inbound, inC)
 	secC.Links = []netmap.Link{{Peer: s.a.ID, Endpoints: []netmap.Endpoint{{Transport: memory.Name, Address: s.listen, Credential: inC.Credential}}}}
-	relay.Node.AllowRelay, relay.Peers = true, nil
+	relay.Node.Relay, relay.Peers = true, nil
 	relay.Routes = []netmap.Route{{Destination: s.b.ID, NextHops: []netmap.NodeID{s.b.ID}}, {Destination: c.ID, NextHops: []netmap.NodeID{c.ID}}}
 	env, err := netmap.Build(s.signing, netmap.Contents{SpaceID: s.id, Version: 1, RecoveryKey: s.recovery, Recipients: []netmap.Recipient{
 		{Key: s.a.Map.Public(), Section: relay}, {Key: s.b.Map.Public(), Section: secB}, {Key: c.Map.Public(), Section: secC},
@@ -217,7 +217,7 @@ func TestAServerRunsOnlyWhatItsConfigAllows(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := newTestSpace(t)
 		asksForMore := func(sec *netmap.Section) {
-			sec.Node.AllowEgress = true
+			sec.Node.Egress = true
 			sec.Node.Listeners = append(sec.Node.Listeners, netmap.Listener{Transport: "udp", Address: s.listen})
 		}
 		dir := s.nodeDir(t, s.a, 1)
@@ -268,7 +268,7 @@ func TestAServerTheMapMakesADeviceRunsNothing(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := newTestSpace(t)
 		asDevice := func(a, b *netmap.Section) {
-			a.Node.Kind, a.Node.Listeners, a.Node.AllowIngress = netmap.NodeDevice, nil, false
+			a.Node.Kind, a.Node.Listeners, a.Node.Ingress = netmap.NodeDevice, nil, false
 			a.Inbound, a.Peers, b.Links, b.Peers = nil, nil, nil, nil
 		}
 		dir := s.nodeDir(t, s.a, 1)

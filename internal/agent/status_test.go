@@ -1455,7 +1455,7 @@ func TestAServerWithNoModeSetRunsNothing(t *testing.T) {
 		var host hostTouches
 		a := startDevice(t, s, reg, true, deviceOpt{prepare: func(c *Config, plat *Platform) {
 			dir := s.nodeDir(t, s.a, 1)
-			writeFile(t, located(dir).MapPath(), s.buildEditing(t, 1, s.a, func(sec *netmap.Section) { sec.Node.AllowEgress = true }), 0o600)
+			writeFile(t, located(dir).MapPath(), s.buildEditing(t, 1, s.a, func(sec *netmap.Section) { sec.Node.Egress = true }), 0o600)
 			loaded := DefaultConfig()
 			at := located(dir)
 			loaded.ConfigPath, loaded.NoConfig = at.ConfigPath, true

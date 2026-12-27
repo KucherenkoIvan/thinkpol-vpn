@@ -224,7 +224,7 @@ func exitSpaces(t *testing.T, ups ...netip.AddrPort) (*serverSpaces, *bytes.Buff
 	// A server serving its map: its health is the upstreams'.
 	s := &serverSpaces{dns: true, report: &report{mode: ModeServer, serverRunning: true, serving: true}, dnsUpstreams: ups}
 	s.follow.section.Node.Kind = netmap.NodeServer
-	s.follow.section.Node.AllowEgress = true
+	s.follow.section.Node.Egress = true
 	s.log = slog.New(slog.NewTextHandler(&buf, nil))
 	return s, &buf
 }
@@ -252,7 +252,7 @@ func TestAWorkerWithEveryUpstreamRefusedHasNone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	section.Node.AllowEgress = true // an exit's worker: the resolver warns
+	section.Node.Egress = true // an exit's worker: the resolver warns
 	// A worker has no Device: the host's resolvers aren't there to ask.
 	r := &runner{dp: DataPlane{DNS: true, DNSUpstreams: ups, Forward: true, Log: s.log},
 		follow: mapFollower{section: section}}
@@ -405,9 +405,9 @@ func TestAServerWithoutEgressReportsNoRefusedUpstreams(t *testing.T) {
 		t.Errorf("a non-exit reported a refused upstream:\n%s", buf.String())
 	}
 
-	// A device's AllowEgress doesn't make its worker an exit's either.
+	// A device's Egress doesn't make its worker an exit's either.
 	s.follow.section.Node.Kind = netmap.NodeDevice
-	s.follow.section.Node.AllowEgress = true
+	s.follow.section.Node.Egress = true
 	if got := s.workerUpstreams(supervisor.EgressInfo{}); !slices.Equal(got, []netip.AddrPort{netip.MustParseAddrPort("9.9.9.9:53")}) {
 		t.Fatalf("a device's kept: %v", got)
 	}
@@ -431,7 +431,7 @@ func TestAnExitLosingEgressReportsNothingFurther(t *testing.T) {
 		t.Fatalf("the exit's status: %d", st.DNSUpstreamsRefused)
 	}
 
-	s.follow.section.Node.AllowEgress = false
+	s.follow.section.Node.Egress = false
 	if got := s.workerUpstreams(supervisor.EgressInfo{}); got != nil {
 		t.Fatalf("the non-exit kept: %v", got)
 	}
@@ -439,7 +439,7 @@ func TestAnExitLosingEgressReportsNothingFurther(t *testing.T) {
 		t.Fatalf("the non-exit's status says refused upstreams: %+v", st.Health())
 	}
 
-	s.follow.section.Node.AllowEgress = true
+	s.follow.section.Node.Egress = true
 	if got := s.workerUpstreams(supervisor.EgressInfo{}); got != nil {
 		t.Fatalf("an exit again kept: %v", got)
 	}

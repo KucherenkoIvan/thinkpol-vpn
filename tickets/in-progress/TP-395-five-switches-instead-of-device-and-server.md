@@ -8,8 +8,8 @@ repo: thinkpol-vpn
 size: L
 depends_on: [TP-383, TP-394, TP-398]
 refs: [A4, N8, docs/design/nodes.md#what-follows-from-the-switches]
-owner: ""
-branch: ""
+owner: "agent-five-switches"
+branch: "tp-395-five-switches"
 ---
 
 ## Goal
@@ -35,3 +35,4 @@ No code asks for a node's kind. A space of the same machines behaves as before i
 
 ## Log
 - 2026-12-27 created in backlog, the owner approved the design
+- 2026-12-27 backlog → in-progress — owner: agent-five-switches, branch: tp-395-five-switches

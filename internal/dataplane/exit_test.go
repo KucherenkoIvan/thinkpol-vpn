@@ -7,23 +7,22 @@ import (
 	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/memory"
-	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
-// A server that allows egress, run where its network stack forwards
-// (EngineConfig.Forward: a worker), writes its peers' internet traffic to
+// A node with egress on, run where its network stack forwards
+// (EngineConfig.ClosedOff: a worker), writes its peers' internet traffic to
 // its TUN; here its stack answers for the internet. Egress off, or the
-// engine not asked to forward (a server run as a device), and the same
+// engine not closed off, and the same
 // traffic is dropped as not the node's own.
 func TestAnExitForwardsItsPeersInternetTraffic(t *testing.T) {
 	internet4, internet6 := netip.MustParseAddr("192.0.2.80"), netip.MustParseAddr("2001:db8::80")
 	for _, tc := range []struct {
-		name            string
-		egress, forward bool
+		name              string
+		egress, closedOff bool
 	}{
 		{"egress on", true, true},
 		{"egress off", false, true},
-		{"not forwarding", true, false},
+		{"not closed off", true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -31,12 +30,12 @@ func TestAnExitForwardsItsPeersInternetTraffic(t *testing.T) {
 				a, s, b := m0()
 				withChain(t, a, s, "default -> chain:nl")
 				exitServer(s, tc.egress)
-				s.forward = tc.forward
+				s.closedOff = tc.closedOff
 				for _, nd := range []*node{s, a, b} {
 					nd.start(t, net)
 				}
 				ping(t, a, s.v4) // the session is up
-				exit := tc.egress && tc.forward
+				exit := tc.egress && tc.closedOff
 				if st := s.engine.Status(); st.Exit != exit {
 					t.Fatalf("status Exit %v, want %v", st.Exit, exit)
 				}
@@ -60,13 +59,13 @@ func TestEgressOffStopsForwarding(t *testing.T) {
 		a, s, _ := m0()
 		withChain(t, a, s, "default -> chain:nl")
 		exitServer(s, true)
-		s.forward = true
+		s.closedOff = true
 		for _, nd := range []*node{s, a} {
 			nd.start(t, net)
 		}
 		internet := netip.MustParseAddr("192.0.2.80")
 		ping(t, a, internet)
-		s.section.Node.AllowEgress = false
+		s.section.Node.Egress = false
 		s.apply(t)
 		if s.engine.Status().Exit {
 			t.Fatal("still an exit with egress off")
@@ -80,5 +79,5 @@ func TestEgressOffStopsForwarding(t *testing.T) {
 // exitServer makes s a server that devices dial, with egress as given.
 func exitServer(s *node, egress bool) {
 	n := &s.section.Node
-	n.Kind, n.AllowIngress, n.AllowEgress = netmap.NodeServer, true, egress
+	n.Ingress, n.Egress = true, egress
 }

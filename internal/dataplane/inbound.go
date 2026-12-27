@@ -17,14 +17,14 @@ type InboundConfig struct {
 }
 
 // InboundFrom stamps every link with space: the space whose map it came from,
-// never anything the map says. With ingress off only other servers' links are
-// accepted, so a device's credential is unauthenticated there and gets the
+// never anything the map says. With ingress off only links that need none are
+// accepted, so another's credential is unauthenticated there and gets the
 // camouflage.
 func InboundFrom(s netmap.Section, reg *transport.Registry, space transport.SpaceID) InboundConfig {
 	c := InboundConfig{Links: make(map[string][]transport.PeerLink)}
 	for _, in := range s.Inbound {
 		if !s.Node.AcceptsInbound(in) {
-			c.Skipped = append(c.Skipped, skipOf(in.Peer, ItemInbound, ReasonIngressOff, fmt.Errorf("from a %v over %q", in.PeerKind, in.Transport)))
+			c.Skipped = append(c.Skipped, skipOf(in.Peer, ItemInbound, ReasonIngressOff, fmt.Errorf("over %q", in.Transport)))
 			continue
 		}
 		pl, reason, err := peerLink(in, reg, space, s.Node.ID)
@@ -53,7 +53,7 @@ func InboundFrom(s netmap.Section, reg *transport.Registry, space transport.Spac
 
 func (c *InboundConfig) addPlaces(s netmap.Section, reg *transport.Registry, space transport.SpaceID) {
 	for _, p := range s.Places {
-		if !s.Node.AllowIngress {
+		if !s.Node.Ingress {
 			c.Skipped = append(c.Skipped, skipOf(p.Node, ItemInbound, ReasonIngressOff, fmt.Errorf("a place over %q", p.Transport)))
 			continue
 		}
@@ -94,7 +94,7 @@ func peerLink(in netmap.InboundLink, reg *transport.Registry, space transport.Sp
 }
 
 // AcceptedInbound is the one source of every inbound table: the engine serves
-// it, and a server's supervisor authenticates its shared listeners against
+// it, and the supervisor authenticates its shared listeners against
 // each space's, so the two can't disagree.
 func AcceptedInbound(s netmap.Section, reg *transport.Registry, space transport.SpaceID) (InboundConfig, LinkBudgets) {
 	in := InboundFrom(s, reg, space)

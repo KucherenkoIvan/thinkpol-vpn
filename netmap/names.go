@@ -46,8 +46,8 @@ func (s *Section) validateNames() error {
 	if !named {
 		return nil
 	}
-	if s.Node.Kind != NodeDevice {
-		return errors.New("names: only devices' sections hold names")
+	if !s.Node.LANOrTunnel() {
+		return errors.New("names: only for nodes with LAN or tunnel on")
 	}
 	if s.SpaceName == "" {
 		return errors.New("names: no space name for them")

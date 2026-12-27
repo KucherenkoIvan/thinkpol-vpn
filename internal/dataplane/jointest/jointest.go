@@ -71,7 +71,7 @@ func NewSpace(t testing.TB, opts ...memory.Option) *Space {
 	}
 	address := netip.MustParseAddrPort("192.0.2.1:443")
 	s.section.Node = netmap.NodeSettings{
-		ID: netmap.NewNodeID(), Kind: netmap.NodeServer, AllowIngress: true,
+		ID: netmap.NewNodeID(), Switches: netmap.Switches{Ingress: true},
 		IPv4: network4.Addr().Next(), IPv6: network6.Addr().Next(), IPv4Network: network4, IPv6Network: network6,
 		Listeners: []netmap.Listener{{Transport: linksettings.UDP, Address: address}},
 	}
@@ -162,7 +162,7 @@ func (s *Space) Approve(r join.Request) {
 	p := s.section.Places[0]
 	s.section.Places = nil
 	s.section.Inbound = []netmap.InboundLink{{
-		Peer: p.Node, PeerKind: netmap.NodeDevice, Transport: p.Transport, Credential: random(linksettings.MinSecretSize),
+		Peer: p.Node, Transport: p.Transport, Credential: random(linksettings.MinSecretSize),
 		Previous: &netmap.PreviousCredential{Credential: p.Credential, Until: time.Now().Add(7 * 24 * time.Hour)},
 	}}
 	s.section.Peers = []netmap.Peer{{

@@ -47,7 +47,7 @@ func (s *mapSpace) build(t *testing.T, version uint64) *netmap.Map {
 	t.Helper()
 	env, err := netmap.Build(s.signing, netmap.Contents{SpaceID: s.id, Version: version, RecoveryKey: s.recovery,
 		Recipients: []netmap.Recipient{{Key: s.key.Public(), Section: netmap.Section{Node: netmap.NodeSettings{
-			ID: netmap.NodeID{1}, Kind: netmap.NodeDevice, IPv4: overlay(1), IPv4Network: netip.MustParsePrefix("100.64.0.0/10"),
+			ID: netmap.NodeID{1}, IPv4: overlay(1), IPv4Network: netip.MustParsePrefix("100.64.0.0/10"),
 			IPv6: netip.MustParseAddr("fd00:1:2::1"), IPv6Network: netip.MustParsePrefix("fd00:1:2::/48")}}}}})
 	if err != nil {
 		t.Fatal(err)

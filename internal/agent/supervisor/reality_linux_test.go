@@ -259,7 +259,7 @@ func (tp *streamTap) captured() []byte {
 func realitySpace(t *testing.T, reg *transport.Registry, dialers ...dialer) sharedSpace {
 	t.Helper()
 	sp := sharedSpace{ID: netmap.NewSpaceID(), Dialers: dialers}
-	section := netmap.Section{Node: netmap.NodeSettings{ID: netmap.NodeID(randomBytes(8)), Kind: netmap.NodeServer, AllowIngress: true}}
+	section := netmap.Section{Node: netmap.NodeSettings{ID: netmap.NodeID(randomBytes(8)), Kind: netmap.NodeServer, Ingress: true}}
 	for _, d := range dialers {
 		section.Inbound = append(section.Inbound, netmap.InboundLink{Peer: d.Node, PeerKind: netmap.NodeDevice, Transport: reality.Name, Credential: d.Secret})
 	}

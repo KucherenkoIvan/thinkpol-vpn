@@ -119,7 +119,7 @@ type Chain struct {
 	ExitNode NodeID
 }
 
-// RulePresets are what a device's rule presets are built from: "everything"
+// RulePresets are what a node's rule presets are built from: "everything"
 // sends all but the local ranges through Chain; "all but domestic" also keeps
 // the GeoIP list Domestic out of the tunnel. An empty field makes the presets
 // that need it unavailable.
@@ -127,7 +127,7 @@ type RulePresets struct {
 	// Domestic names a geoip blob of the section, e.g. a country code.
 	Domestic string
 	Chain    string
-	// Exits are the chains the device's member may pick, the usual one first.
+	// Exits are the chains the node's member may pick, the usual one first.
 	Exits []string
 }
 
@@ -326,6 +326,9 @@ func (s *Section) rulesWellFormed() error {
 // WireGuard holds one session per exit node and the path layer uses one path to it
 // at a time, so two such chains could never carry traffic at once.
 func (s *Section) validateRules() error {
+	if !s.Node.Tunnel && (len(s.Rules) > 0 || len(s.Chains) > 0 || s.Presets.set()) {
+		return errors.New("rules, chains and presets are for nodes with tunnel on")
+	}
 	named := make(map[BlobKind]map[string]bool)
 	for _, b := range s.Blobs {
 		if b.Name == "" {
@@ -403,9 +406,7 @@ func EndsWithDefault(rules []Rule) bool {
 	return len(rules) == 0 || rules[len(rules)-1].Match.Kind == MatchDefault
 }
 
-func (n *NodeSettings) MayEndAChain() bool {
-	return n.Kind == NodeServer && n.AllowEgress
-}
+func (p RulePresets) set() bool { return p.Domestic != "" || p.Chain != "" || len(p.Exits) > 0 }
 
 // chainsEndAtExits skips a node outside the map (a shared node): the builder of
 // the map that has it checks it.
@@ -417,8 +418,8 @@ func chainsEndAtExits(recipients []Recipient) error {
 	}
 	for i, r := range recipients {
 		for _, c := range r.Section.Chains {
-			if exit, ok := nodes[c.ExitNode]; ok && !exit.MayEndAChain() {
-				return fmt.Errorf("recipient %d: chain %s ends at %v, not a server that allows egress", i, c.Name, c.ExitNode)
+			if exit, ok := nodes[c.ExitNode]; ok && !exit.Egress {
+				return fmt.Errorf("recipient %d: chain %s ends at %v, which has egress off", i, c.Name, c.ExitNode)
 			}
 		}
 	}
@@ -439,8 +440,8 @@ func rulesToProto(s *Section, pb *netmapv1.Section) {
 	for _, c := range s.Chains {
 		pb.Chains = append(pb.Chains, &netmapv1.Chain{Name: c.Name, ExitNode: idBytes(c.ExitNode)})
 	}
-	if p := s.Presets; p.Domestic != "" || p.Chain != "" || len(p.Exits) > 0 {
-		pb.DevicePresets = &netmapv1.RulePresets{Domestic: p.Domestic, Chain: p.Chain, Exits: p.Exits}
+	if p := s.Presets; p.set() {
+		pb.RulePresets = &netmapv1.RulePresets{Domestic: p.Domestic, Chain: p.Chain, Exits: p.Exits}
 	}
 }
 
@@ -468,7 +469,7 @@ func rulesFromProto(pb *netmapv1.Section, s *Section) error {
 		}
 		s.Chains = append(s.Chains, Chain{Name: pc.GetName(), ExitNode: exit})
 	}
-	if p := pb.GetDevicePresets(); p != nil {
+	if p := pb.GetRulePresets(); p != nil {
 		s.Presets = RulePresets{Domestic: p.GetDomestic(), Chain: p.GetChain(), Exits: p.GetExits()}
 	}
 	return nil

@@ -41,7 +41,7 @@ func mustMarshal(s transport.Shaping) []byte {
 //   - every entry has a place, and a declined one;
 //   - every link has a previous credential, tls with settings of its own;
 //   - devices use a named GeoIP blob (and don't listen: no direct paths
-//     between devices yet);
+//     but p2p between devices yet);
 //   - with an exit, devices have routing rules sending all but local and
 //     domestic destinations through a chain to it.
 type fixture struct {
@@ -137,30 +137,29 @@ func newFixture(t testing.TB, servers, devices int) *fixture {
 
 	for i := range servers {
 		s := &sections[i]
-		s.Node.Kind = NodeServer
 		s.Node.Listeners = []Listener{
 			{Transport: "udp", Address: netip.MustParseAddrPort("0.0.0.0:4500")},
 			{Transport: "tls", Address: netip.MustParseAddrPort("[::]:443"), Settings: []byte("camouflage=www.example.org")},
 		}
 		for j := i + 1; j < servers; j++ {
 			s.Links = append(s.Links, Link{Peer: ids[j], Endpoints: []Endpoint{
-				{Transport: "udp", Address: netip.MustParseAddrPort(fmt.Sprintf("198.51.100.%d:4500", j+1)), Credential: cred(i, j, "udp"), Previous: previous(i, j, "udp", "")},
+				{Transport: "udp", Address: netip.MustParseAddrPort(fmt.Sprintf("198.51.100.%d:4500", j+1)), Credential: cred(i, j, "udp"), Previous: previous(i, j, "udp", ""), ByEgressInterface: true},
 			}})
 			sections[j].Inbound = append(sections[j].Inbound, InboundLink{
-				Peer: ids[i], PeerKind: NodeServer, Transport: "udp", Credential: cred(i, j, "udp"), Previous: previous(i, j, "udp", ""),
+				Peer: ids[i], WithoutIngress: true, Transport: "udp", Credential: cred(i, j, "udp"), Previous: previous(i, j, "udp", ""),
 			})
 		}
 	}
 	if exit >= 0 {
-		sections[exit].Node.AllowEgress = true
+		sections[exit].Node.Egress = true
 	}
 	for _, e := range entries {
 		s := &sections[e]
-		s.Node.AllowIngress, s.Node.AllowRelay = true, true
+		s.Node.Ingress, s.Node.Relay = true, true
 		for d := servers; d < n; d++ {
 			s.Inbound = append(s.Inbound,
-				InboundLink{Peer: ids[d], PeerKind: NodeDevice, Transport: "udp", Credential: cred(e, d, "udp"), LinkMTU: 1400, Previous: previous(e, d, "udp", "")},
-				InboundLink{Peer: ids[d], PeerKind: NodeDevice, Transport: "tls", Credential: cred(e, d, "tls"), Settings: []byte("sni=www.example.org"), Shaping: bucketShaping, Previous: previous(e, d, "tls", "")},
+				InboundLink{Peer: ids[d], Transport: "udp", Credential: cred(e, d, "udp"), LinkMTU: 1400, Previous: previous(e, d, "udp", "")},
+				InboundLink{Peer: ids[d], Transport: "tls", Credential: cred(e, d, "tls"), Settings: []byte("sni=www.example.org"), Shaping: bucketShaping, Previous: previous(e, d, "tls", "")},
 			)
 			s.Peers = append(s.Peers, peer(d, []Path{{FirstHop: ids[d]}}))
 			s.Routes = append(s.Routes, Route{Destination: ids[d], NextHops: []NodeID{ids[d]}, Follow: true})
@@ -182,13 +181,13 @@ func newFixture(t testing.TB, servers, devices int) *fixture {
 	if exit >= 0 {
 		for d := servers; d < n; d++ {
 			p := peer(d, viaEntries())
-			p.Fastest = true
+			p.Follow = true
 			sections[exit].Peers = append(sections[exit].Peers, p)
 		}
 	}
 	for d := servers; d < n; d++ {
 		s := &sections[d]
-		s.Node.Kind = NodeDevice
+		s.Node.LAN, s.Node.Tunnel = true, true
 		s.Blobs = []BlobRef{{Kind: BlobGeoIP, SHA256: testGeoIP.SHA256, Size: testGeoIP.Size, Name: "ru"}}
 		for _, e := range entries {
 			s.Links = append(s.Links, Link{Peer: ids[e], Endpoints: []Endpoint{
@@ -201,7 +200,9 @@ func newFixture(t testing.TB, servers, devices int) *fixture {
 			continue
 		}
 		if exit >= 0 {
-			s.Peers = append(s.Peers, peer(exit, viaEntries()))
+			p := peer(exit, viaEntries())
+			p.Fastest = true
+			s.Peers = append(s.Peers, p)
 			s.Chains = []Chain{{Name: "nl", ExitNode: ids[exit]}}
 			s.Rules = []Rule{
 				{Match{Kind: MatchLocal}, Direct},
@@ -221,7 +222,6 @@ func newFixture(t testing.TB, servers, devices int) *fixture {
 			STUN:        []netip.AddrPort{netip.MustParseAddrPort("203.0.113.200:3478")},
 			NostrRelays: []NostrRelay{{URL: "wss://relay.example.net", Address: netip.MustParseAddrPort("203.0.113.201:443")}, {URL: "wss://example.net:444/nostr", Address: netip.MustParseAddrPort("203.0.113.201:444")}},
 		}
-		// Overlay names: devices' sections only.
 		s.SpaceName, s.Node.Name = "home", fmt.Sprintf("node-%d", d)
 		for i := range s.Peers {
 			s.Peers[i].Name = fmt.Sprintf("node-%d", slices.Index(ids, s.Peers[i].ID))

@@ -89,7 +89,7 @@ func (s *testSpace) sections() (a, b netmap.Section) {
 	a4, a6 := overlay(1)
 	b4, b6 := overlay(2)
 	a.Node = netmap.NodeSettings{ID: s.a.ID, Kind: netmap.NodeServer, IPv4: a4, IPv6: a6, IPv4Network: testV4, IPv6Network: testV6,
-		Listeners: []netmap.Listener{{Transport: memory.Name, Address: s.listen}}, AllowIngress: true}
+		Listeners: []netmap.Listener{{Transport: memory.Name, Address: s.listen}}, Ingress: true}
 	b.Node = netmap.NodeSettings{ID: s.b.ID, Kind: netmap.NodeDevice, IPv4: b4, IPv6: b6, IPv4Network: testV4, IPv6Network: testV6}
 	a.Inbound = []netmap.InboundLink{{Peer: s.b.ID, PeerKind: netmap.NodeDevice, Transport: memory.Name, Credential: s.secret}}
 	b.Links = []netmap.Link{{Peer: s.a.ID, Endpoints: []netmap.Endpoint{{Transport: memory.Name, Address: s.listen, Credential: s.secret}}}}
@@ -100,7 +100,7 @@ func (s *testSpace) sections() (a, b netmap.Section) {
 	b.Chains = s.deviceChains
 	b.Presets = s.devicePresets
 	b.SpaceName = s.deviceSpaceName
-	a.Node.AllowEgress = s.serverEgress
+	a.Node.Egress = s.serverEgress
 	return a, b
 }
 

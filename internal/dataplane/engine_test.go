@@ -68,16 +68,16 @@ type node struct {
 	v4, v6 netip.Addr
 	listen netip.AddrPort // zero for a node that only dials
 
-	section netmap.Section
-	blobs   func(netmap.BlobRef) ([]byte, bool) // for EngineConfig.Blobs
-	forward bool                                // for EngineConfig.Forward
-	routes  dataplane.RouteTable                // for EngineConfig.RouteTable
-	standIn func(netmap.BlobKind, string) (netmap.BlobRef, []byte, bool)
-	dns     dataplane.Resolver    // for EngineConfig.DNS
-	ifc     *fakeInterface        // for EngineConfig.Interface; nil: none
-	more    []transport.Transport // registered beside the network
-	engine  *dataplane.Engine
-	stack   *stack
+	section   netmap.Section
+	blobs     func(netmap.BlobRef) ([]byte, bool) // for EngineConfig.Blobs
+	closedOff bool                                // for EngineConfig.ClosedOff
+	routes    dataplane.RouteTable                // for EngineConfig.RouteTable
+	standIn   func(netmap.BlobKind, string) (netmap.BlobRef, []byte, bool)
+	dns       dataplane.Resolver    // for EngineConfig.DNS
+	ifc       *fakeInterface        // for EngineConfig.Interface; nil: none
+	more      []transport.Transport // registered beside the network
+	engine    *dataplane.Engine
+	stack     *stack
 }
 
 func newSpaceNode(name string, n byte, listen string) *node {
@@ -98,7 +98,7 @@ func newSpaceNode(name string, n byte, listen string) *node {
 
 func secret(from, to *node) []byte { return []byte(from.name + ">" + to.name) }
 
-// link makes from dial to, and to accept it.
+// link makes from dial to, and to accept it, with ingress on.
 func link(from, to *node) {
 	from.section.Links = append(from.section.Links, netmap.Link{Peer: to.id, Endpoints: []netmap.Endpoint{{
 		Transport: memory.Name, Address: to.listen, Credential: secret(from, to),
@@ -106,6 +106,7 @@ func link(from, to *node) {
 	to.section.Inbound = append(to.section.Inbound, netmap.InboundLink{
 		Peer: from.id, Transport: memory.Name, Credential: secret(from, to),
 	})
+	to.section.Node.Ingress = true
 }
 
 // peer makes to a WireGuard peer of from, reached through firstHops.
@@ -132,7 +133,7 @@ func (nd *node) start(t *testing.T, net *memory.Network) {
 	ch := tuntest.NewChannelTUN()
 	cfg := dataplane.EngineConfig{
 		ID: nd.id, Space: testSpace, WireGuardKey: nd.key, Registry: reg, TUN: ch.TUN(), Path: fastPaths, Blobs: nd.blobs, StandIn: nd.standIn, DNS: nd.dns,
-		Forward:    nd.forward,
+		ClosedOff:  nd.closedOff,
 		RouteTable: nd.routes,
 	}
 	if nd.ifc != nil {
@@ -377,6 +378,7 @@ func TestIPv6IsOffBelowItsMinimumMTU(t *testing.T) {
 		}
 		a.section.Links[0].Endpoints[0].Shaping = shaping
 		s.section.Inbound[0].Shaping = shaping
+		a.closedOff = true // or the packets stop at their source, which isn't its own
 		for _, nd := range []*node{s, a} {
 			nd.start(t, net)
 		}
@@ -614,33 +616,25 @@ func TestADepartingDeviceIsKeptWhileTheRouterRefusesTheTable(t *testing.T) {
 	})
 }
 
-// A server with ingress off serves other servers only: a device holding a
-// valid credential for it is refused, while the server still takes relayed
-// traffic from another server. Turning ingress on lets the same device in.
-func TestIngressOffServesOnlyServers(t *testing.T) {
+// A node with ingress off serves only links that need none: a device holding a valid
+// credential for it is refused, while it still takes relayed traffic from an entry
+// node. Turning ingress on lets the same device in.
+func TestIngressOffRefusesADevice(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		net := memory.NewNetwork(memory.Datagram)
 		a := newSpaceNode("device-a", 1, "")
 		entry := newSpaceNode("entry", 2, "192.0.2.2:4500")
 		exit := newSpaceNode("exit", 3, "192.0.2.3:4500")
 		b := newSpaceNode("device-b", 4, "")
-		kinds := map[*node]netmap.NodeKind{a: netmap.NodeDevice, b: netmap.NodeDevice, entry: netmap.NodeServer, exit: netmap.NodeServer}
-		linkKinds := func(from, to *node) {
-			link(from, to)
-			to.section.Inbound[len(to.section.Inbound)-1].PeerKind = kinds[from]
-		}
-		for nd, k := range kinds {
-			nd.section.Node.Kind = k
-		}
-		entry.section.Node.AllowIngress = true
 
-		linkKinds(a, exit) // what a map builder must never write, with a credential that works
+		link(a, exit) // what a map builder must never write, with a credential that works
 		peer(a, exit, exit)
 		peer(exit, a, a)
 		route(exit, a, a)
 
-		linkKinds(b, entry)
-		linkKinds(entry, exit)
+		link(b, entry)
+		link(entry, exit)
+		exit.section.Inbound[1].WithoutIngress, exit.section.Node.Ingress = true, false
 		peer(b, exit, entry)
 		peer(exit, b, entry)
 		route(entry, exit, exit)
@@ -652,14 +646,14 @@ func TestIngressOffServesOnlyServers(t *testing.T) {
 		}
 		ping(t, b, exit.v4)
 		if tryPing(a, exit.v4, time.Second) {
-			t.Fatal("device-a reached the ingress-off server directly")
+			t.Fatal("device-a reached the node with ingress off directly")
 		}
 		want := dataplane.Skip{Node: a.id, What: dataplane.ItemInbound, Reason: dataplane.ReasonIngressOff}
 		if st := exit.engine.Status(); !slices.Contains(st.Skipped, want) {
 			t.Fatalf("exit skipped %v, want %v", st.Skipped, want)
 		}
 
-		exit.section.Node.AllowIngress = true
+		exit.section.Node.Ingress = true
 		exit.apply(t)
 		ping(t, a, exit.v4)
 	})

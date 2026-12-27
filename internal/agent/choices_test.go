@@ -387,7 +387,7 @@ func TestAPickOfTheFirstTransportIsTriedAtOnce(t *testing.T) {
 // nodes behind a.
 func (s *testSpace) withExits(t *testing.T, version uint64, exits ...string) []byte {
 	return s.buildBoth(t, version, func(a, b *netmap.Section) {
-		a.Node.AllowEgress = true
+		a.Node.Egress = true
 		b.Chains = []netmap.Chain{{Name: "nl", ExitNode: s.a.ID}}
 		for i, name := range []string{"de", "us"} {
 			id := exitID(name)

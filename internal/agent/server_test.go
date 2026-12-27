@@ -311,7 +311,7 @@ func TestServerWithIngressOffAcceptsNoDevice(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := newTestSpace(t)
 		sup := &fakeSupervisor{}
-		r := runServerSpaces(t, s, sup, func(sec *netmap.Section) { sec.Node.AllowIngress = false })
+		r := runServerSpaces(t, s, sup, func(sec *netmap.Section) { sec.Node.Ingress = false })
 		r.served(t, 1)
 		if sp, _, _ := sup.last(); len(sp) != 1 || len(sp[0].Inbound["memory"]) != 0 {
 			t.Fatalf("spaces %+v: the device's link is accepted", sp)
@@ -509,7 +509,7 @@ func TestTheEgressLineSaysWhatTheTablesEnforce(t *testing.T) {
 			{Uplink: "eth0", IPv6: true}, {Uplink: "eth9", IPv4: true},
 		}}
 		r := runServerSpacesIn(t, s, sup, "", func(ss *serverSpaces) { ss.dns = true },
-			func(sec *netmap.Section) { sec.Node.AllowEgress = true })
+			func(sec *netmap.Section) { sec.Node.Egress = true })
 		soon(t, func() bool {
 			return logMatches(r.log.String(), `msg="map applied" .*uplink=eth9 .*egress_ipv4=on .*egress_ipv6=off`)
 		})
@@ -534,7 +534,7 @@ func TestAnUplinkFoundBySetSpacesIsNotWarnedAbout(t *testing.T) {
 			{Err: supervisor.EgressNoDefaultRoute}, {Uplink: "eth9", IPv4: true},
 		}}
 		r := runServerSpacesIn(t, s, sup, "", func(ss *serverSpaces) { ss.dns = true },
-			func(sec *netmap.Section) { sec.Node.AllowEgress = true })
+			func(sec *netmap.Section) { sec.Node.Egress = true })
 		r.served(t, 1)
 		if !logMatches(r.log.String(), `msg="map applied" .*uplink=eth9 `) {
 			t.Errorf("the map applied line doesn't name the tables' uplink:\n%s", r.log.String())
@@ -578,7 +578,7 @@ func TestRejoiningTheSpaceLogsTheRefusedUpstreamsAgain(t *testing.T) {
 		r := runServerSpacesIn(t, s, sup, "", func(ss *serverSpaces) {
 			ss.dns = true
 			ss.dnsUpstreams = []netip.AddrPort{netip.MustParseAddrPort("192.168.1.53:53")}
-			ss.follow.section.Node.AllowEgress = true
+			ss.follow.section.Node.Egress = true
 		})
 		soon(t, func() bool { _, _, n := sup.last(); return n == 1 })
 		if n := strings.Count(r.log.String(), "refuses the upstream"); n != 1 {
@@ -586,7 +586,7 @@ func TestRejoiningTheSpaceLogsTheRefusedUpstreamsAgain(t *testing.T) {
 		}
 		r.maps <- s.buildWithout(t, 2, s.a)
 		soon(t, func() bool { _, _, n := sup.last(); return n == 2 })
-		r.maps <- s.buildEditing(t, 3, s.a, func(sec *netmap.Section) { sec.Node.AllowEgress = true })
+		r.maps <- s.buildEditing(t, 3, s.a, func(sec *netmap.Section) { sec.Node.Egress = true })
 		r.served(t, 3)
 		if n := strings.Count(r.log.String(), "refuses the upstream"); n != 2 {
 			t.Errorf("after rejoining the refused upstream was logged %d times, want twice", n)
@@ -756,7 +756,7 @@ func TestServeSpace(t *testing.T) {
 		// upstreams are what the supervisor's egress allowed.
 		config := func(version uint64, ups ...netip.AddrPort) []byte {
 			b, err := WorkerConfig{Keys: s.a, Trust: s.trust(), Allowed: everything, DNS: true, DNSUpstreams: ups,
-				Map: s.buildEditing(t, version, s.a, func(sec *netmap.Section) { sec.Node.AllowEgress = true })}.Encode()
+				Map: s.buildEditing(t, version, s.a, func(sec *netmap.Section) { sec.Node.Egress = true })}.Encode()
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -918,7 +918,7 @@ func TestServerEgressAndDials(t *testing.T) {
 				s := newTestSpace(t)
 				sup := &fakeSupervisor{egress: tc.info}
 				egressInterface := tc.info.Interface != ""
-				r := runServerSpacesIn(t, s, sup, "", func(ss *serverSpaces) { ss.egressInterface = egressInterface }, withLinks, func(sec *netmap.Section) { sec.Node.AllowEgress = tc.egress })
+				r := runServerSpacesIn(t, s, sup, "", func(ss *serverSpaces) { ss.egressInterface = egressInterface }, withLinks, func(sec *netmap.Section) { sec.Node.Egress = tc.egress })
 				r.served(t, 1)
 				sp, _, _ := sup.last()
 				want := []supervisor.Dial{{Address: other, Network: "udp"}}
@@ -942,7 +942,7 @@ func TestMapAppliedLogsTheServersRoles(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := newTestSpace(t)
 		r := runServerSpaces(t, s, &fakeSupervisor{}, func(sec *netmap.Section) {
-			sec.Node.AllowIngress, sec.Node.AllowRelay, sec.Node.AllowEgress = false, true, false
+			sec.Node.Ingress, sec.Node.Relay, sec.Node.Egress = false, true, false
 		})
 		r.served(t, 1)
 		if !strings.Contains(r.log.String(), "ingress=off relay=on egress=off") {

@@ -45,7 +45,7 @@ func PathConfigFrom(s netmap.Section, reg *transport.Registry, egressInterface b
 	}
 	b.links(s, reg)
 	b.routes(s.Routes)
-	b.peers(s.Peers, s.Node.Kind == netmap.NodeDevice)
+	b.peers(s.Peers)
 	return b.c
 }
 
@@ -123,7 +123,7 @@ func (b *pathConfigBuilder) routes(routes []netmap.Route) {
 	}
 }
 
-func (b *pathConfigBuilder) peers(peers []netmap.Peer, device bool) {
+func (b *pathConfigBuilder) peers(peers []netmap.Peer) {
 	for _, p := range peers {
 		if p.ID.IsZero() || p.ID == b.self {
 			b.skip(p.ID, ItemPeer, ReasonNotANode, nil)
@@ -133,7 +133,7 @@ func (b *pathConfigBuilder) peers(peers []netmap.Peer, device bool) {
 		for _, pp := range p.Paths {
 			first = append(first, pp.FirstHop)
 		}
-		peer := path.Peer{ID: path.NodeID(p.ID), FirstHops: b.hops(p.ID, first), Fastest: p.Fastest && device, Follow: p.Fastest && !device}
+		peer := path.Peer{ID: path.NodeID(p.ID), FirstHops: b.hops(p.ID, first), Fastest: p.Fastest, Follow: p.Follow}
 		if len(p.Paths) > 0 && len(peer.FirstHops) == 0 {
 			b.skip(p.ID, ItemPeer, ReasonNoPath, nil)
 		}

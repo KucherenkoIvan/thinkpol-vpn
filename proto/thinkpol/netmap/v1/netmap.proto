@@ -14,8 +14,8 @@ message Envelope {
   // A serialized Body.
   bytes body = 1;
   bytes signature = 2;
-  // Signing-key rotations by the recovery key (TP-036). Format-1 readers
-  // can't follow a rotation and treat an envelope carrying them as a format
+  // Signing-key rotations by the recovery key (TP-036). Readers
+  // can't follow a rotation yet and treat an envelope carrying them as a format
   // they don't support.
   repeated SignedRecoveryRecord recovery_records = 3;
 }
@@ -24,9 +24,8 @@ message Envelope {
 //
 // Frozen across formats: field 1 is always the format and field 2 always a
 // Header with this layout, so any reader can tell which space and version a
-// newer envelope is, even when it can't read the rest. Bump the format only
-// after the release that reads the new one has rolled out through format-1
-// maps.
+// newer envelope is, even when it can't read the rest (netmap's doc.go "Format
+// changes").
 message Body {
   uint32 format = 1;
   Header header = 2;
@@ -103,25 +102,26 @@ message Section {
   // Adjacent nodes allowed to connect to this node's listeners.
   repeated InboundLink inbound_allowlist = 8;
   // Forwarding table: where this node sends relayed packets, by destination.
-  // Only a relay has routes: a reader refuses routes without node.server.relay.
+  // Only a relay has routes: a reader refuses routes without node.relay.
   repeated Route routes = 9;
   // The blobs this node uses, named; each is in the header.
   repeated BlobRef blobs = 10;
   // The space's default routing rules, in order: the first that matches a
-  // destination decides it (docs/design/routing.md "Routing rules and DNS"). A device
-  // may override them locally.
+  // destination decides it (docs/design/routing.md "Routing rules and DNS"). The
+  // node's member may override them. Only a node with tunnel on has rules, chains
+  // and presets.
   repeated Rule routing_rules = 11;
   // The chains rules send traffic through.
   repeated Chain chains = 12;
-  // What a device's rule presets are built from.
-  RulePresets device_presets = 13;
-  // Overlay names; devices' sections only: a server's holds no member names
+  // What the node's rule presets are built from.
+  RulePresets rule_presets = 13;
+  // Overlay names, only for a node with LAN or tunnel on
   // (docs/design/security.md "Node safety"). Absent: no overlay names.
   DNS dns = 15;
-  // A server's places for machines that aren't in the space yet.
+  // An entry node's places for machines that aren't in the space yet.
   repeated Place places = 16;
   // Who outside the space helps its nodes find each other when they reach none of
-  // its servers. Empty, as on a node without a p2p link: nobody hears of the node.
+  // its entry nodes. Empty, as on a node without a p2p link: nobody hears of the node.
   // STUN servers' ip:port, canonical text form.
   repeated string stun_servers = 17;
   repeated NostrRelay nostr_relays = 18;
@@ -138,7 +138,7 @@ message NostrRelay {
   string address = 2;
 }
 
-// DNS is what a device needs for overlay names (`<node>.<space>.tpol.internal`,
+// DNS is what a node needs for overlay names (`<node>.<space>.tpol.internal`,
 // docs/design/routing.md "Routing rules and DNS").
 message DNS {
   // The node's own name in its space's zone, a DNS label.
@@ -191,16 +191,15 @@ message Chain {
   bytes exit_node = 2;
 }
 
-// RulePresets are what the presets a device can switch to are built from:
+// RulePresets are what the presets a member can switch to are built from:
 // "everything" sends all but local ranges through `chain`; "all but
 // domestic" also keeps the GeoIP list `domestic` out of the tunnel.
 message RulePresets {
   // A geoip blob name, e.g. a country code.
   string domestic = 1;
   string chain = 2;
-  // The section's chains the device's member may put in place of `chain`,
-  // there and in the default rule, `chain` itself first; empty where the
-  // device has no way out.
+  // The section's chains the member may put in place of `chain`, there and in
+  // the default rule, `chain` itself first; empty where the node has no way out.
   repeated string exits = 3;
 }
 
@@ -213,37 +212,40 @@ message NodeSettings {
   // /48), the address inside it.
   string address_v4 = 11;
   string address_v6 = 12;
-  // Present exactly when the node is a server; a device has none.
-  ServerSettings server = 13;
-  // The largest overlay MTU that fits the links between servers further on
-  // the node's paths, which the node can't see; 0 when it has none. The
-  // node goes lower when its own links need it.
+  // The largest overlay MTU that fits the links further on the node's paths,
+  // which the node can't see; 0 when it has none. The node goes lower when its
+  // own links need it.
   uint32 max_overlay_mtu = 14;
+  // The node's five switches (docs/design/nodes.md): each is on when its message
+  // is present.
+  Ingress ingress = 15;
+  Relay relay = 16;
+  Egress egress = 17;
+  LAN lan = 18;
+  Tunnel tunnel = 19;
+  // Transports this node listens on.
+  repeated Listener listeners = 20;
 
   // Were kind, ipv4, ipv6, ipv4_network, ipv6_network, listeners,
-  // allow_ingress, allow_egress and name, before the configuration revision.
-  reserved 2 to 10;
+  // allow_ingress, allow_egress and name, and later a server's settings.
+  reserved 2 to 10, 13;
 }
 
-// ServerSettings are a server's roles, one to one with config.json's, and
-// its listeners. A role is on when its message is present.
-message ServerSettings {
-  // Devices may connect. Absent: the node's listeners accept only other
-  // servers and no device's section has its address.
-  Ingress ingress = 1;
-  // The node forwards other nodes' packets (has routes).
-  Relay relay = 2;
-  // Internet traffic may leave the space from the node.
-  Egress egress = 3;
-  // Transports this node listens on.
-  repeated Listener listeners = 4;
-}
-
+// Other nodes may connect to it. Absent: it accepts only links that say so
+// (InboundLink.without_ingress).
 message Ingress {}
 
+// It passes on other nodes' traffic (has routes).
 message Relay {}
 
+// Internet traffic may leave the space from it.
 message Egress {}
+
+// It reaches the space's nodes and they reach it.
+message LAN {}
+
+// Its own internet traffic goes through the space.
+message Tunnel {}
 
 message Listener {
   string transport = 1;
@@ -263,15 +265,17 @@ message Peer {
   repeated string addresses = 3;
   // Candidate paths to the peer, in priority order (failover follows it).
   repeated Path paths = 4;
-  // The peer's name in the space's zone, a DNS label; devices' sections
-  // only. A node is named only to the nodes that have it as a peer.
+  // The peer's name in the space's zone, a DNS label, only for a node with LAN or
+  // tunnel on. A node is named only to the nodes that have it as a peer.
   string name = 5;
-  // Present, the device of the two ends puts the path with the shortest round
-  // trip first, and the other end follows it.
+  // Present, this node puts the path with the shortest round trip first, and the
+  // peer, whose section has `follow`, uses that one too.
   Fastest fastest = 6;
   // Present, the peer may sleep, as a phone does: it is asked for no maps or
   // lists, and a link to it is open only while there is traffic with it.
   Sleeps sleeps = 7;
+  // Present, the peer picks among paths (its `fastest`) and this node follows.
+  Follow follow = 8;
 }
 
 message Fastest {}
@@ -311,13 +315,11 @@ message Endpoint {
   // What to dial the same address with while the far end still has the map
   // before the credential changed.
   PreviousCredential previous = 7;
-  // The device's member may not put it first. It comes after the endpoints
+  // The node's member may not put it first. It comes after the endpoints
   // that aren't.
   bool fallback_only = 8;
-  // Dialed by the server's egress interface (config.json's
-  // server.egress.interface) alone; a node without one skips it. A node from
-  // before this field would dial it directly, so a section with one has
-  // min_reader 3: that node refuses the map and keeps the one it has.
+  // Dialed by the node's egress interface (config.json's egress.interface) alone;
+  // a node without one skips it.
   bool by_egress_interface = 9;
 }
 
@@ -334,9 +336,9 @@ message PreviousCredential {
 
 message InboundLink {
   bytes peer = 1;
-  // Present exactly when the peer is a server, so a listener can tell
-  // devices from other nodes.
-  PeerServer peer_server = 8;
+  // Present, the link needs no ingress on this node (docs/design/nodes.md "What
+  // follows from the switches"). Absent, a node with ingress off refuses it.
+  WithoutIngress without_ingress = 10;
   string transport = 3;
   // The transport's verifier for the peer's credential: a hash or public
   // key where the transport allows, so a seized node can't impersonate its
@@ -352,12 +354,12 @@ message InboundLink {
   // Accepted beside credential.
   PreviousCredential previous = 9;
 
-  // Was peer_kind, before peer_server.
-  reserved 2;
+  // Said what kind of node the peer was.
+  reserved 2, 8;
 }
 
-// Place lets a machine that isn't in the space yet connect to the server and
-// ask to join, and nothing else (docs/design/control-plane.md "A device joins
+// Place lets a machine that isn't in the space yet connect to the entry
+// node and ask to join, and nothing else (docs/design/control-plane.md "A device joins
 // by a link"). Once the machine is approved, an InboundLink replaces it, with
 // the place's credential as its previous one.
 message Place {
@@ -368,7 +370,7 @@ message Place {
   bytes credential = 3;
   bytes settings = 4;
   bytes shaping = 5;
-  // Unix seconds: the server drops the place then, without a new map.
+  // Unix seconds: the node drops the place then, without a new map.
   int64 until = 6;
   // Present, the admin declined: whoever asks is told so. The place stays
   // until its end for that alone.
@@ -377,11 +379,9 @@ message Place {
 
 message Declined {}
 
-// PeerServer marks an inbound link's peer as a server. An empty message,
-// not a bool, like ServerSettings' role markers: presence is the setting,
-// read the same way everywhere in the section, and a marker can take
-// fields later without a new field number.
-message PeerServer {}
+// An empty message, not a bool, like every marker in the section: presence is the
+// setting, and a marker can take fields later without a new field number.
+message WithoutIngress {}
 
 // Route sends relayed packets for one destination to adjacent next hops.
 message Route {
@@ -389,8 +389,7 @@ message Route {
   // In priority order; several for a hop group in the middle of a chain. A
   // next hop equal to the destination delivers directly.
   repeated bytes next_hops = 2;
-  // Present, the destination picks among next_hops: a device whose peer has
-  // `fastest`.
+  // Present, the destination picks among next_hops: its peer has `fastest`.
   Follow follow = 3;
 }
 
