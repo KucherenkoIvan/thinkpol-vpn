@@ -22,6 +22,7 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/firewall"
@@ -90,29 +91,14 @@ func TestThePreviousRunsTraceIsServed(t *testing.T) {
 }
 
 // A trace that isn't UTF-8 (a panic may print any bytes) still reaches
-// Diagnose and its JSON, read from the file as a start reads it; an
-// unreadable trace is a status line of its own.
+// Diagnose and its JSON; an unreadable trace is a status line of its own.
 func TestATraceOfAnyBytesIsServed(t *testing.T) {
-	path := filepath.Join(t.TempDir(), agent.CrashTraceFile)
-	if err := os.WriteFile(path, []byte("panic: \xff\xfe raw\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	stderr, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = stderr.Close() }()
-	ct, err := agent.TakeCrashTrace(path, stderr)
-	if err != nil {
-		t.Fatal(err)
-	}
-
 	s := serve(t, me())
 	c := dial(t, s.socket)
 	ctx := context.Background()
 	s.node.mu.Lock()
 	s.node.st.LastRunCrashed = true
-	s.node.diag.LastRun = ct.LastRun
+	s.node.diag.LastRun = domain.LastRunOf([]byte("panic: \xff\xfe raw\n"))
 	s.node.mu.Unlock()
 	d, err := c.Diagnose(ctx)
 	if err != nil {

@@ -82,4 +82,6 @@
 // for every listener it may be routed, and serves a new listener only
 // once every such worker has it, or after StopTimeout (the supervisor
 // package's "Shared listeners").
+//
+//archcheck:ignore logic-reaches-host starting a worker is all system calls
 package worker

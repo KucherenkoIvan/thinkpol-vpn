@@ -81,8 +81,7 @@ type DataPlane struct {
 	membership *domain.Membership
 	conn       *domain.Connection
 	// turns are the member's requests; nil in a worker.
-	turns  <-chan turn
-	events emitter
+	turns <-chan turn
 	// Rules, Transports and Mode are the device's choice (domain.Settings), until a turn
 	// brings another.
 	Rules      rules.Local
@@ -199,8 +198,6 @@ type runner struct {
 	membership *domain.Membership
 	// conn is running while engine is set.
 	conn *domain.Connection
-	// shown is the problems the report showed at the last publish.
-	shown struct{ dnsUnprotected, routeTableFailing bool }
 
 	// All four are nil while stopped (routes also without a route table).
 	engine    *dataplane.Engine
@@ -614,8 +611,6 @@ func (r *runner) layOutRules() error {
 	return fmt.Errorf("%w: %w", ErrSplitTunnelNotEnforced, err)
 }
 
-// Show updates the device's report, then tells the events that state shows:
-// those recorded, then the problems the report didn't show before.
 func (r *runner) Show() {
 	n := 0
 	if r.listeners != nil {
@@ -631,19 +626,7 @@ func (r *runner) Show() {
 		p.dnsNoUpstream = r.noUpstream()
 		p.exitDeadline = r.dp.tuning.exitDeadline
 	})
-	// Read here because both change on their own: the route table recovers and
-	// fails again, the OS's resolver configuration may change what it says.
-	dnsUnprotected := r.engine != nil && dns.Unprotected(r.guard.problem())
-	routeTableFailing := r.routes != nil && r.routes.Status().Error != ""
-	version := r.membership.Map().Header().Version
-	tellRecorded(r.membership, r.conn, r.dp.Log, r.dp.events)
-	if dnsUnprotected && !r.shown.dnsUnprotected {
-		r.dp.events.emit(EventDNSUnprotected, version)
-	}
-	if routeTableFailing && !r.shown.routeTableFailing {
-		r.dp.events.emit(EventRouteTableNotEnforced, version)
-	}
-	r.shown.dnsUnprotected, r.shown.routeTableFailing = dnsUnprotected, routeTableFailing
+	logRecorded(r.membership, r.conn, r.dp.Log)
 }
 
 func (r *runner) nextRetry() (time.Time, bool) {

@@ -40,15 +40,7 @@ func runUp(ctx context.Context, e env, args []string) error {
 	if err != nil {
 		return err
 	}
-	cfg, err := upConfig("up", e, args)
-	if derr := trace.DropIfClosedOff(cfg); derr != nil {
-		// derr decides the exit: -h (0) or a usage error (64) would hide
-		// it, exiting as if the trace were kept.
-		if err == nil || errors.Is(err, flag.ErrHelp) || errors.Is(err, errUsagePrinted) || errors.Is(err, errUsage) {
-			return derr
-		}
-		return fmt.Errorf("%w; and %v", derr, err)
-	}
+	cfg, err := configOfStart(e, args, trace)
 	if err != nil {
 		return err
 	}
@@ -69,7 +61,7 @@ func runUp(ctx context.Context, e env, args []string) error {
 			return upEnded(cfg, err)
 		}
 		// A start from the files, as any other: joining wrote them.
-		if cfg, err = upConfig("up", e, args); err != nil {
+		if cfg, err = configOfStart(e, args, trace); err != nil {
 			return err
 		}
 	}
@@ -100,6 +92,22 @@ func runUp(ctx context.Context, e env, args []string) error {
 		adapters = append(adapters, apiAdapter(cfg, logs, node))
 	}
 	return upEnded(cfg, app.RunWith(ctx, app.Options{Logger: logs.Logger}, adapters...))
+}
+
+// configOfStart also drops the trace, before anything else can fail or panic, of a node that
+// keeps none: its error would be added to it.
+func configOfStart(e env, args []string, trace *agent.CrashTrace) (agent.Config, error) {
+	cfg, err := upConfig("up", e, args)
+	derr := trace.KeepIf(agent.KeepsCrashTrace(cfg))
+	switch {
+	case derr == nil:
+		return cfg, err
+	// derr decides the exit: -h (0) or a usage error (64) would hide
+	// it, exiting as if the trace were kept.
+	case err == nil || errors.Is(err, flag.ErrHelp) || errors.Is(err, errUsagePrinted) || errors.Is(err, errUsage):
+		return cfg, derr
+	}
+	return cfg, fmt.Errorf("%w; and %v", derr, err)
 }
 
 // errStopped is a clean stop under the service that nobody quit: the service

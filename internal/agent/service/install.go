@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/crashtrace"
 )
 
 // Runner runs one of the host's tools, looked up by name; a non-zero exit is
@@ -166,7 +167,7 @@ func (in Installer) Install(ctx context.Context, opts Options) error {
 	// After the stop: an agent crashing before it would write the file anew.
 	if def.CrashTrace == "" {
 		in.removeCrashTrace()
-	} else if err := agent.CreateCrashTrace(in.path(def.CrashTrace)); err != nil {
+	} else if err := crashtrace.Create(in.path(def.CrashTrace)); err != nil {
 		return fmt.Errorf("%s; making the crash trace %s failed: %w", in.leftAfter(ctx, defined), def.CrashTrace, err)
 	}
 	if err := in.System.Start(ctx, in.Run); err != nil {

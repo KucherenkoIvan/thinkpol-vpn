@@ -1,4 +1,4 @@
-package agent
+package service
 
 import (
 	"bytes"
@@ -12,8 +12,6 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/winhost"
 )
 
-var ErrPrepareNeedsRoot = &NeedsRootError{Why: "prepare writes under Program Files and ProgramData"}
-
 // PlaceBinary copies the running program to a folder only administrators can
 // change, where `up` takes it, and returns where.
 func PlaceBinary() (string, error) {
@@ -25,22 +23,21 @@ func PlaceBinary() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	const name = "thinkpol.exe"
-	path := filepath.Join(winhost.ProgramFiles(), "thinkpol", name)
-	d, err := folder.MakeDir(filepath.Dir(path))
+	d, err := folder.MakeDir(programDir)
 	if err != nil {
 		return "", err
 	}
 	defer func() { _ = d.Close() }()
+	name := filepath.Base(BinaryPath)
 	have, _, err := d.Read(name, 1<<30)
 	switch {
 	case err == nil && bytes.Equal(have, data):
-		return path, nil
+		return BinaryPath, nil
 	case err != nil && !errors.Is(err, fs.ErrNotExist):
 		return "", err
 	}
 	if err := d.Write(name, data); err != nil {
 		return "", fmt.Errorf("%w (Windows replaces no program that runs: stop thinkpol first)", err)
 	}
-	return path, nil
+	return BinaryPath, nil
 }
