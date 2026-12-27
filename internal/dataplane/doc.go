@@ -93,4 +93,6 @@
 // link events, debounced), not only with the next map, which may be far
 // off; a link that is down is left down, and a failed re-apply is retried
 // while the link stays up. Status.InterfaceReapplies counts them.
+//
+//archcheck:ports-only the packet path is plain ports and adapters (docs/design/control-plane.md, "Kernel usage")
 package dataplane

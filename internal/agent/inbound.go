@@ -24,9 +24,10 @@ type Inbound interface {
 
 type Listener struct {
 	// Key: a listener with the same key keeps running across changes, one
-	// whose key went is closed.
+	// whose key went is closed. It has the settings, secrets included: never log it.
 	Key       string
 	Transport string
+	Address   string // for the log; "" for none
 	Open      func(ctx context.Context, peers transport.Peers) (transport.Listener, error)
 	// Done, if not nil, is closed once the listener is gone for good.
 	Done <-chan struct{}
@@ -44,6 +45,7 @@ func (d directInbound) Listeners(s netmap.Section) []Listener {
 		out = append(out, Listener{
 			Key:       l.Transport + " " + cfg.Address + " " + hex.EncodeToString(l.Settings),
 			Transport: l.Transport,
+			Address:   cfg.Address,
 			Open: func(ctx context.Context, peers transport.Peers) (transport.Listener, error) {
 				t, ok := d.reg.Get(l.Transport)
 				if !ok {
@@ -112,6 +114,7 @@ func (s *sharedInbound) Listeners(netmap.Section) []Listener {
 		out = append(out, Listener{
 			Key:       "shared " + strconv.FormatUint(uint64(l.ID), 10),
 			Transport: l.Transport,
+			Address:   l.Address,
 			Open: func(_ context.Context, peers transport.Peers) (transport.Listener, error) {
 				return l.Listen(s.reg, transport.Admission{Peers: peers})
 			},

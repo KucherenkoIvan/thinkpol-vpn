@@ -297,4 +297,6 @@
 // each read returns it, then that byte once the listener decided. What it removes is a certificate of our own to
 // manage. The lab's prober measures both tells (TP-026, TP-032), for
 // `reality` too, and the matrix shows them.
+//
+//archcheck:ignore logic-reaches-host the socket options that several transports set are kept once, beside their port; what is under it are the transports themselves
 package transport

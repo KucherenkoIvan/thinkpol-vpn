@@ -61,12 +61,18 @@ func (t *Transport) Dial(ctx context.Context, endpoint string, cfg transport.Dia
 		if errors.Is(ctx.Err(), context.Canceled) {
 			break
 		}
-		if !errors.Is(err, ErrNoTunnel) {
-			t.failures.add(at, n)
+		switch {
+		case errors.Is(err, ErrNoTunnel):
+		case w.name == byTunnel && errors.Is(err, errAsking):
+			t.failures.add(at, n, maxUnansweredWait)
+		default:
+			t.failures.add(at, n, maxWait)
 		}
 	}
 	return nil, err
 }
+
+const byTunnel = "the tunnel"
 
 type way struct {
 	name string
@@ -78,7 +84,7 @@ func (t *Transport) ways(peer netip.Addr, n Network) []way {
 	var out []way
 	tunnel := t.hasTunnel(peer)
 	if tunnel {
-		out = append(out, way{"the tunnel", func(ctx context.Context, peer netip.Addr, cfg transport.DialConfig) (transport.Link, error) {
+		out = append(out, way{byTunnel, func(ctx context.Context, peer netip.Addr, cfg transport.DialConfig) (transport.Link, error) {
 			ctx, cancel := context.WithTimeout(ctx, tunnelFor)
 			defer cancel()
 			return t.askBy(ctx, t.o.Tunnel, peer, cfg)
@@ -117,6 +123,9 @@ func (t *Transport) hasTunnel(peer netip.Addr) bool {
 	return t.o.Tunnel != nil && t.o.Tunnel.Ready(peer)
 }
 
+// errAsking: the far end refused or didn't answer.
+var errAsking = errors.New("asking the far end")
+
 // askBy has the far end asked by c for a new way.
 func (t *Transport) askBy(ctx context.Context, c Courier, peer netip.Addr, cfg transport.DialConfig) (transport.Link, error) {
 	r := Request{}
@@ -129,7 +138,7 @@ func (t *Transport) askBy(ctx context.Context, c Courier, peer netip.Addr, cfg t
 	far, err := c.Ask(ctx, peer, r)
 	if err != nil {
 		_ = d.s.Close()
-		return nil, fmt.Errorf("asking the far end: %w", err)
+		return nil, fmt.Errorf("%w: %w", errAsking, err)
 	}
 	ctx, cancel := context.WithTimeout(ctx, findFor)
 	defer cancel()
@@ -260,6 +269,9 @@ func (d *dialing) read() {
 const (
 	firstWait = time.Minute
 	maxWait   = 30 * time.Minute
+	// maxUnansweredWait is short, since the far end may be ready any moment, but keeps
+	// clear of its maxRequests and spares this end's router.
+	maxUnansweredWait = 2 * time.Minute
 )
 
 // failures space the attempts at a peer out, until the network changes.
@@ -295,12 +307,12 @@ func (f *failures) wait(at attempt, n Network) time.Duration {
 	return 0
 }
 
-func (f *failures) add(at attempt, n Network) {
+func (f *failures) add(at attempt, n Network, longest time.Duration) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	wait := firstWait
 	if last, ok := f.of[at]; ok && last.n == n {
-		wait = min(2*last.wait, maxWait)
+		wait = min(2*last.wait, longest)
 	}
 	if f.of == nil {
 		f.of = map[attempt]failure{}
