@@ -2,10 +2,7 @@ module github.com/KucherenkoIvan/thinkpol-vpn/lab/tools
 
 go 1.26.0
 
-tool (
-	github.com/KucherenkoIvan/thinkpol-admin/cmd/tpol-admin
-	github.com/KucherenkoIvan/thinkpol-vpn
-)
+tool github.com/KucherenkoIvan/thinkpol-admin/cmd/tpol-admin
 
 require (
 	github.com/KucherenkoIvan/go-kernel v0.24.0 // indirect
