@@ -1,6 +1,7 @@
 package netmap
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"net/netip"
@@ -548,13 +549,7 @@ func (s *Section) validateLinks() (map[NodeID]bool, error) {
 			if e.Address.Addr().IsUnspecified() {
 				return nil, fmt.Errorf("link to %v: endpoint %v has no address to dial", l.Peer, e.Address)
 			}
-			if err := checkCredential(e.Credential); err != nil {
-				return nil, fmt.Errorf("link to %v: %w", l.Peer, err)
-			}
-			if err := checkSettings(e.Settings, e.Shaping); err != nil {
-				return nil, fmt.Errorf("link to %v: %w", l.Peer, err)
-			}
-			if err := checkPrevious(e.Previous); err != nil {
+			if err := cmp.Or(checkCredential(e.Credential), checkSettings(e.Settings, e.Shaping), checkPrevious(e.Previous)); err != nil {
 				return nil, fmt.Errorf("link to %v: %w", l.Peer, err)
 			}
 			k := transportAddr{e.Transport, e.Address}
@@ -578,13 +573,7 @@ func (s *Section) validateLinks() (map[NodeID]bool, error) {
 		if err := CheckTransport(in.Transport); err != nil {
 			return nil, fmt.Errorf("inbound link from %v: %w", in.Peer, err)
 		}
-		if err := checkCredential(in.Credential); err != nil {
-			return nil, fmt.Errorf("inbound link from %v: %w", in.Peer, err)
-		}
-		if err := checkSettings(in.Settings, in.Shaping); err != nil {
-			return nil, fmt.Errorf("inbound link from %v: %w", in.Peer, err)
-		}
-		if err := checkPrevious(in.Previous); err != nil {
+		if err := cmp.Or(checkCredential(in.Credential), checkSettings(in.Settings, in.Shaping), checkPrevious(in.Previous)); err != nil {
 			return nil, fmt.Errorf("inbound link from %v: %w", in.Peer, err)
 		}
 		accepted := [][]byte{in.Credential}

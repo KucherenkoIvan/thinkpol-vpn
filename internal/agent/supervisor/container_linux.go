@@ -367,11 +367,7 @@ func buildContainerTable(st containerState) error {
 		add(forward, all(fromSpace, linkExact(expr.MetaKeyOIFNAME, st.exitInterface), clampMSS())...)
 		add(input, drop(all(linkExact(expr.MetaKeyIIFNAME, st.exitInterface), pktTypeHost(), notLocalToIIF()))...)
 		add(input, drop(strays(st.exitInterface))...)
-		add(output, drop(all(ifTypeNot(expr.MetaKeyOIFTYPE), linkNot(expr.MetaKeyOIFNAME, "lo"), linkNot(expr.MetaKeyOIFNAME, st.exitInterface),
-			ctState(expr.CtStateBitRELATED)))...)
-		add(output, all(linkExact(expr.MetaKeyOIFNAME, st.exitInterface), setExitFlow())...)
-		add(output, drop(all(ifTypeNot(expr.MetaKeyOIFTYPE), linkNot(expr.MetaKeyOIFNAME, "lo"), linkNot(expr.MetaKeyOIFNAME, st.exitInterface),
-			isExitFlow()))...)
+		holdToExit(add, output, st.exitInterface)
 	}
 	add(prerouting, all(fromSpace, setMarkBit(spaceMark))...)
 	add(forward, drop(all(fromSpace, ctState(expr.CtStateBitINVALID|expr.CtStateBitUNTRACKED)))...)
@@ -403,6 +399,15 @@ func buildContainerTable(st containerState) error {
 		return fmt.Errorf("nftables: the container's table: %w", err)
 	}
 	return nil
+}
+
+// holdToExit keeps what the kernel itself sends off the other interfaces: its ICMP
+// errors, and what is left of the connections by exit.
+func holdToExit(add func(*nftables.Chain, ...expr.Any), output *nftables.Chain, exit string) {
+	elsewhere := all(ifTypeNot(expr.MetaKeyOIFTYPE), linkNot(expr.MetaKeyOIFNAME, "lo"), linkNot(expr.MetaKeyOIFNAME, exit))
+	add(output, drop(all(elsewhere, ctState(expr.CtStateBitRELATED)))...)
+	add(output, all(linkExact(expr.MetaKeyOIFNAME, exit), setExitFlow())...)
+	add(output, drop(all(elsewhere, isExitFlow()))...)
 }
 
 // addAccepts are the last two chains: what the space forwards and what the worker sends.

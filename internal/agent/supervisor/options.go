@@ -81,14 +81,6 @@ type Dial struct {
 	ByExitInterface bool
 }
 
-// wayOut is the interface d leaves by, of the two waysOut has.
-func (d Dial) wayOut(uplink, exit string) string {
-	if d.ByExitInterface {
-		return exit
-	}
-	return uplink
-}
-
 type EgressInfo struct {
 	// Interface is Options.EgressInterface.
 	Interface string

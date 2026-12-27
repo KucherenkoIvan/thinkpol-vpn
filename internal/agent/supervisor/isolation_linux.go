@@ -318,6 +318,14 @@ func addRefusals(add func(*nftables.Chain, ...expr.Any), out, accepting *nftable
 	add(out, jump(accepting)...)
 }
 
+// wayOut is the interface d leaves by, of the two waysOut has.
+func (d Dial) wayOut(uplink, exit string) string {
+	if d.ByExitInterface {
+		return exit
+	}
+	return uplink
+}
+
 func (r *rules) addSpaceAccept(st tableState) {
 	for _, sr := range st.rules {
 		for i, a := range sr.src {
