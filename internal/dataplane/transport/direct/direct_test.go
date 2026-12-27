@@ -453,7 +453,7 @@ func TestACopyOfAPacketIsNoWayToFloodAnybody(t *testing.T) {
 		victim := internet.listen("203.0.113.66", nil)
 		defer func() { _ = victim.Close() }()
 		var packet []byte
-		a.Transport.o.Ask = func(_ context.Context, _ netip.Addr, r Request) (Answer, error) {
+		a.o.Ask = func(_ context.Context, _ netip.Addr, r Request) (Answer, error) {
 			packet = a.udp.Unasked(r.Secret[:])
 			go func() {
 				for range 5000 {
