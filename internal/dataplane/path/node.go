@@ -254,6 +254,7 @@ type Node struct {
 	loops  atomic.Pointer[map[NodeID]*dialLoop]
 	linked chan struct{} // there is a new link
 	resting
+	refreshing
 	behind atomic.Int64 // how far the monotonic clock is behind the wall clock
 	asleep atomic.Int64 // how long the machine slept, together
 	// tryPreferred is for the next Update.
@@ -842,8 +843,8 @@ type LinkStatus struct {
 	UpFor  time.Duration
 	RTT    time.Duration
 	// MinRTT is the shortest of the latest few seconds of samples, 0 before one.
-	// RTT is the probes' smoothed one, which a busy link doesn't send; an idle
-	// link's MinRTT may be tens of seconds old.
+	// RTT is the probes' smoothed one, or a refresh's own. A busy link sends no probe by
+	// itself; an idle link's MinRTT may be tens of seconds old.
 	MinRTT     time.Duration
 	PacketsIn  uint64
 	PacketsOut uint64

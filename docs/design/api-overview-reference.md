@@ -777,6 +777,7 @@ Limits: 32 connections and 16 calls per connection. All watchers share one statu
 | `WatchStatus` | server stream | control | `{ interval: Duration }` (unset: 1s; at least 250ms) | stream of `{ status: Status }`, the first at once | — |
 | `Connect` | unary | control | `{}` | `{ status: Status }` once up and the kill switch follows | `closed_off`, `not_running`, `dns_not_protected`, `start_failed` |
 | `Disconnect` | unary | control | `{}` | `{ status: Status }` once down and the kill switch follows | `closed_off`, `not_running` |
+| `Refresh` | unary | control | `{}` | `{ status: Status }` once each link has answered or failed, after 10 s at the latest | `closed_off`, `not_running` |
 | `Quit` | unary | control | `{}` | `{}` once traffic goes direct, just before the service ends | `closed_off`, `not_running`, `kill_switch_not_enforced` (`remove_failed`), `host_not_restored` |
 | `Leave` | unary | control | `{ space_id: string }` (empty: the active one) | `{}` once the machine has left it. The active one: once traffic goes direct and none is active; the service goes on, its API gone for a moment | `Quit`'s, `no_space`, `unknown_space`, `files_elsewhere` |
 | `ActivateSpace` | unary | control | `{ space_id: string }` | `{}` once the active space has stopped; the service goes on in the other one, its API gone for a moment | `unknown_space`, `space_unreadable`, `not_running`, `files_elsewhere`, `closed_off` |

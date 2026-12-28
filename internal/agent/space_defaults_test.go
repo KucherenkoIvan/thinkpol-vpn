@@ -207,9 +207,12 @@ func TestADeviceRests(t *testing.T) {
 		if n := neighborsOf(a.status()); len(n) != 1 || !n[0].Suspended {
 			t.Fatalf("the far end sees %+v", n)
 		}
+		if err := b.node.Refresh(ctx); err != nil || !neighborsOf(b.node.Status())[0].Up {
+			t.Fatalf("a refresh doesn't wake the link: %v", err)
+		}
 		reaches()
 
-		if err := errors.Join(b.node.Disconnect(ctx), b.node.Rest(ctx, true), b.node.Connect(ctx)); err != nil {
+		if err := errors.Join(b.node.Disconnect(ctx), b.node.Refresh(ctx), b.node.Rest(ctx, true), b.node.Connect(ctx)); err != nil {
 			t.Fatal(err)
 		}
 		bubble.Pass(time.Minute)

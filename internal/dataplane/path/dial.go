@@ -47,6 +47,7 @@ type dialLoop struct {
 	failure atomic.Pointer[Failure] // the latest dial's that failed since started
 
 	suspending
+	hurrying
 
 	choice *decide.Endpoints // only the loop touches it
 }
@@ -56,7 +57,7 @@ func (n *Node) startDial(to Link, before *dialLoop) *dialLoop {
 	ctx, cancel := context.WithCancel(n.ctx)
 	d := &dialLoop{
 		node: n, id: to.Node, endpoints: to.Endpoints, ctx: ctx, stop: cancel, started: n.now(),
-		left: make(chan *link, 1),
+		left: make(chan *link, 1), hurrying: hurrying{hurry: make(chan struct{}, 1)},
 	}
 	d.begin(to, before, n.sinceStart())
 	var transports []string
@@ -95,7 +96,9 @@ func (d *dialLoop) takeOver(before *dialLoop) *link {
 
 func (d *dialLoop) run(before *dialLoop) {
 	defer close(d.left)
+	defer d.dialEnded()
 	at := 0
+	hurried := false // the latest wait was cut short by a refresh
 	// A link taken over is checked at once: a preferred endpoint may be tried.
 	l, check := d.takeOver(before), time.Duration(0)
 	on := d.node.network.Load()
@@ -103,23 +106,30 @@ func (d *dialLoop) run(before *dialLoop) {
 		if now := d.node.network.Load(); now != on {
 			on = now
 			d.choice.Moved()
+			hurried = false
 		}
 		var err error
 		if l == nil {
-			// A packet that wakes the loop doesn't end an endpoint's interval.
-			var wait time.Duration
-			if at, wait = d.choice.Due(at, d.node.now(), 0); wait > 0 {
+			// A packet that wakes the loop doesn't end an endpoint's interval; a refresh does.
+			if due, wait := d.choice.Due(at, d.node.now(), 0); !hurried {
 				select {
 				case <-d.ctx.Done():
+				case <-d.hurry:
+					due, hurried = at, true
 				case <-time.After(wait):
 				}
+				at = due
 			}
-			l, err = d.open(d.ctx, at)
+			if l, err = d.open(d.ctx, at); err != nil && on.Err() == nil && d.ctx.Err() == nil {
+				d.dialFailed(err)
+			}
+			d.dialEnded()
 			check = jitter(checkEvery)
 		}
 		var next int
 		var wait time.Duration
 		if err == nil {
+			hurried = false
 			ended, suspended := d.carry(l, check)
 			l = nil
 			next, wait = d.choice.LinkEnded(ended, d.node.now())
@@ -135,7 +145,6 @@ func (d *dialLoop) run(before *dialLoop) {
 		} else if on.Err() != nil {
 			continue
 		} else if next, wait = d.choice.DialFailed(at, d.node.now()); d.ctx.Err() == nil {
-			d.dialFailed(err)
 			level := slog.LevelDebug
 			if d.choice.Failures == 1 {
 				level = slog.LevelInfo
@@ -143,13 +152,19 @@ func (d *dialLoop) run(before *dialLoop) {
 			d.node.opts.Log.Log(d.ctx, level, "dial failed", "neighbor", d.id, "transport", d.endpoints[at].Transport, "endpoint", at,
 				"failures", d.choice.Failures, "retry_in", wait, "err", redact.Error(err))
 		}
-		at = next
+		first := 0
+		if hurried { // so to refresh over and over goes around all the endpoints
+			first = (at + 1) % len(d.endpoints)
+		}
+		at, hurried = next, false
 		select {
 		case <-d.ctx.Done():
 		case <-on.Done():
+		case <-d.hurry:
+			at, hurried = first, true
 		case <-time.After(wait):
 		}
-		if d.viaTunnel {
+		if d.viaTunnel && !hurried {
 			// The dial itself may have made traffic. What is still going on says so at once.
 			d.traffic.Store(0)
 		}
@@ -196,7 +211,7 @@ func (d *dialLoop) dial(ctx context.Context, i int, cfg transport.DialConfig) (*
 		return nil, err
 	}
 	l := n.addLink(transport.Identity{Node: d.id}, tl, true, ep.Transport, i, cfg.Shaping)
-	if on.Err() != nil { // Moved may not have seen it
+	if n.network.Load() != on { // Moved may not have seen it
 		l.close(networkChanged, nil)
 	}
 	select {
@@ -291,6 +306,7 @@ func (d *dialLoop) move(old *link, i int, why string) *link {
 		n.opts.Log.Debug("link kept: no new connection", append(old.logAttrs(n.now()), "to_endpoint", i, "why", why, "err", redact.Error(err))...)
 		return old
 	}
+	d.dialEnded()
 	old.nb.moveTo(l, old)
 	n.opts.Log.Info("link moved", append(l.logAttrs(n.now()), "from_transport", old.transport, "from_endpoint", old.endpoint.Load(), "from_local_port", old.localPort, "why", why)...)
 	t := time.NewTimer(overlap + n.wakeupLimit(l.transport))

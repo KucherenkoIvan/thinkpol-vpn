@@ -22,6 +22,7 @@
 //     ([usecases.DeviceCommands.Quit]).
 //   - ActivateSpace: another of the machine's spaces, which the status lists, in
 //     place of the active one.
+//   - Refresh: how each link is now ([usecases.DeviceCommands.Refresh]).
 //   - SetSplitTunnel, SetMode, SetExit, SetAddressRules and SetTransports:
 //     what goes into the tunnel, and by what ([usecases.DeviceCommands.SetMode],
 //     [usecases.DeviceCommands.SetAddressRules]).
@@ -45,7 +46,7 @@
 // in the same boot comes back as the last Connect or Disconnect left it
 // ([agent.ConnectRecord]). A server
 // serves its spaces whenever it runs: it reports its workers and public
-// listeners and refuses Connect, Disconnect, Quit, Join, ActivateSpace, Leave, SetSplitTunnel,
+// listeners and refuses Connect, Disconnect, Refresh, Quit, Join, ActivateSpace, Leave, SetSplitTunnel,
 // SetMode, SetExit, SetAddressRules, SetApps, SetTransports, SetConnectOnBoot,
 // SetKillSwitch and SetAllowLocalNetwork.
 //
@@ -116,7 +117,7 @@
 // recorded at connect time (SO_PEERCRED and SO_PEERGROUPS on Linux,
 // LOCAL_PEERCRED on macOS), against the call's level ([Policy]): root and
 // the service's own user may do everything; members of the group see the
-// status and the spaces, control the node (Connect, Disconnect, Quit), join a space (Join,
+// status and the spaces, control the node (Connect, Disconnect, Refresh, Quit), join a space (Join,
 // WatchJoin, StopJoin), switch to another and leave one, set the member's toggles
 // (SetSplitTunnel, SetMode, SetExit, SetAddressRules, SetApps, SetTransports,
 // SetConnectOnBoot, SetKillSwitch, SetAllowLocalNetwork), hand in a map,

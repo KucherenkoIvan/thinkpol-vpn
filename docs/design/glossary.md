@@ -75,6 +75,7 @@ A new business word enters this page in the commit that brings it into the code.
 | **Leak guard** | while the node is connected, no program gets around the tunnel | kill switch |
 | **Crash trace** | what the last run wrote as it crashed, or the error it ended with; only a member's node keeps one | log |
 | **Connect**, **disconnect** | turn the connection on and off; the service keeps running | start, quit |
+| **Refresh** | ask every link how it is now, rather than wait for its next probe or dial | reload |
 | **Start**, **quit** | start and end the service; quit turns the kill switch off first | connect, disconnect |
 
 ## Joining and the map

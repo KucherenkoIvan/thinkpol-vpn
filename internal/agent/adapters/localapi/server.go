@@ -187,6 +187,13 @@ func (s *server) Disconnect(ctx context.Context, _ *localapiv1.DisconnectRequest
 	return &localapiv1.DisconnectResponse{Status: s.status()}, nil
 }
 
+func (s *server) Refresh(ctx context.Context, _ *localapiv1.RefreshRequest) (*localapiv1.RefreshResponse, error) {
+	if err := s.o.Device.Refresh(ctx); err != nil {
+		return nil, err
+	}
+	return &localapiv1.RefreshResponse{Status: s.status()}, nil
+}
+
 func (s *server) Quit(ctx context.Context, _ *localapiv1.QuitRequest) (*localapiv1.QuitResponse, error) {
 	if err := s.o.Quit(ctx); err != nil {
 		return nil, err
