@@ -101,7 +101,9 @@ func TestAFirstMapWithoutLinks(t *testing.T) {
 		withConfig(t, filepath.Dir(m.cfg.DataDir), `{"mode": "tunnel", "transports": {"p2p": {}}}`)
 		m.start()
 		s.makeKeys(m)
-		s.envelope = s.buildEditing(t, s.version, s.b, func(b *netmap.Section) { b.Links, b.Peers, b.Routes, b.Chains, b.Rules, b.Node.Tunnel = nil, nil, nil, nil, nil, true })
+		s.envelope = s.buildEditing(t, s.version, s.b, func(b *netmap.Section) {
+			b.Links, b.Peers, b.Routes, b.Chains, b.Rules, b.Node.Tunnel = nil, nil, nil, nil, nil, true
+		})
 		if _, err := m.n.HandInFirstMap(s.trust(), s.envelope); err != nil {
 			t.Fatal(err)
 		}

@@ -24,6 +24,7 @@ type adminApp struct {
 type adminView struct {
 	Lacks      string
 	Problem    string
+	Allow      string
 	Version    int
 	Known      int
 	UpToDate   int
@@ -37,7 +38,7 @@ type adminView struct {
 	Machines   []adminMachine
 }
 
-type adminNode struct{ ID, Name, InviteURL, JoinCode string }
+type adminNode struct{ ID, Name, IPv4, InviteURL, JoinCode string }
 
 func (v adminView) named(name string) adminNode {
 	for _, n := range v.Nodes {
