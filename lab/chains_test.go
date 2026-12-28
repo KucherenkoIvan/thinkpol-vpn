@@ -254,6 +254,7 @@ func TestChains(t *testing.T) {
 // twoEntries is a device whose chain has two entries and a relay behind them.
 type twoEntries struct {
 	dev, inet, mid *lab.Node
+	router         *lab.Node
 	servers        []*lab.Node // the entries, the relay, the exit
 	ids            []string    // the entries': the map names a device's peers only
 	version        string
@@ -268,8 +269,8 @@ const transferSize = 4_000_000
 func startTwoEntries(t *testing.T, spec string) *twoEntries {
 	t.Helper()
 	const ru1, ru2 = "server-ru1", "server-ru2"
-	l := lab.Start(t, lab.Standard().With(server(ru1), server(ru2), server(serverMid), server(serverNL)).
-		Only(lab.Router, lab.DeviceA, ru1, ru2, serverMid, serverNL, lab.Internet))
+	l := lab.Start(t, lab.Upstream().With(server(ru1), server(ru2), server(serverMid), server(serverNL)).
+		Only(lab.Router, lab.DeviceA, ru1, ru2, serverMid, serverNL, lab.Internet, lab.Camouflage))
 	dev, inet, mid := l.Node(lab.DeviceA), l.Node(lab.Internet), l.Node(serverMid)
 	servers := []*lab.Node{l.Node(ru1), l.Node(ru2), mid, l.Node(serverNL)}
 	ip := func(n *lab.Node) string { return n.IPv4(lab.NetServers).String() }
@@ -278,11 +279,12 @@ func startTwoEntries(t *testing.T, spec string) *twoEntries {
 	inet.Start(t, "socat", "-u", "TCP-LISTEN:5001,reuseaddr", "CREATE:/tmp/got")
 	space := &m0Space{builder: inet, spec: "/src/lab/maps/" + spec, env: []string{
 		"RU1_IPV4=" + ip(servers[0]), "RU2_IPV4=" + ip(servers[1]), "MID_IPV4=" + ip(mid), "NL_IPV4=" + ip(servers[3]),
+		"CAMOUFLAGE_IPV4=" + lab.StartCamouflage(t, l)[0].Addr().String(),
 	}}
 	inet.MustExec(t, "sh", "-ec", `mkdir -p /tmp/m0 && cd /tmp/m0
 		tpol-admin space keygen -out keys >/dev/null
 		thinkpol keygen -out keys server-ru1 server-ru2 server-mid server-nl device-a >/dev/null`)
-	c := &twoEntries{dev: dev, inet: inet, mid: mid, servers: servers, up: map[*lab.Node]*lab.Process{}, site: "http://" + ip(inet)}
+	c := &twoEntries{dev: dev, inet: inet, mid: mid, router: l.Node(lab.Router), servers: servers, up: map[*lab.Node]*lab.Process{}, site: "http://" + ip(inet)}
 	for _, n := range []string{ru1, ru2} {
 		id := regexp.MustCompile(`node-id: "tpnid:([0-9a-f]+)"`).FindSubmatch(space.file(t, "keys/"+n+".pub"))
 		if id == nil {
