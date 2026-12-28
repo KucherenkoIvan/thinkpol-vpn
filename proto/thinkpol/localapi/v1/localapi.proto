@@ -1103,6 +1103,8 @@ message Neighbor {
   uint64 redials = 8;
   reserved 9, 10;
   reserved "redials_moved", "redials_kept";
+  // Not up, and nothing is wrong: neither end has anything to say.
+  bool suspended = 11;
 }
 
 message Link {

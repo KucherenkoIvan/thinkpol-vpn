@@ -66,11 +66,11 @@ func testM0(t *testing.T, ipv6 bool) {
 	routerCap := router.Capture(t, "")
 	devACap, devBCap := devA.Capture(t, ""), devB.Capture(t, "")
 
-	up := map[string]*lab.Process{}
-	for name, n := range nodes {
-		up[name] = startUp(t, n)
-	}
+	// The server first: a device that waits for it longer than a dial takes goes on to
+	// its other address.
+	up := map[string]*lab.Process{"server-1": startUp(t, server)}
 	waitLog(t, up["server-1"], workerApplied(version))
+	up["device-a"], up["device-b"] = startUp(t, devA), startUp(t, devB)
 	waitStatus(t, devA, mapApplied(version))
 	waitStatus(t, devB, mapApplied(version))
 

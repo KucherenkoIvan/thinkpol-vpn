@@ -55,6 +55,9 @@ type DataPlane interface {
 	// SendDirect has the local network go around the tunnel, whatever the rules say.
 	SendDirect(localNetwork []netip.Prefix)
 	Stop()
+	// Rest has it send as little as it can while the machine rests, over a new Start too.
+	// suspended is closed once no link is open that may be closed, or it rests no more.
+	Rest(resting bool) (suspended <-chan struct{})
 	// Entries are the addresses at which it may dial its entry nodes, on Apply's map.
 	// routed is whether the OS sends it traffic now.
 	Entries() (entries []netip.AddrPort, routed bool)

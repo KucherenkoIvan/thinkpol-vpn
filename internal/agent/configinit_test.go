@@ -78,7 +78,7 @@ func TestInitWritesTheDefaults(t *testing.T) {
 				t.Errorf("the file reads %+v, want %+v, %v", file, r.FileConfig, err)
 			}
 			for _, k := range configKeys() {
-				spaces := strings.HasPrefix(k.path, "defaults.") || k.path == "link_redial_interval_ms" ||
+				spaces := strings.HasPrefix(k.path, "defaults.") || k.path == "link_redial_interval_ms" || k.path == "suspend_idle_links" ||
 					strings.HasSuffix(k.path, ".wakeup_limit_seconds") || strings.Contains(k.path, ".idle_check.")
 				if spaces && inFile[k.path] {
 					t.Errorf("%s, which nobody asked for, in\n%s", k.path, data)

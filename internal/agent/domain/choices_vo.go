@@ -40,6 +40,8 @@ type Choices struct {
 	// The rest a member has no say in.
 	DNSUpstreams   *[]netip.AddrPort
 	RedialInterval *time.Duration
+	// SuspendIdleLinks: a link with nothing to say is closed until there is.
+	SuspendIdleLinks *bool
 	// Links are by transport. An end of an IdleCheck that is zero is the transport's.
 	Links map[string]netmap.LinkTiming
 }
@@ -47,7 +49,8 @@ type Choices struct {
 // SpaceChoices are those that the node's section has.
 func SpaceChoices(s netmap.Section) Choices {
 	d := s.Node.Defaults
-	c := Choices{KillSwitch: d.KillSwitch, AllowLocalNetwork: d.AllowLocalNetwork, ConnectOnBoot: d.ConnectOnBoot, RedialInterval: d.RedialInterval, Links: d.Links}
+	c := Choices{KillSwitch: d.KillSwitch, AllowLocalNetwork: d.AllowLocalNetwork, ConnectOnBoot: d.ConnectOnBoot, RedialInterval: d.RedialInterval, Links: d.Links,
+		SuspendIdleLinks: d.SuspendIdleLinks}
 	if v, err := rules.ParseSplitTunnel(d.SplitTunnel); err == nil {
 		c.SplitTunnel = &v
 	}
@@ -76,8 +79,9 @@ type Settings struct {
 	Transports                    TransportChoices
 	KillSwitch, AllowLocalNetwork bool
 	// DNSUpstreams empty are what the OS used.
-	DNSUpstreams   []netip.AddrPort
-	RedialInterval time.Duration
+	DNSUpstreams     []netip.AddrPort
+	RedialInterval   time.Duration
+	SuspendIdleLinks bool
 	// Links leave out what is the transport's own.
 	Links map[string]netmap.LinkTiming
 	// Sources are by the setting's key in config.json, without "defaults.". A
@@ -87,7 +91,7 @@ type Settings struct {
 
 var builtIn = Choices{
 	ConnectOnBoot: new(false), Mode: new(ModeTunnel), SplitTunnel: new(rules.SplitTunnelSpace), Exit: new(""), AddressRules: new([]netmap.Rule),
-	KillSwitch: new(false), AllowLocalNetwork: new(false), DNSUpstreams: new([]netip.AddrPort), RedialInterval: new(time.Duration),
+	KillSwitch: new(false), AllowLocalNetwork: new(false), DNSUpstreams: new([]netip.AddrPort), RedialInterval: new(time.Duration), SuspendIdleLinks: new(false),
 }
 
 // Settle is the one place that says whose choice stands: the member's, else the owner's in
@@ -111,6 +115,7 @@ func (s *Settings) take(c Choices, from Source) {
 	take(s, &s.AllowLocalNetwork, c.AllowLocalNetwork, "allow_local_network", from)
 	take(s, &s.DNSUpstreams, c.DNSUpstreams, "dns.upstream", from)
 	take(s, &s.RedialInterval, c.RedialInterval, "link_redial_interval_ms", from)
+	take(s, &s.SuspendIdleLinks, c.SuspendIdleLinks, "suspend_idle_links", from)
 	if len(c.Transports) > 0 {
 		s.Transports = c.Transports
 	}

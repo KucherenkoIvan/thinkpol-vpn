@@ -194,6 +194,8 @@ func writeLinks(line func(string, ...any), ns []*localapiv1.Neighbor, name func(
 		state := "down"
 		if n.GetUp() {
 			state = "up " + round(n.GetUpFor().AsDuration()).String()
+		} else if n.GetSuspended() {
+			state = "suspended"
 		}
 		var links []string
 		for _, l := range n.GetLinks() {

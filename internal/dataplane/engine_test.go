@@ -71,6 +71,7 @@ type node struct {
 	section   netmap.Section
 	blobs     func(netmap.BlobRef) ([]byte, bool) // for EngineConfig.Blobs
 	closedOff bool                                // for EngineConfig.ClosedOff
+	suspends  bool                                // for EngineConfig.SuspendIdleLinks
 	routes    dataplane.RouteTable                // for EngineConfig.RouteTable
 	standIn   func(netmap.BlobKind, string) (netmap.BlobRef, []byte, bool)
 	dns       dataplane.Resolver    // for EngineConfig.DNS
@@ -134,7 +135,7 @@ func (nd *node) start(t *testing.T, net *memory.Network) {
 	cfg := dataplane.EngineConfig{
 		ID: nd.id, Space: testSpace, WireGuardKey: nd.key, Registry: reg, TUN: ch.TUN(), Path: fastPaths, Blobs: nd.blobs, StandIn: nd.standIn, DNS: nd.dns,
 		ClosedOff:  nd.closedOff,
-		RouteTable: nd.routes,
+		RouteTable: nd.routes, SuspendIdleLinks: nd.suspends,
 	}
 	if nd.ifc != nil {
 		cfg.Interface = nd.ifc
@@ -322,6 +323,46 @@ func TestDevicesReachEachOtherDirectlyAndThroughARelay(t *testing.T) {
 				}
 				if c := s.engine.Status().Path; c.Forwarded == 0 {
 					t.Fatalf("server-1 relayed nothing: %+v", c)
+				}
+			})
+		})
+	}
+}
+
+// A device whose member wants it so has no link while it rests, and is reached again with what
+// it sends. One that others reach things through keeps its links.
+func TestOnlyWhatNobodyDependsOnSuspendsItsLinks(t *testing.T) {
+	for name, tc := range map[string]struct {
+		set  func(a *node)
+		want bool
+	}{
+		"asked to":     {func(a *node) { a.suspends = true }, true},
+		"not asked to": {func(*node) {}, false},
+		"closed off":   {func(a *node) { a.suspends, a.closedOff = true, true }, false},
+		"with ingress": {func(a *node) { a.suspends, a.section.Node.Ingress = true, true }, false},
+		"a relay":      {func(a *node) { a.suspends, a.section.Node.Relay = true, true }, false},
+		"by its map":   {func(a *node) { a.section.Links[0].Suspend = new(true) }, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				net := memory.NewNetwork(memory.Stream)
+				a, s, b := m0()
+				tc.set(a)
+				for _, nd := range []*node{s, a, b} {
+					nd.start(t, net)
+				}
+				ping(t, a, b.v4)
+				start := time.Now()
+				<-a.engine.Rest(true)
+				if rested := time.Since(start) > 0; rested != tc.want || a.engine.Linked() == tc.want {
+					t.Fatalf("suspended: %v (a link is up: %v), want %v", rested, a.engine.Linked(), tc.want)
+				}
+				ping(t, a, b.v4)
+				if err := a.engine.ApplyOwn(context.Background(), a.section, dataplane.OwnSettings{}); err != nil {
+					t.Fatal(err)
+				}
+				if !a.linkUp(s) {
+					t.Fatal("a link in use went with the setting")
 				}
 			})
 		})

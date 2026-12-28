@@ -298,6 +298,7 @@ Other lines appear when they apply:
       {
         "node_id": "431756c42f1667bf",
         "up": true,
+        "suspended": false,
         "up_for": "3.200s",
         "rtt": "0.027600s",
         "dialed": true,

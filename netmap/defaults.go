@@ -17,8 +17,9 @@ import (
 // Defaults are what a node runs with where neither its member nor its config.json says
 // (docs/design/configuration.md "Defaults from the space"). Nil, or empty, is none.
 type Defaults struct {
-	// The first five are for a node with a member (WithoutMember).
+	// All but the last two are for a node with a member (WithoutMember).
 	KillSwitch, AllowLocalNetwork, ConnectOnBoot *bool
+	SuspendIdleLinks                             *bool
 	SplitTunnel                                  string // one of SplitTunnels
 	DNSUpstreams                                 []netip.AddrPort
 	RedialInterval                               *time.Duration
@@ -88,6 +89,7 @@ func (d Defaults) WithoutMember() (Defaults, []string) {
 	}{
 		{"kill_switch", d.KillSwitch != nil}, {"split_tunnel", d.SplitTunnel != ""}, {"allow_local_network", d.AllowLocalNetwork != nil},
 		{"connect_on_boot", d.ConnectOnBoot != nil}, {"dns.upstream", len(d.DNSUpstreams) > 0},
+		{"suspend_idle_links", d.SuspendIdleLinks != nil},
 	} {
 		if o.set {
 			left = append(left, o.key)
@@ -105,7 +107,7 @@ func (d Defaults) validate() error {
 
 func defaultsToProto(d Defaults) *netmapv1.Defaults {
 	pb := &netmapv1.Defaults{KillSwitch: d.KillSwitch, SplitTunnel: d.SplitTunnel, AllowLocalNetwork: d.AllowLocalNetwork, ConnectOnBoot: d.ConnectOnBoot,
-		LinkRedialIntervalMs: inUnits(d.RedialInterval, time.Millisecond)}
+		LinkRedialIntervalMs: inUnits(d.RedialInterval, time.Millisecond), SuspendIdleLinks: d.SuspendIdleLinks}
 	for _, a := range d.DNSUpstreams {
 		pb.DnsUpstreams = append(pb.DnsUpstreams, AddrPortString(a))
 	}
@@ -132,7 +134,7 @@ func defaultsFromProto(pb *netmapv1.Defaults) Defaults {
 		return Defaults{}
 	}
 	d := Defaults{KillSwitch: pb.KillSwitch, SplitTunnel: pb.GetSplitTunnel(), AllowLocalNetwork: pb.AllowLocalNetwork, ConnectOnBoot: pb.ConnectOnBoot,
-		RedialInterval: ofUnits(pb.LinkRedialIntervalMs, time.Millisecond)}
+		RedialInterval: ofUnits(pb.LinkRedialIntervalMs, time.Millisecond), SuspendIdleLinks: pb.SuspendIdleLinks}
 	for _, s := range pb.GetDnsUpstreams() {
 		a, _ := parseAddrPort(s)
 		d.DNSUpstreams = append(d.DNSUpstreams, a)

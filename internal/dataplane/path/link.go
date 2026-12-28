@@ -40,6 +40,9 @@ type neighbor struct {
 	carriedSince int64
 
 	lastRecv atomic.Pointer[link] // the link the neighbor's latest packet came on
+
+	// suspended: the latest link that was up is or was leaving, and no dial has failed since.
+	suspended bool
 }
 
 func (nb *neighbor) all() []*link {
@@ -58,6 +61,9 @@ func (nb *neighbor) remove(l *link) {
 	nb.mu.Lock()
 	defer nb.mu.Unlock()
 	nb.links = slices.DeleteFunc(nb.links, func(x *link) bool { return x == l })
+	if l.upSince.Load() != 0 && !slices.ContainsFunc(nb.links, (*link).up) {
+		nb.suspended = l.leaving.Load()
+	}
 	if nb.active == l {
 		nb.active = nil
 	}
@@ -67,6 +73,18 @@ func (nb *neighbor) remove(l *link) {
 	if nb.carried == l {
 		nb.carried = nil
 	}
+}
+
+func (nb *neighbor) setSuspended(s bool) {
+	nb.mu.Lock()
+	defer nb.mu.Unlock()
+	nb.suspended = s
+}
+
+func (nb *neighbor) isSuspended() bool {
+	nb.mu.Lock()
+	defer nb.mu.Unlock()
+	return nb.suspended || slices.ContainsFunc(nb.links, func(l *link) bool { return l.leaving.Load() })
 }
 
 func (nb *neighbor) setActiveLocked(l *link) {
@@ -213,6 +231,7 @@ type link struct {
 	until time.Time
 	lanes
 
+	leaving   atomic.Bool // suspended, or older than it looks: it takes no more traffic
 	done      chan struct{}
 	closeOnce sync.Once
 	upCh      chan struct{} // closed when the link comes up
@@ -319,6 +338,7 @@ func (n *Node) addLink(peer transport.Identity, tl transport.Link, dialed bool, 
 	}
 	l.nb.add(l)
 	n.nmu.Unlock()
+	signal(n.linked)
 	l.takeTiming() // SetLinks may just have missed it
 	if !n.spawn(l.readLoop) || !n.spawn(l.writeLoop) {
 		l.close("the node stopped", nil)
@@ -328,7 +348,7 @@ func (n *Node) addLink(peer transport.Identity, tl transport.Link, dialed bool, 
 	return l
 }
 
-func (l *link) up() bool { return l.upSince.Load() != 0 && !l.closed() }
+func (l *link) up() bool { return l.upSince.Load() != 0 && !l.leaving.Load() && !l.closed() }
 
 func (l *link) doubted() bool {
 	l.lmu.Lock()
@@ -504,6 +524,10 @@ func (l *link) send(b *[]byte) bool {
 
 // Ahead of packets, so a busy link still proves itself.
 func (l *link) sendControl(b *[]byte) bool {
+	if l.leaving.Load() { // nothing follows the goodbye
+		putBuf(b)
+		return false
+	}
 	return l.enqueue(l.control, b, &l.queueFull, &l.node.counters.queueFull)
 }
 
@@ -586,7 +610,7 @@ func (l *link) writeLoop() {
 			return
 		}
 		f := *b
-		size, closing, control := len(f), closeNotice(f), livenessFrame(f)
+		size, closing, control := len(f), closeNotice(f) && !goodbye(f), livenessFrame(f)
 		err := l.write(f, control)
 		putBuf(b)
 		if err == nil {

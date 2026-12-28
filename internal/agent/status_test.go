@@ -494,9 +494,14 @@ func TestReachCountsTheRelaysThatAnswer(t *testing.T) {
 		"no packet yet":            {device(true, true, netmap.NodeID{}), &Reach{2, 2, ""}},
 		"one answers":              {device(true, false, relay1), &Reach{1, 2, "relay-1"}},
 		"through one without name": {device(true, true, relay2), &Reach{2, 2, relay2.String()}},
-		"none answers":             {device(false, false, netmap.NodeID{}), &Reach{0, 2, ""}},
-		"none dialed out yet":      {Status{Connection: domain.ConnectionRunning, DataPlane: &dataplane.Status{}}, &Reach{}},
-		"only the overlay routed":  {Status{Connection: domain.ConnectionRunning, Mode: domain.ModeLAN, DataPlane: device(true, true, relay1).DataPlane}, &Reach{2, 2, ""}},
+		"one is suspended": {func() Status {
+			st := device(true, false, relay1)
+			st.DataPlane.Neighbors[1].Suspended = true
+			return st
+		}(), &Reach{2, 2, "relay-1"}},
+		"none answers":            {device(false, false, netmap.NodeID{}), &Reach{0, 2, ""}},
+		"none dialed out yet":     {Status{Connection: domain.ConnectionRunning, DataPlane: &dataplane.Status{}}, &Reach{}},
+		"only the overlay routed": {Status{Connection: domain.ConnectionRunning, Mode: domain.ModeLAN, DataPlane: device(true, true, relay1).DataPlane}, &Reach{2, 2, ""}},
 		"another device in reach": {func() Status {
 			st := device(false, true, relay2)
 			st.DataPlane.Neighbors = append(st.DataPlane.Neighbors, path.NeighborStatus{Node: path.NodeID{9}, Up: true})
@@ -546,6 +551,9 @@ func TestHealth(t *testing.T) {
 		{"removed", Status{Connection: domain.ConnectionRemoved, Removed: true}, Health{HealthDown, []Problem{ProblemRemoved}}},
 		{"no link up", Status{Connection: domain.ConnectionRunning, DataPlane: &dataplane.Status{Neighbors: []path.NeighborStatus{down, down}}},
 			Health{HealthDown, []Problem{ProblemNoLinkUp}}},
+		{"all suspended", Status{Connection: domain.ConnectionRunning, DataPlane: &dataplane.Status{Neighbors: []path.NeighborStatus{{Suspended: true}, {Suspended: true}}}}, Health{}},
+		{"one down beside a suspended one", Status{Connection: domain.ConnectionRunning, DataPlane: &dataplane.Status{Neighbors: []path.NeighborStatus{{Suspended: true}, down}}},
+			Health{HealthDegraded, []Problem{ProblemNeighborDown}}},
 		{"one down", Status{Connection: domain.ConnectionRunning, DataPlane: &dataplane.Status{Neighbors: []path.NeighborStatus{up, down},
 			LastApplyError: dataplane.StepRouter, Skipped: []dataplane.Skip{{}}}},
 			Health{HealthDegraded, []Problem{ProblemApplyFailed, ProblemNeighborDown, ProblemSkipped}}},

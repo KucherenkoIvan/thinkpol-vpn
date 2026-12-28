@@ -58,6 +58,7 @@ type device struct {
 	key    netmap.NodePrivateKey
 	// defaults are the space's in the next mapFor.
 	defaults netmap.Defaults
+	rest     func(resting bool) <-chan struct{}
 
 	cleaned  bool
 	leaveErr error
@@ -222,8 +223,9 @@ func (d killSwitch) Hold(ctx context.Context, _ domain.MayLeave, _ bool) error {
 }
 func (d killSwitch) Remove() error { return d.follow(context.Background(), false) }
 
-func (plane) SendDirect([]netip.Prefix)         {}
-func (plane) Entries() ([]netip.AddrPort, bool) { return nil, true }
+func (plane) SendDirect([]netip.Prefix)           {}
+func (p plane) Rest(resting bool) <-chan struct{} { return p.rest(resting) }
+func (plane) Entries() ([]netip.AddrPort, bool)   { return nil, true }
 
 func (d *device) RunPrograms(context.Context) { d.programs++ }
 
@@ -292,6 +294,34 @@ func TestAnAnswerComesOnceEverythingFollowed(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Rest waits outside the node's turn, no longer than its caller does, and only for the rest.
+func TestRestWaitsForTheLinksAlone(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		d := newDevice(t, true)
+		suspended := make(chan struct{})
+		rests := false
+		d.rest = func(resting bool) <-chan struct{} { rests = resting; return suspended }
+		soon, cancel := context.WithTimeout(t.Context(), time.Minute)
+		defer cancel()
+		if err := d.Rest(soon, true); !errors.Is(err, context.DeadlineExceeded) || !rests {
+			t.Errorf("%v although the links are open; at rest: %v", err, rests)
+		}
+		rested := make(chan error, 1)
+		go func() { rested <- d.Rest(t.Context(), true) }()
+		synctest.Wait()
+		if err := d.Rest(t.Context(), false); err != nil { // its turn comes
+			t.Error(err)
+		}
+		if rests || len(rested) != 0 {
+			t.Errorf("at rest: %v; the wait is over: %v", rests, len(rested) != 0)
+		}
+		close(suspended)
+		if err := <-rested; err != nil {
+			t.Error(err)
+		}
+	})
 }
 
 func (d *device) disconnects(ctx context.Context) error { return d.Disconnect(ctx) }
