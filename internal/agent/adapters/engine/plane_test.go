@@ -55,7 +55,6 @@ type upstreamsNetwork struct {
 
 func (n *upstreamsNetwork) SetUpstreams(ups []netip.AddrPort) { n.upstreams = ups }
 func (*upstreamsNetwork) RetryAt() time.Time                  { return time.Time{} }
-func (*upstreamsNetwork) CarriesDirect() bool                 { return false }
 func (*upstreamsNetwork) Names() func() ports.Names           { return nil }
 
 type noView struct{ View }

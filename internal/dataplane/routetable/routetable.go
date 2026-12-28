@@ -88,8 +88,11 @@ type Want struct {
 	// destination: the transports' programs. Linux alone has them.
 	Users []uint32
 	// ListArrived: Direct differs from the last by the content of a list alone. Android,
-	// whose routes change only with a new TUN, leaves it for the next start.
+	// whose routes change only with a new TUN, leaves some of it for the next start.
 	ListArrived bool
+	// Interim: Direct has shrunk, and the rest of the change follows at once. Android makes
+	// its new TUN then.
+	Interim bool
 	// Apps are the only ones whose packets go into the tunnel; none is every app.
 	// Android alone has them.
 	Apps []string

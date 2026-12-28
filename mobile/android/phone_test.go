@@ -3,6 +3,7 @@ package android
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -137,6 +138,15 @@ func openTUN(t *testing.T, p *Phone) *tun {
 	return p.tun
 }
 
+func madeOf(t *testing.T, d *fakeTUN, direct ...string) *vpnTUN {
+	t.Helper()
+	o, err := newDirect(set(t, direct...), func(p []byte) { _, _ = d.f.Write(p) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &vpnTUN{device: d, direct: o}
+}
+
 // reads has what the engine reads of the TUN.
 func reads(t *testing.T, d *tun) <-chan []byte {
 	t.Helper()
@@ -191,11 +201,11 @@ func TestTheEngineReadsThePhoneAndTheNode(t *testing.T) {
 	}
 	ask("without a VPN")
 	first := newFakeTUN(t)
-	d.swap(first, nil)
+	d.swap(madeOf(t, first))
 	ask("with one")
 	ask("again")
 	second := newFakeTUN(t)
-	d.swap(second, nil)
+	d.swap(madeOf(t, second))
 	ask("with the next")
 	if _, err := second.phone.Write(datagram("100.64.0.7:40000", "192.0.2.1:80")); err != nil {
 		t.Fatal(err)
@@ -399,30 +409,48 @@ func TestWhenTheVPNIsMadeAnew(t *testing.T) {
 	enforce("the start", 1)
 	want.Bypass, want.IPv6 = []netip.Addr{netip.MustParseAddr("192.0.2.9")}, true
 	enforce("another entry node", 1)
-	want.Direct, want.ListArrived = set(t, "10.0.0.0/8", "198.51.100.0/24"), true
+	var local []string
+	for _, p := range lists.Local().Prefixes() {
+		local = append(local, p.String())
+	}
+	many := slices.Clone(local)
+	for i := range worthANewVPN + 20 {
+		many = append(many, fmt.Sprintf("198.18.%d.0/24", 2*i))
+	}
+	want.Direct = set(t, append(local, "198.51.100.7/32")...)
+	enforce("an address of the member's", 1)
+	want.Direct, want.ListArrived = set(t, many...), true
 	enforce("the first list", 2)
-	want.Direct = set(t, "10.0.0.0/8", "203.0.113.0/24")
-	enforce("a newer list", 2)
+	want.Direct = set(t, append(many[:len(many)-10:len(many)-10], "203.0.113.0/24")...)
+	enforce("a newer list without some of the last", 2)
 	want.ListArrived = false
 	enforce("the same with a new map", 2)
+	want.Direct = lists.Local()
+	want.Interim = true
+	enforce("the first half of a change", 2)
+	if p.tun.now.Load().direct.set != want.Direct {
+		t.Error("the first half has changed nothing")
+	}
+	want.Interim = false
+	enforce("no list any more", 3)
 	want.Apps = []string{"org.example.a"}
-	enforce("a list of apps", 3)
-	enforce("the same", 3)
-	if got := h.vpns[2]; !slices.Equal(got.Apps, want.Apps) || p.tun.flows.Load() == nil {
+	enforce("a list of apps", 4)
+	enforce("the same", 4)
+	if got := h.vpns[3]; !slices.Equal(got.Apps, want.Apps) || p.tun.now.Load().flows == nil {
 		t.Errorf("made for %v", got.Apps)
 	}
 	want.Apps = nil
-	enforce("every app", 4)
-	if p.tun.flows.Load() != nil {
+	enforce("every app", 5)
+	if p.tun.now.Load().flows != nil {
 		t.Error("every app's flows are asked for")
 	}
 	h.err = errors.New("no consent")
-	want.Direct = lists.Local() // another split tunnel
+	want.Direct = set(t, "10.0.0.0/8") // another split tunnel
 	if err := rt.Enforce(t.Context(), want); err == nil || rt.Status().Enforced {
 		t.Errorf("Android refused: %v, %+v", err, rt.Status())
 	}
 	h.err, want.ListArrived = nil, true
-	enforce("again, as a list arrives", 5)
+	enforce("again, as a list arrives", 6)
 	if err := rt.Close(); err != nil || h.down != 1 {
 		t.Errorf("closed: %v, taken down %d times", err, h.down)
 	}

@@ -20,6 +20,10 @@ import (
 // did.
 const maxExcluded = 500
 
+// worthANewVPN is how many more ranges outside are: those spare the battery, and what the
+// member sends direct by hand isn't many.
+const worthANewVPN = 50
+
 // routes is a VPN's. The node is outside of it, so what else a [routetable.Want] keeps out
 // needs nothing.
 type routes struct {
@@ -27,8 +31,8 @@ type routes struct {
 	log *slog.Logger
 
 	mu sync.Mutex
-	// asked is what Enforce was last given, and made the VPN there is: they differ while a
-	// list that came waits for the next start.
+	// asked is what Enforce was last given, and made the VPN there is: they differ while the
+	// VPN goes on with fewer or more ranges outside than it would get now.
 	asked, made VPN
 	status      dataplane.RouteTableStatus
 }
@@ -36,13 +40,16 @@ type routes struct {
 func (r *routes) Enforce(_ context.Context, w routetable.Want) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.p.setDirect(w.Direct)
+	if w.Interim {
+		return nil
+	}
 	v := r.p.vpn(w)
 	if reflect.DeepEqual(v, r.asked) {
 		return nil
 	}
-	if w.ListArrived && r.status.Enforced && slices.ContainsFunc(r.made.Excluded, func(p netip.Prefix) bool { return !lists.Local().Contains(p.Addr()) }) {
+	if r.status.Enforced && r.goesOn(v, w) {
 		r.asked = v
-		r.log.Info("a list changed what goes direct: what is new of it goes through the exit node until the next connect")
 		return nil
 	}
 	tun, err := r.p.holder.SetUp(v)
@@ -51,7 +58,10 @@ func (r *routes) Enforce(_ context.Context, w routetable.Want) error {
 		return fmt.Errorf("android's VPN: %w", err)
 	}
 	if tun != nil {
-		r.p.swap(tun, v.Apps)
+		if err := r.p.swap(tun, w); err != nil {
+			r.asked, r.status = VPN{}, dataplane.RouteTableStatus{Error: dataplane.RouteTableApplyFailed}
+			return err
+		}
 	}
 	r.asked, r.made, r.status = v, v, dataplane.RouteTableStatus{Enforced: true, Routes: len(v.Routes) + len(v.Excluded)}
 	r.log.Info("the VPN is set up", "routes", len(v.Routes), "excluded", len(v.Excluded))
@@ -68,15 +78,58 @@ func (*routes) Changed() <-chan struct{} { return nil }
 
 func (r *routes) Close() error { return r.p.holder.TakeDown() }
 
-func (p *Phone) swap(d device, apps []string) {
+// goesOn is whether the VPN there is does for v: [direct] opens what Android could have left
+// outside.
+func (r *routes) goesOn(v VPN, w routetable.Want) bool {
+	but := r.made
+	but.Excluded = v.Excluded
+	if !reflect.DeepEqual(but, v) || len(v.Excluded) > len(r.made.Excluded)+worthANewVPN {
+		return false
+	}
+	var b lists.Builder
+	for _, p := range r.made.Excluded {
+		_ = b.AddPrefix(p) // it came from a set
+	}
+	outside, _ := b.Build()
+	if outside.Minus(w.Direct).IsEmpty() {
+		return true
+	}
+	if w.ListArrived {
+		r.log.Info("a list has fewer ranges than before: those that Android has left outside the VPN go direct until the next connect")
+	}
+	return w.ListArrived
+}
+
+func (p *Phone) setDirect(set *lists.Set) {
+	if d := p.vpnNow(); d != nil {
+		d.direct.change(set)
+	}
+}
+
+func (p *Phone) vpnNow() *vpnTUN {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.tun == nil {
+		return nil
+	}
+	return p.tun.now.Load()
+}
+
+func (p *Phone) swap(d device, w routetable.Want) error {
+	made := &vpnTUN{device: d}
+	if len(w.Apps) > 0 {
+		made.flows = &flows{covers: p.holder.Covers}
+	}
+	var err error
+	if made.direct, err = newDirect(w.Direct, func(packet []byte) { _, _ = d.Write([][]byte{packet}, 0) }); err != nil {
+		_ = d.Close()
+		return err
+	}
 	p.mu.Lock()
 	t := p.tun
 	p.mu.Unlock()
-	var f *flows
-	if len(apps) > 0 {
-		f = &flows{covers: p.holder.Covers}
-	}
-	t.swap(d, f)
+	t.swap(made)
+	return nil
 }
 
 // vpn takes IPv6 in whether the overlay carries it or not: outside it would leave in the
