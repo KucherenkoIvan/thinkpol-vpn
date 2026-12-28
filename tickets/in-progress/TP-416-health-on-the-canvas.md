@@ -23,7 +23,13 @@ A broken link between two servers, or a server nobody hears from, shows on the c
 
 ## Won't handle
 - A button that reads a machine's log: later.
-- The admin's computer may get a smaller MTU, as it is a peer of every server now and the longest path sets it.
+- The admin's computer and the servers may get a smaller MTU, as they are peers now and a path over several links has the smallest of theirs.
+- A space from before has no telemetry until its next map; Publish without a change says that there is nothing to publish.
+- A map built by hand (`tpol-admin map build`) in a folder that the app never published from: this computer hears only the servers it has a path to. The app's next map adds the others.
+- A member's machine that lets others in and isn't a peer of this computer: its Health tab has the servers' word on it, not its own. A path would open it to the admin's computer.
+- A server that no other server is linked to and this app has no path to: its Health tab knows nothing, and the canvas doesn't mark it.
+- A server that has one other server next to it, over which this app reaches it: when that link is cut, "nobody hears it" stands on it too, as only its phones could say otherwise.
+- A server whose clock is set back: its older word stands until it is asked again and again, as with a Health tab open.
 
 ## Done when
 In the app on the lab's space, a cut link between two servers turns wrong on the canvas and right again after it heals, and a machine's Health tab shows its links from the other machines' reports.
