@@ -23,8 +23,10 @@ import (
 // What a program, or the gate, may take of the machine: one that grows is refused
 // memory, or is the first the kernel kills.
 const (
-	maxMemory  = 512 << 20
-	maxThreads = 256
+	maxMemory = 512 << 20
+	// The kernel counts a user's threads over the whole machine: the gates and programs
+	// of every other thinkpol there, in containers too, take from the same number.
+	maxThreads = 4096
 	niceness   = 5
 )
 
