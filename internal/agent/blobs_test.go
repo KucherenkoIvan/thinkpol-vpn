@@ -158,6 +158,7 @@ func TestServerSeedsItsWorker(t *testing.T) {
 				t.Logf("worker log:\n%s", w.log)
 			}
 		})
+		synctest.Wait() // the worker listens
 
 		b := newRunningNode()
 		dpB := b.dataPlane(t, reg, s.b, s.verified(t, 1))
