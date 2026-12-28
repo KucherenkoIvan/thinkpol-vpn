@@ -8,8 +8,8 @@ repo: thinkpol-vpn
 size: L
 depends_on: [TP-396]
 refs: [C2, N6, S1, docs/design/nodes.md#processes, docs/design/server-agent.md#server-agent-one-worker-per-space]
-owner: ""
-branch: ""
+owner: "agent-tp-063"
+branch: "tp-063-the-gate"
 ---
 
 ## Goal
@@ -47,3 +47,4 @@ The supervisor reads no stranger's byte, in both isolation modes, and the lab sh
 - 2026-11-07 milestone → later (owner's MVP cut: gatekeeper hardening: security after the concept)
 - 2026-12-27 later → backlog, rewritten: the owner approved one rank of nodes, and the gate is its third step; takes in TP-088
 - 2026-12-28 cut in two after its author read the code: a server here, a member's machine in TP-413
+- 2026-12-28 backlog → in-progress — owner: agent-tp-063, branch: tp-063-the-gate (cut from TP-396's branch, about to be merged)
