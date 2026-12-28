@@ -31,4 +31,4 @@ In the emulator with a hundred apps or more: the page opens without a wait that 
 ## Log
 - 2026-12-28 created in backlog
 - 2026-12-28 backlog → in-progress — owner: agent-clients, branch: tp-425-app-icons
-- 2026-12-28 in-progress → review — thinkpol-android, branch tp-425-app-icons. Seen in the emulator with 120 apps and a stand-in for the agent; a list picked from a search wasn't sent to a real space, only to the stand-in.
+- 2026-12-28 in-progress → review — thinkpol-android, branch tp-425-app-icons. Seen in the emulator with 120 apps and a stand-in for the agent; the real agent took a list picked from a search, but with no server to connect to, so the app's traffic in the tunnel wasn't seen.
