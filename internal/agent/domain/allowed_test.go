@@ -77,6 +77,36 @@ func TestASectionIsNarrowedToWhatTheConfigAllows(t *testing.T) {
 	}
 }
 
+// Links between two that talk come in without ingress. Through them a member's machine that
+// refused ingress would relay all the same.
+func TestAMembersMachineThatRefusesIngressRelaysNothing(t *testing.T) {
+	refused := func(what ...string) (out []domain.Rejected) {
+		for _, w := range what {
+			out = append(out, domain.Rejected{What: w, Why: domain.SwitchNotAllowed})
+		}
+		return out
+	}
+	for name, tc := range map[string]struct {
+		asked   netmap.Switches
+		allowed domain.Allowed
+		relays  bool
+		left    []domain.Rejected
+	}{
+		"both allowed":                      {netmap.Switches{LAN: true, Ingress: true, Relay: true}, domain.Allowed{Ingress: true, Relay: true}, true, nil},
+		"relay alone allowed":               {netmap.Switches{LAN: true, Ingress: true, Relay: true}, domain.Allowed{Relay: true}, false, refused("ingress", "relay")},
+		"ingress alone allowed":             {netmap.Switches{LAN: true, Ingress: true, Relay: true}, domain.Allowed{Ingress: true}, false, refused("relay")},
+		"none":                              {netmap.Switches{Tunnel: true, Ingress: true, Relay: true}, domain.Allowed{}, false, refused("ingress", "relay")},
+		"relay alone allowed and asked for": {netmap.Switches{LAN: true, Relay: true}, domain.Allowed{Relay: true}, true, nil},
+	} {
+		s := netmap.Section{Routes: []netmap.Route{{Destination: netmap.NodeID{2}}}}
+		s.Node.Switches = tc.asked
+		got, left := tc.allowed.Narrow(s, p2pAlone)
+		if got.Node.Relay != tc.relays || len(got.Routes) > 0 != tc.relays || !slices.Equal(left, tc.left) {
+			t.Errorf("%s: relays %v by %v, rejected %v", name, got.Node.Relay, got.Routes, left)
+		}
+	}
+}
+
 // A switch the map doesn't give isn't reported as refused.
 func TestNothingIsLeftOutOfAMapThatAsksForLess(t *testing.T) {
 	asked := netmap.Section{Links: []netmap.Link{{Endpoints: []netmap.Endpoint{{Transport: "udp"}}}}}

@@ -156,13 +156,15 @@ func TestWhatANodeRunsAsItRuns(t *testing.T) {
 		node               netmap.NodeSettings
 		member, closedOffs bool
 	}{
-		"nothing":   {netmap.NodeSettings{}, true, true},
-		"lan":       {netmap.NodeSettings{Switches: netmap.Switches{LAN: true}}, true, false},
-		"tunnel":    {netmap.NodeSettings{Switches: netmap.Switches{Tunnel: true}}, true, false},
-		"relay":     {netmap.NodeSettings{Switches: netmap.Switches{Relay: true}}, false, true},
-		"egress":    {netmap.NodeSettings{Switches: netmap.Switches{Egress: true}}, false, true},
-		"listeners": {netmap.NodeSettings{Listeners: []netmap.Listener{{Transport: "udp"}}}, false, true},
-		"both":      {netmap.NodeSettings{Switches: netmap.Switches{Tunnel: true, Relay: true}}, false, false},
+		"nothing":                   {netmap.NodeSettings{}, true, true},
+		"lan":                       {netmap.NodeSettings{Switches: netmap.Switches{LAN: true}}, true, false},
+		"tunnel":                    {netmap.NodeSettings{Switches: netmap.Switches{Tunnel: true}}, true, false},
+		"relay":                     {netmap.NodeSettings{Switches: netmap.Switches{Relay: true}}, false, true},
+		"egress":                    {netmap.NodeSettings{Switches: netmap.Switches{Egress: true}}, false, true},
+		"listeners":                 {netmap.NodeSettings{Listeners: []netmap.Listener{{Transport: "udp"}}}, false, true},
+		"tunnel, ingress and relay": {netmap.NodeSettings{Switches: netmap.Switches{Tunnel: true, Ingress: true, Relay: true}}, true, false},
+		"lan and egress":            {netmap.NodeSettings{Switches: netmap.Switches{LAN: true, Egress: true}}, false, false},
+		"lan and listeners":         {netmap.NodeSettings{Switches: netmap.Switches{LAN: true}, Listeners: []netmap.Listener{{Transport: "udp"}}}, false, false},
 	} {
 		s := netmap.Section{Node: tc.node}
 		if a, b := domain.Fits(false, s), domain.Fits(true, s); a != tc.member || b != tc.closedOffs {

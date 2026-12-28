@@ -87,7 +87,7 @@ func Fits(closedOff bool, s netmap.Section) bool {
 	if closedOff {
 		return !s.Node.LANOrTunnel()
 	}
-	return !s.Node.Relay && !s.Node.Egress && len(s.Node.Listeners) == 0
+	return !s.Node.Egress && len(s.Node.Listeners) == 0 && (s.Node.LANOrTunnel() || !s.Node.Relay)
 }
 
 // TakeMap takes a newer map of the space. Its error leaves the current one:

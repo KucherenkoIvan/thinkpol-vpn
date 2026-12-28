@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/netip"
 	"runtime"
@@ -357,6 +358,72 @@ func TestADeviceListensOnlyForP2PLinks(t *testing.T) {
 			}
 		}
 	})
+}
+
+// A member's machine that lets others in, if its config.json has it so, is found and
+// answered at any time. Any other member's machine is silent, as is this one disconnected.
+func TestAMembersMachineThatLetsOthersInAwaitsThem(t *testing.T) {
+	for _, allowed := range []bool{true, false} {
+		synctest.Test(t, func(t *testing.T) {
+			s := newTestSpace(t)
+			tn := blobstest.New()
+			reg, err := transport.NewRegistry(memory.NewNetwork(memory.Datagram), p2p.New(p2p.Options{}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			a4, _ := overlay(1)
+			b4, _ := overlay(2)
+			var dials atomic.Int32
+			b := startDevice(t, s, reg, true, deviceOpt{
+				prepare: func(c *Config, plat *Platform) {
+					c.Allowed = Allowed{Transports: []string{memory.Name, p2p.Name}, Ingress: allowed, Relay: allowed}
+					plat.BlobNet = blobs.Net{Listen: tn.Listen, Dial: tn.Dial}
+				},
+				node: func(n *Node) {
+					n.p2p.dial = func(ctx context.Context, _, _ string) (net.Conn, error) {
+						dials.Add(1)
+						<-ctx.Done()
+						return nil, ctx.Err()
+					}
+				},
+			})
+			serves := func(what string, want bool) {
+				t.Helper()
+				bubble.Pass(time.Second)
+				dials.Store(0)
+				bubble.Pass(missingFor)
+				if got := dials.Load() > 0; got != want {
+					t.Errorf("allowed %v, %s: listens at the meeting place %v", allowed, what, got)
+				}
+				if got := !b.node.p2p.options.Quiet(); got != want {
+					t.Errorf("allowed %v, %s: keeps its ways open %v", allowed, what, got)
+				}
+			}
+			for version, ingress := range []bool{2: false, 3: true, 4: false, 5: true} {
+				if version < 2 {
+					continue
+				}
+				b.maps <- s.buildEditing(t, uint64(version), s.b, func(sec *netmap.Section) {
+					sec.Node.Ingress, sec.Node.Relay = ingress, ingress
+					sec.Inbound = []netmap.InboundLink{{Peer: s.a.ID, WithoutIngress: true, Transport: p2p.Name, Credential: s.secret}}
+					sec.Outside.NostrRelays = []netmap.NostrRelay{testRelay}
+				})
+				serves(fmt.Sprintf("map %d with ingress %v", version, ingress), ingress && allowed)
+				if st := b.node.Status(); st.IsolationMismatch || len(st.Rejected) > 0 != (ingress && !allowed) {
+					t.Errorf("allowed %v, map %d: mismatch %v, rejected %v", allowed, version, st.IsolationMismatch, st.Rejected)
+				}
+				asker := blobs.NewOnNet(blobs.Options{}, blobs.Net{Listen: tn.Listen, Dial: tn.Dial})
+				_, err := asker.FirstMap(t.Context(), "", []netip.Addr{a4}, blobs.Peer{Addrs: []netip.Addr{b4}})
+				if got := err == nil; got != (ingress && allowed) {
+					t.Errorf("allowed %v, map %d: hands its map over %v", allowed, version, got)
+				}
+			}
+			if err := b.node.Disconnect(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			serves("disconnected", false)
+		})
+	}
 }
 
 // Two devices behind one router meet in the house, where a server's way never leads.

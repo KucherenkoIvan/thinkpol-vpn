@@ -25,8 +25,8 @@ func (s Switches) ingressRelayOrEgress() bool { return s.Ingress || s.Relay || s
 // yet"). publicPort is whether it listens where anyone may connect.
 func (s Switches) CanRun(publicPort bool) error {
 	switch {
-	case s.LANOrTunnel() && (s.Relay || s.Egress):
-		return errors.New("relay and egress need a node that runs closed off, so without LAN and tunnel")
+	case s.LANOrTunnel() && s.Egress:
+		return errors.New("egress needs a node that runs closed off, so without LAN and tunnel")
 	case s.LANOrTunnel() && publicPort:
 		return errors.New("a node with LAN or tunnel on accepts links by p2p only, so it has no listeners")
 	}

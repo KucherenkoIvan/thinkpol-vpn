@@ -741,8 +741,8 @@ func (r *runner) runBlobs(engine *dataplane.Engine) {
 	p.Map = r.membership.Map()
 	if r.dp.ServeBlobs {
 		p.Waiting = engine.Waiting
-	} else if answersP2P(r.membership.Section()) {
-		p.Listen = p.Local
+	} else if s := r.membership.Section(); answersP2P(s) {
+		p.Listen, p.KeepsMap = p.Local, !s.Node.Ingress
 	}
 	r.dp.Blobs.Update(p)
 }

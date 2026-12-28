@@ -140,7 +140,7 @@ func TestAQuietEndKeepsTheLastWayWithoutAWord(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		_, a, b, l, _, db := apart(t)
 		_ = l.Close()
-		b.o.Quiet = true
+		b.o.Quiet = func() bool { return true }
 		b.restart(db)
 		l = b.listen(t)
 		for round := range 3 { // the last ones after a link of this process

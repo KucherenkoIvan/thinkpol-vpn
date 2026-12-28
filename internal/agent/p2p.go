@@ -48,6 +48,8 @@ type p2pLinks struct {
 
 	mu  sync.Mutex
 	cur *p2pPlan // nil: stopped
+	// deaf ends listenWhileMissing, nil while it doesn't run.
+	deaf func()
 }
 
 type p2pPlan struct {
@@ -58,6 +60,8 @@ type p2pPlan struct {
 	tunnel  tunnel.Paths
 	// handshakes are the peers' last.
 	handshakes func() map[netmap.NodeID]time.Time
+	// awaits: others have to find this node at any time.
+	awaits bool
 }
 
 var (
@@ -84,6 +88,7 @@ func newP2PLinks(own netmap.WireGuardPrivateKey, control socketControl, o p2p.Op
 			return transport.NewBatchConn(c), nil
 		}
 	}
+	o.Quiet = func() bool { p := d.plan(); return p == nil || !p.awaits }
 	o.Observers = d.observers
 	o.Tunnel = usableOnly{tunnel.New(d.paths), d}
 	o.Others = []p2p.Courier{usableOnly{d.meeting, d}}
@@ -110,7 +115,6 @@ func deviceP2PLinks(own netmap.WireGuardPrivateKey, log *slog.Logger, askRouter 
 	var d *p2pLinks
 	d = newP2PLinks(own, physicalControl, p2p.Options{
 		Log: log, Memory: m,
-		Quiet:   true, // it may be a phone
 		Network: func() p2p.Network { return physicalNetwork(askRouter()) },
 		Router: upnp.New(func(ctx context.Context) (*net.UDPConn, error) { return listenUDP(ctx, physicalControl, 0) },
 			physicalControl, log),
@@ -175,11 +179,21 @@ func (d *p2pLinks) follow(space netmap.SpaceID, s netmap.Section, reg *transport
 				}
 				return last
 			},
+			awaits: d.opened == nil || s.Node.Ingress, // else it may be a phone
 		}
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.cur = p
+	switch awaits := p != nil && p.awaits; {
+	case awaits && d.deaf == nil:
+		ctx, cancel := context.WithCancel(context.Background())
+		d.deaf = cancel
+		go d.listenWhileMissing(ctx)
+	case !awaits && d.deaf != nil:
+		d.deaf()
+		d.deaf = nil
+	}
 }
 
 // serversOf are the endpoints this node dials, without those by the egress interface:

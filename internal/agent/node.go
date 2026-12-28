@@ -276,7 +276,7 @@ func (n *Node) openMaps(reload <-chan os.Signal) {
 		log := n.spaceLog()
 		n.p2p = deviceP2PLinks(n.state.Keys.WireGuard, log, n.asksRouter, n.p2pMemory())
 		n.blobs = blobs.NewOnNet(blobs.Options{Store: folder.Cache{Dir: n.cfg.blobDir(), Log: log}, Log: log, TakeMap: n.watcher.save,
-			Answers: []blobs.Answer{blobs.AnswerP2P(n.p2p.answerAsked)}}, n.plat.BlobNet)
+			Answers: []blobs.Answer{blobs.AnswerMaps, blobs.AnswerP2P(n.p2p.answerAsked)}, AsksToo: true}, n.plat.BlobNet)
 	}
 }
 
