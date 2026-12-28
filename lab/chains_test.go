@@ -258,7 +258,6 @@ type twoEntries struct {
 	servers        []*lab.Node // the entries, the relay, the exit
 	ids            []string    // the entries': the map names a device's peers only
 	version        string
-	space          *m0Space
 	up             map[*lab.Node]*lab.Process
 	site           string
 }
@@ -285,7 +284,7 @@ func startTwoEntries(t *testing.T, spec string) *twoEntries {
 	inet.MustExec(t, "sh", "-ec", `mkdir -p /tmp/m0 && cd /tmp/m0
 		tpol-admin space keygen -out keys >/dev/null
 		thinkpol keygen -out keys server-ru1 server-ru2 server-mid server-nl device-a >/dev/null`)
-	c := &twoEntries{dev: dev, inet: inet, mid: mid, router: l.Node(lab.Router), servers: servers, space: space, up: map[*lab.Node]*lab.Process{}, site: "http://" + ip(inet)}
+	c := &twoEntries{dev: dev, inet: inet, mid: mid, router: l.Node(lab.Router), servers: servers, up: map[*lab.Node]*lab.Process{}, site: "http://" + ip(inet)}
 	for _, n := range []string{ru1, ru2} {
 		id := regexp.MustCompile(`node-id: "tpnid:([0-9a-f]+)"`).FindSubmatch(space.file(t, "keys/"+n+".pub"))
 		if id == nil {
@@ -462,22 +461,16 @@ func entryKilled(t *testing.T, c *twoEntries) {
 }
 
 func entryCutOff(t *testing.T, c *twoEntries) {
-	var mend func()
-	c.breakDuring(t, c.dev, "/tmp/down", c.ids[1], "curl -sf -o /tmp/down "+c.site+"/big", func() { mend = c.cutOff(t) })
-	c.idles(t)
-	mend()
-}
-
-// cutOff cuts the first entry's link to the relay until mend.
-func (c *twoEntries) cutOff(t *testing.T) (mend func()) {
-	t.Helper()
 	const drop = "/tmp/drop.nft"
 	c.servers[0].WriteFile(t, drop, []byte(fmt.Sprintf(`table inet cut {
 	chain in { type filter hook prerouting priority -300; ip saddr %[1]s drop; ip daddr %[1]s drop; }
 	chain out { type filter hook output priority -300; ip daddr %[1]s drop; }
 }`, c.mid.IPv4(lab.NetServers))))
-	c.servers[0].MustExec(t, "nft", "-f", drop)
-	return func() { t.Helper(); c.servers[0].MustExec(t, "nft", "delete", "table", "inet", "cut") }
+	c.breakDuring(t, c.dev, "/tmp/down", c.ids[1], "curl -sf -o /tmp/down "+c.site+"/big", func() {
+		c.servers[0].MustExec(t, "nft", "-f", drop)
+	})
+	c.idles(t)
+	c.servers[0].MustExec(t, "nft", "delete", "table", "inet", "cut")
 }
 
 // TestADeviceStartsOnTheFastestEntry runs lab/maps/fastest.yaml. Two equal

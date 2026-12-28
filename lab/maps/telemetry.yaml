@@ -1,0 +1,24 @@
+# The lab's telemetry map: the link between server-1 and server-2 is neither device's own.
+# Development tooling; the format is in `tpol-admin map spec`.
+
+nodes:
+  - name: server-1
+    lan: false
+    tunnel: false
+    endpoints:
+      - udp://${SERVER_1_IPV4}:4500
+    ingress: true
+    relay: true
+  - name: server-2
+    lan: false
+    tunnel: false
+    endpoints:
+      - udp://${SERVER_2_IPV4}:4500
+    egress: true
+  - name: device-a
+  - name: device-b
+
+paths:
+  - [device-a, server-1]
+  - [device-b, server-1]
+  - [device-a, server-1, server-2]
