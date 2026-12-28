@@ -11,6 +11,7 @@ import (
 	"github.com/google/nftables"
 	"github.com/google/nftables/binaryutil"
 	"github.com/google/nftables/expr"
+	"github.com/mdlayher/netlink"
 	"golang.org/x/sys/unix"
 )
 
@@ -190,7 +191,9 @@ func (s *Supervisor) installIsolation() error {
 // buildIsolation is a plain function of the state, so a test builds and inspects the
 // tables without a supervisor.
 func buildIsolation(st tableState) error {
-	c, err := nftables.New()
+	// The kernel answers each rule, and all of them before any answer is read: the
+	// default buffer ends at about 8 spaces.
+	c, err := nftables.New(nftables.WithSockOptions(func(c *netlink.Conn) error { return c.SetReadBuffer(8 << 20) }))
 	if err != nil {
 		return fmt.Errorf("nftables: %w", err)
 	}

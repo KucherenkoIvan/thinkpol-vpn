@@ -62,8 +62,8 @@ type Listener struct {
 }
 
 // ListenerInfo is of a listener that serves, and the node's own business: none of it
-// goes into any space's telemetry. The counts are the gate's word, and start again
-// with it.
+// goes into any space's telemetry. The counts are the gate's word, up to CountersInterval
+// old, and start again with it.
 type ListenerInfo struct {
 	Transport string
 	Address   string

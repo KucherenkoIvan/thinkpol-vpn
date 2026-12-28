@@ -129,7 +129,8 @@ func (p *Program) as(user uint32, f func() error) error {
 	return As(user, p.UID, f)
 }
 
-// As runs f with user and group as the ones files and sockets are opened with.
+// As runs f with user and group as the ones files and sockets are opened with. The kernel
+// takes the process for undumpable from then on.
 func As(user, group uint32, f func() error) error {
 	done := make(chan error)
 	go func() {
