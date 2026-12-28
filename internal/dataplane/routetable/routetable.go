@@ -90,6 +90,9 @@ type Want struct {
 	// ListArrived: Direct differs from the last by the content of a list alone. Android,
 	// whose routes change only with a new TUN, leaves it for the next start.
 	ListArrived bool
+	// Apps are the only ones whose packets go into the tunnel; none is every app.
+	// Android alone has them.
+	Apps []string
 }
 
 func (w Want) Equal(o Want) bool {
@@ -97,7 +100,7 @@ func (w Want) Equal(o Want) bool {
 		w.TUN == o.TUN && w.IPv6 == o.IPv6 && w.Direct.Equal(o.Direct) &&
 		slices.Equal(bypass(w.Bypass), bypass(o.Bypass)) && slices.Equal(prefixes(w.Overlay), prefixes(o.Overlay)) &&
 		slices.Equal(upstreams(w.Upstreams), upstreams(o.Upstreams)) && slices.Equal(w.Users, o.Users) &&
-		slices.Equal(bypass(w.Learned), bypass(o.Learned))
+		slices.Equal(bypass(w.Learned), bypass(o.Learned)) && slices.Equal(w.Apps, o.Apps)
 }
 
 func upstreams(aps []netip.AddrPort) []netip.AddrPort {

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"net/netip"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -21,9 +22,11 @@ type Defaults struct {
 	KillSwitch, AllowLocalNetwork, ConnectOnBoot *bool
 	SuspendIdleLinks                             *bool
 	SplitTunnel                                  string // one of SplitTunnels
-	DNSUpstreams                                 []netip.AddrPort
-	RedialInterval                               *time.Duration
-	Links                                        map[string]LinkTiming // by transport
+	// Apps are the only ones of a phone that use the tunnel (IsApp).
+	Apps           []string
+	DNSUpstreams   []netip.AddrPort
+	RedialInterval *time.Duration
+	Links          map[string]LinkTiming // by transport
 }
 
 // LinkTiming is what somebody set of a transport's timings; the transport's own hold for
@@ -45,12 +48,20 @@ const (
 
 var SplitTunnels = []string{SplitTunnelSpace, SplitTunnelOff, SplitTunnelDomesticDirect}
 
+var app = regexp.MustCompile(`^[A-Za-z]\w*(\.[A-Za-z]\w*)+$`)
+
+// IsApp is whether name can be an Android app's package.
+func IsApp(name string) bool { return len(name) <= 255 && app.MatchString(name) }
+
 // Usable is d without the values no node can use, and the keys that config.json has for
 // those. Build refuses them; a node takes the rest.
 func (d Defaults) Usable() (Defaults, []string) {
 	var bad []string
 	if d.SplitTunnel != "" && !slices.Contains(SplitTunnels, d.SplitTunnel) {
 		d.SplitTunnel, bad = "", append(bad, "split_tunnel")
+	}
+	if slices.ContainsFunc(d.Apps, func(name string) bool { return !IsApp(name) }) {
+		d.Apps, bad = nil, append(bad, "apps")
 	}
 	if slices.ContainsFunc(d.DNSUpstreams, func(a netip.AddrPort) bool {
 		return !a.IsValid() || a.Port() == 0 || a.Addr().Zone() != "" || a.Addr().Is4In6()
@@ -89,7 +100,7 @@ func (d Defaults) WithoutMember() (Defaults, []string) {
 	}{
 		{"kill_switch", d.KillSwitch != nil}, {"split_tunnel", d.SplitTunnel != ""}, {"allow_local_network", d.AllowLocalNetwork != nil},
 		{"connect_on_boot", d.ConnectOnBoot != nil}, {"dns.upstream", len(d.DNSUpstreams) > 0},
-		{"suspend_idle_links", d.SuspendIdleLinks != nil},
+		{"suspend_idle_links", d.SuspendIdleLinks != nil}, {"apps", len(d.Apps) > 0},
 	} {
 		if o.set {
 			left = append(left, o.key)
@@ -107,7 +118,7 @@ func (d Defaults) validate() error {
 
 func defaultsToProto(d Defaults) *netmapv1.Defaults {
 	pb := &netmapv1.Defaults{KillSwitch: d.KillSwitch, SplitTunnel: d.SplitTunnel, AllowLocalNetwork: d.AllowLocalNetwork, ConnectOnBoot: d.ConnectOnBoot,
-		LinkRedialIntervalMs: inUnits(d.RedialInterval, time.Millisecond), SuspendIdleLinks: d.SuspendIdleLinks}
+		LinkRedialIntervalMs: inUnits(d.RedialInterval, time.Millisecond), SuspendIdleLinks: d.SuspendIdleLinks, Apps: d.Apps}
 	for _, a := range d.DNSUpstreams {
 		pb.DnsUpstreams = append(pb.DnsUpstreams, AddrPortString(a))
 	}
@@ -134,7 +145,7 @@ func defaultsFromProto(pb *netmapv1.Defaults) Defaults {
 		return Defaults{}
 	}
 	d := Defaults{KillSwitch: pb.KillSwitch, SplitTunnel: pb.GetSplitTunnel(), AllowLocalNetwork: pb.AllowLocalNetwork, ConnectOnBoot: pb.ConnectOnBoot,
-		RedialInterval: ofUnits(pb.LinkRedialIntervalMs, time.Millisecond), SuspendIdleLinks: pb.SuspendIdleLinks}
+		RedialInterval: ofUnits(pb.LinkRedialIntervalMs, time.Millisecond), SuspendIdleLinks: pb.SuspendIdleLinks, Apps: pb.GetApps()}
 	for _, s := range pb.GetDnsUpstreams() {
 		a, _ := parseAddrPort(s)
 		d.DNSUpstreams = append(d.DNSUpstreams, a)

@@ -166,7 +166,9 @@ func TestADeviceFollowsTheSpacesDefaults(t *testing.T) {
 		}
 		b.maps <- s.build(t, 3)
 		soon(t, func() bool { st := b.node.Status(); return st.SplitTunnel == "space" && st.RulesEnforced })
-		if st := b.onMap(t, 3); st.ConnectOnBoot || st.KillSwitch.AllowLocalNetwork || !maps.Equal(st.Sources, domain.Settle(domain.Choices{}, domain.Choices{}, domain.Choices{}).Sources) {
+		builtIn := domain.Settle(domain.Choices{}, domain.Choices{}, domain.Choices{}).Sources
+		delete(builtIn, "apps") // a phone's alone
+		if st := b.onMap(t, 3); st.ConnectOnBoot || st.KillSwitch.AllowLocalNetwork || !maps.Equal(st.Sources, builtIn) {
 			t.Errorf("taken back: status %+v", st)
 		}
 	})

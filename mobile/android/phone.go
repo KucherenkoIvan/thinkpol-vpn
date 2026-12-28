@@ -41,6 +41,9 @@ type Holder interface {
 	SetUp(v VPN) (wgtun.Device, error)
 	// TakeDown leaves the phone without a VPN.
 	TakeDown() error
+	// Covers is whether the VPN is for the app that has this socket of the phone; from is
+	// the phone's end. It isn't where nobody has it.
+	Covers(protocol byte, from, to netip.AddrPort) bool
 }
 
 type VPN struct {
@@ -51,6 +54,8 @@ type VPN struct {
 	Resolver netip.Addr     `json:"resolver"`
 	Search   []string       `json:"search"`
 	MTU      int            `json:"mtu"`
+	// Apps are the only ones that it is for; empty is every app.
+	Apps []string `json:"apps"`
 }
 
 // Network is the phone's, which isn't the VPN; zero is none.

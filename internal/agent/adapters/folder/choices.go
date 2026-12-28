@@ -70,6 +70,9 @@ func (c *Choices) Change(change domain.Choices) error {
 	if err != nil {
 		return err
 	}
+	if len(data) > preferencesLimit {
+		return errors.New("more than the preferences hold")
+	}
 	d, err := OpenDir(c.dir)
 	if err != nil {
 		return err
@@ -122,6 +125,9 @@ func edit(p *preferencesv1.Preferences, c domain.Choices) {
 			p.AddressRules.Rules = append(p.AddressRules.Rules, &preferencesv1.AddressRule{Prefix: r.Match.Prefix.String(), Action: addressActions[r.Action]})
 		}
 	}
+	if c.Apps != nil {
+		p.Apps = &preferencesv1.Apps{Names: *c.Apps}
+	}
 	for entry, t := range c.Transports {
 		if !t.Off && len(t.Order) == 0 {
 			delete(p.TransportChoices, entry.String())
@@ -158,6 +164,9 @@ func (c *Choices) Get() domain.Choices {
 			}
 		}
 		out.AddressRules = &own
+	}
+	if p.Apps != nil {
+		out.Apps = new(p.GetApps().GetNames())
 	}
 	if stored := p.GetTransportChoices(); len(stored) > 0 {
 		out.Transports = domain.TransportChoices{}

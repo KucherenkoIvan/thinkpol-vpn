@@ -19,6 +19,14 @@ message Preferences {
   AddressRules address_rules = 8;
   // By the entry node's id in hex; none for automatic.
   map<string, TransportChoice> transport_choices = 9;
+  // A phone's.
+  Apps apps = 10;
+}
+
+// Apps are those that use the tunnel; empty is every app.
+message Apps {
+  // Package names.
+  repeated string names = 1;
 }
 
 message TransportChoice {
