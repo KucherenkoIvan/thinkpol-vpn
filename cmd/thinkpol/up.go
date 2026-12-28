@@ -18,6 +18,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/localapi"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/application/usecases"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 )
 
 func init() {
@@ -57,15 +58,27 @@ func runUp(ctx context.Context, e env, args []string) error {
 	if err != nil {
 		return err
 	}
-	if agent.OutsideSpace(cfg) {
-		if err := runNewcomer(ctx, cfg, logs, plat, trace); !errors.Is(err, agent.ErrJoined) {
+	for {
+		run := runNode
+		if agent.OutsideSpace(cfg) {
+			run = runNewcomer
+		}
+		err := run(ctx, cfg, logs, plat, trace)
+		switch {
+		case errors.Is(err, agent.ErrLeft):
+			trace.LastRun = domain.LastRun{} // it was in that space
+		case !errors.Is(err, agent.ErrJoined):
 			return upEnded(cfg, err)
 		}
-		// A start from the files, as any other: joining wrote them.
+		// A start from the files, as any other: joining wrote them, leaving removed them.
 		if cfg, err = configOfStart(e, args, trace); err != nil {
 			return err
 		}
 	}
+}
+
+// runNode ends with agent.ErrLeft once the machine is in no space.
+func runNode(ctx context.Context, cfg agent.Config, logs agent.Logs, plat agent.Platform, trace *agent.CrashTrace) error {
 	reload := make(chan os.Signal, 1)
 	signal.Notify(reload, syscall.SIGHUP)
 	defer signal.Stop(reload)
@@ -75,7 +88,7 @@ func runUp(ctx context.Context, e env, args []string) error {
 		select {
 		case <-reload:
 		case <-ctx.Done():
-			return upEnded(cfg, ctx.Err())
+			return ctx.Err()
 		}
 	}
 	node, err := agent.Prepare(cfg, logs, plat)
@@ -95,7 +108,7 @@ func runUp(ctx context.Context, e env, args []string) error {
 			Status: node.Status, Diagnose: node.Diagnose, HandInMap: node.HandInMap, WatchServers: node.WatchServers,
 		}))
 	}
-	return upEnded(cfg, app.RunWith(ctx, app.Options{Logger: logs.Logger}, adapters...))
+	return app.RunWith(ctx, app.Options{Logger: logs.Logger}, adapters...)
 }
 
 // configOfStart also drops the trace, before anything else can fail or panic, of a node that

@@ -113,28 +113,34 @@ func dial(t *testing.T, socket string) *Client {
 
 func me() Policy { return Policy{Service: strconv.Itoa(os.Geteuid())} }
 
-// A quit is answered though it ends the server that answers.
+// A quit, or leaving the space, is answered though it ends the server that answers.
 func TestAQuitIsAnswered(t *testing.T) {
+	for name, quit := range map[string]func(*Client, context.Context) error{"quit": (*Client).Quit, "leave": (*Client).Leave} {
+		t.Run(name, func(t *testing.T) { isAnswered(t, quit) })
+	}
+}
+
+func isAnswered(t *testing.T, quit func(*Client, context.Context) error) {
 	s := serve(t, me())
 	c := dial(t, s.socket)
 	ctx := context.Background()
 	s.node.Lock()
 	s.node.Fail = &domain.HostNotRestoredError{Left: []string{"routes", "dns"}}
 	s.node.Unlock()
-	if r := RefusalIn(c.Quit(ctx)); r.Code != "host_not_restored" || r.Details["left"] != "routes, dns" {
+	if r := RefusalIn(quit(c, ctx)); r.Code != "host_not_restored" || r.Details["left"] != "routes, dns" {
 		t.Errorf("got %v, %v", r, r.Details)
 	}
 	s.node.Lock()
 	s.node.Fail = nil
 	s.node.Unlock()
-	if err := c.Quit(ctx); err != nil {
+	if err := quit(c, ctx); err != nil {
 		t.Fatal(err)
 	}
 	if err := <-s.done; err != nil {
 		t.Errorf("the server ended with %v", err)
 	}
 	s.done <- nil // for the cleanup
-	if err := c.Quit(ctx); RefusalIn(err).Code != ServiceDown {
+	if err := quit(c, ctx); RefusalIn(err).Code != ServiceDown {
 		t.Errorf("once down: %v", err)
 	}
 }
@@ -314,6 +320,7 @@ func TestWhatIsNoDevicesIsRefused(t *testing.T) {
 				"local network":   func() (*localapiv1.Status, error) { return c.SetAllowLocalNetwork(ctx, true) },
 				"mode":            func() (*localapiv1.Status, error) { return c.SetMode(ctx, localapiv1.Mode_MODE_LAN) },
 				"address rules":   func() (*localapiv1.Status, error) { return c.SetAddressRules(ctx, nil) },
+				"leave":           func() (*localapiv1.Status, error) { return nil, c.Leave(ctx) },
 			} {
 				if _, err := ask(); RefusalIn(err).Code != want {
 					t.Errorf("%s: %v, want %s", name, err, want)

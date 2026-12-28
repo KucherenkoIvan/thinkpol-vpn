@@ -94,6 +94,8 @@ var (
 	ErrClosedOff = &RefusedError{code: "closed_off"}
 	// ErrNoSpace: the machine is in no space yet.
 	ErrNoSpace = &RefusedError{code: "no_space"}
+	// ErrFilesElsewhere: the service was started so that it couldn't go on without its space.
+	ErrFilesElsewhere = &RefusedError{code: "files_elsewhere"}
 	// ErrNotRunning: the node has ended. What was chosen is stored for its next start.
 	ErrNotRunning = &RefusedError{code: "not_running"}
 

@@ -40,7 +40,7 @@
 //	start failed refused    see below  refused    refused    refused    refused
 //	served       refused    serving    refused    -          serving    serving
 //	 nothing     refused    retrying   refused    -          retrying   retrying
-//	quit         -          refused    refused    refused    refused    refused
+//	quit, leave  -          refused    refused    refused    refused    refused
 //	node ends    stopped    stopped    stopped    stopped    stopped    stopped
 //
 // A failed start is retried, unless it is the member's own Connect from stopped: that one
@@ -48,7 +48,8 @@
 //
 // Every state but stopped is meant up. A stop is no disconnect: the node ends meant up,
 // and a restart in the same boot connects again ([StartsConnected]). A quit is a
-// disconnect whose end is final.
+// disconnect whose end is final, and leaving the space is a quit after which the machine is
+// no node.
 //
 // # What may leave
 //

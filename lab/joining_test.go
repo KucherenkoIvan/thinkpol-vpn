@@ -5,6 +5,7 @@ package lab_test
 import (
 	"context"
 	"fmt"
+	"path"
 	"regexp"
 	"slices"
 	"strings"
@@ -31,8 +32,13 @@ var joinerTopology = lab.Upstream().With(
 // folder is on device-a, the admin's.
 func newHome(t *testing.T, l *lab.Lab, transport string) *m0Space {
 	t.Helper()
-	admin := l.Node(lab.DeviceA)
-	s := newM0Space(t, admin, l.Node(lab.Server1))
+	return newHomeOn(t, l, l.Node(lab.DeviceA), l.Node(lab.Server1), transport)
+}
+
+// newHomeOn has admin for its device-a and server for its server-1.
+func newHomeOn(t *testing.T, l *lab.Lab, admin, server *lab.Node, transport string) *m0Space {
+	t.Helper()
+	s := newM0Space(t, admin, server)
 	s.env = append(s.env, "CAMOUFLAGE_IPV4="+lab.StartCamouflage(t, l)[0].Addr().String())
 	spec := map[string]string{linksettings.Reality: "reality.yaml", linksettings.UDP: "m0.yaml"}[transport]
 	s.spec = "/tmp/m0/spec.yaml"
@@ -228,4 +234,71 @@ func TestALinkThatFailsSaysWhy(t *testing.T) {
 	ends(t, expiring, false, "expired")
 	ends(t, second.Start(t, "thinkpol", "join", used), false, "already used")
 	waitStatus(t, second, problem("no_space"))
+}
+
+// TestAMachineLeavesItsSpace: a machine that joined by a link leaves while no server
+// answers, with the kill switch on. The internet works, nothing of the space is on its disk,
+// and the same process joins a second space by a link.
+func TestAMachineLeavesItsSpace(t *testing.T) {
+	t.Parallel()
+	l := lab.Start(t, lab.Upstream().With(lab.NodeSpec{Name: laptop, Networks: []string{lab.NetDevices}, Gateway: lab.Router}).
+		Only(lab.Router, lab.Server1, lab.Server2, lab.Camouflage, lab.Internet, lab.DeviceA, lab.DeviceB, laptop))
+	machine := l.Node(laptop)
+	joins := func(admin, server *lab.Node) (space *m0Space, serving *lab.Process) {
+		t.Helper()
+		space = newHomeOn(t, l, admin, server, linksettings.UDP)
+		envelope, _ := space.build(t)
+		space.install(t, server, lab.Server1, envelope)
+		space.install(t, admin, lab.DeviceA, envelope)
+		serving = startUp(t, server)
+		startUp(t, admin)
+		waitStatusFor(t, admin, 90*time.Second, nil, tunnelRunning, linkUp)
+		window := machine.Start(t, "thinkpol", "join", space.newLink(t, "ann"))
+		code := shownCode(t, window)
+		space.asks(t, code)
+		space.mustTpolAdmin(t, append([]string{"link", "approve", "ann", "-name", "anns-laptop"}, strings.Fields(code)...)...)
+		ends(t, window, true, "Joined.")
+		waitStatusFor(t, machine, 3*time.Minute, nil, tunnelRunning, linkUp)
+		theirs, _ := space.overlay(2)
+		ping(t, machine, theirs)
+		return space, serving
+	}
+	resolvConf := machine.MustExec(t, "cat", "/etc/resolv.conf")
+	service := startUp(t, machine)
+	waitStatus(t, machine, problem("no_space"))
+	space, serving := joins(l.Node(lab.DeviceA), l.Node(lab.Server1))
+	if tables := machine.MustExec(t, "nft", "list", "tables"); !strings.Contains(tables, "thinkpol") {
+		t.Fatalf("no kill switch to leave with:\n%s", tables)
+	}
+	_ = serving.Stop()
+
+	machine.MustExec(t, "thinkpol", "leave", "-yes")
+	machine.MustExec(t, "ping", "-c", "3", "-W", "2", l.Node(lab.Internet).IPv4(lab.NetWorld).String())
+	if tables := machine.MustExec(t, "nft", "list", "tables"); strings.Contains(tables, "thinkpol") {
+		t.Errorf("firewall tables left:\n%s", tables)
+	}
+	if err := wantTUNGone(machine, execTimeout); err != nil {
+		t.Error(err)
+	}
+	if v4, v6, err := routeTableRoutes(machine, execTimeout); err != nil || strings.TrimSpace(v4+v6) != "" {
+		t.Errorf("routes left (%v):\n%s%s", err, v4, v6)
+	}
+	if conf := machine.MustExec(t, "cat", "/etc/resolv.conf"); conf != resolvConf {
+		t.Errorf("resolv.conf not restored:\n%s", conf)
+	}
+	waitStatus(t, machine, problem("no_space"))
+	if files := machine.MustExec(t, "find", dataDir, path.Dir(blobDir), "-mindepth", "1"); files != "" {
+		t.Errorf("left on the disk:\n%s", files)
+	}
+	id := regexp.MustCompile(`[0-9a-f]{32}`).FindString(string(space.file(t, "keys/space.pub")))
+	if res, _ := execResult(machine, execTimeout, "grep", "-rlF", "-e", id, "/etc", "/var", "/root", "/run"); id == "" || res.Stdout != "" {
+		t.Errorf("the space %q is named in %s", id, res.Stdout)
+	}
+
+	joins(l.Node(lab.DeviceB), l.Node(lab.Server2))
+	select {
+	case <-service.Done():
+		t.Errorf("the service ended: %v", service.Err())
+	default:
+	}
 }

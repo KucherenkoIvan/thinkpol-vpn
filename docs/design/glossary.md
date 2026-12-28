@@ -82,7 +82,8 @@ A new business word enters this page in the commit that brings it into the code.
 | **Join code** | the six digits both sides compare | code |
 | **Declined** | what the admin said to a join request | rejected |
 | **Rejected** | parts of a map a node doesn't run, because its own `config.json` doesn't allow them or it can't use them | left out, declined |
-| **Removed** | the newest map has no section for this node | |
+| **Removed** | the newest map has no section for this node | left |
+| **Leave** | take this machine out of its space, by its member: its keys, the map and their choices are removed | quit, disconnect, removed |
 | **Place** | the seat an invite keeps in the map until a machine takes it | a position on the canvas |
 | **Recovery key** | the space's second key, which its admin saves or prints once and the admin app doesn't keep. It is for the day the signing key is lost or stolen | |
 | **First map** | the one that makes a machine a node, when no peer can hand it over yet | |

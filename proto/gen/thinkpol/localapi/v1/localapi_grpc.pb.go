@@ -51,6 +51,7 @@ const (
 	LocalService_SetTransports_FullMethodName        = "/thinkpol.localapi.v1.LocalService/SetTransports"
 	LocalService_SetAddressRules_FullMethodName      = "/thinkpol.localapi.v1.LocalService/SetAddressRules"
 	LocalService_Quit_FullMethodName                 = "/thinkpol.localapi.v1.LocalService/Quit"
+	LocalService_Leave_FullMethodName                = "/thinkpol.localapi.v1.LocalService/Leave"
 	LocalService_TailLogs_FullMethodName             = "/thinkpol.localapi.v1.LocalService/TailLogs"
 	LocalService_Diagnose_FullMethodName             = "/thinkpol.localapi.v1.LocalService/Diagnose"
 	LocalService_HandInMap_FullMethodName            = "/thinkpol.localapi.v1.LocalService/HandInMap"
@@ -153,6 +154,15 @@ type LocalServiceClient interface {
 	// connecting to it starts the service, and what can be read from it until
 	// it closes is "ok" or why not. On Windows the group may start the service.
 	Quit(ctx context.Context, in *QuitRequest, opts ...grpc.CallOption) (*QuitResponse, error)
+	// Leave takes the machine out of its space: as Quit it turns the kill switch
+	// off and takes the data plane down, then it removes the machine's keys, the
+	// space's map and lists and the member's choices. The service goes on as on a
+	// machine that is in no space, so the API is gone for a moment. It needs no
+	// server, and works after the admin removed the machine; the admin isn't told.
+	// It fails as Quit does, and then the machine is still in the space.
+	// FAILED_PRECONDITION "no_space", "closed_off", and "files_elsewhere" for a service
+	// started with -map or -no-config.
+	Leave(ctx context.Context, in *LeaveRequest, opts ...grpc.CallOption) (*LeaveResponse, error)
 	// TailLogs sends the agent's in-memory log: the last lines, then, when
 	// following, every new line until the client goes away or the service
 	// stops. Root only: debug lines may quote the map.
@@ -357,6 +367,16 @@ func (c *localServiceClient) Quit(ctx context.Context, in *QuitRequest, opts ...
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(QuitResponse)
 	err := c.cc.Invoke(ctx, LocalService_Quit_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *localServiceClient) Leave(ctx context.Context, in *LeaveRequest, opts ...grpc.CallOption) (*LeaveResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(LeaveResponse)
+	err := c.cc.Invoke(ctx, LocalService_Leave_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -571,6 +591,15 @@ type LocalServiceServer interface {
 	// connecting to it starts the service, and what can be read from it until
 	// it closes is "ok" or why not. On Windows the group may start the service.
 	Quit(context.Context, *QuitRequest) (*QuitResponse, error)
+	// Leave takes the machine out of its space: as Quit it turns the kill switch
+	// off and takes the data plane down, then it removes the machine's keys, the
+	// space's map and lists and the member's choices. The service goes on as on a
+	// machine that is in no space, so the API is gone for a moment. It needs no
+	// server, and works after the admin removed the machine; the admin isn't told.
+	// It fails as Quit does, and then the machine is still in the space.
+	// FAILED_PRECONDITION "no_space", "closed_off", and "files_elsewhere" for a service
+	// started with -map or -no-config.
+	Leave(context.Context, *LeaveRequest) (*LeaveResponse, error)
 	// TailLogs sends the agent's in-memory log: the last lines, then, when
 	// following, every new line until the client goes away or the service
 	// stops. Root only: debug lines may quote the map.
@@ -673,6 +702,9 @@ func (UnimplementedLocalServiceServer) SetAddressRules(context.Context, *SetAddr
 }
 func (UnimplementedLocalServiceServer) Quit(context.Context, *QuitRequest) (*QuitResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method Quit not implemented")
+}
+func (UnimplementedLocalServiceServer) Leave(context.Context, *LeaveRequest) (*LeaveResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method Leave not implemented")
 }
 func (UnimplementedLocalServiceServer) TailLogs(*TailLogsRequest, grpc.ServerStreamingServer[TailLogsResponse]) error {
 	return status.Error(codes.Unimplemented, "method TailLogs not implemented")
@@ -967,6 +999,24 @@ func _LocalService_Quit_Handler(srv interface{}, ctx context.Context, dec func(i
 	return interceptor(ctx, in, info, handler)
 }
 
+func _LocalService_Leave_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(LeaveRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(LocalServiceServer).Leave(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: LocalService_Leave_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(LocalServiceServer).Leave(ctx, req.(*LeaveRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _LocalService_TailLogs_Handler(srv interface{}, stream grpc.ServerStream) error {
 	m := new(TailLogsRequest)
 	if err := stream.RecvMsg(m); err != nil {
@@ -1166,6 +1216,10 @@ var LocalService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "Quit",
 			Handler:    _LocalService_Quit_Handler,
+		},
+		{
+			MethodName: "Leave",
+			Handler:    _LocalService_Leave_Handler,
 		},
 		{
 			MethodName: "Diagnose",

@@ -65,7 +65,7 @@ Approved by the owner on 2026-12-24 as a first version; a richer process may fol
 - **Approving** publishes a map in which the place has the machine's keys and a new secret; the old secret works for 7 more days, now as the machine's own (what somebody else with the link can do then: [RR101](../../RESIDUAL-RISKS.md)). Making a link, approving and declining send a map at once, with only that change in it; the admin's other changes wait for Publish (owner, 2026-12-24). The server tells the waiting machine, which opens the tunnel and fetches the map from it, now as a WireGuard peer: a map never travels outside the tunnel.
 - **Declining** ends the place, and the machine is told (owner, 2026-12-24). The map keeps the place marked as declined until its end date, so a machine that was off is told too.
 - **The admin app may be off** for days: the join request waits on the server, and the machine sends it again if the server restarted.
-- **Not handled:** the link's server is blocked (make a link through another one); the machine is already in a space (refused); somebody else used the link first (decline, make a new one); somebody has taken over the member's chat account (only a voice shows it).
+- **Not handled:** the link's server is blocked (make a link through another one); the machine is already in a space (refused: it [leaves](../../internal/agent/doc.go) first); somebody else used the link first (decline, make a new one); somebody has taken over the member's chat account (only a voice shows it).
 
 Mechanism: [`join`](../../join/doc.go), and [`netmap`](../../netmap/doc.go) for the place.
 

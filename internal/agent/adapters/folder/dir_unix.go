@@ -133,3 +133,10 @@ func (d *Dir) writeAside(tmp string, data []byte) (string, error) {
 func (d *Dir) Remove(name string) error {
 	return trusteddir.RemoveEntry(d.f, name)
 }
+
+func (d *Dir) rename(from, to string) error {
+	if err := trusteddir.Rename(d.f, from, to); err != nil {
+		return err
+	}
+	return d.f.Sync()
+}

@@ -32,8 +32,14 @@ func (d *deviceNode) ended(t *testing.T) error {
 }
 
 // A Quit ends the node from any state it is in, with the kill switch off and gone
-// and the tunnel down, and the next start comes up the same.
+// and the tunnel down, and the next start comes up the same. So does leaving the space, but
+// that the machine is in none then.
 func TestQuitLeavesTheHostAsItWas(t *testing.T) {
+	t.Run("quit", func(t *testing.T) { leavesTheHostAsItWas(t, (*Node).Quit, ErrQuit) })
+	t.Run("leave", func(t *testing.T) { leavesTheHostAsItWas(t, (*Node).Leave, ErrLeft) })
+}
+
+func leavesTheHostAsItWas(t *testing.T, quit func(*Node, context.Context) error, end error) {
 	connect := func(t *testing.T, _ *testSpace, d *deviceNode, _ *memKillSwitches) {
 		if err := d.node.Connect(context.Background()); err != nil {
 			t.Fatal(err)
@@ -84,11 +90,14 @@ func TestQuitLeavesTheHostAsItWas(t *testing.T) {
 
 				gone, cancel := context.WithCancel(context.Background())
 				cancel() // the caller doesn't wait
-				if err := b.node.Quit(gone); err != nil {
+				if err := quit(b.node, gone); err != nil {
 					t.Fatal(err)
 				}
-				if err := b.ended(t); !errors.Is(err, ErrQuit) {
+				if err := b.ended(t); !errors.Is(err, end) {
 					t.Fatalf("ended with %v", err)
+				}
+				if OutsideSpace(b.node.cfg) != (end == ErrLeft) {
+					t.Errorf("in no space: %v", OutsideSpace(b.node.cfg))
 				}
 				if host.rules() != nil || b.node.Status().Connection == domain.ConnectionRunning {
 					t.Errorf("left: kill switch %+v, tunnel %v", host.rules(), b.node.Status().Connection)
@@ -102,7 +111,7 @@ func TestQuitLeavesTheHostAsItWas(t *testing.T) {
 				if p := domain.Settle(storedChoices(t, b.node.cfg), domain.Choices{KillSwitch: new(true)}, domain.Choices{}); p.KillSwitch {
 					t.Errorf("the next start's preferences: %v", p)
 				}
-				if err := b.node.Quit(gone); !errors.Is(err, domain.ErrNotRunning) {
+				if err := quit(b.node, gone); !errors.Is(err, domain.ErrNotRunning) {
 					t.Errorf("a second quit: %v", err)
 				}
 			})

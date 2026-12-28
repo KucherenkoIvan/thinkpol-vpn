@@ -174,7 +174,10 @@ func (n *Node) runDevice(ctx context.Context, reg *transport.Registry, maps <-ch
 	if err := plane.Run(ctx, (*usecases.LoopCommands)(n.DeviceCommands)); err != nil {
 		return err
 	}
-	if n.Conn.HasQuit() {
+	switch {
+	case n.Conn.HasLeft():
+		return ErrLeft
+	case n.Conn.HasQuit():
 		return ErrQuit
 	}
 	return nil
