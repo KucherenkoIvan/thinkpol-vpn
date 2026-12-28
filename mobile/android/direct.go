@@ -63,7 +63,7 @@ func newDirect(set *lists.Set, out func(packet []byte)) (*direct, error) {
 	_ = s.s.SetTransportProtocolOption(tcp.ProtocolNumber, &send)
 	_ = s.s.SetTransportProtocolOption(tcp.ProtocolNumber, &receive)
 	_ = s.s.SetTransportProtocolOption(tcp.ProtocolNumber, &wait)
-	s.s.SetTransportProtocolHandler(tcp.ProtocolNumber, tcp.NewForwarder(s.s, tcpBuffer, maxConnections, o.connect).HandlePacket)
+	s.s.SetTransportProtocolHandler(tcp.ProtocolNumber, tcp.NewForwarder(s.s, tcpBuffer, 2*maxConnections, o.connect).HandlePacket)
 	return o, nil
 }
 
@@ -102,7 +102,7 @@ func (o *direct) close() {
 	o.closed = true
 	o.mu.Unlock()
 	o.endAll()
-	o.stack.s.Destroy()
+	o.stack.s.Close() // without a wait: a connection that is opening now ends by itself
 }
 
 // take is false for what the engine gets: it drops what is direct and neither TCP, UDP nor a
@@ -158,7 +158,7 @@ func (o *direct) connect(r *tcp.ForwarderRequest) {
 	defer func() { _ = far.Close() }()
 	var wq waiter.Queue
 	ep, terr := r.CreateEndpoint(&wq)
-	r.Complete(false)
+	r.Complete(terr != nil)
 	if terr != nil {
 		_ = far.SetLinger(0)
 		return

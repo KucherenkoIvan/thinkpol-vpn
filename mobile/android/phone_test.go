@@ -425,22 +425,32 @@ func TestWhenTheVPNIsMadeAnew(t *testing.T) {
 	enforce("a newer list without some of the last", 2)
 	want.ListArrived = false
 	enforce("the same with a new map", 2)
+	full := slices.Clone(local)
+	for i := range maxExcluded - len(local) {
+		full = append(full, fmt.Sprintf("198.18.%d.%d/32", i/100, 2*(i%100)))
+	}
+	want.Direct = set(t, full...)
+	enforce("as many ranges as Android takes", 3)
+	want.Direct = set(t, append(full, "203.0.113.0/24")...)
+	enforce("a larger one, in the place of the last", 3)
+	want.Direct = set(t, append(full[:len(full)-1:len(full)-1], "203.0.113.0/24")...)
+	enforce("the last goes direct no more", 4)
 	want.Direct = lists.Local()
 	want.Interim = true
-	enforce("the first half of a change", 2)
+	enforce("the first half of a change", 4)
 	if p.tun.now.Load().direct.set != want.Direct {
 		t.Error("the first half has changed nothing")
 	}
 	want.Interim = false
-	enforce("no list any more", 3)
+	enforce("no list any more", 5)
 	want.Apps = []string{"org.example.a"}
-	enforce("a list of apps", 4)
-	enforce("the same", 4)
-	if got := h.vpns[3]; !slices.Equal(got.Apps, want.Apps) || p.tun.now.Load().flows == nil {
+	enforce("a list of apps", 6)
+	enforce("the same", 6)
+	if got := h.vpns[5]; !slices.Equal(got.Apps, want.Apps) || p.tun.now.Load().flows == nil {
 		t.Errorf("made for %v", got.Apps)
 	}
 	want.Apps = nil
-	enforce("every app", 5)
+	enforce("every app", 7)
 	if p.tun.now.Load().flows != nil {
 		t.Error("every app's flows are asked for")
 	}
@@ -450,7 +460,7 @@ func TestWhenTheVPNIsMadeAnew(t *testing.T) {
 		t.Errorf("Android refused: %v, %+v", err, rt.Status())
 	}
 	h.err, want.ListArrived = nil, true
-	enforce("again, as a list arrives", 6)
+	enforce("again, as a list arrives", 8)
 	if err := rt.Close(); err != nil || h.down != 1 {
 		t.Errorf("closed: %v, taken down %d times", err, h.down)
 	}

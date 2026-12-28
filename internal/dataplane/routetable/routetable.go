@@ -90,8 +90,8 @@ type Want struct {
 	// ListArrived: Direct differs from the last by the content of a list alone. Android,
 	// whose routes change only with a new TUN, leaves some of it for the next start.
 	ListArrived bool
-	// Interim: Direct has shrunk, and the rest of the change follows at once. Android makes
-	// its new TUN then.
+	// Interim: Direct has shrunk, and the rest of the change follows at once, which Android
+	// waits for with a new TUN.
 	Interim bool
 	// Apps are the only ones whose packets go into the tunnel; none is every app.
 	// Android alone has them.

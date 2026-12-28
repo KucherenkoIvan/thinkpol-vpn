@@ -31,10 +31,12 @@ type routes struct {
 	log *slog.Logger
 
 	mu sync.Mutex
-	// asked is what Enforce was last given, and made the VPN there is: they differ while the
-	// VPN goes on with fewer or more ranges outside than it would get now.
-	asked, made VPN
-	status      dataplane.RouteTableStatus
+	// made is the VPN there is. It goes on with fewer or more ranges outside than it would
+	// get now.
+	made VPN
+	// outside is what Android has left outside, less what a list has lost since.
+	outside *lists.Set
+	status  dataplane.RouteTableStatus
 }
 
 func (r *routes) Enforce(_ context.Context, w routetable.Want) error {
@@ -45,25 +47,26 @@ func (r *routes) Enforce(_ context.Context, w routetable.Want) error {
 		return nil
 	}
 	v := r.p.vpn(w)
-	if reflect.DeepEqual(v, r.asked) {
-		return nil
-	}
 	if r.status.Enforced && r.goesOn(v, w) {
-		r.asked = v
 		return nil
 	}
 	tun, err := r.p.holder.SetUp(v)
 	if err != nil {
-		r.asked, r.status = VPN{}, dataplane.RouteTableStatus{Error: dataplane.RouteTableApplyFailed}
+		r.status = dataplane.RouteTableStatus{Error: dataplane.RouteTableApplyFailed}
 		return fmt.Errorf("android's VPN: %w", err)
 	}
 	if tun != nil {
 		if err := r.p.swap(tun, w); err != nil {
-			r.asked, r.status = VPN{}, dataplane.RouteTableStatus{Error: dataplane.RouteTableApplyFailed}
+			r.status = dataplane.RouteTableStatus{Error: dataplane.RouteTableApplyFailed}
 			return err
 		}
 	}
-	r.asked, r.made, r.status = v, v, dataplane.RouteTableStatus{Enforced: true, Routes: len(v.Routes) + len(v.Excluded)}
+	var b lists.Builder
+	for _, p := range v.Excluded {
+		_ = b.AddPrefix(p) // it came from a set
+	}
+	r.made, r.status = v, dataplane.RouteTableStatus{Enforced: true, Routes: len(v.Routes) + len(v.Excluded)}
+	r.outside, _ = b.Build()
 	r.log.Info("the VPN is set up", "routes", len(v.Routes), "excluded", len(v.Excluded))
 	return nil
 }
@@ -86,15 +89,11 @@ func (r *routes) goesOn(v VPN, w routetable.Want) bool {
 	if !reflect.DeepEqual(but, v) || len(v.Excluded) > len(r.made.Excluded)+worthANewVPN {
 		return false
 	}
-	var b lists.Builder
-	for _, p := range r.made.Excluded {
-		_ = b.AddPrefix(p) // it came from a set
-	}
-	outside, _ := b.Build()
-	if outside.Minus(w.Direct).IsEmpty() {
+	if r.outside.Minus(w.Direct).IsEmpty() {
 		return true
 	}
 	if w.ListArrived {
+		r.outside = r.outside.Intersect(w.Direct)
 		r.log.Info("a list has fewer ranges than before: those that Android has left outside the VPN go direct until the next connect")
 	}
 	return w.ListArrived
