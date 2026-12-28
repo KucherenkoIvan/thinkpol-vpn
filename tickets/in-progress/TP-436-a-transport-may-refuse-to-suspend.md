@@ -8,8 +8,8 @@ repo: thinkpol-vpn
 size: M
 depends_on: [TP-435]
 refs: [N2, docs/design/path-liveness.md#idle-and-double-failure, docs/design/link-health.md#the-plugin-interface, docs/design/transports.md#transport-plugins]
-owner: ""
-branch: ""
+owner: agent-suspend-say
+branch: tp-436-suspend-say
 ---
 
 ## Goal
@@ -40,3 +40,4 @@ Owner, 2026-12-29:
 ## Log
 - 2026-12-29 created in backlog, from the owner's design
 - 2026-12-29 a goodbye that gets lost added: TP-435's full lab failed on it once (`TestAQuietDeviceHasNoLink/udp`)
+- 2026-12-29 backlog → in-progress — owner: agent-suspend-say, branch: tp-436-suspend-say
