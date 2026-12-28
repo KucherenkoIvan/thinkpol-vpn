@@ -3,7 +3,6 @@
 package localapi
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -16,7 +15,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -29,258 +27,16 @@ import (
 
 	"github.com/KucherenkoIvan/go-kernel/grpckit"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/agenttest"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/application/ports"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/logring"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/supervisor"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/blobs"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/router"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/rules"
 	"github.com/KucherenkoIvan/thinkpol-vpn/join"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 	localapiv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/localapi/v1"
 )
-
-// fakeNode is a node whose state the test sets.
-type fakeNode struct {
-	mu         sync.Mutex
-	st         agent.Status
-	connectErr error
-	quitErr    error
-	ended      func()
-	// spacePresetErr is what SetSplitTunnel("space") returns.
-	spacePresetErr error
-	// diag is what Diagnose reports besides the status; host records
-	// what it was last asked for.
-	diag agent.Diagnostics
-	host *bool
-	// toggleErr is what a kill switch toggle returns once stored.
-	toggleErr error
-	// joinErr is what Join and StopJoin return, progress what JoinProgress does.
-	joinErr      error
-	asked        agent.JoinRequest
-	progress     agent.JoinProgress
-	joinsChanged chan struct{}
-	// handedIn is the last map; handInErr refuses it.
-	handedIn  []byte
-	trustFile []byte // came with the first map
-	handInErr error
-	news      chan blobs.ServerNews
-}
-
-func (n *fakeNode) Join(r agent.JoinRequest) (agent.JoinProgress, error) {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	n.asked = r
-	return n.progress, n.joinErr
-}
-
-func (n *fakeNode) JoinProgress() (agent.JoinProgress, <-chan struct{}, error) {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	if n.progress.State == 0 {
-		return n.progress, nil, domain.ErrNotJoining
-	}
-	return n.progress, n.joinsChanged, nil
-}
-
-func (n *fakeNode) StopJoin() error { return n.joinErr }
-
-func (n *fakeNode) MakeKeys() ([]byte, error) { return []byte("its public file"), n.joinErr }
-
-func (n *fakeNode) HandInFirstMap(trustFile, envelope []byte) (uint64, error) {
-	if n.joinErr != nil {
-		return 0, n.joinErr
-	}
-	n.mu.Lock()
-	n.trustFile = trustFile
-	n.mu.Unlock()
-	return n.HandInMap(envelope)
-}
-
-// joins moves the joining on.
-func (n *fakeNode) joins(p agent.JoinProgress) {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	if n.joinsChanged != nil {
-		close(n.joinsChanged)
-	}
-	n.progress, n.joinsChanged = p, make(chan struct{})
-}
-
-func (n *fakeNode) HandInMap(envelope []byte) (uint64, error) {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	if n.handInErr != nil {
-		return 0, n.handInErr
-	}
-	n.handedIn = envelope
-	return 8, nil
-}
-
-// WatchServers knows node 1 alone.
-func (n *fakeNode) WatchServers(ctx context.Context, servers []netmap.NodeID, got func(netmap.NodeID, blobs.ServerNews) error) error {
-	if len(servers) != 1 || servers[0] != (netmap.NodeID{1}) {
-		return agent.ErrUnknownNode
-	}
-	for {
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case news := <-n.news:
-			if err := got(servers[0], news); err != nil {
-				return err
-			}
-		}
-	}
-}
-
-// askedHost is what the last Diagnose was asked for: nil before any.
-func (n *fakeNode) askedHost() *bool {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	return n.host
-}
-
-func (n *fakeNode) Diagnose(_ context.Context, host bool) agent.Diagnostics {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	n.host = &host
-	d := n.diag
-	d.Status, d.HostParts = n.st, host
-	return d
-}
-
-func (n *fakeNode) SetSplitTunnel(_ context.Context, preset string) error {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	if preset == "domestic-direct" {
-		return rules.ErrSplitTunnelUnavailable
-	}
-	if preset == "space" {
-		return n.spacePresetErr
-	}
-	if preset != "off" {
-		return domain.ErrUnknownSplitTunnel
-	}
-	n.st.SplitTunnel = preset
-	return nil
-}
-
-func (n *fakeNode) SetExit(_ context.Context, exit string) error {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	switch {
-	case n.st.ClosedOff():
-		return domain.ErrClosedOff
-	case exit != "" && !slices.Contains(n.st.Exits, exit):
-		return agent.ErrUnknownExit
-	}
-	n.st.Exit = cmp.Or(exit, n.st.Exits[0])
-	return nil
-}
-
-// SetTransports knows relay 1, with a regular transport and a fallback.
-func (n *fakeNode) SetTransports(_ context.Context, relay netmap.NodeID, choice agent.TransportChoice) error {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	switch {
-	case relay != netmap.NodeID{1}:
-		return agent.ErrUnknownNode
-	case slices.Contains(choice.Order, "udp"):
-		return agent.ErrFallbackOnly
-	case !choice.Off && !slices.Equal(choice.Order, []string{"reality"}):
-		return agent.ErrUnknownTransport
-	}
-	n.st.EntryNodes = []agent.EntryNodeStatus{{ID: relay, Name: "entry", Choice: choice,
-		Transports: []agent.EntryNodeTransport{{Name: "reality"}, {Name: "udp", FallbackOnly: true}}}}
-	return nil
-}
-
-func (n *fakeNode) SetConnectOnBoot(on bool) error {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	if n.st.ClosedOff() {
-		return domain.ErrClosedOff
-	}
-	n.st.ConnectOnBoot = on
-	return nil
-}
-
-func (n *fakeNode) SetKillSwitch(_ context.Context, on bool) error {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	if n.st.ClosedOff() {
-		return domain.ErrClosedOff
-	}
-	n.st.KillSwitch.On, n.st.KillSwitch.Active, n.st.KillSwitch.Enforced = on, on, n.toggleErr == nil
-	return n.toggleErr
-}
-
-func (n *fakeNode) SetMode(_ context.Context, mode domain.Mode) error {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	if n.st.ClosedOff() {
-		return domain.ErrClosedOff
-	}
-	n.st.Mode = domain.Mode(mode)
-	return n.toggleErr
-}
-
-func (n *fakeNode) SetAddressRules(_ context.Context, own []netmap.Rule) error {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	if n.st.ClosedOff() {
-		return domain.ErrClosedOff
-	}
-	n.st.AddressRules = own
-	return n.toggleErr
-}
-
-func (n *fakeNode) SetAllowLocalNetwork(_ context.Context, on bool) error {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	if n.st.ClosedOff() {
-		return domain.ErrClosedOff
-	}
-	n.st.KillSwitch.AllowLocalNetwork = on
-	return n.toggleErr
-}
-
-func (n *fakeNode) Status() agent.Status {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	return n.st
-}
-
-func (n *fakeNode) Connect(context.Context) error {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	if n.connectErr != nil {
-		return n.connectErr
-	}
-	n.st.Connection = agent.ConnectionRunning
-	n.st.DataPlane = &dataplane.Status{MTU: 1328, IPv6: true, Egresses: []router.EgressStatus{{Name: "overlay", MTU: 1328}}}
-	return nil
-}
-
-func (n *fakeNode) Disconnect(context.Context) error {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	n.st.Connection, n.st.DataPlane = agent.ConnectionStopped, nil
-	return nil
-}
-
-// Quit ends the API's server, as the node's adapter does by returning.
-func (n *fakeNode) Quit(context.Context) error {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	if n.quitErr == nil {
-		n.ended()
-	}
-	return n.quitErr
-}
 
 // shortTempDir is a temporary directory short enough for a socket path
 // (macOS allows about 104 bytes).
@@ -296,7 +52,7 @@ func shortTempDir(t *testing.T) string {
 
 type served struct {
 	socket string
-	node   *fakeNode
+	node   *agenttest.Machine
 	logs   *logring.Ring
 	stop   context.CancelFunc
 	done   chan error
@@ -304,16 +60,16 @@ type served struct {
 
 func serve(t *testing.T, p Policy) *served {
 	t.Helper()
-	return serveGated(t, p, p)
+	return serveMachine(t, p, p, agent.Status{Space: netmap.SpaceID{0xab, 1}, MapVersion: 7})
 }
 
-// serveGated is serve with the socket's directory made for gate: for a
-// call policy whose group the test can't give a directory to.
-func serveGated(t *testing.T, p, gate Policy) *served {
+// serveMachine has the socket's directory made for gate: for a call policy whose group the
+// test can't give a directory to.
+func serveMachine(t *testing.T, p, gate Policy, st agent.Status, more ...func(*Options)) *served {
 	t.Helper()
 	s := &served{
 		socket: filepath.Join(shortTempDir(t), "api", "api.sock"),
-		node:   &fakeNode{st: agent.Status{Space: netmap.SpaceID{0xab, 1}, MapVersion: 7}},
+		node:   agenttest.New(t, st),
 		logs:   logring.New(1 << 16),
 		done:   make(chan error, 1),
 	}
@@ -323,8 +79,16 @@ func serveGated(t *testing.T, p, gate Policy) *served {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	s.stop = cancel
-	s.node.ended = cancel
-	srv := NewGRPCServer(ctx, Options{Node: s.node, Logs: s.logs, Log: slog.New(slog.DiscardHandler), Version: testVersion}, p)
+	s.node.WhenEnded = cancel
+	o := Options{Device: s.node.Device, Join: s.node.Join, Status: s.node.Status, Diagnose: s.node.Diagnose,
+		Logs: s.logs, Log: slog.New(slog.DiscardHandler), Version: testVersion}
+	if !st.NoSpace {
+		o.Quit = s.node.Device.Quit
+	}
+	for _, f := range more {
+		f(&o)
+	}
+	srv := NewGRPCServer(ctx, o, p)
 	go func() { s.done <- grpckit.Serve(ctx, srv, l) }()
 	t.Cleanup(func() {
 		cancel()
@@ -354,25 +118,15 @@ func TestAQuitIsAnswered(t *testing.T) {
 	s := serve(t, me())
 	c := dial(t, s.socket)
 	ctx := context.Background()
-	for _, tc := range []struct {
-		node error
-		want Error
-		said string
-	}{
-		{domain.ErrClosedOff, ErrClosedOff, ""},
-		{&agent.KillSwitchNotEnforcedError{Reason: agent.KillSwitchRemoveFailed}, ErrKillSwitchNotEnforced, string(agent.KillSwitchRemoveFailed)},
-		{&agent.HostNotRestoredError{Left: []string{"routes", "dns"}}, ErrHostNotRestored, "routes, dns"},
-	} {
-		s.node.mu.Lock()
-		s.node.quitErr = tc.node
-		s.node.mu.Unlock()
-		if err := c.Quit(ctx); !errors.Is(err, tc.want) || !strings.Contains(err.Error(), tc.said) {
-			t.Errorf("got %v, want %v", err, tc.want)
-		}
+	s.node.Lock()
+	s.node.Fail = &domain.HostNotRestoredError{Left: []string{"routes", "dns"}}
+	s.node.Unlock()
+	if r := RefusalIn(c.Quit(ctx)); r.Code != "host_not_restored" || r.Details["left"] != "routes, dns" {
+		t.Errorf("got %v, %v", r, r.Details)
 	}
-	s.node.mu.Lock()
-	s.node.quitErr = nil
-	s.node.mu.Unlock()
+	s.node.Lock()
+	s.node.Fail = nil
+	s.node.Unlock()
 	if err := c.Quit(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -380,13 +134,15 @@ func TestAQuitIsAnswered(t *testing.T) {
 		t.Errorf("the server ended with %v", err)
 	}
 	s.done <- nil // for the cleanup
-	if err := c.Quit(ctx); !errors.Is(err, ErrServiceDown) {
+	if err := c.Quit(ctx); RefusalIn(err).Code != ServiceDown {
 		t.Errorf("once down: %v", err)
 	}
 }
 
 func TestTheCLIControlsTheNode(t *testing.T) {
-	s := serve(t, me())
+	relayID := netmap.NodeID{1}
+	s := serveMachine(t, me(), me(), agent.Status{Space: netmap.SpaceID{0xab, 1}, MapVersion: 7, Exits: []string{"nl", "de"}, Exit: "nl",
+		EntryNodes: []agent.EntryNodeStatus{{ID: relayID, Name: "entry", Transports: []agent.EntryNodeTransport{{Name: "reality"}, {Name: "udp", FallbackOnly: true}}}, {ID: netmap.NodeID{2}, Transports: []agent.EntryNodeTransport{{Name: "reality"}}}}})
 	c := dial(t, s.socket)
 	ctx := context.Background()
 
@@ -417,22 +173,17 @@ func TestTheCLIControlsTheNode(t *testing.T) {
 	if st, err := c.SetSplitTunnel(ctx, "off"); err != nil || st.GetSplitTunnel() != "off" {
 		t.Fatalf("preset: %v, %v", st, err)
 	}
-	if _, err := c.SetSplitTunnel(ctx, "domestic-direct"); !errors.Is(err, ErrSplitTunnelUnavailable) {
-		t.Fatalf("got %v, want ErrSplitTunnelUnavailable", err)
+	s.node.Lock()
+	s.node.Fail = fmt.Errorf("%w: laying out failed", domain.ErrSplitTunnelIncomplete)
+	s.node.Unlock()
+	if _, err := c.SetSplitTunnel(ctx, "space"); RefusalIn(err).Code != "split_tunnel_incomplete" {
+		t.Fatalf("got %v, want split_tunnel_incomplete", err)
 	}
-	for _, tc := range []struct{ node, want error }{
-		{agent.ErrSplitTunnelNotEnforced, ErrSplitTunnelNotEnforced},
-		{agent.ErrSplitTunnelIncomplete, ErrSplitTunnelIncomplete},
-	} {
-		s.node.mu.Lock()
-		s.node.spacePresetErr = fmt.Errorf("%w: laying out failed", tc.node)
-		s.node.mu.Unlock()
-		if _, err := c.SetSplitTunnel(ctx, "space"); !errors.Is(err, tc.want) {
-			t.Fatalf("got %v, want %v", err, tc.want)
-		}
-	}
-	if _, err := c.SetSplitTunnel(ctx, "nope"); !errors.Is(err, ErrUnknownSplitTunnel) {
-		t.Fatalf("got %v, want ErrUnknownSplitTunnel", err)
+	s.node.Lock()
+	s.node.Fail = nil
+	s.node.Unlock()
+	if _, err := c.SetSplitTunnel(ctx, "nope"); RefusalIn(err).Code != "unknown_split_tunnel" {
+		t.Fatalf("got %v, want unknown_split_tunnel", err)
 	}
 	for _, mode := range []localapiv1.Mode{localapiv1.Mode_MODE_LAN, localapiv1.Mode_MODE_TUNNEL} {
 		if st, err := c.SetMode(ctx, mode); err != nil || st.GetMode() != mode {
@@ -442,8 +193,8 @@ func TestTheCLIControlsTheNode(t *testing.T) {
 			t.Fatalf("the mode is %s (%v), want %s", st.GetMode(), err, mode)
 		}
 	}
-	if _, err := c.SetMode(ctx, 99); !errors.Is(err, ErrUnknownMode) {
-		t.Fatalf("got %v, want ErrUnknownMode", err)
+	if _, err := c.SetMode(ctx, 99); RefusalIn(err).Code != "unknown_mode" {
+		t.Fatalf("got %v, want unknown_mode", err)
 	}
 	own := []*localapiv1.AddressRule{
 		{Prefix: "192.0.2.7", Action: localapiv1.AddressAction_ADDRESS_ACTION_TUNNEL},
@@ -465,36 +216,32 @@ func TestTheCLIControlsTheNode(t *testing.T) {
 		"IPv4 in IPv6": {{Prefix: "::ffff:192.0.2.0/120", Action: localapiv1.AddressAction_ADDRESS_ACTION_BLOCK}},
 		"far too many": slices.Repeat(own[:1], rules.MaxLocalRules+1),
 	} {
-		if _, err := c.SetAddressRules(ctx, bad); !errors.Is(err, ErrBadAddressRule) {
-			t.Errorf("%s: %v, want ErrBadAddressRule", name, err)
+		if _, err := c.SetAddressRules(ctx, bad); RefusalIn(err).Code != BadAddressRule {
+			t.Errorf("%s: %v, want bad_address_rule", name, err)
 		}
 	}
 	if got, err := c.AddressRules(ctx); err != nil || len(got) != len(own) {
 		t.Errorf("after the refusals: %v, %v", got, err)
 	}
-	s.node.mu.Lock()
-	s.node.st.Exits, s.node.st.Exit = []string{"nl", "de"}, "nl"
-	s.node.mu.Unlock()
 	if st, err := c.SetExit(ctx, "de"); err != nil || st.GetExit() != "de" || len(st.GetExits()) != 2 || st.GetExits()[1].GetName() != "de" {
 		t.Fatalf("exit: %v, %v", st, err)
 	}
-	if _, err := c.SetExit(ctx, "us"); !errors.Is(err, ErrUnknownExit) {
-		t.Fatalf("got %v, want ErrUnknownExit", err)
+	if _, err := c.SetExit(ctx, "us"); RefusalIn(err).Code != "unknown_exit" {
+		t.Fatalf("got %v, want unknown_exit", err)
 	}
-	relay := netmap.NodeID{1}.String()
+	relay := relayID.String()
 	for _, choice := range []*localapiv1.TransportChoice{{Order: []string{"reality"}}, {Off: true}} {
 		st, err = c.SetTransports(ctx, relay, choice)
 		wantRelay := &localapiv1.EntryNode{NodeId: relay, Name: "entry", Choice: choice,
 			Transports: []*localapiv1.EntryNodeTransport{{Transport: "reality"}, {Transport: "udp", FallbackOnly: true}}}
-		if err != nil || len(st.GetEntryNodes()) != 1 || !proto.Equal(st.GetEntryNodes()[0], wantRelay) {
+		if err != nil || len(st.GetEntryNodes()) != 2 || !proto.Equal(st.GetEntryNodes()[0], wantRelay) {
 			t.Fatalf("relays %v, %v; want %v", st.GetEntryNodes(), err, wantRelay)
 		}
 	}
 	for _, tc := range []struct {
-		node, transport string
-		want            error
-	}{{"nonsense", "reality", ErrUnknownNode}, {relay, "tcp", ErrUnknownTransport}, {relay, "udp", ErrFallbackOnly}} {
-		if _, err := c.SetTransports(ctx, tc.node, &localapiv1.TransportChoice{Order: []string{tc.transport}}); !errors.Is(err, tc.want) {
+		node, transport, want string
+	}{{"nonsense", "reality", "unknown_node"}, {relay, "tcp", "unknown_transport"}, {relay, "udp", "fallback_only"}} {
+		if _, err := c.SetTransports(ctx, tc.node, &localapiv1.TransportChoice{Order: []string{tc.transport}}); RefusalIn(err).Code != tc.want {
 			t.Fatalf("%s over %s: %v, want %v", tc.node, tc.transport, err, tc.want)
 		}
 	}
@@ -519,67 +266,82 @@ func TestTheCLIControlsTheNode(t *testing.T) {
 	if k := st.GetKillSwitch(); err != nil || !k.GetOn() || !k.GetAllowLocalNetwork() || !k.GetEnforced() {
 		t.Fatalf("kill switch shown: %v, %v", k, err)
 	}
-	s.node.mu.Lock()
-	s.node.st.Isolation = supervisor.IsolationContainer
-	s.node.mu.Unlock()
-	if _, err := c.SetKillSwitch(ctx, true); !errors.Is(err, ErrClosedOff) {
-		t.Fatalf("kill switch on a server: %v, want ErrClosedOff", err)
-	}
-	if _, err := c.SetAllowLocalNetwork(ctx, true); !errors.Is(err, ErrClosedOff) {
-		t.Fatalf("local network on a server: %v, want ErrClosedOff", err)
-	}
-	if st, err := c.Status(ctx); err != nil || st.GetKillSwitch() != nil {
-		t.Fatalf("a server's status has a kill switch: %v, %v", st.GetKillSwitch(), err)
-	}
-	if _, err := c.SetConnectOnBoot(ctx, true); !errors.Is(err, ErrClosedOff) {
-		t.Fatalf("connect-on-boot on a server: %v, want ErrClosedOff", err)
-	}
-	if st, err := c.DeviceStatus(ctx); !errors.Is(err, ErrClosedOff) || err.Error() != refusalMsg(ErrClosedOff, "") {
-		t.Fatalf("a device's status on a server: %v, %v; want ErrClosedOff", st, err)
-	}
-	s.node.mu.Lock()
-	s.node.st.Isolation = ""
-	s.node.mu.Unlock()
-
-	s.node.mu.Lock()
-	s.node.connectErr = &agent.StartError{Step: agent.StepTUN, Err: errors.New("detail 192.0.2.1 for the log only")}
-	s.node.mu.Unlock()
-	// The raw RPC's code: a failed start is a domain error not in the
-	// table, so the interceptor's default goes out.
+	s.node.Lock()
+	s.node.Fail = &domain.StartFailedError{Step: "tun"}
+	s.node.Unlock()
 	if _, raw := c.api.Connect(ctx, &localapiv1.ConnectRequest{}); status.Code(raw) != codes.FailedPrecondition {
 		t.Fatalf("raw connect: %v, want %s", raw, codes.FailedPrecondition)
 	}
 	_, err = c.Connect(ctx)
-	if err == nil || !strings.Contains(err.Error(), `step "tun"`) || strings.Contains(err.Error(), "192.0.2.1") {
-		t.Fatalf("got %v, want the step and no detail", err)
+	if r := RefusalIn(err); r.Code != "start_failed" || r.Details["step"] != "tun" {
+		t.Fatalf("got %v, %v; want start_failed at tun", err, r.Details)
 	}
-	if !errors.Is(err, ErrStartFailed) {
-		t.Fatalf("got %v, want ErrStartFailed", err)
-	}
-	s.node.mu.Lock()
-	s.node.connectErr = domain.ErrClosedOff
-	s.node.mu.Unlock()
-	if _, err := c.Connect(ctx); !errors.Is(err, ErrClosedOff) {
-		t.Fatalf("got %v, want ErrClosedOff", err)
-	}
-	// Connected with DNS not protected: the causes after the message, the
-	// failure's own detail nowhere.
-	s.node.mu.Lock()
-	s.node.connectErr = fmt.Errorf("%w: %w", agent.ErrDNSUnprotected, dns.PointingFailed(errors.New("detail 192.0.2.1 for the log only")))
-	s.node.mu.Unlock()
+	// A service name, in a cause, may hold anything.
+	s.node.Lock()
+	s.node.Fail = &domain.DNSUnprotectedError{Causes: []string{`DNS set by hand on "Wi-Fi"`, "DNS set by hand on \"Evil\x1b[2J\xff\""}}
+	s.node.Unlock()
 	_, err = c.Connect(ctx)
-	if want := refusalMsg(ErrDNSUnprotected, "") + " (pointing the system's DNS at the node failed)"; !errors.Is(err, ErrDNSUnprotected) || err.Error() != want {
-		t.Fatalf("got %v, want ErrDNSUnprotected saying %q", err, want)
+	if r := RefusalIn(err); r.Code != "dns_not_protected" || r.Details["causes"] != `DNS set by hand on "Wi-Fi"; DNS set by hand on "Evil\x1b[2J`+"\uFFFD\"" {
+		t.Fatalf("got %v, %q", err, r.Details)
 	}
 
 	// A toggle kept while the kill switch isn't enforced is refused with
 	// the reason, for every client to see.
-	s.node.mu.Lock()
-	s.node.toggleErr = &agent.KillSwitchNotEnforcedError{Reason: agent.KillSwitchApplyFailed}
-	s.node.mu.Unlock()
+	s.node.Lock()
+	s.node.Fail = &domain.KillSwitchNotEnforcedError{Reason: domain.KillSwitchApplyFailed}
+	s.node.Unlock()
 	for name, set := range map[string]func(context.Context, bool) (*localapiv1.Status, error){"kill switch": c.SetKillSwitch, "local-network": c.SetAllowLocalNetwork} {
-		if _, err := set(ctx, true); !errors.Is(err, ErrKillSwitchNotEnforced) || !strings.Contains(err.Error(), "apply_failed") {
-			t.Errorf("%s on, not enforced: %v, want ErrKillSwitchNotEnforced with its reason", name, err)
+		if _, err := set(ctx, true); RefusalIn(err).Code != "kill_switch_not_enforced" || RefusalIn(err).Details["reason"] != "apply_failed" {
+			t.Errorf("%s on, not enforced: %v, want kill_switch_not_enforced with its reason", name, err)
+		}
+	}
+}
+
+// What a member asks of a device is refused elsewhere, whatever it is; the status isn't.
+func TestWhatIsNoDevicesIsRefused(t *testing.T) {
+	ctx := context.Background()
+	for want, st := range map[string]agent.Status{"closed_off": {Isolation: supervisor.IsolationContainer}, "no_space": {NoSpace: true}} {
+		t.Run(want, func(t *testing.T) {
+			c := dial(t, serveMachine(t, me(), me(), st).socket)
+			for name, ask := range map[string]func() (*localapiv1.Status, error){
+				"connect":         func() (*localapiv1.Status, error) { return c.Connect(ctx) },
+				"disconnect":      func() (*localapiv1.Status, error) { return c.Disconnect(ctx) },
+				"split tunnel":    func() (*localapiv1.Status, error) { return c.SetSplitTunnel(ctx, "off") },
+				"exit":            func() (*localapiv1.Status, error) { return c.SetExit(ctx, "") },
+				"transports":      func() (*localapiv1.Status, error) { return c.SetTransports(ctx, "", nil) },
+				"connect on boot": func() (*localapiv1.Status, error) { return c.SetConnectOnBoot(ctx, true) },
+				"kill switch":     func() (*localapiv1.Status, error) { return c.SetKillSwitch(ctx, true) },
+				"local network":   func() (*localapiv1.Status, error) { return c.SetAllowLocalNetwork(ctx, true) },
+				"mode":            func() (*localapiv1.Status, error) { return c.SetMode(ctx, localapiv1.Mode_MODE_LAN) },
+				"address rules":   func() (*localapiv1.Status, error) { return c.SetAddressRules(ctx, nil) },
+			} {
+				if _, err := ask(); RefusalIn(err).Code != want {
+					t.Errorf("%s: %v, want %s", name, err, want)
+				}
+			}
+			if st, err := c.Status(ctx); err != nil || want == "closed_off" && st.GetKillSwitch() != nil {
+				t.Errorf("status: a kill switch %v, %v", st.GetKillSwitch(), err)
+			}
+			if st, err := c.DeviceStatus(ctx); want == "closed_off" && RefusalIn(err).Code != want {
+				t.Errorf("a device's status: %v, %v", st, err)
+			}
+		})
+	}
+}
+
+// Whoever closed the window as the machine joined, and asks again, reads how it ended.
+func TestANodeJoinsNothing(t *testing.T) {
+	ctx := context.Background()
+	for want, st := range map[string]agent.Status{"closed_off": {Isolation: supervisor.IsolationContainer}, "already_in_space": {}} {
+		c := dial(t, serveMachine(t, me(), me(), st).socket)
+		_, errJoin := c.Join(ctx, &localapiv1.JoinRequest{Link: "a link"})
+		if errStop := c.StopJoin(ctx); RefusalIn(errJoin).Code != want || RefusalIn(errStop).Code != want {
+			t.Errorf("got %v and %v, want %s", errJoin, errStop, want)
+		}
+		var last localapiv1.JoinState
+		err := c.WatchJoin(ctx, func(p *localapiv1.JoinProgress) error { last = p.GetState(); return nil })
+		if joined := err == nil && last == localapiv1.JoinState_JOIN_STATE_JOINED; joined == (want == "closed_off") || err != nil && RefusalIn(err).Code != want {
+			t.Errorf("%s: watched it %v, %v", want, last, err)
 		}
 	}
 }
@@ -615,8 +377,8 @@ func TestAChangedAddressRuleDecides(t *testing.T) {
 			t.Fatalf("%s %s: %v, %v; want %v", step.prefix, step.a, ruleTexts(own), err, step.want)
 		}
 	}
-	if _, err := ChangeAddressRule(own, "192.0.2.300", block); !errors.Is(err, ErrBadAddressRule) {
-		t.Errorf("got %v, want ErrBadAddressRule", err)
+	if _, err := ChangeAddressRule(own, "192.0.2.300", block); RefusalIn(err).Code != BadAddressRule {
+		t.Errorf("got %v, want bad_address_rule", err)
 	}
 }
 
@@ -705,8 +467,8 @@ func TestStreamsFollowAndEndOnShutdown(t *testing.T) {
 func TestEverythingTheServiceSaysIsSanitized(t *testing.T) {
 	s := serve(t, me())
 	c := dial(t, s.socket)
-	s.node.st.Workers = []agent.WorkerStatus{{Space: netmap.SpaceID{1}, Ready: true, Starts: 1}}
-	s.node.st.PublicListeners = []agent.PublicListenerStatus{{Transport: "udp\x1b]0;pwned\x07\u202e"}}
+	s.node.Shown.Workers = []ports.WorkerStatus{{Space: netmap.SpaceID{1}, Ready: true, Starts: 1}}
+	s.node.Shown.PublicListeners = []ports.PublicListenerStatus{{Transport: "udp\x1b]0;pwned\x07\u202e"}}
 	st, err := c.Status(context.Background())
 	if err != nil {
 		t.Fatal(err)
@@ -746,18 +508,18 @@ func TestCallersAreCheckedByTheirCredentials(t *testing.T) {
 	ctx := context.Background()
 	stranger := serve(t, Policy{Service: strconv.Itoa(os.Geteuid() + 1)})
 	c := dial(t, stranger.socket)
-	if _, err := c.Status(ctx); !errors.Is(err, ErrPermissionDenied) {
+	if _, err := c.Status(ctx); RefusalIn(err).Code != PermissionDenied {
 		t.Fatalf("stranger's status: %v", err)
 	}
 	err := c.TailLogs(ctx, 1, false, func([]string, uint64) error { return nil })
-	if !errors.Is(err, ErrRootOnly) {
+	if RefusalIn(err).Code != RootOnly {
 		t.Fatalf("stranger's logs: %v", err)
 	}
 
-	if _, err := c.Diagnose(ctx); !errors.Is(err, ErrPermissionDenied) {
+	if _, err := c.Diagnose(ctx); RefusalIn(err).Code != PermissionDenied {
 		t.Fatalf("stranger's diagnostics: %v", err)
 	}
-	if _, err := c.SetConnectOnBoot(ctx, true); !errors.Is(err, ErrPermissionDenied) {
+	if _, err := c.SetConnectOnBoot(ctx, true); RefusalIn(err).Code != PermissionDenied {
 		t.Fatalf("stranger's connect-on-boot: %v", err)
 	}
 
@@ -774,19 +536,19 @@ func TestCallersAreCheckedByTheirCredentials(t *testing.T) {
 		t.Fatalf("member's diagnostics: %v, %v", d, err)
 	}
 	// Without the parts that name public addresses: those are root's.
-	if h := member.node.askedHost(); h == nil || *h {
+	if h := member.node.HostParts; h == nil || *h {
 		t.Fatal("a member was given the host parts")
 	}
 	err = c.TailLogs(ctx, 1, false, func([]string, uint64) error { return nil })
-	if !errors.Is(err, ErrRootOnly) || !IsPermission(err) {
+	if RefusalIn(err).Code != RootOnly {
 		t.Fatalf("member's logs: %v", err)
 	}
 }
 
 // A caller the OS didn't place in time goes out as Unavailable, which a
-// client may try again, and the client finds ErrMembershipUnknown in it;
+// client may try again, and the client finds membership_unknown in it;
 // one the OS failed to place otherwise goes out as Internal, and the
-// client finds ErrMembershipCheckFailed.
+// client finds membership_check_failed.
 func TestAnUnknownMembershipIsUnavailable(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root may do everything")
@@ -795,20 +557,20 @@ func TestAnUnknownMembershipIsUnavailable(t *testing.T) {
 		name string
 		err  error
 		code codes.Code
-		want Error
+		want string
 	}{
-		{"timed out", fmt.Errorf("no answer within 3s: %w", context.DeadlineExceeded), codes.Unavailable, ErrMembershipUnknown},
-		{"failed", errors.New("opendirectoryd is down"), codes.Internal, ErrMembershipCheckFailed},
+		{"timed out", fmt.Errorf("no answer within 3s: %w", context.DeadlineExceeded), codes.Unavailable, MembershipUnknown},
+		{"failed", errors.New("opendirectoryd is down"), codes.Internal, MembershipCheckFailed},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			s := serveGated(t, Policy{Service: strconv.Itoa(os.Geteuid() + 1), Group: "4242424", Membership: &fakeMembership{err: tc.err}}, me())
+			s := serveMachine(t, Policy{Service: strconv.Itoa(os.Geteuid() + 1), Group: "4242424", Membership: &fakeMembership{err: tc.err}}, me(), agent.Status{})
 			c := dial(t, s.socket)
 			ctx := context.Background()
 			if _, raw := c.api.GetStatus(ctx, &localapiv1.GetStatusRequest{}); status.Code(raw) != tc.code {
 				t.Fatalf("raw status: %v, want %s", raw, tc.code)
 			}
-			if _, err := c.Status(ctx); !errors.Is(err, tc.want) || IsPermission(err) {
-				t.Fatalf("status: %v, want %s", err, tc.want.code)
+			if _, err := c.Status(ctx); RefusalIn(err).Code != tc.want {
+				t.Fatalf("status: %v, want %s", err, tc.want)
 			}
 		})
 	}
@@ -912,7 +674,7 @@ func TestListenOwnsItsDirectory(t *testing.T) {
 }
 
 func TestDialExplainsWhyNot(t *testing.T) {
-	if _, err := Dial(filepath.Join(shortTempDir(t), "none.sock")); !errors.Is(err, ErrServiceDown) || errors.Is(err, ErrNotRunning) {
+	if _, err := Dial(filepath.Join(shortTempDir(t), "none.sock")); RefusalIn(err).Code != ServiceDown {
 		t.Fatalf("no service: %v", err)
 	}
 	// It answered Dial and stopped since: the same, not gRPC's own words.
@@ -923,8 +685,8 @@ func TestDialExplainsWhyNot(t *testing.T) {
 		t.Fatal(err)
 	}
 	gone.done <- nil // for the cleanup
-	if _, err := c.Status(context.Background()); !errors.Is(err, ErrServiceDown) {
-		t.Fatalf("a service that stopped: %v, want ErrServiceDown", err)
+	if _, err := c.Status(context.Background()); RefusalIn(err).Code != ServiceDown {
+		t.Fatalf("a service that stopped: %v, want service_down", err)
 	}
 	if os.Geteuid() == 0 {
 		return
@@ -935,7 +697,7 @@ func TestDialExplainsWhyNot(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = os.Chmod(dir, 0o700) }()
-	if _, err := Dial(s.socket); !errors.Is(err, ErrPermissionDenied) || !strings.Contains(err.Error(), "permission denied") {
+	if _, err := Dial(s.socket); RefusalIn(err).Code != PermissionDenied {
 		t.Fatalf("no access: %v", err)
 	}
 }
@@ -949,7 +711,7 @@ func TestAnAPIFailureLeavesTheNodeRunning(t *testing.T) {
 	}
 	log := make(lines, 100)
 	a := Adapter(Options{
-		Socket: filepath.Join(open, "api", "api.sock"), Node: &fakeNode{}, Logs: logring.New(1 << 10),
+		Socket: filepath.Join(open, "api", "api.sock"), Status: func() agent.Status { return agent.Status{} }, Logs: logring.New(1 << 10),
 		Log:        slog.New(slog.NewTextHandler(log, nil)),
 		RetryAfter: 20 * time.Millisecond,
 	})
@@ -1003,28 +765,17 @@ func (l lines) await(t *testing.T, what string) {
 
 // Many watchers share one status per tick.
 func TestWatchersShareTheStatus(t *testing.T) {
-	s := serve(t, me())
-	counting := &countingNode{fakeNode: s.node}
-	srv := &server{node: counting}
+	calls := 0
+	srv := &server{o: Options{Status: func() agent.Status { calls++; return agent.Status{} }}}
 	start := time.Now()
 	for range 100 {
 		srv.sharedStatus()
 	}
 	// One read per minWatchInterval: one, unless a busy machine stalled
 	// the loop for longer than that.
-	if n, most := counting.calls.Load(), 1+int32(time.Since(start)/minWatchInterval); n > most || n < 1 {
+	if n, most := calls, 1+int(time.Since(start)/minWatchInterval); n > most || n < 1 {
 		t.Fatalf("%d status reads for 100 watchers in one tick", n)
 	}
-}
-
-type countingNode struct {
-	*fakeNode
-	calls atomic.Int32
-}
-
-func (n *countingNode) Status() agent.Status {
-	n.calls.Add(1)
-	return n.fakeNode.Status()
 }
 
 func TestListenHoldsAtMostMaxConns(t *testing.T) {
@@ -1067,44 +818,29 @@ type crowded struct{ net.Listener }
 
 func (crowded) Accept() (net.Conn, error) { c, _ := net.Pipe(); return c, nil }
 
-// panickyNode panics in Status while panics is set.
-type panickyNode struct {
-	*fakeNode
-	panics atomic.Bool
-}
-
-func (n *panickyNode) Status() agent.Status {
-	if n.panics.Load() {
-		panic("status")
-	}
-	return n.fakeNode.Status()
-}
-
 // A handler that panics fails its own call, not the service: grpckit's
 // standard chain, outermost on NewGRPCServer's server, recovers unary and
 // streaming handlers alike.
 func TestAPanickingHandlerFailsOnlyItsCall(t *testing.T) {
-	socket := filepath.Join(shortTempDir(t), "api", "api.sock")
-	l, err := Listen(socket, me())
-	if err != nil {
-		t.Fatal(err)
-	}
-	node := &panickyNode{fakeNode: &fakeNode{}}
-	ctx, cancel := context.WithCancel(context.Background())
-	srv := NewGRPCServer(ctx, Options{Node: node, Logs: logring.New(1 << 10), Log: slog.New(slog.DiscardHandler)}, me())
-	done := make(chan error, 1)
-	go func() { done <- grpckit.Serve(ctx, srv, l) }()
-	t.Cleanup(func() { cancel(); <-done })
-	c := dial(t, socket)
+	var panics atomic.Bool
+	s := serveMachine(t, me(), me(), agent.Status{}, func(o *Options) {
+		o.Status = func() agent.Status {
+			if panics.Load() {
+				panic("status")
+			}
+			return agent.Status{}
+		}
+	})
+	c := dial(t, s.socket)
 
-	node.panics.Store(true)
+	panics.Store(true)
 	if _, err := c.Status(context.Background()); err == nil || !strings.Contains(err.Error(), "Internal") {
 		t.Errorf("unary: %v, want Internal", err)
 	}
 	if err := c.WatchStatus(context.Background(), time.Second, func(*localapiv1.Status) error { return nil }); err == nil || !strings.Contains(err.Error(), "Internal") {
 		t.Errorf("stream: %v, want Internal", err)
 	}
-	node.panics.Store(false)
+	panics.Store(false)
 	if _, err := c.Status(context.Background()); err != nil {
 		t.Errorf("after the panics: %v", err)
 	}
@@ -1131,77 +867,83 @@ func TestTailLogsTakesAnyLineCount(t *testing.T) {
 }
 
 // A member of the group asks to join, follows it to its end and gives it up; and
-// a service that stops as the machine has joined still tells it.
+// a service that stops tells a watcher where it stands.
 func TestAMemberJoinsAndWatches(t *testing.T) {
-	uid := strconv.Itoa(os.Geteuid())
-	s := serveGated(t, Policy{Service: "4294967000", Group: "4242", Membership: &fakeMembership{members: map[string]bool{uid: true}}}, me())
+	uid, ctx := strconv.Itoa(os.Geteuid()), context.Background()
+	s := serveMachine(t, Policy{Service: "4294967000", Group: "4242", Membership: &fakeMembership{members: map[string]bool{uid: true}}}, me(), agent.Status{NoSpace: true})
 	c := dial(t, s.socket)
 	watch := func() (<-chan *localapiv1.JoinProgress, <-chan error) {
 		seen, done := make(chan *localapiv1.JoinProgress, 8), make(chan error, 1)
 		go func() {
-			done <- c.WatchJoin(context.Background(), func(p *localapiv1.JoinProgress) error { seen <- p; return nil })
+			done <- c.WatchJoin(ctx, func(p *localapiv1.JoinProgress) error { seen <- p; return nil })
 		}()
 		return seen, done
 	}
-	if _, done := watch(); !errors.Is(<-done, ErrNotJoining) {
+	if _, done := watch(); RefusalIn(<-done).Code != "not_joining" {
 		t.Error("watched a machine that isn't joining")
 	}
-
-	until := time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC)
-	s.node.joins(agent.JoinProgress{State: agent.JoinWaiting, JoinCode: "417 702", Until: until})
-	p, err := c.Join(context.Background(), &localapiv1.JoinRequest{Link: "a link", Name: "laptop", Lan: true})
-	if err != nil || p.GetState() != localapiv1.JoinState_JOIN_STATE_WAITING || p.GetJoinCode() != "417 702" || !p.GetUntil().AsTime().Equal(until) {
-		t.Fatalf("joining: %v, %v", p, err)
-	}
-	if want := (agent.JoinRequest{Link: "a link", Name: "laptop", LAN: true}); s.node.asked != want {
-		t.Errorf("the node was asked %+v, want %+v", s.node.asked, want)
+	if _, err := c.Join(ctx, &localapiv1.JoinRequest{Link: "a link", Lan: true}); RefusalIn(err).Code != "bad_link" {
+		t.Errorf("got %v, want bad_link", err)
 	}
 
+	link := agenttest.Link(t)
+	want := domain.JoinRequest{Link: link, Name: "laptop", LAN: true}
+	ask := func() {
+		t.Helper()
+		p, err := c.Join(ctx, &localapiv1.JoinRequest{Link: link, Name: "laptop", Lan: true})
+		if err != nil || p.GetState() != localapiv1.JoinState_JOIN_STATE_CONNECTING || time.Until(p.GetUntil().AsTime()) < time.Minute {
+			t.Fatalf("joining: %v, %v", p, err)
+		}
+		s.node.Lock()
+		defer s.node.Unlock()
+		if s.node.Joining.JoinRequest != want {
+			t.Errorf("the machine was asked %+v, want %+v", s.node.Joining.JoinRequest, want)
+		}
+	}
+	ask()
 	seen, done := watch()
-	next := func(want localapiv1.JoinState) {
+	next := func(want localapiv1.JoinState, code string) {
 		t.Helper()
 		select {
 		case p := <-seen:
-			if p.GetState() != want {
-				t.Fatalf("saw %v, want %v", p.GetState(), want)
+			if p.GetState() != want || p.GetJoinCode() != code {
+				t.Fatalf("saw %v, want %v with the code %q", p, want, code)
 			}
 		case <-time.After(5 * time.Second):
 			t.Fatalf("never saw %v", want)
 		}
 	}
-	next(localapiv1.JoinState_JOIN_STATE_WAITING)
-	s.node.joins(agent.JoinProgress{State: agent.JoinApproved})
-	next(localapiv1.JoinState_JOIN_STATE_APPROVED)
-	s.node.joins(agent.JoinProgress{State: agent.JoinDeclined})
-	next(localapiv1.JoinState_JOIN_STATE_DECLINED)
+	next(localapiv1.JoinState_JOIN_STATE_CONNECTING, "")
+	s.node.Server <- join.Kept
+	next(localapiv1.JoinState_JOIN_STATE_WAITING, agenttest.JoinCode)
+	s.node.Server <- join.Declined
+	next(localapiv1.JoinState_JOIN_STATE_DECLINED, agenttest.JoinCode)
 	if err := <-done; err != nil {
 		t.Errorf("the watch ended with %v", err)
 	}
 
-	for err, want := range map[error]Error{
-		agent.ErrAlreadyInSpace: ErrAlreadyInSpace, domain.ErrClosedOff: ErrClosedOff, agent.ErrBadJoinName: ErrBadName,
-		agent.ErrConfigDiffers: ErrConfigDiffers, join.ErrLink: ErrBadLink, join.ErrNothingAsked: ErrNothingAsked,
-	} {
-		s.node.joinErr = err
-		if _, got := c.Join(context.Background(), &localapiv1.JoinRequest{}); !errors.Is(got, want) {
-			t.Errorf("the node's %v came as %v, want %v", err, got, want)
-		}
-	}
-	s.node.joinErr = nil
-	if err := c.StopJoin(context.Background()); err != nil {
+	ask()
+	seen, done = watch()
+	next(localapiv1.JoinState_JOIN_STATE_CONNECTING, "")
+	if err := c.StopJoin(ctx); err != nil {
 		t.Error(err)
 	}
+	if err := <-done; RefusalIn(err).Code != "not_joining" {
+		t.Errorf("given up: the watch ended with %v", err)
+	}
 
-	// The state changes without a word to the watcher, as when it changes while
-	// the service stops.
-	s.node.joins(agent.JoinProgress{State: agent.JoinApproved})
+	// The last state is sent once more: it may have changed as the service stopped, as it
+	// does once the machine has joined.
+	ask()
 	seen, done = watch()
-	next(localapiv1.JoinState_JOIN_STATE_APPROVED)
-	s.node.mu.Lock()
-	s.node.progress.State = agent.JoinJoined
-	s.node.mu.Unlock()
+	next(localapiv1.JoinState_JOIN_STATE_CONNECTING, "")
+	s.node.Lock()
+	s.node.Fail = errors.New("the first map doesn't come")
+	s.node.Unlock()
+	s.node.Server <- join.Approved
+	next(localapiv1.JoinState_JOIN_STATE_APPROVED, "")
 	s.stop()
-	next(localapiv1.JoinState_JOIN_STATE_JOINED)
+	next(localapiv1.JoinState_JOIN_STATE_APPROVED, "")
 	if err := <-done; err != nil {
 		t.Errorf("the watch ended with %v", err)
 	}

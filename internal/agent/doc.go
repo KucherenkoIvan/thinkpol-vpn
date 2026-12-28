@@ -176,12 +176,12 @@
 // `thinkpol kill-switch off` in that state clear none of it: the
 // disconnect reports success (the connection down, as asked, the host
 // left alone); a kill switch toggle is stored and refused as not applied
-// ([KillSwitchNotEnforcedError], `not_applied`).
+// ([domain.KillSwitchNotEnforcedError], `not_applied`).
 //
 // The host of a node that runs closed off is its own, so what a run without an
 // isolation left there is cleared at start, mismatch or not.
 //
-// What config.json allows of a map ([Allowed]) cuts every section before anything reads
+// What config.json allows of a map ([domain.Allowed]) cuts every section before anything reads
 // it, in the supervisor, in a worker and in a node that isn't closed
 // off. What was cut is worked out each time, never stored: Status.Rejected (health
 // problems transport_not_allowed and switch_not_allowed) and the log name it.
@@ -242,9 +242,9 @@
 // ([dataplane.RuleStatus.SplitTunnel]). When laying it out fails, the engine keeps
 // it all the same, its next Apply lays it out again, and the failure is told by where it
 // left the router. Before the router took it, the router keeps the preset
-// it had ([ProblemSplitTunnelNotEnforced], [ErrSplitTunnelNotEnforced]). After (an exit
+// it had ([ProblemSplitTunnelNotEnforced], [domain.ErrSplitTunnelNotEnforced]). After (an exit
 // node's device, or the OS routing table), it enforces the new one with the rest missing:
-// enforced and incomplete ([ProblemSplitTunnelIncomplete], [ErrSplitTunnelIncomplete]; a
+// enforced and incomplete ([ProblemSplitTunnelIncomplete], [domain.ErrSplitTunnelIncomplete]; a
 // chain's exit without its device drops that chain's traffic).
 //
 // # Joining a space
@@ -275,8 +275,8 @@
 // there. So a crash between any two writes ends as waiting or as joined.
 //
 // The computer that a space begins on has no link: its admin sits at it. The admin app
-// has it make its keys ([Newcomer.MakeKeys]), which wait in the join record, over
-// restarts, for the map that names them ([Newcomer.HandInFirstMap]). Then it is saved as a
+// has it make its keys ([usecases.JoinCommands.MakeKeys]), which wait in the join record, over
+// restarts, for the map that names them ([usecases.JoinCommands.HandInFirstMap]). Then it is saved as a
 // machine that a link let in, by the same steps. A link and such keys replace each other.
 //
 // A device in a space refuses all of it. Leaving is by hand: uninstall the service,

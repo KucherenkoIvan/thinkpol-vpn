@@ -144,7 +144,7 @@ Reads `config.json` and the flags exactly as `up` does, with `up`'s flags, and p
 
 Every one of these takes `-socket path`. Its default is the platform's default socket, the same one `up -api-socket` defaults to. The client probes the socket first, so a missing service or a caller without access gets a plain message. All of them exit 0 on success, 1 on any refusal or failure, and 2 on a usage error.
 
-Errors that every client can print (`internal/agent/localapi/client.go`, `errors.go`):
+Errors that every client can print (`internal/agent/adapters/localapi/client.go`, `errors.go`):
 
 | Situation | Message (after `thinkpol <cmd>: `) |
 |---|---|
@@ -740,7 +740,7 @@ Synopsis: `thinkpol gate`. It reads what strangers send to a server's public por
 
 ## Local API
 
-The gRPC service `thinkpol.localapi.v1.LocalService` (`proto/thinkpol/localapi/v1/localapi.proto`, server in `internal/agent/localapi/`). Its documentation is the package doc and [desktop client](desktop-client.md#the-local-api).
+The gRPC service `thinkpol.localapi.v1.LocalService` (`proto/thinkpol/localapi/v1/localapi.proto`, server in `internal/agent/adapters/localapi/`). Its documentation is the package doc and [desktop client](desktop-client.md#the-local-api).
 
 ### Socket and gates
 
@@ -755,7 +755,7 @@ The gRPC service `thinkpol.localapi.v1.LocalService` (`proto/thinkpol/localapi/v
 The gates work as follows:
 
 1. **The directory.** Only root, the service's user and the group can reach the socket. On Windows the pipe's rights do this, with administrators for root. Anyone else fails at `connect()`, and the CLI says `permission denied: the local API at … is for root and the members of its group`.
-2. **Each call.** The caller's kernel-recorded credentials are checked against `methodAccess` (`internal/agent/localapi/auth.go`). Root and the service's user have `AccessAdmin`. Members of the group have `AccessControl`. Anyone else has `AccessNone`. A call missing from the table needs `AccessAdmin`.
+2. **Each call.** The caller's kernel-recorded credentials are checked against `methodAccess` (`internal/agent/adapters/localapi/auth.go`). Root and the service's user have `AccessAdmin`. Members of the group have `AccessControl`. Anyone else has `AccessNone`. A call missing from the table needs `AccessAdmin`.
 
 Limits: 32 connections and 16 calls per connection. All watchers share one status snapshot, taken at most every 250ms. If the API can't serve, the node runs on and retries every 10s.
 
@@ -765,9 +765,9 @@ Limits: 32 connections and 16 calls per connection. All watchers share one statu
 |---|---|---|---|---|---|
 | `GetStatus` | unary | control | `{}` | `{ status: Status }` | — |
 | `WatchStatus` | server stream | control | `{ interval: Duration }` (unset: 1s; at least 250ms) | stream of `{ status: Status }`, the first at once | — |
-| `Connect` | unary | control | `{}` | `{ status: Status }` once up and the kill switch follows | `closed_off`, `not_running`, `dns_not_protected` (`dns_not_protected:<causes>`), `start_failed:<step>` |
+| `Connect` | unary | control | `{}` | `{ status: Status }` once up and the kill switch follows | `closed_off`, `not_running`, `dns_not_protected`, `start_failed` |
 | `Disconnect` | unary | control | `{}` | `{ status: Status }` once down and the kill switch follows | `closed_off`, `not_running` |
-| `Quit` | unary | control | `{}` | `{}` once traffic goes direct, just before the service ends | `closed_off`, `not_running`, `kill_switch_not_enforced:remove_failed`, `host_not_restored:<what is left>` |
+| `Quit` | unary | control | `{}` | `{}` once traffic goes direct, just before the service ends | `closed_off`, `not_running`, `kill_switch_not_enforced` (`remove_failed`), `host_not_restored` |
 | `ListSpaces` | unary | control | `{}` | `{ spaces: [ { id, active } ] }` (always one, active) | — |
 | `SetSplitTunnel` | unary | control | `{ split_tunnel: string }` | `{ status: Status }` once the data plane and the kill switch follow | `unknown_split_tunnel`, `split_tunnel_unavailable` (stored anyway), `split_tunnel_not_enforced` (stored, the router keeps the one it had until a retry lays it out), `split_tunnel_incomplete` (stored and in place, the rest of its layout retried), `not_running` (stored for the next start), `closed_off` |
 | `TailLogs` | server stream | admin | `{ lines: uint32 (0: 100), follow: bool }` | stream of `{ lines: [string], missed: uint64 }` | — |
@@ -777,9 +777,9 @@ Limits: 32 connections and 16 calls per connection. All watchers share one statu
 
 Any call can also fail with `permission_denied`.
 
-Refusals travel as go-kernel domain error codes over gRPC status codes. The client maps them back to errors that `errors.Is` can test, with a message for a person:
+Refusals are domain errors, which go-kernel's grpckit sends: the code is the gRPC status's message, and in its details, with what the error says besides, an `ErrorInfo` (`reason`: the code; `metadata`). The words are for who shows them: the command's are in `cmd/thinkpol/refusals.go`.
 
-| Code | gRPC code | Client message |
+| Code | gRPC code | What the command says |
 |---|---|---|
 | `permission_denied` | PermissionDenied | permission denied: only root may do that |
 | `closed_off` | FailedPrecondition | this node runs closed off (isolation in config.json): it serves its spaces whenever it runs |
@@ -791,8 +791,10 @@ Refusals travel as go-kernel domain error codes over gRPC status codes. The clie
 | `map_refused` | FailedPrecondition | not a map this node can use: another space's, or damaged |
 | `map_not_newer` | FailedPrecondition | the node has a newer map, or another one with the same version |
 | `unknown_node` | InvalidArgument | no such node in this node's map |
-| `dns_not_protected` (`dns_not_protected:<causes>`) | FailedPrecondition | connected, but DNS is not protected: … the tunnel stays up (<causes>); the causes, `health.dns_causes` joined by `; `, ride in the code as a detail when there are any (owner, 2026-11-29), and a client prints them after the message in parentheses; the refusal's code stays `dns_not_protected` |
-| `start_failed:<step>` | (the interceptor's) | starting the data plane failed at step "<step>"; the service's log has the details |
+| `dns_not_protected` (`causes`: `health.dns_causes` joined by `; `, if there are any) | FailedPrecondition | connected, but DNS is not protected: … the tunnel stays up (<causes>) (owner, 2026-11-29) |
+| `start_failed` (`step`) | FailedPrecondition | starting the data plane failed at step "<step>" |
+| `kill_switch_not_enforced` (`reason`) | FailedPrecondition | the setting is kept, but the kill switch is not enforced: <reason> |
+| `host_not_restored` (`left`) | FailedPrecondition | some of what the service changed on this machine couldn't be put back (<left>), so it runs on, disconnected: try again |
 
 ### `Status`
 

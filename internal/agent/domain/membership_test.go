@@ -131,7 +131,7 @@ func TestAnOlderMapChangesNothing(t *testing.T) {
 	other.id = netmap.NewSpaceID()
 	for name, b := range map[string][]byte{"older": s.build(t, 2, uses), "the same version": s.build(t, 3, uses), "another space's": other.build(t, 4, uses), "none": []byte("no map")} {
 		err := m.TakeMap(b)
-		if older := name == "older" || name == "the same version"; err == nil || errors.Is(err, netmap.ErrNotNewer) != older {
+		if older := name == "older" || name == "the same version"; err == nil || errors.Is(err, domain.ErrMapNotNewer) != older {
 			t.Errorf("%s: %v", name, err)
 		}
 		if !m.Removed() || m.Map().Header().Version != 3 || m.Section().Node.ID != s.node || len(m.PopEvents()) != 0 {

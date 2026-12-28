@@ -33,21 +33,26 @@ type Node struct {
 	// refuses.
 	*usecases.DeviceCommands
 
-	cfg   Config
+	common
 	state State
 	// watcher and a device's blobs and p2p are set by Adapters (openMaps).
 	watcher *mapWatcher
 	blobs   *blobs.Service
 	p2p     *engine.P2P
-	logs    Logs
-	plat    Platform
 	// firstOfBoot: this boot has no record yet, so the start records its choice, and a
 	// restart in this boot follows it whatever the configuration says by then.
 	firstOfBoot bool
 
-	report report
 	turns  turns
 	tuning tuning
+}
+
+// common is what a Node and a Newcomer have alike.
+type common struct {
+	cfg    Config
+	logs   Logs
+	plat   Platform
+	report report
 }
 
 // Prepare reads and checks what a node runs from: a node whose map is invalid
@@ -80,7 +85,7 @@ func Prepare(cfg Config, logs Logs, plat Platform) (*Node, error) {
 	if plat.ConnectRecord == nil {
 		return nil, errors.New("agent: the platform keeps no connect record")
 	}
-	n := &Node{cfg: cfg, state: st, logs: logs, plat: plat, turns: newTurns()}
+	n := &Node{common: common{cfg: cfg, logs: logs, plat: plat}, state: st, turns: newTurns()}
 	n.DeviceCommands = &usecases.DeviceCommands{
 		MapCommands: usecases.MapCommands{Member: member, Conn: domain.NewConnection(cfg.ClosedOff(), member.Out()),
 			SettingsQuery: usecases.SettingsQuery{Choices: st.choices, Defaults: cfg.Defaults, FailClosed: cfg.FailClosedAfterCrash, LinksMarked: plat.LinksMarked}, Report: &n.report, Log: n.spaceLog()},
@@ -91,11 +96,11 @@ func Prepare(cfg Config, logs Logs, plat Platform) (*Node, error) {
 	}
 	n.report = report{isolation: cfg.Isolation, space: st.Trust.SpaceID}
 	if !cfg.ClosedOff() {
-		n.report.killSwitch.Error = KillSwitchNotApplied
+		n.report.killSwitch.Error = domain.KillSwitchNotApplied
 	}
 	n.TakeDefaults()
 	n.report.show(n.Member, n.Conn)
-	n.report.conn = ConnectionStopped // nothing runs yet
+	n.report.conn = domain.ConnectionStopped // nothing runs yet
 	n.report.Took(n.Settings())
 	return n, nil
 }
@@ -158,17 +163,17 @@ func knownNotClosedOff(cfg Config) bool {
 	return err == nil && !cfg.ClosedOff()
 }
 
-func (n *Node) Status() Status { return n.report.status() }
+func (n *common) Status() Status { return n.report.status() }
 
 // ErrQuit ends a node's or a Newcomer's adapter: the member quit, and the service
 // stays down.
 var ErrQuit = errors.New("agent: the member quit")
 
-func (n *Node) closedOff() bool { return n.cfg.ClosedOff() }
+func (n *common) closedOff() bool { return n.cfg.ClosedOff() }
 
 // KeepLastRun keeps and logs what TakeCrashTrace found. Call it before the node
 // runs; a file it can't empty fails the start, stderr detached.
-func (n *Node) KeepLastRun(ct *CrashTrace) error {
+func (n *common) KeepLastRun(ct *CrashTrace) error {
 	if ct.Fixed != "" {
 		n.logs.Warn("the crash trace file was wider than root's 0600; fixed", "file", CrashTraceFile, "fixed", ct.Fixed)
 	}
@@ -285,7 +290,7 @@ func (n *Node) takeWorkersMap(space netmap.SpaceID, envelope []byte) error {
 	switch {
 	case errors.Is(err, errForeignMap):
 		return err
-	case errors.Is(err, netmap.ErrNotNewer):
+	case errors.Is(err, domain.ErrMapNotNewer):
 	case err != nil:
 		n.logs.Error("a newer map from a peer wasn't saved: this node keeps its map", "err", err)
 	}

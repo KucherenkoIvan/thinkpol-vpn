@@ -192,7 +192,7 @@ func (d plane) Apply(context.Context, netmap.NodeID) {
 }
 
 func (plane) LayOut() error      { return nil }
-func (plane) Unprotected() error { return nil }
+func (plane) Names() ports.Names { return ports.Names{} }
 
 func (d plane) Stop() {
 	if d.up && d.Conn.State() == domain.ConnectionStarting && (d.held != domain.ConnectionStarting || !d.heldOn) {
@@ -231,7 +231,7 @@ func (d *device) Enter(bool) {
 	}
 }
 
-func (d *device) Leave() error {
+func (d *device) Leave() []string {
 	if d.up {
 		d.t.Error("the machine is left with the tunnel up")
 	}
@@ -419,7 +419,7 @@ func TestAToggleSaysHowTheKillSwitchIs(t *testing.T) {
 	} {
 		d := newDevice(t, false)
 		d.follows, d.followErr = 0, tc.err
-		var not *usecases.KillSwitchNotEnforcedError
+		var not *domain.KillSwitchNotEnforcedError
 		if err := d.SetKillSwitch(t.Context(), tc.on); !errors.As(err, &not) || not.Reason != tc.want || d.follows != 1 {
 			t.Errorf("on %v: told %v after %d tries, want %s", tc.on, err, d.follows, tc.want)
 		}
@@ -433,7 +433,7 @@ func TestAQuitOpensTheKillSwitchFirst(t *testing.T) {
 		t.Fatal(err)
 	}
 	d.followErr = errors.New("nftables says no")
-	if err := d.Quit(t.Context()); !errors.Is(err, usecases.ErrKillSwitchNotEnforced) || !d.up {
+	if err := d.Quit(t.Context()); !errors.As(err, new(*domain.KillSwitchNotEnforcedError)) || !d.up {
 		t.Fatalf("it stays, and the quit says %v with the tunnel up %v", err, d.up)
 	}
 	d.followErr = nil

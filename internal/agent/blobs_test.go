@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/folder"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/worker"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/bubble"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/blobs"
@@ -212,7 +213,7 @@ func TestADisconnectedDeviceKeepsItsLists(t *testing.T) {
 			}
 		}})
 		stored := filepath.Join(b.node.cfg.blobDir(), hex.EncodeToString(ref.SHA256[:]))
-		b.tunnel(t, ConnectionRunning)
+		b.tunnel(t, domain.ConnectionRunning)
 		soon(t, func() bool { return b.node.Status().DataPlane != nil })
 		if err := b.node.Disconnect(context.Background()); err != nil {
 			t.Fatal(err)

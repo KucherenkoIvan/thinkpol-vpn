@@ -15,6 +15,7 @@ import (
 
 	wgtun "golang.zx2c4.com/wireguard/tun"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/firewall"
@@ -201,14 +202,14 @@ func TestStatusAsksTheHostAndTheNetworkNothing(t *testing.T) {
 			},
 			tuning: func(t *tuning) { t.dnsPort = 5353 },
 		})
-		b.tunnel(t, ConnectionRunning)
+		b.tunnel(t, domain.ConnectionRunning)
 		soon(t, func() bool {
 			st := b.node.Status()
 			return st.Health().Level == HealthOK && st.Interface != ""
 		})
 		before := h.list()
 		for range 100 {
-			if st := b.node.Status(); st.Connection != ConnectionRunning || st.DataPlane == nil {
+			if st := b.node.Status(); st.Connection != domain.ConnectionRunning || st.DataPlane == nil {
 				t.Fatalf("status %+v", st)
 			}
 		}

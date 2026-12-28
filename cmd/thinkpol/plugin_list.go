@@ -7,7 +7,7 @@ import (
 	"io/fs"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/localapi"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/localapi"
 	localapiv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/localapi/v1"
 )
 
@@ -22,7 +22,7 @@ func init() {
 
 func runPluginList(ctx context.Context, e env, args []string) error {
 	st, serviceErr := pluginStatus(ctx, newAPICommand("plugin list"), e, args, noArgs)
-	if serviceErr != nil && !errors.Is(serviceErr, localapi.ErrServiceDown) {
+	if serviceErr != nil && localapi.RefusalIn(serviceErr).Code != localapi.ServiceDown {
 		return serviceErr
 	}
 	installed, err := agent.InstalledPlugins()

@@ -2,6 +2,7 @@ package usecases
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"time"
 
@@ -117,6 +118,14 @@ func (c *DeviceCommands) enterHost(ctx context.Context) {
 	}
 }
 
+func (c *DeviceCommands) take(ctx context.Context, do func(context.Context) error) (<-chan error, error) {
+	done, err := c.Turns.Take(ctx, do)
+	if errors.Is(err, ports.ErrNotRunning) {
+		err = domain.ErrNotRunning
+	}
+	return done, err
+}
+
 // follow is the one place where the connection's moves reach the data plane.
 func (c *DeviceCommands) follow(ctx context.Context, step domain.Step) error {
 	switch step {
@@ -127,6 +136,9 @@ func (c *DeviceCommands) follow(ctx context.Context, step domain.Step) error {
 			if c.Conn.State() != domain.ConnectionRetrying {
 				c.RecordTaken()
 			}
+		}
+		if failed := new(ports.StartError); errors.As(err, &failed) {
+			return &domain.StartFailedError{Step: failed.Step}
 		}
 		return err
 	case domain.Apply:

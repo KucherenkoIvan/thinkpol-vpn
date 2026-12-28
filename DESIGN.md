@@ -59,7 +59,7 @@ Each package's `doc.go` holds its mechanism; this table is the way in.
 | [`agent/gate`](internal/agent/gate/doc.go) | the process that reads what strangers send to a server |
 | [`agent/learned`](internal/agent/learned/learned.go) | the rule for addresses learned from a peer, and how many a node may send to |
 | [`agent/worker`](internal/agent/worker/doc.go), [`agent/ipc`](internal/agent/ipc/doc.go) | a space's sandboxed data plane and its protocol |
-| [`agent/localapi`](internal/agent/localapi/doc.go) | the local API: socket, gates, limits |
+| [`agent/adapters/localapi`](internal/agent/adapters/localapi/doc.go) | the local API: socket, gates, limits |
 | [`agent/logring`](internal/agent/logring/doc.go) | the bounded in-memory log ring |
 | [`dataplane`](internal/dataplane/doc.go) | the engine: its ports, the overlay's MTU |
 | [`dataplane/tun`](internal/dataplane/tun/doc.go) | the overlay interface |
@@ -79,7 +79,7 @@ Each package's `doc.go` holds its mechanism; this table is the way in.
 | [`dataplane/dns`](internal/dataplane/dns/doc.go) | the resolver; pointing the OS at it |
 | [`dataplane/blobs`](internal/dataplane/blobs/doc.go), [`lists`](lists/doc.go) | lists and their distribution |
 | [`netmap`](netmap/doc.go) | the signed map |
-| [`keyfile`](keyfile/doc.go) | the key files: field names, typed values, writing them |
+| [`keyfile`](keyfile/doc.go) | the key files: field names, typed values, reading and writing them |
 | [`linksettings`](linksettings/doc.go) | what the map says about a `udp` or `reality` link: sizes, checks, the overlay's MTU |
 | [`join`](join/doc.go) | joining by a link: its text, the sealed join request, the server's answers, the join code |
 | `proto` | the buf module; `gen/` is generated |

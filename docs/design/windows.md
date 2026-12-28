@@ -130,7 +130,7 @@ After fixing or reinstalling: `sc.exe config thinkpol start= auto`, then `sc.exe
 
 ## Local API over a named pipe
 
-Built (TP-330): [`localapi`](../../internal/agent/localapi/doc.go), "On Windows".
+Built (TP-330): [`localapi`](../../internal/agent/adapters/localapi/doc.go), "On Windows".
 
 ## What the configuration revision changes
 

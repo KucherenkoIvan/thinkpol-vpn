@@ -16,7 +16,8 @@ import (
 	"github.com/KucherenkoIvan/go-kernel/grpckit"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/localapi"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/localapi"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/application/usecases"
 )
 
 func init() {
@@ -89,7 +90,10 @@ func runUp(ctx context.Context, e env, args []string) error {
 		return err
 	}
 	if cfg.APISocket != "" {
-		adapters = append(adapters, apiAdapter(cfg, logs, node))
+		adapters = append(adapters, apiAdapter(cfg, logs, localapi.Options{
+			Device: node.DeviceCommands, Join: &usecases.JoinCommands{Member: node.Member}, Quit: node.Quit,
+			Status: node.Status, Diagnose: node.Diagnose, HandInMap: node.HandInMap, WatchServers: node.WatchServers,
+		}))
 	}
 	return upEnded(cfg, app.RunWith(ctx, app.Options{Logger: logs.Logger}, adapters...))
 }
@@ -126,11 +130,10 @@ func upEnded(cfg agent.Config, err error) error {
 	return err
 }
 
-func apiAdapter(cfg agent.Config, logs agent.Logs, node localapi.Node) app.Adapter {
-	return localapi.Adapter(localapi.Options{
-		Socket: cfg.APISocket, Group: cfg.APIGroup, Node: node, Logs: logs.Ring,
-		Log: logs.With("component", "local API"), Version: resolveVersion(),
-	})
+func apiAdapter(cfg agent.Config, logs agent.Logs, o localapi.Options) app.Adapter {
+	o.Socket, o.Group, o.Version = cfg.APISocket, cfg.APIGroup, resolveVersion()
+	o.Logs, o.Log = logs.Ring, logs.With("component", "local API")
+	return localapi.Adapter(o)
 }
 
 // runNewcomer ends with agent.ErrJoined once the machine is in a space.
@@ -146,7 +149,10 @@ func runNewcomer(ctx context.Context, cfg agent.Config, logs agent.Logs, plat ag
 	if err != nil {
 		return err
 	}
-	return app.RunWith(ctx, app.Options{Logger: logs.Logger}, append(adapters, apiAdapter(cfg, logs, n))...)
+	return app.RunWith(ctx, app.Options{Logger: logs.Logger}, append(adapters, apiAdapter(cfg, logs, localapi.Options{
+		Device: &usecases.DeviceCommands{}, Join: n.JoinCommands, Quit: n.Quit,
+		Status: n.Status, Diagnose: n.Diagnose, HandInMap: n.HandInMap, WatchServers: n.WatchServers,
+	}))...)
 }
 
 func upConfig(name string, e env, args []string) (agent.Config, error) {

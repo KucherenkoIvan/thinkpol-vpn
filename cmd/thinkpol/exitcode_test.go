@@ -5,11 +5,17 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"path/filepath"
+	"regexp"
+	"strings"
 	"testing"
 
+	"github.com/KucherenkoIvan/go-kernel/ddd"
+
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/localapi"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/localapi"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/service"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/trusteddir"
 )
@@ -29,7 +35,7 @@ func TestExitCodeMapsEachFailure(t *testing.T) {
 		{errors.New("anything else"), exitFailure},
 		{wrap(errUsage), exitUsage},
 		{argsError{errors.New("a removed form")}, exitUsage},
-		{wrap(localapi.ErrUnknownSplitTunnel), exitUsage},
+		{wrap(&localapi.Refusal{Code: "unknown_split_tunnel"}), exitUsage},
 		{wrap(inputError{wrap(fs.ErrNotExist)}), exitNoInput},
 		{wrap(inputError{wrap(fs.ErrPermission)}), exitNoPerm},
 		{inputError{errors.New("not a regular file")}, exitFailure},
@@ -37,23 +43,23 @@ func TestExitCodeMapsEachFailure(t *testing.T) {
 		// something deep in it.
 		{wrap(fs.ErrNotExist), exitFailure},
 		{wrap(fs.ErrPermission), exitFailure},
-		{wrap(localapi.ErrServiceDown), exitUnavailable},
-		{wrap(localapi.ErrNotRunning), exitUnavailable},
+		{wrap(&localapi.Refusal{Code: localapi.ServiceDown}), exitUnavailable},
+		{wrap(&localapi.Refusal{Code: "not_running"}), exitUnavailable},
 		{wrap(agent.ErrAnotherAgent), exitTempFail},
 		{errors.Join(wrap(agent.ErrAnotherAgent), errors.New("printing failed")), exitTempFail},
-		{wrap(localapi.ErrMembershipUnknown), exitTempFail},
-		{wrap(localapi.ErrMembershipCheckFailed), exitFailure},
-		{wrap(localapi.ErrPermissionDenied), exitNoPerm},
-		{wrap(localapi.ErrRootOnly), exitNoPerm},
+		{wrap(&localapi.Refusal{Code: localapi.MembershipUnknown}), exitTempFail},
+		{wrap(&localapi.Refusal{Code: localapi.MembershipCheckFailed}), exitFailure},
+		{wrap(&localapi.Refusal{Code: localapi.PermissionDenied}), exitNoPerm},
+		{wrap(&localapi.Refusal{Code: localapi.RootOnly}), exitNoPerm},
 		{wrap(agent.ErrRollbackNeedsRoot), exitNoPerm},
 		{wrap(service.ErrNeedsRoot), exitNoPerm},
 		{&agent.ConfigError{Err: wrap(fs.ErrNotExist)}, exitConfig},
 		{inputError{&agent.ConfigError{Err: wrap(fs.ErrPermission)}}, exitConfig},
-		{wrap(localapi.ErrDNSUnprotected), exitFailure},
-		{wrap(localapi.ErrClosedOff), exitFailure},
-		{wrap(localapi.ErrSplitTunnelUnavailable), exitFailure},
-		{wrap(localapi.ErrStartFailed), exitFailure},
-		{wrap(localapi.ErrKillSwitchNotEnforced), exitFailure},
+		{wrap(&localapi.Refusal{Code: "dns_not_protected"}), exitFailure},
+		{wrap(&localapi.Refusal{Code: "closed_off"}), exitFailure},
+		{wrap(&localapi.Refusal{Code: "split_tunnel_unavailable"}), exitFailure},
+		{wrap(&localapi.Refusal{Code: "start_failed"}), exitFailure},
+		{wrap(&localapi.Refusal{Code: "kill_switch_not_enforced"}), exitFailure},
 		{wrap(service.ErrUpdateRunning), exitTempFail},
 		{wrap(trusteddir.ErrLocked), exitTempFail},
 		{wrap(service.ErrNotBack), exitUnavailable},
@@ -109,21 +115,43 @@ func TestTheNeedsRootErrorsAreOneType(t *testing.T) {
 	}
 }
 
-// Every refusal a local API client can meet has its exit code, and every
-// code there is a refusal: a new refusal without a row fails here
-// instead of exiting 1 unnoticed.
-func TestEveryRefusalHasAnExitCode(t *testing.T) {
-	known := map[string]bool{}
-	for _, r := range localapi.Refusals() {
-		known[r.Code()] = true
-		if _, ok := refusalExits[r.Code()]; !ok {
-			t.Errorf("refusal %s has no exit code in refusalExits", r.Code())
+// Every refusal a member can meet has its exit code and its sentence, with every detail that
+// it carries.
+func TestEveryRefusalIsSaid(t *testing.T) {
+	declared := map[string]bool{}
+	for _, file := range []string{"domain/errors.go", "adapters/localapi/errors.go"} {
+		src, err := os.ReadFile(filepath.Join("../../internal/agent", file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, code := range regexp.MustCompile(`"([a-z]+(_[a-z]+)+)"`).FindAllStringSubmatch(string(src), -1) {
+			declared[code[1]] = true
 		}
 	}
-	for code := range refusalExits {
-		if !known[code] {
-			t.Errorf("refusalExits has %s, which no refusal is", code)
+	for _, notTheAPIs := range []string{"connection_invalid_move", "other_nodes_section", "no_plugin", "bad_transport_name", "built_in_transport"} {
+		delete(declared, notTheAPIs)
+	}
+	if len(declared) != len(refusals) {
+		t.Errorf("%d codes declared, %d said", len(declared), len(refusals))
+	}
+	for code := range declared {
+		if text := said(&localapi.Refusal{Code: code}).Error(); refusals[code].exit == exitOK || text == "" || strings.Contains(text, code) {
+			t.Errorf("%s: exit %d, %q", code, refusals[code].exit, text)
 		}
+	}
+	for detail, err := range map[string]error{
+		"tun":          &domain.StartFailedError{Step: "tun"},
+		`set on "eth"`: &domain.DNSUnprotectedError{Causes: []string{`set on "eth"`}},
+		"apply_failed": &domain.KillSwitchNotEnforcedError{Reason: domain.KillSwitchApplyFailed},
+		"routes, dns":  &domain.HostNotRestoredError{Left: []string{"routes", "dns"}},
+	} {
+		text := said(wrap(&localapi.Refusal{Code: err.Error(), Details: ddd.DomainErrorDetails(err)})).Error()
+		if !strings.HasPrefix(text, "context: ") || !strings.Contains(text, detail) {
+			t.Errorf("%s: no %q in %q", err, detail, text)
+		}
+	}
+	if text := said(wrap(&localapi.Refusal{Code: "made_up"})).Error(); text != "context: refused: made_up" {
+		t.Errorf("a code from a newer service: %q", text)
 	}
 }
 
@@ -161,8 +189,8 @@ func TestCodeSuffix(t *testing.T) {
 		err  error
 		want string
 	}{
-		{wrap(localapi.ErrDNSUnprotected), " [dns_not_protected]"},
-		{wrap(localapi.Error{}), ""},
+		{wrap(&localapi.Refusal{Code: "dns_not_protected"}), " [dns_not_protected]"},
+		{wrap(&localapi.Refusal{}), ""},
 		{errors.New("no refusal"), ""},
 	} {
 		if got := codeSuffix(c.err); got != c.want {

@@ -133,7 +133,7 @@ func TestTheSupervisorsNodeChecksAWorkersMap(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			w := newMapWatcher(t, s, v2)
-			n := &Node{state: State{Trust: s.trust()}, watcher: w, logs: Logs{Logger: w.log}}
+			n := &Node{state: State{Trust: s.trust()}, watcher: w, common: common{logs: Logs{Logger: w.log}}}
 			if err := n.takeWorkersMap(tc.space, tc.envelope); (err != nil) != tc.ends {
 				t.Errorf("%v, want an error: %v", err, tc.ends)
 			}

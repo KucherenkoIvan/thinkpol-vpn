@@ -119,7 +119,7 @@ func TestAMachineInNoSpaceShowsItsPrograms(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := n.none.report.status().Plugins; !slices.Equal(got, []PluginStatus{{Transport: "pigeon"}}) {
+	if got := n.report.status().Plugins; !slices.Equal(got, []PluginStatus{{Transport: "pigeon"}}) {
 		t.Errorf("programs %+v", got)
 	}
 }

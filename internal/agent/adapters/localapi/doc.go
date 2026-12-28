@@ -19,12 +19,12 @@
 //     worker reports them); on a server, its workers, its uplink and its
 //     public listeners.
 //   - Connect and Disconnect, and Quit, which ends the service
-//     ([agent.Node.Quit]).
+//     ([usecases.DeviceCommands.Quit]).
 //   - ListSpaces: the enrolled spaces (one per node until a device enrolls
 //     in several, TP-049).
 //   - SetSplitTunnel, SetMode, SetExit, SetAddressRules and SetTransports:
-//     what goes into the tunnel, and by what ([agent.Node.SetMode],
-//     [agent.Node.SetAddressRules]).
+//     what goes into the tunnel, and by what ([usecases.DeviceCommands.SetMode],
+//     [usecases.DeviceCommands.SetAddressRules]).
 //   - TailLogs: the agent's in-memory log, its last lines and then, if
 //     asked, what follows.
 //   - Diagnose: a snapshot of what the node changed on the host and what
@@ -35,7 +35,7 @@
 //
 // Connect and Disconnect bring a device's data plane up and down while the
 // service keeps running and keeps following its space's maps
-// ([agent.Node.Connect]). Connect returns once the data plane is up, or
+// ([usecases.DeviceCommands.Connect]). Connect returns once the data plane is up, or
 // the step its start failed at; a device connected while its OS may
 // resolve names outside the node's resolver hears `dns_not_protected`.
 // `thinkpol up -connect=false` starts a device disconnected; under the
@@ -59,12 +59,11 @@
 // covers a kill switch in place that pf passes around on macOS, an
 // interface it skips, which the agent's log names). A toggle kept while
 // the kill switch is then not as meant is refused as
-// kill_switch_not_enforced:<reason> (the client's
-// [ErrKillSwitchNotEnforced]), so no client takes it for done. A node
+// kill_switch_not_enforced, with the reason, so no client takes it for done. A node
 // that isn't running takes them at its next start, refused as
 // not_running; a device that started on a map making it a server (mode
 // mismatch) stores them and leaves the host alone, refused as
-// kill_switch_not_enforced:not_applied. While the node routes the overlay
+// kill_switch_not_enforced (not_applied). While the node routes the overlay
 // alone a toggle is only stored, which is as meant. GetStatus shows the
 // toggles and whether the kill switch is in place as meant.
 //
@@ -155,13 +154,7 @@
 // retrying doesn't fix). A caller that hangs up during the lookup isn't refused:
 // it gets its context's end, logged at debug; when that end is the
 // caller's own deadline, grpckit also logs "rpc deadline exceeded" at
-// warn. Every refusal, the client's own service_down included, is a row
-// of errors.go's [refusals], with its wording, which the client's
-// dial-time refusal shares: [Error]'s code can't be set anywhere else, a
-// detail (`start_failed:<step>`) only rides on a listed code, and a test
-// fails on an Error built elsewhere. None of the wording points at the log,
-// which only root may read; both permission refusals begin with
-// "permission denied". Every refusal is logged with its method and code;
+// warn. Each is logged with its method and code;
 // one with credentials also has the caller's uid, the level the call
 // needed, the group it was checked against (if there is one) and how many
 // groups the kernel recorded (not which ones), plus, if the group was
@@ -217,7 +210,7 @@
 //
 // A split tunnel chosen through SetSplitTunnel is stored by the service in
 // preferences.pb, then handed to the engine (see
-// [agent.Node.SetSplitTunnel]). One the map can't build is kept
+// [usecases.DeviceCommands.SetSplitTunnel]). One the map can't build is kept
 // and enforced failing closed, and the API says so
 // (`split_tunnel_unavailable`, and the status). One whose layout fails is
 // kept and retried, refused by where the failure left the router
@@ -283,7 +276,7 @@
 //     its state, then its definition. The group gets it too, as any user may
 //     read it there;
 //   - `last_run`: what the previous run under a device's service left on
-//     its stderr ([agent.LastRun]: a panic's or a fatal error's trace, or
+//     its stderr ([domain.LastRun]: a panic's or a fatal error's trace, or
 //     the error it exited with), its head line by line, up to 64 KiB
 //     (`truncated` says there was more); empty after a clean stop and on a
 //     server. Root's, like the host parts: a panic's message may name a
@@ -430,11 +423,11 @@
 // them), addresses are the overlay's, links name their endpoint by
 // its index, and a server's listeners are shown without their addresses.
 // Failures are named from fixed
-// vocabularies: refusals are [Error] values (go-kernel ddd.DomainError
-// values that grpckit's interceptor sends by their code), and a failed
-// Connect names only its step (`start_failed:<step>`), the detail going to
+// vocabularies: refusals are the domain's errors, sent by their code and details
+// (grpckit), or [Refusal] values of this package, and a failed
+// Connect names only its step, the rest going to
 // the node's log. One refusal carries text the OS supplied: Connect's
-// `dns_not_protected:<causes>` (and the status's `health.dns_causes`)
+// `dns_not_protected` (and the status's `health.dns_causes`)
 // names the services or links and the match domains the OS's resolver
 // configuration holds, as the OS names them, never a server's address;
 // the group's members see it, as they see the status. A worker's last exit is shown as the supervisor recorded
@@ -442,6 +435,4 @@
 // sanitized before they leave ([agent.Sanitize]), and clients sanitize
 // every string they receive before showing it ([Client]): worker output
 // and anything else from the service is never trusted with a terminal.
-//
-//archcheck:ignore package-outside-layers until TP-405 moves it: it turns the status and what a member asks into the local API
 package localapi

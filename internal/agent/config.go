@@ -79,7 +79,7 @@ type Config struct {
 	// Programs are the paths of the transports that are programs of their own.
 	Programs map[string]string
 	// Allowed are the transports and switches config.json lists.
-	Allowed Allowed
+	Allowed domain.Allowed
 	// builtin: there is no config.json, and the machine is in no space yet, so
 	// it runs on the defaults until joining one writes it.
 	builtin bool

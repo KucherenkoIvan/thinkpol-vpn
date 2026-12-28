@@ -44,7 +44,7 @@ func TestTheSpacesKillSwitchHoldsUntilAMapTakesItBack(t *testing.T) {
 				b := startDevice(t, s, reg, connect, withKillSwitch(host, func(c *Config) { c.FailClosedAfterCrash = false }))
 				if connect {
 					shape = "connected"
-					b.tunnel(t, ConnectionRunning)
+					b.tunnel(t, domain.ConnectionRunning)
 				}
 				if host.rules() != nil {
 					t.Fatal("in place with nobody's word for it")
@@ -148,7 +148,7 @@ func TestADeviceFollowsTheSpacesDefaults(t *testing.T) {
 		_, reg := memoryRegistry(t)
 		startNode(t, reg, s.a, s.verified(t, 1))
 		b := startDevice(t, s, reg, true)
-		b.tunnel(t, ConnectionRunning)
+		b.tunnel(t, domain.ConnectionRunning)
 		timing := map[string]netmap.LinkTiming{memory.Name: {WakeupLimit: new(8 * time.Second), IdleCheck: &netmap.IdleCheck{Min: time.Minute, Max: time.Minute}}}
 		d := netmap.Defaults{AllowLocalNetwork: new(true), ConnectOnBoot: new(true), SplitTunnel: netmap.SplitTunnelOff, RedialInterval: new(time.Second), Links: timing}
 		b.maps <- s.buildDefaults(t, 2, d)

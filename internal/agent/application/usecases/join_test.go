@@ -62,6 +62,7 @@ func (n *newcomer) state() domain.JoinState {
 type joins struct{ *newcomer }
 
 func (n joins) Save(j *domain.Joining) error { n.saved = j.Record(); return nil }
+func (n joins) OutsideSpace() bool           { return !n.node }
 func (joins) StopJoin() error                { return nil }
 func (joins) Transports() []string           { return nil }
 
@@ -150,7 +151,7 @@ func TestOnceJoinedThereIsNoTurningBack(t *testing.T) {
 		if err := n.StopJoin(); !errors.Is(err, domain.ErrAlreadyInSpace) {
 			t.Errorf("stopped: %v", err)
 		}
-		if err := n.Quit(t.Context()); !errors.Is(err, ports.ErrNotRunning) {
+		if err := n.Quit(t.Context()); !errors.Is(err, domain.ErrNotRunning) {
 			t.Errorf("quit: %v", err)
 		}
 	})

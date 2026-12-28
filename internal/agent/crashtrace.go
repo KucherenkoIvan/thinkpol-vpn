@@ -15,10 +15,7 @@ import (
 // the agent's stderr (PRD S2's one exception; package crashtrace). A server's service names none.
 const CrashTraceFile = "crash-trace"
 
-type (
-	CrashTrace = usecases.CrashTraceCommands
-	LastRun    = domain.LastRun
-)
+type CrashTrace = usecases.CrashTraceCommands
 
 func CrashTracePath() string { return filepath.Join(DefaultDataDir, CrashTraceFile) }
 

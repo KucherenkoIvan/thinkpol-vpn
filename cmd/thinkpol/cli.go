@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/localapi"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/localapi"
 	localapiv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/localapi/v1"
 )
 
@@ -176,7 +176,7 @@ func run(ctx context.Context, e env, args []string) int {
 		case errors.Is(err, errUsage):
 			synopsis(e.stderr, c.path)
 		default:
-			_, _ = fmt.Fprintf(e.stderr, "thinkpol %s: %v%s\n", c.path, err, codeSuffix(err))
+			_, _ = fmt.Fprintf(e.stderr, "thinkpol %s: %v%s\n", c.path, said(err), codeSuffix(err))
 		}
 		return code
 	}
@@ -200,16 +200,6 @@ func run(ctx context.Context, e env, args []string) int {
 	_, _ = fmt.Fprintf(e.stderr, "thinkpol: unknown command %q\n\n", args[0])
 	listCommands(e.stderr, "")
 	return exitUsage
-}
-
-// codeSuffix is the local API's code for err, " [code]", for scripts to read
-// from stderr.
-func codeSuffix(err error) string {
-	var refusal localapi.Error
-	if !errors.As(err, &refusal) || refusal.Code() == "" {
-		return ""
-	}
-	return " [" + refusal.Code() + "]"
 }
 
 func isHelp(arg string) bool {

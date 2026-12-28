@@ -257,7 +257,7 @@ The deadline is three of WireGuard's initiations in a row, which it sends 5 s ap
 
 ### TP-167: exit codes and the setting shape
 
-Every command exits by BSD `sysexits.h` ([verdict](#exit-codes-f4)). One table maps what a command failed with to its code, first match first (`exitCodes`, then `refusalExits` for the local API's refusals by code, `cmd/thinkpol/exitcode.go`); a command returns an error, never a number. Only typed errors are matched, never an errno alone: a test fails if a local API refusal has no code there, and the refusals are one list in the localapi package (`Refusals`), outside which no refusal code can be built.
+Every command exits by BSD `sysexits.h` ([verdict](#exit-codes-f4)). One table maps what a command failed with to its code, first match first (`exitCodes` in `cmd/thinkpol/exitcode.go`, then `refusals` in `refusals.go` for the local API's by code); a command returns an error, never a number. Only typed errors are matched, never an errno alone: a test fails if a local API refusal has no row there.
 
 | Exit | When | What maps to it |
 |---|---|---|
@@ -281,7 +281,7 @@ Answered (implementer, open to the owner): `closed_off` is 1, not 78 (a server i
 
 ### TP-133: `diag` without a running agent
 
-When no agent answers, root's `diag` reads the host itself with the agent's own read-only readers and writes the same snapshot ([localapi's package doc](../../internal/agent/localapi/doc.go), "Without the agent"). The open questions, answered: the fallback is automatic (the crash it is for leaves no agent to ask for a flag's sake, and the snapshot says which it was); `agent` is `running`, `not_running`, `not_answering` or `restarted_during_read`, a new field with `status_unreadable`, schema still 2; exit 0 when no agent runs (the snapshot is all there is to take), 69 when one holds the socket and doesn't answer, a stopped one included, or one answers once the host was read (the snapshot is written, short of the agent's or no dead run's), 77 for anyone but root, 1 when the snapshot can't be written. Its fields: `agent` and `status_unreadable`, beside the reference's [`Diagnostics`](api-overview-reference.md#diagnostics).
+When no agent answers, root's `diag` reads the host itself with the agent's own read-only readers and writes the same snapshot ([localapi's package doc](../../internal/agent/adapters/localapi/doc.go), "Without the agent"). The open questions, answered: the fallback is automatic (the crash it is for leaves no agent to ask for a flag's sake, and the snapshot says which it was); `agent` is `running`, `not_running`, `not_answering` or `restarted_during_read`, a new field with `status_unreadable`, schema still 2; exit 0 when no agent runs (the snapshot is all there is to take), 69 when one holds the socket and doesn't answer, a stopped one included, or one answers once the host was read (the snapshot is written, short of the agent's or no dead run's), 77 for anyone but root, 1 when the snapshot can't be written. Its fields: `agent` and `status_unreadable`, beside the reference's [`Diagnostics`](api-overview-reference.md#diagnostics).
 
 ```
 $ thinkpol diag; echo $?      # as alice, no agent

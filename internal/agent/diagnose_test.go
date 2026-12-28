@@ -13,6 +13,7 @@ import (
 	"testing"
 	"testing/synctest"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/firewall"
@@ -101,7 +102,7 @@ func TestTheHostPartsAreRoots(t *testing.T) {
 			service: []string{"running"},
 		}
 		b := startDevice(t, s, reg, false, withInspector(insp))
-		b.tunnel(t, ConnectionStopped)
+		b.tunnel(t, domain.ConnectionStopped)
 		ctx := context.Background()
 
 		d := b.node.Diagnose(ctx, false)
@@ -131,20 +132,20 @@ func TestThePreviousRunsTraceShows(t *testing.T) {
 		_, reg := memoryRegistry(t)
 		startNode(t, reg, s.a, s.verified(t, 1))
 		b := startDevice(t, s, reg, false, withInspector(&inspected{}))
-		b.tunnel(t, ConnectionStopped)
+		b.tunnel(t, domain.ConnectionStopped)
 		ctx := context.Background()
 
 		if err := b.node.KeepLastRun(&CrashTrace{}); err != nil {
 			t.Fatal(err)
 		}
 		for _, root := range []bool{true, false} {
-			if d := b.node.Diagnose(ctx, root); d.LastRun != (LastRun{}) || d.Status.LastRunCrashed || b.node.Status().LastRunCrashed {
+			if d := b.node.Diagnose(ctx, root); d.LastRun != (domain.LastRun{}) || d.Status.LastRunCrashed || b.node.Status().LastRunCrashed {
 				t.Fatalf("a clean stop, root %v: %+v, crashed %v", root, d.LastRun, d.Status.LastRunCrashed)
 			}
 		}
 
 		trace := "panic: boom\n\ngoroutine 1 [running]:\n"
-		if err := b.node.KeepLastRun(&CrashTrace{LastRun: LastRun{Trace: trace, Truncated: true}}); err != nil {
+		if err := b.node.KeepLastRun(&CrashTrace{LastRun: domain.LastRun{Trace: trace, Truncated: true}}); err != nil {
 			t.Fatal(err)
 		}
 		if !b.node.Status().LastRunCrashed {
@@ -153,18 +154,18 @@ func TestThePreviousRunsTraceShows(t *testing.T) {
 		if d := b.node.Diagnose(ctx, true); d.LastRun.Trace != trace || !d.LastRun.Truncated || d.LastRun.Unreadable != "" || !d.Status.LastRunCrashed {
 			t.Fatalf("root: %+v", d.LastRun)
 		}
-		if d := b.node.Diagnose(ctx, false); d.LastRun != (LastRun{Unreadable: UnreadableRootOnly}) || !d.Status.LastRunCrashed {
+		if d := b.node.Diagnose(ctx, false); d.LastRun != (domain.LastRun{Unreadable: UnreadableRootOnly}) || !d.Status.LastRunCrashed {
 			t.Fatalf("not root: %+v", d.LastRun)
 		}
 
 		// A trace that wasn't read isn't a crash, and why is root's too.
-		if err := b.node.KeepLastRun(&CrashTrace{LastRun: LastRun{Unreadable: "hard-linked"}}); err != nil {
+		if err := b.node.KeepLastRun(&CrashTrace{LastRun: domain.LastRun{Unreadable: "hard-linked"}}); err != nil {
 			t.Fatal(err)
 		}
 		if st := b.node.Status(); st.LastRunCrashed || !st.LastRunUnreadable {
 			t.Fatalf("an unread trace: %+v", st)
 		}
-		if d := b.node.Diagnose(ctx, false); d.LastRun != (LastRun{Unreadable: UnreadableRootOnly}) {
+		if d := b.node.Diagnose(ctx, false); d.LastRun != (domain.LastRun{Unreadable: UnreadableRootOnly}) {
 			t.Fatalf("not root: %+v", d.LastRun)
 		}
 		if d := b.node.Diagnose(ctx, true); d.LastRun.Unreadable != "hard-linked" {
@@ -194,12 +195,12 @@ func TestDiagnoseReadsTheTUNTheDataPlaneRuns(t *testing.T) {
 
 		// Disconnected: no TUN to read, and the snapshot says so rather than
 		// showing an empty one.
-		b.tunnel(t, ConnectionStopped)
+		b.tunnel(t, domain.ConnectionStopped)
 		d := b.node.Diagnose(ctx, true)
 		if d.TUN.Unreadable != UnreadableNoTUN || d.TUN.Name != "" || len(insp.names()) != 0 {
 			t.Fatalf("disconnected: TUN %+v, inspector asked for %q", d.TUN, insp.names())
 		}
-		if d.Status.Connection != ConnectionStopped || d.Status.Space != s.id {
+		if d.Status.Connection != domain.ConnectionStopped || d.Status.Space != s.id {
 			t.Fatalf("disconnected: status %+v", d.Status)
 		}
 		if d.LastApply.Unreadable != UnreadableNoApply || len(d.LastApply.Trace.Steps) != 0 {
@@ -209,9 +210,9 @@ func TestDiagnoseReadsTheTUNTheDataPlaneRuns(t *testing.T) {
 		if err := b.node.Connect(ctx); err != nil {
 			t.Fatal(err)
 		}
-		b.tunnel(t, ConnectionRunning)
+		b.tunnel(t, domain.ConnectionRunning)
 		d = b.node.Diagnose(ctx, true)
-		if d.Status.Connection != ConnectionRunning || d.Status.DataPlane == nil {
+		if d.Status.Connection != domain.ConnectionRunning || d.Status.DataPlane == nil {
 			t.Fatalf("connected: status %+v", d.Status)
 		}
 		asked := insp.names()
@@ -245,7 +246,7 @@ func TestDiagnosticsHoldNoSecret(t *testing.T) {
 		startNode(t, reg, s.a, s.verified(t, 1))
 		insp := &inspected{report: netcfg.InterfaceReport{MTU: 1328, Up: true}}
 		b := startDevice(t, s, reg, true, withInspector(insp))
-		b.tunnel(t, ConnectionRunning)
+		b.tunnel(t, domain.ConnectionRunning)
 		d := b.node.Diagnose(context.Background(), true)
 		if d.Status.DataPlane == nil || d.TUN.Name == "" {
 			t.Fatalf("the snapshot holds no data plane to look in: %+v", d)

@@ -17,7 +17,7 @@ branch: ""
 
 ## Scope
 - Today `inspectGuardCheck` (internal/dataplane/firewall/inspect_darwin.go, TP-129's branch) sets `PFReport.GuardCheck` from `hooked()`, which reads only the main ruleset. TP-129's `checkBypass` walks the anchors called above the hook (`anchorWalk`) and finds passes there, so the guard is not enforced while the snapshot says "hooked", with only the anchor lines in `MainRules` as evidence.
-- Report the walk's findings: each `bypass` (`why`, and `rule` with where pf holds it), or the walk's read error. Add a field to `routetable.PFReport` and to `DiagPfGuardCheck` in proto/thinkpol/localapi/v1/localapi.proto (`make proto`), map it in internal/agent/localapi/diagnose.go, and render it in `thinkpol diag`.
+- Report the walk's findings: each `bypass` (`why`, and `rule` with where pf holds it), or the walk's read error. Add a field to `routetable.PFReport` and to `DiagPfGuardCheck` in proto/thinkpol/localapi/v1/localapi.proto (`make proto`), map it in internal/agent/adapters/localapi/diagnose.go, and render it in `thinkpol diag`.
 - Decide whether `GuardCheck` keeps `hooked()`'s verdict (the main ruleset alone) or says "bypassed" when the walk finds one; the field's comment and the proto comment say which.
 - Inspect must not cost more than the guard's own check: the same walk, the same 16-anchor bound.
 

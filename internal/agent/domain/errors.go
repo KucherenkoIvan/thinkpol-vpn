@@ -1,6 +1,10 @@
 package domain
 
-import "github.com/KucherenkoIvan/go-kernel/ddd"
+import (
+	"strings"
+
+	"github.com/KucherenkoIvan/go-kernel/ddd"
+)
 
 // InvalidMoveError is a bug in what drives the connection.
 type InvalidMoveError struct {
@@ -27,8 +31,57 @@ func (e *OtherNodesSectionError) ErrorDetails() map[string]string {
 	return map[string]string{"section": e.Section, "node": e.Node}
 }
 
-// RefusedError is a choice, a join or a plugin that isn't to be had, with nothing to say but which
-// rule refuses it.
+// StartFailedError: the data plane didn't start. What failed at the step is for the node's
+// own log.
+type StartFailedError struct {
+	ddd.DomainError
+	Step string
+}
+
+func (e *StartFailedError) Error() string { return "start_failed" }
+
+func (e *StartFailedError) ErrorDetails() map[string]string { return map[string]string{"step": e.Step} }
+
+// DNSUnprotectedError: the device is up, but its OS may resolve names outside the tunnel.
+// The causes are for people.
+type DNSUnprotectedError struct {
+	ddd.DomainError
+	Causes []string
+}
+
+func (e *DNSUnprotectedError) Error() string { return "dns_not_protected" }
+
+func (e *DNSUnprotectedError) ErrorDetails() map[string]string {
+	// They hold names that the OS was given, in any bytes.
+	return map[string]string{"causes": strings.ToValidUTF8(strings.Join(e.Causes, "; "), "\uFFFD")}
+}
+
+// KillSwitchNotEnforcedError: what was chosen is stored and acted on, but the kill switch
+// isn't as meant, and the node tries again.
+type KillSwitchNotEnforcedError struct {
+	ddd.DomainError
+	Reason KillSwitchError
+}
+
+func (e *KillSwitchNotEnforcedError) Error() string { return "kill_switch_not_enforced" }
+
+func (e *KillSwitchNotEnforcedError) ErrorDetails() map[string]string {
+	return map[string]string{"reason": string(e.Reason)}
+}
+
+// HostNotRestoredError has what of the node is left on the host, by name.
+type HostNotRestoredError struct {
+	ddd.DomainError
+	Left []string
+}
+
+func (e *HostNotRestoredError) Error() string { return "host_not_restored" }
+
+func (e *HostNotRestoredError) ErrorDetails() map[string]string {
+	return map[string]string{"left": strings.Join(e.Left, ", ")}
+}
+
+// RefusedError is what a member can't have, or not as asked, with nothing to say but why.
 type RefusedError struct {
 	ddd.DomainError
 	code string
@@ -38,8 +91,24 @@ func (e *RefusedError) Error() string { return e.code }
 
 var (
 	// ErrClosedOff: a server always serves its space, and has nothing for a member to choose.
-	ErrClosedOff          = &RefusedError{code: "closed_off"}
+	ErrClosedOff = &RefusedError{code: "closed_off"}
+	// ErrNoSpace: the machine is in no space yet.
+	ErrNoSpace = &RefusedError{code: "no_space"}
+	// ErrNotRunning: the node has ended. What was chosen is stored for its next start.
+	ErrNotRunning = &RefusedError{code: "not_running"}
+
 	ErrUnknownSplitTunnel = &RefusedError{code: "unknown_split_tunnel"}
+	// ErrSplitTunnelUnavailable: the space's map can't build it (no chain, or no domestic
+	// list). It is kept, and enforced failing closed.
+	ErrSplitTunnelUnavailable = &RefusedError{code: "split_tunnel_unavailable"}
+	// ErrSplitTunnelNotEnforced is a choice whose layout failed before the router took it:
+	// the router keeps the one it had until a retry lays the new one out.
+	ErrSplitTunnelNotEnforced = &RefusedError{code: "split_tunnel_not_enforced"}
+	// ErrSplitTunnelIncomplete is a choice the router enforces, the rest of whose layout (an
+	// exit node's device, the OS routing table) failed and is retried.
+	ErrSplitTunnelIncomplete = &RefusedError{code: "split_tunnel_incomplete"}
+
+	ErrUnknownMode = &RefusedError{code: "unknown_mode"}
 	// ErrNoExit: the space sends the device's internet traffic nowhere, so there is
 	// nothing to take all of it to.
 	ErrNoExit           = &RefusedError{code: "no_exit"}
@@ -56,10 +125,14 @@ var (
 
 	ErrNotJoining     = &RefusedError{code: "not_joining"}
 	ErrAlreadyInSpace = &RefusedError{code: "already_in_space"}
-	ErrBadJoinName    = &RefusedError{code: "bad_join_name"}
+	ErrBadLink        = &RefusedError{code: "bad_link"}
+	ErrNothingAsked   = &RefusedError{code: "nothing_asked"} // neither LAN nor tunnel
+	ErrBadJoinName    = &RefusedError{code: "bad_name"}
 	// ErrConfigDiffers: config.json lacks the link's transport.
 	ErrConfigDiffers = &RefusedError{code: "config_differs"}
 
 	// ErrMapRefused is a map the node can't use, whoever handed it over.
 	ErrMapRefused = &RefusedError{code: "map_refused"}
+	// ErrMapNotNewer: an older map than the node's, or another of its version.
+	ErrMapNotNewer = &RefusedError{code: "map_not_newer"}
 )

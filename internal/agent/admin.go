@@ -10,7 +10,7 @@ import (
 )
 
 // HandInMap takes a map as one a peer handed over (checked, saved, and found by the
-// watcher), and returns its version. netmap.ErrNotNewer and [ErrMapRefused] are
+// watcher), and returns its version. [domain.ErrMapNotNewer] and [domain.ErrMapRefused] are
 // refusals; the map the node has is none.
 func (n *Node) HandInMap(envelope []byte) (uint64, error) {
 	m, err := n.watcher.take(envelope)
@@ -27,6 +27,9 @@ func (n *Node) WatchServers(ctx context.Context, servers []netmap.NodeID, got fu
 	if n.closedOff() {
 		return domain.ErrClosedOff
 	}
+	if len(servers) == 0 {
+		return domain.ErrUnknownNode
+	}
 	known := map[netmap.NodeID]bool{}
 	if section, err := domain.OpenSection(n.watcher.current(), n.state.Keys.Map, n.state.Keys.ID); err == nil {
 		for _, p := range section.Peers {
@@ -35,7 +38,7 @@ func (n *Node) WatchServers(ctx context.Context, servers []netmap.NodeID, got fu
 	}
 	for _, id := range servers {
 		if !known[id] {
-			return ErrUnknownNode
+			return domain.ErrUnknownNode
 		}
 	}
 	ctx, cancel := context.WithCancelCause(ctx)

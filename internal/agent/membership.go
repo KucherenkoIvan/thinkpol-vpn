@@ -3,66 +3,9 @@ package agent
 import (
 	"log/slog"
 
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/application/ports"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/application/usecases"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
-)
-
-// The domain's, as the local API and the CLI see them.
-type (
-	ConnectionState = domain.ConnectionState
-	Rejected        = domain.Rejected
-	Allowed         = domain.Allowed
-	TransportChoice = domain.TransportChoice
-
-	KillSwitchStatus           = domain.KillSwitchStatus
-	KillSwitchError            = domain.KillSwitchError
-	KillSwitchNotEnforcedError = usecases.KillSwitchNotEnforcedError
-	HostNotRestoredError       = ports.HostNotRestoredError
-
-	JoinRequest  = domain.JoinRequest
-	JoinState    = domain.JoinState
-	JoinProgress = domain.JoinProgress
-)
-
-const (
-	ConnectionStopped  = domain.ConnectionStopped
-	ConnectionStarting = domain.ConnectionStarting
-	ConnectionRunning  = domain.ConnectionRunning
-	ConnectionRemoved  = domain.ConnectionRemoved
-	ConnectionRetrying = domain.ConnectionRetrying
-	ConnectionServing  = domain.ConnectionServing
-
-	KillSwitchApplyFailed  = domain.KillSwitchApplyFailed
-	KillSwitchRemoveFailed = domain.KillSwitchRemoveFailed
-	KillSwitchUnsupported  = domain.KillSwitchUnsupported
-	KillSwitchNotApplied   = domain.KillSwitchNotApplied
-
-	JoinConnecting = domain.JoinConnecting
-	JoinWaiting    = domain.JoinWaiting
-	JoinApproved   = domain.JoinApproved
-	JoinJoined     = domain.JoinJoined
-	JoinUsed       = domain.JoinUsed
-	JoinDeclined   = domain.JoinDeclined
-	JoinEnded      = domain.JoinEnded
-)
-
-var (
-	ErrNoExit           = domain.ErrNoExit
-	ErrUnknownExit      = domain.ErrUnknownExit
-	ErrUnknownNode      = domain.ErrUnknownNode
-	ErrUnknownTransport = domain.ErrUnknownTransport
-	ErrFallbackOnly     = domain.ErrFallbackOnly
-	ErrAlreadyInSpace   = domain.ErrAlreadyInSpace
-	ErrBadJoinName      = domain.ErrBadJoinName
-	ErrConfigDiffers    = domain.ErrConfigDiffers
-
-	ErrKillSwitchNotEnforced  = usecases.ErrKillSwitchNotEnforced
-	ErrDNSUnprotected         = ports.ErrDNSUnprotected
-	ErrSplitTunnelNotEnforced = ports.ErrSplitTunnelNotEnforced
-	ErrSplitTunnelIncomplete  = ports.ErrSplitTunnelIncomplete
 )
 
 const (
@@ -72,13 +15,13 @@ const (
 		`it carries nothing; put "mode": "tunnel" or "lan" in place of "isolation" in config.json and restart`
 )
 
-func newMembership(m *netmap.Map, keys NodeKeys, closedOff bool, allowed Allowed) (*domain.Membership, error) {
+func newMembership(m *netmap.Map, keys NodeKeys, closedOff bool, allowed domain.Allowed) (*domain.Membership, error) {
 	return domain.NewMembership(m, keys.Map, keys.ID, closedOff, narrowTo(allowed))
 }
 
-func narrowTo(a Allowed) domain.Narrow {
+func narrowTo(a domain.Allowed) domain.Narrow {
 	built := buildTransports()
-	return func(s netmap.Section) (netmap.Section, []Rejected) {
+	return func(s netmap.Section) (netmap.Section, []domain.Rejected) {
 		return a.Narrow(s, func(name string) bool {
 			t, _ := built.Get(name)
 			_, alone := t.(transport.SelfListening)

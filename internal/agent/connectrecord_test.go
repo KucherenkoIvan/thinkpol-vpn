@@ -49,7 +49,7 @@ func TestARestartInTheSameBootKeepsTheLastConnectRequest(t *testing.T) {
 
 		// Installed as a service: connect-on-boot off. The member connects.
 		b := startDevice(t, s, reg, true, service("boot-1", "off"))
-		b.tunnel(t, ConnectionStopped)
+		b.tunnel(t, domain.ConnectionStopped)
 		if err := b.node.Connect(ctx); err != nil {
 			t.Fatal(err)
 		}
@@ -57,7 +57,7 @@ func TestARestartInTheSameBootKeepsTheLastConnectRequest(t *testing.T) {
 
 		// Restarted in the same boot: connected again, though configured off.
 		b = startDevice(t, s, reg, false, service("boot-1", "off"))
-		b.tunnel(t, ConnectionRunning)
+		b.tunnel(t, domain.ConnectionRunning)
 		if err := b.node.Disconnect(ctx); err != nil {
 			t.Fatal(err)
 		}
@@ -65,35 +65,35 @@ func TestARestartInTheSameBootKeepsTheLastConnectRequest(t *testing.T) {
 
 		// An explicit disconnect isn't undone by connect-on-boot turned on.
 		b = startDevice(t, s, reg, true, service("boot-1", "on"))
-		b.tunnel(t, ConnectionStopped)
+		b.tunnel(t, domain.ConnectionStopped)
 		restart(b)
 
 		// Run by hand: -connect decides, and nothing is recorded (the
 		// service's start below still finds the disconnect).
 		b = startDevice(t, s, reg, true, service("boot-1", ""))
-		b.tunnel(t, ConnectionRunning)
+		b.tunnel(t, domain.ConnectionRunning)
 		if err := b.node.Connect(ctx); err != nil {
 			t.Fatal(err)
 		}
 		restart(b)
 		b = startDevice(t, s, reg, true, service("boot-1", "on"))
-		b.tunnel(t, ConnectionStopped)
+		b.tunnel(t, domain.ConnectionStopped)
 		restart(b)
 
 		// The next boot starts as connect-on-boot says, and its first start
 		// records that: a restart in the boot keeps it, whatever
 		// connect-on-boot says by then.
 		b = startDevice(t, s, reg, false, service("boot-2", "on"))
-		b.tunnel(t, ConnectionRunning)
+		b.tunnel(t, domain.ConnectionRunning)
 		restart(b)
 		b = startDevice(t, s, reg, true, service("boot-2", "off"))
-		b.tunnel(t, ConnectionRunning)
+		b.tunnel(t, domain.ConnectionRunning)
 		restart(b)
 		b = startDevice(t, s, reg, true, service("boot-3", "off"))
-		b.tunnel(t, ConnectionStopped)
+		b.tunnel(t, domain.ConnectionStopped)
 		restart(b)
 		b = startDevice(t, s, reg, false, service("boot-3", "on"))
-		b.tunnel(t, ConnectionStopped)
+		b.tunnel(t, domain.ConnectionStopped)
 	})
 }
 
@@ -109,13 +109,13 @@ func TestAFailedConnectIsRecordedDown(t *testing.T) {
 			c.Service = true
 			p.ConnectRecord = rec
 		}})
-		b.tunnel(t, ConnectionStopped)
+		b.tunnel(t, domain.ConnectionStopped)
 		b.failTUN <- struct{}{}
-		var se *StartError
+		var se *domain.StartFailedError
 		if err := b.node.Connect(context.Background()); !errors.As(err, &se) {
 			t.Fatalf("got %v, want a StartError", err)
 		}
-		b.tunnel(t, ConnectionStopped)
+		b.tunnel(t, domain.ConnectionStopped)
 		if c, ok, _ := rec.Load(); !ok || c {
 			t.Fatalf("after a failed Connect the record says connect %v (recorded %v)", c, ok)
 		}
@@ -199,7 +199,7 @@ func TestConnectOnBootIsTheDevicesToggle(t *testing.T) {
 		// No preferences: off. Turned on, it is stored and shown, and this
 		// boot's device stays as it is.
 		b := startDevice(t, s, reg, true, service("boot-1"))
-		b.tunnel(t, ConnectionStopped)
+		b.tunnel(t, domain.ConnectionStopped)
 		if b.node.Status().ConnectOnBoot {
 			t.Fatal("connect-on-boot on without preferences")
 		}
@@ -209,22 +209,22 @@ func TestConnectOnBootIsTheDevicesToggle(t *testing.T) {
 		if !b.node.Status().ConnectOnBoot {
 			t.Fatal("the status doesn't show connect-on-boot on")
 		}
-		b.tunnel(t, ConnectionStopped)
+		b.tunnel(t, domain.ConnectionStopped)
 		restart(b)
 		b = startDevice(t, s, reg, true, service("boot-1"))
-		b.tunnel(t, ConnectionStopped) // the same boot: as it was left
+		b.tunnel(t, domain.ConnectionStopped) // the same boot: as it was left
 
 		// The next boot connects; turned off, the one after stays down.
 		restart(b)
 		b = startDevice(t, s, reg, false, service("boot-2"))
-		b.tunnel(t, ConnectionRunning)
+		b.tunnel(t, domain.ConnectionRunning)
 		if err := b.node.SetConnectOnBoot(false); err != nil {
 			t.Fatal(err)
 		}
-		b.tunnel(t, ConnectionRunning)
+		b.tunnel(t, domain.ConnectionRunning)
 		restart(b)
 		b = startDevice(t, s, reg, true, service("boot-3"))
-		b.tunnel(t, ConnectionStopped)
+		b.tunnel(t, domain.ConnectionStopped)
 		if b.node.Status().ConnectOnBoot {
 			t.Fatal("connect-on-boot still on")
 		}
