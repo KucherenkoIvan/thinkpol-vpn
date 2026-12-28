@@ -1,6 +1,7 @@
 package router
 
 import (
+	"encoding/binary"
 	"fmt"
 	"net/netip"
 	"slices"
@@ -33,6 +34,12 @@ type Table struct {
 	// Forward egresses also write packets for destinations outside the
 	// overlay to the TUN: the node is its space's exit.
 	Forward []*Egress
+	// ExitOnly are the addresses of the peers that only go out through this node. Between
+	// them and a Local address pass connections to NodePort alone, to this node only while
+	// Listens says that thinkpol has the port at that address: another program may.
+	ExitOnly []netip.Addr
+	NodePort uint16
+	Listens  func(netip.Addr) bool
 	// ReflectLocal writes packets read from the TUN for a Local address
 	// back into it. macOS routes its own address on a point-to-point utun
 	// into the utun, so without this the node's processes never reach a
@@ -52,6 +59,9 @@ type compiled struct {
 	overlay, peers, rules lpm
 	local                 map[netip.Addr]bool
 	forward               map[*Egress]bool
+	exitOnly              map[netip.Addr]bool
+	nodePort              uint16
+	listens               func(netip.Addr) bool
 	reflect, localOnly    bool
 	way                   func() (*Egress, bool)
 }
@@ -64,9 +74,43 @@ func (c *compiled) sendsFrom(src netip.Addr) bool {
 	return src.Is4() || !src.IsLinkLocalUnicast()
 }
 
+// keepsApart: the packet is between the node itself and a peer that only goes out through
+// it, and is neither to thinkpol's port nor an answer from there.
+func (c *compiled) keepsApart(src, dst netip.Addr, p []byte) bool {
+	in, out := c.exitOnly[src] && c.local[dst], c.exitOnly[dst] && c.local[src]
+	if !in && !out {
+		return false
+	}
+	from, to, opens, ok := tcpPorts(p)
+	asks := to == c.nodePort && (out || c.listens != nil && c.listens(dst))
+	return !ok || !asks && (from != c.nodePort || opens)
+}
+
+// tcpPorts is not ok for what isn't TCP, and for a fragment. opens: it answers nothing, as
+// a connection's first packet.
+func tcpPorts(p []byte) (from, to uint16, opens, ok bool) {
+	const tcp, ack = 6, 0x10
+	head, protocol := 40, p[6]
+	if p[0]>>4 == 4 {
+		if binary.BigEndian.Uint16(p[6:])&0x3fff != 0 {
+			return 0, 0, false, false
+		}
+		head, protocol = int(p[0]&15)*4, p[9]
+	}
+	if protocol != tcp || len(p) < head+20 {
+		return 0, 0, false, false
+	}
+	t := p[head:]
+	return binary.BigEndian.Uint16(t), binary.BigEndian.Uint16(t[2:]), t[13]&ack == 0, true
+}
+
 // delivers never takes an IPv4-mapped address outside the overlay: no
 // network routes one.
-func (c *compiled) delivers(e *Egress, dst netip.Addr) bool {
+func (c *compiled) delivers(e *Egress, p []byte) bool {
+	src, dst, ok := addresses(p)
+	if !ok || c.keepsApart(src, dst, p) {
+		return false
+	}
 	if c.local[dst] {
 		return true
 	}
@@ -78,7 +122,7 @@ func (c *compiled) delivers(e *Egress, dst netip.Addr) bool {
 }
 
 func (r *Router) compile(t Table) (*compiled, error) {
-	c := &compiled{local: make(map[netip.Addr]bool, len(t.Local)), forward: make(map[*Egress]bool, len(t.Forward)), reflect: t.ReflectLocal, localOnly: t.LocalSourcesOnly, way: t.Way}
+	c := &compiled{local: make(map[netip.Addr]bool, len(t.Local)), forward: make(map[*Egress]bool, len(t.Forward)), exitOnly: make(map[netip.Addr]bool, len(t.ExitOnly)), nodePort: t.NodePort, listens: t.Listens, reflect: t.ReflectLocal, localOnly: t.LocalSourcesOnly, way: t.Way}
 	for _, e := range t.Forward {
 		if e == nil || e.r != r {
 			return nil, fmt.Errorf("router: forwarding egress of another router")
@@ -90,6 +134,9 @@ func (r *Router) compile(t Table) (*compiled, error) {
 			return nil, fmt.Errorf("router: local address %s", a)
 		}
 		c.local[a] = true
+	}
+	for _, a := range t.ExitOnly {
+		c.exitOnly[a] = true
 	}
 	for _, p := range t.Overlay {
 		if err := c.overlay.add(p, nil); err != nil {

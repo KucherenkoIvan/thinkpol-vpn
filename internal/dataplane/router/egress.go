@@ -164,7 +164,7 @@ func (e *Egress) Write(bufs [][]byte, offset int) (int, error) {
 	c := e.r.table.Load()
 	out := bufs
 	for i, b := range bufs {
-		if dst, ok := destination(b[offset:]); !ok || !c.delivers(e, dst) {
+		if !c.delivers(e, b[offset:]) {
 			out = e.keepDelivered(bufs[:i], bufs[i:], offset, c)
 			break
 		}
@@ -199,7 +199,7 @@ func (e *Egress) keepDelivered(kept, rest [][]byte, offset int, c *compiled) [][
 	out := make([][]byte, len(kept), len(kept)+len(rest))
 	copy(out, kept)
 	for _, b := range rest {
-		if dst, ok := destination(b[offset:]); ok && c.delivers(e, dst) {
+		if c.delivers(e, b[offset:]) {
 			out = append(out, b)
 			continue
 		}

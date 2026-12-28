@@ -7,8 +7,10 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"net/netip"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -37,6 +39,7 @@ func (s *Service) listenLoop(ctx context.Context) {
 	defer func() {
 		retry.Stop()
 		ls.closeAll()
+		s.listening.Store(nil)
 		active.closeAll()
 		conns.Wait()
 	}()
@@ -49,6 +52,8 @@ func (s *Service) listenLoop(ctx context.Context) {
 		}
 		ls.prune(want, p.Interface, now)
 		next := ls.openWanted(want, p.Interface, now)
+		open := slices.Collect(maps.Keys(ls.open))
+		s.listening.Store(&open)
 		if !next.IsZero() {
 			retry.Reset(time.Until(next))
 		}
@@ -60,6 +65,13 @@ func (s *Service) listenLoop(ctx context.Context) {
 		case <-ended:
 		}
 	}
+}
+
+// Listens is whether the service has its port at one of the node's overlay addresses. Any
+// goroutine may ask, for each packet.
+func (s *Service) Listens(a netip.Addr) bool {
+	open := s.listening.Load()
+	return open != nil && slices.Contains(*open, netip.AddrPortFrom(a, Port))
 }
 
 // close marks l closed first, so its end isn't taken for a failure.

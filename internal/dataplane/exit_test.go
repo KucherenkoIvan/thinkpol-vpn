@@ -81,3 +81,50 @@ func exitServer(s *node, egress bool) {
 	n := &s.section.Node
 	n.Ingress, n.Egress = true, egress
 }
+
+// The map says who only comes for the exit, and the next map says otherwise, on engines that
+// run: the mark holds from the moment it comes, in a section too that can't run here.
+func TestAPeerThatOnlyComesForTheExitReachesItOnceTheyTalk(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		net := memory.NewNetwork(memory.Datagram)
+		a, s, b := m0()
+		exitServer(s, true)
+		for _, nd := range []*node{s, a, b} {
+			nd.start(t, net)
+		}
+		reach := func(when string, want bool) {
+			t.Helper()
+			for _, dst := range []netip.Addr{s.v4, s.v6} {
+				if got := tryPing(a, dst, time.Second); got != want {
+					t.Errorf("%s: device-a reaches %s: %v, want %v", when, dst, got, want)
+				}
+			}
+			for _, dst := range []netip.Addr{a.v4, a.v6} {
+				if got := tryPing(s, dst, time.Second); got != want {
+					t.Errorf("%s: the exit reaches %s: %v, want %v", when, dst, got, want)
+				}
+			}
+			ping(t, b, s.v4)
+			ping(t, a, b.v4) // through the exit's machine, to somebody else
+		}
+		mark := func(on bool) { s.section.Peers[0].ExitOnly = on }
+		reach("they talk", true)
+		mark(true)
+		s.apply(t)
+		reach("only for the exit", false)
+		mark(false)
+		s.apply(t)
+		reach("they talk again", true)
+
+		mark(true)
+		whole := s.section.Node.MaxOverlayMTU
+		s.section.Node.MaxOverlayMTU = 1
+		if err := s.engine.Apply(t.Context(), s.section); err == nil {
+			t.Fatal("the section ran")
+		}
+		reach("in a section that can't run", false)
+		s.section.Node.MaxOverlayMTU = whole
+		s.apply(t)
+		reach("in the same section, whole", false)
+	})
+}

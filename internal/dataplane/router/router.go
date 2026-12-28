@@ -52,9 +52,9 @@ type Counters struct {
 	Routed     uint64
 	Delivered  uint64 // a failed write counts none
 	Forwarded  uint64 // of Delivered, for the internet (Table.Forward)
-	NotLocal   uint64 // decrypted for a destination not the node's own
+	NotLocal   uint64 // decrypted for a destination not the node's own, or not the peer's (Table.ExitOnly)
 	NoRoute    uint64 // no route, an overlay address no peer has, or a closed egress
-	Blocked    uint64 // routed by a route without an egress
+	Blocked    uint64 // routed by a route without an egress, or for a peer of Table.ExitOnly
 	Direct     uint64 // routed by a Direct route
 	Malformed  uint64
 	TooLarge   uint64 // longer than MaxPacket, or than the WireGuard device's buffer
@@ -231,6 +231,10 @@ func (r *Router) route(buf []byte) {
 		} else {
 			r.c.reflected.Add(1)
 		}
+		return
+	}
+	if c.keepsApart(src, dst, p) {
+		r.c.blocked.Add(1)
 		return
 	}
 	var e *Egress

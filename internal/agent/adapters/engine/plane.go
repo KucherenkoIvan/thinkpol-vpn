@@ -364,6 +364,7 @@ func (r *Plane) engineConfig(p startPorts, resolver dataplane.Resolver) dataplan
 		// The current map's lists once held, the previous version until then.
 		cfg.Blobs = func(ref netmap.BlobRef) ([]byte, bool) { return b.Get(ref.SHA256) }
 		cfg.StandIn = b.Latest
+		cfg.Listens = b.Listens
 	}
 	return cfg
 }

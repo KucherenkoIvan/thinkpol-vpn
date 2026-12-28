@@ -97,6 +97,10 @@ type Peer struct {
 	// Sleeps: the peer may, as a phone does, so it is left alone while there is no
 	// traffic with it. One that lets others in doesn't.
 	Sleeps bool
+	// ExitOnly: the peer goes out to the internet through this node, and the two don't
+	// talk. Between it and this node's own addresses pass only thinkpol's own questions and
+	// names for the exit's resolver.
+	ExitOnly bool
 	// Name is a DNS label: a node is named only to those that have it as a peer.
 	Name string
 }
@@ -552,6 +556,9 @@ func (s *Section) validatePeers(adjacent map[NodeID]bool) error {
 		if p.WireGuardKey.IsZero() {
 			return fmt.Errorf("peer %v: WireGuard key is zero", p.ID)
 		}
+		if p.ExitOnly && !n.Egress {
+			return fmt.Errorf("peer %v: comes for the exit of a node with egress off", p.ID)
+		}
 		if len(p.Addresses) == 0 {
 			return fmt.Errorf("peer %v: no addresses", p.ID)
 		}
@@ -702,7 +709,7 @@ func sectionToProto(s *Section, h *Header) *netmapv1.Section {
 	}
 	for _, p := range s.Peers {
 		pp := &netmapv1.Peer{Id: idBytes(p.ID), WireguardPublicKey: p.WireGuardKey[:], Name: p.Name,
-			Fastest: presence[netmapv1.Fastest](p.Fastest), Follow: presence[netmapv1.Follow](p.Follow), Sleeps: presence[netmapv1.Sleeps](p.Sleeps)}
+			Fastest: presence[netmapv1.Fastest](p.Fastest), Follow: presence[netmapv1.Follow](p.Follow), Sleeps: presence[netmapv1.Sleeps](p.Sleeps), ExitOnly: presence[netmapv1.ExitOnly](p.ExitOnly)}
 		for _, a := range p.Addresses {
 			pp.Addresses = append(pp.Addresses, addrString(a))
 		}
@@ -833,7 +840,7 @@ func peersFromProto(pbs []*netmapv1.Peer) ([]Peer, error) {
 	var peers []Peer
 	var err error
 	for _, pp := range pbs {
-		p := Peer{Name: pp.GetName(), Fastest: pp.GetFastest() != nil, Follow: pp.GetFollow() != nil, Sleeps: pp.GetSleeps() != nil}
+		p := Peer{Name: pp.GetName(), Fastest: pp.GetFastest() != nil, Follow: pp.GetFollow() != nil, Sleeps: pp.GetSleeps() != nil, ExitOnly: pp.GetExitOnly() != nil}
 		if p.ID, err = toArray[NodeID]("peer id", pp.GetId()); err != nil {
 			return nil, err
 		}

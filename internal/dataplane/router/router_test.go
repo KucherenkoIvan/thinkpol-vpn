@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/netip"
 	"os"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -702,4 +703,115 @@ func TestForeignSourcesNeverReachWireGuard(t *testing.T) {
 			}
 		}
 	})
+}
+
+// Between the node and a peer that only comes for its exit passes thinkpol's own port alone,
+// to the node only while thinkpol listens there; what is forwarded and every other peer pass
+// as ever.
+func TestAPeerThatOnlyComesForTheExitGetsNothingElse(t *testing.T) {
+	const port = 4717
+	r, ch := newRouter(t)
+	overlay := egress(t, r, "overlay")
+	sent := reads(overlay)
+	var listens atomic.Bool
+	table := router.Table{
+		Overlay:  []netip.Prefix{prefix("100.64.0.0/10"), prefix("fd00:1::/48")},
+		Local:    []netip.Addr{addr("100.64.0.1"), addr("fd00:1::1")},
+		Peers:    []router.Route{{Prefix: prefix("100.64.0.2/31"), Egress: overlay}, {Prefix: prefix("fd00:1::2/127"), Egress: overlay}},
+		Forward:  []*router.Egress{overlay},
+		ExitOnly: []netip.Addr{addr("100.64.0.2"), addr("fd00:1::2")},
+		NodePort: port,
+		Listens:  func(a netip.Addr) bool { return listens.Load() && (a == addr("100.64.0.1") || a == addr("fd00:1::1")) },
+	}
+	set := func(table router.Table) {
+		t.Helper()
+		if err := r.SetTable(table); err != nil {
+			t.Fatal(err)
+		}
+	}
+	set(table)
+	// arrives is whether what a peer sent reaches the TUN, leaves whether what the node sent
+	// goes to the peers: a ping that passes comes after each.
+	arrives := func(p []byte) bool {
+		t.Helper()
+		mark := packettest.Echo(addr("100.64.0.3"), addr("100.64.0.1"), 9, 9, nil)
+		go func() {
+			_, _ = overlay.Write([][]byte{append(make([]byte, 16), p...), append(make([]byte, 16), mark...)}, 16)
+		}()
+		first := <-ch.Inbound
+		if bytes.Equal(first, mark) {
+			return false
+		}
+		<-ch.Inbound
+		return bytes.Equal(first, p)
+	}
+	leaves := func(p []byte) bool {
+		t.Helper()
+		mark := packettest.Echo(addr("100.64.0.1"), addr("100.64.0.3"), 9, 9, nil)
+		ch.Outbound <- p
+		ch.Outbound <- mark
+		first := <-sent
+		if bytes.Equal(first, mark) {
+			return false
+		}
+		<-sent
+		return bytes.Equal(first, p)
+	}
+	at := func(a string, port uint16) netip.AddrPort { return netip.AddrPortFrom(addr(a), port) }
+	fragment := func(p []byte) []byte { // the first of several
+		p = bytes.Clone(p)
+		p[6] |= 0x20
+		return p
+	}
+	for _, f := range []struct{ node, exitOnly, talks, internet string }{
+		{"100.64.0.1", "100.64.0.2", "100.64.0.3", "192.0.2.1"},
+		{"fd00:1::1", "fd00:1::2", "fd00:1::3", "2001:db8::1"},
+	} {
+		in := func(from, to uint16, flags byte) []byte {
+			return packettest.TCPSegment(at(f.exitOnly, from), at(f.node, to), flags)
+		}
+		out := func(from, to uint16, flags byte) []byte {
+			return packettest.TCPSegment(at(f.node, from), at(f.exitOnly, to), flags)
+		}
+		for _, on := range []bool{false, true} {
+			listens.Store(on)
+			for _, tc := range []struct {
+				what   string
+				packet []byte
+				passes func([]byte) bool
+				want   bool
+			}{
+				{"a ping in", ping(f.exitOnly, f.node), arrives, false},
+				{"UDP in", packettest.UDPDatagram(at(f.exitOnly, port), at(f.node, port), nil), arrives, false},
+				{"TCP in to a program", in(40000, 22, packettest.SYN), arrives, false},
+				{"TCP in to a program from thinkpol's port", in(port, 22, packettest.SYN), arrives, false},
+				{"TCP in to thinkpol's port", in(40000, port, packettest.SYN), arrives, on},
+				{"an answer in from thinkpol's port", in(port, 40000, packettest.SYN|packettest.ACK), arrives, true},
+				{"to the internet", ping(f.exitOnly, f.internet), arrives, true},
+				{"a ping in from one that talks", ping(f.talks, f.node), arrives, true},
+				{"a ping out", ping(f.node, f.exitOnly), leaves, false},
+				{"UDP out", packettest.UDPDatagram(at(f.node, port), at(f.exitOnly, port), nil), leaves, false},
+				{"TCP out to a program", out(40000, 22, packettest.SYN), leaves, false},
+				{"a program's answer", out(22, 40000, packettest.SYN|packettest.ACK), leaves, false},
+				{"TCP out to thinkpol's port", out(40000, port, packettest.SYN), leaves, true},
+				{"an answer out from thinkpol's port", out(port, 40000, packettest.SYN|packettest.ACK), leaves, true},
+				{"a ping out to one that talks", ping(f.node, f.talks), leaves, true},
+			} {
+				if got := tc.passes(tc.packet); got != tc.want {
+					t.Errorf("%s, %s, thinkpol listens %v: passes %v, want %v", f.node, tc.what, on, got, tc.want)
+				}
+			}
+		}
+	}
+	if arrives(fragment(packettest.TCPSegment(at("100.64.0.2", 40000), at("100.64.0.1", port), packettest.SYN))) {
+		t.Error("a fragment passed")
+	}
+	if c := r.Counters(); c.NotLocal == 0 || c.Blocked == 0 {
+		t.Errorf("counters %+v", c)
+	}
+	table.ExitOnly = nil
+	set(table)
+	if !arrives(ping("100.64.0.2", "100.64.0.1")) || !leaves(ping("100.64.0.1", "100.64.0.2")) {
+		t.Error("the peer that talks now doesn't reach the node, or the node it")
+	}
 }

@@ -813,3 +813,27 @@ func TestAPeerDroppedFromThePlanIsServedNoMore(t *testing.T) {
 		}
 	})
 }
+
+// Listens follows the listeners: nothing before the port is open, nor once the plan or the
+// service has let it go.
+func TestListensWhileThePortIsOpen(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		tn := blobstest.New()
+		n := startNode(t, tn, 1, newMemStore(), fast)
+		if n.Listens(n.addr) {
+			t.Error("listens without a plan")
+		}
+		p := n.plan(nil)
+		n.Update(p)
+		soon(t, "listens", func() bool { return n.Listens(n.addr) && !n.Listens(overlay(2)) })
+		p.Listen = nil
+		n.Update(p)
+		soon(t, "stopped", func() bool { return !n.Listens(n.addr) })
+		n.Update(n.plan(nil))
+		soon(t, "listens again", func() bool { return n.Listens(n.addr) })
+		n.stop()
+		if n.Listens(n.addr) {
+			t.Error("listens after the service ended")
+		}
+	})
+}
