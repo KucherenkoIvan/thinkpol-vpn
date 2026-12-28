@@ -19,6 +19,7 @@ import (
 
 	"github.com/KucherenkoIvan/go-kernel/grpckit"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/apisocket"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
 	localapiv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/localapi/v1"
 )
@@ -37,18 +38,18 @@ type Client struct {
 // On Unix the client doesn't authenticate the server: the socket's directory is the
 // trust anchor. The checks in Listen (ownDir, checkParent) are all that keeps
 // another process from posing as the service at the default path; they must stay
-// exact. A path given by hand is trusted as given. On Windows dialSocket checks the
+// exact. A path given by hand is trusted as given. On Windows apisocket checks the
 // pipe's owner.
 func Dial(path string) (*Client, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	probe, err := dialSocket(ctx, path)
+	probe, err := apisocket.Dial(ctx, path)
 	if err != nil {
 		return nil, dialError(path, err)
 	}
 	_ = probe.Close()
 	conn, err := grpckit.Connect("passthrough:///localhost", grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) {
-		return dialSocket(ctx, path)
+		return apisocket.Dial(ctx, path)
 	}))
 	if err != nil {
 		return nil, err

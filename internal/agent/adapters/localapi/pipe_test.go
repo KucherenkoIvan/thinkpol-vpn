@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strconv"
 	"testing"
+
+	"github.com/KucherenkoIvan/thinkpol-vpn/apisocket"
 )
 
 func TestPolicy(t *testing.T) {
@@ -51,12 +53,12 @@ func TestWhoGetsThroughThePipe(t *testing.T) {
 		rights uint64
 		access Access
 	}{
-		{"the service", system, []tokenGroup{{sidAdministrators, 0xe}, {"S-1-1-0", on}}, full, AccessAdmin},
-		{"an elevated administrator", person, with(tokenGroup{sidAdministrators, 0xf}), full, AccessAdmin},
-		{"a member", person, with(tokenGroup{thinkpol, on}), pipeClientRights, AccessControl},
-		{"an administrator's ordinary terminal", person, with(tokenGroup{sidAdministrators, denyOnly}), 0, AccessNone},
-		{"the same, enabled and deny-only", person, with(tokenGroup{sidAdministrators, denyOnly | on}), 0, AccessNone},
-		{"the same, a member", person, with(tokenGroup{sidAdministrators, denyOnly}, tokenGroup{thinkpol, on}), pipeClientRights, AccessControl},
+		{"the service", system, []tokenGroup{{apisocket.Administrators, 0xe}, {"S-1-1-0", on}}, full, AccessAdmin},
+		{"an elevated administrator", person, with(tokenGroup{apisocket.Administrators, 0xf}), full, AccessAdmin},
+		{"a member", person, with(tokenGroup{thinkpol, on}), apisocket.PipeClientRights, AccessControl},
+		{"an administrator's ordinary terminal", person, with(tokenGroup{apisocket.Administrators, denyOnly}), 0, AccessNone},
+		{"the same, enabled and deny-only", person, with(tokenGroup{apisocket.Administrators, denyOnly | on}), 0, AccessNone},
+		{"the same, a member", person, with(tokenGroup{apisocket.Administrators, denyOnly}, tokenGroup{thinkpol, on}), apisocket.PipeClientRights, AccessControl},
 		{"a member with the group disabled", person, with(tokenGroup{thinkpol, 0}), 0, AccessNone},
 		{"someone outside the group", person, ordinary, 0, AccessNone},
 		{"a remote logon", person, []tokenGroup{{"S-1-1-0", on}, {"S-1-5-2", on}, {"S-1-5-11", on}, {users, on}}, 0, AccessNone},
@@ -87,7 +89,7 @@ func TestWhoGetsThroughThePipe(t *testing.T) {
 			}
 		})
 	}
-	if pipeClientRights&0x4 != 0 {
+	if apisocket.PipeClientRights&0x4 != 0 {
 		t.Error("the group may create instances of the pipe: any member could pose as the service")
 	}
 }
@@ -109,7 +111,7 @@ func rightsOf(t *testing.T, sddl string, c Caller) uint64 {
 	var rights uint64
 	for _, e := range allowEntry.FindAllStringSubmatch(m[1], -1) {
 		mask, sid := e[1], e[2]
-		if long, ok := map[string]string{"SY": "S-1-5-18", "BA": sidAdministrators}[sid]; ok {
+		if long, ok := map[string]string{"SY": "S-1-5-18", "BA": apisocket.Administrators}[sid]; ok {
 			sid = long
 		}
 		if mask == "FA" {

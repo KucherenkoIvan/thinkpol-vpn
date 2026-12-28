@@ -81,6 +81,7 @@ Approved by the owner on 2026-12-27; TP-408 builds it. A space begins in the adm
 - **The recovery key is shown once,** to save or to print, and the app doesn't keep it. There is no going on without one of the two: nobody comes back for it later.
 - **The computer the app runs on is the first node** and joins without a link: the admin sits at it, so there is nobody to compare a code with. The local API gets two calls for that, "make keys and tell me the public ones" and "this is your first map". Whoever may use them could join by a link before.
 - **The first Publish goes to this computer last,** once every machine set up over SSH has the map: from then on the computer's traffic may go nowhere but through them, `ssh` included.
+- **It needs no server** (TP-428). Its first map may have this computer alone, which then takes no tunnel, as nothing would carry it. Others join at this computer once it has ingress in a map, its own `config.json` allows that, and the space's STUN servers and Nostr relays are on; the app makes no link before, and says what is missing.
 
 ## A machine set up over SSH
 

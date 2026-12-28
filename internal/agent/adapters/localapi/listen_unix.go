@@ -3,7 +3,6 @@
 package localapi
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -161,10 +160,6 @@ func removeStale(path string) error {
 	default:
 		return fmt.Errorf("%s: probing the socket left there: %w", path, err)
 	}
-}
-
-func dialSocket(ctx context.Context, path string) (net.Conn, error) {
-	return (&net.Dialer{}).DialContext(ctx, "unix", path)
 }
 
 // findGroup takes a group's name or gid.
