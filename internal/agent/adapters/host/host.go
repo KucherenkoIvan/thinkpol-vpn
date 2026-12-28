@@ -64,6 +64,8 @@ type Device struct {
 // Stack is a TCP/IP stack of the node's own.
 type Stack struct {
 	dns.Net
+	// Sites are kept apart by the TUN, whichever resolver is running.
+	Sites *dns.Sites
 	// Resolver is where the OS asks for names, in place of the node's own addresses.
 	Resolver netip.Addr
 	// Search is told the space's zones before the route table's first Enforce: an Android

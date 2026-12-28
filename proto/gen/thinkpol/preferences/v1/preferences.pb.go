@@ -441,8 +441,10 @@ func (x *AddressRules) GetRules() []*AddressRule {
 type AddressRule struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Canonical text form.
-	Prefix        string        `protobuf:"bytes,1,opt,name=prefix,proto3" json:"prefix,omitempty"`
-	Action        AddressAction `protobuf:"varint,2,opt,name=action,proto3,enum=thinkpol.preferences.v1.AddressAction" json:"action,omitempty"`
+	Prefix string        `protobuf:"bytes,1,opt,name=prefix,proto3" json:"prefix,omitempty"`
+	Action AddressAction `protobuf:"varint,2,opt,name=action,proto3,enum=thinkpol.preferences.v1.AddressAction" json:"action,omitempty"`
+	// Instead of a prefix: a domain suffix, in ASCII.
+	Name          string `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -491,6 +493,13 @@ func (x *AddressRule) GetAction() AddressAction {
 	return AddressAction_ADDRESS_ACTION_UNSPECIFIED
 }
 
+func (x *AddressRule) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
 var File_thinkpol_preferences_v1_preferences_proto protoreflect.FileDescriptor
 
 const file_thinkpol_preferences_v1_preferences_proto_rawDesc = "" +
@@ -523,10 +532,11 @@ const file_thinkpol_preferences_v1_preferences_proto_rawDesc = "" +
 	"\x03off\x18\x01 \x01(\bR\x03off\x12\x14\n" +
 	"\x05order\x18\x02 \x03(\tR\x05order\"J\n" +
 	"\fAddressRules\x12:\n" +
-	"\x05rules\x18\x01 \x03(\v2$.thinkpol.preferences.v1.AddressRuleR\x05rules\"e\n" +
+	"\x05rules\x18\x01 \x03(\v2$.thinkpol.preferences.v1.AddressRuleR\x05rules\"y\n" +
 	"\vAddressRule\x12\x16\n" +
 	"\x06prefix\x18\x01 \x01(\tR\x06prefix\x12>\n" +
-	"\x06action\x18\x02 \x01(\x0e2&.thinkpol.preferences.v1.AddressActionR\x06action*V\n" +
+	"\x06action\x18\x02 \x01(\x0e2&.thinkpol.preferences.v1.AddressActionR\x06action\x12\x12\n" +
+	"\x04name\x18\x03 \x01(\tR\x04name*V\n" +
 	"\n" +
 	"RouteScope\x12\x1b\n" +
 	"\x17ROUTE_SCOPE_UNSPECIFIED\x10\x00\x12\x16\n" +

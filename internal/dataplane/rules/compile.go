@@ -19,6 +19,9 @@ type Options struct {
 	// Chain reports whether a chain can carry traffic; rules sending traffic
 	// to one that can't block it. Nil: every chain can.
 	Chain func(name string) bool
+	// Sites is whether [Table.Way] is asked for each connection to a site, so that a rule
+	// for a name decides more than its lookup.
+	Sites bool
 }
 
 // Reason is why a rule isn't enforced as written; it quotes nothing from the
@@ -74,10 +77,13 @@ type Table struct {
 	overlay    *lists.Set
 	direct     *lists.Set
 	skipped    []Skip
+	// ahead has, for the rules by name, the addresses that the rules before each decide,
+	// by its index in the list.
+	ahead map[int]*lists.Set
 }
 
 func Compile(entries []Entry, o Options) *Table {
-	t := &Table{overlay: setOf(o.Overlay)}
+	t := &Table{overlay: setOf(o.Overlay), ahead: map[int]*lists.Set{}}
 	p := newPartition(t.overlay)
 	t.claimRules(entries, o, p)
 	rest := netmap.Block
@@ -91,7 +97,7 @@ func Compile(entries []Entry, o Options) *Table {
 	// fewer routes than the partition itself: the rest of the world around a
 	// country's list fragments into many times its prefixes.
 	for _, a := range p.actions {
-		if a.Kind == netmap.ActionChain {
+		if a.Kind == netmap.ActionChain && !slices.Contains(t.chains, a.Chain) {
 			t.chains = append(t.chains, a.Chain)
 		}
 	}
@@ -154,9 +160,10 @@ func (p *partition) build() (map[netmap.Action]*lists.Set, [2]map[netmap.Action]
 }
 
 func (t *Table) claimRules(entries []Entry, o Options, p *partition) {
-	unknown := false // a rule that isn't direct and whose addresses aren't known came first
-	var byName []int // skips of name rules that don't go direct, not yet followed by a direct rule
-	for _, e := range entries {
+	unknown := false      // a rule that isn't direct and whose addresses aren't known came first
+	unknownSites := false // the same of a geosite rule, for the rules by name
+	var byName []int      // skips of name rules that don't go direct, not yet followed by a direct rule
+	for i, e := range entries {
 		r := e.Rule
 		skip := func(reason Reason) {
 			t.skipped = append(t.skipped, Skip{Origin: e.Origin, Index: e.Index, Reason: reason})
@@ -166,6 +173,20 @@ func (t *Table) claimRules(entries []Entry, o Options, p *partition) {
 			skip(ReasonNoChain)
 		}
 		if r.Match.Kind.ByName() {
+			off := r.Action == netmap.Direct && (unknown || unknownSites)
+			if !off {
+				t.ahead[i] = p.claimed
+			}
+			if o.Sites && r.Match.Kind != netmap.MatchGeoSite {
+				switch {
+				case off:
+					skip(ReasonAfterUnknown)
+				case r.Action.Kind == netmap.ActionChain && !noChain && !slices.Contains(t.chains, r.Action.Chain):
+					t.chains = append(t.chains, r.Action.Chain)
+				}
+				continue
+			}
+			unknownSites = unknownSites || r.Action.Kind != netmap.ActionDirect
 			if r.Action.Kind != netmap.ActionDirect {
 				byName = append(byName, len(t.skipped))
 			}
@@ -337,13 +358,27 @@ func (t *Table) Lookup(a netip.Addr) (netmap.Action, bool) {
 	return netmap.Action{}, false
 }
 
+// Way is where a connection to a goes that is for the site called name: to what the first
+// rule says that matches either. names is of the same list as t.
+func (t *Table) Way(names *Names, name string, a netip.Addr) netmap.Action {
+	if r := names.first(name); r.index != names.rest.index {
+		if ahead, ok := t.ahead[r.index]; ok && !ahead.Contains(a) {
+			return r.action
+		}
+	}
+	if action, ok := t.Lookup(a); ok {
+		return action
+	}
+	return netmap.Block
+}
+
 func (t *Table) Direct() *lists.Set { return t.direct }
 
 // Background is the action of each family's /0 route (IPv4, IPv6), the zero
 // Action for a family with none.
 func (t *Table) Background() [2]netmap.Action { return t.background }
 
-// Chains lists only the chains some destination goes through.
+// Chains lists only the chains some destination goes through, or some site.
 func (t *Table) Chains() []string { return t.chains }
 
 func (t *Table) Skipped() []Skip { return t.skipped }

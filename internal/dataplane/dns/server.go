@@ -32,6 +32,8 @@ type Route struct {
 	Kind RouteKind
 	// Via is the exit node's overlay address, for RouteTunnel.
 	Via netip.Addr
+	// ByName: a rule for the name itself decided.
+	ByName bool
 }
 
 type Config struct {
@@ -67,6 +69,8 @@ type Options struct {
 	TunnelControl func(network, address string, c syscall.RawConn) error
 	// Net zero is the OS's sockets, with TunnelControl.
 	Net Net
+	// Sites, if set, has the addresses to answer for names whose Route is ByName.
+	Sites *Sites
 	// Port is the port to serve on; 0 is Port.
 	Port uint16
 	// TunnelPort is the port exit nodes' resolvers are asked at; 0 is Port.
