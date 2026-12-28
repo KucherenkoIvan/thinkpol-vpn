@@ -46,3 +46,4 @@ In the lab, a machine that downloads something through its first space accepts a
 - 2026-12-28 created in backlog
 - 2026-12-28 backlog → in-progress — owner: agent-tp-426, branch: tp-426-spaces
 - 2026-12-28 the owner changed the decision on join links: a machine leaves its space as its member accepts the link, not once the admin approved
+- 2026-12-28 in-progress → review — "Done when" passes in the lab, twice: to a space with a server the kill switch holds over every step; to one of home computers alone the machine joins in mode `lan`, so there it holds but for the time in that space ("Won't handle"). A review found that a status read could stop the service of a machine in no space for good: fixed. Not verified: a real phone, macOS and Windows by hand
