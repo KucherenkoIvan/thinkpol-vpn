@@ -69,7 +69,6 @@ func serveSpace(log *slog.Logger, base DataPlane) worker.Serve {
 		go followCounters(ctx, s, &counters)
 
 		go answerReports(ctx, s, base.report, log)
-		go ways.ListenWhileMissing(ctx)
 		go followPrograms(ctx, s.Programs, attachedPrograms{reg}, log)
 
 		dp := workerDataPlane(base, first, log, seeds, s.HandMap, ways)

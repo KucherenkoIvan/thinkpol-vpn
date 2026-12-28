@@ -66,7 +66,7 @@ var (
 )
 
 const (
-	needsIsolationMsg = `the map has this node relay, let traffic out or listen, which only a node that runs closed off does: ` +
+	needsIsolationMsg = `the map has this node let traffic out, listen, or relay with LAN and tunnel off, which only a node that runs closed off does: ` +
 		`it carries nothing; put "isolation" in place of "mode" in config.json and restart`
 	needsModeMsg = `the map turns on LAN or tunnel for this node, which one that runs closed off doesn't do: ` +
 		`it carries nothing; put "mode": "tunnel" or "lan" in place of "isolation" in config.json and restart`

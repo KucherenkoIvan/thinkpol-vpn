@@ -366,9 +366,7 @@ func (l *listener) awaitAgain(in *inbound, from transport.Identity, r remembered
 	if ok {
 		ctx, cancel := context.WithTimeout(in.s.ctx, min(rememberFor, rememberFor-time.Since(r.Gone)))
 		defer cancel()
-		if !l.t.o.Quiet {
-			go l.keepOpen(ctx, in, r.Far)
-		}
+		go l.keepOpen(ctx, in, r.Far)
 		if link, _, err := in.udp.Accept(ctx); err == nil {
 			return link.(udpLink), nil
 		}
@@ -387,7 +385,7 @@ func (l *listener) awaitAgain(in *inbound, from transport.Identity, r remembered
 }
 
 func (l *listener) keepOpen(ctx context.Context, in *inbound, far netip.AddrPort) {
-	for ctx.Err() == nil {
+	for ctx.Err() == nil && !l.t.o.Quiet() {
 		_ = in.s.WriteBatch([][]byte{l.t.udp.Unasked(in.secret)}, net.UDPAddrFromAddrPort(far))
 		select {
 		case <-ctx.Done():

@@ -43,9 +43,8 @@ type Status struct {
 	// NoEndpoint: the map gives a node that doesn't run closed off links, and none of them has an endpoint
 	// left to dial.
 	NoEndpoint bool
-	// onlyP2P are the neighbors with no other link: a way that doesn't open is no
-	// problem.
-	onlyP2P []path.NodeID
+	// spare are the neighbors whose link may be down without a problem.
+	spare []netmap.NodeID
 	// sleepers are the peers that may sleep. The links to them open with traffic,
 	// so the data plane's neighbors have them only while they are up. A node that runs
 	// closed off has none.
@@ -259,7 +258,7 @@ func (p *report) lastRunTrace() LastRun {
 // statusWith takes the engine's status if it was read already (nil: read it now).
 func (p *report) statusWith(dp *dataplane.Status) Status {
 	s := Status{Isolation: p.isolation, Space: p.space, MapVersion: p.version, MapsRefused: p.mapsRefused, Removed: p.removed, IsolationMismatch: p.mismatch, Rejected: p.rejected, Plugins: p.allPlugins(), NoEndpoint: p.noEndpoint, Retrying: p.retrying, Listeners: p.listeners, DNSUpstreamsRefused: p.dnsUpstreamsRefused,
-		LastRunCrashed: p.lastRun.Crashed(), LastRunUnreadable: p.lastRun.Unreadable != "", SpaceName: p.section.SpaceName, onlyP2P: onlyP2PPeers(p.transports.Dialed(p.section).Links)}
+		LastRunCrashed: p.lastRun.Crashed(), LastRunUnreadable: p.lastRun.Unreadable != "", SpaceName: p.section.SpaceName, spare: domain.SpareNeighbors(p.transports.Dialed(p.section))}
 	shown, section := p.chosen, p.inUse()
 	s.Connection, s.Sources = p.conn, p.sources
 	if p.closedOff() {
@@ -650,7 +649,7 @@ func (s Status) dataPlaneProblems(add func(HealthLevel, Problem)) {
 		switch {
 		case n.Up:
 			up++
-		case !slices.Contains(s.onlyP2P, n.Node):
+		case !slices.Contains(s.spare, netmap.NodeID(n.Node)):
 			down++
 		}
 	}
@@ -730,13 +729,4 @@ func routeTableProblems(rt dataplane.RouteTableStatus, add func(HealthLevel, Pro
 	default:
 		add(HealthDegraded, ProblemGuard)
 	}
-}
-
-func onlyP2PPeers(links []netmap.Link) (out []path.NodeID) {
-	for _, l := range links {
-		if domain.OnlyP2P(l) {
-			out = append(out, path.NodeID(l.Peer))
-		}
-	}
-	return out
 }

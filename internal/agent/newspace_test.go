@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/folder"
@@ -92,6 +93,25 @@ func TestASpaceBeginsOnAMachine(t *testing.T) {
 		}
 		if after := contentsOf(t, m.cfg); !bytes.Equal(before, after) {
 			t.Error("a refusal changed the machine's files")
+		}
+	})
+}
+
+// The first map asks the machine to let others in and relay, and nobody said in its
+// config.json that it may.
+func TestAFirstMapMakesNoMachineServe(t *testing.T) {
+	inJoinBubble(t, func(t *testing.T, s *joinSpace, m *joinMachine) {
+		m.start()
+		s.makeKeys(m)
+		s.envelope = s.buildEditing(t, s.version, s.b, func(b *netmap.Section) { b.Node.Ingress, b.Node.Relay = true, true })
+		if _, err := m.n.HandInFirstMap(s.trustFile(), s.envelope); err != nil {
+			t.Fatal(err)
+		}
+		st := m.joined(s).Status()
+		for _, name := range []string{"ingress", "relay"} {
+			if !slices.Contains(st.Rejected, Rejected{What: name, Why: domain.SwitchNotAllowed}) {
+				t.Errorf("rejected %v, without %s", st.Rejected, name)
+			}
 		}
 	})
 }

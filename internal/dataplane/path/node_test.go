@@ -40,6 +40,9 @@ func TestRelayDelivers(t *testing.T) {
 		if r.Forwarded != 2 || r.Delivered != 0 || r.NoRoute != 0 || r.Spoofed != 0 {
 			t.Fatalf("relay counters %+v, want 2 forwarded and nothing else", r)
 		}
+		if n := len("hello B") + len("hello A"); r.ForwardedBytes < uint64(n) {
+			t.Fatalf("the relay counts %d bytes, fewer than the two hold", r.ForwardedBytes)
+		}
 		if c := f.node("B").Counters(); c.Delivered != 1 || c.Sent != 1 {
 			t.Fatalf("B's counters %+v, want 1 delivered and 1 sent", c)
 		}

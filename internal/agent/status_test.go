@@ -545,9 +545,9 @@ func TestHealth(t *testing.T) {
 		{"one down", Status{Connection: ConnectionRunning, DataPlane: &dataplane.Status{Neighbors: []path.NeighborStatus{up, down},
 			LastApplyError: dataplane.StepRouter, Skipped: []dataplane.Skip{{}}}},
 			Health{HealthDegraded, []Problem{ProblemApplyFailed, ProblemNeighborDown, ProblemSkipped}}},
-		{"a p2p link not open", Status{Connection: ConnectionRunning, onlyP2P: []path.NodeID{{7}}, DataPlane: &dataplane.Status{
+		{"a p2p link not open", Status{Connection: ConnectionRunning, spare: []netmap.NodeID{{7}}, DataPlane: &dataplane.Status{
 			Neighbors: []path.NeighborStatus{up, {Node: path.NodeID{7}}}}}, Health{}},
-		{"a p2p link alone open", Status{Connection: ConnectionRunning, onlyP2P: []path.NodeID{{7}}, DataPlane: &dataplane.Status{
+		{"a p2p link alone open", Status{Connection: ConnectionRunning, spare: []netmap.NodeID{{7}}, DataPlane: &dataplane.Status{
 			Neighbors: []path.NeighborStatus{down, {Node: path.NodeID{7}, Up: true}}}}, Health{HealthDegraded, []Problem{ProblemNeighborDown}}},
 		{"route table not enforced", Status{Connection: ConnectionRunning, DataPlane: &dataplane.Status{
 			RouteTable: dataplane.RouteTableStatus{Error: dataplane.RouteTableReapplyFailed, Routes: 9}}},

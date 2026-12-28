@@ -112,7 +112,7 @@ func readResponseHeader(conn net.Conn, ref netmap.BlobRef, offset uint64) error 
 	}
 	switch status(st[0]) {
 	case statusOK:
-	case statusNotHere:
+	case statusNotHere, statusBadRequest: // the latter from a node at home, which hands on no lists
 		return errNotHere
 	case statusBusy:
 		return errBusy

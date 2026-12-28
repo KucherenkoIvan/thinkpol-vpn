@@ -18,7 +18,7 @@ import (
 // (homes), with the relay between them gone.
 //
 //   - device-a moves behind another router. By a Nostr relay and a STUN server on the
-//     internet node they find each other within half a minute, and device-a reaches what
+//     internet node they find each other within three quarters of a minute, and device-a reaches what
 //     is behind server-2.
 //   - Those gone too, and both nodes restarted: neither moved, so the last way is
 //     found again. Not so while device-a has server-2 turned off.
@@ -41,7 +41,9 @@ func TestNodesMeetWithoutTheirServers(t *testing.T) {
 	sent := l.Node(elsewhere).Capture(t, "")
 	moved := time.Now()
 	moves(t, l)
-	reaches(t, dev, site, 30*time.Second)
+	// 15 s without a tunnel, and up to 11 before them where a dial began while the link to
+	// the relay still seemed up.
+	reaches(t, dev, site, 45*time.Second)
 	t.Logf("server-2 is reached %v after the move", time.Since(moved))
 	for _, came := range []string{"nostr", "stun"} {
 		if !strings.Contains(meet.Output(), came+" from") {

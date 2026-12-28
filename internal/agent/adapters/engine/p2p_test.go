@@ -14,8 +14,11 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/learned"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/bubble"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/blobs"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/meeting"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/meeting/nostr"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/p2p"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/p2p/tunnel"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/reality"
@@ -199,7 +202,7 @@ func TestAServerListensWhileANodeIsMissing(t *testing.T) {
 		}
 		d.board = func(r netmap.NostrRelay) meeting.Board { return relayBoard(r, dial) }
 		ctx, cancel := context.WithCancel(t.Context())
-		go d.ListenWhileMissing(ctx)
+		go d.listenWhileMissing(ctx)
 		b, relay := netmap.NodeID{2}, netmap.NodeID{1}
 		type state struct {
 			up        netmap.NodeID
@@ -304,5 +307,36 @@ func TestADeviceRefusesOnlyItselfInAnAttachedNetwork(t *testing.T) {
 	got, err := learned.Usable(aps("100.0.0.0:5000", "100.95.1.2:5000", "100.106.1.2:5000", "100.255.255.255:5000", "192.0.2.8:5000", "192.0.2.9:5000"), own)
 	if err != nil || !slices.Equal(got, aps("100.95.1.2:5000", "192.0.2.9:5000")) {
 		t.Errorf("uses %v (%v)", got, err)
+	}
+}
+
+// Who lets others in is found at any time. Any other device may be a phone.
+func TestWhoKeepsTheWaysOfP2PLinksOpen(t *testing.T) {
+	reg, err := transport.NewRegistry(p2p.New(p2p.Options{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	device := NewDeviceP2P(netmap.GenerateWireGuardKey(), nil, relayBoard, DeviceWays{}, func() bool { return false }, nil)
+	for _, c := range []struct {
+		what    string
+		d       *P2P
+		ingress bool
+		keeps   bool
+	}{
+		{"a device", device, false, false},
+		{"a device with ingress", device, true, true},
+		{"a device whose ingress went", device, false, false},
+		{"a server", testWays(), false, true},
+	} {
+		s := p2pSection(false)
+		s.Node.Ingress = c.ingress
+		c.d.follow(netmap.SpaceID{}, s, reg, new(dataplane.Engine), new(blobs.Service))
+		if got := !c.d.options.Quiet(); got != c.keeps {
+			t.Errorf("%s keeps its ways open: %v", c.what, got)
+		}
+		c.d.follow(netmap.SpaceID{}, s, reg, nil, nil)
+		if !c.d.options.Quiet() {
+			t.Errorf("%s, stopped, keeps its ways open", c.what)
+		}
 	}
 }

@@ -46,7 +46,9 @@
 //     other as long as neither end's outside address changed; the dialing end's may,
 //     where the other's router lets strangers in. A listening end that is to rest
 //     ([Options].Quiet) only keeps the socket, and sends nothing.
-//   - once there has been no tunnel for 15 seconds on this network, the other couriers.
+//   - once there has been no tunnel for 15 seconds on this network, the other couriers. One
+//     that brings no answer counts as none: it is ready once its first link is up, and a
+//     relay behind that may have lost the far end.
 //     A Dial in the second half of that time waits for its end. They take longer, so
 //     Dial may last 30 seconds then ([Transport.DialTimeout]).
 //
