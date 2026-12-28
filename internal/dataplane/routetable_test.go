@@ -373,3 +373,44 @@ func TestRouteTableGetsTheMapsNodes(t *testing.T) {
 		}
 	})
 }
+
+// Where the OS keeps only some of the direct destinations out of the TUN, one that enters
+// it goes through an exit, and the OS is given each new set once.
+func TestDirectIsCarried(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		for name, tc := range map[string]struct {
+			rules []string
+			want  func(exit string) string
+		}{
+			"by the default chain": {[]string{"cidr:198.51.100.0/24 -> direct", "default -> chain:nl"}, func(exit string) string { return exit }},
+			"direct by default":    {[]string{"cidr:203.0.113.0/24 -> chain:nl", "default -> direct"}, func(exit string) string { return exit }},
+			"no chain":             {[]string{"default -> direct"}, func(string) string { return sentDirect }},
+		} {
+			net := memory.NewNetwork(memory.Datagram)
+			a, s, _ := m0()
+			withChain(t, a, s, tc.rules...)
+			a.section.Presets = netmap.RulePresets{Chain: "nl"}
+			rt := &fakeRouteTable{}
+			a.routes, a.carries = rt, true
+			s.start(t, net)
+			a.start(t, net)
+			if got, want := routeOf(t, a, netip.MustParseAddr("198.51.100.7")), tc.want(exitOf(s)); got != want {
+				t.Errorf("%s: %s, want %s", name, got, want)
+			}
+			_, n := rt.since(0)
+			if err := a.engine.SetRules(rules.Local{SplitTunnel: rules.SplitTunnelOff}); err != nil {
+				t.Fatal(err)
+			}
+			if calls, _ := rt.since(n); len(calls) != 1 || calls[0].ListArrived {
+				t.Errorf("%s: a choice enforced %+v, want one set", name, calls)
+			}
+			_, n = rt.since(0)
+			if err := a.engine.ReloadRules(); err != nil {
+				t.Fatal(err)
+			}
+			if calls, _ := rt.since(n); len(calls) != 1 || !calls[0].ListArrived {
+				t.Errorf("%s: a list enforced %+v, want one set that says so", name, calls)
+			}
+		}
+	})
+}

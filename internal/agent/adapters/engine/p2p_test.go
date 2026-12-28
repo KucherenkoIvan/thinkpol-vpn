@@ -292,7 +292,7 @@ func TestADevicesP2PLinkMayStayInTheHouse(t *testing.T) {
 		return out
 	}
 	asked := at(other, self.Addr(), last)
-	if got, err := NewDeviceP2P(netmap.GenerateWireGuardKey(), nil, relayBoard, DeviceWays{}, func() bool { return false }, nil).usable(asked); err != nil || !slices.Equal(got, at(other)) {
+	if got, err := NewDeviceP2P(netmap.GenerateWireGuardKey(), nil, relayBoard, DeviceWays{Attached: learned.Attached}, func() bool { return false }, nil).usable(asked); err != nil || !slices.Equal(got, at(other)) {
 		t.Errorf("a device uses %v of %v (%v), want the other machine's alone", got, asked, err)
 	}
 	if got, err := newP2P(netmap.GenerateWireGuardKey(), nil, relayBoard, p2p.Options{}).usable(asked); err != nil || len(got) > 0 {

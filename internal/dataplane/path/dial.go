@@ -99,7 +99,12 @@ func (d *dialLoop) run(before *dialLoop) {
 	at := 0
 	// A link taken over is checked at once: a preferred endpoint may be tried.
 	l, check := d.takeOver(before), time.Duration(0)
-	for l != nil || d.wanted() {
+	on := d.node.network.Load()
+	for l != nil || d.wanted() && d.online() {
+		if now := d.node.network.Load(); now != on {
+			on = now
+			d.choice.Moved()
+		}
 		var err error
 		if l == nil {
 			// A packet that wakes the loop doesn't end an endpoint's interval.
@@ -124,6 +129,12 @@ func (d *dialLoop) run(before *dialLoop) {
 				d.node.endSessions(d)
 				continue
 			}
+			if on.Err() != nil {
+				at = ended
+				continue
+			}
+		} else if on.Err() != nil {
+			continue
 		} else if next, wait = d.choice.DialFailed(at, d.node.now()); d.ctx.Err() == nil {
 			d.failed.Store(true)
 			d.dialFailed(err)
@@ -137,6 +148,7 @@ func (d *dialLoop) run(before *dialLoop) {
 		at = next
 		select {
 		case <-d.ctx.Done():
+		case <-on.Done():
 		case <-time.After(wait):
 		}
 		if d.viaTunnel {
@@ -179,11 +191,16 @@ func (d *dialLoop) dial(ctx context.Context, i int, cfg transport.DialConfig) (*
 	}
 	dctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
+	on := n.network.Load()
+	defer context.AfterFunc(on, cancel)()
 	tl, err := ep.Dialer.Dial(dctx, ep.Address, cfg)
 	if err != nil {
 		return nil, err
 	}
 	l := n.addLink(transport.Identity{Node: d.id}, tl, true, ep.Transport, i, cfg.Shaping)
+	if on.Err() != nil { // Moved may not have seen it
+		l.close(networkChanged, nil)
+	}
 	select {
 	case <-l.upCh:
 	case <-l.done: // at the latest dialTimeout from now

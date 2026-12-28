@@ -107,7 +107,7 @@ func (n ServerNews) held(have newsHeld) newsHeld {
 func (s *Service) news(have newsHeld) (news ServerNews, planned, waiting, records <-chan struct{}) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	n := ServerNews{MapVersion: s.maps.version, Records: s.records.after(have.record)}
+	n := ServerNews{MapVersion: s.plan.Map.Header().Version, Records: s.records.after(have.record)}
 	if s.plan.Waiting != nil {
 		n.Waiting, waiting = s.plan.Waiting()
 	}

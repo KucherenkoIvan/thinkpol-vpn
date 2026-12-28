@@ -6,7 +6,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/miekg/dns"
@@ -119,7 +118,7 @@ func (s *Server) reverseRoute(cfg *Config, req *dns.Msg, p netip.Prefix, full bo
 
 type upstreamSet struct {
 	servers []netip.AddrPort
-	control func(string, string, syscall.RawConn) error
+	dial    dialFunc
 	timeout time.Duration // of one server
 	// direct is the list servers is from, nil for an exit node.
 	direct *[]netip.AddrPort
@@ -131,11 +130,11 @@ func (s *Server) pickUpstreams(route Route) (upstreamSet, bool) {
 	case RouteDirect:
 		s.n.direct.Add(1)
 		direct := s.upstreams.Load()
-		return upstreamSet{servers: *direct, control: s.opts.Control, timeout: upstreamTimeout, direct: direct}, true
+		return upstreamSet{servers: *direct, dial: dialWith(s.opts.Control), timeout: upstreamTimeout, direct: direct}, true
 	case RouteTunnel:
 		s.n.tunnel.Add(1)
 		servers := []netip.AddrPort{netip.AddrPortFrom(route.Via, s.opts.TunnelPort)}
-		return upstreamSet{servers: servers, control: s.opts.TunnelControl, timeout: exitTimeout}, true
+		return upstreamSet{servers: servers, dial: s.opts.Net.Dial, timeout: exitTimeout}, true
 	}
 	s.n.blocked.Add(1)
 	return upstreamSet{}, false
@@ -191,7 +190,7 @@ func (s *Server) askInOrder(m *dns.Msg, ups upstreamSet) *dns.Msg {
 	var last *dns.Msg
 	var silent []netip.AddrPort
 	for _, srv := range ups.servers {
-		r, err := s.exchange(m, srv, ups.control, ups.timeout)
+		r, err := s.exchange(m, srv, ups.dial, ups.timeout)
 		if err != nil {
 			silent = append(silent, srv)
 			continue

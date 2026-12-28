@@ -28,13 +28,19 @@ func walk(path string, create bool, uid int, lastUID bool) (*os.File, error) {
 	if err != nil {
 		return nil, err
 	}
-	fd, err := unix.Open("/", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
-	if err != nil {
-		return nil, &os.PathError{Op: "open", Path: "/", Err: err}
-	}
 	components := strings.Split(strings.TrimPrefix(abs, "/"), "/")
 	if abs == "/" {
 		components = nil
+	}
+	mode := func(at int) int {
+		if at < len(components) {
+			return openOnTheWay
+		}
+		return unix.O_RDONLY
+	}
+	fd, err := unix.Open("/", mode(0)|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, &os.PathError{Op: "open", Path: "/", Err: err}
 	}
 	walked := "/"
 	for i := 0; ; i++ {
@@ -47,10 +53,10 @@ func walk(path string, create bool, uid int, lastUID bool) (*os.File, error) {
 			break
 		}
 		walked = filepath.Join(walked, components[i])
-		next, err := openDir(fd, components[i])
+		next, err := openDir(fd, components[i], mode(i+1))
 		if create && errors.Is(err, unix.ENOENT) {
 			if err = unix.Mkdirat(fd, components[i], 0o700); err == nil || errors.Is(err, unix.EEXIST) {
-				next, err = openDir(fd, components[i])
+				next, err = openDir(fd, components[i], mode(i+1))
 			}
 		}
 		_ = unix.Close(fd)
@@ -65,14 +71,17 @@ func walk(path string, create bool, uid int, lastUID bool) (*os.File, error) {
 	return os.NewFile(uintptr(fd), abs), nil
 }
 
-func openDir(dirfd int, name string) (int, error) {
-	return unix.Openat(dirfd, name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+func openDir(dirfd int, name string, mode int) (int, error) {
+	return unix.Openat(dirfd, name, mode|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 }
 
 func check(fd int, path string, last bool, uid int, onlyUID bool) error {
 	var st unix.Stat_t
 	if err := unix.Fstat(fd, &st); err != nil {
 		return &os.PathError{Op: "stat", Path: path, Err: err}
+	}
+	if !last && int(st.Uid) == systemUID {
+		return nil
 	}
 	if owner := int(st.Uid); owner != uid && (owner != 0 || onlyUID) {
 		return fmt.Errorf("%s: owned by uid %d, not by uid %d", path, owner, uid)

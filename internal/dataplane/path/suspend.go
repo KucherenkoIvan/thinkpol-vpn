@@ -352,8 +352,9 @@ func (n *Node) checkRested() {
 	if n.rested == nil {
 		return
 	}
+	online := n.network.Load().online // without a network there is nothing to wait for
 	for _, d := range *n.loops.Load() {
-		if d.suspends && !d.suspended.Load() {
+		if online && d.suspends && !d.suspended.Load() {
 			return
 		}
 	}

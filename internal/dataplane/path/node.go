@@ -273,6 +273,7 @@ type Node struct {
 	version  atomic.Uint64
 
 	linkSettings atomic.Pointer[linkSettings]
+	network      atomic.Pointer[network]
 
 	randMu sync.Mutex // Options.Rand, if set
 }
@@ -295,6 +296,7 @@ func NewNode(id NodeID, opts Options) (*Node, error) {
 		places:    make(map[NodeID]*neighbor),
 	}
 	n.SetLinks(opts.Links, opts.RedialInterval)
+	n.network.Store(n.newNetwork(true))
 	n.linked = make(chan struct{}, 1)
 	n.loops.Store(&map[NodeID]*dialLoop{})
 	n.routes.Store(&map[NodeID]*routeState{})

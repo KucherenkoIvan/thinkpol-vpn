@@ -87,6 +87,10 @@ A new business word enters this page in the commit that brings it into the code.
 | **Removed** | the newest map has no section for this node | |
 | **Place** | the seat an invite keeps in the map until a machine takes it | a position on the canvas |
 | **Recovery key** | the space's second key, which its admin saves or prints once and the admin app doesn't keep. It is for the day the signing key is lost or stolen | |
+| **Recovery record** | what the recovery key signs: from this key epoch on, the signing key is that one | |
+| **Key epoch** | which signing key of the space, 0 for the first | |
+| **Backup** | a file with what the admin app needs to go on elsewhere, sealed to the recovery key | |
+| **Restore** | make the space's admin app anew from a backup and the recovery key. Of an earlier map: its network becomes the draft | |
 | **First map** | the one that makes a machine a node, when no peer can hand it over yet | |
 | **Draft** | the admin's changes that aren't published yet | |
 | **Publish** | sign a new map and send it to the space | deploy, push |
@@ -105,6 +109,7 @@ A new business word enters this page in the commit that brings it into the code.
 | **Source** | whose word a setting is: the member's, `config.json`'s, the space's or the build's |
 | **Folder** | the files that make a machine a node of its space, with its member's choices and what it joins by |
 | **Joining**, **join record** | *joining*: a machine's way into a space, by one join link or as the computer it begins on, until it is in or it is over; *join record*: what it goes on from after a restart |
+| **Window**, **holder**, **core** | the three processes of the Android app: what the member sees; what Android knows as the VPN, which stays while the core is away; and the agent |
 | **Refused dial** | the far end answered, and doesn't know the link's secret. Not a link that doesn't come up |
 | **Meant up** | the connection is up, or comes up by itself as soon as it can |
 | **Crash posture** | with the kill switch off, nothing leaves after a crash of a node that was meant up, unless its split tunnel is the space's |

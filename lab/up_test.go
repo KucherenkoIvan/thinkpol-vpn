@@ -100,7 +100,12 @@ func (s *m0Space) make(t *testing.T, command string) ([]byte, string) {
 
 func (s *m0Space) file(t *testing.T, name string) []byte {
 	t.Helper()
-	b, err := base64.StdEncoding.DecodeString(s.builder.MustExec(t, "base64", "-w0", "/tmp/m0/"+name))
+	return fileOf(t, s.builder, "/tmp/m0/"+name)
+}
+
+func fileOf(t *testing.T, n *lab.Node, path string) []byte {
+	t.Helper()
+	b, err := base64.StdEncoding.DecodeString(n.MustExec(t, "base64", "-w0", path))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -102,6 +102,8 @@ type Network interface {
 	OpenInterface() (dataplane.InterfaceConfigurator, error)
 	OpenTUN(name string, mtu int) (wgtun.Device, error)
 	OpenRoutes() (dataplane.RouteTable, error)
+	// CarriesDirect is dataplane.EngineConfig.CarryDirect.
+	CarriesDirect() bool
 	// OpenResolver asks the OS's resolvers without upstreams, but in a worker.
 	OpenResolver(s netmap.Section, upstreams []netip.AddrPort) dataplane.Resolver
 	// KeepUpstreams and Learn have the resolver's upstreams, and the addresses of p2p
@@ -281,7 +283,7 @@ func (r *Plane) start(ctx context.Context, up func()) error {
 	// once.
 	r.runBlobs(engine)
 	r.followP2P(engine)
-	engine.SetMapVersion(r.dp.Member.Map().Header().Version)
+	engine.SetMapVersion(r.dp.Member.Map().Header().Order())
 	engine.Rest(r.resting)
 	if err := engine.Apply(ctx, r.dialed()); err != nil {
 		step := engine.Status().LastApplyError
@@ -342,6 +344,7 @@ func (r *Plane) engineConfig(p startPorts, resolver dataplane.Resolver) dataplan
 		TUN:          p.tun,
 		Interface:    p.ifc,
 		RouteTable:   p.routes,
+		CarryDirect:  r.dp.Network.CarriesDirect(),
 		DNS:          resolver,
 		Path:         r.dp.Tuning.Path,
 		Log:          r.dp.Log,
@@ -510,6 +513,13 @@ func (r *Plane) Rest(resting bool) <-chan struct{} {
 	none := make(chan struct{})
 	close(none)
 	return none
+}
+
+// Moved while there is no engine says nothing: the next one's links are dialed anew anyway.
+func (r *Plane) Moved(online bool) {
+	if r.engine != nil {
+		r.engine.Moved(online)
+	}
 }
 
 func (r *Plane) Use(s domain.Settings) {
@@ -686,7 +696,7 @@ func (r *Plane) runBlobs(engine *dataplane.Engine) {
 func (r *Plane) applied() {
 	r.updateBlobs()
 	// Told once the plan has the map: the neighbors may ask for it.
-	r.engine.SetMapVersion(r.dp.Member.Map().Header().Version)
+	r.engine.SetMapVersion(r.dp.Member.Map().Header().Order())
 	st := r.engine.Status()
 	attrs := []any{"version", r.dp.Member.Map().Header().Version, "node", r.dp.Keys.ID, "ipv4", r.dp.Member.Section().Node.IPv4,
 		"mtu", st.MTU, "peers", len(st.Peers), "skipped", len(st.Skipped)}

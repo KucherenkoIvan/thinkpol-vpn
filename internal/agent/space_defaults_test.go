@@ -220,5 +220,15 @@ func TestADeviceRests(t *testing.T) {
 		if n := neighborsOf(b.node.Status()); !n[0].Up {
 			t.Fatal("awake, the link was suspended within a minute")
 		}
+
+		since := neighborsOf(b.node.Status())[0].UpSince
+		if err := b.node.Moved(ctx, true); err != nil {
+			t.Fatal(err)
+		}
+		soon(t, func() bool { n := neighborsOf(b.node.Status()); return n[0].Up && n[0].UpSince.After(since) })
+		if err := b.node.Moved(ctx, false); err != nil {
+			t.Fatal(err)
+		}
+		soon(t, func() bool { return !neighborsOf(b.node.Status())[0].Up })
 	})
 }
