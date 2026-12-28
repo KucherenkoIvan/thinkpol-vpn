@@ -106,9 +106,8 @@ func TestBuildRejectsInvalidContents(t *testing.T) {
 		{"address outside network", entry(func(s *Section) { s.Node.IPv4 = netip.MustParseAddr("100.101.0.1") })},
 		{"no IPv6 address", entry(func(s *Section) { s.Node.IPv6 = netip.Addr{} })},
 		// what can't run yet
-		{"LAN on a relay", entry(func(s *Section) { s.Node.LAN = true })},
+		{"LAN on a node with a listener", entry(func(s *Section) { s.Node.LAN = true })},
 		{"tunnel on an exit node", exit(func(s *Section) { s.Node.Tunnel = true })},
-		{"relay on a member's node", device(func(s *Section) { s.Node.Relay = true })},
 		{"egress on a member's node", device(func(s *Section) { s.Node.Egress = true })},
 		{"rules with tunnel off", device(func(s *Section) { s.Node.Tunnel = false })},
 		{"a member's node listens", device(func(s *Section) {

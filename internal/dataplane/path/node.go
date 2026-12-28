@@ -681,8 +681,10 @@ func (n *Node) forward(from *link, h header, b *[]byte) {
 			break
 		}
 		(*b)[1] = hops - 1
+		size := uint64(len(*b)) // to.send owns b
 		if to.send(b) {
 			n.counters.forwarded.Add(1)
+			n.counters.forwardedBytes.Add(size)
 		}
 		return
 	}
@@ -708,6 +710,8 @@ type Counters struct {
 	Sent      uint64 // packets this node's Binds queued on a link
 	Delivered uint64 // packets a WireGuard device took from a Bind
 	Forwarded uint64 // packets relayed toward their destination
+	// ForwardedBytes are theirs, in each direction once.
+	ForwardedBytes uint64
 	// Dropped, by reason.
 	NoRoute     uint64 // not for this node, and no route for the destination
 	Spoofed     uint64 // relayed for a source this node doesn't know
@@ -736,7 +740,7 @@ type Counters struct {
 }
 
 type counters struct {
-	sent, delivered, forwarded                      atomic.Uint64
+	sent, delivered, forwarded, forwardedBytes      atomic.Uint64
 	noRoute, spoofed, hopLimit, noPath, unknownPeer atomic.Uint64
 	queueFull, malformed, otherSpace                atomic.Uint64
 	wgControlQueueFull, queueExpired                atomic.Uint64
@@ -748,7 +752,7 @@ type counters struct {
 func (n *Node) Counters() Counters {
 	c := &n.counters
 	return Counters{
-		Sent: c.sent.Load(), Delivered: c.delivered.Load(), Forwarded: c.forwarded.Load(),
+		Sent: c.sent.Load(), Delivered: c.delivered.Load(), Forwarded: c.forwarded.Load(), ForwardedBytes: c.forwardedBytes.Load(),
 		NoRoute: c.noRoute.Load(), Spoofed: c.spoofed.Load(), HopLimit: c.hopLimit.Load(), NoPath: c.noPath.Load(),
 		UnknownPeer: c.unknownPeer.Load(), QueueFull: c.queueFull.Load(), Malformed: c.malformed.Load(),
 		WGControlQueueFull: c.wgControlQueueFull.Load(), QueueExpired: c.queueExpired.Load(),

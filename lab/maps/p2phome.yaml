@@ -1,0 +1,27 @@
+# The lab's map of a space without a server (TP-396): three computers at home, of which
+# device-c lets the others in by p2p and relays between them. Development tooling; the
+# format is in `tpol-admin map spec`.
+
+space:
+  ipv4: 100.64.0.0/10 # the tests know the nodes' addresses
+  stun: ["${INTERNET_IPV4}:3478"]
+  nostr: ["wss://www.example.net"]
+
+nodes:
+  - name: device-c
+    ingress: true
+    relay: true
+  - name: device-a
+  - name: device-b
+
+paths:
+  - [device-a, device-c]
+  - [device-b, device-c]
+  - [device-a, device-c, device-b]
+
+links:
+  - {between: [device-a, device-c], transports: [p2p]}
+  - {between: [device-b, device-c], transports: [p2p]}
+
+rules:
+  - default -> block # so that nothing may go around the space

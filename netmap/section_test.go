@@ -182,7 +182,7 @@ func TestRoutesNeedRelay(t *testing.T) {
 	}
 	f.contents.Recipients[0].Section.Node.Relay = true
 	f.contents.Recipients[2].Section.Node.Relay = true
-	if _, err := Build(f.signing, f.contents); err == nil {
-		t.Error("Build gave a node with tunnel on relay")
+	if _, err := Build(f.signing, f.contents); err != nil {
+		t.Errorf("relay on a node with tunnel on: %v", err)
 	}
 }

@@ -91,13 +91,22 @@ func (n *mapNode) runs(m *netmap.Map) {
 // startMapNode's peers are overlay addresses.
 func startMapNode(t *testing.T, tn *blobstest.Net, n byte, serves bool, m *netmap.Map, peers ...byte) *mapNode {
 	t.Helper()
+	var o Options
+	if serves {
+		o.Answers = serverAnswers
+	}
+	return startMapNodeWith(t, tn, n, o, m, peers...)
+}
+
+// homeNode is a member's machine that others are let in on.
+var homeNode = Options{Answers: []Answer{AnswerMaps}}
+
+func startMapNodeWith(t *testing.T, tn *blobstest.Net, n byte, o Options, m *netmap.Map, peers ...byte) *mapNode {
+	t.Helper()
 	mn := &mapNode{}
 	mn.node = node{addr: overlay(n), log: &logBuffer{}}
-	var answers []Answer
-	if serves {
-		answers = serverAnswers
-	}
-	mn.Service = NewOnNet(Options{Limits: fast, Answers: answers, Log: slog.New(slog.NewTextHandler(mn.log, &slog.HandlerOptions{Level: slog.LevelDebug})), TakeMap: func(envelope []byte) error {
+	o.Limits, o.Log = fast, slog.New(slog.NewTextHandler(mn.log, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	o.TakeMap = func(envelope []byte) error {
 		next, err := mn.plan.Map.Next(envelope)
 		if err != nil {
 			t.Errorf("node %d was handed a map that doesn't check: %v", n, err)
@@ -111,9 +120,10 @@ func startMapNode(t *testing.T, tn *blobstest.Net, n byte, serves bool, m *netma
 		}
 		time.AfterFunc(time.Second, func() { mn.runs(next) })
 		return nil
-	}}, Net{Listen: tn.Listen, Dial: tn.Dial})
+	}
+	mn.Service = NewOnNet(o, Net{Listen: tn.Listen, Dial: tn.Dial})
 	mn.plan = Plan{Map: m, Local: []netip.Addr{mn.addr}}
-	if serves {
+	if len(o.Answers) > 0 {
 		mn.plan.Listen = mn.plan.Local
 	}
 	for _, p := range peers {
@@ -164,6 +174,31 @@ func TestANewMapOnOneDeviceReachesEveryNodeOnce(t *testing.T) {
 			t.Errorf("the first device took %v", got)
 		}
 	})
+}
+
+// A space without a server: device 3 is linked to home node 1, that one to home node 2, and
+// device 4 to that. The newest map gets through whichever end has it first.
+func TestAMapSpreadsThroughNodesAtHome(t *testing.T) {
+	for first := range 4 {
+		synctest.Test(t, func(t *testing.T) {
+			s, tn := newMapSpace(t), blobstest.New()
+			v1, v2 := s.build(t, 1), s.build(t, 2)
+			h1 := startMapNodeWith(t, tn, 1, homeNode, v1, 2, 3)
+			h2 := startMapNodeWith(t, tn, 2, homeNode, v1, 1, 4)
+			d3 := startMapNode(t, tn, 3, false, v1, 1)
+			d4 := startMapNode(t, tn, 4, false, v1, 2)
+			h1.told, h2.told = []*mapNode{h2, d3}, []*mapNode{h1, d4}
+			d3.told, d4.told = []*mapNode{h1}, []*mapNode{h2}
+			all := []*mapNode{h1, h2, d3, d4}
+			all[first].runs(v2)
+			bubble.Pass(time.Minute)
+			for i, n := range all {
+				if got := n.takes(); i != first && !slices.Equal(got, []uint64{2}) || i == first && got != nil {
+					t.Errorf("begun at %v: %v took %v", all[first].addr, n.addr, got)
+				}
+			}
+		})
+	}
 }
 
 // Device 3 got the map while it was down: it learns that the space is behind from

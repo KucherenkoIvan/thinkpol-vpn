@@ -209,6 +209,7 @@ var dataPlaneCounters = append([]dataPlaneCounter{
 	{"path.sent", trafficCounter, func(dp *dataplane.Status) uint64 { return dp.Path.Sent }},
 	{"path.delivered", trafficCounter, func(dp *dataplane.Status) uint64 { return dp.Path.Delivered }},
 	{"path.forwarded", trafficCounter, func(dp *dataplane.Status) uint64 { return dp.Path.Forwarded }},
+	{"path.forwarded_bytes", trafficCounter, func(dp *dataplane.Status) uint64 { return dp.Path.ForwardedBytes }},
 	{"path.no_route", dropCounter, func(dp *dataplane.Status) uint64 { return dp.Path.NoRoute }},
 	{"path.spoofed", dropCounter, func(dp *dataplane.Status) uint64 { return dp.Path.Spoofed }},
 	{"path.hop_limit", dropCounter, func(dp *dataplane.Status) uint64 { return dp.Path.HopLimit }},

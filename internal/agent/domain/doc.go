@@ -10,8 +10,8 @@
 //   - it has a section that the node runs, cut to what the node's config.json allows
 //     (what is cut is rejected);
 //   - it has a section that asks for what the node doesn't do as it runs, a mismatch
-//     ([Fits]): a member's machine would open the map's public listeners and pass on
-//     others' traffic. How a node runs is its own, and no map changes it;
+//     ([Fits]): a member's machine would open the map's public listeners or let others'
+//     traffic out. How a node runs is its own, and no map changes it;
 //   - it has no section for the node: it is removed.
 //
 // In the last two the node is out: it runs nothing of the map, idles, and follows the

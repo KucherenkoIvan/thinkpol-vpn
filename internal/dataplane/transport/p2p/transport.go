@@ -77,13 +77,14 @@ type Options struct {
 	Observers func() [][]Observer
 	// Tunnel is the courier wherever it is ready. Nil: nowhere.
 	Tunnel Courier
-	// Others are tried in turn once Tunnel hasn't been ready for noTunnelFor.
+	// Others are tried in turn once Tunnel hasn't been ready, or brought no answer, for
+	// noTunnelFor.
 	Others []Courier
 	// Memory nil: a way that closed is forgotten.
 	Memory Memory
-	// Quiet: nothing is sent to keep the last way open for the far end. It then opens
-	// only where this node's router lets that one in anyway, or in one house.
-	Quiet bool
+	// Quiet: nothing is sent, for now, to keep the last way open for the far end. It then
+	// opens only where this node's router lets that one in anyway, or in one house. Nil: never.
+	Quiet func() bool
 	// Allow lets the socket on local port from reach these addresses until release
 	// is called. It refuses all or none, and is asked again, for one, when a packet
 	// proves the secret from an address that wasn't on the list.
@@ -113,6 +114,9 @@ var (
 func New(o Options) *Transport {
 	if o.Network == nil {
 		o.Network = func() Network { return Network{} }
+	}
+	if o.Quiet == nil {
+		o.Quiet = func() bool { return false }
 	}
 	if o.Log == nil {
 		o.Log = slog.New(slog.DiscardHandler)
