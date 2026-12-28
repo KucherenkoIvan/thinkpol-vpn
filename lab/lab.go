@@ -29,7 +29,7 @@ const badLink = "delay 5ms loss 0.25% rate 20mbit"
 // ranks are the tests whose labs start before all others', the longest first: those over
 // 150 s, over 100 s and over 55 s. Last, they would have the whole run wait for them.
 var ranks = []*regexp.Regexp{
-	regexp.MustCompile("^(TestAHomeComputerRelays|TestAMachineJoinsAtAHomeComputer)(/|$)"),
+	regexp.MustCompile("^(TestAHomeComputerRelays|TestAMachineJoinsAtAHomeComputer|TestAMachineSwitchesSpaces)(/|$)"),
 	regexp.MustCompile("^(TestAChainSwitchesUnderATransfer|TestAMachineIsSetUpOverSSH|TestAMachineJoinsByALink|TestANewMapSpreadsByItself|" +
 		"TestAP2PLink.*|TestASpaceIsRestoredFromABackup|TestAServersLinkLeavesByTheEgressInterface|TestLinksStayUpAtProductionTimings|" +
 		"TestOutsideTools|TestServiceUnderSystemd|TestTwoHomeRelaysFindAThirdNode)(/|$)"),
@@ -37,7 +37,7 @@ var ranks = []*regexp.Regexp{
 		"TestAQuietDeviceHasNoLink|TestASaturatedCleanUplinkDoesNotRedial|TestASpaceBeginsInTheAdminApp|TestAStrangerGetsTheSitesAnswer|" +
 		"TestBadTransportProgramsHurtOnlyThemselves|TestConnectionsSwitchOnABadNetwork|TestDevicesFollowTheSpacesDefaults|" +
 		"TestIdleLinksProbeWithinTheirRange|TestLinksUnderTraffic|TestMembersLeaveByTheEgressInterface|TestNobodyOutsideTheSpaceIsAsked|" +
-		"TestNodesMeetWithoutTheirServers|TestTheAdminAppPublishes|TestTwoNodesCheckTheirQuietLinkAsTheMapSays)(/|$)"),
+		"TestNodesMeetWithoutTheirServers|TestTheAdminAppPublishes|TestTheAppHearsOfACutBetweenServers|TestTwoNodesCheckTheirQuietLinkAsTheMapSays)(/|$)"),
 }
 
 func rankOf(test string) int {
