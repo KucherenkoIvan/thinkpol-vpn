@@ -84,7 +84,7 @@ func TestASpaceIsRestoredFromABackup(t *testing.T) {
 	for _, n := range []*lab.Node{computer, off, machine} {
 		n.WriteFile(t, "/tmp/stolen.bin", next)
 		res, err := execResult(n, execTimeout, "tpol-admin", "map", "send", "-out", "/tmp/stolen.bin")
-		if said := res.Stdout + res.Stderr; err == nil || !strings.Contains(said, "newer map") {
+		if said := res.Stdout + res.Stderr; err == nil || !strings.Contains(said, "refused") {
 			t.Errorf("%s: a map signed with the old key: %v, %s", n.Name, err, said)
 		}
 	}
