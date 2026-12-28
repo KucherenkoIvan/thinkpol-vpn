@@ -48,6 +48,9 @@ Each package's `doc.go` holds its mechanism; this table is the way in.
 | [`agent`](internal/agent/doc.go) | the node agent: maps, modes, host lock, connection, what a node keeps |
 | [`agent/domain`](internal/agent/domain/doc.go) | the rules: what a map makes of a node, its connection's states, what may leave past the kill switch, a member's choices, joining, the last run's trace, a plugin's name |
 | [`agent/application/usecases`](internal/agent/application/usecases/doc.go) | what a node is asked for: connecting, quitting, a member's choice, a map, joining, installing a plugin, taking the last run's trace; what they need is `agent/application/ports` |
+| [`agent/adapters/host`](internal/agent/adapters/host/doc.go) | the machine's routes, firewall, interfaces and resolvers for the agent; the kill switch, what else is on the host |
+| [`agent/adapters/engine`](internal/agent/adapters/engine/doc.go) | running the data plane; p2p links |
+| [`agent/adapters/servers`](internal/agent/adapters/servers/spaces.go) | a server's supervisor and its workers for the agent |
 | [`agent/adapters/folder`](internal/agent/adapters/folder/folder.go) | the files that make a machine a node of its space: where, checked how, written how |
 | [`agent/adapters/crashtrace`](internal/agent/adapters/crashtrace/file.go) | the file a device's service sends the agent's stderr to |
 | [`agent/adapters/plugins`](internal/agent/adapters/plugins/installed.go) | the plugins' programs: trying, installing, and whom each runs as |
@@ -88,6 +91,9 @@ Each package's `doc.go` holds its mechanism; this table is the way in.
 - **What the map builder needs too** ([thinkpol-admin](https://github.com/KucherenkoIvan/thinkpol-admin), the control plane; `netmap`, `keyfile`, `lists`, `linksettings`, `join`) sits at the top, where another repository can import it; the rest is under `internal/`.
 - **Lists** sit outside `dataplane` because both planes use them: built offline (`tpol-admin lists build`), distributed by `dataplane/blobs`, read by the rules.
 - **Dependency direction**: `dataplane` and what the map builder needs too import neither `agent` nor go-kernel. The planes meet only through the signed map: this repository never imports thinkpol-admin, but for the lab, which makes its maps with it (`lab/tools`).
+- **The agent's rules know no host.** `agent/domain` and `agent/application` import nothing that touches routes, the firewall, interfaces, DNS, the supervisor or the engine; `internal/agent/agent.go` alone binds them to `agent/adapters`, and `make lint` refuses anything else.
+- **Processes are infrastructure.** `agent/supervisor`, `agent/worker`, their messages (`agent/ipc`) and `agent/service` start, isolate and install processes. They decide nothing about a node, so they stay outside the agent's layers.
+- **Domain outside the agent**: `netmap`, `lists` and `internal/dataplane/rules` are what a space and its members decide, not how a host does it, so the agent's domain may import them. thinkpol-admin imports the first two.
 - **Mobile**: everything under `dataplane`, `netmap`, `lists`, `linksettings` and `join` is pure Go; all of it except `tun`, `egress` and `firewall` builds for Android.
 
 ## Open questions

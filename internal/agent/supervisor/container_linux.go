@@ -99,7 +99,7 @@ import (
 // is dropped: it would leave with a member's address. A kernel tunnel's own
 // packets carry the socket of what it wraps, so by user a provider's WireGuard
 // packets around the worker's DNS questions are the worker's: they leave by the
-// uplink. The questions themselves have a mark (agent.WorkerConfig.EgressInterface),
+// uplink. The questions themselves have a mark (servers.WorkerConfig.EgressInterface),
 // which wrapping takes off, and never do. The kernel's ICMP errors to a site,
 // which take the main table's route, are dropped, and so is all else of a flow that
 // went by the egress interface: with the interface or the rules gone the kernel would

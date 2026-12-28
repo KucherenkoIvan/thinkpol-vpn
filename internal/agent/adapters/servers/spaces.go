@@ -1,6 +1,16 @@
 // Package servers binds a node that runs closed off to its supervisor (package supervisor):
 // its space, listeners and their retries ([Spaces]), what its worker is given
 // ([WorkerConfig]), and what the status shows of them ([Reporter]).
+//
+// A server serves its spaces whenever it runs. It serves if at least one of the
+// map's listeners does (or it lists none), any other failed being
+// retried (health degraded). A listener serves once the worker of
+// each space it may be routed to is routed to and knows it, or after the
+// supervisor's StopTimeout, when a worker not routed to yet reads not
+// ready (health down: worker_down). A later map shows its version once its
+// serve has ended, served or retried, and the "map applied" log line
+// comes once one has served every listener. A node that isn't running
+// (stopped, or its first start failed) reads stopped.
 package servers
 
 import (

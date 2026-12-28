@@ -602,7 +602,7 @@
 // port 53 or 853 (RESIDUAL-RISKS.md RR62).
 // Everything else is refused (a reset, an ICMP error).
 // What is allowed, and when it is in place, is the agent's choice (the
-// agent package doc, "The kill switch"; on a device that routes the
+// agent/adapters/host package doc, "The kill switch"; on a device that routes the
 // overlay alone, never: it would refuse everything outside the overlay);
 // the firewall applies it, checks it is whole, and removes it. It is an
 // owner of its own, apart from the guard: the guard is the connection's

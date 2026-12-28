@@ -1,7 +1,3 @@
-// Package engine binds the agent's data plane to [dataplane.Engine]: one engine per start on
-// the TUN, routes and resolver that a [Network] opens, its listeners, p2p links and lists,
-// and the loop that runs the node. It also asks at a server for a machine in no space
-// ([JoinServer]), with an engine for the first map alone.
 package engine
 
 import (
@@ -165,7 +161,7 @@ func (e *StartError) Error() string { return e.Err.Error() }
 func (e *StartError) Unwrap() error { return e.Err }
 
 // RetryAfter is the wait before a failed Apply, start or listener is retried; a
-// server's apply waits a random 60% to 140% of it (serverSpaces.retryIn).
+// server's apply waits a random 60% to 140% of it (servers.Spaces).
 const RetryAfter = 5 * time.Second
 
 const statusEvery = 30 * time.Second

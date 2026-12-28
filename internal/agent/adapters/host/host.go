@@ -1,8 +1,3 @@
-// Package host binds what the agent needs of the machine to its route table, firewall,
-// interfaces and resolvers (packages routetable, firewall, netcfg and dns), which know
-// nothing of the agent: their types, marks and rules stay in here.
-//
-// [KillSwitch] and [Machine] are the use cases' ports; a data plane's is a [Network].
 package host
 
 import (

@@ -5,31 +5,17 @@
 // installing it as the host's service is agent/service's. Not yet:
 // updating itself (TP-044).
 //
-// # Engine and agent
+// # What binds what
 //
-// The engine ([dataplane.Engine]) is in-process wiring configured by one
-// Apply per map, and owns the ports it drives (package dataplane says
-// which, and why it imports none of the host adapters). Everything around
-// it is the agent's: watching for maps and applying each, building the
-// transport registry ([Transports], whose sockets carry the host's
-// marking), opening, serving and closing the listeners, and adapting
-// netcfg, routetable and dns to the engine's ports, adding what only an
-// adapter means, such as the resolver's direct upstreams, which the route
-// table keeps reachable.
+// The rules are package domain's, and what a node is asked for package usecases'. Neither
+// knows a package that touches the host: agent.go binds their ports, and the data plane's,
+// to the adapters. adapters/engine runs the data plane ([dataplane.Engine], one Apply per
+// map), adapters/host has the machine's routes, firewall, interfaces and resolvers, and
+// adapters/servers a server's supervisor.
 //
-// The node's host adapters are chosen and wired per OS by the composition
-// root (cmd/thinkpol) and handed over as a [Platform]. Its [Host] is what
-// one data plane needs, in two parts: a [WorkerHost], what any data plane
-// needs of its network namespace (a configurator per owner, the TUN, the
-// transport registry, the blob services' network), and a [DeviceHost],
-// what only a device's uses, which a server's worker never gets: the
-// route table with the host's leak guard (package firewall's adapter for
-// routetable's Guard port; routetable never imports firewall), clearing
-// what a crashed run left, and the OS's resolvers and their
-// configuration. The Platform adds what is host-wide: the host's agent
-// lock and putting back a resolver configuration a crashed run left. Some
-// of them are this package's own functions ([HostLock], [Transports]).
-// The agent only sequences them.
+// What differs per OS is chosen by the composition root (cmd/thinkpol) and handed over as a
+// [Platform]: its [WorkerHost] is what any data plane needs of its network namespace, the
+// rest a device's, which a server's worker never gets, and what is host-wide.
 //
 // [Prepare] reads and checks what the node runs from, touching nothing on
 // the host; [Node.Adapters] then returns the node's adapters (the map
@@ -94,8 +80,7 @@
 // transports.<name>.options.<key>. -transports.<name>.options takes a JSON
 // object whose keys override the file's, key by key. The objects travel
 // as [Config.TransportOptions] to every place the node builds its
-// transports ([Transports]: a device's, the supervisor's, and a worker's
-// through [WorkerConfig]).
+// transports ([Transports]): a device's, the supervisor's, and a worker's.
 //
 // A transport with a program (transports.<name>.program) is one the build
 // doesn't know: a name among the options that isn't built in stands for it
@@ -165,7 +150,7 @@
 // # Closed off or as the member's machine
 //
 // Without an isolation a node runs one space's engine in-process on its own TUN
-// and sockets ([RunDataPlane]), its connection in the mode config.json starts with
+// and sockets, its connection in the mode config.json starts with
 // ("tunnel" or "lan"). With one it runs closed off: the supervisor and a worker per
 // space, each running the same data plane with the supervisor's shared listeners
 // as its inbound. That needs Linux, and on macOS and Windows the node refuses to
@@ -197,7 +182,7 @@
 // isolation left there is cleared at start, mismatch or not.
 //
 // What config.json allows of a map ([Allowed]) cuts every section before anything reads
-// it, in the supervisor, in a worker ([WorkerConfig]) and in a node that isn't closed
+// it, in the supervisor, in a worker and in a node that isn't closed
 // off. What was cut is worked out each time, never stored: Status.Rejected (health
 // problems transport_not_allowed and switch_not_allowed) and the log name it.
 //
@@ -224,16 +209,6 @@
 // Package domain has its states and what leads between them, package usecases what a
 // member asks of it, [Status] shows it. A failed start is retried after [RetryAfter], but
 // for the one a node begins with, which ends it.
-//
-// A server serves its spaces whenever it runs. It serves if at least one of the
-// map's listeners does (or it lists none), any other failed being
-// retried ([Status.Retrying], health degraded). A listener serves once the worker of
-// each space it may be routed to is routed to and knows it, or after the
-// supervisor's StopTimeout, when a worker not routed to yet reads not
-// ready (health down: worker_down). A later map shows its version once its
-// serve has ended, served or retried, and the "map applied" log line
-// comes once one has served every listener. A node that isn't running
-// (stopped, or its first start failed) reads stopped.
 //
 // A server's engine runs in its space's worker, so its Status.DataPlane is
 // what the worker answers when the status is read, in JSON, within a second. It
@@ -271,84 +246,6 @@
 // node's device, or the OS routing table), it enforces the new one with the rest missing:
 // enforced and incomplete ([ProblemSplitTunnelIncomplete], [ErrSplitTunnelIncomplete]; a
 // chain's exit without its device drops that chain's traffic).
-//
-// # The kill switch
-//
-// A device's kill switch ([KillSwitch], the host's: package firewall) is
-// kept by the goroutine that runs the node, never by the route table: it
-// outlives a disconnect, a stop and a crash. When it is in place and what goes past it is
-// package domain's; the agent brings it the endpoints the device's links can dial and the
-// subnets it sends direct ([rules.Local]'s LocalNetwork, and
-// [firewall.LocalNetworkScoped]), and puts it as [firewall.KillSwitchRules]: with the
-// data plane up, the TUN, and the direct destinations and upstreams the route table
-// exempts (routetable.GuardFor of the last Want) on top.
-//
-// When: as the node begins, before anything else is done to the host (a crashed or stopped
-// run's rules are narrowed to the down shape, or removed if not meant); at every turn of
-// the node's loop, before a caller hears back, so the Status it reads then is the kill
-// switch after the change; and at every 10 s tick (a
-// re-apply checks it is whole, and on Linux renews the direct destinations,
-// which expire 30 s after the last one; an apply between ticks can push the
-// next re-apply a tick later, so they are renewed, and a change from outside
-// repaired, at most about 15 s apart, and a node loop stalled for about 15 s
-// lets them expire; a lab node may shorten the tick,
-// [DeviceHost.KillSwitchReapply], and the kill switch's keeper sets the
-// expiry to three ticks, 30 s by default). Only its two toggles return a failure to put it
-// ([KillSwitchNotEnforcedError]; the toggle stays).
-//
-// The node returning leaves the kill switch that holds, narrowed as without a data plane,
-// and warns so ([KillSwitchStopNote]) whenever rules are in place, an apply that put them
-// there but failed ([firewall.ErrKillSwitchInPlace]) included. Only a
-// deliberate disconnect with the toggle off (or no crash posture), a start
-// that comes up so, a quit, `rollback` ([Rollback]) or `service uninstall`
-// ([Platform.ClearHost]) removes it. A start that fails at once serves the local API for
-// milliseconds, so there the way out is `sudo thinkpol rollback`: under the host lock, the
-// boot's connect choice recorded down, then the agent's start-time cleanup, the kill
-// switch with it; the member choosing no tunnel over failing closed. A mismatch leaves a
-// previous run's kill switch alone (above); until the node applies it, the
-// status says it isn't applied yet (`not_applied`, which the health leaves
-// to the start). A failure is logged, retried at the next turn or within 10
-// s (a pf skip or flush on macOS, [firewall.ErrKillSwitchOverridden], with the same
-// rules asked, only at the first turn at least half that period after the
-// attempt, at worst about 15 s later; the stop and a toggle apply at once),
-// and in the status ([KillSwitchStatus], health `kill_switch_not_enforced`,
-// or `kill_switch_unsupported` where the OS can't hold it); it never fails a
-// connect. A server has none, and removes at its start what a device run on
-// the host left: it would refuse the server's traffic.
-//
-// # P2P links
-//
-// p2pLinks binds the p2p transport's ports to their adapters: a socket; who can tell it
-// its address (the space's servers, else the map's STUN servers); who takes its
-// question to the far end (package blobs while a path to it is up, else package
-// meeting at the map's Nostr relays); the network's gateway; what it remembers (P2PFile, a
-// worker's by its supervisor); and leave to send to the addresses it learned. On a
-// server the supervisor gives leave. A device checks them by the same rules (package
-// learned) and binds the socket to the physical network, as it does the links' (package
-// routetable, "The links' sockets"). On Linux the kill switch and the routes know the socket by
-// the links' mark, on Windows by the program; on macOS the runner first puts a scoped
-// route and the kill switch's rule in place for each address, and leave waits for them.
-// With the kill switch on and local network off the router isn't asked for a port.
-//
-// The far end is a server or another device. A device whose map lets a peer in over
-// p2p listens on its overlay addresses for that one question (package blobs), and
-// answers with a socket held as tightly as the one it dials with. To another device
-// the link is there only while there is traffic (package path, "Links on
-// demand"), and nothing is sent to keep its last way open.
-//
-// The STUN servers and Nostr relays are reached by the physical network too, and only at the
-// addresses the map has; a node without a p2p link has none. A device turns to them
-// when it dials and has no tunnel, but looks for no other device at the meeting place:
-// none listens there. A server listens at the meeting place while a peer that
-// may open a p2p link to it is missing (p2pPlan.missing), and a minute longer.
-//
-// A p2p link's socket may send to the addresses of the device's own networks too, since two in
-// one house meet there, but not to the device itself or a broadcast address
-// (RESIDUAL-RISKS.md RR105). A server refuses its own networks' addresses.
-//
-// A neighbour with nothing but a p2p link that is down doesn't count against
-// the node's health: its traffic has another path. One that may sleep is in the status
-// only while a link to it is up.
 //
 // # Joining a space
 //
@@ -401,55 +298,4 @@
 //
 // A server's workers get their keys, map and seeds from the supervisor over their
 // sockets, since they can't read the files; what they fetch stays in their memory.
-//
-// # What else is on the host
-//
-// What else a node changes on the host, each owned so that a crashed run's
-// is found and undone or taken over at the next start:
-//
-//   - Locks, recorded nowhere else: the agent's lock (above), netcfg's
-//     owner locks and the local API's lock next to its socket. On Linux
-//     they are under /run (/run/thinkpol, /run/thinkpol-api), a tmpfs; on
-//     macOS, which has none, under /private/var/db (thinkpol,
-//     thinkpol-api), on disk; on Windows under %ProgramData%\thinkpol\run.
-//   - Under the service (-service), a device's connect choice for
-//     the boot ([ConnectRecordFile], above), next to the agent's lock,
-//     stamped with the boot session; `thinkpol rollback` writes it too.
-//   - On macOS, records under /private/var/db/thinkpol: netcfg's route
-//     records (netcfg/<owner>.routes, next to <owner>.lock), which list
-//     the routes it added, the link endpoints' addresses among them, and
-//     the leak guard's and the kill switch's pf enable references
-//     (pf-guard.token, pf-killswitch.token). They outlive
-//     a crash on purpose, and are stamped with the boot session, so a
-//     record of an earlier boot owns nothing. A corrupt route record is
-//     set aside by its owner at start, as <owner>.routes.corrupt-<boot
-//     session>, and removed at its first start in a later boot; another
-//     owner's is reported in place, never touched (its owner sets it
-//     aside at its next start or, still running, rewrites it at its next
-//     change). Health `route_records_corrupt` while a corrupt record is
-//     seen and routes no record names are left.
-//   - Routes and policy rules (package routetable and netcfg), and the
-//     leak guard: an nftables table on Linux; a pf anchor and an enable
-//     reference on macOS; filters of the Windows Filtering Platform, which
-//     a restart clears too (package firewall).
-//   - A device's kill switch: an nftables table on Linux; a pf anchor and
-//     an enable reference (its record pf-killswitch.token, next to the
-//     guard's) on macOS; filters of the Windows Filtering Platform
-//     (package firewall). It outlives a crash and a stop on purpose
-//     (above).
-//   - The OS's resolver configuration (package dns): on Linux
-//     systemd-resolved's link for the TUN, or /etc/resolv.conf rewritten
-//     with the overlay resolver's addresses and the space's zone, the
-//     original kept inside the file and put back when the device
-//     disconnects or stops; on macOS overrides in configd's in-memory
-//     store, the originals kept there; on Windows a name rule in the
-//     registry, for every name, which a restart clears too. In mode
-//     lan only a
-//     resolver for the space's names: resolved's routing-only domain on
-//     the TUN, the node's own service in configd's store, or on Windows a
-//     name rule in the registry; nothing else is overridden, and no
-//     dns_not_protected is raised.
-//   - On Windows, wintun.dll beside the binary, which stays.
-//   - On a server, the supervisor's nftables tables and the forwarding it
-//     turned on, recorded in /run/thinkpol (package supervisor).
 package agent
