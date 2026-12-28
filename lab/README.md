@@ -111,7 +111,9 @@ The build fails if `device/constants.go`'s constants change (one missing, rename
 
 Every lab test runs with these timers, and so does product code that derives from them: at the default factor the exit handshake deadline (`dataplane.ExitHandshakeDeadline`, 3 × REKEY_TIMEOUT) is 1.5 s, WireGuard gives up a handshake after 9 s (REKEY_ATTEMPT_TIME) and drops a session after 18 s (REJECT_AFTER_TIME). The real values are proven only by a full lab at real time, `THINKPOL_LAB_WG_TIMER_SCALE=1 make lab-test`, run at milestone gates. `TestLinksStayUpAtProductionTimings` runs a second build, unscaled, in every run.
 
-At the default factor a tunnel rekeys every 12 s. Everything else keeps real time (reality's own timing, TCP, thinkpol's path probes).
+At the default factor a tunnel rekeys every 12 s.
+
+The same factor divides one timer of thinkpol's own: how long a link without traffic is kept before it is suspended (`keptAwake` in [`path`](../internal/dataplane/path/suspend.go)), 18 s in the lab instead of 3 minutes. The build does it with `go build -overlay`, and fails if that constant isn't found. It can't be much shorter: a machine at rest suspends after 16 s, in real time, and that has to stay the sooner of the two. Everything else keeps real time (reality's own timing, TCP, thinkpol's path probes).
 
 ## Tests that judge speed
 
@@ -136,7 +138,7 @@ A real node can't be changed by any of these: `thinkpol` reads one only with `TH
 | `THINKPOL_LAB_PERF` | set to 1 by `make lab-perf`; tests check their speed targets only then |
 | `THINKPOL_LAB_MAP_POLL` | read by `thinkpol` in a lab node (with `THINKPOL_LAB=1`) only: how often it checks its map file, 100 ms to 1 h; another value stops `up`, unset is the agent's 5 s. SIGHUP reads the file at once whatever it is, and what a map is checked for never changes. `startUp` sets 1 s; a test of SIGHUP itself sets 1 h |
 | `THINKPOL_LAB_KILL_SWITCH_REAPPLY` | read by `thinkpol` in a lab node (with `THINKPOL_LAB=1`) only: its kill switch's re-apply period, 1 s to under 10 s, its direct destinations expiring after three of them; anything else is the defaults (10 s, 30 s). The kill-switch test sets 2 s through a systemd drop-in |
-| `THINKPOL_LAB_WG_TIMER_SCALE` | the factor the lab's `thinkpol` divides WireGuard's timers by, 1 to 10 (default 10; 1 runs them at real time); read by the build and by tests that wait on those timers, so set it for the whole run. See [WireGuard's timers](#wireguards-timers) |
+| `THINKPOL_LAB_WG_TIMER_SCALE` | the factor the lab's `thinkpol` divides WireGuard's timers and a link's quiet time by, 1 to 10 (default 10; 1 runs them at real time); read by the build and by tests that wait on those timers, so set it for the whole run. See [WireGuard's timers](#wireguards-timers) |
 | `THINKPOL_LAB_COALESCE` | set to 1, the tests of `reality`'s coalescing that judge rates and round trips run (`TestCoalescingThroughputFloor`, `TestCoalescingKeepsLightLoadLatency`, `TestCoalescingOnASlowLink`; 5 to 30 minutes each), alone on the machine; unset, they skip, and `TestCoalescingReachesEveryWriter`, which counts records, still runs |
 | `THINKPOL_LAB_COALESCE_RUNS` | their runs per arm (default 3) |
 
