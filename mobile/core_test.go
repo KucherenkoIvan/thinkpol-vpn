@@ -229,7 +229,7 @@ func TestTheCoreLeavesAndJoinsAgain(t *testing.T) {
 }
 
 // The node that ends for another space leaves the VPN up. The next one takes it down here,
-// for it doesn't connect.
+// for its map asks the phone to serve.
 func TestASwitchKeepsTheVPN(t *testing.T) {
 	var data string
 	var spaces []string
@@ -256,11 +256,12 @@ func TestASwitchKeepsTheVPN(t *testing.T) {
 			keys := keyfile.NewNodeKeys()
 			admin := agenttest.New(t, agent.Status{NoSpace: true})
 			admin.Space = netmap.NewSpaceID()
-			trust, envelope := admin.FirstMap(t, keys)
 			in := folder.In(data)
 			if i > 0 {
-				in = in.Other(trust.SpaceID)
+				admin.Switches = netmap.Switches{Egress: true}
+				in = in.Other(admin.Space)
 			}
+			trust, envelope := admin.FirstMap(t, keys)
 			if err := in.Save(folder.Space{Keys: keys, Trust: trust, Map: envelope}); err != nil {
 				t.Fatal(err)
 			}
@@ -271,7 +272,7 @@ func TestASwitchKeepsTheVPN(t *testing.T) {
 	if _, err := c.Call("ActivateSpace", `{"spaceId": "`+spaces[1]+`"}`); err != nil {
 		t.Fatal(err)
 	}
-	if within(t, "the second node, which doesn't either", downIn) == first {
+	if within(t, "the second node, which can't", downIn) == first {
 		t.Error("the VPN was down before the other space's node ran")
 	}
 }

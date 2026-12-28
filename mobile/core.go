@@ -133,6 +133,12 @@ func (c *Core) runNode(run localapi.Run) error {
 	if err != nil {
 		return err
 	}
+	if node.Member.KeepsHostAsFound() {
+		// It doesn't touch the VPN that the last space's node left up.
+		if err := c.holder.TakeDown(); err != nil {
+			return err
+		}
+	}
 	c.node.Store(node)
 	defer c.node.Store(nil)
 	return run.Node(c.ctx, node, nil)

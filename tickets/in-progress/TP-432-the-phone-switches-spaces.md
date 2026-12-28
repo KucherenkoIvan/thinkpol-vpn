@@ -27,7 +27,9 @@ Owner, 2026-12-28; the same as for the desktop app (TP-429).
 - A join link that a tap on a space gave up is spent, as with Stop joining: joining takes a new one.
 - After a Leave the next space opens not connected, as on every machine.
 - A field for a join link while in a space: the link is opened, from a message or a scanned code.
-- A space whose files go bad after the switch has read them, or whose start fails for another reason than its files: the holder starts the core again and again, and says so in the notification.
+- A space whose files go bad after the switch has read them: the holder starts the core again and again, and says so in the notification.
+- A space that can't start what carries the traffic: the VPN goes, the window says "Can't connect", and traffic goes direct (RR109), as at any start.
+- The VPN from Join until the admin has approved: there is none (RR109), as the phone has no kill switch of its own. A tap on a space ends the joining and connects.
 
 ## Done when
 A phone in two spaces goes from the one to the other and back, and joins a third by a link meanwhile. Nothing leaves around the VPN while it switches.
