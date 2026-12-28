@@ -210,9 +210,10 @@ type Envelope struct {
 	Signature []byte `protobuf:"bytes,2,opt,name=signature,proto3" json:"signature,omitempty"`
 	// The recovery key's word for the signing key of this key epoch. It travels
 	// with every map of the epoch, so a node that was off follows from any of them.
-	RecoveryRecord *SignedRecoveryRecord `protobuf:"bytes,3,opt,name=recovery_record,json=recoveryRecord,proto3" json:"recovery_record,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// At most one.
+	RecoveryRecords []*SignedRecoveryRecord `protobuf:"bytes,3,rep,name=recovery_records,json=recoveryRecords,proto3" json:"recovery_records,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *Envelope) Reset() {
@@ -259,9 +260,9 @@ func (x *Envelope) GetSignature() []byte {
 	return nil
 }
 
-func (x *Envelope) GetRecoveryRecord() *SignedRecoveryRecord {
+func (x *Envelope) GetRecoveryRecords() []*SignedRecoveryRecord {
 	if x != nil {
-		return x.RecoveryRecord
+		return x.RecoveryRecords
 	}
 	return nil
 }
@@ -2619,11 +2620,11 @@ var File_thinkpol_netmap_v1_netmap_proto protoreflect.FileDescriptor
 
 const file_thinkpol_netmap_v1_netmap_proto_rawDesc = "" +
 	"\n" +
-	"\x1fthinkpol/netmap/v1/netmap.proto\x12\x12thinkpol.netmap.v1\"\x8f\x01\n" +
+	"\x1fthinkpol/netmap/v1/netmap.proto\x12\x12thinkpol.netmap.v1\"\x91\x01\n" +
 	"\bEnvelope\x12\x12\n" +
 	"\x04body\x18\x01 \x01(\fR\x04body\x12\x1c\n" +
-	"\tsignature\x18\x02 \x01(\fR\tsignature\x12Q\n" +
-	"\x0frecovery_record\x18\x03 \x01(\v2(.thinkpol.netmap.v1.SignedRecoveryRecordR\x0erecoveryRecord\"\x91\x01\n" +
+	"\tsignature\x18\x02 \x01(\fR\tsignature\x12S\n" +
+	"\x10recovery_records\x18\x03 \x03(\v2(.thinkpol.netmap.v1.SignedRecoveryRecordR\x0frecoveryRecords\"\x91\x01\n" +
 	"\x04Body\x12\x16\n" +
 	"\x06format\x18\x01 \x01(\rR\x06format\x122\n" +
 	"\x06header\x18\x02 \x01(\v2\x1a.thinkpol.netmap.v1.HeaderR\x06header\x12=\n" +
@@ -2883,7 +2884,7 @@ var file_thinkpol_netmap_v1_netmap_proto_goTypes = []any{
 	nil,                          // 39: thinkpol.netmap.v1.Defaults.LinksEntry
 }
 var file_thinkpol_netmap_v1_netmap_proto_depIdxs = []int32{
-	37, // 0: thinkpol.netmap.v1.Envelope.recovery_record:type_name -> thinkpol.netmap.v1.SignedRecoveryRecord
+	37, // 0: thinkpol.netmap.v1.Envelope.recovery_records:type_name -> thinkpol.netmap.v1.SignedRecoveryRecord
 	5,  // 1: thinkpol.netmap.v1.Body.header:type_name -> thinkpol.netmap.v1.Header
 	7,  // 2: thinkpol.netmap.v1.Body.sections:type_name -> thinkpol.netmap.v1.SealedSection
 	6,  // 3: thinkpol.netmap.v1.Header.blobs:type_name -> thinkpol.netmap.v1.BlobRef

@@ -17,7 +17,8 @@ message Envelope {
   bytes signature = 2;
   // The recovery key's word for the signing key of this key epoch. It travels
   // with every map of the epoch, so a node that was off follows from any of them.
-  SignedRecoveryRecord recovery_record = 3;
+  // At most one.
+  repeated SignedRecoveryRecord recovery_records = 3;
 }
 
 // Body is the signed content of an envelope.
