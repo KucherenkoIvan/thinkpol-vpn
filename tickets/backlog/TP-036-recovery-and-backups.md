@@ -19,7 +19,10 @@ When the admin's computer dies or is stolen, the space goes on: with the recover
 - Right after TP-408 (owner, 2026-12-27): until then the app has people save a key that doesn't help.
 - The recovery key signs one kind of record, "from key epoch N, the signing key is X", and nodes accept it over the current signing key ([Recovery key](../../docs/design/control-plane.md#the-signed-map)). A record for an epoch below the node's own is refused.
 - Backups are encrypted to the recovery key.
-- What the admin sees and does, where backups go and how often gets a short design for the owner before this starts.
+- **Backups go into one folder the admin picks,** nowhere else (owner, 2026-12-28): no copy on the space's servers. The app writes one after every Publish and every approved machine and keeps the last ten. Without a folder, or when it can't be reached, a mark beside the space's name says so.
+- Every restore makes a new signing key, also when the old computer only died: one path, always the same.
+- `Check` tries the typed recovery key on the newest backup.
+- A restore puts the new computer in as a node and marks the old one for removal, which the admin can take back. Publish then brings the map to one node over SSH.
 
 ## Done when
 In the lab, an admin app that is gone comes back on another machine from a backup and the recovery key, signs with a new key, and every node follows, one that was off meanwhile too. A map signed with the old key is refused from then on.
@@ -35,3 +38,4 @@ In the lab, an admin app that is gone comes back on another machine from a backu
 - 2026-10-13 docs (TP-062): note: recovery record for epoch N rejected when the current epoch exceeds N
 - 2026-11-07 docs (MVP triage, PRD D10): acceptance for the owning space in the device's part of the map
 - 2026-12-27 rewritten: publishing is built (TP-037, TP-042, TP-361); what is left is recovery and backups
+- 2026-12-28 the owner's answers: a folder only
