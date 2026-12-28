@@ -28,7 +28,7 @@ The tools and Chrome are pinned in `lab/Dockerfile`, run as separate programs in
 - [`hub.go`](hub.go) builds the image (`lab/Dockerfile`, tagged with its hash, so checkouts share it; the first build takes minutes) and the run's binaries, and starts the hub. The binaries (`thinkpol`, `labctl`, `labdns`, `labmeet`, and `tpol-admin`, which makes the maps, at the commit [`tools/go.mod`](tools/go.mod) pins: `go -C lab/tools get github.com/KucherenkoIvan/thinkpol-admin/cmd/tpol-admin@<commit>` moves it) are cross-compiled outside, under the run's own `lab/.run/<hub>`, and mounted read-only at `/opt/thinkpol/bin`, on every node's `PATH`; the checkout is at `/src`.
 - [`lab.go`](lab.go) starts a lab: a network namespace with a bridge for each lab network (the switch), the nodes ([`node.sh`](node.sh)), a cable from each node to its networks, addresses, routes. Nodes find each other through `/etc/hosts`; there is no resolver and no way out.
 - [`labctl`](labctl/main.go) runs `go test` with `-exec`: `lab/`'s test binary runs in the hub and starts labs there, any other package's in a node of its own.
-- [`turn`](turn_linux.go) starts the labs of `lab/`'s tests one after another, those of the longest tests first (`ranks` in `lab.go`), each when a seventh of the machine's CPU is idle, or after 4 s. Tests fail for the load where all start at once, and a long one that begins last has the whole run wait for it. What a test waits here counts in its time: alone it is faster than `V=1` says of it.
+- [`turn`](turn.go) starts the labs of `lab/`'s tests one after another, those of the longest tests first (`ranks` in `lab.go`), each when a seventh of the machine's CPU is idle, or after 4 s. Tests fail for the load where all start at once, and a long one that begins last has the whole run wait for it. What a test waits here counts in its time: alone it is faster than `V=1` says of it. The count is per run: two full runs on one machine are too many for it.
 - **Confined nodes** (`NodeSpec.Confined`, a server in container mode) get a read-only `/proc/sys/net`, as in a container. The tests named `TestContainer…` run on the host, and there such a node is a real container, started with the run line of [the runbook](../docs/runbook-by-hand.md).
 - **systemd nodes** (`NodeSpec.Systemd`) run systemd as PID 1, with systemd-resolved, systemd-networkd and nginx masked; `Restart` reboots one.
 
@@ -48,7 +48,7 @@ device-a, device-b ── [devices] ── router ── [servers] ── server
 
 ## Writing a lab test
 
-Put a test that drives nodes in `lab/`, behind the `lab` build tag, and have it start with `t.Parallel()`. It declares only the nodes it drives. A long sequence splits into parallel subtests, each with a lab of its own: a lab costs next to nothing.
+Put a test that drives nodes in `lab/`, behind the `lab` build tag, and have it start with `t.Parallel()`. It declares only the nodes it drives. A long sequence splits into parallel subtests, each with a lab of its own.
 
 ```go
 //go:build lab

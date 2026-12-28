@@ -221,7 +221,7 @@ func TestALinkThatFailsSaysWhy(t *testing.T) {
 		}
 		return text
 	}
-	short, used := newLink(time.Minute), newLink(time.Hour)
+	short, used := newLink(90*time.Second), newLink(time.Hour)
 	space.install(t, server, lab.Server1, maps.build(t))
 	startUp(t, server)
 	first, second := l.Node(laptop), l.Node(phone)

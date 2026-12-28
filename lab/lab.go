@@ -57,6 +57,12 @@ type Lab struct {
 func Start(t testing.TB, topo Topology) *Lab {
 	t.Helper()
 	l := newLab(topo)
+	if os.Getenv(mountsEnv) != "" { // in the hub
+		t.Cleanup(leave)
+		if err := turn(rankOf(t.Name())); err != nil {
+			t.Fatal(err)
+		}
+	}
 	t.Cleanup(func() {
 		if t.Failed() && os.Getenv(KeepEnv) != "" {
 			hub, _ := os.Hostname()
@@ -67,11 +73,6 @@ func Start(t testing.TB, topo Topology) *Lab {
 			t.Error(err)
 		}
 	})
-	if os.Getenv(mountsEnv) != "" { // in the hub
-		if err := turn(rankOf(t.Name())); err != nil {
-			t.Fatal(err)
-		}
-	}
 	if err := l.up(t.Context()); err != nil {
 		t.Fatal(err)
 	}

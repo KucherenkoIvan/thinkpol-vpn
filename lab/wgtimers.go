@@ -22,7 +22,7 @@ import (
 )
 
 // WGTimerScaleEnv sets the factor the lab's thinkpol binary divides
-// WireGuard's timers by; 1 runs the real timers.
+// WireGuard's timers and the quiet time of a link by; 1 runs the real ones.
 const WGTimerScaleEnv = "THINKPOL_LAB_WG_TIMER_SCALE"
 
 // DefaultWGTimerScale is the factor without WGTimerScaleEnv.

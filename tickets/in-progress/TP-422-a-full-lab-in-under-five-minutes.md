@@ -19,7 +19,7 @@ branch: tp-422-lab-speed
 - The owner wants two to five minutes and no queue (2026-12-13, 2026-12-28).
 - Measured 2026-12-28: the tests of `lab/` add up to 6,150 s, run twelve at a time, and end after 570 to 650 s. Most of that is waiting for real timers, not work.
 - The three minutes after which a quiet link closes run faster in the lab's build of thinkpol, as WireGuard's timers do. The product gets no setting for it.
-- Labs start by turns, the longest tests' first, while the machine has CPU to spare: what limits a run on six cores is CPU, not waiting.
+- Labs start by turns, the longest tests' first, while the machine has CPU to spare: what limits a run is CPU, not waiting.
 - A test that shows nothing another one shows goes, or joins it. What protects against leaks stays.
 
 ## Won't handle
@@ -31,5 +31,5 @@ Three full labs in a row pass in under five minutes each on a machine with twelv
 ## Log
 - 2026-12-28 created in backlog
 - 2026-12-28 backlog → in-progress — owner: agent-lab-speed, branch: tp-422-lab-speed
-- 2026-12-28 measured, on a machine with six cores. A fixed number of tests at once is wrong at both ends: at 12 the machine idles, at 18 a run takes 6m29s with the load at 46 and two idle minutes at its end, at 24 tests fail for the load (54, tcpdump drops packets). With labs that start by turns, 34 up at most, a run takes 4m24s, the load stays under 25 and 2.5 GB of memory stay free. The rest came from the quiet time (18 s, not 3 min), rarer polls, a spinning test program kept to one CPU, captures of 32 MB instead of 67, and binaries built side by side.
+- 2026-12-28 measured. A fixed number of tests at once is wrong at both ends: at 12 the machine idles, at 18 a run takes 6m29s with the load at 46 and two idle minutes at its end, at 24 tests fail for the load (54, tcpdump drops packets). With labs that start by turns, 34 up at most, a run takes 4m24s, the load stays under 25. The rest came from the quiet time (18 s, not 3 min), rarer polls, a spinning test program kept to one CPU, captures of 32 MB instead of 67, and binaries built side by side.
 - 2026-12-28 no test went and no case: a run has the same 2,588 names as the full lab of TP-417's merge, and skips the same 44. The set-up over SSH now fails if the connection was never cut, which it used to pass. `TestServerSeedsItsWorker` failed about once in 80 runs, on master too: its device asked before the worker listened.
