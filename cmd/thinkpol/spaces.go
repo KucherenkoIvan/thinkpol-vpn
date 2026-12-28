@@ -75,7 +75,8 @@ func findSpace(ctx context.Context, c *localapi.Client, nameOrID string) (*local
 }
 
 // comeBackWithin is how long a service that goes on from its files may take to answer again.
-const comeBackWithin = 15 * time.Second
+// A variable so that tests needn't wait as long.
+var comeBackWithin = 15 * time.Second
 
 // comeBack waits for the service, which has ended for another space or for none, to be as.
 func comeBack(ctx context.Context, c *localapi.Client, as func(*localapiv1.Status) bool) (*localapiv1.Status, error) {

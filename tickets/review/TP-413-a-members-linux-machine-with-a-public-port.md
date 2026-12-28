@@ -40,3 +40,6 @@ In the lab, a device reaches the space through a member's Linux machine by `real
 - 2026-12-28 built: one process with a gate beside it, the gate's user held by a table of its own chain; `thinkpol-admin` takes the spec (its branch of the same name). Docs that said a public port needs a closed off node are corrected: nodes.md, config-revision.md, api-overview.md, the glossary, RR33, RR34, RR37
 - 2026-12-28 two test races fixed on the way: nostr's websocket test, gRPC's logger in `cmd/thinkpol`'s tests
 - 2026-12-28 reviewed by two models: no way around the tunnel found. Fixed: a taken port, or another address's, was shut to the member's own program by the tunnel; a gate that couldn't be joined with the links stayed. Found on the way: `nftables`' `Flush` says nothing when the kernel refuses rules for want of a module, so `PassUsers` reads its chain back; the kill switch, the IPv6 guard and the supervisor's tables don't yet
+- 2026-12-28 master merged with TP-426: a switch, a leave and a start in no space end the gate and its rules, in the lab test too. Full lab: this ticket's tests pass
+- 2026-12-28 found by the full lab and fixed here, a bug that came with TP-426: `thinkpol join` sometimes said that the service isn't running where it had stopped during the join
+- 2026-12-28 in-progress → review
