@@ -29,3 +29,4 @@ With a rule the kernel refuses in silence, turning the kill switch on ends in an
 - 2026-12-28 created in backlog
 - 2026-12-28 backlog → in-progress — owner: agent-firewall, branch: tp-431-refused-rules
 - 2026-12-28 The library's `master` reads every answer, so its pinned commit is the fix and nothing is read back; `PassUsers` no longer does either. The library has no release with it yet.
+- 2026-12-28 in-progress → review — one review by two reviewers, answered. Lint, unit tests, the full lab and the two packages' lab tests pass. Not tried: a kernel that really lacks a module; the tests ask any kernel for a chain type that none has.
