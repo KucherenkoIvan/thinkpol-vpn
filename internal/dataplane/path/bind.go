@@ -309,8 +309,9 @@ func (b *Bind) Send(bufs [][]byte, ep conn.Endpoint) error {
 		}
 	}
 	l := ps.route(n, pe, cookies, asks)
-	waits := suspends && asks && (l == nil || !l.up())
-	if !waits && (l == nil || l.leaving.Load()) {
+	leaving := l == nil || l.leaving.Load() // looked at once: suspend may set it at any moment
+	waits := suspends && asks && (leaving || !l.up())
+	if !waits && leaving {
 		n.counters.noPath.Add(uint64(len(bufs)))
 		return fmt.Errorf("%w: %s", ErrNoPath, pe.peer)
 	}
