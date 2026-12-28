@@ -28,6 +28,13 @@ The socket that the app and the command talk to is one way into the agent's use 
 ## Done when
 Every refusal a member can meet reads as before in the command and in the app. The app's tests run against the new codes. `localapi` has no `ports-only` exception.
 
+## Notes
+- A refusal goes over the socket as go-kernel sends any domain error: its code in the status's message, its details in the `ErrorInfo`. Four codes carried a detail behind a colon (`start_failed`, `dns_not_protected`, `kill_switch_not_enforced`, `host_not_restored`); the codes are the same without it. What the caller may do and what only a client finds (`service_down`) stay codes of `localapi`: no domain error says them.
+- The status and the diagnose snapshot, the servers' news and a map handed in stay `agent`'s, beside the use cases: the status is put together from what the running node, its engine and its workers hold, and as queries they'd need types that only carry that across.
+- A code the command or the app doesn't know shows as itself (`refused: <code>`).
+- `folder` lost its parsing of a node's keys to `keyfile`, which already had the fields: an adapter doesn't import another.
+- `internal/agent/agenttest` is a machine of real use cases on ports in memory; it took the place of five hand-written nodes in the tests of `localapi` and `cmd/thinkpol`.
+
 ## Log
 - 2026-12-27 created in backlog
 - 2026-12-28 backlog → in-progress — owner: agent-localapi, branch: tp-405-localapi-adapter
