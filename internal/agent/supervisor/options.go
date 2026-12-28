@@ -1,6 +1,7 @@
 package supervisor
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -309,48 +310,28 @@ func (b Backoff) next(prev, ran time.Duration) time.Duration {
 }
 
 func (o Options) withDefaults() (Options, error) {
-	if o.Isolation == "" {
-		o.Isolation = IsolationSupervisor
-	}
+	o.Isolation = cmp.Or(o.Isolation, IsolationSupervisor)
 	if o.Isolation != IsolationSupervisor && o.Isolation != IsolationContainer {
 		return o, fmt.Errorf("supervisor: isolation %q: want %s or %s", o.Isolation, IsolationSupervisor, IsolationContainer)
 	}
-	if o.TransitIPv4 == (netip.Prefix{}) {
-		o.TransitIPv4 = DefaultTransitIPv4
-	}
-	if o.TransitIPv6 == (netip.Prefix{}) {
-		o.TransitIPv6 = DefaultTransitIPv6
-	}
-	if o.UIDBase == 0 {
-		o.UIDBase = DefaultUIDBase
-	}
-	if o.Backoff == (Backoff{}) {
-		o.Backoff = DefaultBackoff
-	}
-	if o.ReadyTimeout == 0 {
-		o.ReadyTimeout = 10 * time.Second
-	}
-	if o.StopTimeout == 0 {
-		o.StopTimeout = 5 * time.Second
-	}
+	o.TransitIPv4 = cmp.Or(o.TransitIPv4, DefaultTransitIPv4)
+	o.TransitIPv6 = cmp.Or(o.TransitIPv6, DefaultTransitIPv6)
+	o.UIDBase = cmp.Or(o.UIDBase, DefaultUIDBase)
+	o.Backoff = cmp.Or(o.Backoff, DefaultBackoff)
+	o.ReadyTimeout = cmp.Or(o.ReadyTimeout, 10*time.Second)
+	o.StopTimeout = cmp.Or(o.StopTimeout, 5*time.Second)
 	if o.Uplink == nil {
 		o.Uplink = egress.FindUplink
 	}
-	if o.RuntimeDir == "" {
-		o.RuntimeDir = DefaultRuntimeDir
-	}
-	if o.CountersInterval == 0 {
-		o.CountersInterval = 5 * time.Second
-	}
+	o.RuntimeDir = cmp.Or(o.RuntimeDir, DefaultRuntimeDir)
+	o.CountersInterval = cmp.Or(o.CountersInterval, 5*time.Second)
 	if o.Transports == nil {
 		o.Transports, _ = transport.NewRegistry()
 	}
 	if o.sysctls == nil {
 		o.sysctls = procSysFS{root: "/proc/sys"}
 	}
-	if o.OutputBytes == 0 {
-		o.OutputBytes = 64 << 10
-	}
+	o.OutputBytes = cmp.Or(o.OutputBytes, 64<<10)
 	if o.Log == nil {
 		o.Log = slog.New(slog.DiscardHandler)
 	}

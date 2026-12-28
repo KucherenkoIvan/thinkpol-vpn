@@ -85,8 +85,8 @@ type Config struct {
 	builtin bool
 }
 
-// ClosedOff: a supervisor owns the public listeners and runs one sandboxed worker per
-// space (docs/design/server-agent.md "Server agent"), and the node only serves.
+// ClosedOff: a supervisor runs the gate, which has the public listeners, and one sandboxed worker
+// per space (docs/design/server-agent.md "Server agent"), and the node only serves.
 func (c Config) ClosedOff() bool { return c.Isolation != "" }
 
 func DefaultConfig() Config {

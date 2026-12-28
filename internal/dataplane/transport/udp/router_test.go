@@ -71,7 +71,7 @@ func (s *supervisor) worker(tr *Transport, space *transport.SpaceID, peers trans
 }
 
 // forwardedConn is a worker's view of the public socket: it reads what the
-// supervisor forwards and writes replies out through the public socket. In
+// gate forwards and writes replies out through the public socket. In
 // the real agent the two sides talk over a Unix socket.
 type forwardedConn struct {
 	public    net.PacketConn
@@ -139,7 +139,7 @@ func (sp spacePeers) Snapshot() ([]transport.PeerLink, <-chan struct{}) {
 }
 
 // TestConformanceBehindSharedListener runs the suite with a worker's
-// Listener fed by a supervisor's Router, as on a server node.
+// Listener fed by a gate's Router, as on a server node.
 func TestConformanceBehindSharedListener(t *testing.T) {
 	tr := New(Options{})
 	transporttest.Run(t, transporttest.Harness{

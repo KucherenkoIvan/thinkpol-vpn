@@ -12,6 +12,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"syscall"
@@ -387,34 +388,52 @@ func TestTheGatesUserReachesOnlyTheSites(t *testing.T) {
 }
 
 // A member at rest sends nothing for minutes, by which conntrack has forgotten its link:
-// the server's next datagram to it is no answer to the firewall, and goes out all the same.
+// the server's next datagram to it is no answer to the firewall, and goes out by the
+// listener's port alone. Without that rule it is lost.
 func TestTheServerReachesAMemberAtRest(t *testing.T) {
 	bothModes(t, func(t *testing.T, opts supervisor.Options) {
 		n := startGated(t, opts)
 		rootSysctls(t, "1", "net/netfilter/nf_conntrack_udp_timeout", "net/netfilter/nf_conntrack_udp_timeout_stream")
-		if err := answersWithin(n.datagrams, 5*time.Second); err != nil { // the entry's last use
-			t.Fatal(err)
-		}
-		if err := n.datagrams.WritePacket([]byte("later")); err != nil {
-			t.Fatal(err)
-		}
-		got := make(chan string, 1)
-		go func() {
-			buf := make([]byte, transport.MaxPacketSize)
-			for {
-				k, err := n.datagrams.ReadPacket(buf)
-				if err != nil || strings.HasPrefix(string(buf[:k]), "later") {
-					got <- string(buf[:k])
-					return
-				}
-			}
-		}()
-		select {
-		case <-got:
-		case <-time.After(laterIs + 5*time.Second):
+		if !n.serverReachesFirst(t) {
 			t.Fatalf("the server's own datagram never came; counters %+v", sharedOf(n.s, n.space.ID))
 		}
+		rule := regexp.MustCompile(`udp sport \d+ accept # handle (\d+)`).FindStringSubmatch(mustOutput(t, "nft", "-a", "list", "chain", "inet", supervisor.TableName, "gate"))
+		if rule == nil {
+			t.Fatal("no rule for the listener's port")
+		}
+		mustOutput(t, "nft", "delete", "rule", "inet", supervisor.TableName, "gate", "handle", rule[1])
+		if n.serverReachesFirst(t) {
+			t.Error("the datagram came without the rule: conntrack hadn't forgotten the link")
+		}
 	})
+}
+
+// serverReachesFirst has the worker send on the udp link once it has rested.
+func (n *gatedNode) serverReachesFirst(t *testing.T) bool {
+	t.Helper()
+	if err := answersWithin(n.datagrams, 5*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if err := n.datagrams.WritePacket([]byte("later")); err != nil {
+		t.Fatal(err)
+	}
+	got := make(chan bool, 1)
+	go func() {
+		buf := make([]byte, transport.MaxPacketSize)
+		for {
+			k, err := n.datagrams.ReadPacket(buf)
+			if err != nil || string(buf[:k]) == "later" {
+				got <- err == nil
+				return
+			}
+		}
+	}()
+	select {
+	case came := <-got:
+		return came
+	case <-time.After(laterIs + 2*time.Second):
+		return false
+	}
 }
 
 // ownedBy checks that a dialled socket is user's, as the firewall sees it.

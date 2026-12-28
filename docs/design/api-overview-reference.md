@@ -75,7 +75,7 @@ Signals. `up` owns SIGINT and SIGTERM: the go-kernel app shuts down gracefully, 
 | `service update` | the binary to install, the service manager, `GetStatus` | root | a few lines | no |
 | `service connect-on-boot` | the service definition | anyone to show it, root to set it | one line | no |
 | `keygen` | files | anyone | file list | no |
-| `worker` (hidden) | the supervisor's pipe | the supervisor | none | n/a |
+| `worker`, `gate` (hidden) | the supervisor's pipe | the supervisor | none | n/a |
 
 ### `version`
 
@@ -733,6 +733,10 @@ thinkpol keygen: keys/device-a.key exists; keys are never replaced
 ### `worker` (hidden)
 
 Synopsis: `thinkpol worker -space <id>`. It runs one space's sandboxed worker. Only a server's supervisor starts it, with its pipe on stdin and stdout, an empty environment and the node's level as `-log-level`. It is left out of every listing but runs if typed, and without `-space` it prints its synopsis and exits 2.
+
+### `gate` (hidden)
+
+Synopsis: `thinkpol gate`. It reads what strangers send to a server's public ports ([`gate`](../../internal/agent/gate/doc.go)). Only the supervisor starts it, like a worker; typed, it fails.
 
 ## Local API
 

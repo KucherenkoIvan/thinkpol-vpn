@@ -36,7 +36,7 @@ const (
 	envShared           = "SUPERVISOR_TEST_SHARED"            // set: the worker serves udp behind the shared listener
 	envSharedSupervisor = "SUPERVISOR_TEST_SHARED_SUPERVISOR" // a setup file: this process is a supervisor of shared spaces
 	sharedPort          = 7443
-	laterIs             = 4 * time.Second
+	laterIs             = 3 * time.Second
 )
 
 // sharedConfig is a test worker's config: its own map's inbound udp links.

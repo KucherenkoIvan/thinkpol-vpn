@@ -50,8 +50,8 @@ const (
 	KindGate Kind = 16
 	// To the gate: every space's inbound links, a sealed memfd attached.
 	KindLinks Kind = 17
-	// To the gate: a public listener, its socket attached, or one to close. The answer
-	// is what became of it.
+	// To the gate: a public listener, its socket attached. The answers say whether it
+	// serves.
 	KindListen Kind = 18
 )
 

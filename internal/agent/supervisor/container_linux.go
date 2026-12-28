@@ -393,10 +393,7 @@ func buildContainerTable(st containerState) error {
 	st.addLearned(add, workerOut)
 	addRefusals(add, workerOut, workerAccept, st.egressAllowed, egressBlocked)
 	st.addAccepts(add, spaceAccept, workerAccept)
-	if len(st.programs) > 0 {
-		st.addPrograms(add, output, regular("program_out"), regular("program_accept"))
-	}
-
+	st.addPrograms(add, regular, output)
 	addGate(c, table, st.gate)
 
 	if st.exit != "" {
@@ -474,7 +471,11 @@ func (st *containerState) addAccepts(add func(*nftables.Chain, ...expr.Any), spa
 	add(worker, drop(nil)...)
 }
 
-func (st *containerState) addPrograms(add func(*nftables.Chain, ...expr.Any), output, out, accepting *nftables.Chain) {
+func (st *containerState) addPrograms(add func(*nftables.Chain, ...expr.Any), regular func(name string) *nftables.Chain, output *nftables.Chain) {
+	if len(st.programs) == 0 {
+		return
+	}
+	out, accepting := regular("program_out"), regular("program_accept")
 	for _, uid := range st.programs {
 		add(output, all(skuid(uid), jump(out))...)
 	}

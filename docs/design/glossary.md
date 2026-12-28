@@ -15,6 +15,7 @@ A new business word enters this page in the commit that brings it into the code.
 | **Node** | a machine that is part of a space, whatever its switches | |
 | **Switch** | one of the five things the map turns on for a node: [ingress, relay, egress, LAN, tunnel](nodes.md). It lets nodes in, passes on their traffic, lets it out to the internet, reaches the space's nodes and they reach it, sends its own internet traffic through the space | role, kind |
 | **Closed off** | how a node runs that only serves: apart from the rest of its machine, in a container or with a worker for each space. Its `config.json` says so (`isolation`). In the docs and the admin app such a node is a *server*, one that a member uses a *device*; both are only words, and neither the map nor `config.json` has them | server mode |
+| **Gate** | on a node that runs closed off, the process that reads what strangers send to its public ports, with no rights on the machine | gatekeeper |
 | **Admin** | runs a space and holds its signing key | operator, administrator |
 | **Member** | uses a space from their nodes | user |
 | **Node's owner** | whose machine it is; may lend it to a space | operator |

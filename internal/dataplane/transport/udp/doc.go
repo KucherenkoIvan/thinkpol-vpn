@@ -143,8 +143,9 @@
 //   - the receiver's memory is per process, the start rule has the
 //     sealed send time's one-second resolution, and it trusts the node's
 //     clock. Where the memory goes with the process that holds the
-//     WireGuard devices too (a supervisor restart, whose workers die with
-//     it, or a node that isn't closed off restarting), a fresh capture the start
+//     WireGuard devices too (a supervisor restart, whose gate and workers die with
+//     it, or a node that isn't closed off restarting), or before a worker that has
+//     them running (a gate's restart), a fresh capture the start
 //     rule takes for one sealed after the start still gets in: one sent
 //     in the start's own second (a restart that took less than a second);
 //     one from a sender whose clock ran ahead of the node's by more than
@@ -157,7 +158,7 @@
 //     next datagram moves it back) and delivers its packets once more, to
 //     a fresh WireGuard device that answers a replayed handshake
 //     initiation (RESIDUAL-RISKS.md RR34). A listener restarted behind a
-//     Router that keeps running (a server's worker under its supervisor)
+//     Router that keeps running (a server's worker behind its gate)
 //     loses nothing: the Router still drops the replays;
 //   - an on-path attacker can hold back the newest datagram the listener
 //     never saw and show it later: ahead of the original, or, from an
@@ -194,18 +195,18 @@
 // at once if the dialer is still sending, and a reordered datagram of a
 // sender already seen opens nothing toward the port it came from.
 //
-// A server node's supervisor shares one public socket between spaces: the
+// A server node's gate shares one public socket between spaces: the
 // transport's Router finds each datagram's credential by connection id,
 // authenticates it (tag and timestamp) and filters replays per credential,
-// then names its space; the supervisor forwards it as is to that space's
+// then names its space; the gate forwards it as is to that space's
 // worker, whose Listener ([Transport.ListenForwarded] over a transport.BatchConn
-// fed by the supervisor) decrypts and filters again. So a replay, which
+// fed by the gate) decrypts and filters again. So a replay, which
 // anyone with a passive tap can send, never reaches a worker or costs its
-// space anything while that supervisor runs. The supervisor keeps one
-// Router per transport, for all its sockets and across their reopens, so a
+// space anything while that gate runs. The gate keeps one
+// Router per transport, for all its sockets, so a
 // datagram replayed to another listener is still a replay. A new Router (a
-// supervisor restart) refuses what was sealed before it started; the
+// gate's restart) refuses what was sealed before it started; the
 // worker's Listener has no start rule, so a worker restart or a listener
-// reopen behind a running Router costs nothing; what a supervisor restart
+// reopen behind a running Router costs nothing; what a gate's restart
 // still lets in is the first residual above.
 package udp
