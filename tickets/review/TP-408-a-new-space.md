@@ -41,3 +41,4 @@ In the lab, from an empty folder and one bare machine to a device whose internet
 ## Log
 - 2026-12-27 created in backlog: the first half of the design the owner approved, split from TP-038
 - 2026-12-28 backlog → in-progress (owner: agent-new-space, branch: tp-408-new-space, the same in thinkpol-admin)
+- 2026-12-28 in-progress → review. `TestASpaceBeginsInTheAdminApp` does all of "Done when" in the lab. Reviewed by two; fixed: a database of the app as it was, with a machine in it, didn't open; Save took its file away while a browser might still read it; a build cut off before `map.bin` was never sent; this computer couldn't be added again after thinkpol was installed anew. An existing space whose app sees a thinkpol in no space offers "This computer" too: that is how one that lost its keys comes back. Not checked: Safari, and a Mac as the admin's computer
