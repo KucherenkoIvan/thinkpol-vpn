@@ -317,7 +317,7 @@ func (l *listener) serve(in *inbound, from transport.Identity, link udpLink) {
 		case <-in.s.ctx.Done():
 			return
 		}
-		if l.t.memory.store == nil {
+		if l.t.memory.store == nil || from.Place {
 			_ = in.udp.Close()
 			return
 		}

@@ -258,9 +258,10 @@
 // can't join by a link.
 //
 // Join writes the join record (link and fresh keys) and returns; from there the
-// service does the work, whoever watches. It asks at the link's server over the
-// link's transport ([dataplane.AskToJoin]) and stays connected until the answer is
-// final, by the physical network, for which macOS holds a route meanwhile; how long, and
+// service does the work, whoever watches. It asks at the link's server, or home
+// computer, over the link's transport ([dataplane.AskToJoin]) and stays connected until
+// the answer is final, by the physical network, for which macOS holds routes meanwhile
+// to every address it learns; how long, and
 // after which refusals it gives up, is package domain's ("Joining"). Approved,
 // it opens a tunnel to that server and to nothing else, with no
 // exit and no names, and fetches the map through it ([blobs.Service.FirstMap]). The

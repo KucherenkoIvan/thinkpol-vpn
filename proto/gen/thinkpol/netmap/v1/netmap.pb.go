@@ -2255,8 +2255,8 @@ func (x *InboundLink) GetPrevious() *PreviousCredential {
 
 // Place lets a machine that isn't in the space yet connect to the entry
 // node and ask to join, and nothing else (docs/design/control-plane.md "A device joins
-// by a link"). Once the machine is approved, an InboundLink replaces it, with
-// the place's credential as its previous one.
+// by a link"). Once the machine is approved it is a peer of the same id, and the
+// node ends the place when it has come in.
 type Place struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The id the machine will have.

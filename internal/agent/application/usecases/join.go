@@ -237,7 +237,7 @@ func (c *JoinCommands) ask(ctx context.Context, j *domain.Joining) (*join.Approv
 	news, stopped := make(chan ports.JoinNews, 16), make(chan error, 1)
 	link, record := j.Link(), j.Record()
 	go func() { stopped <- c.Server.Ask(ctx, link, record, news) }()
-	// Its connections are closed before the tunnel opens one with the same secret.
+	// Its connections are closed before the tunnel opens another.
 	running := true
 	defer func() {
 		cancel()

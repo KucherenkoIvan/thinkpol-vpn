@@ -83,7 +83,7 @@
 // Until the server has the request, asking ends with the link. While the request waits,
 // it goes on for 10 minutes more, for an answer lost with a connection. A machine that was
 // off, and whose request was kept, asks until 7 days after the link's end: it may have been
-// approved meanwhile, and the link's secret works that long after an approval.
+// approved meanwhile, and its place stays that long after an approval.
 //
 // # The last run
 //

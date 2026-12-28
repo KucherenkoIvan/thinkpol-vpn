@@ -32,13 +32,13 @@ type route struct {
 // replyPeers are the remote ends the space's worker may answer.
 type replyPeers struct {
 	mu      sync.Mutex
-	links   map[transport.NodeID]*linkRemotes
+	links   map[transport.Identity]*linkRemotes // a place isn't its machine's link
 	remotes map[replyKey]*remote
 	swept   time.Time
 }
 
 func newReplyPeers() replyPeers {
-	return replyPeers{links: map[transport.NodeID]*linkRemotes{}, remotes: map[replyKey]*remote{}}
+	return replyPeers{links: map[transport.Identity]*linkRemotes{}, remotes: map[replyKey]*remote{}}
 }
 
 // replyKey is a remote end as the worker names it: unmapped and without a zone,
@@ -67,14 +67,14 @@ type linkRemotes struct {
 }
 
 // remember makes the source of a link's live datagram a destination for replies.
-func (p *replyPeers) remember(node transport.NodeID, key replyKey, to netip.AddrPort, now time.Time) (evicted bool) {
+func (p *replyPeers) remember(peer transport.Identity, key replyKey, to netip.AddrPort, now time.Time) (evicted bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.sweep(now)
-	lr := p.links[node]
+	lr := p.links[peer]
 	if lr == nil {
 		lr = &linkRemotes{}
-		p.links[node] = lr
+		p.links[peer] = lr
 	}
 	if rm := p.remotes[key]; rm != nil {
 		for i := range lr.n {
@@ -124,7 +124,7 @@ func (p *replyPeers) sweep(now time.Time) {
 		return
 	}
 	p.swept = now
-	for node, lr := range p.links {
+	for peer, lr := range p.links {
 		for i := 0; i < lr.n; {
 			if now.Sub(lr.entries[i].at) <= replyWindow {
 				i++
@@ -135,7 +135,7 @@ func (p *replyPeers) sweep(now time.Time) {
 			lr.entries[i] = lr.entries[lr.n]
 		}
 		if lr.n == 0 {
-			delete(p.links, node)
+			delete(p.links, peer)
 		}
 	}
 }

@@ -193,18 +193,9 @@ func TestBuildRejectsInvalidContents(t *testing.T) {
 		{"place on a node with ingress off", exit(func(s *Section) {
 			s.Places = []Place{{Node: NodeID{7}, Transport: "udp", Credential: []byte("its secret"), Until: time.Unix(1, 0)}}
 		})},
-		{"place on a member's node with ingress on", device(func(s *Section) { s.Node.Ingress, s.Places = true, f.contents.Recipients[0].Section.Places })},
+		{"place on a member's node, but not over p2p", device(func(s *Section) { s.Node.Ingress, s.Places = true, f.contents.Recipients[0].Section.Places })},
 		{"place for self", entry(func(s *Section) { s.Places[0].Node = entryID })},
 		{"place for nobody", entry(func(s *Section) { s.Places[0].Node = NodeID{} })},
-		{"place for a device of the map", entry(func(s *Section) { s.Places[0].Node = deviceID })},
-		{"place for a node another section names", func(c *Contents) {
-			entry(func(s *Section) { s.Places[0].Node = NodeID{7, 7} })(c)
-			device(func(s *Section) {
-				s.Peers = append(s.Peers, Peer{
-					ID: NodeID{7, 7}, WireGuardKey: WireGuardKey{1}, Addresses: []netip.Addr{netip.MustParseAddr("100.100.77.7")}, Paths: s.Peers[0].Paths,
-				})
-			})(c)
-		}},
 		{"two places for one machine", entry(func(s *Section) { s.Places[1].Node = s.Places[0].Node })},
 		{"places for one machine on two servers", func(c *Contents) {
 			place := f.contents.Recipients[0].Section.Places[0]

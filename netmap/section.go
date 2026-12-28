@@ -165,14 +165,15 @@ type InboundLink struct {
 }
 
 // Place lets a machine that isn't in the space yet connect to this node and ask
-// to join, and nothing else. It is no peer and no adjacent node. Once the machine
-// is approved an [InboundLink] replaces it, with the place's credential as its
-// Previous, or the waiting machine is cut off without a word.
+// to join, and nothing else. Once the machine is approved it is a [Peer] of the same id
+// beside the place, which stays for it to hear so. The node ends the place when the
+// machine has come in by its own credential, or at Until.
 type Place struct {
 	// Node is the id the machine will have.
 	Node      NodeID
 	Transport string
-	// Credential, Settings and Shaping are as an InboundLink's.
+	// Credential, Settings and Shaping are as an InboundLink's. Over p2p the credential
+	// is a WireGuard private key, which the machine meets the node by.
 	Credential []byte
 	Settings   []byte
 	Shaping    []byte
@@ -333,33 +334,16 @@ func (s *Section) inboundWellFormed() error {
 	return nil
 }
 
-// placesWellFormed: a place whose id also is a peer's or a link's would be both a
-// stranger and a member.
 func (s *Section) placesWellFormed() error {
-	taken := make(map[NodeID]bool, len(s.Peers)+len(s.Links)+len(s.Inbound)+len(s.Places))
-	for _, p := range s.Peers {
-		taken[p.ID] = true
-	}
-	for _, l := range s.Links {
-		taken[l.Peer] = true
-	}
-	for _, in := range s.Inbound {
-		taken[in.Peer] = true
-	}
-	for _, r := range s.Routes {
-		taken[r.Destination] = true
-		for _, h := range r.NextHops {
-			taken[h] = true
-		}
-	}
+	places := make(map[NodeID]bool, len(s.Places))
 	for _, p := range s.Places {
 		if err := s.otherNode("place", p.Node); err != nil {
 			return err
 		}
-		if taken[p.Node] {
-			return fmt.Errorf("place %v: the id is a node's or another place's", p.Node)
+		if places[p.Node] {
+			return fmt.Errorf("place %v listed twice", p.Node)
 		}
-		taken[p.Node] = true
+		places[p.Node] = true
 	}
 	return nil
 }
@@ -424,7 +408,7 @@ func (s *Section) validate(headerBlobs []BlobRef) error {
 	if err := s.validateBlobs(headerBlobs); err != nil {
 		return err
 	}
-	if err := errors.Join(s.validateNames(), s.Outside.validate()); err != nil {
+	if err := errors.Join(s.validateNames(), s.Outside.Validate()); err != nil {
 		return err
 	}
 	return s.validateRules()
@@ -536,8 +520,8 @@ func (s *Section) validateLinks() (map[NodeID]bool, error) {
 
 // credentials are the inbound links'.
 func (s *Section) validatePlaces(credentials map[transportCredential]bool) error {
-	if len(s.Places) > 0 && (!s.Node.Ingress || s.Node.LANOrTunnel()) {
-		return errors.New("places need a node with ingress that runs closed off, so without LAN and tunnel")
+	if len(s.Places) > 0 && !s.Node.Ingress {
+		return errors.New("places need a node with ingress")
 	}
 	if len(s.Places) > MaxPlaces {
 		return fmt.Errorf("%d places, at most %d", len(s.Places), MaxPlaces)
@@ -545,6 +529,9 @@ func (s *Section) validatePlaces(credentials map[transportCredential]bool) error
 	for _, p := range s.Places {
 		if err := errors.Join(CheckTransport(p.Transport), checkCredential(p.Credential), checkSettings(p.Settings, p.Shaping)); err != nil {
 			return fmt.Errorf("place %v: %w", p.Node, err)
+		}
+		if s.Node.LANOrTunnel() && p.Transport != linksettings.P2P {
+			return fmt.Errorf("place %v: a node with LAN or tunnel on accepts links by p2p only", p.Node)
 		}
 		if p.Until.Unix() <= 0 {
 			return fmt.Errorf("place %v: no end", p.Node)

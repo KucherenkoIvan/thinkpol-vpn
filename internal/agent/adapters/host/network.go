@@ -178,17 +178,23 @@ func (n *Network) Learn(ctx context.Context, ways []learned.Way) {
 }
 
 // RouteTo gives the link to a server its route beside another VPN (routetable's doc.go,
-// "The links' sockets"), where it needs one, for a machine that has no data plane.
+// "The links' sockets"), where it needs one, for a machine that has no data plane. Until
+// forget, Learn adds others.
 func (n *Network) RouteTo(ctx context.Context, server netip.Addr) (forget func(), err error) {
-	if !n.o.Device.LinksNeedRoutes || !server.IsValid() {
+	if !n.o.Device.LinksNeedRoutes {
 		return func() {}, nil
 	}
 	rt, err := n.o.Device.NewRouteTable(n.o.Log, nil)
 	if err != nil {
 		return nil, err
 	}
-	forget = func() { _ = rt.Close() }
-	if err := rt.Enforce(ctx, routetable.Want{Mode: routetable.ModeLAN, TUN: tun.DefaultName, Bypass: []netip.Addr{server}}); err != nil {
+	n.routes = newRouteTable(rt, domain.ModeLAN)
+	forget = func() { _ = n.routes.Close(); n.routes = nil }
+	want := dataplane.RouteTableWant{TUN: tun.DefaultName}
+	if server.IsValid() {
+		want.Bypass = []netip.Addr{server}
+	}
+	if err := n.routes.Enforce(ctx, want); err != nil {
 		forget()
 		return nil, err
 	}
