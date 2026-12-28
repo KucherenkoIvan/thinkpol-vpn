@@ -88,7 +88,7 @@ func PrepareNewcomer(cfg Config, logs Logs, plat Platform, version string) (*New
 	if err != nil {
 		return nil, err
 	}
-	n.Spaces = &usecases.SpaceCommands{Files: spaceFiles{cfg.folder(), cfg.blobDir()}, LeaveActive: func(context.Context) error { return domain.ErrNoSpace }}
+	n.Spaces = &usecases.SpaceCommands{Files: spaceFiles{cfg.folder(), cfg, logs.Logger}, LeaveActive: func(context.Context) error { return domain.ErrNoSpace }}
 	n.Spaces.Resume(cfg.otherSpaces(logs.Logger))
 	n.report.spaces = n.Spaces.Others
 	settings := &usecases.SettingsQuery{Choices: choices, Defaults: cfg.Defaults, LinksMarked: plat.LinksMarked}
@@ -143,10 +143,22 @@ func (n *Newcomer) run(ctx context.Context) error {
 
 type spaceFiles struct {
 	folder.Folder
-	lists string
+	cfg Config
+	log *slog.Logger
 }
 
-func (f spaceFiles) LeaveOther(id netmap.SpaceID) error { return f.Folder.LeaveOther(id, f.lists) }
+// Activate refuses what a start would, while there is still one that runs.
+func (f spaceFiles) Activate(id netmap.SpaceID) error {
+	if _, err := f.cfg.loadOther(id); err != nil {
+		f.log.Warn("a space of this machine can't be read: it can only be left", "space", id, "err", err)
+		return domain.ErrSpaceUnreadable
+	}
+	return f.Folder.Activate(id)
+}
+
+func (f spaceFiles) LeaveOther(id netmap.SpaceID) error {
+	return f.Folder.LeaveOther(id, f.cfg.blobDir())
+}
 
 type joinFiles struct {
 	folder.Folder
