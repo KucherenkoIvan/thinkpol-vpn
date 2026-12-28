@@ -33,3 +33,5 @@ In the emulator, with a list of thousands of ranges: a destination that isn't am
 ## Log
 - 2026-12-28 created in backlog
 - 2026-12-28 backlog → in-progress — owner: agent-direct, branch: tp-423-direct
+- 2026-12-28 in-progress → review. Speed on an emulator, 100 MB: the app's own connections 580 Mbit/s and 0.8 s of the core's CPU time, what Android leaves outside 700 Mbit/s and none, the exit node 2.5 s of CPU time (its speed was the test's own limit). Memory: 71 MB with 200 connections open, 100 MB with 200 downloads at once
+- 2026-12-28 found on the way and fixed: a core that started again asked for its VPN before it had read its stored list, so a new one was made, and one more after it, with packets in the clear between them (RR109)
