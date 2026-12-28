@@ -249,7 +249,7 @@ func TestNothingOfADeviceWaitsForItsGate(t *testing.T) {
 	if err := ls[0].packets.WriteBatch([][]byte{[]byte("no gate yet")}, to); err != nil {
 		t.Fatal(err)
 	}
-	gate := connected(t, own.link, own.shared, own.counters)
+	gate := connected(t, own.link, own.shared, nil)
 	defer func() { _ = gate.data.Close(); _ = gate.control.Close() }()
 	written := make(chan error, 1)
 	go func() {

@@ -48,7 +48,7 @@ type Device struct {
 	// NewKillSwitch returns nil where the host has none.
 	NewKillSwitch func() Firewall
 	// PassUsers is firewall.PassUsers.
-	PassUsers func(users []uint32, held *firewall.Held) error
+	PassUsers func(users []uint32, confined *firewall.Confined) error
 	// KillSwitchReapply replaces the default period when set and shorter; zero in
 	// production. The lab's kill-switch test shortens it.
 	KillSwitchReapply time.Duration

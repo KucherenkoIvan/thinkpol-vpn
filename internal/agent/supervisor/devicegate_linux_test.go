@@ -28,12 +28,12 @@ func deviceListeners() []supervisor.Listener {
 	return []supervisor.Listener{{Transport: udp.Name, Address: fmt.Sprintf("0.0.0.0:%d", sharedPort)}}
 }
 
-func newDeviceGate(hold func(*firewall.Reach) error) (*supervisor.DeviceGate, error) {
+func newDeviceGate(confine func(*firewall.Reach) error) (*supervisor.DeviceGate, error) {
 	reg, err := transport.NewRegistry(udp.New(udp.Options{}))
 	if err != nil {
 		return nil, err
 	}
-	return supervisor.NewDeviceGate(supervisor.GateOptions{Transports: reg, Hold: hold, Log: slog.New(slog.NewTextHandler(os.Stderr, nil))},
+	return supervisor.NewDeviceGate(supervisor.GateOptions{Transports: reg, Confine: confine, Log: slog.New(slog.NewTextHandler(os.Stderr, nil))},
 		func(ipc.Message) error { return nil })
 }
 
@@ -49,24 +49,24 @@ func gatesOpen(t *testing.T) (open []string) {
 	return open
 }
 
-// The gate's user is held to its reach before there is a socket or a process of it, with
+// The gate's user is confined to its reach before there is a socket or a process of it, with
 // each list of listeners, and until none is left.
 func TestADevicesGateIsHeldForAsLongAsItLives(t *testing.T) {
 	needsLab(t)
-	type held struct {
+	type confined struct {
 		reach *firewall.Reach
 		open  []string
 	}
-	calls := make(chan held, 64)
+	calls := make(chan confined, 64)
 	g, err := newDeviceGate(func(r *firewall.Reach) error {
-		calls <- held{r, gatesOpen(t)}
+		calls <- confined{r, gatesOpen(t)}
 		return nil
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(g.Close)
-	next := func(what string, is func(held) bool) held {
+	next := func(what string, is func(confined) bool) confined {
 		t.Helper()
 		for timeout := time.After(20 * time.Second); ; {
 			select {
@@ -90,23 +90,23 @@ func TestADevicesGateIsHeldForAsLongAsItLives(t *testing.T) {
 	}
 	ls := deviceListeners()
 	g.Set(ls, nil)
-	if h := next("the first gate's", func(h held) bool { return h.reach != nil }); len(h.open) != 0 || len(h.reach.UDP) != 1 {
-		t.Errorf("held to %+v with %v open", h.reach, h.open)
+	if h := next("the first gate's", func(h confined) bool { return h.reach != nil }); len(h.open) != 0 || len(h.reach.UDP) != 1 {
+		t.Errorf("confined to %+v with %v open", h.reach, h.open)
 	}
 	listens()
 	g.Set(append(ls, supervisor.Listener{Transport: udp.Name, Address: fmt.Sprintf("0.0.0.0:%d", sharedPort+1)}), nil)
-	if h := next("the next gate's", func(h held) bool { return h.reach != nil && len(h.reach.UDP) == 2 }); len(h.open) != 0 {
+	if h := next("the next gate's", func(h confined) bool { return h.reach != nil && len(h.reach.UDP) == 2 }); len(h.open) != 0 {
 		t.Errorf("the rules changed under %v", h.open)
 	}
 	listens()
 	g.Set(nil, nil)
-	if h := next("no listeners", func(h held) bool { return h.reach == nil }); len(h.open) != 0 {
+	if h := next("no listeners", func(h confined) bool { return h.reach == nil }); len(h.open) != 0 {
 		t.Errorf("let go of with %v open", h.open)
 	}
 	g.Set(ls, nil)
 	listens()
 	g.Close()
-	if h := next("closed", func(h held) bool { return h.reach == nil }); len(h.open) != 0 {
+	if h := next("closed", func(h confined) bool { return h.reach == nil }); len(h.open) != 0 {
 		t.Errorf("let go of with %v open", h.open)
 	}
 }
@@ -116,7 +116,7 @@ func runDeviceGate() int {
 		if r == nil {
 			return errors.New("let go of")
 		}
-		return firewall.PassUsers(nil, &firewall.Held{User: supervisor.GateUID, TUN: "lo", Reach: *r})
+		return firewall.PassUsers(nil, &firewall.Confined{User: supervisor.GateUID, TUN: "lo", Reach: *r})
 	})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)

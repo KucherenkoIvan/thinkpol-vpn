@@ -13,14 +13,14 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 )
 
-const heldUser = 2_000_299_999
+const confinedUser = 2_000_299_999
 
-// asHeld runs f in the device's namespace with the held user as its sockets' owner.
-func (p *pair) asHeld(t *testing.T, f func()) {
+// asConfined runs f in the device's namespace with the confined user as its sockets' owner.
+func (p *pair) asConfined(t *testing.T, f func()) {
 	t.Helper()
 	p.inNamespace(t, func() { // whose thread ends with it
-		_, _ = unix.SetfsuidRetUid(heldUser)
-		if uid, _ := unix.SetfsuidRetUid(-1); uid != heldUser {
+		_, _ = unix.SetfsuidRetUid(confinedUser)
+		if uid, _ := unix.SetfsuidRetUid(-1); uid != confinedUser {
 			t.Errorf("runs as %d", uid)
 			return
 		}
@@ -28,11 +28,11 @@ func (p *pair) asHeld(t *testing.T, f func()) {
 	})
 }
 
-// heldDials connects the held user by TCP, by dev if set.
-func (p *pair) heldDials(t *testing.T, to, dev string) (err error) {
+// confinedDials connects the confined user by TCP, by dev if set.
+func (p *pair) confinedDials(t *testing.T, to, dev string) (err error) {
 	t.Helper()
 	at := netip.MustParseAddrPort(to)
-	p.asHeld(t, func() {
+	p.asConfined(t, func() {
 		sa, family := sockaddr(t, at.Addr().String(), int(at.Port()))
 		var fd int
 		if fd, err = unix.Socket(family, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0); err != nil {
@@ -51,8 +51,8 @@ func (p *pair) heldDials(t *testing.T, to, dev string) (err error) {
 	return err
 }
 
-// heldSends says whether a datagram of the held user's from port arrives at the gateway.
-func (p *pair) heldSends(t *testing.T, port int, to string) bool {
+// confinedSends says whether a datagram of the confined user's from port arrives at the gateway.
+func (p *pair) confinedSends(t *testing.T, port int, to string) bool {
 	t.Helper()
 	at := netip.MustParseAddrPort(to)
 	sa, family := sockaddr(t, at.Addr().String(), int(at.Port()))
@@ -71,7 +71,7 @@ func (p *pair) heldSends(t *testing.T, port int, to string) bool {
 	defer func() { _ = unix.Close(in) }()
 	tv := unix.NsecToTimeval((2 * time.Second).Nanoseconds())
 	_ = unix.SetsockoptTimeval(in, unix.SOL_SOCKET, unix.SO_RCVTIMEO, &tv)
-	p.asHeld(t, func() {
+	p.asConfined(t, func() {
 		out := socket(&unix.SockaddrInet4{Port: port})
 		defer func() { _ = unix.Close(out) }()
 		_ = unix.SetsockoptInt(out, unix.SOL_SOCKET, unix.SO_MARK, routetable.Mark) // the kill switch isn't what refuses it
@@ -81,11 +81,11 @@ func (p *pair) heldSends(t *testing.T, port int, to string) bool {
 	return err == nil && n == len("probe")
 }
 
-// heldListens has the held user listen until the test ends, with mark on the listener
+// confinedListens has the confined user listen until the test ends, with mark on the listener
 // alone, and answer whoever connects.
-func (p *pair) heldListens(t *testing.T, port, mark int) {
+func (p *pair) confinedListens(t *testing.T, port, mark int) {
 	t.Helper()
-	p.asHeld(t, func() {
+	p.asConfined(t, func() {
 		fd, err := unix.Socket(unix.AF_INET, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)
 		if err == nil {
 			err = unix.SetsockoptInt(fd, unix.SOL_SOCKET, unix.SO_MARK, mark)
@@ -139,7 +139,7 @@ func (p *pair) answered(t *testing.T, to string) bool {
 
 // With the kill switch on, the user that listens for strangers gets out with answers to
 // them and to its listeners' sites, and nowhere else, the tunnel included.
-func TestAHeldUserReachesOnlyItsSites(t *testing.T) {
+func TestAConfinedUserReachesOnlyItsSites(t *testing.T) {
 	p := ksPair(t)
 	tunnel(t, p)
 	const site, tun = entry4 + ":443", "thinkpol0"
@@ -149,17 +149,17 @@ func TestAHeldUserReachesOnlyItsSites(t *testing.T) {
 	}{{entry4, 443}, {entry4, 444}, {lan4, 443}, {entry6, 443}, {"10.88.0.2", 443}} {
 		listenTCP(t, p.gw, l.addr, l.port)
 	}
-	const marked, unmarked = 8443, 8444
-	p.heldListens(t, marked, routetable.Mark)
-	p.heldListens(t, unmarked, 0)
+	const marked, unmarked = 8443, 8444 // the unmarked is another program's, too
+	p.confinedListens(t, marked, routetable.Mark)
+	p.confinedListens(t, unmarked, 0)
 	elsewhere := []struct{ to, dev string }{{entry4 + ":444", ""}, {lan4 + ":443", ""}, {lan4 + ":443", "eth0"}, {"[" + entry6 + "]:443", ""}, {"10.88.0.2:443", ""}, {"10.88.0.2:443", tun}}
 	for _, c := range elsewhere {
-		if err := p.heldDials(t, c.to, c.dev); err != nil {
+		if err := p.confinedDials(t, c.to, c.dev); err != nil {
 			t.Fatalf("%s by %q isn't reached with no rules either: %v", c.to, c.dev, err)
 		}
 	}
 	for _, to := range []string{lan4 + ":53", "10.88.0.2:4500"} {
-		if !p.heldSends(t, 4500, to) {
+		if !p.confinedSends(t, 4500, to) {
 			t.Fatalf("no datagram arrives at %s with no rules either", to)
 		}
 	}
@@ -170,7 +170,7 @@ func TestAHeldUserReachesOnlyItsSites(t *testing.T) {
 	if err := p.killSwitch(t).Apply(t.Context(), firewall.KillSwitchRules{TUN: tun, Mark: routetable.Mark, Allow: set(t, "198.51.100.1/32")}); err != nil {
 		t.Fatal(err)
 	}
-	hold := func(h *firewall.Held) {
+	confine := func(h *firewall.Confined) {
 		t.Helper()
 		var err error
 		p.inNamespace(t, func() { err = firewall.PassUsers(nil, h) })
@@ -178,12 +178,12 @@ func TestAHeldUserReachesOnlyItsSites(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	hold(&firewall.Held{User: heldUser, TUN: tun, Reach: firewall.Reach{Sites: []netip.AddrPort{netip.MustParseAddrPort(site)}, UDP: []uint16{4500}, TCP: []uint16{marked}}})
-	if err := p.heldDials(t, site, ""); err != nil {
+	confine(&firewall.Confined{User: confinedUser, TUN: tun, Reach: firewall.Reach{Sites: []netip.AddrPort{netip.MustParseAddrPort(site)}, UDP: []uint16{4500}}})
+	if err := p.confinedDials(t, site, ""); err != nil {
 		t.Errorf("the site: %v", err)
 	}
 	for _, c := range elsewhere {
-		if err := p.heldDials(t, c.to, c.dev); err == nil {
+		if err := p.confinedDials(t, c.to, c.dev); err == nil {
 			t.Errorf("it connected to %s by %q", c.to, c.dev)
 		}
 	}
@@ -192,7 +192,7 @@ func TestAHeldUserReachesOnlyItsSites(t *testing.T) {
 		to   string
 		want bool
 	}{{4500, lan4 + ":4500", true}, {4501, lan4 + ":4500", false}, {4501, lan4 + ":53", false}, {4500, "10.88.0.2:4500", false}} {
-		if got := p.heldSends(t, c.from, c.to); got != c.want {
+		if got := p.confinedSends(t, c.from, c.to); got != c.want {
 			t.Errorf("a datagram from port %d to %s arrives: %v", c.from, c.to, got)
 		}
 	}
@@ -206,8 +206,11 @@ func TestAHeldUserReachesOnlyItsSites(t *testing.T) {
 	if p.answered(t, "10.88.0.1:8443") {
 		t.Error("the listener answers who comes by the tunnel")
 	}
-	hold(nil)
-	if err := p.heldDials(t, site, ""); err == nil {
+	if !p.answered(t, "10.88.0.1:8444") {
+		t.Error("another program is cut off from the tunnel")
+	}
+	confine(nil)
+	if err := p.confinedDials(t, site, ""); err == nil {
 		t.Error("the site is still reached once the rules are gone")
 	}
 }

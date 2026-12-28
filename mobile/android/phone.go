@@ -159,7 +159,7 @@ func (p *Phone) Device() host.Device {
 		},
 		Subnets:       func() []netip.Prefix { return nil },
 		NewKillSwitch: func() host.Firewall { return nil }, // Android has one of its own
-		PassUsers:     func([]uint32, *firewall.Held) error { return nil },
+		PassUsers:     func([]uint32, *firewall.Confined) error { return nil },
 		Stack: &host.Stack{
 			Net:      dns.Net{ListenPacket: p.stack.listenPacket, Listen: p.stack.listen, Dial: p.dial},
 			Sites:    p.sites,

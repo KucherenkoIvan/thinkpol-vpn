@@ -5,8 +5,8 @@
 // Platform), and the kill switch ([KillSwitch], TP-048: nftables on Linux, a
 // pf anchor on macOS; TP-076: the Windows Filtering Platform), which the
 // agent applies on its own. On Linux [PassUsers] lets the programs of
-// transports past both, by their users, while they run, and holds the user that listens
-// for strangers ([Held]) to its [Reach], away from the tunnel. Both are in one table,
+// transports past both, by their users, while they run, and confines the user that listens
+// for strangers ([Confined]) to its [Reach], away from the tunnel. Both are in one table,
 // replaced as a whole, which every renewal puts back. Desktop-only: the package
 // imports routetable, never the other way round.
 //

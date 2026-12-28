@@ -24,8 +24,8 @@
 //
 // A device holds the blobs its section names and passes none on. It answers the
 // question for a p2p link and, with ingress on, those for the map and for news
-// ([Plan].KeepsMap is off), and listens ([Plan].Listen) only while its map lets a peer in
-// over p2p, or a machine that asks to join.
+// ([Plan].KeepsMap is off), and listens ([Plan].Listen) only while its map lets a peer
+// in, or a machine that asks to join.
 //
 // So each kind of question has an [Answer], and a node gives the service those for
 // the kinds it answers ([Options].Answers). Any other kind gets statusBadRequest.

@@ -11,7 +11,6 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/worker"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/firewall"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/netcfg"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
@@ -47,7 +46,9 @@ func (g *gateInbound) Listeners(s netmap.Section) []engine.Listener {
 	}
 	inbound, _ := dataplane.AcceptedInbound(s, g.reg, transport.SpaceID(g.n.state.Trust.SpaceID))
 	if !reflect.DeepEqual(ls, g.set) || !reflect.DeepEqual(inbound.Links, g.links) {
-		g.logInterfaces(ls)
+		if !reflect.DeepEqual(ls, g.set) {
+			g.logInterfaces(ls)
+		}
 		g.current = g.own.Update(g.gate.Set(ls, inbound.Links))
 		g.set, g.links = ls, inbound.Links
 	}
@@ -58,7 +59,7 @@ func (g *gateInbound) open() bool {
 	own, log := worker.NewOwnGate(), g.n.logs.Logger
 	gate, err := supervisor.NewDeviceGate(supervisor.GateOptions{
 		Space: transport.SpaceID(g.n.state.Trust.SpaceID), Transports: g.reg, TransportOptions: g.n.cfg.TransportOptions, Log: log,
-		Hold: func(r *firewall.Reach) error { return g.users.Hold(supervisor.GateUID, r, log) },
+		Confine: func(r *firewall.Reach) error { return g.users.Confine(supervisor.GateUID, r, log) },
 	}, own.Connect)
 	if err != nil {
 		log.Error("no gate for the listeners", "err", err)
@@ -78,15 +79,9 @@ func (g *gateInbound) wanted(s netmap.Section) []supervisor.Listener {
 		}
 		on := supervisor.Listener{Transport: l.Transport, Address: netmap.AddrPortString(l.Address), Settings: l.Settings}
 		if !g.n.routesAll() {
-			family := netcfg.IPv4
-			if l.Address.Addr().Unmap().Is6() {
-				family = netcfg.IPv6
-			}
-			r, _, err := netcfg.PhysicalDefault(family)
-			if err != nil {
+			if on.Interface = host.PhysicalInterface(l.Address.Addr()); on.Interface == "" {
 				continue // no network that others could come by
 			}
-			on.Interface = r.Interface
 		}
 		out = append(out, on)
 	}

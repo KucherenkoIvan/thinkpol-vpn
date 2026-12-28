@@ -56,7 +56,7 @@ func TestClearingTheNetworkTriesBothOwners(t *testing.T) {
 func TestOnlyRunningProgramsUsersGoAroundTheTunnel(t *testing.T) {
 	var let [][]uint32
 	around := false // the overlay alone is routed
-	users := NewUsers(&Device{PassUsers: func(u []uint32, _ *firewall.Held) error { let = append(let, u); return nil }}, func() bool { return around })
+	users := NewUsers(&Device{PassUsers: func(u []uint32, _ *firewall.Confined) error { let = append(let, u); return nil }}, func() bool { return around })
 	log := slog.New(slog.DiscardHandler)
 	pass := func(uid uint32, on bool) {
 		t.Helper()
@@ -99,26 +99,26 @@ func TestOnlyRunningProgramsUsersGoAroundTheTunnel(t *testing.T) {
 // server's traffic.
 func TestAServerTakesAwayWhatADeviceRunLeft(t *testing.T) {
 	fw, restored, let := &skippedKillSwitch{}, false, []uint32{7}
-	d := &Device{NewKillSwitch: func() Firewall { return fw }, RestoreDNS: func() error { restored = true; return nil }, PassUsers: func(u []uint32, _ *firewall.Held) error { let = u; return nil }}
+	d := &Device{NewKillSwitch: func() Firewall { return fw }, RestoreDNS: func() error { restored = true; return nil }, PassUsers: func(u []uint32, _ *firewall.Confined) error { let = u; return nil }}
 	Machine{Device: d, Log: slog.New(slog.DiscardHandler)}.Serve()
 	if fw.closes != 1 || !restored || len(let) != 0 {
 		t.Errorf("kill switch closed %d times, resolvers restored %v, users let past %v", fw.closes, restored, let)
 	}
 }
 
-// Who listens for strangers is held in the firewall whatever is routed, and routed
+// Who listens for strangers is confined in the firewall whatever is routed, and routed
 // around a tunnel that takes everything; the programs' users stay beside it.
-func TestTheUserThatListensIsHeldBesideThePrograms(t *testing.T) {
+func TestTheUserThatListensIsConfinedBesideThePrograms(t *testing.T) {
 	type call struct {
-		users []uint32
-		held  *firewall.Held
+		users    []uint32
+		confined *firewall.Confined
 	}
 	var last call
 	around := true
-	users := NewUsers(&Device{PassUsers: func(u []uint32, h *firewall.Held) error {
+	users := NewUsers(&Device{PassUsers: func(u []uint32, h *firewall.Confined) error {
 		last = call{slices.Clone(u), nil}
 		if h != nil {
-			last.held = new(*h)
+			last.confined = new(*h)
 		}
 		return nil
 	}}, func() bool { return around })
@@ -134,33 +134,33 @@ func TestTheUserThatListensIsHeldBesideThePrograms(t *testing.T) {
 		t.Fatal(err)
 	}
 	reach := firewall.Reach{UDP: []uint16{4500}}
-	check := func(what string, users, routes []uint32, held *firewall.Held) {
+	check := func(what string, users, routes []uint32, confined *firewall.Confined) {
 		t.Helper()
-		if !slices.Equal(last.users, users) || !slices.Equal(routed(), routes) || !reflect.DeepEqual(last.held, held) {
-			t.Errorf("%s: let out %v, routed %v, held %+v", what, last.users, routed(), last.held)
+		if !slices.Equal(last.users, users) || !slices.Equal(routed(), routes) || !reflect.DeepEqual(last.confined, confined) {
+			t.Errorf("%s: let out %v, routed %v, confined %+v", what, last.users, routed(), last.confined)
 		}
 	}
-	hold := func(r *firewall.Reach) {
+	confine := func(r *firewall.Reach) {
 		t.Helper()
-		if err := users.Hold(7, r, log); err != nil {
+		if err := users.Confine(7, r, log); err != nil {
 			t.Fatal(err)
 		}
 	}
-	hold(&reach)
-	check("held", []uint32{9}, []uint32{7, 9}, &firewall.Held{User: 7, Reach: reach, TUN: "tun0", AroundTunnel: true})
+	confine(&reach)
+	check("confined", []uint32{9}, []uint32{7, 9}, &firewall.Confined{User: 7, Reach: reach, TUN: "tun0", AroundTunnel: true})
 	if err := users.Pass(t.Context(), 9, true, log); err != nil {
 		t.Fatal(err)
 	}
-	check("a program's user renewed", []uint32{9}, []uint32{7, 9}, &firewall.Held{User: 7, Reach: reach, TUN: "tun0", AroundTunnel: true})
-	hold(nil)
+	check("a program's user renewed", []uint32{9}, []uint32{7, 9}, &firewall.Confined{User: 7, Reach: reach, TUN: "tun0", AroundTunnel: true})
+	confine(nil)
 	check("let go of", []uint32{9}, []uint32{9}, nil)
 	around = false // the overlay alone is routed
-	hold(&reach)
-	if len(last.users) != 0 || last.held == nil || last.held.AroundTunnel {
-		t.Errorf("with the overlay alone routed: let out %v, held %+v", last.users, last.held)
+	confine(&reach)
+	if len(last.users) != 0 || last.confined == nil || last.confined.AroundTunnel {
+		t.Errorf("with the overlay alone routed: let out %v, confined %+v", last.users, last.confined)
 	}
-	hold(nil)
-	if last.held != nil {
-		t.Errorf("still held: %+v", last.held)
+	confine(nil)
+	if last.confined != nil {
+		t.Errorf("still confined: %+v", last.confined)
 	}
 }

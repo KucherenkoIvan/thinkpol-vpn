@@ -10,7 +10,7 @@ import (
 )
 
 // Users lets the users that the transports' programs run as go around the tunnel, through the
-// firewall and by the route table, while there is one, and holds the user that listens for
+// firewall and by the route table, while there is one, and confines the user that listens for
 // strangers to the little it may do.
 type Users struct {
 	dev *Device
@@ -18,11 +18,11 @@ type Users struct {
 	// alone is routed.
 	around func() bool
 
-	mu      sync.Mutex
-	running []uint32
-	held    *firewall.Held
-	routes  *routeTable
-	tun     string
+	mu       sync.Mutex
+	running  []uint32
+	confined *firewall.Confined
+	routes   *routeTable
+	tun      string
 }
 
 func NewUsers(dev *Device, around func() bool) *Users { return &Users{dev: dev, around: around} }
@@ -44,12 +44,12 @@ func (u *Users) Pass(ctx context.Context, uid uint32, on bool, log *slog.Logger)
 // Hold has user send no more than r says, and around the tunnel, or with a nil r forgets
 // it. The caller has no process of that user before the first or after the last. Any
 // goroutine may call it.
-func (u *Users) Hold(user uint32, r *firewall.Reach, log *slog.Logger) error {
+func (u *Users) Confine(user uint32, r *firewall.Reach, log *slog.Logger) error {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	u.held = nil
+	u.confined = nil
 	if r != nil {
-		u.held = &firewall.Held{User: user, Reach: *r}
+		u.confined = &firewall.Confined{User: user, Reach: *r}
 	}
 	u.route(context.Background(), log)
 	return u.pass()
@@ -65,16 +65,16 @@ func (u *Users) route(ctx context.Context, log *slog.Logger) {
 }
 
 func (u *Users) routed() []uint32 {
-	if u.held == nil {
+	if u.confined == nil {
 		return u.running
 	}
-	users := append(slices.Clone(u.running), u.held.User)
+	users := append(slices.Clone(u.running), u.confined.User)
 	slices.Sort(users)
 	return users
 }
 
 func (u *Users) letOut() error {
-	if !u.around() && u.held == nil {
+	if !u.around() && u.confined == nil {
 		return nil // the firewall forgets those from before
 	}
 	return u.pass()
@@ -82,13 +82,13 @@ func (u *Users) letOut() error {
 
 func (u *Users) pass() error {
 	around := u.around()
-	if u.held != nil {
-		u.held.TUN, u.held.AroundTunnel = u.tun, around
+	if u.confined != nil {
+		u.confined.TUN, u.confined.AroundTunnel = u.tun, around
 	}
 	if !around {
-		return u.dev.PassUsers(nil, u.held)
+		return u.dev.PassUsers(nil, u.confined)
 	}
-	return u.dev.PassUsers(u.running, u.held)
+	return u.dev.PassUsers(u.running, u.confined)
 }
 
 func (u *Users) follow(routes *routeTable, tun string, log *slog.Logger) {

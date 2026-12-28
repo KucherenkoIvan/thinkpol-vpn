@@ -63,7 +63,7 @@ func testHost() Host {
 			},
 			Subnets:       func() []netip.Prefix { return nil },
 			NewKillSwitch: (&memKillSwitches{}).new,
-			PassUsers:     func([]uint32, *firewall.Held) error { return nil },
+			PassUsers:     func([]uint32, *firewall.Confined) error { return nil },
 			RestoreDNS:    func() error { return nil },
 			LinksMarked:   host.LinksMarked, LinksNeedRoutes: host.LinksNeedRoutes,
 		},

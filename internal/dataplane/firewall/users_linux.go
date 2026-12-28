@@ -20,28 +20,28 @@ const (
 )
 
 // PassUsers lets what users send for DirectTimeout, and nobody else's packets by it,
-// around the kill switch and the IPv6 guard, and holds held to its reach, with one table in
-// the calling thread's network namespace that replaces the one before; without either it's
+// around the kill switch and the IPv6 guard, and confines confined to its reach, with one
+// table in the calling thread's network namespace that replaces the one before; without either it's
 // removed:
 //
 //	table inet thinkpol-programs {
 //	  set users { type uid; flags timeout; timeout 30s; elements = <users> }
 //	  chain output { type filter hook output priority -150; policy accept;
 //	    meta skuid @users meta mark set <routetable.Mark>
-//	    meta skuid <held> oifname <TUN> drop
-//	    per site: meta skuid <held> daddr A meta l4proto tcp th dport P meta mark set <routetable.Mark>
+//	    meta skuid <confined> oifname <TUN> drop
+//	    per site: meta skuid <confined> daddr A meta l4proto tcp th dport P meta mark set <routetable.Mark>
 //	  }
-//	  chain held { as AddReach has it }
+//	  chain confined { as AddReach has it }
 //	  chain input { type filter hook input priority filter; policy accept;
-//	    per listener: iifname <TUN> meta l4proto <udp or tcp> th dport P drop
+//	    iifname <TUN> socket mark <routetable.Mark> drop
 //	  }
 //	}
 //
 // The kill switch and the guard, which come last, let that mark out. It isn't what
 // routes the packets: routetable.Want.Users does. A thinkpol that is killed leaves the
-// table, and no user in the set 30 seconds later; held has no process then.
-func PassUsers(users []uint32, held *Held) error {
-	if len(users) > 0 || held != nil && held.AroundTunnel {
+// table, and no user in the set 30 seconds later; confined has no process then.
+func PassUsers(users []uint32, confined *Confined) error {
+	if len(users) > 0 || confined != nil && confined.AroundTunnel {
 		if err := checkReversePath("/proc"); err != nil {
 			return err
 		}
@@ -51,7 +51,7 @@ func PassUsers(users []uint32, held *Held) error {
 		return err
 	}
 	if err := new(KillSwitch).probe(c); err != nil {
-		if len(users) == 0 && held == nil && errors.Is(err, ErrKillSwitchUnsupported) {
+		if len(users) == 0 && confined == nil && errors.Is(err, ErrKillSwitchUnsupported) {
 			return nil // no table to remove
 		}
 		return err
@@ -59,7 +59,7 @@ func PassUsers(users []uint32, held *Held) error {
 	table := &nftables.Table{Family: nftables.TableFamilyINet, Name: usersTable}
 	c.AddTable(table)
 	c.DelTable(table)
-	if len(users) > 0 || held != nil {
+	if len(users) > 0 || confined != nil {
 		c.AddTable(table)
 		set := &nftables.Set{Table: table, Name: usersSet, KeyType: nftables.TypeUID, HasTimeout: true, Timeout: DirectTimeout}
 		var elements []nftables.SetElement
@@ -76,8 +76,8 @@ func PassUsers(users []uint32, held *Held) error {
 			&expr.Meta{Key: expr.MetaKeySKUID, Register: 1},
 			&expr.Lookup{SourceRegister: 1, SetName: set.Name, SetID: set.ID},
 		}, setMark()...)})
-		if held != nil {
-			addHeld(c, table, chain, held)
+		if confined != nil {
+			addConfined(c, table, chain, confined)
 		}
 	}
 	if err := c.Flush(); err != nil {

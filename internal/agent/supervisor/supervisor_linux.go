@@ -109,7 +109,10 @@ func New(opts Options) (*Supervisor, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	s.stopWatch = cancel
 	go s.watchWaysOut(ctx)
-	s.gate = newGateHost(opts, nil, func() { s.signalWorkers(func(w *worker) chan struct{} { return w.gateChanged }) })
+	s.gate = newGateHost(opts, nil, func() error {
+		s.signalWorkers(func(w *worker) chan struct{} { return w.gateChanged })
+		return nil
+	})
 	return s, nil
 }
 

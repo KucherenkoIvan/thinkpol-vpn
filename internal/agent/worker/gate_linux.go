@@ -42,17 +42,15 @@ func (g *gateLink) SendDatagrams(m *ipc.Datagrams) error {
 type OwnGate struct {
 	link   *gateLink
 	shared *sharedListeners
-	// counters are nobody's here.
-	counters chan ipc.SharedCounters
 }
 
 func NewOwnGate() *OwnGate {
 	link := &gateLink{lossy: true}
-	return &OwnGate{link: link, shared: newSharedListeners(link), counters: make(chan ipc.SharedCounters, 1)}
+	return &OwnGate{link: link, shared: newSharedListeners(link)}
 }
 
-// Connect takes the ends of the sockets to a new gate.
-func (o *OwnGate) Connect(m ipc.Message) error { return o.link.connect(m, o.shared, o.counters) }
+// Connect takes the ends of the sockets to a new gate, whose counters are nobody's here.
+func (o *OwnGate) Connect(m ipc.Message) error { return o.link.connect(m, o.shared, nil) }
 
 func (o *OwnGate) Update(ls []ipc.Listener) []SharedListener { return o.shared.update(ls) }
 

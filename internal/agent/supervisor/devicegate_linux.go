@@ -3,12 +3,27 @@
 package supervisor
 
 import (
+	"encoding/json"
 	"fmt"
+	"log/slog"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/ipc"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/firewall"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 )
+
+// GateOptions are a device's gate's, whose one space the process that runs it serves
+// itself.
+type GateOptions struct {
+	Space            transport.SpaceID
+	Transports       *transport.Registry
+	TransportOptions map[string]json.RawMessage
+	// Confine confines GateUID to r, by the physical network alone, or with nil takes that
+	// away. It is called before a gate starts, every few seconds while one runs, and with
+	// nil once none does.
+	Confine func(r *firewall.Reach) error
+	Log     *slog.Logger
+}
 
 // DeviceGate runs a device's gate while it has listeners. None of its methods but Close
 // waits for the gate.
@@ -24,11 +39,7 @@ func NewDeviceGate(o GateOptions, tell func(ipc.Message) error) (*DeviceGate, er
 		return nil, err
 	}
 	d := &DeviceGate{space: o.Space}
-	d.host = newGateHost(opts, o.Hold, func() {
-		if err := d.host.connect(o.Space, tell); err != nil {
-			d.host.log.Error("joining the gate with the links", "err", err)
-		}
-	})
+	d.host = newGateHost(opts, o.Confine, func() error { return d.host.connect(o.Space, tell) })
 	go d.logRefused()
 	return d, nil
 }

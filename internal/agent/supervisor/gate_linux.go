@@ -29,7 +29,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/program"
 )
 
-// gateChain holds the gate's user to what its listeners need.
+// gateChain confines the gate's user to what its listeners need.
 const gateChain = "gate"
 
 // gateHost runs the gate and keeps what it is told, for the next one. The listeners never
@@ -37,11 +37,11 @@ const gateChain = "gate"
 // is stuck, and ends.
 type gateHost struct {
 	opts Options
-	// hold is a device's, nil on a server ([GateOptions]).
-	hold func(*firewall.Reach) error
-	log  *slog.Logger
-	// started tells the workers of a new gate.
-	started func()
+	// confine is a device's, nil on a server ([GateOptions]).
+	confine func(*firewall.Reach) error
+	log     *slog.Logger
+	// started tells the workers of a new gate, which ends if that fails.
+	started func() error
 	cancel  context.CancelFunc
 	done    chan struct{}
 
@@ -74,10 +74,10 @@ var errRelisted = errors.New("its listeners changed")
 // listenWithin has room for the checks of a few listeners' sites (package reality).
 const listenWithin = 45 * time.Second
 
-func newGateHost(opts Options, hold func(*firewall.Reach) error, started func()) *gateHost {
+func newGateHost(opts Options, confine func(*firewall.Reach) error, started func() error) *gateHost {
 	ctx, cancel := context.WithCancel(context.Background())
 	g := &gateHost{
-		opts: opts, hold: hold, log: opts.Log.With("program", "gate"), started: started, cancel: cancel,
+		opts: opts, confine: confine, log: opts.Log.With("program", "gate"), started: started, cancel: cancel,
 		done: make(chan struct{}), relisted: make(chan struct{}, 1), heard: make(chan struct{}, 1),
 	}
 	go g.keep(ctx)
@@ -116,10 +116,10 @@ func (g *gateHost) keep(ctx context.Context) {
 	}
 }
 
-// holdUser comes before a device's gate starts, and again while it runs: whoever loads
+// confineUser comes before a device's gate starts, and again while it runs: whoever loads
 // other rules into the machine's firewall may flush these.
-func (g *gateHost) holdUser() error {
-	if g.hold == nil {
+func (g *gateHost) confineUser() error {
+	if g.confine == nil {
 		return nil
 	}
 	g.mu.Lock()
@@ -128,15 +128,15 @@ func (g *gateHost) holdUser() error {
 		_ = addReach(&reach, g.opts.Transports, l.Listener) // checked when it was taken
 	}
 	g.mu.Unlock()
-	return g.hold(&reach)
+	return g.confine(&reach)
 }
 
 // letGo comes once no gate runs.
 func (g *gateHost) letGo() {
-	if g.hold == nil {
+	if g.confine == nil {
 		return
 	}
-	if err := g.hold(nil); err != nil {
+	if err := g.confine(nil); err != nil {
 		g.log.Warn("the gate's rules stay in the firewall", "err", err)
 	}
 }
@@ -160,7 +160,7 @@ func (g *gateHost) renew() bool {
 
 // run returns why the gate ended.
 func (g *gateHost) run(ctx context.Context) error {
-	if err := g.holdUser(); err != nil {
+	if err := g.confineUser(); err != nil {
 		return err
 	}
 	p, conn, says, err := g.start()
@@ -184,7 +184,9 @@ func (g *gateHost) run(ctx context.Context) error {
 		return err
 	}
 	g.log.Info("the gate runs", "pid", p.pid)
-	g.started()
+	if err := g.started(); err != nil {
+		return err
+	}
 	tick := time.NewTicker(g.opts.CountersInterval)
 	defer tick.Stop()
 	for {
@@ -201,7 +203,7 @@ func (g *gateHost) run(ctx context.Context) error {
 			}
 			heard = nil // its exit tells why
 		case <-tick.C:
-			if err := cmp.Or(g.ask(), g.holdUser()); err != nil {
+			if err := cmp.Or(g.ask(), g.confineUser()); err != nil {
 				return err
 			}
 			if slices.ContainsFunc(unbound, g.canBind) {
@@ -542,7 +544,7 @@ func (g *gateHost) connect(space transport.SpaceID, tell func(ipc.Message) error
 
 func (g *gateHost) bind(l Listener) (*os.File, error) {
 	socket, err := bind(g.opts.Transports, l)
-	if err != nil || g.hold == nil {
+	if err != nil || g.confine == nil {
 		return socket, err
 	}
 	if err := aroundTunnel(socket, l.Interface); err != nil {
@@ -658,7 +660,7 @@ func addReach(reach *firewall.Reach, reg *transport.Registry, l Listener) error 
 		if err != nil {
 			return err
 		}
-		reach.Sites, reach.TCP = append(reach.Sites, site), append(reach.TCP, ap.Port())
+		reach.Sites = append(reach.Sites, site)
 	default:
 		return errors.New("no transport for a shared listener")
 	}

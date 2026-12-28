@@ -14,7 +14,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 )
 
-// AddReach adds a chain to table that holds user to r:
+// AddReach adds a chain to table that confines user to r:
 //
 //	chain <name> { type filter hook output priority filter; policy accept;
 //	  meta skuid <user> ct state established accept
@@ -22,7 +22,7 @@ import (
 //	  per UDP port: meta skuid <user> meta l4proto udp th sport P accept
 //	  meta skuid <user> drop }
 //
-// What another process has of the user's connections is held too.
+// What another process has of the user's connections is confined too.
 func AddReach(c *nftables.Conn, table *nftables.Table, name string, user uint32, r Reach) {
 	accept := nftables.ChainPolicyAccept
 	chain := c.AddChain(&nftables.Chain{Name: name, Table: table, Type: nftables.ChainTypeFilter,
@@ -43,9 +43,9 @@ func AddReach(c *nftables.Conn, table *nftables.Table, name string, user uint32,
 	add(expr.VerdictDrop)
 }
 
-// addHeld has h's connections to its sites marked, as its listeners' sockets are, and
+// addConfined has h's connections to its sites marked, as its listeners' sockets are, and
 // nothing of h's pass the TUN. out comes before every chain that asks for the mark.
-func addHeld(c *nftables.Conn, table *nftables.Table, out *nftables.Chain, h *Held) {
+func addConfined(c *nftables.Conn, table *nftables.Table, out *nftables.Chain, h *Confined) {
 	add := func(chain *nftables.Chain, exprs ...expr.Any) {
 		c.AddRule(&nftables.Rule{Table: table, Chain: chain, Exprs: exprs})
 	}
@@ -53,15 +53,14 @@ func addHeld(c *nftables.Conn, table *nftables.Table, out *nftables.Chain, h *He
 	for _, s := range h.Sites {
 		add(out, append(append(skuid(h.User), toSite(s)...), setMark()...)...)
 	}
-	AddReach(c, table, "held", h.User, h.Reach)
+	AddReach(c, table, "confined", h.User, h.Reach)
 	accept := nftables.ChainPolicyAccept
 	in := c.AddChain(&nftables.Chain{Name: "input", Table: table, Type: nftables.ChainTypeFilter,
 		Hooknum: nftables.ChainHookInput, Priority: nftables.ChainPriorityFilter, Policy: &accept})
-	for proto, ports := range map[byte][]uint16{unix.IPPROTO_UDP: h.UDP, unix.IPPROTO_TCP: h.TCP} {
-		for _, p := range ports {
-			add(in, append(append(iifname(h.TUN), port(proto, destinationPort, p)...), verdict(expr.VerdictDrop)...)...)
-		}
-	}
+	add(in, append(append(iifname(h.TUN),
+		&expr.Socket{Key: expr.SocketKeyMark, Register: 1},
+		&expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: binaryutil.NativeEndian.PutUint32(routetable.Mark)},
+	), verdict(expr.VerdictDrop)...)...)
 }
 
 func skuid(user uint32) []expr.Any {

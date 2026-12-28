@@ -24,10 +24,10 @@ A Linux machine with a public address lets others in by `reality`, `udp` or a pl
 ## Won't handle
 - macOS and Windows: ingress is by `p2p` alone there.
 - After a member's valid hello, REALITY's server reads the site's answer in the process with rights. Avoiding that means copying all of `reality`'s traffic through the gate. The site is the admin's own pick (RR37).
-- A listener whose port can't be opened (taken, a strict `rp_filter`, no such address) isn't in the member's status, only in the log, which says why. It is tried again every few seconds.
+- A listener whose port can't be opened (taken, a strict `rp_filter`, no such address) isn't in the member's status, only in the log, which says why. It is tried again: a port or an address every 5 s, the setting at most 30 s apart.
 - Mode LAN with two ways out (Wi-Fi and a cable): others come in by the default route's interface alone. The log names it.
 - The machine's own firewall (ufw, firewalld) may close the port. Nobody opens it for the member.
-- What a dead gate's connections still had to send, the kernel sends without a user, so the kill switch drops it. Those connections were the gate's own, to strangers and sites.
+- What a dead gate's connections still had to send, the kernel sends without a user: to strangers around the tunnel, as their connections have the listener's mark, and to sites not at all, as the kill switch drops it.
 - The admin page still refuses LAN or tunnel beside a public port; a spec file takes it.
 
 ## Done when
