@@ -88,7 +88,7 @@ func Prepare(cfg Config, logs Logs, plat Platform) (*Node, error) {
 	n := &Node{common: common{cfg: cfg, logs: logs, plat: plat}, state: st, turns: newTurns()}
 	n.DeviceCommands = &usecases.DeviceCommands{
 		MapCommands: usecases.MapCommands{Member: member, Conn: domain.NewConnection(cfg.ClosedOff(), member.Out()),
-			SettingsQuery: usecases.SettingsQuery{Choices: st.choices, Defaults: cfg.Defaults, FailClosed: cfg.FailClosedAfterCrash, LinksMarked: plat.LinksMarked, SuspendIdleLinks: plat.SuspendIdleLinks}, Report: &n.report, Log: n.spaceLog()},
+			SettingsQuery: usecases.SettingsQuery{Choices: st.choices, Defaults: cfg.Defaults, FailClosed: cfg.FailClosedAfterCrash, LinksMarked: plat.LinksMarked, SuspendIdleLinks: plat.SuspendIdleLinks, PicksApps: plat.PicksApps}, Report: &n.report, Log: n.spaceLog()},
 		Turns: n.turns, // the rest is runDevice's
 	}
 	if keepsConnect(cfg) {

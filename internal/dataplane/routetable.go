@@ -41,6 +41,8 @@ type RouteTableWant struct {
 	Nodes []netip.Addr
 	// ListArrived: only the content of a list the rules use has changed since the last one.
 	ListArrived bool
+	// Apps are rules.Local's.
+	Apps []string
 }
 
 // RouteTableStatus holds numbers and codes only.
@@ -214,6 +216,7 @@ func (e *Engine) routeTableWant() RouteTableWant {
 		Bypass:  e.endpoints,
 		IPv6:    e.mtu > 0 && e.ipv6Off == nil,
 		Nodes:   e.nodes,
+		Apps:    e.ownRules.Apps,
 	}
 }
 

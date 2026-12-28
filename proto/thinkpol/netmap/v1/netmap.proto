@@ -253,7 +253,7 @@ message Tunnel {}
 // space or for this node, which it doesn't say. Each is there or not. The node drops
 // one it can't use and takes the rest.
 message Defaults {
-  // The first five, and suspend_idle_links, are for a node with a member; one that runs
+  // The first five, suspend_idle_links and apps are for a node with a member; one that runs
   // closed off has none.
   optional bool kill_switch = 1;
   // As the local API names it; empty: none.
@@ -266,6 +266,8 @@ message Defaults {
   // By the transport's name.
   map<string, LinkTiming> links = 7;
   optional bool suspend_idle_links = 8;
+  // The apps of a phone that use the tunnel, by package name; none: all of them.
+  repeated string apps = 9;
 }
 
 // LinkTiming is one transport's; both ends of a link need the same.

@@ -149,9 +149,11 @@ What the member chose on this node: binary protobuf, written whole and atomicall
 | `allow_local_network` | `thinkpol local-network on\|off` | off |
 | `mode` | `thinkpol mode tunnel\|lan`, joining | `config.json`'s `mode`: `tunnel` everything, `lan` only what goes to the space's nodes |
 | `address_rules` | `thinkpol address <prefix> direct\|tunnel\|block\|remove` | none |
+| `apps` | a phone's app alone | every app |
 
 - **`split_tunnel`:** `space` is what the space's rules say. `off` sends everything but the local ranges into the tunnel. `domestic-direct` is `off` with the space's domestic list going direct: the home country's, also for a member travelling abroad, which is a known limitation.
 - **`address_rules`** go ahead of the split tunnel, the first that matches decides. Once the member has set one, the list stands in for `config.json`'s `defaults.routing_rules`, empty too. `tunnel` is the exit in use: the chain of the split tunnel's default rule, else the presets'; without one it blocks. In a space without rules what no rule names stays direct.
+- **`apps`** are the only ones of a phone that use the tunnel, in both modes, by their Android package names; a list with no app is every app. The app itself and Google's push stay outside whatever the list says, an app that isn't on the phone does nothing there, and what Android downloads for an app goes that app's way. With none of the list on the phone, no app uses the tunnel.
 - **A newer binary's choices survive an older one:** the service edits the message as it read it, so a field it doesn't know stays in the file. A `split_tunnel` it doesn't know runs as `off`, with nothing around the tunnel; an unknown `mode` is `tunnel`, an unknown address action blocks.
 - **A file that doesn't decode stops the start** (78): read as no choices, it could turn the kill switch off. Removing it takes every choice back.
 
@@ -170,6 +172,7 @@ What the member chose on this node: binary protobuf, written whole and atomicall
 | `mode` | at once: a connected device goes down and comes back in the other mode, with the kill switch in place meanwhile whatever its toggle, so other connections, the local network's too without the local network allowed, break. A start that fails is `start_failed`, and retried; the mode stays chosen, and the kill switch is as the new mode and its toggle have it |
 | `exit` | as `split-tunnel`, with the same codes. One the space no longer offers gives way to the space's choice until it is back |
 | `transport` | at once: the link in use carries on until the first of the order answers, or closes if its transport isn't in the order. Turning off the last server that is on disconnects |
+| a phone's apps | at once, by [a new VPN](../../mobile/android/phone.go); a connection that is open breaks |
 | `connect-on-boot` | at the next boot |
 | `kill-switch`, `local-network` | at once |
 | a default of the space | with the map that changes it, as the member's own change would. `dns.upstream`: the next time the node connects. A link's timings: on an open link from its next answer on, without closing it; `link_redial_interval_ms` from an endpoint's next dial; `suspend_idle_links` at once, without closing a link in use |
@@ -195,6 +198,7 @@ Approved by the owner, 2026-12-27. `spec.yaml` has them under `defaults:`, the s
 | Options | From the space |
 |---|---|
 | `kill_switch`, `split_tunnel`, `allow_local_network`, `connect_on_boot`, `dns.upstream`, `suspend_idle_links` | as above |
+| `apps` | as above, but `config.json` has no such key: nobody can write that file on a phone, and a computer has no use for the list and doesn't mention it. One phone can't be given every app against the space's list, only its member can choose that |
 | `link_redial_interval_ms`, a transport's `idle_check` and `wakeup_limit_seconds` | as above. Both ends of a link need them alike, so the space is the better place anyway. An `idle_check` is one option: with either end of it in `config.json`, the file's holds |
 | exit, transports of a link, rules | in the map already, in the space's order |
 | [the five switches](nodes.md) | filled in when the admin app adds a machine to set up over SSH or its own computer, and the node's own from then on: a changed default never turns an old node into an exit node. A machine that joins by a link has the two that its join request asks for |

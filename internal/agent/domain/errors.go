@@ -110,6 +110,10 @@ var (
 	// exit node's device, the OS routing table) failed and is retried.
 	ErrSplitTunnelIncomplete = &RefusedError{code: "split_tunnel_incomplete"}
 
+	// ErrAppsUnsupported: only a phone can have some of its apps outside the tunnel.
+	ErrAppsUnsupported = &RefusedError{code: "apps_unsupported"}
+	ErrBadApp          = &RefusedError{code: "bad_app"}
+
 	ErrUnknownMode = &RefusedError{code: "unknown_mode"}
 	// ErrNoExit: the space sends the device's internet traffic nowhere, so there is
 	// nothing to take all of it to.

@@ -1379,7 +1379,7 @@ func (*Tunnel) Descriptor() ([]byte, []int) {
 // one it can't use and takes the rest.
 type Defaults struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The first five, and suspend_idle_links, are for a node with a member; one that runs
+	// The first five, suspend_idle_links and apps are for a node with a member; one that runs
 	// closed off has none.
 	KillSwitch *bool `protobuf:"varint,1,opt,name=kill_switch,json=killSwitch,proto3,oneof" json:"kill_switch,omitempty"`
 	// As the local API names it; empty: none.
@@ -1392,8 +1392,10 @@ type Defaults struct {
 	// By the transport's name.
 	Links            map[string]*LinkTiming `protobuf:"bytes,7,rep,name=links,proto3" json:"links,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	SuspendIdleLinks *bool                  `protobuf:"varint,8,opt,name=suspend_idle_links,json=suspendIdleLinks,proto3,oneof" json:"suspend_idle_links,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	// The apps of a phone that use the tunnel, by package name; none: all of them.
+	Apps          []string `protobuf:"bytes,9,rep,name=apps,proto3" json:"apps,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Defaults) Reset() {
@@ -1480,6 +1482,13 @@ func (x *Defaults) GetSuspendIdleLinks() bool {
 		return *x.SuspendIdleLinks
 	}
 	return false
+}
+
+func (x *Defaults) GetApps() []string {
+	if x != nil {
+		return x.Apps
+	}
+	return nil
 }
 
 // LinkTiming is one transport's; both ends of a link need the same.
@@ -2722,7 +2731,7 @@ const file_thinkpol_netmap_v1_netmap_proto_rawDesc = "" +
 	"\x05Relay\"\b\n" +
 	"\x06Egress\"\x05\n" +
 	"\x03LAN\"\b\n" +
-	"\x06Tunnel\"\xd1\x04\n" +
+	"\x06Tunnel\"\xe5\x04\n" +
 	"\bDefaults\x12$\n" +
 	"\vkill_switch\x18\x01 \x01(\bH\x00R\n" +
 	"killSwitch\x88\x01\x01\x12!\n" +
@@ -2732,7 +2741,8 @@ const file_thinkpol_netmap_v1_netmap_proto_rawDesc = "" +
 	"\rdns_upstreams\x18\x05 \x03(\tR\fdnsUpstreams\x12:\n" +
 	"\x17link_redial_interval_ms\x18\x06 \x01(\rH\x03R\x14linkRedialIntervalMs\x88\x01\x01\x12=\n" +
 	"\x05links\x18\a \x03(\v2'.thinkpol.netmap.v1.Defaults.LinksEntryR\x05links\x121\n" +
-	"\x12suspend_idle_links\x18\b \x01(\bH\x04R\x10suspendIdleLinks\x88\x01\x01\x1aX\n" +
+	"\x12suspend_idle_links\x18\b \x01(\bH\x04R\x10suspendIdleLinks\x88\x01\x01\x12\x12\n" +
+	"\x04apps\x18\t \x03(\tR\x04apps\x1aX\n" +
 	"\n" +
 	"LinksEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x124\n" +
