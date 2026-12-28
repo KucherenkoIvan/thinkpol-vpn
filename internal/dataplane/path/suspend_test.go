@@ -306,6 +306,56 @@ func TestAMachineThatSleptDialsAnew(t *testing.T) {
 	})
 }
 
+// A wall clock set back is no sleep: nothing about the links changes, nor once it is right
+// again.
+func TestAClockSetBackChangesNothing(t *testing.T) {
+	eachPhone(t, func(t *testing.T, p *phone) {
+		p.arrives("hello")
+		pass(5 * time.Second)
+		p.slept.Add(-int64(time.Hour))
+		p.arrives("an hour earlier")
+		pass(quietAfter - 10*time.Second)
+		if p.suspended() || p.dialed() != 2 || p.ended.Load() != 0 {
+			t.Fatalf("suspended: %v, %d dials, %d sessions ended", p.suspended(), p.dialed(), p.ended.Load())
+		}
+		pass(20 * time.Second)
+		if !p.suspended() {
+			t.Fatal("not suspended on time")
+		}
+	})
+}
+
+// A clock set forward looks like a sleep. In the middle of a transfer that costs what a dial
+// takes, and no more than was under way.
+func TestAClockSetForwardStopsABusyLinkForADial(t *testing.T) {
+	eachPhone(t, func(t *testing.T, p *phone) {
+		p.arrives("hello")
+		const every = time.Millisecond
+		sent, got, last, gap := 0, 0, time.Now(), time.Duration(0)
+		for i := range 2000 {
+			if i == 1000 {
+				p.slept.Add(int64(time.Hour))
+			}
+			p.p.send(t, p.toX, "data")
+			sent++
+			pass(every)
+			for {
+				if _, ok := p.x.one(); !ok {
+					break
+				}
+				got++
+				gap, last = max(gap, time.Since(last)), time.Now()
+			}
+		}
+		if p.dialed() != 4 {
+			t.Fatalf("%d dials, want one more to each server", p.dialed())
+		}
+		if inFlight := int(4 * latency / every); gap > 10*latency || sent-got > 2*inFlight {
+			t.Fatalf("nothing arrived for %v, %d of %d packets were lost", gap, sent-got, sent)
+		}
+	})
+}
+
 // A dial that goes through the tunnel waits for a server's link.
 func TestADialThroughTheTunnelComesAfterTheServers(t *testing.T) {
 	eachSemantics(t, func(t *testing.T, f *fabric) {

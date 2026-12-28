@@ -334,20 +334,20 @@ func (r *Plane) openPorts(undo *undoStack) (startPorts, error) {
 // engineConfig leaves the space, and whether the node runs closed off, to the caller.
 func (r *Plane) engineConfig(p startPorts, resolver dataplane.Resolver) dataplane.EngineConfig {
 	cfg := dataplane.EngineConfig{
-		ID:               r.dp.Keys.ID,
-		WireGuardKey:     r.dp.Keys.WireGuard,
-		Registry:         r.dp.Registry,
-		TUN:              p.tun,
-		Interface:        p.ifc,
-		RouteTable:       p.routes,
-		DNS:              resolver,
-		Path:             r.dp.Tuning.Path,
-		Log:              r.dp.Log,
-		Rules:            r.settings.Rules,
-		SuspendIdleLinks: r.settings.SuspendIdleLinks,
-		TableFault:       r.dp.Tuning.TableFault,
+		ID:           r.dp.Keys.ID,
+		WireGuardKey: r.dp.Keys.WireGuard,
+		Registry:     r.dp.Registry,
+		TUN:          p.tun,
+		Interface:    p.ifc,
+		RouteTable:   p.routes,
+		DNS:          resolver,
+		Path:         r.dp.Tuning.Path,
+		Log:          r.dp.Log,
+		Rules:        r.settings.Rules,
+		TableFault:   r.dp.Tuning.TableFault,
 
-		EgressInterface: r.dp.EgressInterface,
+		EgressInterface:  r.dp.EgressInterface,
+		SuspendIdleLinks: r.settings.SuspendIdleLinks,
 	}
 	cfg.Path.Links, cfg.Path.RedialInterval = linkOptions(r.dp.LossRedial, r.settings.Links), r.settings.RedialInterval
 	if b := r.dp.Blobs; b != nil {

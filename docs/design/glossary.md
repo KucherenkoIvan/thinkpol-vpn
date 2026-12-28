@@ -45,6 +45,8 @@ A new business word enters this page in the commit that brings it into the code.
 |---|---|---|
 | **Link** | the connection between two neighbors | a join link |
 | **Link on demand** | a link that is open only while there is traffic for it, as every link by `p2p` to a device with ingress off is | sleeping link |
+| **Suspended** | what a link is that was closed because nobody had anything to say, until the next packet opens it again: a link on demand, or any link of a device with `suspend_idle_links` on | down, idle |
+| **Rest** | what a machine does while nobody uses it, as a phone with its screen off: its idle links are suspended sooner | sleep, which stops the machine |
 | **Neighbor** | a node there is a link to | peer |
 | **Peer** | a node encrypted traffic is exchanged with, however many nodes lie between | neighbor |
 | **Transport** | how a link looks on the wire: `udp`, `reality`, `p2p`, or a plugin's | protocol |

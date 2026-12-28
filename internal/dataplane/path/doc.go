@@ -325,22 +325,40 @@
 // not the order changes, but there the new loop takes over the link and tries
 // the earlier endpoints at once. A link whose endpoint is no longer listed closes.
 //
-// # Links on demand
+// # Suspended links
 //
-// A link to a machine that may sleep ([Link.OnDemand]) is there only while there is
-// something to say. Its loop waits for traffic with the neighbor: a WireGuard message
-// with a packet in it, either way and through any first hop, or a handshake that no
-// first hop is there for. What
-// wakes the loop doesn't wait for it, but goes by the hops that work, and moves over
-// like to any earlier hop ("Paths"). So the far end's traffic opens the link as this
-// end's does, and nothing needs to be sent to ask for it. After 3 minutes without
-// traffic the loop closes the link with a notice. After a link that died or a dial
-// that failed the loop waits for new traffic: what came before may have been the
-// dial's own, since p2p asks the far end through the tunnel.
+// A link that suspends ([Link.Suspends]) is there only while there is something to say:
+// one to a machine that may sleep (a link on demand), or any link of a machine that has
+// it so. Its loop waits for traffic with a peer behind the neighbor, either way: a
+// WireGuard message with a packet in it, or a handshake. Traffic with a peer counts for
+// the links to all its first hops, so the second entry node's stays warm too.
 //
-// Only the dialing end does this. The accepting end keeps the link until the notice,
-// or until liveness finds the link dead. While there is no link nothing is sent: no
-// probes, and no dials.
+// After 3 minutes without traffic the dialing end suspends the link: nothing more goes
+// into it, a goodbye follows what is queued, and the far end closes it at once, or this
+// end does after 2 s. While the machine rests ([Node.Rest]) it takes 16 s, just over the
+// 15.3 s after which the last of WireGuard's timers has fired; a link woken sooner after
+// its suspension than it had been kept is then kept twice as long, up to the 3 minutes. A
+// node with all links suspended runs no timer and sends nothing.
+//
+// The next packet, or handshake, wakes the loops of all its peer's first hops and waits in
+// the [Bind] for the first link that comes up, at most [Options.DialTimeout]. A handshake goes
+// by every link that comes up until the peer is heard, since the first may lead to a
+// server with no way to the peer; a probe with it shows the relays the way back. A woken
+// loop starts at the endpoint that carried last. Two kinds of traffic don't wait: what
+// another hop's link can carry, and nothing at all for a dial that asks the far end
+// through the tunnel (transport.SlowDialer): it starts once a server's link is up and there is a
+// packet, or once no server's comes.
+//
+// With the last of a peer's links its WireGuard session ends ([Bind.OnSessionEnd]), as the
+// far end may have dropped its own by the time there is something to say. So packets wait
+// in WireGuard for the new handshake, and the Bind holds little more than that.
+//
+// A machine that slept with a link open finds the wall clock ahead of the monotonic one.
+// It closes such links and ends their sessions, and the next packet dials at once.
+//
+// Suspended is no failure: no redial, no other hop, and the status of both ends says so
+// ([NeighborStatus].Suspended) until a dial fails. The accepting end can't open the link,
+// so nothing reaches the machine until it speaks.
 //
 // # Paths
 //

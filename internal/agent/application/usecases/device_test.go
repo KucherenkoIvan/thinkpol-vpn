@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/netip"
+	"slices"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -280,6 +281,34 @@ func TestAnAnswerComesOnceEverythingFollowed(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Rest waits outside the node's turn, no longer than its caller does, and only for the rest.
+func TestRestWaitsForTheLinksAlone(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		d := newDevice(t, true)
+		suspended := make(chan struct{})
+		var told []bool
+		d.rest = func(resting bool) <-chan struct{} { told = append(told, resting); return suspended }
+		soon, cancel := context.WithTimeout(t.Context(), time.Minute)
+		defer cancel()
+		if err := d.Rest(soon, true); !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("%v although the links are open", err)
+		}
+		rested := make(chan error, 1)
+		go func() { rested <- d.Rest(t.Context(), true) }()
+		synctest.Wait()
+		if err := d.Rest(t.Context(), false); err != nil { // its turn comes
+			t.Error(err)
+		}
+		if !slices.Equal(told, []bool{true, true, false}) || len(rested) != 0 {
+			t.Errorf("the plane was told %v; rested: %v", told, len(rested) != 0)
+		}
+		close(suspended)
+		if err := <-rested; err != nil {
+			t.Error(err)
+		}
+	})
 }
 
 func (d *device) disconnects(ctx context.Context) error { return d.Disconnect(ctx) }

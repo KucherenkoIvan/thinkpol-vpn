@@ -277,9 +277,16 @@ func (n *Node) endSessions(d *dialLoop) {
 
 // noticeSleep drops the links that may suspend once the machine has slept: the far end
 // has closed them, or a router on the way has forgotten them. The next packet dials.
+// What was queued on them is lost, as when a link breaks. A clock set forward does the
+// same; one set back is no sleep.
 func (n *Node) noticeSleep() {
-	asleep := n.opts.WallClock().UnixNano() - n.wall(n.now()).UnixNano()
-	if asleep-n.asleep.Swap(asleep) < int64(sleptFor) {
+	before := n.behind.Load()
+	slept := n.opts.WallClock().UnixNano() - n.wall(n.now()).UnixNano() - before
+	// Less than a second is the time between the two readings, or drift.
+	if slept >= 0 && slept < int64(time.Second) || !n.behind.CompareAndSwap(before, before+slept) || slept < 0 {
+		return
+	}
+	if n.asleep.Add(slept); slept < int64(sleptFor) {
 		return
 	}
 	loops := *n.loops.Load()

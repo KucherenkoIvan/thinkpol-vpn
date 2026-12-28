@@ -104,7 +104,8 @@ func New(name string, t tun.Device, b *path.Bind, log *slog.Logger) *Device {
 }
 
 // endSession has the next packet to a peer wait for a new handshake; renew: which starts
-// now.
+// now. It runs on the path layer's goroutine, which holds no lock then. Configure may hold
+// mu over a Send, but no Send waits for that goroutine or for mu.
 func (d *Device) endSession(peer path.NodeID, renew bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
