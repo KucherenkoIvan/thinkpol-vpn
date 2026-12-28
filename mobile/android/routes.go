@@ -44,7 +44,7 @@ func (r *routes) Enforce(_ context.Context, w routetable.Want) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.p.sites.Remember(w.Sites != nil)
-	r.p.setDirect(ways{w.Direct, w.Sites})
+	r.p.setWays(ways{w.Direct, w.Sites})
 	if w.Interim {
 		return nil
 	}
@@ -101,10 +101,17 @@ func (r *routes) goesOn(v VPN, w routetable.Want) bool {
 	return w.ListArrived
 }
 
-func (p *Phone) setDirect(w ways) {
-	if d := p.vpnNow(); d != nil {
+func (p *Phone) setWays(w ways) {
+	p.mu.Lock()
+	t := p.tun
+	p.mu.Unlock()
+	if t == nil {
+		return
+	}
+	if d := t.now.Load(); d != nil {
 		d.direct.change(w)
 	}
+	t.sites.change(w)
 }
 
 func (p *Phone) vpnNow() *vpnTUN {

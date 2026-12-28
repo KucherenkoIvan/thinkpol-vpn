@@ -29,7 +29,9 @@ type app struct {
 	*ipStack
 	t      *testing.T
 	d      *direct
-	engine chan []byte // what d leaves to the engine
+	sites  siteFlows
+	engine chan []byte    // what d leaves to the engine
+	tunnel func(p []byte) // instead of engine, for a site
 }
 
 func newApp(t *testing.T, direct ...string) *app {
@@ -37,7 +39,14 @@ func newApp(t *testing.T, direct ...string) *app {
 	a := &app{t: t, engine: make(chan []byte, 1000)}
 	var err error
 	a.ipStack, err = newStack(func(p []byte) {
-		if !a.d.take(p) {
+		_, dst, _ := addresses(p)
+		if !dns.IsSite(dst) && a.d.take(p) { // here, for the tests' far ends are at the loopback address
+			return
+		}
+		switch _, site, ok := a.sites.route(a.d, p); {
+		case ok && site && a.tunnel != nil:
+			a.tunnel(p)
+		case ok:
 			a.engine <- bytes.Clone(p)
 		}
 	})

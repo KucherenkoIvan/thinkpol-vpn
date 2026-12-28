@@ -3,6 +3,7 @@ package dataplane_test
 import (
 	"context"
 	"net/netip"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 
@@ -13,9 +14,17 @@ import (
 )
 
 // siteTUN is a phone's.
-type siteTUN struct{ tun.Device }
+type siteTUN struct {
+	tun.Device
+	way func() (netmap.Action, bool)
+}
 
-func (siteTUN) Way([]byte) (netmap.Action, bool) { return netmap.Action{}, false }
+func (t siteTUN) Way() (netmap.Action, bool) {
+	if t.way == nil {
+		return netmap.Action{}, false
+	}
+	return t.way()
+}
 
 // A phone's route table hears where each site goes, by the first rule that decides its name
 // or its address, and of a change before the router: a site that goes direct no more ends
@@ -72,6 +81,35 @@ func TestTheRouteTableHearsWhereSitesGo(t *testing.T) {
 			if w.Sites != nil {
 				t.Errorf("Enforce %d of %d: no rule is by name, and the route table has sites", i+1, len(calls))
 			}
+		}
+	})
+}
+
+// A site goes through its own chain, though the default rule sends nothing there, and is
+// blocked where that can't carry it, whatever its real address does.
+func TestASiteGoesItsOwnWay(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		net := memory.NewNetwork(memory.Datagram)
+		a, s, _ := m0()
+		withChain(t, a, s, "domain-suffix:a.example -> chain:nl", "default -> direct")
+		var way atomic.Pointer[netmap.Action]
+		a.sites, a.way = true, func() (netmap.Action, bool) {
+			if w := way.Load(); w != nil {
+				return *w, true
+			}
+			return netmap.Action{}, false
+		}
+		s.start(t, net)
+		a.start(t, net)
+		at := netip.MustParseAddr("198.51.100.7")
+		for want, w := range map[string]*netmap.Action{sentDirect: nil, exitOf(s): new(netmap.ToChain("nl")), sentBlocked: new(netmap.ToChain("de"))} {
+			way.Store(w)
+			if got := routeOf(t, a, at); got != want {
+				t.Errorf("%v: %s, want %s", w, got, want)
+			}
+		}
+		if skipped := a.engine.Status().Rules.Skipped; len(skipped) != 0 {
+			t.Errorf("not enforced as written: %v", skipped)
 		}
 	})
 }

@@ -233,7 +233,14 @@ func (r *Router) route(buf []byte) {
 		}
 		return
 	}
-	e, ok := c.classify(dst)
+	var e *Egress
+	ok = false
+	if c.way != nil {
+		e, ok = c.way()
+	}
+	if !ok {
+		e, ok = c.classify(dst)
+	}
 	switch {
 	case !ok:
 		r.c.noRoute.Add(1)

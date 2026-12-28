@@ -19,6 +19,9 @@ type Options struct {
 	// Chain reports whether a chain can carry traffic; rules sending traffic
 	// to one that can't block it. Nil: every chain can.
 	Chain func(name string) bool
+	// Sites is whether [Table.Way] is asked for each connection to a site, so that a rule
+	// for a name decides more than its lookup.
+	Sites bool
 }
 
 // Reason is why a rule isn't enforced as written; it quotes nothing from the
@@ -94,7 +97,7 @@ func Compile(entries []Entry, o Options) *Table {
 	// fewer routes than the partition itself: the rest of the world around a
 	// country's list fragments into many times its prefixes.
 	for _, a := range p.actions {
-		if a.Kind == netmap.ActionChain {
+		if a.Kind == netmap.ActionChain && !slices.Contains(t.chains, a.Chain) {
 			t.chains = append(t.chains, a.Chain)
 		}
 	}
@@ -157,8 +160,9 @@ func (p *partition) build() (map[netmap.Action]*lists.Set, [2]map[netmap.Action]
 }
 
 func (t *Table) claimRules(entries []Entry, o Options, p *partition) {
-	unknown := false // a rule that isn't direct and whose addresses aren't known came first
-	var byName []int // skips of name rules that don't go direct, not yet followed by a direct rule
+	unknown := false      // a rule that isn't direct and whose addresses aren't known came first
+	unknownSites := false // the same of a geosite rule, for the rules by name
+	var byName []int      // skips of name rules that don't go direct, not yet followed by a direct rule
 	for i, e := range entries {
 		r := e.Rule
 		skip := func(reason Reason) {
@@ -169,9 +173,20 @@ func (t *Table) claimRules(entries []Entry, o Options, p *partition) {
 			skip(ReasonNoChain)
 		}
 		if r.Match.Kind.ByName() {
-			if r.Action != netmap.Direct || !unknown {
+			off := r.Action == netmap.Direct && (unknown || unknownSites)
+			if !off {
 				t.ahead[i] = p.claimed
 			}
+			if o.Sites && r.Match.Kind != netmap.MatchGeoSite {
+				switch {
+				case off:
+					skip(ReasonAfterUnknown)
+				case r.Action.Kind == netmap.ActionChain && !noChain && !slices.Contains(t.chains, r.Action.Chain):
+					t.chains = append(t.chains, r.Action.Chain)
+				}
+				continue
+			}
+			unknownSites = unknownSites || r.Action.Kind != netmap.ActionDirect
 			if r.Action.Kind != netmap.ActionDirect {
 				byName = append(byName, len(t.skipped))
 			}
@@ -363,7 +378,7 @@ func (t *Table) Direct() *lists.Set { return t.direct }
 // Action for a family with none.
 func (t *Table) Background() [2]netmap.Action { return t.background }
 
-// Chains lists only the chains some destination goes through.
+// Chains lists only the chains some destination goes through, or some site.
 func (t *Table) Chains() []string { return t.chains }
 
 func (t *Table) Skipped() []Skip { return t.skipped }

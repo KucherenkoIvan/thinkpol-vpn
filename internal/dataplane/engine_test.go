@@ -79,7 +79,8 @@ type node struct {
 	more      []transport.Transport // registered beside the network
 	engine    *dataplane.Engine
 	stack     *stack
-	sites     bool // its TUN is a SiteTUN
+	sites     bool // its TUN is a SiteTUN, that asks way
+	way       func() (netmap.Action, bool)
 }
 
 func newSpaceNode(name string, n byte, listen string) *node {
@@ -139,7 +140,7 @@ func (nd *node) start(t *testing.T, net *memory.Network) {
 		RouteTable: nd.routes, SuspendIdleLinks: nd.suspends,
 	}
 	if nd.sites {
-		cfg.TUN = siteTUN{ch.TUN()}
+		cfg.TUN = siteTUN{ch.TUN(), nd.way}
 	}
 	if nd.ifc != nil {
 		cfg.Interface = nd.ifc

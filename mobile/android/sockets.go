@@ -196,19 +196,22 @@ func fromSockaddr(a unix.Sockaddr) netip.AddrPort {
 	return netip.AddrPort{}
 }
 
-// pingOf is an echo request's flow, from its identifier.
-func pingOf(p []byte) (flow, bool) {
+// pingOf is an echo request's flow, from its identifier, or that of the request that p answers.
+func pingOf(p []byte, answer bool) (flow, bool) {
 	src, dst, ok := addresses(p)
 	if !ok {
 		return flow{}, false
 	}
-	head, protocol, request := ipHead(p), byte(icmp6), byte(header.ICMPv6EchoRequest)
+	head, protocol, request, reply := ipHead(p), byte(icmp6), byte(header.ICMPv6EchoRequest), byte(header.ICMPv6EchoReply)
 	is := p[6]
 	if dst.Is4() {
-		protocol, request, is = icmp4, byte(header.ICMPv4Echo), p[9]
+		protocol, request, reply, is = icmp4, byte(header.ICMPv4Echo), byte(header.ICMPv4EchoReply), p[9]
 		if fragment(p) {
 			return flow{}, false
 		}
+	}
+	if answer {
+		src, dst, request = dst, src, reply
 	}
 	if is != protocol || len(p) < head+header.ICMPv4MinimumSize || p[head] != request {
 		return flow{}, false

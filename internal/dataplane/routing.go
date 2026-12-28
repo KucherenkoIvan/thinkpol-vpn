@@ -116,6 +116,7 @@ func (e *Engine) compileRules(s *ruleInput, networks []netip.Prefix) error {
 	t := rules.Compile(entries, rules.Options{
 		Overlay: networks,
 		GeoIP:   e.geoip(s.blobs, standIns),
+		Sites:   e.sites != nil,
 		Chain:   func(name string) bool { _, ok := e.chainExit[name]; return ok },
 	})
 	inUse := standIns
@@ -220,6 +221,18 @@ func (e *Engine) ruleRoutes(egresses map[string]*router.Egress) []router.Route {
 		out = append(out, rt)
 	}
 	return out
+}
+
+// siteWay has no egress for a site that goes direct: such a packet never gets here.
+func (e *Engine) siteWay(egresses map[string]*router.Egress) func() (*router.Egress, bool) {
+	exits := e.chainExit // a new map with each Apply
+	return func() (*router.Egress, bool) {
+		way, ok := e.sites.Way()
+		if exit, known := exits[way.Chain]; known && way.Kind == netmap.ActionChain {
+			return egresses[exitDevice(exit)], ok
+		}
+		return nil, ok
+	}
 }
 
 // SetRules enforces l at once, without waiting for a map. A preset the map

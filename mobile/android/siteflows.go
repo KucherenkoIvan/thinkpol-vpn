@@ -1,0 +1,180 @@
+package android
+
+import (
+	"net/netip"
+	"sync"
+	"time"
+
+	"gvisor.dev/gvisor/pkg/tcpip"
+	"gvisor.dev/gvisor/pkg/tcpip/header"
+
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
+	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
+)
+
+// maxSiteFlows is about 1 MB. One more takes the place of the longest unused.
+const maxSiteFlows = 2048
+
+// siteFlows are the connections to sites that go into the tunnel: a packet gets the site's
+// real address on the way out, and an answer the address that the app knows. They outlive a
+// VPN, as the apps' connections do. A packet in fragments and an ICMP error have no ports:
+// those of a site are dropped.
+type siteFlows struct {
+	mu sync.Mutex
+	// known has each by the app's packets as they come, and as they leave: site addresses
+	// are never real ones.
+	known map[flow]*siteFlow
+}
+
+type siteFlow struct {
+	target
+	in, out flow
+	way     netmap.Action
+	used    time.Time
+}
+
+// route is false for what the engine doesn't get. site is whether the packet is for one: it
+// has the real address then, and goes way.
+func (s *siteFlows) route(o *direct, p []byte) (way netmap.Action, site, ok bool) {
+	_, dst, _ := addresses(p)
+	f, flags, known := flowOf(p)
+	if !known {
+		f, known = pingOf(p, false)
+	}
+	if !dns.IsSite(dst) {
+		// Not this phone itself, as an app that is bound to the TUN could ask for.
+		if dst.IsGlobalUnicast() && o.take(p) {
+			return way, false, false
+		}
+		if known && s.taken(f, flow{}) {
+			o.refuse(f, p)
+			return way, false, false
+		}
+		return way, false, true
+	}
+	if !known {
+		return way, true, false
+	}
+	s.mu.Lock()
+	e := s.known[f]
+	s.mu.Unlock()
+	now := time.Now()
+	if e == nil || f.protocol == tcpProtocol && flags == syn || f.protocol != tcpProtocol && now.Sub(e.used) > unusedFor {
+		if e = s.open(o, f, flags, p); e == nil {
+			return way, true, false
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	e.used = now
+	readdress(p, f.protocol, e.at, false)
+	return e.way, true, true
+}
+
+// open is nil where the packet has gone direct, or nowhere: a TCP one that opens nothing is
+// of a connection that went another way, or that is forgotten.
+func (s *siteFlows) open(o *direct, f flow, flags byte, p []byte) *siteFlow {
+	if f.protocol != tcpProtocol && o.send(f, p) {
+		return nil
+	}
+	e := &siteFlow{in: f}
+	if f.protocol != tcpProtocol || flags == syn {
+		e.target, e.way = o.wayTo(f.to.Addr())
+	}
+	e.out = flow{f.protocol, f.from, netip.AddrPortFrom(e.at, f.to.Port())}
+	if e.way.Kind != netmap.ActionChain || s.taken(e.out, f) {
+		o.refuse(f, p)
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.forget(s.known[e.in])
+	s.forget(s.known[e.out])
+	if len(s.known) >= 2*maxSiteFlows {
+		var last *siteFlow
+		for _, x := range s.known {
+			if last == nil || x.used.Before(last.used) {
+				last = x
+			}
+		}
+		s.forget(last)
+	}
+	if s.known == nil {
+		s.known = map[flow]*siteFlow{}
+	}
+	s.known[e.in], s.known[e.out] = e, e
+	return e
+}
+
+// taken is whether out is the way of another connection than in's: one port of the phone, to
+// two sites at one real address, whose answers couldn't be told apart.
+func (s *siteFlows) taken(out, in flow) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	e := s.known[out]
+	return e != nil && e.in != in && time.Since(e.used) < unusedFor
+}
+
+// forget holds mu.
+func (s *siteFlows) forget(e *siteFlow) {
+	if e != nil {
+		delete(s.known, e.in)
+		delete(s.known, e.out)
+	}
+}
+
+// change forgets what goes another way now.
+func (s *siteFlows) change(w ways) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, e := range s.known {
+		if w.site == nil || w.site(e.name, e.at) != e.way {
+			s.forget(e)
+		}
+	}
+}
+
+// answer gives an answer from the tunnel the address that the app knows.
+func (s *siteFlows) answer(p []byte) {
+	f, _, ok := flowOf(p)
+	f.from, f.to = f.to, f.from
+	if !ok {
+		if f, ok = pingOf(p, true); !ok {
+			return
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if e := s.known[f]; e != nil {
+		e.used = time.Now()
+		readdress(p, f.protocol, e.in.to.Addr(), true)
+	}
+}
+
+// readdress is for a packet whose flow is known.
+func readdress(p []byte, protocol byte, to netip.Addr, source bool) {
+	src, dst, _ := addresses(p)
+	old := dst
+	if source {
+		old = src
+	}
+	was, is := tcpip.AddrFromSlice(old.AsSlice()), tcpip.AddrFromSlice(to.AsSlice())
+	switch ip := p[ipHead(p):]; {
+	case protocol == tcpProtocol && len(ip) >= header.TCPMinimumSize:
+		header.TCP(ip).UpdateChecksumPseudoHeaderAddress(was, is, true)
+	case protocol == udpProtocol && len(ip) >= header.UDPMinimumSize && header.UDP(ip).Checksum() != 0:
+		header.UDP(ip).UpdateChecksumPseudoHeaderAddress(was, is, true)
+	case protocol == icmp6:
+		header.ICMPv6(ip).UpdateChecksumPseudoHeaderAddress(was, is)
+	}
+	switch {
+	case old.Is4() && source:
+		header.IPv4(p).SetSourceAddressWithChecksumUpdate(is)
+	case old.Is4():
+		header.IPv4(p).SetDestinationAddressWithChecksumUpdate(is)
+	case source:
+		header.IPv6(p).SetSourceAddress(is)
+	default:
+		header.IPv6(p).SetDestinationAddress(is)
+	}
+}

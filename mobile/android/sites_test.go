@@ -1,9 +1,11 @@
 package android
 
 import (
+	"bytes"
 	"errors"
 	"io"
 	"log/slog"
+	"net"
 	"net/netip"
 	"strings"
 	"testing"
@@ -11,6 +13,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/packettest"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/lists"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
@@ -33,6 +36,35 @@ func (a *app) rules(r rules, prefixes ...string) {
 		w.site = r.way
 	}
 	a.d.change(w)
+	a.sites.change(w)
+}
+
+// send is false for what has gone direct, or nowhere.
+func (a *app) send(p []byte) bool {
+	_, _, ok := a.sites.route(a.d, p)
+	return ok
+}
+
+// exit opens what goes into the tunnel, and has the answers come back by it.
+func (a *app) exit() *direct {
+	a.t.Helper()
+	e, err := newDirect(ways{set: set(a.t, "127.0.0.0/8", "::1/128")}, &dns.Sites{}, func(p []byte) { a.sites.answer(p); a.take(p) })
+	if err != nil {
+		a.t.Fatal(err)
+	}
+	a.t.Cleanup(e.close)
+	a.tunnel = func(p []byte) { e.take(p) }
+	return e
+}
+
+// count is of connections, or of sockets.
+func (o *direct) count(connections bool) int {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if connections {
+		return len(o.open)
+	}
+	return len(o.sockets)
 }
 
 // site is the address that an app gets for a name.
@@ -84,8 +116,8 @@ func TestTwoSitesAtOneAddress(t *testing.T) {
 		if got := ask(t, c, one); string(got) != "who" { // from the address that it asked
 			t.Errorf("%s: %q", at, got)
 		}
-		sockets := len(a.d.sockets)
-		if !a.d.take(datagram(netip.AddrPortFrom(own, 40000).String(), two.String())) || len(a.d.sockets) != sockets || udp != to {
+		sockets := a.d.count(false)
+		if a.send(datagram(netip.AddrPortFrom(own, 40000).String(), two.String())) || a.d.count(false) != sockets || udp != to {
 			t.Errorf("%s: a datagram for the other site has left", at)
 		}
 	}
@@ -115,13 +147,13 @@ func TestASitesOtherAddresses(t *testing.T) {
 		if at == netip.MustParseAddr("127.0.0.1") {
 			return netmap.Direct
 		}
-		return netmap.ToChain("nl")
+		return netmap.Block
 	}
 	a.d.sites.Remember(true)
 	a.d.change(ways{site: way})
 	to, got := farEnd(t, "127.0.0.1:0")
 	if _, err := a.connect(t, netip.AddrPortFrom(a.site(t, "a.example", "::1", "127.0.0.1"), to.Port())); err == nil {
-		t.Error("opened, though its first address is the chain's")
+		t.Error("opened, though its first address is blocked")
 	}
 	a.rules(rules{"a.example": netmap.Direct})
 	if _, err := a.connect(t, netip.AddrPortFrom(a.site(t, "a.example", "::1", "127.0.0.1"), to.Port())); err != nil {
@@ -149,19 +181,20 @@ func TestAKeptAddressAfterTheRulesChange(t *testing.T) {
 		if _, err := a.connect(t, netip.AddrPortFrom(kept, to.Port())); err == nil || !strings.Contains(err.Error(), "refused") {
 			t.Errorf("%s: %v", when, err)
 		}
-		if !a.d.take(datagram("100.64.0.7:40000", netip.AddrPortFrom(kept, udp.Port()).String())) || len(a.d.sockets) != 0 {
+		if a.send(datagram("100.64.0.7:40000", netip.AddrPortFrom(kept, udp.Port()).String())) || a.d.count(false) != 0 {
 			t.Errorf("%s: a datagram has left", when)
 		}
 	}
 	// Its address on the list of direct ones changes nothing.
-	a.rules(rules{"a.example": netmap.ToChain("nl")}, "0.0.0.0/0")
+	a.exit()
+	a.rules(rules{"a.example": netmap.Block}, "0.0.0.0/0")
 	if _, err := far.Read(make([]byte, 1)); !errors.Is(err, unix.ECONNRESET) {
 		t.Errorf("the far end hears %v", err)
 	}
 	if _, err := near.Read(make([]byte, 1)); err == nil || errors.Is(err, io.EOF) {
 		t.Errorf("the app hears %v", err)
 	}
-	refused("into the tunnel")
+	refused("blocked")
 	a.rules(nil, "0.0.0.0/0")
 	refused("no rule by name")
 	a.rules(rules{"a.example": netmap.Direct})
@@ -228,5 +261,174 @@ func TestTheVPNTakesTheSites(t *testing.T) {
 		if len(direct) == 2 && len(v.Excluded) < 10 {
 			t.Errorf("%v direct: only %v outside", direct, v.Excluded)
 		}
+	}
+}
+
+var nl = netmap.ToChain("nl")
+
+// The rest goes direct, and one site into the tunnel: its real address goes direct as well.
+func TestASiteIntoTheTunnel(t *testing.T) {
+	a := newApp(t)
+	exit := a.exit()
+	a.rules(rules{"direct.example": netmap.Direct, "tunnel.example": nl}, "0.0.0.0/0", "::1/128")
+	for _, at := range []string{"127.0.0.1", "::1"} {
+		to, got := farEnd(t, netip.AddrPortFrom(netip.MustParseAddr(at), 0).String())
+		udp, _ := echo(t, netip.AddrPortFrom(to.Addr(), 0).String(), nil)
+		in := a.site(t, "tunnel.example", at)
+		sent := bytes.Repeat([]byte("0123456789abcdef"), 1<<14)
+		near, err := a.connect(t, netip.AddrPortFrom(in, to.Port()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		far := <-got
+		for _, pair := range [][2]net.Conn{{near, far}, {far, near}} {
+			go func() { _, _ = pair[0].Write(sent) }()
+			b := make([]byte, len(sent))
+			if _, err := io.ReadFull(pair[1], b); err != nil || !bytes.Equal(b, sent) {
+				t.Errorf("%s: %v", at, err)
+			}
+		}
+		own := own4
+		if to.Addr().Is6() {
+			own = own6
+		}
+		c := a.port(t, netip.AddrPortFrom(own, 40000))
+		ask(t, c, netip.AddrPortFrom(in, udp.Port())) // from the address that it asked
+		if a.d.count(true) != 0 || a.d.count(false) != 0 || exit.count(false) != 1 {
+			t.Errorf("%s: %d connections and %d sockets are the phone's own", at, a.d.count(true), a.d.count(false))
+		}
+		if _, err := a.connect(t, netip.AddrPortFrom(a.site(t, "direct.example", at), to.Port())); err != nil {
+			t.Fatal(err)
+		}
+		<-got
+		if a.d.count(true) != 1 {
+			t.Errorf("%s: the other site at that address: %d connections", at, a.d.count(true))
+		}
+		a.d.endAll()
+		exit.endAll()
+	}
+
+	for own, real := range map[netip.Addr]string{own4: "192.0.2.1", own6: "2001:db8::1"} {
+		site := a.site(t, "tunnel.example", real)
+		ping, sent := packettest.Echo(own, site, 7, 1, nil), packettest.Echo(own, netip.MustParseAddr(real), 7, 1, nil)
+		want, _ := packettest.Reply(ping)
+		got, _ := packettest.Reply(sent)
+		if !a.send(ping) || !bytes.Equal(ping, sent) {
+			t.Errorf("a ping to %s leaves as %x, want %x", real, ping, sent)
+		}
+		if a.sites.answer(got); !bytes.Equal(got, want) {
+			t.Errorf("its answer comes as %x, want %x", got, want)
+		}
+	}
+}
+
+// One port of the phone can't have two sites at one address and port: the answers wouldn't
+// say whose they are. The first keeps it.
+func TestTwoSitesByOnePort(t *testing.T) {
+	a := newApp(t)
+	a.rules(rules{"a.example": nl, "b.example": nl})
+	one := netip.AddrPortFrom(a.site(t, "a.example", "192.0.2.1"), 443).String()
+	two := netip.AddrPortFrom(a.site(t, "b.example", "192.0.2.1"), 443).String()
+	const from, real = "100.64.0.7:40000", "192.0.2.1:443"
+	answersTo := func(p []byte, want string) {
+		t.Helper()
+		a.sites.answer(p)
+		if src, _, _ := addresses(p); src != netip.MustParseAddrPort(want).Addr() {
+			t.Errorf("an answer from %v, want %s", src, want)
+		}
+	}
+	for _, packet := range []func(from, to string) []byte{datagram, func(from, to string) []byte { return segment(from, to, syn) }} {
+		if !a.send(packet(from, one)) || a.send(packet(from, two)) || a.send(packet(from, real)) || !a.send(packet(from, one)) {
+			t.Error("the first has the way, and nobody else")
+		}
+		answersTo(packet(real, from), one)
+		if !a.send(packet("100.64.0.7:40001", two)) {
+			t.Error("another port is refused as well")
+		}
+		for _, e := range a.sites.known {
+			e.used = e.used.Add(-unusedFor)
+		}
+		if !a.send(packet(from, two)) {
+			t.Error("refused long after the first")
+		}
+		answersTo(packet(real, from), two)
+	}
+	a.rules(nil)
+	if len(a.sites.known) != 0 {
+		t.Errorf("%d left without a rule by name", len(a.sites.known))
+	}
+}
+
+func TestASitesConnectionAndAChange(t *testing.T) {
+	a := newApp(t)
+	exit := a.exit()
+	a.rules(rules{"a.example": nl})
+	to, got := farEnd(t, "127.0.0.1:0")
+	site := netip.AddrPortFrom(a.site(t, "a.example", "127.0.0.1"), to.Port())
+	says := func(near net.Conn, far *net.TCPConn) error {
+		if _, err := near.Write([]byte("x")); err != nil {
+			return err
+		}
+		_, err := far.Read(make([]byte, 1))
+		return err
+	}
+	open := func() (net.Conn, *net.TCPConn) {
+		t.Helper()
+		near, err := a.connect(t, site)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return near, <-got
+	}
+	near, far := open()
+	a.rules(rules{"a.example": nl}) // as with any new map
+	a.d.close()
+	var err error
+	if a.d, err = newDirect(ways{set: set(t), site: rules{"a.example": nl}.way}, a.d.sites, a.take); err != nil {
+		t.Fatal(err)
+	}
+	if err := says(near, far); err != nil {
+		t.Errorf("a new VPN ended a connection in the tunnel: %v", err)
+	}
+	for what, r := range map[string]rules{"direct": {"a.example": netmap.Direct}, "another chain": {"a.example": netmap.ToChain("de")}, "blocked": {}, "no rules by name": nil} {
+		a.rules(rules{"a.example": nl})
+		site = netip.AddrPortFrom(a.site(t, "a.example", "127.0.0.1"), to.Port())
+		near, _ := open()
+		before := exit.count(true)
+		a.rules(r, "0.0.0.0/0")
+		if _, err := near.Write([]byte("x")); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := near.Read(make([]byte, 1)); err == nil || !strings.Contains(err.Error(), "reset") {
+			t.Errorf("%s: the app hears %v", what, err)
+		}
+		if a.d.count(true) != 0 || exit.count(true) != before || len(got) != 0 {
+			t.Errorf("%s: it goes on another way", what)
+		}
+	}
+}
+
+func TestWhatOfASiteIsDropped(t *testing.T) {
+	a := newApp(t)
+	a.rules(rules{"a.example": nl}, "0.0.0.0/0")
+	site := a.site(t, "a.example", "192.0.2.1")
+	to := netip.AddrPortFrom(site, 443).String()
+	fragment := datagram("100.64.0.7:40000", to)
+	fragment[6] = 0x20
+	unknown := datagram("100.64.0.7:40000", to)
+	unknown[9] = 47
+	for what, p := range map[string][]byte{"a fragment": fragment, "GRE": unknown, "of no connection": segment("100.64.0.7:40000", to, ack), "forgotten": datagram("100.64.0.7:40000", "240.0.0.1:443")} {
+		if a.send(p) {
+			t.Errorf("%s has left", what)
+		}
+	}
+	if a.d.count(false) != 0 {
+		t.Error("one has left the phone")
+	}
+	for i := range uint16(maxSiteFlows + 100) {
+		a.send(datagram(netip.AddrPortFrom(own4, 1000+i).String(), to))
+	}
+	if len(a.sites.known) != 2*maxSiteFlows {
+		t.Errorf("%d flows are remembered", len(a.sites.known))
 	}
 }

@@ -11,7 +11,8 @@
 // peer has is dropped. Everything else is classified by the rules
 // (dataplane/rules compiles them into Table.Rules); a route without an
 // egress blocks, and a Direct route drops what route tables should have
-// kept out of the TUN.
+// kept out of the TUN. On a phone the TUN knows which site a packet is
+// for, and that goes ahead of the rules ([Table.Way]).
 //
 // # Local reflection (macOS)
 //

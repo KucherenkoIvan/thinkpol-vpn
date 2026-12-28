@@ -38,6 +38,11 @@ func (d *vpnTUN) Close() error {
 type tun struct {
 	take func(packet []byte)
 	own  func(netip.Addr) bool
+	// sites are kept from one VPN to the next.
+	sites siteFlows
+	// way is where the packet goes that Read has just returned, if site.
+	way  netmap.Action
+	site bool
 
 	now atomic.Pointer[vpnTUN]
 	// queue has the stack's packets for the overlay. A read that waits for the phone is
@@ -60,8 +65,8 @@ func (t *tun) Name() (string, error)      { return "android", nil }
 func (t *tun) Events() <-chan wgtun.Event { return t.events }
 func (t *tun) BatchSize() int             { return 1 }
 
-// Way makes the TUN a [dataplane.SiteTUN]. What it lets through goes by its address.
-func (t *tun) Way([]byte) (netmap.Action, bool) { return netmap.Action{}, false }
+// Way makes the TUN a [dataplane.SiteTUN].
+func (t *tun) Way() (netmap.Action, bool) { return t.way, t.site }
 
 func (t *tun) isClosed() bool {
 	select {
@@ -130,7 +135,7 @@ func (t *tun) Read(bufs [][]byte, sizes []int, offset int) (int, error) {
 		case <-t.closed:
 			return 0, os.ErrClosed
 		case p := <-t.queue:
-			sizes[0] = copy(bufs[0][offset:], p)
+			sizes[0], t.site = copy(bufs[0][offset:], p), false
 			return 1, nil
 		default:
 		}
@@ -158,11 +163,10 @@ func (t *tun) Read(bufs [][]byte, sizes []int, offset int) (int, error) {
 			t.take(p)
 			continue
 		}
-		// Not this phone itself, as an app that is bound to the TUN could ask for.
-		if dst.IsGlobalUnicast() && d.direct.take(p) {
-			continue
+		var ok bool
+		if t.way, t.site, ok = t.sites.route(d.direct, p); ok {
+			return n, nil
 		}
-		return n, nil
 	}
 }
 
@@ -172,6 +176,7 @@ func (t *tun) Write(bufs [][]byte, offset int) (int, error) {
 		if t.forStack(b[offset:]) {
 			t.take(b[offset:])
 		} else {
+			t.sites.answer(b[offset:])
 			out = append(out, b)
 		}
 	}

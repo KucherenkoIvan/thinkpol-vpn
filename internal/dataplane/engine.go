@@ -465,6 +465,9 @@ func (e *Engine) table() router.Table {
 	if e.rules != nil {
 		t.Rules = e.rules(egresses)
 	}
+	if e.sites != nil {
+		t.Way = e.siteWay(egresses)
+	}
 	// The space's nodes are the overlay device's peers;
 	// a chain's exit device carries replies from its exit, never
 	// traffic for this node to forward.

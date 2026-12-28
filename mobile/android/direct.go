@@ -147,30 +147,43 @@ func (o *direct) close() {
 }
 
 // take is false for what the engine gets: it drops what is direct and neither TCP, UDP nor a
-// ping, fragments included. It keeps all that is for a site, whose address means nothing
-// elsewhere, and refuses what doesn't go direct.
+// ping, fragments included.
 func (o *direct) take(packet []byte) bool {
-	_, to, _ := addresses(packet)
-	isSite := dns.IsSite(to)
 	f, _, ok := flowOf(packet)
 	if !ok {
-		f, ok = pingOf(packet)
+		f, ok = pingOf(packet, false)
 	}
-	switch {
-	case !ok:
-		return isSite
-	case f.protocol != tcpProtocol:
-		return o.send(f, packet) || isSite
-	case !isSite:
-		o.mu.Lock()
-		goes := o.goes(target{at: to})
-		o.mu.Unlock()
-		if !goes {
-			return false
-		}
+	if !ok {
+		return false
 	}
-	o.stack.take(packet)
-	return true
+	if f.protocol != tcpProtocol {
+		return o.send(f, packet)
+	}
+	o.mu.Lock()
+	goes := o.goes(target{at: f.to.Addr()})
+	o.mu.Unlock()
+	if goes {
+		o.stack.take(packet)
+	}
+	return goes
+}
+
+// refuse resets a TCP connection, unless it goes direct and opens so, and drops the rest.
+func (o *direct) refuse(f flow, packet []byte) {
+	if f.protocol == tcpProtocol {
+		o.stack.take(packet)
+	}
+}
+
+// wayTo is where a new connection to a site goes, by the first of its real addresses.
+func (o *direct) wayTo(site netip.Addr) (target, netmap.Action) {
+	all := o.targets(site)
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.closed || o.site == nil || len(all) == 0 {
+		return target{}, netmap.Block
+	}
+	return all[0], o.site(all[0].name, all[0].at)
 }
 
 func (o *direct) connect(r *tcp.ForwarderRequest) {

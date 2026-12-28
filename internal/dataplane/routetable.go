@@ -53,9 +53,9 @@ type RouteTableWant struct {
 // SiteTUN is a TUN that keeps the sites of [RouteTableWant.Sites] apart, as a phone's does:
 // it takes what goes direct out itself.
 type SiteTUN interface {
-	// Way is where a packet goes that it has just read for a site; false is for any other,
-	// which its address decides.
-	Way(packet []byte) (netmap.Action, bool)
+	// Way is where the packet goes that it has just read, if it is for a site; false is for
+	// any other, which its address decides. The one that reads asks.
+	Way() (netmap.Action, bool)
 }
 
 // RouteTableStatus holds numbers and codes only.

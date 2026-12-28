@@ -2,6 +2,7 @@ package rules
 
 import (
 	"net/netip"
+	"slices"
 	"testing"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/lists"
@@ -168,5 +169,27 @@ func TestTheWayToASite(t *testing.T) {
 		if got := Compile(entries, o).Way(CompileNames(entries, o), tt.name, tt.at); got != tt.want {
 			t.Errorf("%s: %v, want %v", tt.what, got, tt.want)
 		}
+	}
+}
+
+// Where a rule by name decides connections as well, only what it still can't do is told.
+func TestCompileForSites(t *testing.T) {
+	entries := entriesOf(mustRules(t, "domain:a.example -> chain:de\ndomain:b.example -> chain:gone\ndomain:c.example -> direct\ngeosite:x -> block\ndomain:d.example -> direct\ncidr:192.0.2.0/24 -> direct\ndefault -> chain:nl"), OriginSpace)
+	o := Options{Sites: true, Chain: onlyChains("nl", "de")}
+	table, names := Compile(entries, o), CompileNames(entries, o)
+	want := []Skip{{OriginSpace, 1, ReasonNoChain}, {OriginSpace, 3, ReasonByNameUndercut}, {OriginSpace, 4, ReasonAfterUnknown}}
+	if got := table.Skipped(); !slices.Equal(got, want) {
+		t.Errorf("skipped %v, want %v", got, want)
+	}
+	if got := table.Chains(); !slices.Equal(got, []string{"de", "nl"}) {
+		t.Errorf("chains %v", got)
+	}
+	for name, want := range map[string]netmap.Action{"a.example": de, "b.example": netmap.Block, "c.example": netmap.Direct, "d.example": netmap.Direct} {
+		if got := table.Way(names, name, netip.MustParseAddr("192.0.2.1")); got != want {
+			t.Errorf("%s: %v, want %v", name, got, want)
+		}
+	}
+	if got := table.Way(names, "d.example", netip.MustParseAddr("198.51.100.1")); got != nl {
+		t.Errorf("after a list of sites that isn't known, direct: %v", got)
 	}
 }

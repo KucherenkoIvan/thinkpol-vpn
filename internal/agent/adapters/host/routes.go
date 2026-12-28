@@ -203,7 +203,7 @@ func dnsRoute(r dataplane.NameRoute) dns.Route {
 	case dataplane.ResolveDirect:
 		return dns.Route{Kind: dns.RouteDirect, ByName: r.ByName}
 	case dataplane.ResolveTunnel:
-		return dns.Route{Kind: dns.RouteTunnel, Via: r.Via}
+		return dns.Route{Kind: dns.RouteTunnel, Via: r.Via, ByName: r.ByName}
 	}
 	return dns.Route{Kind: dns.RouteBlock}
 }
