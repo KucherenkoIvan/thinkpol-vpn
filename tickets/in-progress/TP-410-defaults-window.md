@@ -8,8 +8,8 @@ repo: thinkpol-admin
 size: M
 depends_on: [TP-409, TP-038]
 refs: [docs/design/configuration.md#defaults-from-the-space]
-owner: ""
-branch: ""
+owner: admin-defaults
+branch: tp-410-space-defaults
 ---
 
 ## Goal
@@ -32,3 +32,4 @@ In a test of the app, a default set in the window reaches the maps of the nodes 
 
 ## Log
 - 2026-12-27 created in backlog, the owner approved the design
+- 2026-12-28 backlog → in-progress — owner: admin-defaults, branch: tp-410-space-defaults
