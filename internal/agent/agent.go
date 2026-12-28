@@ -76,6 +76,8 @@ func (dp DataPlane) open() (*engine.Plane, *host.Network) {
 	dp.report.set(func(p *report) { p.exitDeadline = cmp.Or(t.exitDeadline, dataplane.ExitHandshakeDeadline) })
 	dp.Network, dp.View = network, view{dp}
 	dp.Tuning = engine.Tuning{Path: t.path, RetryAfter: t.retryAfter, TableFault: t.tableFault}
+	changed := dp.report.changes()
+	dp.OnLinks = func() { signal(changed) }
 	return engine.New(dp.DataPlane), network
 }
 
@@ -90,6 +92,11 @@ func (dp DataPlane) run(ctx context.Context) error {
 		Plane:       plane, View: plane,
 	}
 	c.TakeDefaults()
+	if dp.Blobs != nil {
+		ctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		go dp.report.keepTelemetry(ctx, dp.Blobs.KeepRecord, dp.Log)
+	}
 	return plane.Run(ctx, (*usecases.LoopCommands)(c))
 }
 
@@ -171,6 +178,9 @@ func (n *Node) runDevice(ctx context.Context, reg *transport.Registry, maps <-ch
 		}
 	}()
 	n.Plane, n.View, n.KillSwitch, n.Host = plane, plane, killSwitch, m
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go n.report.keepTelemetry(ctx, n.blobs.KeepRecord, n.spaceLog())
 	if err := plane.Run(ctx, (*usecases.LoopCommands)(n.DeviceCommands)); err != nil {
 		return err
 	}
@@ -194,7 +204,7 @@ func (n *Node) openLinks() {
 		log.Warn("removing lists that nothing uses failed", "err", err)
 	}
 	n.blobs = blobs.NewOnNet(blobs.Options{Store: folder.Cache{Dir: n.cfg.listsOf(n.state.Trust.SpaceID), Log: log}, Log: log, TakeMap: n.watcher.save,
-		Answers: []blobs.Answer{blobs.AnswerMaps, blobs.AnswerNews, blobs.AnswerP2P(n.p2p.AnswerAsked)}}, n.plat.BlobNet)
+		Answers: []blobs.Answer{blobs.AnswerMaps, blobs.AnswerNews(n.report.telemetryNow), blobs.AnswerP2P(n.p2p.AnswerAsked)}}, n.plat.BlobNet)
 }
 
 func nostrBoard(r netmap.NostrRelay, dial func(ctx context.Context, network, address string) (net.Conn, error)) meeting.Board {
@@ -256,6 +266,9 @@ func (n *Node) runServer(ctx context.Context, reg *transport.Registry, maps chan
 	// Cleared before the supervisor closes (deferred calls run last first).
 	n.report.set(func(p *report) { p.workers = servers.Reporter{Of: sup} })
 	defer n.report.set(func(p *report) { p.workers, p.dnsUpstreamsRefused = nil, 0 })
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go n.report.tellWorker(ctx, own, func(problems []byte) { sup.TellProblems(own, problems) })
 	defer runPrograms(ctx, n.cfg.Programs, n.logs.Logger, &n.report, nil, supervisedPrograms{sup.SetProgram})()
 	return n.serverSpaces(sup, reg).Run(ctx, maps)
 }

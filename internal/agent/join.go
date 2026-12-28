@@ -212,6 +212,6 @@ func (n *Newcomer) HandInMap(envelope []byte) (uint64, error) {
 	return 0, domain.ErrNoSpace
 }
 
-func (*Newcomer) WatchServers(context.Context, []netmap.NodeID, func(netmap.NodeID, blobs.ServerNews) error) error {
+func (*Newcomer) WatchServers(context.Context, []netmap.NodeID, bool, func(netmap.NodeID, blobs.ServerNews) error) error {
 	return domain.ErrNoSpace
 }

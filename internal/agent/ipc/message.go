@@ -12,7 +12,7 @@ import (
 
 // Version is carried in Init, so a half-replaced binary can't mismatch its
 // supervisor. Bump it on any wire change here.
-const Version = 13
+const Version = 14
 
 var ErrFull = errors.New("ipc: send buffer full")
 
@@ -52,6 +52,8 @@ const (
 	KindLinks Kind = 17
 	// To the gate: a public listener, its socket attached.
 	KindListen Kind = 18
+	// To the worker of the node owner's space: what is wrong with the server, opaque here.
+	KindProblems Kind = 19
 )
 
 func (k Kind) String() string {
@@ -90,6 +92,8 @@ func (k Kind) String() string {
 		return "links"
 	case KindListen:
 		return "listen"
+	case KindProblems:
+		return "problems"
 	}
 	return fmt.Sprintf("Kind(%d)", uint8(k))
 }

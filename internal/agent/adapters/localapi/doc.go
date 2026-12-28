@@ -76,8 +76,10 @@
 // node's own is no refusal, so a caller may repeat itself.
 //
 // WatchServers streams what each server named says of itself
-// ([agent.Node.WatchServers]): the map it runs, and the sealed requests of the
-// machines that wait there to join. It lasts until the caller goes. A server that
+// ([agent.Node.WatchServers]): the map it runs, the sealed requests of the
+// machines that wait there to join, and its telemetry records, sealed to the key in the
+// map (package telemetry); with now set, also one with figures every 10 s. A new call
+// gets every record a server still holds. It lasts until the caller goes. A server that
 // can't be reached, or a device that is disconnected, is no error: the news comes
 // when it can. More than two callers on one device take a server's two questions
 // from each other (package blobs, "A server's news").

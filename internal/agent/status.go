@@ -172,6 +172,9 @@ type report struct {
 	programs            map[string]PluginStatus
 	joining             func() bool          // nil but on a machine that is in no space
 	spaces              func() domain.Spaces // those that aren't active
+	// machineProblems are, in a worker, what the supervisor says is wrong with the server.
+	machineProblems []string
+	changed         chan struct{} // some of this did, coalesced; nil until changes
 }
 
 type ruleChoice struct{ splitTunnel, exit string }
@@ -209,6 +212,27 @@ func (p *report) set(f func(p *report)) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	f(p)
+	signal(p.changed)
+}
+
+// changes is for one reader.
+func (p *report) changes() chan struct{} {
+	if p == nil {
+		return nil
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.changed == nil {
+		p.changed = make(chan struct{}, 1)
+	}
+	return p.changed
+}
+
+func signal(ch chan struct{}) {
+	select {
+	case ch <- struct{}{}:
+	default:
+	}
 }
 
 // inUse is the section while the node runs it, else empty.

@@ -114,6 +114,9 @@ func watchAsAdmin(ctx context.Context, server string) error {
 		for _, w := range news.GetWaiting() {
 			waiting = append(waiting, w.GetPlace()+"="+base64.StdEncoding.EncodeToString(w.GetSealed()))
 		}
+		for _, sealed := range news.GetRecords() {
+			fmt.Printf("record %s\n", base64.StdEncoding.EncodeToString(sealed))
+		}
 		fmt.Printf("map %d waiting [%s]\n", news.GetMapVersion(), strings.Join(waiting, " "))
 	}
 }
@@ -154,21 +157,23 @@ type joinSpace struct {
 	recipients []netmap.Recipient // server-1 first
 }
 
+func (s *m0Space) keyField(t *testing.T, file string, f keyfile.Field) []byte {
+	t.Helper()
+	m := regexp.MustCompile(regexp.QuoteMeta(f.Name) + `: "?` + regexp.QuoteMeta(f.Prefix) + `([0-9a-f]+)`).FindSubmatch(s.file(t, "keys/"+file))
+	if m == nil {
+		t.Fatalf("no %s in %s", f.Name, file)
+	}
+	b, err := hex.DecodeString(string(m[1]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
 func newJoinSpace(t *testing.T, s *m0Space, names ...string) *joinSpace {
 	t.Helper()
-	field := func(file string, f keyfile.Field) []byte {
-		m := regexp.MustCompile(regexp.QuoteMeta(f.Name) + `: "?` + regexp.QuoteMeta(f.Prefix) + `([0-9a-f]+)`).FindSubmatch(s.file(t, "keys/"+file))
-		if m == nil {
-			t.Fatalf("no %s in %s", f.Name, file)
-		}
-		b, err := hex.DecodeString(string(m[1]))
-		if err != nil {
-			t.Fatal(err)
-		}
-		return b
-	}
 	envelope, _ := s.build(t)
-	j := &joinSpace{signing: field("space.key", keyfile.SigningPrivateKey())}
+	j := &joinSpace{signing: s.keyField(t, "space.key", keyfile.SigningPrivateKey())}
 	if len(j.signing) == ed25519.SeedSize {
 		j.signing = ed25519.NewKeyFromSeed(j.signing)
 	}
@@ -178,7 +183,7 @@ func newJoinSpace(t *testing.T, s *m0Space, names ...string) *joinSpace {
 	}
 	j.last = m.Header()
 	for _, name := range names {
-		key := netmap.NodePrivateKey(field(name+".key", keyfile.MapPrivateKey()))
+		key := netmap.NodePrivateKey(s.keyField(t, name+".key", keyfile.MapPrivateKey()))
 		section, err := m.Open(key)
 		if err != nil {
 			t.Fatal(err)
