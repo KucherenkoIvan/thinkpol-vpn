@@ -78,16 +78,27 @@ func watchJoin(ctx context.Context, w io.Writer, c *localapi.Client) error {
 		}
 	}
 	var state localapiv1.JoinState
+	unfinished := func() bool { return state < localapiv1.JoinState_JOIN_STATE_JOINED }
 	slow := time.AfterFunc(slowConnect, func() { say("Can't reach the server yet, still trying.") })
 	defer slow.Stop()
-	err := c.WatchJoin(ctx, func(p *localapiv1.JoinProgress) error {
-		state = p.GetState()
-		if state != localapiv1.JoinState_JOIN_STATE_CONNECTING {
-			slow.Stop()
+	watch := func() error {
+		return c.WatchJoin(ctx, func(p *localapiv1.JoinProgress) error {
+			state = p.GetState()
+			if state != localapiv1.JoinState_JOIN_STATE_CONNECTING {
+				slow.Stop()
+			}
+			say(joinText(p))
+			return nil
+		})
+	}
+	err := watch()
+	// A service that leaves its space for this, or whose kill switch was set, ends and comes back.
+	for ctx.Err() == nil && unfinished() && (err == nil || localapi.RefusalIn(err).Code == localapi.ServiceDown) {
+		if _, back := comeBack(ctx, c, func(*localapiv1.Status) bool { return true }); back != nil {
+			break
 		}
-		say(joinText(p))
-		return nil
-	})
+		err = watch()
+	}
 	switch {
 	case err != nil:
 		return err

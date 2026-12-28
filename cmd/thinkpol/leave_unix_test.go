@@ -28,7 +28,7 @@ func TestLeaveAsksUnlessToldNotTo(t *testing.T) {
 			var out, errOut bytes.Buffer
 			e := env{stdin: strings.NewReader(tc.answer), stdout: &out, stderr: &errOut}
 			code := run(context.Background(), e, append([]string{"leave", "-socket", serveStatus(t, m)}, tc.args...))
-			if left := m.Device.Conn.HasLeft(); left != tc.leaves || (code == exitOK) != tc.leaves {
+			if left := m.Device.Conn.Restarts(); left != tc.leaves || (code == exitOK) != tc.leaves {
 				t.Errorf("left %v, exit %d\n%s%s", left, code, out.String(), errOut.String())
 			}
 		})

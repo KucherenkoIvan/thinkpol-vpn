@@ -105,15 +105,11 @@ func homeRelay(t *testing.T, mode string) {
 
 	// Its own traffic does show there.
 	ping(t, a, c4)
-	own := false
+	inside.WaitFor(t, 30*time.Second, func(p lab.Packet) bool { return p.Src == a4 && p.Dst == c4 })
 	for _, p := range inside.Packets() {
-		own = own || p.Src == a4 && p.Dst == c4
 		if p.Src != c4 && p.Dst != c4 {
 			t.Fatalf("device-c's own side saw %v", p)
 		}
-	}
-	if !own {
-		t.Error("the capture on device-c missed its own traffic: it proves nothing")
 	}
 	if ps := athome.Packets(); len(ps) > 0 {
 		t.Errorf("%d packets to device-c's home network, the first %v", len(ps), ps[0])

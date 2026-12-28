@@ -167,6 +167,43 @@ func TestAKeptAddressAfterTheRulesChange(t *testing.T) {
 	refused("not in this mode")
 }
 
+// An app that keeps a site's address opens nothing by it in the next space, whose rules send
+// that site direct too.
+func TestASiteOfTheSpaceBefore(t *testing.T) {
+	p, h := newPhone(t)
+	to, seen := echo(t, "127.0.0.1:0", nil)
+	run := func() (site netip.Addr) {
+		dev := p.Device()
+		reads(t, openTUN(t, p))
+		rt := &routes{p: p, log: slog.New(slog.DiscardHandler)}
+		if err := rt.Enforce(t.Context(), routetable.Want{Direct: &lists.Set{}, Sites: rules{"a.example": netmap.Direct, "b.example": netmap.Direct}.way}); err != nil {
+			t.Fatal(err)
+		}
+		return dev.Stack.Sites.Address("a.example", to.Addr())
+	}
+	sends := func(site netip.Addr) {
+		if _, err := h.tuns[len(h.tuns)-1].phone.Write(datagram("100.64.0.7:40000", netip.AddrPortFrom(site, to.Port()).String())); err != nil {
+			t.Fatal(err)
+		}
+	}
+	answered := func(site netip.Addr) {
+		t.Helper()
+		sends(site)
+		if src, _, _ := addresses(h.tuns[len(h.tuns)-1].gets(t)); src != site {
+			t.Errorf("an answer from %v, want %v", src, site)
+		}
+		<-seen
+	}
+	kept := run()
+	answered(kept)
+	next := run()
+	sends(kept)
+	answered(next)
+	if len(seen) != 0 {
+		t.Error("a datagram has left for a site of the space before")
+	}
+}
+
 // No app outside the VPN gets out by a site's address either.
 func TestASiteIsForTheVPNsApps(t *testing.T) {
 	p, h := newPhone(t)

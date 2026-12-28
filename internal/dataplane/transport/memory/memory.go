@@ -222,7 +222,7 @@ func (l *Listener) connect(ctx context.Context, local Addr, cred []byte) (transp
 	select {
 	case <-l.accept.Done():
 	case <-ctx.Done():
-		_ = server.Close()
+		_, _ = server.Close(), client.Close()
 		return nil, ctx.Err()
 	case l.accept.Queue() <- server:
 		// The older links go only once the newer one is in; a stream network
@@ -252,7 +252,7 @@ func (l *Listener) connect(ctx context.Context, local Addr, cred []byte) (transp
 			return client, nil
 		}
 	}
-	_ = server.Close()
+	_, _ = server.Close(), client.Close()
 	return nil, fmt.Errorf("memory: dial %s: %w", l.addr, transport.ClosedError(nil))
 }
 
