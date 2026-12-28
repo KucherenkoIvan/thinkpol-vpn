@@ -625,7 +625,7 @@ func TestDeafWorkerHoldsNothingUp(t *testing.T) {
 			t.Fatal(err)
 		}
 		w, _ := info(s, space)
-		if strings.Contains(w.LastExit, "sending config") && strings.Contains(w.LastExit, "timeout") {
+		if strings.Contains(w.LastExit, "sending ") && strings.Contains(w.LastExit, "timeout") {
 			t.Logf("killed after %v: %s", time.Since(begin), w.LastExit)
 			break
 		}

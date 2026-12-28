@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"net/netip"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -251,31 +250,65 @@ func TestNobodyWithRightsHoldsAPublicSocket(t *testing.T) {
 		if env, err := os.ReadFile(fmt.Sprintf("/proc/%d/environ", gate)); err != nil || len(env) != 0 {
 			t.Errorf("the gate's environment %q, %v", env, err)
 		}
-		for _, f := range procLeakedFiles(t, gate) {
-			t.Errorf("open in the gate: %s", f)
-		}
 		inodes := publicSockets(t)
 		if len(inodes) != 2 {
 			t.Fatalf("public sockets %v, want one of each listener", inodes)
 		}
-		fds, err := filepath.Glob("/proc/[0-9]*/fd/*")
-		if err != nil {
-			t.Fatal(err)
-		}
-		holders := 0
-		for _, fd := range fds {
-			to, err := os.Readlink(fd)
-			if what, public := inodes[to]; err == nil && public {
-				if pid := strings.Split(fd, "/")[2]; pid != strconv.Itoa(gate) {
-					t.Errorf("process %s holds %s", pid, what)
+		var holders []int
+		for pid, files := range openFiles(t) {
+			for _, f := range files {
+				if what, public := inodes[f]; public {
+					holders = append(holders, pid)
+					if pid != gate {
+						t.Errorf("process %d holds %s", pid, what)
+					}
 				}
-				holders++
+				if pid == gate && strings.HasPrefix(f, "/") && f != "/dev/null" && !strings.HasPrefix(f, "/sys/fs/cgroup/") { // Go's runtime reads its limits there
+					t.Errorf("open in the gate: %s", f)
+				}
 			}
 		}
-		if holders == 0 {
-			t.Error("nobody holds the public sockets: the check sees nothing")
+		if len(holders) < len(inodes) {
+			t.Errorf("held by %v, want every socket seen: %v", holders, inodes)
 		}
 	})
+}
+
+// openFiles are what every process has open. Without SYS_PTRACE the kernel shows it only
+// to a process's own user.
+func openFiles(t *testing.T) map[int][]string {
+	t.Helper()
+	procs, err := filepath.Glob("/proc/[0-9]*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[int][]string{}
+	for _, dir := range procs {
+		pid, _ := strconv.Atoi(filepath.Base(dir))
+		b, err := os.ReadFile(dir + "/status")
+		_, uids, found := strings.Cut(string(b), "\nUid:")
+		if err != nil || !found {
+			continue // gone
+		}
+		uid, _ := strconv.Atoi(strings.Fields(uids)[0])
+		var denied error
+		_ = program.As(uint32(uid), uint32(uid), func() error {
+			fds, _ := filepath.Glob(dir + "/fd/*")
+			for _, fd := range fds {
+				to, err := os.Readlink(fd)
+				if errors.Is(err, os.ErrPermission) {
+					denied = err
+				} else if err == nil {
+					out[pid] = append(out[pid], to)
+				}
+			}
+			return nil
+		})
+		if denied != nil {
+			t.Errorf("can't see what process %d of user %d has open: %v", pid, uid, denied)
+		}
+	}
+	return out
 }
 
 // publicSockets are the unconnected ones on the listeners' ports, by what a descriptor of
@@ -370,12 +403,12 @@ func ownedBy(t *testing.T, user uint32) func(string, string, syscall.RawConn) er
 func TestAnAddressInUseIsServedOnceFree(t *testing.T) {
 	needsLab(t)
 	n := startGated(t, sharedOptions())
-	taken, err := net.ListenPacket("udp4", "0.0.0.0:0")
+	address := fmt.Sprintf("0.0.0.0:%d", sharedPort+1)
+	taken, err := net.ListenPacket("udp4", address)
 	if err != nil {
 		t.Fatal(err)
 	}
-	port := netip.MustParseAddrPort(taken.LocalAddr().String()).Port()
-	more := append(n.listeners, supervisor.Listener{Transport: udp.Name, Address: fmt.Sprintf("0.0.0.0:%d", port)})
+	more := append(n.listeners, supervisor.Listener{Transport: udp.Name, Address: address})
 	if err := n.s.SetListeners(more); !errors.Is(err, unix.EADDRINUSE) {
 		t.Fatalf("an address in use: %v", err)
 	}
