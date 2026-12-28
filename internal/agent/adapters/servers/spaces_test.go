@@ -40,7 +40,7 @@ type oneWorker struct {
 	supervisor.WorkerInfo
 }
 
-func (o oneWorker) Workers() []supervisor.WorkerInfo     { return []supervisor.WorkerInfo{o.WorkerInfo} }
+func (o oneWorker) Workers() []supervisor.WorkerInfo    { return []supervisor.WorkerInfo{o.WorkerInfo} }
 func (oneWorker) Report(netmap.SpaceID) ([]byte, error) { return nil, nil }
 
 // The error's text may quote the map.
