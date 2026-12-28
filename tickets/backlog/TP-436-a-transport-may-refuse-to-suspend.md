@@ -24,6 +24,7 @@ Owner, 2026-12-29:
 - **The transport is told that it is a suspension and no end,** so that it may keep what makes the next dial cheap.
 - **Suspending and suspended are states of a link.** The transport reports what it does (opening, open, suspending, suspended, closed). The core adds what only it knows, whether the far end answers and whether the link was ever used, and keeps the one state that is shown (TP-435).
 - **The rule of when a link is suspended and when it wakes moves into the package `decide`,** where the path layer's other decisions are, without locks, timers and sending. When that is doesn't change.
+- **A lost goodbye doesn't make a sleeping device look broken** (orchestrator, 2026-12-29). It is sent once today. When it is lost, the far end finds no answer some seconds later and calls the device down. It is sent again while the dialing end waits for the close.
 
 ## Won't handle
 - `udp`, `reality` and `p2p` always agree. Only a plugin has a reason to refuse today.
@@ -33,7 +34,9 @@ Owner, 2026-12-29:
 ## Done when
 - On the fake clock: a quiet link whose transport refuses stays up, is asked again, and is suspended once it agrees; a packet that comes between the question and the end isn't lost; a machine that rests doesn't wait for a refusal longer than today.
 - A plugin that refuses keeps its link in the lab, and one that then agrees is told that the link is suspended.
+- With the first goodbye lost, the far end still says that the link is suspended.
 - The conformance suite covers both, and the guide for transport authors says when to refuse and what it costs.
 
 ## Log
 - 2026-12-29 created in backlog, from the owner's design
+- 2026-12-29 a goodbye that gets lost added: TP-435's full lab failed on it once (`TestAQuietDeviceHasNoLink/udp`)
