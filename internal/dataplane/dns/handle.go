@@ -51,8 +51,16 @@ func (s *Server) answer(cfg *Config, src netip.Addr, req *dns.Msg) *dns.Msg {
 		return reply(req, dns.RcodeServerFailure)
 	}
 	m = s.forward(req, src, name, route, ups)
-	if route.ByName && s.opts.Sites != nil {
+	if s.opts.Sites == nil {
+		return m
+	}
+	if route.ByName {
 		m = s.siteAnswer(cfg, req, m, name)
+	}
+	// The OS must ask again for each connection: by an answer that it keeps, the site would
+	// go on as before when the rules have changed. The resolver's own cache has the rest.
+	for _, rr := range slices.Concat(m.Answer, m.Ns) {
+		rr.Header().Ttl = 0
 	}
 	return m
 }

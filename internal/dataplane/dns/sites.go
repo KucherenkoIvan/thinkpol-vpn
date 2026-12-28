@@ -17,9 +17,6 @@ var siteRange4, siteRange6 = netip.MustParsePrefix("240.0.0.0/5"), netip.MustPar
 
 const (
 	maxSites = 4096 // about 1 MB
-	// siteTTL is how long an app may hold on to an address that leads nowhere once the
-	// node is off.
-	siteTTL = 30
 	// Numbers follow the clock, one in 10 ms, so that a node that starts again gives none
 	// that an app still has for another site. They repeat after 15 days.
 	siteTick    = 10 * time.Millisecond
@@ -143,7 +140,6 @@ func (s *Server) siteAnswer(cfg *Config, req, m *dns.Msg, name string) *dns.Msg 
 		return m
 	}
 	var real []netip.Addr
-	ttl := uint32(siteTTL)
 	for _, rr := range m.Answer {
 		var a netip.Addr
 		switch rr := rr.(type) {
@@ -162,7 +158,7 @@ func (s *Server) siteAnswer(cfg *Config, req, m *dns.Msg, name string) *dns.Msg 
 			slices.ContainsFunc(cfg.Overlay, func(p netip.Prefix) bool { return p.Contains(a) }) {
 			return m
 		}
-		real, ttl = append(real, a), min(ttl, rr.Header().Ttl)
+		real = append(real, a)
 	}
 	if len(real) == 0 {
 		return m
@@ -172,7 +168,7 @@ func (s *Server) siteAnswer(cfg *Config, req, m *dns.Msg, name string) *dns.Msg 
 		return reply(req, dns.RcodeServerFailure)
 	}
 	out := reply(req, dns.RcodeSuccess)
-	hdr := dns.RR_Header{Name: q.Name, Rrtype: q.Qtype, Class: dns.ClassINET, Ttl: ttl}
+	hdr := dns.RR_Header{Name: q.Name, Rrtype: q.Qtype, Class: dns.ClassINET}
 	if a.Is4() {
 		out.Answer = []dns.RR{&dns.A{Hdr: hdr, A: a.AsSlice()}}
 	} else {

@@ -23,20 +23,19 @@ func TestWhatASiteIsAnswered(t *testing.T) {
 		has    []string
 		byName bool
 		want   answer
-		ttl    uint32
 	}{
-		"IPv4":                        {dns.TypeA, 0, []string{"a. 300 IN A 192.0.2.1", "a. 7 IN A 192.0.2.2"}, true, answer{0, []string{"site"}}, 7},
-		"IPv6":                        {dns.TypeAAAA, 0, []string{"a. 300 IN AAAA 2001:db8::1"}, true, answer{0, []string{"site"}}, siteTTL},
-		"an alias":                    {dns.TypeA, 0, []string{"a. 300 IN CNAME b.", "b. 300 IN A 192.0.2.1"}, true, answer{0, []string{"site"}}, siteTTL},
-		"no rule by name":             {dns.TypeA, 0, []string{"a. 300 IN A 192.0.2.1"}, false, answer{0, []string{"192.0.2.1"}}, 300},
-		"hints of real addresses":     {dns.TypeHTTPS, 0, []string{"a. 300 IN HTTPS 1 . alpn=h3 ipv4hint=192.0.2.1"}, true, answer{}, 0},
-		"everything":                  {dns.TypeANY, 0, []string{"a. 300 IN A 192.0.2.1"}, true, answer{}, 0},
-		"no such name":                {dns.TypeA, dns.RcodeNameError, nil, true, answer{dns.RcodeNameError, nil}, 0},
-		"no address":                  {dns.TypeAAAA, 0, nil, true, answer{}, 0},
-		"one of the local network":    {dns.TypeA, 0, []string{"a. 300 IN A 192.0.2.1", "a. 300 IN A 192.168.1.9"}, true, answer{0, []string{"192.0.2.1", "192.168.1.9"}}, 300},
-		"one of the overlay":          {dns.TypeA, 0, []string{"a. 300 IN A 100.64.0.9"}, true, answer{0, []string{"100.64.0.9"}}, 300},
-		"the phone itself":            {dns.TypeA, 0, []string{"a. 300 IN A 127.0.0.1"}, true, answer{0, []string{"127.0.0.1"}}, 300},
-		"one of the node's for sites": {dns.TypeA, 0, []string{"a. 300 IN A 240.0.0.1"}, true, answer{dns.RcodeServerFailure, nil}, 0},
+		"IPv4":                        {dns.TypeA, 0, []string{"a. 300 IN A 192.0.2.1", "a. 7 IN A 192.0.2.2"}, true, answer{0, []string{"site"}}},
+		"IPv6":                        {dns.TypeAAAA, 0, []string{"a. 300 IN AAAA 2001:db8::1"}, true, answer{0, []string{"site"}}},
+		"an alias":                    {dns.TypeA, 0, []string{"a. 300 IN CNAME b.", "b. 300 IN A 192.0.2.1"}, true, answer{0, []string{"site"}}},
+		"no rule by name":             {dns.TypeA, 0, []string{"a. 300 IN A 192.0.2.1"}, false, answer{0, []string{"192.0.2.1"}}},
+		"hints of real addresses":     {dns.TypeHTTPS, 0, []string{"a. 300 IN HTTPS 1 . alpn=h3 ipv4hint=192.0.2.1"}, true, answer{}},
+		"everything":                  {dns.TypeANY, 0, []string{"a. 300 IN A 192.0.2.1"}, true, answer{}},
+		"no such name":                {dns.TypeA, dns.RcodeNameError, nil, true, answer{dns.RcodeNameError, nil}},
+		"no address":                  {dns.TypeAAAA, 0, nil, true, answer{}},
+		"one of the local network":    {dns.TypeA, 0, []string{"a. 300 IN A 192.0.2.1", "a. 300 IN A 192.168.1.9"}, true, answer{0, []string{"192.0.2.1", "192.168.1.9"}}},
+		"one of the overlay":          {dns.TypeA, 0, []string{"a. 300 IN A 100.64.0.9"}, true, answer{0, []string{"100.64.0.9"}}},
+		"the phone itself":            {dns.TypeA, 0, []string{"a. 300 IN A 127.0.0.1"}, true, answer{0, []string{"127.0.0.1"}}},
+		"one of the node's for sites": {dns.TypeA, 0, []string{"a. 300 IN A 240.0.0.1"}, true, answer{dns.RcodeServerFailure, nil}},
 	} {
 		sites := &Sites{}
 		sites.Remember(true)
@@ -67,7 +66,7 @@ func TestWhatASiteIsAnswered(t *testing.T) {
 				default:
 					t.Errorf("%s: %v", name, rr)
 				}
-				if rr.Header().Ttl > tc.ttl || rr.Header().Name != "a." {
+				if rr.Header().Ttl != 0 || rr.Header().Name != "a." {
 					t.Errorf("%s: %v", name, rr)
 				}
 				text := a.String()
