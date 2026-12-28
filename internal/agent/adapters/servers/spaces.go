@@ -273,7 +273,7 @@ func (r Reporter) Listeners() (out []ports.PublicListenerStatus) {
 		out = append(out, ports.PublicListenerStatus{
 			Transport: l.Transport, Routed: l.Routed, Unauthenticated: l.Unauthenticated, NoSpace: l.NoSpace,
 			StreamsOverloaded: l.StreamsOverloaded, StreamsBoundClosed: l.StreamsBoundClosed,
-			SocketDrops: l.SocketDrops, Refused: len(l.Rejected),
+			SocketDrops: l.SocketDrops, Refused: l.Refused,
 		})
 	}
 	return out

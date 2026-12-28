@@ -156,9 +156,9 @@ const (
 	linesFor   = 10 * time.Second
 )
 
-// output logs what a program writes, line by line.
-type output struct {
-	log *slog.Logger
+// Output logs what a less trusted process writes, line by line.
+type Output struct {
+	Log *slog.Logger
 
 	mu    sync.Mutex
 	line  []byte
@@ -166,7 +166,7 @@ type output struct {
 	lines int
 }
 
-func (o *output) Write(b []byte) (int, error) {
+func (o *Output) Write(b []byte) (int, error) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	n := len(b)
@@ -181,7 +181,7 @@ func (o *output) Write(b []byte) (int, error) {
 	return n, nil
 }
 
-func (o *output) logLine() {
+func (o *Output) logLine() {
 	line := string(bytes.TrimSpace(o.line))
 	o.line = o.line[:0]
 	if line == "" {
@@ -191,6 +191,6 @@ func (o *output) logLine() {
 		o.since, o.lines = now, 0
 	}
 	if o.lines++; o.lines <= linesEvery {
-		o.log.Info("a transport's program says", "line", line)
+		o.Log.Info("a program says", "line", line)
 	}
 }

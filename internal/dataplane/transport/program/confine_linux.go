@@ -68,15 +68,21 @@ func (p *Program) command() *exec.Cmd {
 		return exec.Command(p.Path)
 	}
 	cmd := exec.Command("/proc/self/exe", ConfinedCommand, p.Path)
-	cmd.SysProcAttr = &syscall.SysProcAttr{
-		Credential: &syscall.Credential{Uid: p.UID, Gid: p.UID, Groups: []uint32{}},
+	cmd.SysProcAttr = ProcAttr(p.UID)
+	return cmd
+}
+
+// ProcAttr starts a process as user, with no rights, that ends with this one.
+func ProcAttr(user uint32) *syscall.SysProcAttr {
+	a := &syscall.SysProcAttr{
+		Credential: &syscall.Credential{Uid: user, Gid: user, Groups: []uint32{}},
 		Setsid:     true,
 		Pdeathsig:  syscall.SIGKILL,
 	}
 	if ownNamespace() {
-		cmd.SysProcAttr.Cloneflags = unix.CLONE_NEWPID
+		a.Cloneflags = unix.CLONE_NEWPID
 	}
-	return cmd
+	return a
 }
 
 // ownNamespace says whether a program is the first of a PID namespace of its own: then
@@ -120,16 +126,21 @@ func (p *Program) as(user uint32, f func() error) error {
 	if p.UID == 0 {
 		return f()
 	}
+	return As(user, p.UID, f)
+}
+
+// As runs f with user and group as the ones files and sockets are opened with.
+func As(user, group uint32, f func() error) error {
 	done := make(chan error)
 	go func() {
 		runtime.LockOSThread() // for good: the thread ends with this goroutine
 		done <- func() error {
-			_, _ = unix.SetfsgidRetGid(int(p.UID))
+			_, _ = unix.SetfsgidRetGid(int(group))
 			_, _ = unix.SetfsuidRetUid(int(user))
 			gid, _ := unix.SetfsgidRetGid(-1) // changes nothing, says what holds
 			uid, _ := unix.SetfsuidRetUid(-1)
-			if gid != int(p.UID) || uid != int(user) {
-				return fmt.Errorf("can't open files as user %d, group %d", user, p.UID)
+			if gid != int(group) || uid != int(user) {
+				return fmt.Errorf("can't open files as user %d, group %d", user, group)
 			}
 			return f()
 		}()
@@ -137,23 +148,30 @@ func (p *Program) as(user uint32, f func() error) error {
 	return <-done
 }
 
-// killUser ends every process of the program's user, where no PID namespace does. The
+func (p *Program) killUser() error {
+	if p.UID == 0 {
+		return nil
+	}
+	return KillUser(p.UID)
+}
+
+// KillUser ends every process of a user of thinkpol's own, where no PID namespace does. The
 // first run finds what a thinkpol that was killed left. With a namespace it would only
 // find others': a host sees its containers' processes, whose programs have the same users.
-func (p *Program) killUser() error {
-	if p.UID == 0 || ownNamespace() {
+func KillUser(user uint32) error {
+	if ownNamespace() {
 		return nil
 	}
 	for end := time.Now().Add(endWithin); ; {
-		pids, err := processesOf(p.UID)
+		pids, err := processesOf(user)
 		if err != nil || len(pids) == 0 {
 			return err
 		}
 		if time.Now().After(end) {
-			return fmt.Errorf("processes %v of user %d don't end", pids, p.UID)
+			return fmt.Errorf("processes %v of user %d don't end", pids, user)
 		}
 		for _, pid := range pids {
-			killIfOf(p.UID, pid)
+			killIfOf(user, pid)
 		}
 		time.Sleep(5 * time.Millisecond) // the kernel tells nobody but its parent that a process is gone
 	}

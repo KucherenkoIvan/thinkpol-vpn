@@ -85,6 +85,11 @@ import (
 //	    daddr in egressBlocked drop
 //	    goto program_accept }
 //	  chain program_accept { oifname <uplink> accept; drop }
+//	  chain gate { hook output priority filter;
+//	    meta skuid <GateUID> ct state established accept
+//	    per listener's site: meta skuid <GateUID> daddr A meta l4proto tcp th dport P accept
+//	    per datagram listener: meta skuid <GateUID> meta l4proto udp th sport P accept
+//	    meta skuid <GateUID> drop }
 //	  chain postrouting { type nat hook postrouting priority srcnat;
 //	    meta mark & spaceMark != 0 oifname <exit> masquerade to :MasqueradePorts }
 //	}
@@ -317,12 +322,13 @@ type containerState struct {
 	programs        []uint32
 	maxFlows        int
 	egressAllowed   []netip.Prefix
+	gate            gateReach
 }
 
 // containerState: the caller holds s.mu. The one worker is in slot 0 and so runs as
 // UIDBase: the table names that user before the worker runs.
 func (s *Supervisor) containerState() (containerState, error) {
-	st := containerState{uplink: s.uplink.Name, exit: s.exit.Name, egressInterface: s.opts.EgressInterface, uid: s.opts.UIDBase, workers: len(s.workers), maxFlows: s.maxFlows, egressAllowed: s.opts.EgressAllowed, programs: s.opts.ProgramUsers}
+	st := containerState{uplink: s.uplink.Name, exit: s.exit.Name, egressInterface: s.opts.EgressInterface, uid: s.opts.UIDBase, workers: len(s.workers), maxFlows: s.maxFlows, egressAllowed: s.opts.EgressAllowed, programs: s.opts.ProgramUsers, gate: s.gateReach}
 	if st.workers > 1 {
 		return st, fmt.Errorf("container isolation with %d workers", st.workers)
 	}
@@ -390,6 +396,8 @@ func buildContainerTable(st containerState) error {
 	if len(st.programs) > 0 {
 		st.addPrograms(add, output, regular("program_out"), regular("program_accept"))
 	}
+
+	addGate(c, table, st.gate)
 
 	if st.exit != "" {
 		add(nat, all(markBit(spaceMark), linkExact(expr.MetaKeyOIFNAME, st.exit), []expr.Any{

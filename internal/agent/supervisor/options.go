@@ -1,6 +1,7 @@
 package supervisor
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -10,6 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/gate"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/egress"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/netcfg"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
@@ -33,6 +35,9 @@ const (
 	// (2 000 200 000) and below 2^31, clear of real users; it needs no passwd
 	// entries.
 	DefaultUIDBase = 2_000_300_000
+	// GateUID is whom the gate runs as: no worker, and no transport's program
+	// (package plugins), has it.
+	GateUID = 2_000_309_998
 )
 
 var (
@@ -43,6 +48,26 @@ var (
 	// DefaultTransitIPv6 holds a /64 per slot.
 	DefaultTransitIPv6 = netip.MustParsePrefix("fd74:7073:7061::/48")
 )
+
+// Listener is one of the node's public listeners, from the node owner's map: guest
+// spaces never open ports.
+type Listener struct {
+	// Transport is the transport's name in the map; it must be a
+	// transport.PacketRoutable or a transport.StreamRoutable in
+	// Options.Transports.
+	Transport string
+	Address   string
+	Settings  []byte
+}
+
+// ListenerInfo is of a listener that serves, and the node's own business: none of it
+// goes into any space's telemetry. The counts are the gate's word, and start again
+// with it.
+type ListenerInfo struct {
+	Transport string
+	Address   string
+	gate.Counts
+}
 
 type Space struct {
 	ID netmap.SpaceID
@@ -193,11 +218,10 @@ type Options struct {
 	PidsMax    int64
 	Log        *slog.Logger
 	Transports *transport.Registry
-	// FairShare, if set, meters and caps each space's use of the shared
-	// listeners.
-	FairShare FairShare
-	// CountersInterval is how often each worker is sent its space's
-	// SharedCounters, for its telemetry (10 s).
+	// TransportOptions are the gate's transports' (agent.TransportOptions).
+	TransportOptions map[string]json.RawMessage
+	// CountersInterval is how often the gate is asked how it does, and sends each worker
+	// its space's ipc.SharedCounters, for its telemetry (5 s).
 	CountersInterval time.Duration
 	// Uplink finds the node's uplink (egress.FindUplink).
 	Uplink func() (egress.Uplink, error)
@@ -316,7 +340,10 @@ func (o Options) withDefaults() (Options, error) {
 		o.RuntimeDir = DefaultRuntimeDir
 	}
 	if o.CountersInterval == 0 {
-		o.CountersInterval = 10 * time.Second
+		o.CountersInterval = 5 * time.Second
+	}
+	if o.Transports == nil {
+		o.Transports, _ = transport.NewRegistry()
 	}
 	if o.sysctls == nil {
 		o.sysctls = procSysFS{root: "/proc/sys"}
@@ -419,8 +446,8 @@ type WorkerInfo struct {
 	UID                   uint32
 	// PID is 0 between restarts.
 	PID int
-	// Ready is set once the running worker has sandboxed itself and the shared
-	// listeners route to it.
+	// Ready is set once the running worker has sandboxed itself and has all it needs
+	// to serve.
 	Ready  bool
 	Starts int
 	// NextStart is when a restart is due after a crash.
@@ -429,7 +456,6 @@ type WorkerInfo struct {
 	LastExit       string
 	LastExitReason ExitReason
 	OutputDropped  uint64
-	Shared         SharedCounters
 }
 
 // ExitReason is a code; the error itself (WorkerInfo.LastExit) is for the log.
@@ -441,8 +467,7 @@ const (
 	// ExitNotReady: it ended or broke its protocol before it was ready, or
 	// wasn't ready in time.
 	ExitNotReady ExitReason = "not_ready"
-	// ExitUnresponsive: it stopped reading or answering its control socket and
-	// was killed.
+	// ExitUnresponsive: it stopped reading its control socket and was killed.
 	ExitUnresponsive  ExitReason = "unresponsive"
 	ExitProtocolError ExitReason = "protocol_error"
 	// ExitKilled: a signal ended it, a stop it didn't finish in time included.

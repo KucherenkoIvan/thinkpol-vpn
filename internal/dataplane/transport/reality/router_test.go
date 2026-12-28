@@ -459,7 +459,7 @@ func TestPastTheSpliceBoundAStrangerIsClosedAndMembersAreRouted(t *testing.T) {
 	a := randomSpace()
 	tg := newIdleTarget(t, time.Minute, nil)
 	n := listenShared(t, tr, tg, k)
-	n.ln.(*publicListener).gate.splices = make(chan struct{}, 2)
+	n.ln.(*publicListener).doorway.splices = make(chan struct{}, 2)
 	n.serve(t, map[transport.SpaceID][]transport.PeerLink{a: {peerLink(id)}})
 
 	var spliced []net.Conn
@@ -494,7 +494,7 @@ func TestPastTheMirrorBoundAStrangerIsClosedAndReportedBoundClosed(t *testing.T)
 	tr := newTransport(Options{})
 	tg := newIdleTarget(t, time.Minute, nil)
 	n := listenShared(t, tr, tg, newKeys(t))
-	n.ln.(*publicListener).gate.mirrors = make(chan struct{}, 1)
+	n.ln.(*publicListener).doorway.mirrors = make(chan struct{}, 1)
 	n.serve(t, nil)
 	probe(t, n.addr(), nil)
 	if tg.connWith(nil) == nil {

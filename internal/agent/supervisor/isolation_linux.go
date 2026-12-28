@@ -60,6 +60,7 @@ import (
 //	           th dport in MasqueradePorts drop
 //	    chain output { hook output priority filter;
 //	      oifname != tp-space* oifname != <exit> ct original saddr in <a transit range> drop }
+//	  chain gate { as in container mode }
 //	  chain postrouting { type nat hook postrouting priority srcnat;
 //	    oifname != tp-space* saddr in <a transit range> masquerade to :MasqueradePorts }
 //	  chain postrouting_guard { hook postrouting priority srcnat + 10;
@@ -135,6 +136,7 @@ type tableState struct {
 	maxFlows           int
 	egressAllowed      []netip.Prefix
 	transit4, transit6 netip.Prefix
+	gate               gateReach
 	// unbound and arpOnOutput are negative controls of tests (Options).
 	unbound     bool
 	arpOnOutput bool
@@ -147,7 +149,7 @@ func (s *Supervisor) tableState() tableState {
 		owned: s.forwarding.owned(), maxFlows: s.maxFlows,
 		egressAllowed: s.opts.EgressAllowed,
 		transit4:      s.opts.TransitIPv4, transit6: s.opts.TransitIPv6,
-		unbound: s.opts.unboundAccepts, arpOnOutput: s.opts.arpOnOutput,
+		gate: s.gateReach, unbound: s.opts.unboundAccepts, arpOnOutput: s.opts.arpOnOutput,
 	}
 	for _, w := range s.workers {
 		grant, dials := w.egressRules()
@@ -204,6 +206,7 @@ func buildIsolation(st tableState) error {
 		r.addExitGuard(st)
 	}
 	r.addArp()
+	addGate(c, r.inet, st.gate)
 	if err := c.Flush(); err != nil {
 		return fmt.Errorf("nftables: apply isolation (%d slots): %w", len(st.rules), err)
 	}
@@ -425,6 +428,44 @@ func strays(link string) []expr.Any {
 		&expr.Range{Op: expr.CmpOpEq, Register: 1,
 			FromData: binaryutil.BigEndian.PutUint16(MasqueradePorts[0]), ToData: binaryutil.BigEndian.PutUint16(MasqueradePorts[1])},
 	})
+}
+
+// gateReach is what the gate's user may send but for answers to what came in.
+type gateReach struct {
+	// sites are what the listeners connect to for whoever comes.
+	sites []netip.AddrPort
+	// ports are the datagram listeners': conntrack forgets a link that is idle for some
+	// minutes, and the next datagram to it is no answer then.
+	ports []uint16
+}
+
+func (g gateReach) equal(o gateReach) bool {
+	return slices.Equal(g.sites, o.sites) && slices.Equal(g.ports, o.ports)
+}
+
+// addGate: the connections the gate handed to a worker are its user's too.
+func addGate(c *nftables.Conn, table *nftables.Table, reach gateReach) {
+	policy := nftables.ChainPolicyAccept
+	chain := c.AddChain(&nftables.Chain{
+		Name: "gate", Table: table, Type: nftables.ChainTypeFilter,
+		Hooknum: nftables.ChainHookOutput, Priority: nftables.ChainPriorityFilter, Policy: &policy,
+	})
+	add := func(exprs []expr.Any) {
+		c.AddRule(&nftables.Rule{Table: table, Chain: chain, Exprs: append(skuid(GateUID), exprs...)})
+	}
+	add(all(ctState(expr.CtStateBitESTABLISHED), accept()))
+	for _, site := range reach.sites {
+		add(all(dialMatch(Dial{Address: site, Network: "tcp"}), accept()))
+	}
+	for _, port := range reach.ports {
+		add(all([]expr.Any{
+			&expr.Meta{Key: expr.MetaKeyL4PROTO, Register: 1},
+			&expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: []byte{unix.IPPROTO_UDP}},
+			&expr.Payload{DestRegister: 1, Base: expr.PayloadBaseTransportHeader, Offset: 0, Len: 2},
+			&expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: binary.BigEndian.AppendUint16(nil, port)},
+		}, accept()))
+	}
+	add(drop(nil))
 }
 
 func (r *rules) addArp() {

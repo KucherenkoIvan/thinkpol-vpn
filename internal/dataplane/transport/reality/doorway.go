@@ -19,8 +19,8 @@ const (
 	maxSplices = 1024
 )
 
-// gateBounds are smaller in tests.
-var gateBounds = struct{ mirrors, splices int }{maxMirrors, maxSplices}
+// doorwayBounds are smaller in tests.
+var doorwayBounds = struct{ mirrors, splices int }{maxMirrors, maxSplices}
 
 // liveSet is what a listener holds that isn't a link (connections being decided,
 // spliced to the target or in REALITY's handshake) and the goroutines it started for
@@ -89,10 +89,10 @@ func (s *liveSet) close() {
 	s.wg.Wait()
 }
 
-// gate is what a reality listener does with a connection before its hello is decided,
+// doorway is what a reality listener does with a connection before its hello is decided,
 // and where whatever it turns away is spliced to the target. Each slot costs two
 // descriptors.
-type gate struct {
+type doorway struct {
 	t            *Transport
 	target       netip.AddrPort
 	linger       time.Duration
@@ -103,10 +103,10 @@ type gate struct {
 	live         *liveSet
 }
 
-func newGate(t *Transport, target netip.AddrPort) *gate {
-	return &gate{
+func newDoorway(t *Transport, target netip.AddrPort) *doorway {
+	return &doorway{
 		t: t, target: target, linger: spliceLinger, writeTimeout: spliceWriteTimeout, helloTimeout: helloTimeout,
-		mirrors: make(chan struct{}, gateBounds.mirrors), splices: make(chan struct{}, gateBounds.splices), live: newLiveSet(),
+		mirrors: make(chan struct{}, doorwayBounds.mirrors), splices: make(chan struct{}, doorwayBounds.splices), live: newLiveSet(),
 	}
 }
 
@@ -119,12 +119,12 @@ func take(slots chan struct{}) bool {
 	}
 }
 
-func (g *gate) dialTarget() (net.Conn, error) {
+func (g *doorway) dialTarget() (net.Conn, error) {
 	d := net.Dialer{Control: g.t.control, Timeout: targetDialTimeout}
 	return d.DialContext(g.live.ctx, "tcp", g.target.String())
 }
 
-// passed is a hello the gate let through. target has all of record but the held-back
+// passed is a hello the doorway let through. target has all of record but the held-back
 // tail; held is what the target sent after the decision, not yet passed on.
 type passed struct {
 	record []byte
@@ -137,14 +137,14 @@ type decision uint8
 const (
 	turnedAway  decision = iota // spliced to the target, or closed with it unreachable
 	passedOn                    // auth let it through
-	boundClosed                 // closed past the gate's bounds
+	boundClosed                 // closed past the doorway's bounds
 )
 
 // decide mirrors conn's hello to the target, as REALITY's own server does, and asks
 // auth once the hello is whole. waiting, if set, is called once the mirror is up. What
 // auth lets through comes back with conn and its target still tracked, for the caller
 // to untrack; anything else decide spliced or closed itself.
-func (g *gate) decide(conn net.Conn, auth func(record []byte) bool, waiting func()) (passed, decision) {
+func (g *doorway) decide(conn net.Conn, auth func(record []byte) bool, waiting func()) (passed, decision) {
 	if !take(g.mirrors) {
 		_ = conn.Close()
 		return passed{}, boundClosed
@@ -181,7 +181,7 @@ func (g *gate) decide(conn net.Conn, auth func(record []byte) bool, waiting func
 }
 
 // turnAway splices conn to a target dialled now, consumed sent to it first.
-func (g *gate) turnAway(conn net.Conn, consumed []byte) {
+func (g *doorway) turnAway(conn net.Conn, consumed []byte) {
 	if !take(g.splices) {
 		_ = conn.Close()
 		return
@@ -213,7 +213,7 @@ func (g *gate) turnAway(conn net.Conn, consumed []byte) {
 
 // splice joins conn to target, which already has what conn sent but toTarget: a hello
 // a worker refuses after the router let it through.
-func (g *gate) splice(conn, target net.Conn, toTarget, toClient []byte) {
+func (g *doorway) splice(conn, target net.Conn, toTarget, toClient []byte) {
 	if !g.live.track(conn, target) {
 		_ = conn.Close()
 		_ = target.Close()
@@ -228,7 +228,7 @@ func (g *gate) splice(conn, target net.Conn, toTarget, toClient []byte) {
 // keepSpliced runs splice, which must return only once conn and target (both tracked)
 // are closed, under a splice slot; without a free slot, or once the gate is closed, it
 // runs drop instead. It reports false when it found no free slot.
-func (g *gate) keepSpliced(conn, target net.Conn, splice, drop func()) bool {
+func (g *doorway) keepSpliced(conn, target net.Conn, splice, drop func()) bool {
 	if !take(g.splices) {
 		drop()
 		g.live.untrack(conn, target)
@@ -246,4 +246,4 @@ func (g *gate) keepSpliced(conn, target net.Conn, splice, drop func()) bool {
 	return true
 }
 
-func (g *gate) close() { g.live.close() }
+func (g *doorway) close() { g.live.close() }

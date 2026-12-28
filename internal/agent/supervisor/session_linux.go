@@ -20,16 +20,11 @@ type session struct {
 	w   *worker
 	p   *process
 	// wired is nil where there is nothing to wire.
-	wired   *wiring
-	control *ipc.Conn
-	data    *ipc.Conn
-	ws      *workerSockets
-	log     *slog.Logger
-	ready   chan error // the worker's Ready
-	gone    chan error // anything on the control socket after Ready
-	// answered is signalled, coalesced, at each answer to a Listeners
-	// message.
-	answered  chan struct{}
+	wired     *wiring
+	control   *ipc.Conn
+	log       *slog.Logger
+	ready     chan error // the worker's Ready
+	gone      chan error // anything on the control socket after Ready
 	sentSeeds map[[32]byte]bool
 	// sentPrograms are the changes the process has had, by transport.
 	sentPrograms map[string]uint64
@@ -37,12 +32,11 @@ type session struct {
 	kept         chan []byte // the last the worker sent
 }
 
-func newSession(sup *Supervisor, w *worker, p *process, wired *wiring, control, data *ipc.Conn, log *slog.Logger) *session {
+func newSession(sup *Supervisor, w *worker, p *process, wired *wiring, control *ipc.Conn, log *slog.Logger) *session {
 	return &session{
-		sup: sup, w: w, p: p, wired: wired, control: control, data: data, log: log,
-		ws:    &workerSockets{data: data, control: control},
+		sup: sup, w: w, p: p, wired: wired, control: control, log: log,
 		ready: make(chan error, 1), gone: make(chan error, 1),
-		answered: make(chan struct{}, 1), sentSeeds: map[[32]byte]bool{}, sentPrograms: map[string]uint64{},
+		sentSeeds: map[[32]byte]bool{}, sentPrograms: map[string]uint64{},
 		p2p: make(chan ipc.P2P, 256), kept: make(chan []byte, 1),
 	}
 }
@@ -59,16 +53,7 @@ func (sn *session) awaitReady() (stopped bool, err error) {
 	}
 	go sn.serveP2P()
 	go sn.keep()
-	go readControl(sn.control, sn.ready, sn.gone, func(ids []uint32) error {
-		if err := sn.sup.shared.setKnown(sn.ws, ids); err != nil {
-			return err
-		}
-		select {
-		case sn.answered <- struct{}{}:
-		default:
-		}
-		return nil
-	}, sn.w.reported, func(envelope []byte) error { return sn.sup.opts.TakeMap(sn.w.space, envelope) }, sn.takeP2P, sn.takeKept)
+	go readControl(sn.control, sn.ready, sn.gone, sn.w.reported, func(envelope []byte) error { return sn.sup.opts.TakeMap(sn.w.space, envelope) }, sn.takeP2P, sn.takeKept)
 	timer := time.NewTimer(sn.sup.opts.ReadyTimeout)
 	defer timer.Stop()
 	select {
@@ -91,71 +76,33 @@ func (sn *session) markReady() {
 	sn.w.ready = true
 	sn.w.readyAt = sn.sup.opts.now()
 	sn.w.mu.Unlock()
+	sn.sup.gate.wake()
 	sn.log.Info("worker ready")
 }
 
 // serve is a ready worker process's event loop. It returns why the process ended: nil
 // only when it exited cleanly after Stop.
 func (sn *session) serve() error {
-	// Datagrams and connections are routed only once the worker has answered
-	// with every listener it may be routed (attachKnowing).
 	if err := sn.sendInitial(); err != nil {
 		return err
 	}
-	countersTick := time.NewTicker(sn.sup.opts.CountersInterval)
-	defer countersTick.Stop()
-	detach := func() {}
-	defer func() { detach() }()
-	attached := false
-	// A Listeners message left unanswered for StopTimeout, counted from its
-	// send or from the last answer, kills the worker, attached or not.
-	answerTimer := time.NewTimer(sn.sup.opts.StopTimeout)
-	defer answerTimer.Stop()
-	var answerTimeout <-chan time.Time
-	dataGone := make(chan error, 1)
-	go sn.readReplies(dataGone)
+	sn.markReady()
 	for {
-		if !attached {
-			if d, ok := sn.sup.shared.attachKnowing(transport.SpaceID(sn.w.space), sn.ws); ok {
-				detach, attached = d, true
-				sn.markReady()
-			}
-		}
-		switch lagging := sn.ws.listenersAnswered.Load() < sn.ws.listenersSent.Load(); {
-		case lagging && answerTimeout == nil:
-			answerTimer.Reset(sn.sup.opts.StopTimeout)
-			answerTimeout = answerTimer.C
-		case !lagging && answerTimeout != nil:
-			answerTimer.Stop()
-			answerTimeout = nil
-		}
 		select {
-		case <-sn.answered:
-			// The timer counts on from this answer for any later message.
-			answerTimer.Stop()
-			answerTimeout = nil
-		case <-answerTimeout:
-			return sn.unresponsive(fmt.Errorf("listeners not answered: %w", os.ErrDeadlineExceeded))
 		case <-sn.p.gone:
 			return sn.p.exit()
-		case err := <-dataGone:
-			if errors.Is(err, io.EOF) {
-				continue // the control socket or the exit tells why
-			}
-			_ = sn.control.Close()
-			sn.sup.awaitExit(sn.p)
-			return exitWith(ExitProtocolError, fmt.Errorf("data socket: %w", err))
 		case <-sn.w.listenersChanged:
 			if err := sn.sendListeners(); err != nil {
 				return sn.stuck("listeners", err)
+			}
+		case <-sn.w.gateChanged:
+			if err := sn.connectGate(); err != nil {
+				return sn.stuck("sockets to the gate", err)
 			}
 		case <-sn.w.programsChanged:
 			if err := sn.sendPrograms(); err != nil {
 				return sn.stuck("programs", err)
 			}
-		case <-countersTick.C:
-			sn.sup.shared.dropExpired()
-			sn.trySendCounters()
 		case <-sn.w.reportWanted:
 			if sn.control.TrySend(ipc.Message{Kind: ipc.KindReport}) != nil {
 				sn.w.reported(nil)
@@ -192,19 +139,13 @@ func (sn *session) serve() error {
 	}
 }
 
-// trySendCounters is for the worker's telemetry; skipped when the socket is full.
-func (sn *session) trySendCounters() {
-	if m, err := ipc.CountersMessage(sn.sup.shared.counters(transport.SpaceID(sn.w.space))); err == nil {
-		_ = sn.control.TrySend(m)
-	}
-}
-
 func (sn *session) sendInitial() error {
 	for _, step := range []struct {
 		what string
 		send func() error
 	}{
 		{"listeners", sn.sendListeners},
+		{"sockets to the gate", sn.connectGate},
 		{"blob seeds", sn.sendSeeds},
 		{"what it kept", sn.sendKept},
 		{"config", sn.sendConfig},
@@ -247,13 +188,22 @@ func (sn *session) unresponsive(err error) error {
 }
 
 func (sn *session) sendListeners() error {
-	m, err := ipc.ListenersMessage(sn.sup.shared.ipcListeners(transport.SpaceID(sn.w.space)))
+	m, err := ipc.ListenersMessage(sn.sup.gate.workerListeners(transport.SpaceID(sn.w.space)))
 	if err != nil {
 		return err
 	}
-	return sn.ws.sendListeners(m, func(m ipc.Message) error {
-		return sn.control.SendTimeout(m, sn.sup.opts.StopTimeout)
-	})
+	return sn.control.SendTimeout(m, sn.sup.opts.StopTimeout)
+}
+
+// connectGate comes after the listeners: what the gate hands over names one.
+func (sn *session) connectGate() error {
+	ends, err := sn.sup.gate.connect(transport.SpaceID(sn.w.space))
+	if err != nil || ends == nil {
+		return err
+	}
+	m := ipc.Message{Kind: ipc.KindGate, Files: ends}
+	defer m.CloseFiles()
+	return sn.control.SendTimeout(m, sn.sup.opts.StopTimeout)
 }
 
 // sendSeeds sends each seed the process hasn't had; nothing of them is kept here.
@@ -341,31 +291,9 @@ func (sn *session) sendConfig() error {
 	return sn.control.SendTimeout(ipc.Message{Kind: ipc.KindConfig, Files: []*os.File{f}}, sn.sup.opts.StopTimeout)
 }
 
-// readReplies reports on gone why it ended: io.EOF when the socket closed.
-func (sn *session) readReplies(gone chan<- error) {
-	for {
-		m, err := sn.data.Receive()
-		if err != nil {
-			gone <- err
-			return
-		}
-		m.CloseFiles()
-		if m.Kind != ipc.KindDatagrams {
-			gone <- fmt.Errorf("unexpected %v message", m.Kind)
-			return
-		}
-		if err := ipc.EachRun(m.Payload, func(h ipc.DatagramHeader, ds [][]byte) {
-			sn.sup.shared.reply(transport.SpaceID(sn.w.space), h, ds)
-		}); err != nil {
-			gone <- err
-			return
-		}
-	}
-}
-
 // readControl reports the first message's outcome on ready, and later on gone what
 // ended it, EOF included.
-func readControl(conn *ipc.Conn, ready, gone chan<- error, known func([]uint32) error, reported func([]byte), takeMap func([]byte) error, p2p func(ipc.Message) error, kept func([]byte)) {
+func readControl(conn *ipc.Conn, ready, gone chan<- error, reported func([]byte), takeMap func([]byte) error, p2p func(ipc.Message) error, kept func([]byte)) {
 	m, err := conn.Receive()
 	if err == nil && m.Kind != ipc.KindReady {
 		m.CloseFiles()
@@ -406,17 +334,8 @@ func readControl(conn *ipc.Conn, ready, gone chan<- error, known func([]uint32) 
 			kept(m.Payload)
 			continue
 		}
-		if m.Kind != ipc.KindListenersKnown {
-			err = fmt.Errorf("unexpected %v message", m.Kind)
-			break
-		}
-		var ids []uint32
-		if ids, err = ipc.DecodeListenersKnown(m); err != nil {
-			break
-		}
-		if err = known(ids); err != nil {
-			break
-		}
+		err = fmt.Errorf("unexpected %v message", m.Kind)
+		break
 	}
 	gone <- err // io.EOF means the worker's socket closed (it is exiting)
 }
