@@ -687,7 +687,7 @@ func (r *Plane) runBlobs(engine *dataplane.Engine) {
 	p.Map, p.Linked = r.dp.Member.Map(), engine.Linked
 	if r.dp.Worker {
 		p.Waiting = engine.Waiting
-	} else if s := r.dp.Member.Section(); domain.AnswersP2P(s) || s.TelemetryKey != (netmap.NodePublicKey{}) {
+	} else if s := r.dp.Member.Section(); domain.AnswersP2P(s) || !s.TelemetryKey.IsZero() {
 		p.Listen, p.KeepsMap = p.Local, !s.Node.Ingress
 	}
 	r.dp.Blobs.Update(p)

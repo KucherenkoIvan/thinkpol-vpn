@@ -35,14 +35,14 @@ func (p *report) keepTelemetry(ctx context.Context, keep func(sealed []byte), lo
 	for ctx.Err() == nil {
 		r, app := p.telemetry(false)
 		var look <-chan time.Time
-		if app != (netmap.NodePublicKey{}) {
+		if !app.IsZero() {
 			if app != toldTo || differ(told, r) {
 				select {
 				case <-ctx.Done():
 					return
 				case <-time.After(tellAfter + rand.N(tellWithin)):
 				}
-				if r, app = p.telemetry(false); app == (netmap.NodePublicKey{}) {
+				if r, app = p.telemetry(false); app.IsZero() {
 					continue
 				}
 				if sealed, err := r.Seal(app); err != nil {
@@ -90,7 +90,7 @@ func differ(told, now telemetry.Record) bool {
 // telemetryNow is a sealed record with figures, nil where the node keeps no telemetry.
 func (p *report) telemetryNow() []byte {
 	r, app := p.telemetry(true)
-	if app == (netmap.NodePublicKey{}) {
+	if app.IsZero() {
 		return nil
 	}
 	sealed, err := r.Seal(app)
@@ -105,7 +105,7 @@ func (p *report) telemetry(figures bool) (telemetry.Record, netmap.NodePublicKey
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	section := p.inUse()
-	if section.TelemetryKey == (netmap.NodePublicKey{}) {
+	if section.TelemetryKey.IsZero() {
 		return telemetry.Record{}, netmap.NodePublicKey{}
 	}
 	st := p.statusWith(nil)
@@ -166,7 +166,7 @@ func (p *report) tellWorker(ctx context.Context, own netmap.SpaceID, sup *superv
 func (p *report) serverHealth(own netmap.SpaceID) (problems []Problem, wanted bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.inUse().TelemetryKey == (netmap.NodePublicKey{}) {
+	if p.inUse().TelemetryKey.IsZero() {
 		return nil, false
 	}
 	st := p.statusWith(nil)
