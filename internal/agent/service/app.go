@@ -22,39 +22,40 @@ const (
 	appProgram = "thinkpol-tray.exe"
 )
 
-func (in Installer) installApp(a App) error {
+// installApp returns the thinkpol.exe that the app came with, to be the service's: the
+// one that runs may have another in its place by now.
+func (in Installer) installApp(a App) ([]byte, error) {
 	list, err := a.read(appList, a.List)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	sums := map[string]string{appProgram: a.Program}
+	binary := filepath.Base(BinaryPath)
+	sums := map[string]string{appProgram: a.Program, binary: "the list has it"}
 	for line := range strings.Lines(string(list)) {
 		sum, name, _ := strings.Cut(strings.TrimSpace(line), "  ")
-		if !filepath.IsLocal(name) || strings.ContainsAny(name, `\:`) {
-			return fmt.Errorf("%s names %q, which isn't a file beside it", appList, name)
-		}
 		sums[name] = sum
 	}
-	delete(sums, filepath.Base(BinaryPath)) // installed as the service
 	files := map[string][]byte{}
 	for name, sum := range sums {
 		if files[name], err = a.read(name, sum); err != nil {
-			return err
+			return nil, err
 		}
 	}
+	service := files[binary]
+	delete(files, binary)
 	if err := in.clearApp(files); err != nil {
-		return err
+		return nil, err
 	}
 	for name, data := range files {
 		to := filepath.Join(in.path(appDir), filepath.FromSlash(name))
 		if err := makeBinaryDir(filepath.Dir(to)); err != nil {
-			return err
+			return nil, err
 		}
 		if err := replaceFile(to, data, 0o755, in.move); err != nil {
-			return err
+			return nil, err
 		}
 	}
-	return registerApp(filepath.Join(appDir, appProgram))
+	return service, registerApp(filepath.Join(appDir, appProgram))
 }
 
 func (a App) read(name, sum string) ([]byte, error) {

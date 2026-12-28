@@ -1,12 +1,17 @@
 package winhost
 
 import (
+	"errors"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
 
-var localGroupGetMembers = windows.NewLazySystemDLL("netapi32.dll").NewProc("NetLocalGroupGetMembers")
+var (
+	netapi32             = windows.NewLazySystemDLL("netapi32.dll")
+	localGroupGetMembers = netapi32.NewProc("NetLocalGroupGetMembers")
+	localGroupAddMembers = netapi32.NewProc("NetLocalGroupAddMembers")
+)
 
 // GroupMembers are the SIDs of who is in a local group now. A user's token has the
 // groups of when they signed in.
@@ -32,4 +37,21 @@ func GroupMembers(group string) ([]string, error) {
 		sids = append(sids, sid.String())
 	}
 	return sids, nil
+}
+
+// AddToGroup puts a user in a local group; one who is in it stays.
+func AddToGroup(group, sid string) error {
+	name, err := windows.UTF16PtrFromString(group)
+	if err != nil {
+		return err
+	}
+	user, err := windows.StringToSid(sid)
+	if err != nil {
+		return err
+	}
+	code, _, _ := localGroupAddMembers.Call(0, uintptr(unsafe.Pointer(name)), 0, uintptr(unsafe.Pointer(&user)), 1)
+	if err := windows.Errno(code); code != 0 && !errors.Is(err, windows.ERROR_MEMBER_IN_ALIAS) {
+		return Err("NetLocalGroupAddMembers", err)
+	}
+	return nil
 }

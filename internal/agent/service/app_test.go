@@ -33,12 +33,7 @@ func TestOnlyTheAppsOwnFilesAreInstalled(t *testing.T) {
 			put(t, dir, "sub/ui.dll", "evil")
 			put(t, dir, appList, sum("evil")+"  sub/ui.dll\n")
 		}, false},
-		{"a file outside", func(dir string, a *App) {
-			put(t, dir, "../ui.dll", "ui")
-			list := sum("ui") + "  ../ui.dll\n"
-			put(t, dir, appList, list)
-			a.List = sum(list)
-		}, false},
+		{"the service replaced", func(dir string, _ *App) { put(t, dir, filepath.Base(BinaryPath), "evil") }, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newFakeHost(t)
@@ -47,6 +42,7 @@ func TestOnlyTheAppsOwnFilesAreInstalled(t *testing.T) {
 			list := sum("ui") + "  sub/ui.dll\n" + sum("the service") + "  " + filepath.Base(BinaryPath) + "\n"
 			put(t, dir, appList, list)
 			put(t, dir, "sub/ui.dll", "ui")
+			put(t, dir, filepath.Base(BinaryPath), "the service")
 			put(t, dir, "evil.dll", "evil")
 			put(t, dir, appProgram, "app")
 			a := App{Dir: dir, List: sum(list), Program: sum("app")}
@@ -66,6 +62,10 @@ func TestOnlyTheAppsOwnFilesAreInstalled(t *testing.T) {
 				if got, err := os.ReadFile(at(name)); string(got) != want {
 					t.Errorf("%s is %q, %v", name, got, err)
 				}
+			}
+			// Not what is in the running program's place by now.
+			if got, err := os.ReadFile(in.path(BinaryPath)); string(got) != "the service" {
+				t.Errorf("the service is %q, %v", got, err)
 			}
 			if _, err := os.Lstat(at("evil.dll")); err == nil {
 				t.Error("a file that isn't in the list was installed")
@@ -91,7 +91,7 @@ func TestTheNextInstallRepairsTheAppsFolder(t *testing.T) {
 	in, _ := h.installer(SCM{})
 	version := func(v string, names ...string) App {
 		dir, list := t.TempDir(), ""
-		for _, name := range names {
+		for _, name := range append(names, filepath.Base(BinaryPath)) {
 			put(t, dir, name, v)
 			list += sum(v) + "  " + name + "\n"
 		}

@@ -28,6 +28,9 @@ A person with a Windows 11 PC uses thinkpol without a terminal, from the first c
 - A signed download: Windows warns about it when a browser brought it. Updates, and opening with the system: with the releases (TP-360).
 - Several spaces: TP-429.
 - Split tunnel by site or by app: shown as on the Mac.
+- A folder that others changed before the app was opened: the app, and what it asks for, is theirs then.
+- The window closed while it installs: the install goes on, but nothing says that it failed, and the new app is opened by hand.
+- A link that comes as the window closes: it is lost, and a second click opens it.
 
 ## Done when
 On a Windows 11 PC that never had thinkpol: the folder is copied, the app opened and Install pressed; a click on a join link shows the six digits and ends connected after the admin approved. Every scene of the design can be reached by hand and looks right in light and dark and at 150 %. Quit ends the service, and opening the app starts it.
@@ -36,3 +39,4 @@ On a Windows 11 PC that never had thinkpol: the folder is copied, the app opened
 - 2026-12-28 created in backlog
 - 2026-12-28 backlog → in-progress — owner: agent-tray, branch: tp-427-windows (here and in thinkpol-tray)
 - 2026-12-28 Decisions corrected: `wintun.dll` is inside `thinkpol.exe`, and WinUI's own files lie beside the app.
+- 2026-12-28 on both systems the menu and the window have the kill switch's row also outside a space, while it is on: without it nothing in the app could turn it off there

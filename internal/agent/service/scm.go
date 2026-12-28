@@ -21,8 +21,8 @@ type SCM struct {
 	GroupSID func(name string) (string, error)
 	// Members are the SIDs of who is in a local group now.
 	Members func(group string) ([]string, error)
-	// Account is a user's name, as net.exe takes it.
-	Account func(sid string) (string, error)
+	// AddMember puts a user, by their SID, in a local group.
+	AddMember func(group, sid string) error
 	// Poll is how often a stop looks: Windows' notification of a state change
 	// wants a thread that sleeps for it.
 	Poll time.Duration
@@ -237,15 +237,11 @@ func (s SCM) EnsureGroup(ctx context.Context, run Runner, group string) (string,
 	return s.GroupSID(group)
 }
 
-// AddToGroup takes a name or a SID, which is the app's: its user's name may hold
-// anything. It looks for the name on a line of its own, which no language changes.
+// AddToGroup takes a name or, from the app, a SID: net.exe doesn't take every name. It
+// looks for the name on a line of its own, which no language changes.
 func (s SCM) AddToGroup(ctx context.Context, run Runner, user, group string) error {
 	if strings.HasPrefix(user, "S-1-") {
-		name, err := s.Account(user)
-		if err != nil {
-			return err
-		}
-		user = name
+		return s.AddMember(group, user)
 	}
 	_, err := run(ctx, "net.exe", "localgroup", group, user, "/add")
 	if err == nil {

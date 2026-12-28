@@ -25,27 +25,8 @@ const hostRoot = ""
 func runtimeDirs() []string { return []string{filepath.Join(agent.DefaultDataDir, "run")} }
 
 func hostSystem() System {
-	return SCM{
-		Query: queryService, WaitExit: waitExit, GroupSID: groupSID, Members: winhost.GroupMembers, Account: accountName,
-		Poll: 100 * time.Millisecond,
-	}
-}
-
-func accountName(sid string) (string, error) {
-	u, err := user.LookupId(sid)
-	if err != nil {
-		return "", err
-	}
-	return shortName(u), nil
-}
-
-// shortName leaves this machine's own name out, as net.exe does.
-func shortName(u *user.User) string {
-	host, name, _ := strings.Cut(u.Username, `\`)
-	if here, err := windows.ComputerName(); err == nil && strings.EqualFold(host, here) {
-		return name
-	}
-	return u.Username
+	return SCM{Query: queryService, WaitExit: waitExit, GroupSID: groupSID, Members: winhost.GroupMembers,
+		AddMember: winhost.AddToGroup, Poll: 100 * time.Millisecond}
 }
 
 // HostService is what Windows has of the service, for diag.
@@ -120,7 +101,11 @@ func InstallingUser() string {
 	if err != nil || u.Uid == "S-1-5-18" { // SYSTEM
 		return ""
 	}
-	return shortName(u)
+	host, name, _ := strings.Cut(u.Username, `\`)
+	if here, err := windows.ComputerName(); err == nil && strings.EqualFold(host, here) {
+		return name
+	}
+	return u.Username
 }
 
 // runTool never looks a tool up in %PATH%: install runs as an administrator.

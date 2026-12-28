@@ -49,7 +49,12 @@ func (h *fakeHost) system(sys System) System {
 				}
 				return sids, nil
 			},
-			Account: func(sid string) (string, error) { return strings.TrimPrefix(sid, "S-1-5-21-"), nil }}
+			AddMember: func(group, sid string) error {
+				if name := strings.TrimPrefix(sid, "S-1-5-21-"); !slices.Contains(h.groups[group], name) {
+					h.groups[group] = append(h.groups[group], name)
+				}
+				return nil
+			}}
 	}
 	return sys
 }
@@ -320,7 +325,7 @@ func TestABinaryThatCantBeReplacedStaysWhereItWas(t *testing.T) {
 	if err := os.WriteFile(in.Executable, []byte("a new one"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := in.installBinary(); !errors.Is(err, refused) {
+	if err := in.installBinary(nil); !errors.Is(err, refused) {
 		t.Fatalf("got %v", err)
 	}
 	if left := in.binaryFiles("*thinkpol*"); len(left) != 1 || left[0] != in.path(BinaryPath) {

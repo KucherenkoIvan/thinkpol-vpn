@@ -148,12 +148,13 @@ func (in Installer) Install(ctx context.Context, opts Options) error {
 		}
 		in.say("%s is in group %s: the local API is theirs%s", opts.User, Group, onceInGroup)
 	}
+	var binary []byte
 	if opts.App.Dir != "" {
-		if err := in.installApp(opts.App); err != nil {
+		if binary, err = in.installApp(opts.App); err != nil {
 			return fmt.Errorf("the app: %w", err)
 		}
 	}
-	if err := in.installBinary(); err != nil {
+	if err := in.installBinary(binary); err != nil {
 		return err
 	}
 	in.addShort()
@@ -345,10 +346,14 @@ func (in Installer) checkBinaryDir() error {
 	return nil
 }
 
-func (in Installer) installBinary() error {
+// installBinary installs data or, without any, the running thinkpol.
+func (in Installer) installBinary(data []byte) error {
 	dst := in.path(BinaryPath)
 	if err := in.binaryDirTrusted(); err != nil {
 		return err
+	}
+	if data != nil {
+		return replaceFile(dst, data, 0o755, in.move)
 	}
 	src, err := os.Stat(in.Executable)
 	if err != nil {
@@ -357,8 +362,7 @@ func (in Installer) installBinary() error {
 	if cur, err := os.Lstat(dst); err == nil && ownedSafely(dst) && cur.Mode().Perm() == binaryPerm && os.SameFile(src, cur) {
 		return own(dst)
 	}
-	data, err := os.ReadFile(in.Executable)
-	if err != nil {
+	if data, err = os.ReadFile(in.Executable); err != nil {
 		return err
 	}
 	return replaceFile(dst, data, 0o755, in.move)
