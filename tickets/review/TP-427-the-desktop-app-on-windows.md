@@ -40,3 +40,4 @@ On a Windows 11 PC that never had thinkpol: the folder is copied, the app opened
 - 2026-12-28 backlog → in-progress — owner: agent-tray, branch: tp-427-windows (here and in thinkpol-tray)
 - 2026-12-28 Decisions corrected: `wintun.dll` is inside `thinkpol.exe`, and WinUI's own files lie beside the app.
 - 2026-12-28 on both systems the menu and the window have the kill switch's row also outside a space, while it is on: without it nothing in the app could turn it off there
+- 2026-12-28 in-progress → review — one reviewer of two: the other one's provider failed three times. Seen on a Windows 11 PC against a stand-in service: every scene, light and dark, the keyboard, a link to the running app. Not seen there yet: the install, Quit and start of the real service, the app's second user, a notification, a link that starts the app, 150 %, and the manifest of thinkpol.exe
