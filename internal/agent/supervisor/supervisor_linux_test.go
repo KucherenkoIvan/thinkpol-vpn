@@ -80,9 +80,9 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// optionRoots is the transport option that carries a test target's certificate to the
+// optionRoots is the option (reality's, or the gate would not get it) that carries a test target's certificate to the
 // gate, as JSON of its DER bytes: its environment is empty.
-const optionRoots = "test-roots"
+const optionRoots = reality.Name
 
 func runTestGate() int {
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
