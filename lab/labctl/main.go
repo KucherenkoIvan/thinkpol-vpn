@@ -148,8 +148,8 @@ func testOnHost(ctx context.Context, hub *lab.Hub, root string, pkgs []string, m
 // in subtests, which go test starts after every other test. In a full run they all begin
 // at once, beside the others.
 const longTests = "^(TestAChainSwitchesUnderATransfer|TestAHomeComputerRelays|TestAMachineIsSetUpOverSSH|TestAMachineJoinsByALink|" +
-	"TestANewMapSpreadsByItself|TestAP2PLink.*|TestAQuietDeviceHasNoLink|TestAServersLinkLeavesByTheEgressInterface|" +
-	"TestASpaceIsRestoredFromABackup|TestIdleLinksProbeWithinTheirRange|TestLinksStayUpAtProductionTimings|" +
+	"TestANewMapSpreadsByItself|TestAP2PLink.*|TestAQuietDeviceHasNoLink|TestASaturatedCleanUplinkDoesNotRedial|" +
+	"TestAServersLinkLeavesByTheEgressInterface|TestASpaceIsRestoredFromABackup|TestIdleLinksProbeWithinTheirRange|TestLinksStayUpAtProductionTimings|" +
 	"TestMembersLeaveByTheEgressInterface|TestTwoHomeRelaysFindAThirdNode)$"
 
 // ranATest matches go test's line for a package some of whose tests ran.
