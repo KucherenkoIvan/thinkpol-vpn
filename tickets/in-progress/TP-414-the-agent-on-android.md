@@ -8,8 +8,8 @@ repo: thinkpol-vpn
 size: L
 depends_on: [TP-405]
 refs: [PRD.md#release-plan, docs/design/overlay.md#node-agent]
-owner: ""
-branch: ""
+owner: agent-android
+branch: feat/tp-414-agent-on-android
 ---
 
 ## Goal
@@ -38,3 +38,4 @@ On an emulator, against containers: the app joins by a link and is approved, ope
 
 ## Log
 - 2026-12-28 created in backlog, at the owner's go
+- 2026-12-28 backlog → in-progress — owner: agent-android, branch: feat/tp-414-agent-on-android
