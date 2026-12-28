@@ -51,3 +51,4 @@ In the lab, a link between two servers is cut and the app's node knows it within
 - 2026-12-28 rewritten after the owner's answers: now, and a small buffer
 - 2026-12-28 backlog → in-progress — owner: agent-tp-041, branch: tp-041-reports
 - 2026-12-28 "Done when": the 30 s count from when the server notices the cut
+- 2026-12-28 in-progress → review — "Done when" passes in the lab. A server's loop still remembers which neighbors were up or down and which problems it had at its last record, to notice a change; nothing else of the past is readable. Not verified: the app itself, nothing puts the key into a map yet (TP-416)
