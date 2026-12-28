@@ -211,7 +211,7 @@ func (d *dialLoop) dial(ctx context.Context, i int, cfg transport.DialConfig) (*
 		return nil, err
 	}
 	l := n.addLink(transport.Identity{Node: d.id}, tl, true, ep.Transport, i, cfg.Shaping)
-	if on.Err() != nil { // Moved may not have seen it
+	if n.network.Load() != on { // Moved may not have seen it
 		l.close(networkChanged, nil)
 	}
 	select {
