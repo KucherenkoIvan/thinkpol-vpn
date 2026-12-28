@@ -60,9 +60,8 @@
 //     it too), and per-link transport settings and shaping;
 //   - an entry node also gets its places ([Section].Places): what lets a machine
 //     that isn't in the space yet connect and ask to join, and nothing else,
-//     until an end date. A reader refuses one whose id also is a node's in the
-//     section; Build also one that is anybody's in the map, on two entry nodes, or
-//     on a node with ingress off;
+//     until an end date or until the machine, approved, has come in. A reader
+//     refuses one on a node with ingress off, Build also one on two entry nodes;
 //   - a relay, and only a relay, gets its forwarding table
 //     ([Section].Routes): a reader refuses routes in a section with relay
 //     off;

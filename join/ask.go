@@ -1,11 +1,13 @@
 package join
 
 import (
+	"crypto/rand"
 	"crypto/sha256"
 	"errors"
 	"fmt"
 	"net/netip"
 
+	"golang.org/x/crypto/nacl/box"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
@@ -82,7 +84,7 @@ type Answer struct {
 }
 
 // Approval is what the machine needs to open the tunnel to the server and fetch
-// its first map there. It dials with the link's secret, which works on for a while.
+// its first map there.
 type Approval struct {
 	Node netmap.NodeID
 	// IPv4 and IPv6 are the machine's addresses, with their networks' lengths.
@@ -91,13 +93,31 @@ type Approval struct {
 	ServerKey  netmap.WireGuardKey
 	// ServerAddresses are the server's overlay addresses.
 	ServerAddresses []netip.Addr
+	// SealedCredential is what SealCredential made of the secret that connects the
+	// machine from now on, over the link's transport.
+	SealedCredential []byte
+}
+
+// SealCredential keeps the machine's own secret from whoever else has the link, which
+// is all it takes to read what passes at the place.
+func SealCredential(machine netmap.WireGuardKey, credential []byte) ([]byte, error) {
+	return box.SealAnonymous(nil, credential, (*[32]byte)(&machine), rand.Reader)
+}
+
+func (a Approval) Credential(machine netmap.WireGuardPrivateKey) ([]byte, error) {
+	public := machine.Public()
+	c, ok := box.OpenAnonymous(nil, a.SealedCredential, (*[32]byte)(&public), (*[32]byte)(&machine))
+	if !ok {
+		return nil, errAnswer
+	}
+	return c, nil
 }
 
 // Encode returns AnswerSize bytes.
 func (a Answer) Encode() ([]byte, error) {
 	pb := &joinv1.Answer{Outcome: joinv1.Outcome(a.Outcome)}
 	if p := a.Approval; p != nil {
-		pb.Approval = &joinv1.Approval{Node: p.Node[:], Server: p.Server[:], ServerWireguardPublicKey: p.ServerKey[:]}
+		pb.Approval = &joinv1.Approval{Node: p.Node[:], Server: p.Server[:], ServerWireguardPublicKey: p.ServerKey[:], SealedCredential: p.SealedCredential}
 		var err4, err6 error
 		pb.Approval.AddressV4, err4 = p.IPv4.MarshalBinary()
 		pb.Approval.AddressV6, err6 = p.IPv6.MarshalBinary()
@@ -145,7 +165,7 @@ func DecodeAnswer(b []byte) (Answer, error) {
 }
 
 func approvalFromProto(pb *joinv1.Approval) (*Approval, error) {
-	var p Approval
+	p := Approval{SealedCredential: pb.GetSealedCredential()}
 	if !fill(p.Node[:], pb.GetNode()) || !fill(p.Server[:], pb.GetServer()) || !fill(p.ServerKey[:], pb.GetServerWireguardPublicKey()) ||
 		p.Node.IsZero() || p.Server.IsZero() || p.ServerKey.IsZero() || p.Node == p.Server ||
 		p.IPv4.UnmarshalBinary(pb.GetAddressV4()) != nil || p.IPv6.UnmarshalBinary(pb.GetAddressV6()) != nil ||

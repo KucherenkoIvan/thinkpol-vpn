@@ -165,10 +165,14 @@ func (s *JoinServer) firstMap(ctx context.Context, l join.Link, keys keyfile.Nod
 		return nil, err
 	}
 	defer func() { _ = engine.Close() }()
+	server := l.Server
+	if server.Credential, err = a.Credential(keys.WireGuard); err != nil {
+		return nil, err
+	}
 	section := netmap.Section{
 		Node: netmap.NodeSettings{ID: a.Node, Switches: netmap.Switches{LAN: true, Tunnel: true}, IPv4: a.IPv4.Addr(), IPv6: a.IPv6.Addr(),
 			IPv4Network: a.IPv4.Masked(), IPv6Network: a.IPv6.Masked()},
-		Links: []netmap.Link{{Peer: a.Server, Endpoints: []netmap.Endpoint{l.Server}}},
+		Links: []netmap.Link{{Peer: a.Server, Endpoints: []netmap.Endpoint{server}}},
 		Peers: []netmap.Peer{{ID: a.Server, WireGuardKey: a.ServerKey, Addresses: a.ServerAddresses, Paths: []netmap.Path{{FirstHop: a.Server}}}},
 	}
 	if err := engine.Apply(ctx, section); err != nil {

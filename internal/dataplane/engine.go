@@ -213,6 +213,13 @@ func NewEngine(cfg EngineConfig) (*Engine, error) {
 	}
 	waiting := newWaitingRoom(cfg.WireGuardKey.Public())
 	opts.OnAsk = waiting.answer
+	onVersion := opts.OnVersion
+	opts.OnVersion = func(from path.NodeID, version uint64) {
+		waiting.heardVersion(netmap.NodeID(from), version)
+		if onVersion != nil {
+			onVersion(from, version)
+		}
+	}
 	node, err := path.NewNode(path.NodeID(cfg.ID), opts)
 	if err != nil {
 		return nil, err
@@ -353,9 +360,7 @@ func (e *Engine) apply(ctx context.Context, s netmap.Section, mtu int) (Step, er
 	for _, id := range e.waiting.follow(s) {
 		e.node.HangUp(path.NodeID(id)) // before its secret changes hands, which would cut the notice off
 	}
-	for name, table := range e.inbound {
-		table.Set(in.Links[name])
-	}
+	e.setInbound()
 	e.node.Update(pc.Table)
 	e.tracing.mark(StepSection, ocErr)
 	if ocErr != nil {
@@ -374,6 +379,16 @@ func (e *Engine) apply(ctx context.Context, s netmap.Section, mtu int) (Step, er
 		e.endpoints, e.nodes = bypassOf(pc.dialedEndpoints(e.cfg.Registry)), nodesOf(s, oc)
 		return e.carry(ctx, s.Node, oc)
 	}, e.routeTableWant, e.tracing)
+}
+
+// setInbound leaves out the places that are over.
+func (e *Engine) setInbound() {
+	for name, links := range e.links {
+		e.links[name] = slices.DeleteFunc(links, e.waiting.isOver)
+	}
+	for name, table := range e.inbound {
+		table.Set(e.links[name])
+	}
 }
 
 // mtu 0 means mapMTU's, and followLinks is woken to raise it later if the
@@ -485,13 +500,19 @@ func (e *Engine) Inbound(transportName string) transport.Peers {
 	return t
 }
 
-// DropExpired drops the inbound links whose time is over, and the requests of ended
-// places. Call it now and then.
+// DropExpired drops the inbound links whose time is over, the places whose machine
+// has come in, and the requests of ended places. Call it now and then.
 func (e *Engine) DropExpired() {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	for _, t := range e.inbound {
 		t.DropExpired()
+	}
+	for _, links := range e.links {
+		if slices.ContainsFunc(links, e.waiting.isOver) {
+			e.setInbound()
+			break
+		}
 	}
 	e.waiting.dropEnded()
 }

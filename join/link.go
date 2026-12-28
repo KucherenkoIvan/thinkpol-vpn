@@ -28,9 +28,13 @@ var ErrLink = errors.New("join: not a whole join link")
 // Link reserves a place in a space for one machine, on one server.
 type Link struct {
 	// Server is how to reach the server. Its LinkMTU and Previous aren't in the
-	// text.
+	// text. Over p2p the credential is a WireGuard private key made for this place.
 	Server netmap.Endpoint
-	Space  netmap.SpaceID
+	// ServerKey and Outside are for p2p only: what the machine and the server find each
+	// other by.
+	ServerKey netmap.WireGuardKey
+	Outside   netmap.Outside
+	Space     netmap.SpaceID
 	// SigningKey is the space's: the machine takes only a map it signed.
 	SigningKey ed25519.PublicKey
 	// Admin is the admin app's key, which requests are sealed to.
@@ -40,10 +44,16 @@ type Link struct {
 }
 
 func (l Link) check() error {
-	a := l.Server.Address
+	a, p2p := l.Server.Address, l.Server.Transport == linksettings.P2P
 	switch {
+	case p2p && a != netip.AddrPort{}, p2p == l.ServerKey.IsZero(),
+		p2p != (len(l.Outside.STUN) > 0), p2p != (len(l.Outside.NostrRelays) > 0), l.Outside.Validate() != nil:
+		return fmt.Errorf("%w: what finds the server", ErrLink)
+	case p2p:
 	case !a.Addr().IsValid() || a.Addr().IsUnspecified() || a.Addr().Zone() != "" || a.Addr().Is4In6() || a.Port() == 0:
 		return fmt.Errorf("%w: the server's address", ErrLink)
+	}
+	switch {
 	case checkDial(l.Server) != nil:
 		return fmt.Errorf("%w: how to reach the server: %w", ErrLink, checkDial(l.Server))
 	case l.Space.IsZero():
@@ -64,6 +74,9 @@ func checkDial(e netmap.Endpoint) error {
 	case linksettings.Reality:
 		_, err := linksettings.ParseRealityDial(e.Address.String(), e.Credential, e.Settings)
 		return err
+	case linksettings.P2P:
+		_, err := linksettings.ParseP2PDial("", e.Credential, e.Settings)
+		return err
 	}
 	return fmt.Errorf("transport %q", e.Transport)
 }
@@ -73,15 +86,22 @@ func (l Link) Encode() (string, error) {
 	if err := l.check(); err != nil {
 		return "", err
 	}
-	addr, err := l.Server.Address.MarshalBinary()
-	if err != nil {
-		return "", err
-	}
-	b, err := proto.MarshalOptions{Deterministic: true}.Marshal(&joinv1.Link{
-		Address: addr, Transport: l.Server.Transport, Credential: l.Server.Credential,
-		Settings: l.Server.Settings, Shaping: l.Server.Shaping,
+	pb := &joinv1.Link{
+		Transport: l.Server.Transport, Credential: l.Server.Credential, Settings: l.Server.Settings, Shaping: l.Server.Shaping,
 		SpaceId: l.Space[:], SigningPublicKey: l.SigningKey, AdminPublicKey: l.Admin[:], Until: l.Until.Unix(),
-	})
+	}
+	if l.Server.Transport == linksettings.P2P {
+		pb.ServerWireguardPublicKey = l.ServerKey[:]
+		for _, a := range l.Outside.STUN {
+			pb.StunServers = append(pb.StunServers, addrBytes(a))
+		}
+		for _, r := range l.Outside.NostrRelays {
+			pb.NostrRelays = append(pb.NostrRelays, &joinv1.NostrRelay{Url: r.URL, Address: addrBytes(r.Address)})
+		}
+	} else {
+		pb.Address = addrBytes(l.Server.Address)
+	}
+	b, err := proto.MarshalOptions{Deterministic: true}.Marshal(pb)
 	if err != nil {
 		return "", err
 	}
@@ -111,13 +131,39 @@ func ParseLink(text string) (Link, error) {
 		Server:     netmap.Endpoint{Transport: pb.GetTransport(), Credential: pb.GetCredential(), Settings: pb.GetSettings(), Shaping: pb.GetShaping()},
 		SigningKey: pb.GetSigningPublicKey(), Until: time.Unix(pb.GetUntil(), 0),
 	}
-	var addr netip.AddrPort
-	if addr.UnmarshalBinary(pb.GetAddress()) != nil ||
-		!fill(l.Space[:], pb.GetSpaceId()) || !fill(l.Admin[:], pb.GetAdminPublicKey()) {
+	if !fill(l.Space[:], pb.GetSpaceId()) || !fill(l.Admin[:], pb.GetAdminPublicKey()) || findingFromProto(&l, &pb) != nil {
 		return Link{}, ErrLink
 	}
-	l.Server.Address = addr
 	return l, l.check()
+}
+
+// findingFromProto reads what the machine finds the server by.
+func findingFromProto(l *Link, pb *joinv1.Link) error {
+	if l.Server.Transport != linksettings.P2P {
+		return l.Server.Address.UnmarshalBinary(pb.GetAddress())
+	}
+	if !fill(l.ServerKey[:], pb.GetServerWireguardPublicKey()) {
+		return ErrLink
+	}
+	l.Outside.STUN = make([]netip.AddrPort, len(pb.GetStunServers()))
+	for i, b := range pb.GetStunServers() {
+		if err := l.Outside.STUN[i].UnmarshalBinary(b); err != nil {
+			return err
+		}
+	}
+	l.Outside.NostrRelays = make([]netmap.NostrRelay, len(pb.GetNostrRelays()))
+	for i, r := range pb.GetNostrRelays() {
+		l.Outside.NostrRelays[i].URL = r.GetUrl()
+		if err := l.Outside.NostrRelays[i].Address.UnmarshalBinary(r.GetAddress()); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func addrBytes(a netip.AddrPort) []byte {
+	b, _ := a.MarshalBinary() // never fails
+	return b
 }
 
 func fill(to, from []byte) bool {
