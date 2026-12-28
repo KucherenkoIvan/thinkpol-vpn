@@ -8,8 +8,8 @@ repo: thinkpol-vpn
 size: M
 depends_on: [TP-386]
 refs: [docs/design/desktop-client.md#the-desktop-app]
-owner: ""
-branch: ""
+owner: "agent-localapi"
+branch: "tp-405-localapi-adapter"
 ---
 
 ## Goal
@@ -30,3 +30,4 @@ Every refusal a member can meet reads as before in the command and in the app. T
 
 ## Log
 - 2026-12-27 created in backlog
+- 2026-12-28 backlog → in-progress — owner: agent-localapi, branch: tp-405-localapi-adapter
