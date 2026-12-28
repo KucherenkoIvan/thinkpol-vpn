@@ -71,7 +71,7 @@ func beginSpace(t *testing.T, computer *lab.Node, dir string) (app *adminApp, re
 	app.do(t, map[string]string{"do": "pull", "layer": "network", "on": here, "to": id})
 	app.do(t, map[string]string{"do": "exit", "on": here, "to": id})
 	waitStatus(t, computer, problem("no_space"))
-	app.do(t, map[string]string{"do": "publish"})
+	app.publish(t)
 	app.see(t, 3*time.Minute, "both on the first map", func(v adminView) bool {
 		return v.Problem == "" && v.Version == 1 && v.Known == 2 && v.UpToDate == 2 && !v.Publishing && !v.Unsent && len(v.Changes) == 0
 	})
