@@ -1,3 +1,5 @@
+//go:build !windows
+
 // Labplugin is a transport plugin that carries its links over udp. From a SIGUSR1 on they
 // can't be suspended, until a SIGUSR2; it writes "suspended" to standard error when one is.
 package main
