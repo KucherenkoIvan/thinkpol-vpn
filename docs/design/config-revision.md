@@ -13,9 +13,9 @@ A node applies the intersection of its map and its `config.json`, at start and w
 | an endpoint on a transport | doesn't list it | skipped (`transport_not_allowed`, naming the link); a link left with none is down |
 | a listener on a transport | doesn't list it | not opened (`transport_not_allowed`, naming the listener) |
 | `ingress` | doesn't list it | not taken (`switch_not_allowed`): only links the map marks as needing none are accepted, as with ingress off |
-| `relay` | doesn't list it | not taken: its routes are not installed, the node forwards nothing |
+| `relay` | doesn't list it, or on a node with LAN or tunnel on refuses `ingress` | not taken: its routes are not installed, the node forwards nothing |
 | `egress` | doesn't list it | not taken: the node is no exit node |
-| relay, egress or a listener | has no `isolation` | `isolation_mismatch`: the node runs nothing of the map; `isolation` never comes from the map |
+| egress, a listener, or relay with LAN and tunnel off | has no `isolation` | `isolation_mismatch`: the node runs nothing of the map; `isolation` never comes from the map |
 | LAN or tunnel | has `isolation` | the same |
 | a [default](configuration.md#defaults-from-the-space) for the timings of a transport | doesn't list it | not taken (`transport_not_allowed`) |
 | a default for an option of a member's | has `isolation` | not taken (`default_not_usable`), as with a value out of bounds |

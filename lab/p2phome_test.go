@@ -71,7 +71,7 @@ func homeRelay(t *testing.T, mode string) {
 	forwarding := func() string {
 		return c.MustExec(t, "cat", "/proc/sys/net/ipv4/ip_forward", "/proc/sys/net/ipv6/conf/all/forwarding")
 	}
-	forwardedBefore := forwarding()
+	c.MustExec(t, "sh", "-c", "echo 0 >/proc/sys/net/ipv4/ip_forward") // a lab node starts with the container's
 	inside := c.Capture(t, "net 100.64.0.0/10")
 	athome := l.Node("neighbor").Capture(t, fmt.Sprintf("ip and dst host %v", l.Node("neighbor").IPv4(netHomeC)))
 
@@ -130,8 +130,8 @@ func homeRelay(t *testing.T, mode string) {
 	if ps := athome.Packets(); len(ps) > 0 {
 		t.Errorf("%d packets to device-c's home network, the first %v", len(ps), ps[0])
 	}
-	if got := forwarding(); got != forwardedBefore || strings.Contains(got, "1") {
-		t.Errorf("forwarding on device-c: %q before, %q now", forwardedBefore, got)
+	if got := forwarding(); got != "0\n0\n" {
+		t.Errorf("forwarding on device-c is %q now", got)
 	}
 
 	for _, m := range machines {

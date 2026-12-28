@@ -253,7 +253,7 @@ Other lines appear when they apply:
 - in parentheses after a link's transport, what sets it apart: `down`, `standby`, or its health as its transport last reported it (`degraded: loss`; a dialed link the node holds is asked every 2 s, an accepted one never);
 - `route table:`, with `N policy rules of other software come first and may route around the tunnel` or `N routes of other software take overlay addresses around the tunnel`.
 
-`dropped:` lists only drop counters that are nonzero; `status -json` has every counter.
+`relayed:` is there once the node has passed on other nodes' traffic, and says how much (`path.forwarded_bytes`). `dropped:` lists only drop counters that are nonzero; `status -json` has every counter.
 
 `status -json` (the same device, abridged: the counters, and most of the zero values). The convention is the localapi package doc's "JSON", the same as `diag`'s:
 

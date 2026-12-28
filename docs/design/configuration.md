@@ -81,7 +81,7 @@ One that runs closed off:
 | `mode` | enum | `"tunnel"` | none: a file has it or `isolation`, never both | `tunnel`: everything into the tunnel but what the rules send direct. `lan`: only what goes to the space's nodes, beside whatever else the host runs (below). The map never changes it; the member chooses over it (`thinkpol mode`) |
 | `isolation` | enum | `"container"` | none | the node runs closed off and only serves; the map never changes it. `container`: the container the agent runs in isolates its one space; least rights; refused on a bare host (`/proc/sys/net` writable, or the host's network namespace). `supervisor`: the supervisor builds namespaces per space; several spaces; needs SYS_ADMIN |
 | `ingress` | object | `{}` | absent: forbidden | the map may turn ingress on; allowed by being listed, for any node; no keys yet |
-| `relay` | object | `{}` | absent: forbidden | as above |
+| `relay` | object | `{}` | absent: forbidden | as above; a node with LAN or tunnel on relays only if `ingress` is listed too |
 | `egress` | object | `{}` | absent: forbidden | as above, with the three keys below |
 | `egress.interface` | string | `"wg0"` | the default route's | what members' internet traffic and the exit node's DNS questions for them leave by, for every space, and the links to other nodes that the map sends by it (`by_egress_interface`); the node's other links keep the default route. Missing, down or without an address: members have no internet, and those links are down ([server-agent](server-agent.md)). The agent neither creates nor configures it |
 | `egress.private_prefixes` | list of prefixes | `["192.0.2.0/24"]` | none | private ranges the exit node may still reach; no zone, no 4-in-6 |
