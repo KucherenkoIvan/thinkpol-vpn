@@ -33,3 +33,13 @@ In a test of the app, a default set in the window reaches the maps of the nodes 
 ## Log
 - 2026-12-27 created in backlog, the owner approved the design
 - 2026-12-28 backlog → in-progress — owner: admin-defaults, branch: tp-410-space-defaults
+- 2026-12-28 decided while building it:
+  - The space's `defaults:` stand at the top of `spec.yaml`, the switches' in the same block.
+  - *Defaults* opens from the top bar, as *Maps* does. A node has them on a tab of its window. × beside a value takes it away, so the space's holds again.
+  - An option that nobody set says "built in": the app doesn't repeat thinkpol's own values.
+  - The space's timings go only to nodes with a link by that transport. A node's own go into its section as written.
+  - Where a neighbour on a link has another timing, both nodes' tabs name the other end and its value. It stops nothing.
+  - A changed default for a switch is a line in the list of changes, "for new nodes".
+  - In the set-up window a switch that can't run beside those before it (ingress, relay, egress, LAN) isn't picked, and tunnel never is, as ssh would lose the machine.
+  - A device that joins by a link gets the switches of its join request, not the space's.
+  - Before the first map the list of changes doesn't name the space's defaults, and "Take all back" leaves them.
