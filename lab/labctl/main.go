@@ -105,28 +105,22 @@ func test(ctx context.Context, args []string) (code int, err error) {
 
 	flags := []string{"test", "-tags=lab", "-vet=off", fmt.Sprint("-count=", *count), fmt.Sprint("-timeout=", *timeout), fmt.Sprint("-v=", *verbose)}
 	env := append(os.Environ(), "GOOS=linux", "GOARCH="+hub.Arch, "CGO_ENABLED=0", "GOTMPDIR="+hub.WorkDir())
-	inHub := func(match, skip string, parallel int, pkgs ...string) *exec.Cmd {
+	inHub := func(out io.Writer, match, skip string, parallel int, pkgs ...string) error {
 		cmd := command(ctx, root, append(append(flags, "-run="+match, "-skip="+skip, "-p=8", fmt.Sprint("-parallel=", parallel), "-exec="+self+" exec "+hub.Name), pkgs...)...)
 		cmd.Env = env
-		return cmd
+		cmd.Stdout, cmd.Stderr = out, out
+		return cmd.Run()
 	}
 	var beside sync.WaitGroup
-	var hostOut, longOut bytes.Buffer
+	var said, hostOut, longOut bytes.Buffer
 	var hostErr, longErr error
 	restSkip := *skip
 	if len(fs.Args()) == 0 && *match == "" {
 		restSkip = strings.Trim(*skip+"|"+longTests, "|")
-		beside.Go(func() {
-			cmd := inHub(longTests, *skip, 64, "./lab")
-			cmd.Stdout, cmd.Stderr = &longOut, &longOut
-			longErr = cmd.Run()
-		})
+		beside.Go(func() { longErr = inHub(&longOut, longTests, *skip, 64, "./lab") })
 	}
 	beside.Go(func() { hostErr = testOnHost(ctx, hub, root, pkgs, *match, append(flags, "-skip="+*skip), &hostOut) })
-	rest := inHub(*match, restSkip, 24, pkgs...)
-	var said bytes.Buffer
-	rest.Stdout, rest.Stderr = io.MultiWriter(os.Stdout, &said), os.Stderr
-	err = rest.Run()
+	err = inHub(io.MultiWriter(os.Stdout, &said), *match, restSkip, 24, pkgs...)
 	beside.Wait()
 	_, _ = os.Stdout.Write(append(longOut.Bytes(), hostOut.Bytes()...))
 	if err = errors.Join(err, longErr, hostErr); err != nil {
