@@ -370,6 +370,28 @@ func TestOnlyWhatNobodyDependsOnSuspendsItsLinks(t *testing.T) {
 	}
 }
 
+// The lab shortens these three minutes: only here does what a node sends of its own accord
+// within them keep its links up.
+func TestAQuietLinkIsSuspendedAfterThreeMinutes(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		net := memory.NewNetwork(memory.Stream)
+		a, s, b := m0()
+		a.suspends = true
+		for _, nd := range []*node{s, a, b} {
+			nd.start(t, net)
+		}
+		ping(t, a, b.v4)
+		bubble.Pass(170 * time.Second)
+		if !a.engine.Linked() {
+			t.Fatal("suspended before its time")
+		}
+		bubble.Pass(40 * time.Second)
+		if a.engine.Linked() {
+			t.Fatal("a link nobody used for three minutes is up")
+		}
+	})
+}
+
 // A map update that leaves a peer as it was keeps its WireGuard session;
 // a peer dropped from the map is unreachable.
 func TestReapplyKeepsSessionsAndDropsRemovedPeers(t *testing.T) {
