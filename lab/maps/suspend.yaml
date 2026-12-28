@@ -1,0 +1,51 @@
+# The failover map with entries over reality, and a device whose links suspend.
+# Development tooling; the format is in `tpol-admin map spec`.
+
+nodes:
+  - name: server-ru1
+    lan: false
+    tunnel: false
+    endpoints:
+      - reality://${RU1_IPV4}:443
+    reality:
+      target: ${CAMOUFLAGE_IPV4}:443
+      server_names: [camouflage.example.net]
+    ingress: true
+    relay: true
+  - name: server-ru2
+    lan: false
+    tunnel: false
+    endpoints:
+      - reality://${RU2_IPV4}:443
+    reality:
+      target: ${CAMOUFLAGE_IPV4}:443
+      server_names: [camouflage.example.net]
+    ingress: true
+    relay: true
+  - name: server-mid
+    lan: false
+    tunnel: false
+    endpoints:
+      - udp://${MID_IPV4}:4500
+    relay: true
+  - name: server-nl
+    lan: false
+    tunnel: false
+    endpoints:
+      - udp://${NL_IPV4}:4500
+    egress: true
+  - name: device-a
+
+paths:
+  - [device-a, [server-ru1, server-ru2], server-mid, server-nl]
+
+links:
+  - {between: [device-a, server-ru1], suspend: true}
+  - {between: [device-a, server-ru2], suspend: true}
+
+rules:
+  - default -> chain:nl
+
+chains:
+  - name: nl
+    exit_node: server-nl

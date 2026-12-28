@@ -253,7 +253,8 @@ message Tunnel {}
 // space or for this node, which it doesn't say. Each is there or not. The node drops
 // one it can't use and takes the rest.
 message Defaults {
-  // The first five are for a node with a member; one that runs closed off has none.
+  // The first five, and suspend_idle_links, are for a node with a member; one that runs
+  // closed off has none.
   optional bool kill_switch = 1;
   // As the local API names it; empty: none.
   string split_tunnel = 2;
@@ -264,6 +265,7 @@ message Defaults {
   optional uint32 link_redial_interval_ms = 6;
   // By the transport's name.
   map<string, LinkTiming> links = 7;
+  optional bool suspend_idle_links = 8;
 }
 
 // LinkTiming is one transport's; both ends of a link need the same.
@@ -324,6 +326,10 @@ message Link {
   bytes peer = 1;
   // Ways to reach the peer, in priority order.
   repeated Endpoint endpoints = 2;
+  // Whether the link is closed while nobody has anything to say. Absent: as the two
+  // nodes say (the peer's `sleeps`, this one's suspend_idle_links). True is ignored
+  // between two nodes that each run closed off or have ingress, relay or egress on.
+  optional bool suspend = 3;
 }
 
 message Endpoint {

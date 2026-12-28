@@ -57,6 +57,8 @@ type Bind struct {
 
 	released bool // under node.mu
 
+	endSession atomic.Pointer[func(peer NodeID, renew bool)] // OnSessionEnd's
+
 	rmu  sync.RWMutex  // Open and Close against deliver
 	open chan struct{} // closed by Close; nil while closed
 }
@@ -271,7 +273,7 @@ func (b *Bind) deliver(ps *peerState, via NodeID, buf *[]byte, now int64) {
 		b.node.peerVia(ps, via, now)
 	}
 	if t == wgData && !keepalive(m) {
-		b.node.sawTraffic(ps.to, now)
+		b.node.sawTraffic(ps, true)
 	}
 	select {
 	case b.in <- inbound{buf: buf, ep: ep}:
@@ -299,14 +301,17 @@ func (b *Bind) Send(bufs [][]byte, ep conn.Endpoint) error {
 			asks = asks || !keepalive(m)
 		}
 	}
-	if data {
-		n.sawTraffic(pe.peer, n.now())
+	suspends := n.suspends(ps)
+	if suspends {
+		n.noticeSleep()
+		if asks { // before a link is picked: dialLoop.suspend goes by that
+			n.sawTraffic(ps, data)
+		}
 	}
 	l := ps.route(n, pe, cookies, asks)
-	if l == nil {
-		if asks { // a handshake is all WireGuard sends once its session is over
-			n.sawTraffic(pe.peer, n.now())
-		}
+	leaving := l == nil || l.leaving.Load() // looked at once: suspend may set it at any moment
+	waits := suspends && asks && (leaving || !l.up())
+	if !waits && leaving {
 		n.counters.noPath.Add(uint64(len(bufs)))
 		return fmt.Errorf("%w: %s", ErrNoPath, pe.peer)
 	}
@@ -323,9 +328,14 @@ func (b *Bind) Send(bufs [][]byte, ep conn.Endpoint) error {
 		putHeader(f, h)
 		copy(f[HeaderSize:], m)
 		*fb = f
-		if l.send(fb) {
+		if waits {
+			ps.hold(n, fb)
+		} else if l.send(fb) {
 			n.counters.sent.Add(1)
 		}
+	}
+	if waits {
+		n.releaseIfUp(ps)
 	}
 	return err
 }
@@ -359,6 +369,7 @@ type peerState struct {
 	hopChoice
 	follows bool // under mu: the peer leads
 	measuring
+	heldPackets
 	bind atomic.Pointer[Bind]
 
 	// Under mu. asked is when the first packet that nothing answered was sent
@@ -437,7 +448,8 @@ func (ps *peerState) route(n *Node, pe *peerEndpoint, cookies, asks bool) *link 
 			ps.ask(n, now)
 		}
 	}
-	l, _ := nb.pick()
+	l, up := nb.pick()
+	ps.over = ps.over && !up
 	return l
 }
 

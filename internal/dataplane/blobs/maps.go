@@ -143,11 +143,14 @@ func (s *Service) mapLoop(ctx context.Context) {
 	defer timer.Stop()
 	for {
 		peer, next := s.nextToAsk()
+		var linked <-chan struct{}
 		if peer != nil {
-			s.askAboutMap(ctx, *peer)
-			continue
+			if linked = s.unlinked(); linked == nil {
+				s.askAboutMap(ctx, *peer)
+				continue
+			}
 		}
-		if next.IsZero() {
+		if next.IsZero() || linked != nil {
 			timer.Stop()
 		} else {
 			timer.Reset(time.Until(next))
@@ -156,6 +159,7 @@ func (s *Service) mapLoop(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-s.wakeMaps:
+		case <-linked:
 		case <-timer.C:
 		}
 	}

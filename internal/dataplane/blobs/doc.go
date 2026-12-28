@@ -66,7 +66,8 @@
 // [Store] is used before any peer is asked. A blob that matches its
 // reference but doesn't decode is the map's fault, not a peer's: it is not
 // fetched again until the map changes. A new map abandons a transfer under
-// way. While something is missing the rounds repeat with a backoff.
+// way. While something is missing the rounds repeat with a backoff, and wait for a link
+// where none is up ([Plan].Linked): they aren't what opens one that is suspended.
 //
 // A list in use is replaced only once its successor is verified: the
 // previous map's blobs stay held only until every blob the current map

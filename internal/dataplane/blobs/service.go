@@ -136,6 +136,9 @@ type Plan struct {
 	// Waiting, on a server with places, is who waits there (ServerNews); its
 	// channel is closed once that changes.
 	Waiting func() (map[netmap.NodeID]SealedRequest, <-chan struct{})
+	// Linked, unless nil, is whether any peer can be reached now. Until one can, nothing is
+	// asked for again.
+	Linked func() bool
 	// Interface is the overlay's TUN, to which every socket is bound.
 	Interface string
 	// Skipped is for the log.
@@ -585,6 +588,7 @@ func (s *Service) fetchLoop(ctx context.Context) {
 	defer timer.Stop()
 	var backoff time.Duration
 	var pruned uint64 // the generation last pruned
+	var linked <-chan struct{}
 	for {
 		select {
 		case <-ctx.Done():
@@ -592,7 +596,12 @@ func (s *Service) fetchLoop(ctx context.Context) {
 		case <-s.wakeFetch:
 			backoff = 0
 		case <-timer.C:
+			if linked = s.unlinked(); linked != nil {
+				continue
+			}
+		case <-linked:
 		}
+		linked = nil
 		refs, gen, _ := s.missing()
 		if len(refs) > 0 {
 			s.loadStandIns(gen)
@@ -637,6 +646,17 @@ func (s *Service) fetchLoop(ctx context.Context) {
 		timer.Reset(backoff)
 		s.log.Debug("blobs missing, retrying", "missing", len(refs), "in", backoff)
 	}
+}
+
+// unlinked is nil if a peer can be reached, else it is closed once one may be.
+func (s *Service) unlinked() <-chan struct{} {
+	s.mu.Lock()
+	linked, again := s.plan.Linked, s.askAgain
+	s.mu.Unlock()
+	if linked == nil || linked() {
+		return nil
+	}
+	return again
 }
 
 // loadStandIns runs once per plan: after a restart, the previous versions in the

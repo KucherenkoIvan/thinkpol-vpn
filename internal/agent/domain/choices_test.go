@@ -56,12 +56,12 @@ func TestTheSpacesDefaultComesLast(t *testing.T) {
 	upstream, minute := []netip.AddrPort{netip.MustParseAddrPort("192.0.2.53:53")}, &netmap.IdleCheck{Min: time.Minute, Max: time.Minute}
 	var s netmap.Section
 	s.Node.Defaults = netmap.Defaults{KillSwitch: new(true), AllowLocalNetwork: new(true), ConnectOnBoot: new(true), SplitTunnel: netmap.SplitTunnelOff, DNSUpstreams: upstream,
-		RedialInterval: new(time.Second), Links: map[string]netmap.LinkTiming{"udp": {WakeupLimit: new(8 * time.Second), IdleCheck: minute}, "reality": {IdleCheck: minute}}}
+		RedialInterval: new(time.Second), SuspendIdleLinks: new(true), Links: map[string]netmap.LinkTiming{"udp": {WakeupLimit: new(8 * time.Second), IdleCheck: minute}, "reality": {IdleCheck: minute}}}
 	space := domain.SpaceChoices(s)
 
 	got := domain.Settle(domain.Choices{}, domain.Choices{}, space)
 	if !got.KillSwitch || !got.AllowLocalNetwork || !got.ConnectOnBoot || got.Rules.SplitTunnel != rules.SplitTunnelOff || !slices.Equal(got.DNSUpstreams, upstream) ||
-		got.RedialInterval != time.Second || !reflect.DeepEqual(got.Links, s.Node.Defaults.Links) {
+		got.RedialInterval != time.Second || !got.SuspendIdleLinks || !reflect.DeepEqual(got.Links, s.Node.Defaults.Links) {
 		t.Errorf("nobody chose: %+v", got)
 	}
 
@@ -73,7 +73,7 @@ func TestTheSpacesDefaultComesLast(t *testing.T) {
 	}
 	want := map[string]domain.Source{
 		"kill_switch": domain.FromMember, "exit": domain.FromMember, "allow_local_network": domain.FromConfig, "dns.upstream": domain.FromConfig,
-		"connect_on_boot": domain.FromSpace, "split_tunnel": domain.FromSpace, "link_redial_interval_ms": domain.FromSpace, "mode": domain.BuiltIn, "routing_rules": domain.BuiltIn,
+		"connect_on_boot": domain.FromSpace, "split_tunnel": domain.FromSpace, "link_redial_interval_ms": domain.FromSpace, "suspend_idle_links": domain.FromSpace, "mode": domain.BuiltIn, "routing_rules": domain.BuiltIn,
 		"transports.udp.idle_check": domain.FromConfig, "transports.udp.wakeup_limit_seconds": domain.FromSpace, "transports.reality.idle_check": domain.FromSpace,
 	}
 	if !maps.Equal(got.Sources, want) {
