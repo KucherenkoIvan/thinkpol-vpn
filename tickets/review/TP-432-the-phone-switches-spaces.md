@@ -37,3 +37,4 @@ A phone in two spaces goes from the one to the other and back, and joins a third
 ## Log
 - 2026-12-28 created in backlog, split from TP-429
 - 2026-12-28 backlog → in-progress — owner: agent-spaces-phone, branch: tp-432-spaces
+- 2026-12-28 in-progress → review. On an emulator in two spaces: there and back in the window, a third joined by a link meanwhile, each space's own apps, the last active one after a restart. A switch leaves 50–205 ms around the VPN where it was some 700, as any new VPN there does. One review by two families, answered; it found a VPN left up over a space that has the phone serve
