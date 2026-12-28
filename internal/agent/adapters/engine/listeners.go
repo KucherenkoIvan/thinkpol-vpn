@@ -20,6 +20,9 @@ type Inbound interface {
 	// Changed is signalled when Listeners would list something else for
 	// the same section; nil when only the section changes them.
 	Changed() <-chan struct{}
+	// Stop comes once the listeners are closed and the data plane is; Listeners may
+	// follow, for the next one.
+	Stop()
 }
 
 type Listener struct {
@@ -59,6 +62,8 @@ func (d directInbound) Listeners(s netmap.Section) []Listener {
 }
 
 func (directInbound) Changed() <-chan struct{} { return nil }
+
+func (directInbound) Stop() {}
 
 type listenerSet struct {
 	peers      func(transport string) transport.Peers

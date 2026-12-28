@@ -140,16 +140,13 @@ func (m *machine) RunPrograms(ctx context.Context) {
 const KillSwitchStopNote = "a stop leaves the kill switch in place, as a crash does: only the entry nodes (and the local network, where it is allowed) are reachable until the agent runs again; to stop with traffic going direct, `thinkpol quit`; once it is stopped or dead, " + howToRollBack + " removes it"
 
 func (n *Node) runDevice(ctx context.Context, reg *transport.Registry, maps <-chan []byte) error {
-	var users *host.Users
-	if len(n.cfg.Programs) > 0 {
-		users = host.NewUsers(&n.plat.Device, n.routesAll)
-	}
+	users := host.NewUsers(&n.plat.Device, n.routesAll)
 	plane, network := DataPlane{
 		DataPlane: engine.DataPlane{
 			Keys:        n.state.Keys,
 			Maps:        maps,
 			Registry:    reg,
-			Inbound:     engine.DirectInbound(reg),
+			Inbound:     n.deviceInbound(reg, users),
 			Interface:   n.cfg.Interface,
 			LossRedial:  n.cfg.LossRedial,
 			Member:      n.Member,

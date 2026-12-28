@@ -48,7 +48,7 @@ type Device struct {
 	// NewKillSwitch returns nil where the host has none.
 	NewKillSwitch func() Firewall
 	// PassUsers is firewall.PassUsers.
-	PassUsers func(users []uint32) error
+	PassUsers func(users []uint32, confined *firewall.Confined) error
 	// KillSwitchReapply replaces the default period when set and shorter; zero in
 	// production. The lab's kill-switch test shortens it.
 	KillSwitchReapply time.Duration
@@ -99,7 +99,7 @@ func (m Machine) Enter(connecting bool) {
 }
 
 func (m Machine) restore() {
-	if err := m.PassUsers(nil); err != nil {
+	if err := m.PassUsers(nil, nil); err != nil {
 		m.Log.Warn("removing the way around the kill switch of a previous run's programs failed", "err", err)
 	}
 	if err := m.RestoreDNS(); err != nil {
@@ -144,7 +144,7 @@ func (d *Device) Clear() []Part {
 		{name: "overlay_routes", What: "the overlay's routes", Err: d.clearOverlay()},
 		{name: "dns", What: "the OS's resolver configuration (what a crashed run changed, put back)", Err: d.RestoreDNS()},
 		{name: "kill_switch", What: "the kill switch (" + firewall.KillSwitchPlace + ")", Err: d.removeKillSwitch()},
-		{name: "programs", What: "the way around it of the transports' programs", Err: d.PassUsers(nil)},
+		{name: "programs", What: "the way around it of the transports' programs", Err: d.PassUsers(nil, nil)},
 	}
 }
 

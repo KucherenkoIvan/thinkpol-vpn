@@ -38,6 +38,12 @@ func AnswersP2P(s netmap.Section) bool {
 		s.Node.Ingress && slices.ContainsFunc(s.Places, func(p netmap.Place) bool { return p.Transport == linksettings.P2P })
 }
 
+// AnswersNeighbors: some node may have no other to ask for the space's map and lists. A
+// device that nobody dials is asked nothing.
+func AnswersNeighbors(s netmap.Section) bool {
+	return AnswersP2P(s) || s.Node.Ingress && len(s.Node.Listeners) > 0
+}
+
 // OutsideOf is who outside the space this node may turn to: nobody without a p2p
 // link, and nobody at an address that a link dials by the egress interface, where all
 // packets go that way.

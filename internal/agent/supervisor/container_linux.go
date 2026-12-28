@@ -18,6 +18,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/ipc"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/firewall"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/netcfg"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
@@ -85,11 +86,7 @@ import (
 //	    daddr in egressBlocked drop
 //	    goto program_accept }
 //	  chain program_accept { oifname <uplink> accept; drop }
-//	  chain gate { hook output priority filter;
-//	    meta skuid <GateUID> ct state established accept
-//	    per listener's site: meta skuid <GateUID> daddr A meta l4proto tcp th dport P accept
-//	    per datagram listener: meta skuid <GateUID> meta l4proto udp th sport P accept
-//	    meta skuid <GateUID> drop }
+//	  chain gate { firewall.AddReach's for GateUID }
 //	  chain postrouting { type nat hook postrouting priority srcnat;
 //	    meta mark & spaceMark != 0 oifname <exit> masquerade to :MasqueradePorts }
 //	}
@@ -322,7 +319,7 @@ type containerState struct {
 	programs        []uint32
 	maxFlows        int
 	egressAllowed   []netip.Prefix
-	gate            gateReach
+	gate            firewall.Reach
 }
 
 // containerState: the caller holds s.mu. The one worker is in slot 0 and so runs as
@@ -394,7 +391,7 @@ func buildContainerTable(st containerState) error {
 	addRefusals(add, workerOut, workerAccept, st.egressAllowed, egressBlocked)
 	st.addAccepts(add, spaceAccept, workerAccept)
 	st.addPrograms(add, regular, output)
-	addGate(c, table, st.gate)
+	firewall.AddReach(c, table, gateChain, GateUID, st.gate)
 
 	if st.exit != "" {
 		add(nat, all(markBit(spaceMark), linkExact(expr.MetaKeyOIFNAME, st.exit), []expr.Any{

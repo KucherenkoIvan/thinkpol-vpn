@@ -48,6 +48,19 @@ func PhysicalControl(network, address string, c syscall.RawConn) error {
 	})(network, address, c)
 }
 
+// PhysicalInterface is the one of the default route of a's family, "" without one.
+func PhysicalInterface(a netip.Addr) string {
+	family := netcfg.IPv4
+	if a.Unmap().Is6() {
+		family = netcfg.IPv6
+	}
+	r, _, err := netcfg.PhysicalDefault(family)
+	if err != nil {
+		return ""
+	}
+	return r.Interface
+}
+
 // PhysicalNetwork is its gateway and this machine's address there; zero where there is
 // none.
 func PhysicalNetwork() (local, gateway netip.Addr) {

@@ -140,3 +140,22 @@ func TestADefaultTheNodeCantUseIsLeftOut(t *testing.T) {
 }
 
 func p2pAlone(transport string) bool { return transport == "p2p" }
+
+// A machine that is dialed is asked for the space's map and lists, whatever the
+// transport; one that lets nobody in isn't.
+func TestWhoIsAskedForTheMap(t *testing.T) {
+	listens := []netmap.Listener{{Transport: "udp"}}
+	for name, tc := range map[string]struct {
+		s    netmap.Section
+		want bool
+	}{
+		"a public port":                     {netmap.Section{Node: netmap.NodeSettings{Switches: netmap.Switches{LAN: true, Ingress: true}, Listeners: listens}}, true},
+		"a public port, ingress turned off": {netmap.Section{Node: netmap.NodeSettings{Switches: netmap.Switches{LAN: true}, Listeners: listens}}, false},
+		"a p2p link in":                     {netmap.Section{Inbound: []netmap.InboundLink{{Transport: "p2p"}}}, true},
+		"links out alone":                   {netmap.Section{Links: []netmap.Link{{}}}, false},
+	} {
+		if got := domain.AnswersNeighbors(tc.s); got != tc.want {
+			t.Errorf("%s: %v", name, got)
+		}
+	}
+}

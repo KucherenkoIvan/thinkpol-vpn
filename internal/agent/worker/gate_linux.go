@@ -21,14 +21,43 @@ import (
 type gateLink struct {
 	data    atomic.Pointer[ipc.Conn] // nil before the first
 	control *ipc.Conn
+	// lossy: what a gate that is behind has no room for is lost too.
+	lossy bool
 }
 
 // SendDatagrams loses them, as a network would, while the gate is down.
 func (g *gateLink) SendDatagrams(m *ipc.Datagrams) error {
-	if data := g.data.Load(); data != nil {
+	switch data := g.data.Load(); {
+	case data == nil:
+	case g.lossy:
+		_ = data.TrySendDatagrams(m)
+	default:
 		_ = data.SendDatagrams(m)
 	}
 	return nil
+}
+
+// OwnGate is a device's end of its gate, in the process that has the links. Nothing there
+// ever waits for the gate: the member's own traffic goes the same way.
+type OwnGate struct {
+	link   *gateLink
+	shared *sharedListeners
+}
+
+func NewOwnGate() *OwnGate {
+	link := &gateLink{lossy: true}
+	return &OwnGate{link: link, shared: newSharedListeners(link)}
+}
+
+// Connect takes the ends of the sockets to a new gate, whose counters are nobody's here.
+func (o *OwnGate) Connect(m ipc.Message) error { return o.link.connect(m, o.shared, nil) }
+
+func (o *OwnGate) Update(ls []ipc.Listener) []SharedListener { return o.shared.update(ls) }
+
+// Close comes after the gate's end.
+func (o *OwnGate) Close() {
+	o.shared.update(nil)
+	o.link.close()
 }
 
 func (g *gateLink) close() {

@@ -515,6 +515,8 @@ func (f *flakyInbound) Listeners(netmap.Section) []engine.Listener {
 
 func (*flakyInbound) Changed() <-chan struct{} { return nil }
 
+func (*flakyInbound) Stop() {}
+
 func (f *flakyInbound) opens() []time.Time {
 	f.mu.Lock()
 	defer f.mu.Unlock()

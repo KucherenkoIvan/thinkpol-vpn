@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/netip"
 	"reflect"
 	"slices"
 	"strings"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/firewall"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/netcfg"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 )
@@ -55,7 +57,7 @@ func TestClearingTheNetworkTriesBothOwners(t *testing.T) {
 func TestOnlyRunningProgramsUsersGoAroundTheTunnel(t *testing.T) {
 	var let [][]uint32
 	around := false // the overlay alone is routed
-	users := NewUsers(&Device{PassUsers: func(u []uint32) error { let = append(let, u); return nil }}, func() bool { return around })
+	users := NewUsers(&Device{PassUsers: func(u []uint32, _ *firewall.Confined) error { let = append(let, u); return nil }}, func() bool { return around })
 	log := slog.New(slog.DiscardHandler)
 	pass := func(uid uint32, on bool) {
 		t.Helper()
@@ -71,7 +73,7 @@ func TestOnlyRunningProgramsUsersGoAroundTheTunnel(t *testing.T) {
 	}
 	around = true // the data plane comes back routing everything
 	rt := newRouteTable(table, domain.ModeTunnel, func() {})
-	users.follow(rt, log)
+	users.follow(rt, "tun0", log)
 	if err := rt.Enforce(context.Background(), dataplane.RouteTableWant{TUN: "tun0"}); err != nil {
 		t.Fatal(err)
 	}
@@ -98,9 +100,68 @@ func TestOnlyRunningProgramsUsersGoAroundTheTunnel(t *testing.T) {
 // server's traffic.
 func TestAServerTakesAwayWhatADeviceRunLeft(t *testing.T) {
 	fw, restored, let := &skippedKillSwitch{}, false, []uint32{7}
-	d := &Device{NewKillSwitch: func() Firewall { return fw }, RestoreDNS: func() error { restored = true; return nil }, PassUsers: func(u []uint32) error { let = u; return nil }}
+	d := &Device{NewKillSwitch: func() Firewall { return fw }, RestoreDNS: func() error { restored = true; return nil }, PassUsers: func(u []uint32, _ *firewall.Confined) error { let = u; return nil }}
 	Machine{Device: d, Log: slog.New(slog.DiscardHandler)}.Serve()
 	if fw.closes != 1 || !restored || len(let) != 0 {
 		t.Errorf("kill switch closed %d times, resolvers restored %v, users let past %v", fw.closes, restored, let)
+	}
+}
+
+// Who listens for strangers is confined in the firewall whatever is routed, and routed
+// around a tunnel that takes everything; the programs' users stay beside it.
+func TestTheUserThatListensIsConfinedBesideThePrograms(t *testing.T) {
+	type call struct {
+		users    []uint32
+		confined *firewall.Confined
+	}
+	var last call
+	around := true
+	users := NewUsers(&Device{PassUsers: func(u []uint32, h *firewall.Confined) error {
+		last = call{slices.Clone(u), nil}
+		if h != nil {
+			last.confined = new(*h)
+		}
+		return nil
+	}}, func() bool { return around })
+	log := slog.New(slog.DiscardHandler)
+	table := &wantsTable{}
+	rt := newRouteTable(table, domain.ModeTunnel, func() {})
+	users.follow(rt, "tun0", log)
+	if err := rt.Enforce(t.Context(), dataplane.RouteTableWant{TUN: "tun0"}); err != nil {
+		t.Fatal(err)
+	}
+	routed := func() []uint32 { return table.wants[len(table.wants)-1].Users }
+	if err := users.Pass(t.Context(), 9, true, log); err != nil {
+		t.Fatal(err)
+	}
+	reach := firewall.Reach{UDP: []netip.AddrPort{netip.MustParseAddrPort("0.0.0.0:4500")}}
+	check := func(what string, users, routes []uint32, confined *firewall.Confined) {
+		t.Helper()
+		if !slices.Equal(last.users, users) || !slices.Equal(routed(), routes) || !reflect.DeepEqual(last.confined, confined) {
+			t.Errorf("%s: let out %v, routed %v, confined %+v", what, last.users, routed(), last.confined)
+		}
+	}
+	confine := func(r *firewall.Reach) {
+		t.Helper()
+		if err := users.Confine(7, r, log); err != nil {
+			t.Fatal(err)
+		}
+	}
+	confine(&reach)
+	check("confined", []uint32{9}, []uint32{7, 9}, &firewall.Confined{User: 7, Reach: reach, TUN: "tun0", AroundTunnel: true})
+	if err := users.Pass(t.Context(), 9, true, log); err != nil {
+		t.Fatal(err)
+	}
+	check("a program's user renewed", []uint32{9}, []uint32{7, 9}, &firewall.Confined{User: 7, Reach: reach, TUN: "tun0", AroundTunnel: true})
+	confine(nil)
+	check("let go of", []uint32{9}, []uint32{9}, nil)
+	around = false // the overlay alone is routed
+	confine(&reach)
+	if len(last.users) != 0 || last.confined == nil || last.confined.AroundTunnel {
+		t.Errorf("with the overlay alone routed: let out %v, confined %+v", last.users, last.confined)
+	}
+	confine(nil)
+	if last.confined != nil {
+		t.Errorf("still confined: %+v", last.confined)
 	}
 }
