@@ -17,7 +17,6 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/crashtrace"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/engine"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/folder"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/host"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/application/usecases"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/supervisor"
@@ -263,7 +262,6 @@ func (n *Node) run(ctx context.Context, reg *transport.Registry, maps chan []byt
 			"kill_switch", n.Settings().KillSwitch)
 	}
 	if n.closedOff() {
-		host.Machine{Device: &n.plat.Device, Log: n.logs.Logger}.Serve()
 		return n.runServer(ctx, reg, maps)
 	}
 	return n.runDevice(ctx, reg, maps)

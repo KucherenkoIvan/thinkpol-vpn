@@ -53,8 +53,8 @@ type DataPlane struct {
 
 	// Turns are the member's requests; nil in a worker.
 	Turns <-chan func(context.Context)
-	// FollowEvery is how often the kill switch follows without anything new (0: a period
-	// that a worker, without one, has no need of).
+	// FollowEvery is how often the loop turns without anything new, the kill switch with it
+	// (0: 10 s).
 	FollowEvery time.Duration
 
 	// Worker: a server's. It also serves the lists, and holds the header's whole set to
@@ -178,7 +178,7 @@ func New(dp DataPlane) *Plane {
 		dp.Tuning.RetryAfter = RetryAfter
 	}
 	if dp.FollowEvery == 0 {
-		dp.FollowEvery = statusEvery
+		dp.FollowEvery = 10 * time.Second
 	}
 	r := &Plane{dp: dp, maps: dp.Maps}
 	if dp.Blobs != nil {

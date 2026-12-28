@@ -211,6 +211,7 @@ func joinServer(cfg Config, log *slog.Logger, plat *Platform, version string) *e
 }
 
 func (n *Node) runServer(ctx context.Context, reg *transport.Registry, maps chan []byte) error {
+	host.Machine{Device: &n.plat.Device, Log: n.logs.Logger}.Serve()
 	level, _ := observability.ParseLevel(n.cfg.LogLevel)
 	own := n.state.Trust.SpaceID
 	out := &workerOutput{w: logOutput(n.logs)}
