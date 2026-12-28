@@ -386,6 +386,37 @@ func TestTheGatesUserReachesOnlyTheSites(t *testing.T) {
 	})
 }
 
+// A member at rest sends nothing for minutes, by which conntrack has forgotten its link:
+// the server's next datagram to it is no answer to the firewall, and goes out all the same.
+func TestTheServerReachesAMemberAtRest(t *testing.T) {
+	bothModes(t, func(t *testing.T, opts supervisor.Options) {
+		n := startGated(t, opts)
+		rootSysctls(t, "1", "net/netfilter/nf_conntrack_udp_timeout", "net/netfilter/nf_conntrack_udp_timeout_stream")
+		if err := answersWithin(n.datagrams, 5*time.Second); err != nil { // the entry's last use
+			t.Fatal(err)
+		}
+		if err := n.datagrams.WritePacket([]byte("later")); err != nil {
+			t.Fatal(err)
+		}
+		got := make(chan string, 1)
+		go func() {
+			buf := make([]byte, transport.MaxPacketSize)
+			for {
+				k, err := n.datagrams.ReadPacket(buf)
+				if err != nil || strings.HasPrefix(string(buf[:k]), "later") {
+					got <- string(buf[:k])
+					return
+				}
+			}
+		}()
+		select {
+		case <-got:
+		case <-time.After(laterIs + 5*time.Second):
+			t.Fatalf("the server's own datagram never came; counters %+v", sharedOf(n.s, n.space.ID))
+		}
+	})
+}
+
 // ownedBy checks that a dialled socket is user's, as the firewall sees it.
 func ownedBy(t *testing.T, user uint32) func(string, string, syscall.RawConn) error {
 	return func(_, _ string, c syscall.RawConn) error {

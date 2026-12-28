@@ -36,6 +36,7 @@ const (
 	envShared           = "SUPERVISOR_TEST_SHARED"            // set: the worker serves udp behind the shared listener
 	envSharedSupervisor = "SUPERVISOR_TEST_SHARED_SUPERVISOR" // a setup file: this process is a supervisor of shared spaces
 	sharedPort          = 7443
+	laterIs             = 4 * time.Second
 )
 
 // sharedConfig is a test worker's config: its own map's inbound udp links.
@@ -49,7 +50,7 @@ type sharedConfig struct {
 // behind the shared listener, for the links its own map
 // lists. It reports every link it accepts and every packet ("probe ..."
 // lines), echoes packets starting with "echo", only counts those starting
-// with "bulk", and reports its listener's counters.
+// with "bulk", sends "later" back laterIs later, and reports its listener's counters.
 func sharedServe(ctx context.Context, s worker.Session) error {
 	say := func(format string, args ...any) { fmt.Fprintf(os.Stderr, "probe "+format+"\n", args...) }
 	peers, streamPeers := transport.NewPeerTable(), transport.NewPeerTable()
@@ -162,6 +163,8 @@ func acceptLinks(ctx context.Context, l *udp.Listener, say func(string, ...any),
 				switch {
 				case strings.HasPrefix(string(p), "bulk"):
 					bulk.Add(uint64(n))
+				case string(p) == "later":
+					time.AfterFunc(laterIs, func() { _ = link.WritePacket([]byte("later")) })
 				case strings.HasPrefix(string(p), "echo"):
 					_ = link.WritePacket(p)
 				default:
