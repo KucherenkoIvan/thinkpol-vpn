@@ -148,8 +148,7 @@ func (sn *session) sendInitial() error {
 		what string
 		send func() error
 	}{
-		{"listeners", sn.sendListeners},
-		{"sockets to the gate", sn.connectGate},
+		{"listeners and sockets to the gate", sn.connectGate}, // without a gate, once one starts
 		{"blob seeds", sn.sendSeeds},
 		{"what it kept", sn.sendKept},
 		{"config", sn.sendConfig},

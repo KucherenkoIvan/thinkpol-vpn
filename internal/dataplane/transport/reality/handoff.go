@@ -64,9 +64,9 @@ func (ls listenSettings) takeRecords(learned []byte) error {
 func (l *listener) ServeStream(h transport.StreamHandoff) { go l.serveHandoff(h) }
 
 func (l *listener) serveHandoff(h transport.StreamHandoff) {
-	err := l.settings.takeRecords(h.Learned)
-	if h.Target == nil {
-		err = errors.New("no connection to the target")
+	err := errors.New("no connection to the target")
+	if h.Target != nil {
+		err = l.settings.takeRecords(h.Learned)
 	}
 	if err != nil {
 		l.t.log.Warn("reality: closing a connection that was handed over", "err", err)
