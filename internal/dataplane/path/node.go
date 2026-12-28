@@ -690,7 +690,7 @@ func (l *link) farEndCloses(now int64, f []byte) {
 		return
 	}
 	l.nb.fails(l, FailureClosed)
-	l.close("the far end closed it", nil)
+	l.close(l.endedAs("the far end closed it"), nil)
 }
 
 func (n *Node) deliver(src, via NodeID, b *[]byte) {

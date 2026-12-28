@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"slices"
 	"sync"
@@ -77,6 +78,7 @@ type fabric struct {
 	slow    *memory.Network // for the endpoints of the transport "slow"
 	opts    path.Options
 	changed chan struct{} // a node's links changed (path.Options.OnLinks)
+	log     lockedBuffer  // the nodes', at info level
 	ups     atomic.Int32  // how often a node was told of a neighbor (path.Options.OnUp)
 
 	mu       sync.Mutex
@@ -138,6 +140,7 @@ func newFabric(t *testing.T, sem memory.Semantics, opts ...memory.Option) *fabri
 		silenced: map[string]bool{}, limits: map[string]int{}, nodes: map[string]*fnode{},
 		dialed: map[string][]dialedLink{},
 	}
+	f.opts.Log = slog.New(slog.NewTextHandler(&f.log, nil))
 	f.opts.OnUp = func() { f.ups.Add(1) }
 	f.opts.OnLinks = func() {
 		select {

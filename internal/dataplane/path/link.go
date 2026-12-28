@@ -668,7 +668,7 @@ func (l *link) transportClosed(err error) {
 	if !errors.Is(err, transport.ErrSuperseded) { // by the far end's next link
 		l.nb.fails(l, FailureClosed)
 	}
-	l.close("the transport closed it", err)
+	l.close(l.endedAs("the transport closed it"), err)
 }
 
 // writeFailed reports whether the link is still open.

@@ -3,6 +3,7 @@ package path_test
 import (
 	"context"
 	"encoding/binary"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -276,6 +277,18 @@ func TestALostGoodbyeIsSaidAgain(t *testing.T) {
 					}
 				}
 				mu.Unlock()
+				closed := 0
+				for _, l := range p.log.lines("link closed") {
+					if strings.Contains(l, "dialed=true") {
+						closed++
+						if !strings.Contains(l, `reason="suspended: there was no traffic"`) {
+							t.Errorf("no word of the suspension: %s", l)
+						}
+					}
+				}
+				if closed != len(servers) {
+					t.Errorf("%d links closed", closed)
+				}
 				pass(time.Hour)
 				if last.After(ended.Add(latency)) || !p.suspended() {
 					t.Errorf("suspended: %v; the last frame went %v after the end", p.suspended(), last.Sub(ended))

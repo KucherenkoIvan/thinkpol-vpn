@@ -1,6 +1,7 @@
 package path
 
 import (
+	"cmp"
 	crand "crypto/rand"
 	"encoding/binary"
 	"io"
@@ -227,6 +228,15 @@ func (l *link) livenessAttrs(now int64) []any {
 		attrs = append(attrs, "write_blocked", ms(now-lv.Writing))
 	}
 	return attrs
+}
+
+// endedAs is why l closes when that doesn't come from here: a link that is being
+// suspended has its own reason, whoever is first to close it.
+func (l *link) endedAs(why string) string {
+	if l.leaving.Load() {
+		return cmp.Or(l.closeReason(), why)
+	}
+	return why
 }
 
 func (l *link) closeReason() string {
