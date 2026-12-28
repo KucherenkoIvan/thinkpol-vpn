@@ -39,7 +39,10 @@ func NewDeviceGate(o GateOptions, tell func(ipc.Message) error) (*DeviceGate, er
 		return nil, err
 	}
 	d := &DeviceGate{space: o.Space}
-	d.host = newGateHost(opts, o.Confine, func() error { return d.host.connect(o.Space, tell) })
+	d.host = newGateHost(opts, o.Confine, func() error {
+		_, err := d.host.connect(o.Space, nil, tell)
+		return err
+	})
 	go d.logRefused()
 	return d, nil
 }

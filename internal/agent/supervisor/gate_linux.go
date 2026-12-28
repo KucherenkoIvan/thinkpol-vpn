@@ -522,18 +522,26 @@ func isStream(t transport.Transport) bool {
 	return is
 }
 
-// connect joins the gate that runs, if any, with who serves space, whom tell gives its
-// ends of the sockets. The gate's own go to it only once the others have left: what it
-// sends must not be the supervisor's to close (ipc.Conn.SendOnly).
-func (g *gateHost) connect(space transport.SpaceID, tell func(ipc.Message) error) error {
+// connect joins the gate that runs with who serves space, whom tell gives its ends of the
+// sockets, and returns that gate, for the next call. Nothing is done if it is last, whose
+// sockets may hold connections already, or if none runs: started comes once one does. The
+// gate's own ends go to it only once the others have left: what it sends must not be the
+// supervisor's to close (ipc.Conn.SendOnly).
+func (g *gateHost) connect(space transport.SpaceID, last *ipc.Conn, tell func(ipc.Message) error) (*ipc.Conn, error) {
+	g.mu.Lock()
+	conn := g.conn
+	g.mu.Unlock()
+	if conn == nil || conn == last {
+		return last, nil
+	}
 	data, err := ipc.NewPair()
 	if err != nil {
-		return err
+		return last, err
 	}
 	control, err := ipc.NewPair()
 	if err != nil {
 		ipc.Message{Files: data[:]}.CloseFiles()
-		return err
+		return last, err
 	}
 	theirs := [2]*os.File{data[0], control[0]}
 	defer ipc.Message{Files: theirs[:]}.CloseFiles()
@@ -541,12 +549,14 @@ func (g *gateHost) connect(space transport.SpaceID, tell func(ipc.Message) error
 	err = tell(m)
 	m.CloseFiles()
 	if err != nil {
-		return err
+		return last, err
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	g.send(gate.WorkerMessage(space, theirs))
-	return nil
+	if g.conn == conn { // else another gate's start is told next
+		g.send(gate.WorkerMessage(space, theirs))
+	}
+	return conn, nil
 }
 
 func (g *gateHost) bind(l Listener) (*os.File, error) {

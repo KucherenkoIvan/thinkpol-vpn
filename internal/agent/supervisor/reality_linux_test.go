@@ -52,6 +52,9 @@ func realityServe(ctx context.Context, s worker.Session) error {
 		return err
 	}
 	serving := map[uint32]bool{}
+	// Its listeners open once the first config gave the peers, as the real worker's do: an
+	// open one takes later peers a moment after they are set.
+	var listeners <-chan []worker.SharedListener
 	for {
 		select {
 		case <-ctx.Done():
@@ -62,8 +65,9 @@ func realityServe(ctx context.Context, s worker.Session) error {
 				return err
 			}
 			peers.Set(c.Inbound)
+			listeners = s.Listeners
 			say("config links=%d", len(c.Inbound))
-		case ls := <-s.Listeners:
+		case ls := <-listeners:
 			for _, l := range ls {
 				if serving[l.ID] || !l.Stream || l.Transport != reality.Name {
 					continue

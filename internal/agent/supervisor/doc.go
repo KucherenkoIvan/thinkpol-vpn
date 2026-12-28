@@ -433,8 +433,8 @@
 //
 // The gate lives as long as its list of listeners. A changed list ends it and starts
 // another; so does an address that couldn't be bound and now can, tried every few
-// seconds. The spaces' links change in a running one, and each worker process gets a
-// new pair of sockets to it. The gate is asked for its counters every few seconds; one
+// seconds. The spaces' links change in a running one, and each worker process gets one
+// pair of sockets to it: a second would lose the connections that wait in the first. The gate is asked for its counters every few seconds; one
 // that leaves that unanswered for StopTimeout, or whose own socket is full, is killed.
 // One that ends is started again with the workers' backoff and told everything anew.
 // Until then new connections are refused and udp links wait; connections already handed
