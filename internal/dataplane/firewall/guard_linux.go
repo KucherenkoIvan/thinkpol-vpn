@@ -93,9 +93,9 @@ func NewIPv6GuardInNamespace(path string) (*IPv6Guard, error) {
 const sockbuf = 8 << 20
 
 // elementsPerMessage keeps each message's element list under a netlink
-// attribute's 64 KiB limit (an IPv6 element takes up to 36 bytes):
-// google/nftables doesn't check, and the kernel answers an overlong list with
-// ENOENT.
+// attribute's 64 KiB limit (an IPv6 element takes up to 36 bytes).
+// google/nftables would split a longer list too, but numbers its elements in the
+// attributes' 16-bit types, whose top two bits are flags.
 const elementsPerMessage = 1024
 
 // forceBuffers goes past the sysctl limits (SO_*BUFFORCE needs CAP_NET_ADMIN,
@@ -116,10 +116,36 @@ func forceBuffers(c *netlink.Conn) error {
 	return serr
 }
 
-func (g *IPv6Guard) conn() (*nftables.Conn, error) { return nftConn(g.netns) }
+func (g *IPv6Guard) conn() (*nftables.Conn, error) { return NFTConn(g.netns) }
 
-func nftConn(netns int) (*nftables.Conn, error) {
-	opts := []nftables.ConnOption{nftables.WithSockOptions(forceBuffers)}
+// flush is a variable for the tests, which have the kernel refuse a batch.
+var flush = (*nftables.Conn).Flush
+
+// refuseHighDescriptor: past FD_SETSIZE google/nftables panics, for it waits with pselect.
+// It goes with the version that has the library's pull request 352. The library doesn't
+// close the connection that an option refuses.
+func refuseHighDescriptor(c *netlink.Conn) error {
+	raw, err := c.SyscallConn()
+	if err != nil {
+		return err
+	}
+	var high error
+	if err := raw.Control(func(fd uintptr) {
+		if fd >= unix.FD_SETSIZE {
+			high = unix.EMFILE
+		}
+	}); err != nil {
+		return err
+	}
+	if high != nil {
+		_ = c.Close()
+	}
+	return high
+}
+
+// NFTConn's requests go to the network namespace netns, or with -1 to the calling thread's.
+func NFTConn(netns int) (*nftables.Conn, error) {
+	opts := []nftables.ConnOption{nftables.WithSockOptions(refuseHighDescriptor, forceBuffers)}
 	if netns >= 0 {
 		opts = append(opts, nftables.WithNetNSFd(netns))
 	}
@@ -212,7 +238,7 @@ func (g *IPv6Guard) Apply(ctx context.Context, e routetable.Exempt) error {
 	for _, exprs := range guardRules(e, set.Name, set.ID) {
 		c.AddRule(&nftables.Rule{Table: table, Chain: chain, Exprs: exprs})
 	}
-	if err := c.Flush(); err != nil {
+	if err := flush(c); err != nil {
 		return fmt.Errorf("firewall: apply the IPv6 guard: %w", err)
 	}
 	g.applied = &e
@@ -374,7 +400,7 @@ func removeGuard(c *nftables.Conn) error {
 	table := &nftables.Table{Family: nftables.TableFamilyINet, Name: GuardTable}
 	c.AddTable(table)
 	c.DelTable(table)
-	if err := c.Flush(); err != nil {
+	if err := flush(c); err != nil {
 		return fmt.Errorf("firewall: remove the IPv6 guard: %w", err)
 	}
 	return nil

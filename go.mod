@@ -8,10 +8,10 @@ require (
 	github.com/KucherenkoIvan/go-kernel v0.24.0
 	github.com/Microsoft/go-winio v0.6.2
 	github.com/godbus/dbus/v5 v5.2.3
-	github.com/google/nftables v0.3.0
+	github.com/google/nftables v0.3.1-0.20261118114458-97a5c85e1ae2 // a commit, for no release yet reports every rule the kernel refused (v0.3.0 misses the last)
 	github.com/hashicorp/go-hclog v1.6.3
 	github.com/hashicorp/go-plugin v1.8.0
-	github.com/mdlayher/netlink v1.9.0
+	github.com/mdlayher/netlink v1.11.2
 	github.com/miekg/dns v1.1.73
 	github.com/refraction-networking/utls v1.8.2
 	github.com/tailscale/wf v0.0.0-20261217075928-a7e78b7e3968
@@ -45,7 +45,7 @@ require (
 	github.com/kr/pretty v0.3.1 // indirect
 	github.com/mattn/go-colorable v0.1.12 // indirect
 	github.com/mattn/go-isatty v0.0.20 // indirect
-	github.com/mdlayher/socket v0.5.1 // indirect
+	github.com/mdlayher/socket v0.6.0 // indirect
 	github.com/oklog/run v1.1.0 // indirect
 	github.com/pires/go-proxyproto v0.11.0 // indirect
 	go4.org/netipx v0.0.0-20260823151212-3075585bcbeb // indirect

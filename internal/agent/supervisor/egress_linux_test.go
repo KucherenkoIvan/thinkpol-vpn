@@ -220,10 +220,7 @@ func dropped(t *testing.T, chain string) uint64 {
 	return nftDrops(t, "inet", supervisor.TableName, chain)
 }
 
-// nftDrops is the sum of the counters in a chain of an nftables table. It
-// reads nft's listing: google/nftables can't read back a rule matching the
-// original direction (it sends the direction as 4 bytes, the kernel answers
-// with 1).
+// nftDrops is the sum of the counters in a chain of an nftables table.
 func nftDrops(t *testing.T, family, table, chain string) uint64 {
 	t.Helper()
 	out, err := exec.Command("nft", "list", "chain", family, table, chain).CombinedOutput()

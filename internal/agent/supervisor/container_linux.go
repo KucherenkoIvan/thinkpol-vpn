@@ -342,9 +342,9 @@ func (s *Supervisor) containerState() (containerState, error) {
 }
 
 func buildContainerTable(st containerState) error {
-	c, err := nftables.New()
+	c, err := firewall.NFTConn(-1)
 	if err != nil {
-		return fmt.Errorf("nftables: %w", err)
+		return err
 	}
 	table := &nftables.Table{Family: nftables.TableFamilyINet, Name: TableName}
 	c.AddTable(table)
@@ -401,7 +401,7 @@ func buildContainerTable(st containerState) error {
 			&expr.Masq{ToPorts: true, RegProtoMin: 2, RegProtoMax: 3},
 		})...)
 	}
-	if err := c.Flush(); err != nil {
+	if err := flush(c); err != nil {
 		return fmt.Errorf("nftables: the container's table: %w", err)
 	}
 	return nil
