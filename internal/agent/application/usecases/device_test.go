@@ -158,6 +158,9 @@ func (d store) Change(c domain.Choices) error {
 	if c.SplitTunnel != nil {
 		d.choices.SplitTunnel = c.SplitTunnel
 	}
+	if c.AddressRules != nil {
+		d.choices.AddressRules = c.AddressRules
+	}
 	if c.Apps != nil {
 		d.choices.Apps = c.Apps
 	}
@@ -442,6 +445,19 @@ func TestAMapsDefaultsAreTakenAsAChoiceIs(t *testing.T) {
 	d.loop().TakeMap(t.Context(), d.mapFor(4, d.key, false))
 	if s := d.Settings(); s.KillSwitch || s.ConnectOnBoot || d.runs.Rules.SplitTunnel != rules.SplitTunnelDomesticDirect {
 		t.Errorf("taken back: %+v, runs %+v", s, d.runs)
+	}
+}
+
+func TestOnlyAPhoneRoutesBySites(t *testing.T) {
+	d := newDevice(t, true)
+	d.loop().TakeMap(t.Context(), d.mapFor(2, d.key, false))
+	own := []netmap.Rule{{Match: netmap.Match{Kind: netmap.MatchDomainSuffix, Value: "a.example"}, Action: netmap.Direct}}
+	if err := d.SetAddressRules(t.Context(), own); !errors.Is(err, domain.ErrNamesUnsupported) || d.choices.AddressRules != nil {
+		t.Errorf("a computer: %v, stored %v", err, d.choices.AddressRules)
+	}
+	d.RoutesSites = true
+	if err := d.SetAddressRules(t.Context(), own); err != nil || !slices.Equal(d.Settings().Rules.Rules, own) {
+		t.Errorf("a phone: %v, has %v", err, d.Settings().Rules.Rules)
 	}
 }
 
