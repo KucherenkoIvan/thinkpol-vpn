@@ -107,7 +107,7 @@ func (d *Dir) Create(name string, data []byte) error {
 	dirfd := int(d.f.Fd())
 	tmp, err := d.writeAside("."+name+"."+rand.Text()+".new", data)
 	if err == nil {
-		err = unix.Linkat(dirfd, tmp, dirfd, name, 0)
+		err = intoPlace(dirfd, tmp, name)
 	}
 	_ = unix.Unlinkat(dirfd, tmp, 0)
 	if err != nil {

@@ -11,23 +11,16 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/lab"
 )
 
-// TestASpaceBeginsInTheAdminApp: a computer with thinkpol in no space and an empty
-// folder, and a rented machine with nothing but an SSH server. With the admin's app
-// alone they become a space, and the computer reaches the internet through the machine.
-// The recovery key is in no file of either. The links have delay and loss, and the
-// addresses are documentation ones, as in TestAMachineIsSetUpOverSSH.
-func TestASpaceBeginsInTheAdminApp(t *testing.T) {
-	t.Parallel()
-	const dir = "/tmp/space"
-	l := lab.Start(t, lab.Upstream().
-		With(withSystemd(bare), lab.NodeSpec{Name: laptop, Networks: []string{lab.NetDevices}, Gateway: lab.Router}).
-		Only(lab.Router, laptop, lab.Internet, lab.Camouflage, bare))
-	computer, machine := l.Node(laptop), l.Node(bare)
-	rent(t, l, computer, map[string]string{bare: bareAddr})
-	startUp(t, computer)
+// recoveryKey is as the app shows it.
+type recoveryKey struct{ Space, Text string }
+
+// beginSpace has the admin's app make a space of the computer, where thinkpol runs, and the rented machine, and
+// waits for its first map on both. The computer's traffic goes out through the machine.
+func beginSpace(t *testing.T, computer *lab.Node, dir string) (app *adminApp, recovery recoveryKey, server string) {
+	t.Helper()
 	waitStatus(t, computer, problem("no_space"))
 	computer.MustExec(t, "mkdir", "-m", "700", dir)
-	app := openAdminApp(t, computer, dir, "-ssh-config", "/tmp/ssh/config")
+	app = openAdminApp(t, computer, dir, "-ssh-config", "/tmp/ssh/config")
 	lacks := func(part string) {
 		t.Helper()
 		app.see(t, time.Minute, "that it lacks "+part, func(v adminView) bool { return v.Lacks == part })
@@ -36,13 +29,8 @@ func TestASpaceBeginsInTheAdminApp(t *testing.T) {
 	lacks("name")
 	app.do(t, map[string]string{"do": "name-space", "to": "home"})
 	lacks("keys")
-	var recovery struct{ Space, Text string }
 	if err := json.Unmarshal([]byte(computer.MustExec(t, "curl", "-sS", "--fail", "-m", "10", "-b", app.jar, app.origin+"/api/recovery-key?key="+app.key)), &recovery); err != nil {
 		t.Fatal(err)
-	}
-	secret := regexp.MustCompile(`(?m)^recovery-private-key: ".*?([0-9a-f]{64})"$`).FindStringSubmatch(recovery.Text)
-	if secret == nil {
-		t.Fatal("the app shows no recovery key")
 	}
 	app.do(t, map[string]string{"do": "have-recovery-key", "on": recovery.Space})
 	lacks("computer")
@@ -87,6 +75,28 @@ func TestASpaceBeginsInTheAdminApp(t *testing.T) {
 	app.see(t, 3*time.Minute, "both on the first map", func(v adminView) bool {
 		return v.Problem == "" && v.Version == 1 && v.Known == 2 && v.UpToDate == 2 && !v.Publishing && !v.Unsent && len(v.Changes) == 0
 	})
+	return app, recovery, id
+}
+
+// TestASpaceBeginsInTheAdminApp: a computer with thinkpol in no space and an empty
+// folder, and a rented machine with nothing but an SSH server. With the admin's app
+// alone they become a space, and the computer reaches the internet through the machine.
+// The recovery key is in no file of either. The links have delay and loss, and the
+// addresses are documentation ones, as in TestAMachineIsSetUpOverSSH.
+func TestASpaceBeginsInTheAdminApp(t *testing.T) {
+	t.Parallel()
+	const dir = "/tmp/space"
+	l := lab.Start(t, lab.Upstream().
+		With(withSystemd(bare), lab.NodeSpec{Name: laptop, Networks: []string{lab.NetDevices}, Gateway: lab.Router}).
+		Only(lab.Router, laptop, lab.Internet, lab.Camouflage, bare))
+	computer, machine := l.Node(laptop), l.Node(bare)
+	rent(t, l, computer, map[string]string{bare: bareAddr})
+	startUp(t, computer)
+	_, recovery, _ := beginSpace(t, computer, dir)
+	secret := regexp.MustCompile(`(?m)^recovery-private-key: ".*?([0-9a-f]{64})"$`).FindStringSubmatch(recovery.Text)
+	if secret == nil {
+		t.Fatal("the app shows no recovery key")
+	}
 	leavesBy(t, computer, bare)
 	seenAs(t, computer, bareAddr)
 

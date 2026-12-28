@@ -7,7 +7,9 @@ import (
 	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/engine"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/host"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/learned"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/service"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/firewall"
@@ -43,6 +45,8 @@ func platform() agent.Platform {
 		},
 		LockHost:      agent.HostLock,
 		ConnectRecord: agent.HostConnectRecord(),
+		Ways: engine.DeviceWays{Control: host.PhysicalControl, Physical: host.PhysicalNetwork, Attached: learned.Attached,
+			Awaited: host.LinksNeedRoutes},
 		Inspect: agent.Inspector{
 			Interface:  netcfg.InspectInterface,
 			Routes:     netcfg.Inspect,

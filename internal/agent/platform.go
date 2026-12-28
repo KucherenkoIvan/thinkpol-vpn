@@ -6,6 +6,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/engine"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/host"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/application/ports"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/supervisor"
@@ -37,6 +38,10 @@ type Platform struct {
 	LockHost      func() (func(), error)
 	ConnectRecord ports.ConnectRecord
 	Inspect       Inspector
+	// Ways is how a device's p2p links leave.
+	Ways engine.DeviceWays
+	// SuspendIdleLinks: a machine that runs on a battery, where nobody chose otherwise.
+	SuspendIdleLinks bool
 	// MapPoll zero, as in production, is mapPoll; the lab sets it.
 	MapPoll time.Duration
 }

@@ -225,6 +225,7 @@ func (d killSwitch) Remove() error { return d.follow(context.Background(), false
 
 func (plane) SendDirect([]netip.Prefix)           {}
 func (p plane) Rest(resting bool) <-chan struct{} { return p.rest(resting) }
+func (plane) Moved(bool)                          {}
 func (plane) Entries() ([]netip.AddrPort, bool)   { return nil, true }
 
 func (d *device) RunPrograms(context.Context) { d.programs++ }

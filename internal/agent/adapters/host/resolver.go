@@ -52,13 +52,19 @@ func (n *Network) OpenResolver(s netmap.Section, upstreams []netip.AddrPort) dat
 	}
 	n.upstreams = slices.Clone(upstreams)
 	o := dns.Options{Upstreams: upstreams, Port: n.o.DNSPort, Log: n.o.Log}
-	if !n.inWorker() {
+	r := dnsResolver{listen: n.o.DNSListen, mode: n.mode}
+	switch over := n.stack(); {
+	case over != nil:
+		o.Net, r.at = over.Net, over.Resolver
+		over.Search(zonesOf(s))
+	case !n.inWorker():
 		// Queries to exit nodes leave through the TUN only, never around it.
 		o.TunnelControl = dns.BindToInterface(n.tun)
 	}
 	o.Control = n.upstreamControl()
 	n.resolver = dns.New(o)
-	return dnsResolver{s: n.resolver, listen: n.o.DNSListen, mode: n.mode}
+	r.s = n.resolver
+	return r
 }
 
 // upstreamControl marks the direct upstreams' queries as the links' are, so they
@@ -68,7 +74,7 @@ func (n *Network) OpenResolver(s netmap.Section, upstreams []netip.AddrPort) dat
 // from the leak guard. Mode lan leaves them to the OS's routing: bound,
 // they would reach nothing another VPN's routes cover.
 func (n *Network) upstreamControl() func(network, address string, c syscall.RawConn) error {
-	if !n.o.EgressInterface && (n.inWorker() || n.mode == domain.ModeLAN) {
+	if !n.o.EgressInterface && (n.inWorker() || n.mode == domain.ModeLAN || n.stack() != nil) {
 		return nil
 	}
 	return routetable.SocketControl()
@@ -191,9 +197,7 @@ func (n *Network) systemConfig(s netmap.Section, ipv6 bool) (dns.SystemConfig, b
 	if ipv6 {
 		c.Servers = append(c.Servers, s.Node.IPv6)
 	}
-	if netmap.CheckLabel(s.SpaceName) == nil {
-		c.Search = netmap.Zones(s.SpaceName)
-	}
+	c.Search = zonesOf(s)
 	if n.guard.supplemental {
 		if len(c.Search) == 0 {
 			return dns.SystemConfig{}, false
@@ -224,6 +228,13 @@ func (n *Network) systemConfig(s netmap.Section, ipv6 bool) (dns.SystemConfig, b
 		}
 	}
 	return c, true
+}
+
+func zonesOf(s netmap.Section) []string {
+	if netmap.CheckLabel(s.SpaceName) != nil {
+		return nil
+	}
+	return netmap.Zones(s.SpaceName)
 }
 
 // PointSystem points a device's OS resolver at the node's, or updates it. A

@@ -1,11 +1,13 @@
 package dns
 
 import (
+	"context"
 	"net"
 	"net/netip"
 	"slices"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -530,5 +532,24 @@ func TestDiscoveryOfDesignatedResolversFindsNone(t *testing.T) {
 	}
 	if got := append(f.domestic.names(), f.exit.names()...); len(got) != 0 {
 		t.Errorf("forwarded: %v", got)
+	}
+}
+
+// The direct upstream isn't on the overlay, so it is never asked by the node's own sockets.
+func TestSocketsOfTheNodesOwn(t *testing.T) {
+	var listened, dialed atomic.Int32
+	own := osNet(nil)
+	listen, dial := own.ListenPacket, own.Dial
+	own.ListenPacket = func(at netip.AddrPort) (net.PacketConn, error) { listened.Add(1); return listen(at) }
+	own.Dial = func(ctx context.Context, network, address string) (net.Conn, error) {
+		dialed.Add(1)
+		return dial(ctx, network, address)
+	}
+	f := newFixture(t, Options{Net: own})
+	if got := answers(f.ask(t, "udp", "a.direct.", dns.TypeA)); len(got) != 1 || listened.Load() != 1 || dialed.Load() != 0 {
+		t.Errorf("a direct name: %v, listened %d times, dialed %d", got, listened.Load(), dialed.Load())
+	}
+	if got := answers(f.ask(t, "tcp", "a.example.", dns.TypeA)); len(got) != 1 || dialed.Load() != 1 {
+		t.Errorf("a name asked at the exit node: %v, dialed %d times", got, dialed.Load())
 	}
 }
