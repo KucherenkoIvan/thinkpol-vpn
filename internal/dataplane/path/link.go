@@ -424,7 +424,11 @@ func (l *link) close(why string, err error) {
 		}
 		l.measuredLocked()
 		l.lmu.Unlock()
-		_ = l.tl.Close()
+		if s, ok := l.tl.(transport.Suspender); ok && l.leaving.Load() && why != machineSlept {
+			s.Suspend()
+		} else {
+			_ = l.tl.Close()
+		}
 		l.nb.remove(l, why)
 		defer l.node.linksChanged()
 		attrs := append([]any{"reason", why}, l.logAttrs(now)...)

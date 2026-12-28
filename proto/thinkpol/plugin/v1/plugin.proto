@@ -24,12 +24,13 @@ service TransportService {
   // says that the far end answered, and doesn't know the credential. A machine that joins
   // a space gives up after three of those in a row. Any other failure is tried again.
   //
-  // A call can end though nothing is wrong. The machine that dialed may close a link once
-  // nobody has sent anything for a few minutes, on a phone at rest for some seconds, and the
-  // call for it ends on both machines. The next packet opens a new link: a new call, with
-  // the same credential, at any time and many times a day. The user's first packets wait for
-  // it, and are lost after a few seconds. So be quick to open a link, and keep nothing in it
-  // that the next one needs.
+  // A call can end though nothing is wrong. The machine that dialed may suspend a link once
+  // nobody has sent anything for a few minutes, on a phone at rest for some seconds: both
+  // machines say so (LinkRequest's suspended) and end the call. The next packet opens a new
+  // link: a new call, with the same credential, at any time and many times a day. The user's
+  // first packets wait for it for as long as it may take, about 12 seconds and twice your
+  // wakeup limit, and are lost if it fails. So be quick to open a link, and keep nothing in
+  // it that the next one needs. A plugin can refuse (LinkResponse's may_suspend).
   rpc Link(stream LinkRequest) returns (stream LinkResponse);
 }
 
@@ -98,7 +99,7 @@ message ListenResponse {
 }
 
 // The first message has dial or accept and says which link the call is; all others
-// have packets.
+// have packets, but for the last one of a link that is suspended.
 message LinkRequest {
   oneof link {
     // Open a link to another machine.
@@ -112,6 +113,11 @@ message LinkRequest {
   // are encrypted and authenticated already. When you can't keep up, stop reading or
   // drop them: thinkpol copes with loss.
   repeated bytes packets = 3;
+
+  // The link is suspended: nobody has anything to say, and the next packet opens another.
+  // This is the last message, and thinkpol ends the call a second later. Leave the
+  // connection open until then, or the other machine's program may not hear of it.
+  bool suspended = 4;
 }
 
 message Dial {
@@ -133,4 +139,10 @@ message LinkResponse {
   // Packets that came from the other machine, each exactly as it was sent: up to
   // 256 KiB in one message. Send what you have, don't wait for more.
   repeated bytes packets = 1;
+
+  // Whether the link may be suspended, from now on until you say otherwise: false if it
+  // can't be now, true once it can again. Left out, nothing changes; at first it may. Only
+  // the machine that dialed goes by it. The link may be suspended while your word is on its
+  // way, and it is closed all the same when the machine sleeps or thinkpol stops.
+  optional bool may_suspend = 2;
 }

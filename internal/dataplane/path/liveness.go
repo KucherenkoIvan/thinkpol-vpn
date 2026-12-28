@@ -201,12 +201,17 @@ func notice(flags byte) *[]byte {
 // The notice lets the far end close at once instead of waiting for its
 // liveness rules.
 func (l *link) retire(why string) {
+	l.closeWithin(decide.CloseGrace, why)
+	l.sendNotice()
+}
+
+// closeWithin closes l d from now, if nothing does before.
+func (l *link) closeWithin(d time.Duration, why string) {
 	now := l.node.now()
 	l.lmu.Lock()
-	l.lv.Retire(now, why)
+	defer l.lmu.Unlock()
+	l.lv.CloseWithin(d, now, why)
 	l.armLocked(now)
-	l.lmu.Unlock()
-	l.sendNotice()
 }
 
 func (l *link) livenessAttrs(now int64) []any {

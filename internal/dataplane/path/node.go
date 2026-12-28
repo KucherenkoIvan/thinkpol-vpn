@@ -680,13 +680,12 @@ func (n *Node) handle(l *link, b *[]byte) {
 }
 
 func (l *link) farEndCloses(goodbye bool) {
-	why := "the far end closed it"
 	if goodbye && !l.dialed {
-		why = "the far end suspended it"
-		l.leave()
+		l.farEndSuspends()
+		return
 	}
 	l.nb.fails(l, FailureClosed)
-	l.close(why, nil)
+	l.close("the far end closed it", nil)
 }
 
 func (n *Node) deliver(src, via NodeID, b *[]byte) {

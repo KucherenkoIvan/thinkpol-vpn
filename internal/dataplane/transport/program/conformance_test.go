@@ -11,12 +11,15 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/memory"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/program"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/program/programtest"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/transporttest"
 	pluginv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/plugin/v1"
 )
@@ -58,6 +61,60 @@ func TestConformance(t *testing.T) {
 			{Jitter: time.Millisecond},
 			{CoverInterval: time.Second},
 		},
+	})
+}
+
+// hangsUp is a network whose listeners hang up on strangers, as a stream transport's do.
+type hangsUp struct {
+	*memory.Network
+	dialed sync.Map // links, by their address
+}
+
+func (n *hangsUp) Dialer() transport.Dialer { return n }
+
+func (n *hangsUp) Dial(ctx context.Context, endpoint string, cfg transport.DialConfig) (transport.Link, error) {
+	l, err := n.Network.Dial(ctx, endpoint, cfg)
+	if err == nil {
+		n.dialed.Store(l.LocalAddr(), l)
+	}
+	return l, err
+}
+
+func (n *hangsUp) Listen(ctx context.Context, cfg transport.ListenConfig, a transport.Admission) (transport.Listener, error) {
+	return n.Network.Listen(ctx, cfg, transport.Admission{Peers: a.Peers, Camouflage: n})
+}
+
+func (n *hangsUp) Datagram(_ []byte, from net.Addr) {
+	if l, ok := n.dialed.Load(from); ok {
+		_ = l.(transport.Link).Close()
+	}
+}
+
+func (n *hangsUp) Stream(net.Conn, []byte) {}
+
+// TestConformanceInProcess is the suite over a plugin of this process, whose links refuse to
+// be suspended when they are told to.
+func TestConformanceInProcess(t *testing.T) {
+	network := &hangsUp{Network: memory.NewNetwork(memory.Stream)}
+	dialing := &programtest.Plugin{Over: network}
+	listens, dials := attached(t, &programtest.Plugin{Over: network}), attached(t, dialing)
+	var last atomic.Int64
+	transporttest.Run(t, transporttest.Harness{
+		Listen: func(t *testing.T, address string, peers transport.Peers, camouflage transport.Camouflage) (transport.Listener, transporttest.Endpoint) {
+			if address == "" {
+				address = fmt.Sprint("listener ", last.Add(1))
+			}
+			l, err := listens.Listen(context.Background(), transport.ListenConfig{Address: address}, transport.Admission{Peers: peers, Camouflage: camouflage})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return l, transporttest.Endpoint{Address: address}
+		},
+		Dialer:         dials,
+		Transport:      dials,
+		KeepsTwo:       true,
+		HidesStrangers: true,
+		Refuse:         dialing.Refuse,
 	})
 }
 

@@ -89,6 +89,32 @@ type fabric struct {
 
 	// verdict, if set, is the health of from's n'th link to to (from 0).
 	verdict func(from, to string, n int) transport.Report
+
+	// wrap, if set, goes around every new link's end at a node.
+	wrap func(at string, l transport.Link) transport.Link
+}
+
+func (f *fabric) wrapped(at string, l transport.Link) transport.Link {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.wrap == nil {
+		return l
+	}
+	return f.wrap(at, l)
+}
+
+type wrappingListener struct {
+	transport.Listener
+	f  *fabric
+	at string
+}
+
+func (l wrappingListener) Accept(ctx context.Context) (transport.Link, transport.Identity, error) {
+	tl, peer, err := l.Listener.Accept(ctx)
+	if err == nil {
+		tl = l.f.wrapped(l.at, tl)
+	}
+	return tl, peer, err
 }
 
 type dialedLink struct {
@@ -165,7 +191,7 @@ func (f *fabric) add(names ...string) {
 		served := make(chan struct{})
 		go func() {
 			defer close(served)
-			_ = n.Serve(memory.Name, l)
+			_ = n.Serve(memory.Name, wrappingListener{l, f, name})
 		}()
 		f.t.Cleanup(func() {
 			_ = n.Close()
@@ -380,7 +406,7 @@ func (d silenceable) Dial(ctx context.Context, endpoint string, cfg transport.Di
 	n := len(d.f.dialed[key])
 	d.f.dialed[key] = append(d.f.dialed[key], dialedLink{l, time.Now()})
 	d.f.mu.Unlock()
-	return &silenceableLink{
+	return d.f.wrapped(d.from, &silenceableLink{
 		Link:  l,
 		out:   func(p []byte) bool { return d.f.isSilenced(key) || d.f.dropped(d.from, d.to, p) },
 		in:    func(p []byte) bool { return d.f.isSilenced(d.from+"<"+d.to) || d.f.dropped(d.to, d.from, p) },
@@ -391,7 +417,7 @@ func (d silenceable) Dial(ctx context.Context, endpoint string, cfg transport.Di
 			}
 			return d.f.verdict(d.from, d.to, n)
 		},
-	}, nil
+	}), nil
 }
 
 type silenceableLink struct {

@@ -58,6 +58,9 @@ type Harness struct {
 	// HidesStrangers says the transport deals with strangers itself: they never
 	// reach core's camouflage.
 	HidesStrangers bool
+	// Refuse, if set, has the transport refuse to have the Dialer's links suspended
+	// (transport.Suspender), or agree. What a link carries later comes behind that word.
+	Refuse func(refuse bool)
 	// InMemory: nothing the transport waits for is outside the process, so each
 	// test runs in a synctest bubble, on a fake clock.
 	InMemory bool
@@ -86,6 +89,7 @@ func Run(t *testing.T, h Harness) {
 		{"Revoked", testRevoked},
 		{"RevocationRacingDial", testRevocationRacingDial},
 		{"CloseLink", testCloseLink},
+		{"Suspension", testSuspension},
 		{"WriteUnblocksOnClose", testWriteUnblocksOnClose},
 		{"CloseListener", testCloseListener},
 		{"ListenerRestart", testListenerRestart},
@@ -881,6 +885,52 @@ func testCloseLink(t *testing.T, h Harness) {
 			t.Errorf("%s: second close: %v", name, err)
 		}
 	}
+}
+
+// testSuspension: a link that can't be suspended goes on as it is; one that is suspended
+// closes at both ends behind what it carried, and the same credential dials the next.
+func testSuspension(t *testing.T, h Harness) {
+	pl := h.peer()
+	e := newEnv(t, h, pl)
+	client, server := e.connect(pl)
+	near, ok := client.Link.(transport.Suspender)
+	if !ok {
+		t.Skip("the transport always agrees, and knows of no suspension")
+	}
+	if h.Refuse != nil {
+		for _, refuse := range []bool{true, false} {
+			h.Refuse(refuse)
+			for range 2 {
+				server.write([]byte("behind the word"))
+				client.expect([]byte("behind the word"))
+				client.write([]byte("on"))
+				server.expect([]byte("on"))
+				if near.MaySuspend() == refuse {
+					t.Fatalf("it refuses: %v; asked, it says the contrary", refuse)
+				}
+			}
+		}
+	}
+	if !near.MaySuspend() {
+		t.Skip("the transport refuses")
+	}
+	client.write([]byte("goodbye"))
+	near.Suspend()
+	server.expect([]byte("goodbye"))
+	server.Link.(transport.Suspender).Suspend()
+	for name, l := range map[string]*link{"client": client, "server": server} {
+		l.expectClosed(nil)
+		if err := l.WritePacket([]byte("x")); !errors.Is(err, net.ErrClosed) {
+			t.Errorf("%s: write after the suspension: %v, want net.ErrClosed", name, err)
+		}
+		l.Link.(transport.Suspender).Suspend()
+		if err := l.Close(); err != nil {
+			t.Errorf("%s: close after the suspension: %v", name, err)
+		}
+	}
+	client, server = e.connect(pl)
+	server.write([]byte("back"))
+	client.expect([]byte("back"))
 }
 
 func testCloseListener(t *testing.T, h Harness) {
