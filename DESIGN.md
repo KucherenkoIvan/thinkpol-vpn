@@ -94,7 +94,7 @@ Each package's `doc.go` holds its mechanism; this table is the way in.
 - **The agent's rules know no host.** `agent/domain` and `agent/application` import nothing that touches routes, the firewall, interfaces, DNS, the supervisor or the engine; `make lint` refuses it. Package `agent` binds their ports to `agent/adapters`: a node's in `agent.go`, a server's worker's in `servespace.go`.
 - **Processes are infrastructure.** `agent/supervisor`, `agent/worker`, their messages (`agent/ipc`) and `agent/service` start, isolate and install processes. They decide nothing about a node, so they stay outside the agent's layers.
 - **Domain outside the agent**: `netmap`, `lists` and `internal/dataplane/rules` are what a space and its members decide, not how a host does it, so the agent's domain may import them. thinkpol-admin imports the first two.
-- **Mobile**: everything under `dataplane`, `netmap`, `lists`, `linksettings` and `join` is pure Go; all of it except `tun`, `egress` and `firewall` builds for Android.
+- **Mobile**: everything under `dataplane`, `netmap`, `lists`, `linksettings` and `join` is pure Go; all of it except `tun`, `egress` and `firewall` builds for Android. `mobile/` is the agent as an Android app's library, a Go module of its own, so that gVisor's TCP/IP stack and gomobile are nobody else's dependencies.
 
 ## Open questions
 

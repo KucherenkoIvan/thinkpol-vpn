@@ -62,8 +62,9 @@ func startCore(t *testing.T) (*Core, fakeHolder, <-chan error) {
 		t.Fatal(err)
 	}
 	done := make(chan error, 1)
-	go func() { done <- c.Run() }()
-	t.Cleanup(c.Stop)
+	ended := make(chan struct{})
+	go func() { defer close(ended); done <- c.Run() }()
+	t.Cleanup(func() { c.Stop(); <-ended })
 	return c, h, done
 }
 

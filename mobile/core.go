@@ -44,6 +44,7 @@ type Holder interface {
 // Core is this process's node, or its joining.
 type Core struct {
 	dir, version string
+	logs         agent.Logs
 	holder       Holder
 	phone        *android.Phone
 	joining      atomic.Bool
@@ -57,6 +58,11 @@ func NewCore(dir, version string, h Holder) (*Core, error) {
 	c := &Core{dir: dir, version: version, holder: h}
 	c.ctx, c.stop = context.WithCancel(context.Background())
 	var err error
+	if c.logs, err = agent.NewLogs("info", os.Stderr); err != nil { // logcat
+		return nil, err
+	}
+	slog.SetDefault(c.logs.Logger)
+	grpckit.SetGRPCLogger(c.logs.Logger)
 	if c.phone, err = android.New(vpns{c}); err != nil {
 		return nil, err
 	}
@@ -69,25 +75,20 @@ func (c *Core) socket() string { return filepath.Join(c.dir, "api", "api.sock") 
 // Run runs the node, first joining a space if there is none yet, until Stop (nil), a member's
 // Quit (nil) or a failure. The process then ends: the holder starts another.
 func (c *Core) Run() error {
-	logs, err := agent.NewLogs("info", os.Stderr) // logcat
-	if err != nil {
-		return err
-	}
-	slog.SetDefault(logs.Logger)
-	grpckit.SetGRPCLogger(logs.Logger)
-	if err := c.run(logs); err != nil && !errors.Is(err, agent.ErrQuit) {
-		logs.Error("the core ends", "err", err)
+	defer func() { _ = c.api.Close() }()
+	if err := c.run(); err != nil && !errors.Is(err, agent.ErrQuit) {
+		c.logs.Error("the core ends", "err", err)
 		return err
 	}
 	return nil
 }
 
-func (c *Core) run(logs agent.Logs) error {
+func (c *Core) run() error {
 	cfg, err := c.config()
 	if err != nil {
 		return err
 	}
-	run := localapi.Run{Config: cfg, Logs: logs, Trace: &agent.CrashTrace{}, Version: c.version}
+	run := localapi.Run{Config: cfg, Logs: c.logs, Trace: &agent.CrashTrace{}, Version: c.version}
 	if agent.OutsideSpace(cfg) {
 		c.joining.Store(true)
 		if err := c.holder.TakeDown(); err != nil {
@@ -101,7 +102,7 @@ func (c *Core) run(logs agent.Logs) error {
 			return err
 		}
 	}
-	node, err := agent.Prepare(run.Config, logs, c.platform())
+	node, err := agent.Prepare(run.Config, c.logs, c.platform())
 	if err != nil {
 		return err
 	}
