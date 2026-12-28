@@ -91,6 +91,9 @@ func (p *Plugin) Link(stream grpc.BidiStreamingServer[pluginv1.LinkRequest, plug
 	buf := make([]byte, transport.MaxPacketSize)
 	for {
 		n, err := l.ReadPacket(buf)
+		if errors.Is(err, transport.ErrSuperseded) || errors.Is(err, transport.ErrRevoked) {
+			<-stream.Context().Done() // thinkpol closes it too, and knows why
+		}
 		if err != nil {
 			return err
 		}

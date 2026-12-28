@@ -358,10 +358,12 @@
 // or a round trip's time if that is longer, and after 2 s this end closes alone. Without the
 // answer it couldn't tell a lost goodbye from a closed datagram link, where another one opens
 // a link. That still happens when the answer is lost: the link reads the goodbye and closes
-// too, and the neighbor stays Suspended. While the machine rests ([Node.Rest]) it takes 16 s, just over the
-// 15.3 s after which the last of WireGuard's timers has fired; a link woken sooner after
-// its suspension than it had been kept is then kept twice as long, up to the 3 minutes. A
-// node with all links suspended runs no timer and sends nothing.
+// too, and the neighbor stays Suspended.
+//
+// While the machine rests ([Node.Rest]) it takes 16 s, just over the 15.3 s after which the
+// last of WireGuard's timers has fired; a link woken sooner after its suspension than it had
+// been kept is then kept twice as long, up to the 3 minutes. A node with all links suspended
+// runs no timer and sends nothing.
 //
 // A link's transport may refuse (transport.Suspender). The link then stays as it is, checks
 // and all, and the loop's next check, 2 s later, asks again. A machine that rests waits no
