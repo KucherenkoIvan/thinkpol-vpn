@@ -1,7 +1,6 @@
 package localapi
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"net"
@@ -9,6 +8,9 @@ import (
 
 	"github.com/Microsoft/go-winio"
 	"golang.org/x/sys/windows"
+
+	"github.com/KucherenkoIvan/thinkpol-vpn/apisocket"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/winhost"
 )
 
 const pipeBuffer = 64 << 10
@@ -17,59 +19,25 @@ const pipeBuffer = 64 << 10
 // with the first instance only: they are the pipe's, and every later instance is
 // opened under them.
 func Listen(path string, p Policy) (net.Listener, error) {
-	l, err := winio.ListenPipe(path, &winio.PipeConfig{SecurityDescriptor: pipeSDDL(p.Group), InputBufferSize: pipeBuffer, OutputBufferSize: pipeBuffer})
+	var members []string
+	if p.Members != nil {
+		var err error
+		if members, err = p.Members.Members(); err != nil {
+			return nil, err
+		}
+	}
+	l, err := winio.ListenPipe(path, &winio.PipeConfig{SecurityDescriptor: pipeSDDL(p.Group, members), InputBufferSize: pipeBuffer, OutputBufferSize: pipeBuffer})
 	if err != nil {
 		return nil, err
 	}
 	return newLimitListener(l, func() {}), nil
 }
 
-// dialSocket checks on every connection that an administrator or SYSTEM made the
-// pipe. The server may learn who the client is, not act as it.
-func dialSocket(ctx context.Context, path string) (net.Conn, error) {
-	conn, err := winio.DialPipeAccessImpLevel(ctx, path, pipeClientRights, winio.PipeImpLevelIdentification)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkPipeOwner(conn); err != nil {
-		_ = conn.Close()
-		return nil, err
-	}
-	return conn, nil
-}
-
-func checkPipeOwner(conn net.Conn) error {
-	h, err := pipeHandle(conn)
-	if err != nil {
-		return err
-	}
-	sd, err := windows.GetSecurityInfo(h, windows.SE_KERNEL_OBJECT, windows.OWNER_SECURITY_INFORMATION)
-	if err != nil {
-		return fmt.Errorf("reading the pipe's owner: %w", err)
-	}
-	owner, _, err := sd.Owner()
-	if err != nil {
-		return fmt.Errorf("reading the pipe's owner: %w", err)
-	}
-	if owner.String() != sidAdministrators {
-		return fmt.Errorf("the pipe is %s's, not the administrators': it isn't the thinkpol service's", owner)
-	}
-	return nil
-}
-
-func pipeHandle(conn net.Conn) (windows.Handle, error) {
-	c, ok := conn.(interface{ Fd() uintptr })
-	if !ok {
-		return 0, errors.New("not a named pipe connection")
-	}
-	return windows.Handle(c.Fd()), nil
-}
-
 // callerOf reads the token the client had when it connected. Only before the first
 // read: from then on a client that asked for dynamic tracking is whoever wrote the
 // bytes last read, and until then it is no one.
 func callerOf(conn net.Conn) (Caller, error) {
-	h, err := pipeHandle(conn)
+	h, err := apisocket.PipeHandle(conn)
 	if err != nil {
 		return Caller{}, err
 	}
@@ -143,5 +111,12 @@ func findGroup(name string) (string, error) {
 	return sid.String(), nil
 }
 
-// systemMembership is none: only the token's groups count.
+// systemMembership is none: systemMembers says more.
 func systemMembership() Membership { return nil }
+
+// localGroup has the name: that is what Windows is asked by.
+type localGroup string
+
+func (g localGroup) Members() ([]string, error) { return winhost.GroupMembers(string(g)) }
+
+func systemMembers(group string) Members { return localGroup(group) }

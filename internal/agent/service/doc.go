@@ -228,8 +228,10 @@
 // which reads nothing from it, asks the manager to start the service, answers "ok"
 // or why not, and ends ([RequestStart] is the other side). A service that runs is
 // an "ok"; one that is just ending can be too, and then stays down: start it
-// again. A server gets the socket as well. On Windows the group has the right to
-// start the service, not to stop it, and there is no socket; a member who starts
+// again. A server gets the socket as well. On Windows the group and each of its
+// members have the right to start the service, not to stop it, and there is no
+// socket. The members are those of the last install: somebody taken out of the group
+// since then can still start the service, and nothing else. A member who starts
 // it in the middle of an install can make that fail: install again.
 //
 // # Connect-on-boot and drop-ins
@@ -344,7 +346,20 @@
 // A device's crash trace is the process's standard error: Windows gives a
 // service none, so the agent opens the file itself ([RunByManager]). Install
 // adds the user who runs it to the group: an administrator who answered
-// another user's prompt names that user with -user.
+// another user's prompt names that user with -user. A second user of the machine
+// gets in by another install, which restarts the service.
+//
+// The desktop app installs the service and itself (-app and the flags with it, for
+// the app to give). It asks an administrator to run the thinkpol.exe that it came
+// with, from the folder where somebody unpacked it, and others may write there. So
+// every file that is installed, thinkpol.exe too, is checked as it was read, by the
+// hashes on the command line ([App]), and thinkpol.exe's libraries come from
+// System32 only. What others changed there before the app was opened runs as that
+// user and can give other hashes. The app loads libraries from its folder,
+// %ProgramFiles%\thinkpol\app, so an install removes there what its list doesn't
+// name. One that breaks off leaves files of two versions, and the next puts them
+// right. The machine's registry has the app for thinkpol:// links, and the Start
+// menu has it for every user.
 //
 // # Where it is proven
 //

@@ -35,3 +35,6 @@ func callerOf(conn net.Conn) (Caller, error) {
 }
 
 func id(n uint32) string { return strconv.FormatUint(uint64(n), 10) }
+
+// systemMembers is Windows', where a caller's groups are those of its last sign-in.
+func systemMembers(string) Members { return nil }
