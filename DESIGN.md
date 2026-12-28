@@ -82,6 +82,7 @@ Each package's `doc.go` holds its mechanism; this table is the way in.
 | [`keyfile`](keyfile/doc.go) | the key files: field names, typed values, reading and writing them |
 | [`linksettings`](linksettings/doc.go) | what the map says about a `udp` or `reality` link: sizes, checks, the overlay's MTU |
 | [`join`](join/doc.go) | joining by a link: its text, the sealed join request, the server's answers, the join code |
+| [`telemetry`](telemetry/doc.go) | what a node tells the admin app of its links and problems, sealed to it |
 | `proto` | the buf module; `gen/` is generated |
 | [`lab`](lab/doc.go), [lab/README.md](lab/README.md) | the lab |
 | [`lab/devicetest`](lab/devicetest/doc.go), [`lab/devicetest/safety`](lab/devicetest/safety/doc.go) | the device-test harness: what a run guarantees, how a plan is written, and its frozen safety core |
@@ -89,13 +90,13 @@ Each package's `doc.go` holds its mechanism; this table is the way in.
 ### Repository layout
 
 - **OS specifics** are per-OS files (`_linux.go`, `_darwin.go`, `_windows.go`) inside the package they belong to; there is no separate platform tree.
-- **What the map builder needs too** ([thinkpol-admin](https://github.com/KucherenkoIvan/thinkpol-admin), the control plane; `netmap`, `keyfile`, `lists`, `linksettings`, `join`) sits at the top, where another repository can import it; the rest is under `internal/`.
+- **What the map builder needs too** ([thinkpol-admin](https://github.com/KucherenkoIvan/thinkpol-admin), the control plane; `netmap`, `keyfile`, `lists`, `linksettings`, `join`, `telemetry`) sits at the top, where another repository can import it; the rest is under `internal/`.
 - **Lists** sit outside `dataplane` because both planes use them: built offline (`tpol-admin lists build`), distributed by `dataplane/blobs`, read by the rules.
 - **Dependency direction**: `dataplane` and what the map builder needs too import neither `agent` nor go-kernel. The planes meet only through the signed map: this repository never imports thinkpol-admin, but for the lab, which makes its maps with it (`lab/tools`).
 - **The agent's rules know no host.** `agent/domain` and `agent/application` import nothing that touches routes, the firewall, interfaces, DNS, the supervisor or the engine; `make lint` refuses it. Package `agent` binds their ports to `agent/adapters`: a node's in `agent.go`, a server's worker's in `servespace.go`.
 - **Processes are infrastructure.** `agent/supervisor`, `agent/worker`, `agent/gate`, their messages (`agent/ipc`) and `agent/service` start, isolate and install processes. They decide nothing about a node, so they stay outside the agent's layers.
 - **Domain outside the agent**: `netmap`, `lists` and `internal/dataplane/rules` are what a space and its members decide, not how a host does it, so the agent's domain may import them. thinkpol-admin imports the first two.
-- **Mobile**: everything under `dataplane`, `netmap`, `lists`, `linksettings` and `join` is pure Go; all of it except `tun`, `egress` and `firewall` builds for Android. `mobile/` is the agent as an Android app's library, a Go module of its own, so that gVisor's TCP/IP stack and gomobile are nobody else's dependencies.
+- **Mobile**: everything under `dataplane`, `netmap`, `lists`, `linksettings`, `join` and `telemetry` is pure Go; all of it except `tun`, `egress` and `firewall` builds for Android. `mobile/` is the agent as an Android app's library, a Go module of its own, so that gVisor's TCP/IP stack and gomobile are nobody else's dependencies.
 
 ## Open questions
 

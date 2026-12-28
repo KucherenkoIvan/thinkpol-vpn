@@ -140,11 +140,12 @@ type node struct {
 	*Service
 	addr netip.Addr
 	log  *logBuffer
+	stop func()
 }
 
 func overlay(n byte) netip.Addr { return netip.AddrFrom4([4]byte{100, 64, 0, n}) }
 
-var serverAnswers = []Answer{AnswerBlobs, AnswerMaps, AnswerNews}
+var serverAnswers = []Answer{AnswerBlobs, AnswerMaps, AnswerNews(func() []byte { return []byte("now") })}
 
 func startNode(t *testing.T, tn *blobstest.Net, n byte, store Store, limits Limits, wrap ...func(slog.Handler) slog.Handler) node {
 	t.Helper()
@@ -157,14 +158,14 @@ func startNode(t *testing.T, tn *blobstest.Net, n byte, store Store, limits Limi
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { defer close(done); s.Run(ctx) }()
+	stop := func() { cancel(); <-done }
 	t.Cleanup(func() {
-		cancel()
-		<-done
+		stop()
 		if t.Failed() {
 			t.Logf("log of %v:\n%s", overlay(n), logs)
 		}
 	})
-	return node{Service: s, addr: overlay(n), log: logs}
+	return node{Service: s, addr: overlay(n), log: logs, stop: stop}
 }
 
 // plan is a server's plan: it listens, and fetches from peers in order.

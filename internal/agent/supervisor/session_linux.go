@@ -106,8 +106,10 @@ func (sn *session) serve() error {
 			if sn.control.TrySend(ipc.Message{Kind: ipc.KindReport}) != nil {
 				sn.w.reported(nil)
 			}
-		case b := <-sn.w.problems:
-			_ = sn.control.TrySend(ipc.Message{Kind: ipc.KindProblems, Payload: b}) // told again soon
+		case <-sn.w.problemsChanged:
+			if err := sn.sendProblems(); err != nil {
+				return sn.stuck("the server's problems", err)
+			}
 		case err := <-sn.gone:
 			if errors.Is(err, io.EOF) {
 				// The worker has exited or is exiting: its own exit is the
@@ -151,6 +153,7 @@ func (sn *session) sendInitial() error {
 		{"what it kept", sn.sendKept},
 		{"config", sn.sendConfig},
 		{"programs", sn.sendPrograms},
+		{"the server's problems", sn.sendProblems},
 	} {
 		if err := step.send(); err != nil {
 			return sn.stuck(step.what, err)
@@ -288,6 +291,14 @@ func (sn *session) sendKept() error {
 		return nil
 	}
 	return sn.control.SendTimeout(ipc.Message{Kind: ipc.KindKept, Payload: b}, sn.sup.opts.StopTimeout)
+}
+
+func (sn *session) sendProblems() error {
+	b := sn.w.currentProblems()
+	if len(b) == 0 {
+		return nil
+	}
+	return sn.control.SendTimeout(ipc.Message{Kind: ipc.KindProblems, Payload: b}, sn.sup.opts.StopTimeout)
 }
 
 func (sn *session) sendConfig() error {

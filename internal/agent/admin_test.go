@@ -41,7 +41,7 @@ func TestAnAdminsDevice(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		ended := make(chan error, 1)
 		go func() {
-			ended <- b.node.WatchServers(ctx, []netmap.NodeID{s.a.ID, s.a.ID}, func(id netmap.NodeID, news blobs.ServerNews) error {
+			ended <- b.node.WatchServers(ctx, []netmap.NodeID{s.a.ID, s.a.ID}, false, func(id netmap.NodeID, news blobs.ServerNews) error {
 				if id != s.a.ID {
 					t.Errorf("news from %v", id)
 				}
@@ -99,11 +99,11 @@ func TestAnAdminsDevice(t *testing.T) {
 		if err := <-ended; !errors.Is(err, context.Canceled) {
 			t.Errorf("the watch ended with %v", err)
 		}
-		if err := b.node.WatchServers(b.ctx, []netmap.NodeID{s.a.ID, {9}}, nil); !errors.Is(err, domain.ErrUnknownNode) {
+		if err := b.node.WatchServers(b.ctx, []netmap.NodeID{s.a.ID, {9}}, false, nil); !errors.Is(err, domain.ErrUnknownNode) {
 			t.Errorf("a node that isn't in the map: %v", err)
 		}
 		gone := errors.New("the caller is gone")
-		if err := b.node.WatchServers(b.ctx, []netmap.NodeID{s.a.ID}, func(netmap.NodeID, blobs.ServerNews) error { return gone }); !errors.Is(err, gone) {
+		if err := b.node.WatchServers(b.ctx, []netmap.NodeID{s.a.ID}, false, func(netmap.NodeID, blobs.ServerNews) error { return gone }); !errors.Is(err, gone) {
 			t.Errorf("a caller that is gone: %v", err)
 		}
 	})

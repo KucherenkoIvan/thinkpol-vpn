@@ -20,7 +20,7 @@ const (
 	// A change is recorded tellAfter later, or up to tellWithin more at random, with
 	// whatever else has changed by then.
 	tellAfter  = 5 * time.Second
-	tellWithin = 15 * time.Second
+	tellWithin = 25 * time.Second
 	// lookEvery is how often a node looks for a problem that nothing announces.
 	lookEvery = 10 * time.Second
 )
@@ -149,7 +149,6 @@ func (p *report) tellWorker(ctx context.Context, own netmap.SpaceID, sup *superv
 	for ctx.Err() == nil {
 		var look <-chan time.Time
 		if problems, wanted := p.serverHealth(own); wanted {
-			// Even the same ones: the worker may be a new process.
 			if b, err := json.Marshal(problems); err == nil {
 				sup.TellProblems(own, b)
 			}

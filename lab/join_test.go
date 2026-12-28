@@ -114,6 +114,9 @@ func watchAsAdmin(ctx context.Context, server string) error {
 		for _, w := range news.GetWaiting() {
 			waiting = append(waiting, w.GetPlace()+"="+base64.StdEncoding.EncodeToString(w.GetSealed()))
 		}
+		for _, sealed := range news.GetRecords() {
+			fmt.Printf("record %s\n", base64.StdEncoding.EncodeToString(sealed))
+		}
 		fmt.Printf("map %d waiting [%s]\n", news.GetMapVersion(), strings.Join(waiting, " "))
 	}
 }

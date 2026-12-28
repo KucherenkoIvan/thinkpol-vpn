@@ -24,7 +24,8 @@
 //
 // A device holds the blobs its section names and passes none on. It answers the
 // question for a p2p link and, with ingress on, the one for the map ([Plan].KeepsMap is
-// off), and listens ([Plan].Listen) only while its map lets a peer in over p2p.
+// off), and listens ([Plan].Listen) only while its map lets a peer in over p2p, or wants
+// its telemetry.
 //
 // So each kind of question has an [Answer], and a node gives the service those for
 // the kinds it answers ([Options].Answers). Any other kind gets statusBadRequest.
@@ -91,6 +92,10 @@
 // of them together ([DefaultServeRate], 2 MiB/s); a client fetches one
 // blob at a time, one peer at a time.
 //
+// The records a server keeps are in memory only, at most 64 KiB and 15 minutes old
+// together, but for the newest. An asker takes at most that, one record of 64 KiB and the
+// places' requests in an answer.
+//
 // # Maps
 //
 // Nodes tell their neighbors the version of the map they run in every probe
@@ -145,11 +150,22 @@
 //
 // # A server's news
 //
-// The admin app wants to know which map each server runs and which machines wait
-// there to join (package join). Its device asks ([Service.WatchServer]):
+// The admin app wants to know which map each server runs, which machines wait
+// there to join (package join), and how the server does: its telemetry (package
+// telemetry). Its device asks ([Service.WatchServer]):
 //
-//	request:  "TPW" | version 1 | SHA-256 of the news the asker has [32], zeros for none | zeros
-//	response: statusOK | length [8] | map version [8] | for each place: its id [8], the sealed request [512]
+//	request:  "TPW" | version 1 | sum of the map version and places the asker has [16] | its newest record [16] | now [1] | zeros
+//	response: statusOK | length [8] | map version [8] | count [1] | for each place: its id [8], the sealed request [512]
+//	          | the record made for now: length [4] (0: none), sealed | for each record: length [4], sealed
+//
+// A record is all there is to say of the server at one moment, sealed to the app's key
+// before this package gets it ([Service.KeepRecord]): the newest is how things are, those
+// before it what happened. The answer has those newer than the asker's newest, or all if
+// that one isn't here: the asker was away for long, or the server restarted. A record is
+// known by its first 16 bytes, of a key drawn for it alone.
+//
+// While somebody looks, the device asks with now set, every 10 s, and is answered at once
+// with a record that has figures too. That one isn't kept.
 //
 // The server answers once its news differs from what the asker has, at once or
 // weeks later, and nothing goes over the connection meanwhile, not even TCP's
@@ -163,7 +179,7 @@
 //
 // An open question takes none of the transfers' places. A peer has at most two; one
 // more ends its oldest, which is likely one its asker lost. Any peer of the plan may
-// ask: only the admin app can open a join request.
+// ask: only the admin app can open a join request or a record.
 //
 // # P2P links
 //

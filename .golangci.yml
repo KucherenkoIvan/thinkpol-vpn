@@ -54,6 +54,7 @@ linters:
             - "**/linksettings/**"
             - "**/internal/shaping/**"
             - "**/join/**"
+            - "**/telemetry/**"
           deny:
             - pkg: github.com/KucherenkoIvan/thinkpol-vpn/internal/agent
               desc: the agent drives the data plane; the data plane, the map and the lists never import it
@@ -120,6 +121,7 @@ linters:
             - "**/linksettings/**"
             - "**/internal/shaping/**"
             - "**/join/**"
+            - "**/telemetry/**"
           deny:
             - pkg: github.com/KucherenkoIvan/go-kernel
               desc: the data plane, the map and the lists stay free of go-kernel
@@ -163,14 +165,24 @@ linters:
           deny:
             - pkg: github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/join
               desc: only join encodes or decodes links, requests and answers; use its types
-        # the admin app imports it
+        # what a node tells the admin app of itself
+        telemetry-schema-only-in-telemetry:
+          list-mode: lax
+          files:
+            - $all
+            - "!**/telemetry/**"
+          deny:
+            - pkg: github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/telemetry
+              desc: only telemetry encodes or decodes records; use its types
+        # the admin app imports them
         join-without-data-plane:
           list-mode: lax
           files:
             - "**/join/**"
+            - "**/telemetry/**"
           deny:
             - pkg: github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane
-              desc: join is shared with the admin app, which has no data plane
+              desc: these are shared with the admin app, which has no data plane
         # device-test plans are data: nothing but their own types and a
         # few standard packages, so no plan runs a command or reaches the
         # safety core (lab/devicetest/doc.go)

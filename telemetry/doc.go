@@ -12,5 +12,4 @@
 // one end's word.
 //
 //archcheck:ports-only tpol-admin imports it too
-//archcheck:domain-may-import what a node says of its links is in words of the map
 package telemetry

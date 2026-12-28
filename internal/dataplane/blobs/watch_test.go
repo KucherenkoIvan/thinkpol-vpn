@@ -2,7 +2,6 @@ package blobs
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/binary"
 	"errors"
 	"io"
@@ -22,6 +21,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/bubble"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/blobs/blobstest"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
+	"github.com/KucherenkoIvan/thinkpol-vpn/telemetry"
 )
 
 // waiting stands in for the engine's record of who waits.
@@ -55,6 +55,10 @@ type watcher struct {
 }
 
 func watchServer(t *testing.T, tn *blobstest.Net, n byte) *watcher {
+	return watchServerNow(t, tn, n, false)
+}
+
+func watchServerNow(t *testing.T, tn *blobstest.Net, n byte, looks bool) *watcher {
 	t.Helper()
 	w := &watcher{node: node{addr: overlay(n), log: &logBuffer{}}}
 	w.Service = NewOnNet(Options{Limits: fast}, Net{Listen: tn.Listen,
@@ -67,7 +71,7 @@ func watchServer(t *testing.T, tn *blobstest.Net, n byte) *watcher {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		w.WatchServer(ctx, netmap.NodeID{1}, func(n ServerNews) { w.news = append(w.news, n) })
+		w.WatchServer(ctx, netmap.NodeID{1}, looks, func(n ServerNews) { w.news = append(w.news, n) })
 	}()
 	t.Cleanup(func() { cancel(); <-done })
 	return w
@@ -141,7 +145,7 @@ func TestAServerThatCameBackIsAskedAtOnce(t *testing.T) {
 	})
 }
 
-func ask(t *testing.T, tn *blobstest.Net, from byte, have [32]byte) net.Conn {
+func ask(t *testing.T, tn *blobstest.Net, from byte, have newsHeld) net.Conn {
 	t.Helper()
 	c, err := tn.Dial(context.Background(), overlay(from), netip.AddrPortFrom(overlay(1), Port))
 	if err != nil {
@@ -177,7 +181,7 @@ func TestOpenQuestionsAreBoundedAndTakeNoTransfersPlace(t *testing.T) {
 		server.Update(p)
 		waitServing(t, tn, server, ref)
 
-		have := sha256.Sum256(ServerNews{}.encode())
+		have := ServerNews{}.held(newsHeld{})
 		first, second := ask(t, tn, 9, have), ask(t, tn, 9, have)
 		client := startNode(t, tn, 9, newMemStore(), fast)
 		client.Update(Plan{Want: []netmap.BlobRef{ref}, Local: []netip.Addr{client.addr}, Peers: []Peer{{ID: netmap.NodeID{1}, Addrs: []netip.Addr{overlay(1)}}}})
@@ -219,6 +223,8 @@ func TestOpenQuestionsAreBoundedAndTakeNoTransfersPlace(t *testing.T) {
 // A server that answers wrongly is asked ever more rarely.
 func TestAServerThatAnswersWronglyIsNotAskedOften(t *testing.T) {
 	news := ServerNews{MapVersion: 3, Waiting: map[netmap.NodeID]SealedRequest{{5}: {6}}}
+	longRecord := append(append(news.encode(), 0, 1, 0, 1), make([]byte, telemetry.MaxSealedSize+1)...)
+	noRecord, cutRecord := append(news.encode(), 0, 0, 0, 0), append(news.encode(), 0, 0, 0, 9, 1)
 	answer := func(size uint64, body []byte) []byte {
 		return append(binary.BigEndian.AppendUint64([]byte{byte(statusOK)}, size), body...)
 	}
@@ -232,6 +238,9 @@ func TestAServerThatAnswersWronglyIsNotAskedOften(t *testing.T) {
 		"not here":                      {[]byte{byte(statusNotHere)}, 0},
 		"no version":                    {answer(3, []byte{1, 2, 3}), 0},
 		"half a request":                {answer(100, make([]byte, 100)), 0},
+		"a record longer than one is":   {answer(uint64(len(longRecord)), longRecord), 0},
+		"a record of nothing":           {answer(uint64(len(noRecord)), noRecord), 0},
+		"a record cut short":            {answer(uint64(len(cutRecord)), cutRecord), 0},
 		"cut short":                     {answer(uint64(len(news.encode())), news.encode()[:40]), 0},
 		"more than a map has places":    {answer(uint64(maxNewsSize+waitingSize), make([]byte, maxNewsSize+waitingSize)), 0},
 	} {

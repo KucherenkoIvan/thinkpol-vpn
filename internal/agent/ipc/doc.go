@@ -33,7 +33,7 @@
 //	supervisor → worker  Program (JSON Program; a connection to it while it runs) after Ready and whenever a transport's program starts or ends
 //	supervisor → worker  Report  (empty) when the node's status is read; one at a time
 //	worker → supervisor  Report  (JSON, the agent's to read) after each Report
-//	supervisor → worker  Problems (JSON, the agent's to read) what is wrong with the server, every few seconds, to the node owner's space's alone and only if its map wants it told
+//	supervisor → worker  Problems (JSON, the agent's to read) after the first Programs and on change: what is wrong with the server, to the node owner's space's worker alone, if its map wants it told
 //	worker → supervisor  Map     (a sealed memfd attached) a newer map a peer handed over, for the supervisor to check
 //	worker → supervisor  P2P     (JSON P2P) an address learned from a peer that the worker wants to send to, or gives back
 //	supervisor → worker  P2P     (JSON P2P) after each it wants: granted, or why not

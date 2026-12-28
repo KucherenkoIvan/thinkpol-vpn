@@ -92,6 +92,11 @@ func (dp DataPlane) run(ctx context.Context) error {
 		Plane:       plane, View: plane,
 	}
 	c.TakeDefaults()
+	if dp.Blobs != nil {
+		ctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		go dp.report.keepTelemetry(ctx, dp.Blobs.KeepRecord, dp.Log)
+	}
 	return plane.Run(ctx, (*usecases.LoopCommands)(c))
 }
 

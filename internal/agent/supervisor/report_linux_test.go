@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"syscall"
 	"testing"
 	"time"
 
@@ -83,5 +84,61 @@ func TestAWorkerThatHoldsItsReportBlocksNobody(t *testing.T) {
 	}
 	if _, err := s.Report(netmap.NewSpaceID()); !errors.Is(err, supervisor.ErrNoReport) {
 		t.Errorf("a space without a worker: %v", err)
+	}
+}
+
+const envProblems = "SUPERVISOR_TEST_PROBLEMS" // the worker reports the problems it was told last
+
+func problemsServe(ctx context.Context, s worker.Session) error {
+	var told []byte
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case told = <-s.Problems:
+		case <-s.ReportAsked:
+			if err := s.Report(append([]byte("told "), told...)); err != nil {
+				return err
+			}
+		}
+	}
+}
+
+// A worker hears of the server's problems at each change, and a new process of it hears
+// of them though nobody says them again.
+func TestEachWorkerProcessIsToldTheServersProblems(t *testing.T) {
+	needsLab(t)
+	a := netmap.NewSpaceID()
+	s, err := supervisor.New(options([]string{envProblems + "=1"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	if err := s.SetSpaces([]supervisor.Space{{ID: a, Config: []byte("one")}}); err != nil {
+		t.Fatal(err)
+	}
+	hears := func(want string) {
+		t.Helper()
+		var got []byte
+		for begin := time.Now(); time.Since(begin) < 10*time.Second; {
+			if got, err = s.Report(a); err == nil && string(got) == "told "+want { // waits for the worker's answer itself
+				return
+			}
+		}
+		t.Fatalf("the worker was %q, %v; want %q", got, err, want)
+	}
+	pid := waitReady(t, s, a)[0].PID
+	hears("")
+	s.TellProblems(netmap.NewSpaceID(), []byte("another space's"))
+	for _, b := range []string{"one", "two"} {
+		s.TellProblems(a, []byte(b))
+		hears(b)
+	}
+	if err := syscall.Kill(pid, syscall.SIGKILL); err != nil {
+		t.Fatal(err)
+	}
+	hears("two")
+	if w, _ := info(s, a); w.PID == pid {
+		t.Error("it is the same process")
 	}
 }

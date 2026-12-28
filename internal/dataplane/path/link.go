@@ -663,12 +663,18 @@ func (l *link) countOut(size int, control bool) {
 	}
 }
 
+func (l *link) transportClosed(err error) {
+	if !errors.Is(err, transport.ErrSuperseded) { // by the far end's next link
+		l.nb.fails(l, FailureClosed)
+	}
+	l.close("the transport closed it", err)
+}
+
 // writeFailed reports whether the link is still open.
 func (l *link) writeFailed(size int, err error) bool {
 	switch {
 	case errors.Is(err, net.ErrClosed):
-		l.nb.fails(l, FailureClosed)
-		l.close("the transport closed it", err)
+		l.transportClosed(err)
 		return false
 	case errors.Is(err, transport.ErrPacketTooLong) || errors.Is(err, transport.ErrPacketSize):
 		l.node.counters.tooLarge.Add(1)
@@ -751,8 +757,7 @@ func (l *link) readLoop() {
 		if err != nil {
 			putBuf(b)
 			if errors.Is(err, net.ErrClosed) {
-				l.nb.fails(l, FailureClosed)
-				l.close("the transport closed it", err)
+				l.transportClosed(err)
 				return
 			}
 			l.node.counters.readFailed.Add(1)

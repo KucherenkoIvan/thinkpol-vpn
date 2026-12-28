@@ -186,3 +186,32 @@ func TestRoutesNeedRelay(t *testing.T) {
 		t.Errorf("relay on a node with tunnel on: %v", err)
 	}
 }
+
+func TestTheTelemetryKeyIsForNodesThatServe(t *testing.T) {
+	f := newFixture(t, 2, 1) // 0 entry, 1 exit, 2 device
+	h := Header{SpaceID: f.contents.SpaceID, Version: 1}
+	key := GenerateNodeKey().Public()
+	for i, ok := range []bool{true, true, false} {
+		s := &f.contents.Recipients[i].Section
+		s.TelemetryKey = key
+		if _, err := Build(f.signing, f.contents); (err == nil) != ok {
+			t.Errorf("recipient %d: %v", i, err)
+		}
+		pb := sectionToProto(s, &h)
+		if got, err := sectionFromProto(pb); err != nil || got.TelemetryKey != key {
+			t.Errorf("recipient %d reads %v, %v", i, got.TelemetryKey, err)
+		}
+		s.TelemetryKey = NodePublicKey{}
+		if pb := sectionToProto(s, &h); len(pb.TelemetryPublicKey) != 0 {
+			t.Errorf("recipient %d: no key is written as %v", i, pb.TelemetryPublicKey)
+		}
+	}
+	s := f.contents.Recipients[0].Section
+	for name, b := range map[string][]byte{"short": key[:31], "long": append(key[:], 1), "zeros": make([]byte, 32)} {
+		pb := sectionToProto(&s, &h)
+		pb.TelemetryPublicKey = b
+		if _, err := sectionFromProto(pb); err == nil {
+			t.Errorf("a key that is %s is accepted", name)
+		}
+	}
+}

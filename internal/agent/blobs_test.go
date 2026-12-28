@@ -26,7 +26,7 @@ var fastBlobs = blobs.Limits{RetryMin: 20 * time.Millisecond, RetryMax: 100 * ti
 	DialTimeout: time.Second, IdleTimeout: 2 * time.Second}
 
 // serverAnswers are what a server answers besides p2p links.
-var serverAnswers = []blobs.Answer{blobs.AnswerBlobs, blobs.AnswerMaps, blobs.AnswerNews}
+var serverAnswers = []blobs.Answer{blobs.AnswerBlobs, blobs.AnswerMaps, blobs.AnswerNews(func() []byte { return nil })}
 
 func blobService(tn *blobstest.Net, store blobs.Store, log *slog.Logger, answers ...blobs.Answer) *blobs.Service {
 	return blobs.NewOnNet(blobs.Options{Store: store, Log: log, Limits: fastBlobs, Answers: answers}, blobs.Net{Listen: tn.Listen, Dial: tn.Dial})

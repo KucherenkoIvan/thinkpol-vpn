@@ -81,7 +81,6 @@ func serveSpace(log *slog.Logger, base DataPlane) worker.Serve {
 		dp.NewUpstreams = ups.changed
 		// The space's own figures only.
 		dp.StatusAttrs = func() []any { return sharedAttrs(s, counters.Load()) }
-		go base.report.keepTelemetry(ctx, dp.Blobs.KeepRecord, log)
 		err = dp.run(ctx)
 		if bad := badConfig.Load(); bad != nil {
 			return *bad

@@ -82,5 +82,5 @@ func cutRecord(b []byte) (sealed, rest []byte, ok bool) {
 	if n > telemetry.MaxSealedSize || int(n) > len(b)-4 {
 		return nil, nil, false
 	}
-	return b[4 : 4+n], b[4+n:], true
+	return append([]byte(nil), b[4:4+n]...), b[4+n:], true // nil for none
 }

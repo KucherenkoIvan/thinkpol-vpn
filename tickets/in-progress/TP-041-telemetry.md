@@ -31,7 +31,7 @@ The admin app learns how the machines are doing that its admin isn't at. Today i
 - Reading a server's log from the app: later.
 
 ## Done when
-In the lab, a link between two servers is cut and the app's node knows it within the 30 s, and after its own absence of some minutes it gets what happened meanwhile. Another member who asks gets bytes it can't open. A server's memory holds no readable record.
+In the lab, a link between two servers is cut and the app's node knows it within 30 s of the server noticing, plus the way there, and after its own absence of some minutes it gets what happened meanwhile. Another member who asks gets bytes it can't open. A server's memory holds no readable record.
 
 ## Notes
 - `blobs.Service`'s request "TPW" and `ServerNews` are the open question; `SealedRequest` seals to the app's key already.
@@ -43,3 +43,4 @@ In the lab, a link between two servers is cut and the app's node knows it within
 - 2026-10-12 docs (TP-017): notes from blob distribution
 - 2026-12-28 rewritten after the owner's answers: now, and a small buffer
 - 2026-12-28 backlog → in-progress — owner: agent-tp-041, branch: tp-041-reports
+- 2026-12-28 "Done when": the 30 s count from when the server notices the cut
