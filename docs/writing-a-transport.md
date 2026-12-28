@@ -64,10 +64,12 @@ date. Use the code for nothing else.
 ## Links come and go
 
 thinkpol closes a link that works once nobody has sent anything for a while, and opens
-another when there is something to say. The machine that dials decides that: a phone does it
-with every link unless its owner turned that off, other machines with the links that the map
-says it of ([`suspend_idle_links`](design/configuration.md#configjson); the times are
-[in `path`](../internal/dataplane/path/doc.go), "Suspended links").
+another when there is something to say. The machine that dials decides that. What the map says
+of the link goes first. Else it closes every link if its own
+[`suspend_idle_links`](design/configuration.md#configjson) is on, as on phones, and the link
+to a device that may sleep, one with ingress off. A server's links to the others stay. The
+times are [in `path`](../internal/dataplane/path/doc.go), "Suspended
+links".
 
 - **Opening a link has to be cheap and quick.** It happens many times a day, at any time, and
   the user's first packets wait for it. After a few seconds they are lost.

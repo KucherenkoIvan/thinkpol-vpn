@@ -421,7 +421,7 @@ func (s stubWorkers) Report(space netmap.SpaceID) ([]byte, error) {
 // worker gives none that can be read.
 func TestAServersDataPlaneIsItsWorkersReport(t *testing.T) {
 	own, other := netmap.SpaceID{1}, netmap.SpaceID{2}
-	good := []byte(`{"MTU":1300,"Neighbors":[{"Up":true}]}`)
+	good := []byte(`{"MTU":1300,"Neighbors":[{"State":1}]}`)
 	for name, tc := range map[string]struct {
 		space  netmap.SpaceID
 		ready  bool

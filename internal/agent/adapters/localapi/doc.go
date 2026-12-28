@@ -401,7 +401,7 @@
 // bump. Counters' names (`data_plane.counters`) may come and go: a reader
 // takes a missing one as 0. A link's `diag` keys are its transport's:
 // renaming a built-in transport's key bumps it, adding one doesn't.
-// Version 8 renamed `route_scope` to `mode` and put `isolation` where `mode` was,
+// Version 9 replaced a neighbor's `up` and `suspended` with `state`; version 8 renamed `route_scope` to `mode` and put `isolation` where `mode` was,
 // renamed `relays` and `relays_up` to `entry_nodes` and `entry_nodes_up`, and the
 // problems `mode_mismatch` and `role_not_allowed` to `isolation_mismatch` and
 // `switch_not_allowed`; version 7 renamed `tunnel` to `connection`, `programs` to `plugins`,

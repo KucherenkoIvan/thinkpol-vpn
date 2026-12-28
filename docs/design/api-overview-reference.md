@@ -238,11 +238,11 @@ listeners:
   reality  routed 12, unauthenticated 3
 links:
   431756c42f1667bf  up 1h0m0s  rtt 31ms  reality
-  3c9da4619392d106  down       rtt -
+  3c9da4619392d106  no answer  rtt -
 dropped:            router.blocked 4
 ```
 
-A device that is off is `down` here and no health problem of the server's.
+A device that is off is `no answer` here and no health problem of the server's.
 
 Other lines appear when they apply:
 
@@ -263,7 +263,7 @@ Other lines appear when they apply:
 
 - the schema's own field names, snake_case, the same as the local API's `Status`, so the tray reading the API and a script reading the CLI see the same names;
 - every field present: an unset one as its zero value, or `null` for a message (`data_plane` while the data plane is down, `uplink` on a device, a peer's `last_handshake` before the first, a neighbor's `up_since` while it is down; a link's `diag` is `{}` on a transport that shows nothing, and `reality`'s has no `resent_share` before its first judged window or where the OS gives no counters);
-- `schema_version` (7: 7 gave fields the glossary's words, such as `tunnel` to `connection` and `programs` to `plugins`, 6 renamed `rule_preset` and `rule_preset_unavailable` to `split_tunnel` and `split_tunnel_unavailable`, with new values, 5 replaced a neighbor's `redials_tried`, `redials_moved` and `redials_kept` with `redials`, 4 renamed `connection` to `tunnel`, with new values), the CLI's own, in every document whatever the service sent: bumped when a field is removed or renamed or changes type or meaning, not when one is added; a link's `diag` keys are its transport's, and renaming a built-in transport's key bumps it. Enumerated values (enums, health problems) may grow without a bump, and counters come and go (a missing one is 0). With a service older than the CLI, a field the service never sends reads as its zero value under the CLI's version;
+- `schema_version` (9: 9 replaced a neighbor's `up` and `suspended` with `state`, 7 gave fields the glossary's words, such as `tunnel` to `connection` and `programs` to `plugins`, 6 renamed `rule_preset` and `rule_preset_unavailable` to `split_tunnel` and `split_tunnel_unavailable`, with new values, 5 replaced a neighbor's `redials_tried`, `redials_moved` and `redials_kept` with `redials`, 4 renamed `connection` to `tunnel`, with new values), the CLI's own, in every document whatever the service sent: bumped when a field is removed or renamed or changes type or meaning, not when one is added; a link's `diag` keys are its transport's, and renaming a built-in transport's key bumps it. Enumerated values (enums, health problems) may grow without a bump, and counters come and go (a missing one is 0). With a service older than the CLI, a field the service never sends reads as its zero value under the CLI's version;
 - enum values in lower snake_case without their type's prefix, as the text view spells them (`running`, `ok`, `device`; the zero value is `unspecified`); otherwise protojson's value spelling: 64-bit integers as strings, timestamps in RFC 3339 UTC, durations as seconds with 0, 3, 6 or 9 fractional digits, as protojson writes them (`"3s"`, `"3.200s"`, `"0.027600s"`); an enum value the CLI's schema doesn't know (a newer service's) is `unknown`, as in the text view;
 - two-space indent, the same bytes for the same state; with `-watch`, one compact object per line (NDJSON), for line readers.
 
@@ -355,7 +355,7 @@ Other lines appear when they apply:
   "mode": "tunnel",
   "reach": { "entry_nodes_up": 1, "entry_nodes": 1, "via": "relay-1" },
   "data_plane_error": "",
-  "schema_version": 8
+  "schema_version": 9
 }
 ```
 
@@ -454,11 +454,11 @@ Writes a JSON snapshot of the node's state and of what it changed on the host. I
 |---|---|---|
 | `-o` | `-` | write to this file, mode 0600, written beside it and renamed over it; `-` (or empty) prints it |
 
-The JSON is part of the v1 contract, at `schema_version` 7 (above), in the same convention as `status -json` (above): the schema's snake_case names, every field present, an unset one as its zero value or null, the same bytes for the same state; its `status` is the service's, and the top-level `schema_version` is the CLI's, as in `status -json`. A part the agent couldn't read has only `unreadable` set. Root and the service's user get everything. The group gets `host_parts: false`, with the routes, policy rules, guard, kill switch and DNS marked unreadable. The group's snapshot, abridged:
+The JSON is part of the v1 contract, at `schema_version` 9 (above), in the same convention as `status -json` (above): the schema's snake_case names, every field present, an unset one as its zero value or null, the same bytes for the same state; its `status` is the service's, and the top-level `schema_version` is the CLI's, as in `status -json`. A part the agent couldn't read has only `unreadable` set. Root and the service's user get everything. The group gets `host_parts: false`, with the routes, policy rules, guard, kill switch and DNS marked unreadable. The group's snapshot, abridged:
 
 ```json
 {
-  "schema_version": 8,
+  "schema_version": 9,
   "taken_at": "2026-10-28T11:50:23.009313333Z",
   "os": "linux",
   "agent_version": "dev",
@@ -838,4 +838,4 @@ Nothing in it is a public address, a key or a secret. Nodes and spaces are opaqu
 
 ### `Diagnostics`
 
-`schema_version` (7, the service's; `diag`'s JSON says the CLI's), `taken_at`, `os`, `agent_version`, `host_parts`, `status`, `tun`, `last_apply`, `routes`, `policy_rules`, `guard`, `kill_switch`, `dns`, `service_drop_ins`, `service` (Windows: what its service manager has of the service), `last_run`. `routes`, `policy_rules`, `guard`, `kill_switch` and `dns` are host parts: root's only, because they name public addresses (`kill_switch` gives its sets' sizes, not their entries); `last_run` is root's too. The schema version is bumped when a field is removed or renamed or changes type or meaning. An added field doesn't bump it.
+`schema_version` (9, the service's; `diag`'s JSON says the CLI's), `taken_at`, `os`, `agent_version`, `host_parts`, `status`, `tun`, `last_apply`, `routes`, `policy_rules`, `guard`, `kill_switch`, `dns`, `service_drop_ins`, `service` (Windows: what its service manager has of the service), `last_run`. `routes`, `policy_rules`, `guard`, `kill_switch` and `dns` are host parts: root's only, because they name public addresses (`kill_switch` gives its sets' sizes, not their entries); `last_run` is root's too. The schema version is bumped when a field is removed or renamed or changes type or meaning. An added field doesn't bump it.
