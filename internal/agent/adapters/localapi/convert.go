@@ -99,17 +99,17 @@ func statusProto(st agent.Status, version string) *localapiv1.Status {
 	return sanitized(out)
 }
 
-var joinStates = map[agent.JoinState]localapiv1.JoinState{
-	agent.JoinConnecting: localapiv1.JoinState_JOIN_STATE_CONNECTING,
-	agent.JoinWaiting:    localapiv1.JoinState_JOIN_STATE_WAITING,
-	agent.JoinApproved:   localapiv1.JoinState_JOIN_STATE_APPROVED,
-	agent.JoinJoined:     localapiv1.JoinState_JOIN_STATE_JOINED,
-	agent.JoinUsed:       localapiv1.JoinState_JOIN_STATE_USED,
-	agent.JoinDeclined:   localapiv1.JoinState_JOIN_STATE_DECLINED,
-	agent.JoinEnded:      localapiv1.JoinState_JOIN_STATE_ENDED,
+var joinStates = map[domain.JoinState]localapiv1.JoinState{
+	domain.JoinConnecting: localapiv1.JoinState_JOIN_STATE_CONNECTING,
+	domain.JoinWaiting:    localapiv1.JoinState_JOIN_STATE_WAITING,
+	domain.JoinApproved:   localapiv1.JoinState_JOIN_STATE_APPROVED,
+	domain.JoinJoined:     localapiv1.JoinState_JOIN_STATE_JOINED,
+	domain.JoinUsed:       localapiv1.JoinState_JOIN_STATE_USED,
+	domain.JoinDeclined:   localapiv1.JoinState_JOIN_STATE_DECLINED,
+	domain.JoinEnded:      localapiv1.JoinState_JOIN_STATE_ENDED,
 }
 
-func joinProgressProto(p agent.JoinProgress) *localapiv1.JoinProgress {
+func joinProgressProto(p domain.JoinProgress) *localapiv1.JoinProgress {
 	return &localapiv1.JoinProgress{State: joinStates[p.State], JoinCode: p.JoinCode, Until: timestamp(p.Until)}
 }
 
@@ -279,13 +279,13 @@ var addressActions = map[netmap.Action]localapiv1.AddressAction{
 
 func addressRules(in []*localapiv1.AddressRule) ([]netmap.Rule, error) {
 	if len(in) > rules.MaxLocalRules {
-		return nil, ErrBadAddressRule
+		return nil, &Refusal{Code: BadAddressRule}
 	}
 	var out []netmap.Rule
 	for _, r := range in {
 		p, err := parsePrefix(r.GetPrefix())
 		if err != nil {
-			return nil, ErrBadAddressRule
+			return nil, &Refusal{Code: BadAddressRule}
 		}
 		rule := netmap.Rule{Match: netmap.Match{Kind: netmap.MatchCIDR, Prefix: p}}
 		for a, v := range addressActions {
@@ -294,7 +294,7 @@ func addressRules(in []*localapiv1.AddressRule) ([]netmap.Rule, error) {
 			}
 		}
 		if rule.Action == (netmap.Action{}) {
-			return nil, ErrBadAddressRule
+			return nil, &Refusal{Code: BadAddressRule}
 		}
 		out = append(out, rule)
 	}
@@ -314,35 +314,35 @@ func parsePrefix(s string) (netip.Prefix, error) {
 	return m.Prefix, err
 }
 
-func ConnectionStateOf(t localapiv1.ConnectionState) agent.ConnectionState {
+func ConnectionStateOf(t localapiv1.ConnectionState) domain.ConnectionState {
 	switch t {
 	case localapiv1.ConnectionState_CONNECTION_STATE_STARTING:
-		return agent.ConnectionStarting
+		return domain.ConnectionStarting
 	case localapiv1.ConnectionState_CONNECTION_STATE_RUNNING:
-		return agent.ConnectionRunning
+		return domain.ConnectionRunning
 	case localapiv1.ConnectionState_CONNECTION_STATE_SERVING:
-		return agent.ConnectionServing
+		return domain.ConnectionServing
 	case localapiv1.ConnectionState_CONNECTION_STATE_RETRYING:
-		return agent.ConnectionRetrying
+		return domain.ConnectionRetrying
 	case localapiv1.ConnectionState_CONNECTION_STATE_REMOVED:
-		return agent.ConnectionRemoved
+		return domain.ConnectionRemoved
 	}
-	return agent.ConnectionStopped
+	return domain.ConnectionStopped
 }
 
-func connectionStateProto(t agent.ConnectionState) localapiv1.ConnectionState {
+func connectionStateProto(t domain.ConnectionState) localapiv1.ConnectionState {
 	switch t {
-	case agent.ConnectionStopped:
+	case domain.ConnectionStopped:
 		return localapiv1.ConnectionState_CONNECTION_STATE_STOPPED
-	case agent.ConnectionStarting:
+	case domain.ConnectionStarting:
 		return localapiv1.ConnectionState_CONNECTION_STATE_STARTING
-	case agent.ConnectionRunning:
+	case domain.ConnectionRunning:
 		return localapiv1.ConnectionState_CONNECTION_STATE_RUNNING
-	case agent.ConnectionServing:
+	case domain.ConnectionServing:
 		return localapiv1.ConnectionState_CONNECTION_STATE_SERVING
-	case agent.ConnectionRetrying:
+	case domain.ConnectionRetrying:
 		return localapiv1.ConnectionState_CONNECTION_STATE_RETRYING
-	case agent.ConnectionRemoved:
+	case domain.ConnectionRemoved:
 		return localapiv1.ConnectionState_CONNECTION_STATE_REMOVED
 	}
 	return localapiv1.ConnectionState_CONNECTION_STATE_UNSPECIFIED

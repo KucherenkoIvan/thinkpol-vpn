@@ -129,7 +129,7 @@ func TestAnOverlayScopeDeviceRoutesTheOtherNodesAlone(t *testing.T) {
 			choose(t, *c, domain.Choices{KillSwitch: new(true)})
 		}}
 		b := startDevice(t, s, reg, true, storedOn, withKillSwitch(host, nil), withSplitTunnel(rules.SplitTunnelOff), lan.opt())
-		b.tunnel(t, ConnectionRunning)
+		b.tunnel(t, domain.ConnectionRunning)
 		a4, a6 := overlay(1)
 		b4, b6 := overlay(2)
 		b.ping(t, b4, a4)
@@ -206,7 +206,7 @@ func TestAnOverlayScopeDeviceRoutesTheOtherNodesAlone(t *testing.T) {
 // route anything: none of their problems is the device's. With all
 // routes they are.
 func TestAnOverlayScopeRaisesNoProblemOfTheRules(t *testing.T) {
-	st := Status{Connection: ConnectionRunning, DataPlane: &dataplane.Status{},
+	st := Status{Connection: domain.ConnectionRunning, DataPlane: &dataplane.Status{},
 		SplitTunnel: "off", SplitTunnelUnavailable: true, RulesIncomplete: true, DefaultExitNodeUnanswered: true}
 	rulesProblems := []Problem{ProblemExitNodeNoHandshake, ProblemSplitTunnelUnavailable, ProblemSplitTunnelNotEnforced, ProblemSplitTunnelIncomplete}
 	st.Mode = domain.ModeTunnel
@@ -253,7 +253,7 @@ func TestAnOverlayScopeDevicePublishesTheSpacesResolverAlone(t *testing.T) {
 		if err := b.node.Connect(context.Background()); err != nil {
 			t.Fatalf("Connect with the resolver not published yet: %v", err)
 		}
-		if st := b.tunnel(t, ConnectionRunning); st.Names.Unprotected || !slices.Contains(st.Health().Problems, ProblemSpaceNames) {
+		if st := b.tunnel(t, domain.ConnectionRunning); st.Names.Unprotected || !slices.Contains(st.Health().Problems, ProblemSpaceNames) {
 			t.Errorf("not published yet: status %+v, health %+v", st, st.Health())
 		}
 		soon(t, func() bool { n, _ := sys.counts(); return n == 1 })

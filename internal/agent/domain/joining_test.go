@@ -103,8 +103,8 @@ func TestJoinRefusals(t *testing.T) {
 		transports []string
 		want       error
 	}{
-		"no link":                   {domain.JoinRequest{Link: "https://example.net/", LAN: true}, udp, join.ErrLink},
-		"both off":                  {domain.JoinRequest{Link: link, KillSwitch: true}, udp, join.ErrNothingAsked},
+		"no link":                   {domain.JoinRequest{Link: "https://example.net/", LAN: true}, udp, domain.ErrBadLink},
+		"both off":                  {domain.JoinRequest{Link: link, KillSwitch: true}, udp, domain.ErrNothingAsked},
 		"no name":                   {domain.JoinRequest{Link: link, LAN: true, Name: "Ann's laptop"}, udp, domain.ErrBadJoinName},
 		"a transport not listed":    {domain.JoinRequest{Link: link, LAN: true}, []string{linksettings.Reality}, domain.ErrConfigDiffers},
 		"no transport listed":       {domain.JoinRequest{Link: link, LAN: true}, []string{}, domain.ErrConfigDiffers},

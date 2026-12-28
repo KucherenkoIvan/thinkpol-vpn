@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/firewall"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/netcfg"
@@ -59,7 +60,7 @@ func (h *hostReader) read(_ context.Context, presence agent.AgentPresence) (agen
 			Rules: []routetable.GuardRuleReport{{Text: "block return out quick all"}},
 			PF:    &firewall.KillSwitchPFReport{Enabled: true, Reference: ref}},
 		DNS:     dns.HostReport{Sources: []dns.HostSource{{Name: "scutil --dns", Present: true}}},
-		LastRun: agent.LastRun{Trace: "panic: boom\n"},
+		LastRun: domain.LastRun{Trace: "panic: boom\n"},
 	}, nil
 }
 
@@ -253,7 +254,7 @@ func TestAnAgentThatDoesntAnswerStillLeavesTheHostsSnapshot(t *testing.T) {
 			var waiting lockedBuffer
 			start := time.Now()
 			d, err := DiagnoseOrReadHost(context.Background(), row.socket, 300*time.Millisecond, h.read, testVersion, &waiting)
-			if !errors.Is(err, ErrServiceNotAnswering) || errors.Is(err, ErrServiceRestarted) || d == nil || !strings.Contains(err.Error(), "the thinkpol service is not answering") {
+			if RefusalIn(err).Code != ServiceNotAnswering || d == nil {
 				t.Fatalf("%v, %v", d, err)
 			}
 			if took := time.Since(start); took > 15*time.Second {
@@ -331,7 +332,7 @@ func TestAnAgentThatComesUpDuringTheReadIsSaid(t *testing.T) {
 				return h.read(ctx, p)
 			}
 			d, err := DiagnoseOrReadHost(context.Background(), at, 300*time.Millisecond, read, testVersion, nil)
-			if !errors.Is(err, ErrServiceRestarted) || errors.Is(err, ErrServiceNotAnswering) || d == nil {
+			if RefusalIn(err).Code != ServiceRestarted || d == nil {
 				t.Fatalf("%v, %v", d, err)
 			}
 			if got := h.presences(); !slices.Equal(got, []agent.AgentPresence{row.was}) {
@@ -351,12 +352,12 @@ func TestAnAgentThatComesUpDuringTheReadIsSaid(t *testing.T) {
 func TestNoSnapshotWhenTheHostCantBeRead(t *testing.T) {
 	h := &hostReader{err: agent.ErrDiagNeedsRoot}
 	d, err := DiagnoseOrReadHost(context.Background(), filepath.Join(shortTempDir(t), "none.sock"), time.Minute, h.read, testVersion, nil)
-	if d != nil || !errors.Is(err, agent.ErrDiagNeedsRoot) || errors.Is(err, ErrServiceNotAnswering) {
+	if d != nil || !errors.Is(err, agent.ErrDiagNeedsRoot) || RefusalIn(err).Code == ServiceNotAnswering {
 		t.Fatalf("no agent: %v, %v", d, err)
 	}
 	drops := listenSilent(t, func(c net.Conn) { _ = c.Close() })
 	d, err = DiagnoseOrReadHost(context.Background(), drops, time.Minute, h.read, testVersion, nil)
-	if d != nil || !errors.Is(err, agent.ErrDiagNeedsRoot) || !errors.Is(err, ErrServiceNotAnswering) {
+	if d != nil || !errors.Is(err, agent.ErrDiagNeedsRoot) || RefusalIn(err).Code != ServiceNotAnswering {
 		t.Fatalf("an agent not answering: %v, %v", d, err)
 	}
 }
@@ -367,7 +368,7 @@ func TestARefusalOrTheCallersCancelReadsNoHost(t *testing.T) {
 	h := &hostReader{}
 	if os.Geteuid() != 0 {
 		denied := serve(t, Policy{Service: strconv.Itoa(os.Geteuid() + 1)})
-		if d, err := DiagnoseOrReadHost(context.Background(), denied.socket, time.Minute, h.read, testVersion, nil); d != nil || !errors.Is(err, ErrPermissionDenied) {
+		if d, err := DiagnoseOrReadHost(context.Background(), denied.socket, time.Minute, h.read, testVersion, nil); d != nil || RefusalIn(err).Code != PermissionDenied {
 			t.Fatalf("refused: %v, %v", d, err)
 		}
 	}
@@ -383,7 +384,7 @@ func TestARefusalOrTheCallersCancelReadsNoHost(t *testing.T) {
 	hangs := listenSilent(t, func(c net.Conn) { mu.Lock(); held = append(held, c); mu.Unlock() })
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
-	if d, err := DiagnoseOrReadHost(ctx, hangs, time.Minute, h.read, testVersion, nil); d != nil || err == nil || errors.Is(err, ErrServiceNotAnswering) {
+	if d, err := DiagnoseOrReadHost(ctx, hangs, time.Minute, h.read, testVersion, nil); d != nil || err == nil || RefusalIn(err).Code == ServiceNotAnswering {
 		t.Fatalf("the caller gave up: %v, %v", d, err)
 	}
 	if got := h.presences(); len(got) != 0 {

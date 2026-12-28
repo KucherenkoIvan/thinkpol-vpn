@@ -10,7 +10,7 @@ import (
 	"syscall"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/localapi"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/localapi"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/service"
 )
 
@@ -46,7 +46,8 @@ func runServiceUpdate(_ context.Context, e env, args []string) error {
 	ctx, stop := updateSignals(e)
 	defer stop()
 	readAgent := func(ctx context.Context) (service.AgentState, error) {
-		return localapi.ReadAgentState(ctx, agent.DefaultAPISocket())
+		st, err := localapi.ReadAgentState(ctx, agent.DefaultAPISocket())
+		return st, said(err)
 	}
 	up, err := service.HostUpdater(e.stdout, readAgent, *wait)
 	if err != nil {

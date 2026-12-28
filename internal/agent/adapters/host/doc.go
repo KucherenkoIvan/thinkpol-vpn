@@ -28,7 +28,7 @@
 // lets them expire; a lab node may shorten the tick,
 // [Device.KillSwitchReapply], and the
 // expiry becomes three ticks, 30 s by default). Only its two toggles return a failure to put it
-// (usecases.KillSwitchNotEnforcedError; the toggle stays).
+// (domain.KillSwitchNotEnforcedError; the toggle stays).
 //
 // The node returning leaves the kill switch that holds, narrowed as without a data plane,
 // and warns so whenever rules are in place, an apply that put them

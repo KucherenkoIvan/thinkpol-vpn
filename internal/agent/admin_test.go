@@ -15,6 +15,8 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/blobs/blobstest"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
+
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 )
 
 // What the admin app does on its device: it hands in a map and hears from the
@@ -67,12 +69,12 @@ func TestAnAdminsDevice(t *testing.T) {
 				t.Fatalf("handing in version 2: %d, %v", v, err)
 			}
 		}
-		if _, err := b.node.HandInMap(s.build(t, 2)); !errors.Is(err, netmap.ErrNotNewer) {
+		if _, err := b.node.HandInMap(s.build(t, 2)); !errors.Is(err, domain.ErrMapNotNewer) {
 			t.Errorf("another map of version 2: %v", err)
 		}
 		for name, env := range map[string][]byte{"another space's": newTestSpace(t).build(t, 3), "rubbish": []byte("rubbish"),
 			"one this release doesn't read": s.buildNewerReader(t, 3, s.b)} {
-			if _, err := b.node.HandInMap(env); !errors.Is(err, ErrMapRefused) {
+			if _, err := b.node.HandInMap(env); !errors.Is(err, domain.ErrMapRefused) {
 				t.Errorf("%s: %v", name, err)
 			}
 		}
@@ -97,7 +99,7 @@ func TestAnAdminsDevice(t *testing.T) {
 		if err := <-ended; !errors.Is(err, context.Canceled) {
 			t.Errorf("the watch ended with %v", err)
 		}
-		if err := b.node.WatchServers(b.ctx, []netmap.NodeID{s.a.ID, {9}}, nil); !errors.Is(err, ErrUnknownNode) {
+		if err := b.node.WatchServers(b.ctx, []netmap.NodeID{s.a.ID, {9}}, nil); !errors.Is(err, domain.ErrUnknownNode) {
 			t.Errorf("a node that isn't in the map: %v", err)
 		}
 		gone := errors.New("the caller is gone")

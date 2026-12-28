@@ -450,7 +450,7 @@ func KillSwitchText(k *localapiv1.KillSwitch) string {
 		s += ", local network off"
 	}
 	switch {
-	case k.GetError() == string(agent.KillSwitchNotApplied):
+	case k.GetError() == string(domain.KillSwitchNotApplied):
 		s += " (not applied yet)"
 	case !k.GetEnforced():
 		s += " (not enforced: " + k.GetError() + ", retrying)"

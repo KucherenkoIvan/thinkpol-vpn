@@ -3,7 +3,7 @@ package main
 import (
 	"context"
 
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/localapi"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/localapi"
 )
 
 func init() {

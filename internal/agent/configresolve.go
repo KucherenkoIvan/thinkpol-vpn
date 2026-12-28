@@ -199,7 +199,7 @@ func configureTransports(c FileConfig) (map[string]json.RawMessage, error) {
 
 func (r resolvedConfig) applyTo(cfg *Config) error {
 	cfg.Isolation = supervisor.Isolation(r.Isolation)
-	cfg.Allowed = Allowed{Transports: slices.Sorted(maps.Keys(r.options)), Ingress: r.Ingress != nil, Relay: r.Relay != nil, Egress: r.Egress != nil}
+	cfg.Allowed = domain.Allowed{Transports: slices.Sorted(maps.Keys(r.options)), Ingress: r.Ingress != nil, Relay: r.Relay != nil, Egress: r.Egress != nil}
 	var upstreams, allowed []string
 	if e := r.Egress; e != nil {
 		allowed, cfg.EgressInterface = e.PrivatePrefixes, e.Interface

@@ -6,7 +6,7 @@ import (
 	"fmt"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/localapi"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/localapi"
 )
 
 func init() {
@@ -41,7 +41,7 @@ func runDiag(ctx context.Context, e env, args []string) error {
 	if werr != nil && err != nil {
 		// The snapshot didn't get out: that decides the exit code (1), so
 		// the agent's silence is only told, not wrapped.
-		return fmt.Errorf("%w (and %v)", werr, err)
+		return fmt.Errorf("%w (and %v)", werr, said(err))
 	}
 	return errors.Join(err, werr)
 }

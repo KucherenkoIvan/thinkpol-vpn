@@ -10,7 +10,6 @@ import (
 
 	wgtun "golang.zx2c4.com/wireguard/tun"
 
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/application/ports"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/firewall"
@@ -102,18 +101,14 @@ func (m Machine) Serve() {
 	m.restore()
 }
 
-func (m Machine) Leave() error {
-	var left []string
+func (m Machine) Leave() (left []string) {
 	for _, p := range m.Clear() {
 		if p.Err != nil {
 			m.Log.Error("quitting: still on the host, so the service runs on", "what", p.What, "err", p.Err)
 			left = append(left, p.name)
 		}
 	}
-	if len(left) > 0 {
-		return &ports.HostNotRestoredError{Left: left}
-	}
-	return nil
+	return left
 }
 
 // Part is how clearing one part of a dead agent's leftovers went. Undone is only what a
@@ -121,7 +116,7 @@ func (m Machine) Leave() error {
 // any.
 type Part struct {
 	What string
-	// name is a device's part in a ports.HostNotRestoredError.
+	// name is a device's part in a domain.HostNotRestoredError.
 	name   string
 	Undone []string
 	Err    error

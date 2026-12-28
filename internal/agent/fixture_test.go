@@ -47,7 +47,7 @@ type testSpace struct {
 }
 
 // everything allows whatever the test space's maps ask.
-var everything = Allowed{Transports: []string{memory.Name}, Ingress: true, Relay: true, Egress: true}
+var everything = domain.Allowed{Transports: []string{memory.Name}, Ingress: true, Relay: true, Egress: true}
 
 var (
 	testV4 = netip.MustParsePrefix("100.64.0.0/10")
@@ -105,10 +105,10 @@ func (s *testSpace) sections() (a, b netmap.Section) {
 
 // member is what m makes of keys' node; edits change the section m gives it, and no
 // later map's.
-func membershipOf(t *testing.T, m *netmap.Map, keys NodeKeys, closedOff bool, allowed Allowed, edits ...func(*netmap.Section)) *domain.Membership {
+func membershipOf(t *testing.T, m *netmap.Map, keys NodeKeys, closedOff bool, allowed domain.Allowed, edits ...func(*netmap.Section)) *domain.Membership {
 	t.Helper()
 	narrow := narrowTo(allowed)
-	mem, err := domain.NewMembership(m, keys.Map, keys.ID, closedOff, func(sec netmap.Section) (netmap.Section, []Rejected) {
+	mem, err := domain.NewMembership(m, keys.Map, keys.ID, closedOff, func(sec netmap.Section) (netmap.Section, []domain.Rejected) {
 		sec, left := narrow(sec)
 		for _, edit := range edits {
 			edit(&sec)

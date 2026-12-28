@@ -17,9 +17,6 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// superuser is who may do everything.
-const superuser = "root"
-
 // LockFile, next to the socket, is held while a service serves it, so
 // two services starting at once can't both take the socket over.
 const LockFile = "api.lock"

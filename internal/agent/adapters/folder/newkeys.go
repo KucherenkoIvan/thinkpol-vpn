@@ -22,7 +22,7 @@ func (f Folder) AwaitsMap() bool {
 // map, and returns its public file. Keys that are there stay; a node of another space is
 // refused.
 func (f Folder) MakeKeys(trustFile []byte) ([]byte, error) {
-	trust, err := ParseTrustFile(trustFile)
+	trust, err := keyfile.ParseTrust("the space's public file", trustFile)
 	if err != nil {
 		return nil, err
 	}
@@ -39,7 +39,7 @@ func (f Folder) MakeKeys(trustFile []byte) ([]byte, error) {
 		return nil, err
 	}
 	if !noTrust {
-		if t, err := parseTrust(path(TrustFile), theirs); err != nil {
+		if t, err := keyfile.ParseTrust(path(TrustFile), theirs); err != nil {
 			return nil, err
 		} else if !sameTrust(t, trust) {
 			return nil, fmt.Errorf("this machine is a node of another space (%s)", path(TrustFile))
@@ -48,29 +48,17 @@ func (f Folder) MakeKeys(trustFile []byte) ([]byte, error) {
 	keys := keyfile.NewNodeKeys()
 	text, _, err := d.Read(NodeKeyFile, keyFileLimit)
 	if errors.Is(err, fs.ErrNotExist) {
-		err = d.Create(NodeKeyFile, nodeKeyText(keys))
+		err = d.Create(NodeKeyFile, keys.Text())
 	} else if err == nil {
-		keys, err = parseNodeKeys(path(NodeKeyFile), text)
+		keys, err = keyfile.ParseNodeKeys(path(NodeKeyFile), text)
 	}
 	if err == nil && noTrust {
-		err = d.Create(TrustFile, trustText(trust))
+		err = d.Create(TrustFile, keyfile.TrustText(trust))
 	}
 	if err != nil {
 		return nil, err
 	}
-	return PublicFile(keys), nil
-}
-
-// PublicFile is what the admin's folder has of a node.
-func PublicFile(keys keyfile.NodeKeys) []byte {
-	return keyfile.NodePublic().Text("Id and public keys of a node, for the map builder", map[keyfile.Field]string{
-		keyfile.NodeID(): keys.ID.String(), keyfile.MapPublicKey(): keys.Map.Public().String(), keyfile.WireGuardPublicKey(): keys.WireGuard.Public().String(),
-	})
-}
-
-// ParseTrustFile takes the text of a space's TrustFile that somebody hands over.
-func ParseTrustFile(text []byte) (netmap.Trust, error) {
-	return parseTrust("the space's public file", text)
+	return keys.PublicText(), nil
 }
 
 func sameTrust(a, b netmap.Trust) bool {

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/host"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/firewall"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/rules"
@@ -110,7 +111,7 @@ func TestAllowLocalNetworkFollowsTheDevicesNetwork(t *testing.T) {
 		ctx := context.Background()
 		h := newLANHost("192.168.1.0/24", "fe80::/64", "203.0.113.0/24", "100.64.7.0/24", "fd00:1:2:3::/64", "10.0.0.7/32", "8.0.0.0/5")
 		b := startDevice(t, s, reg, true, h.opt())
-		b.tunnel(t, ConnectionRunning)
+		b.tunnel(t, domain.ConnectionRunning)
 		receives(t, "local network off", h.direct, (*lists.Set).IsEmpty)
 		if err := b.node.SetKillSwitch(ctx, true); err != nil {
 			t.Fatal(err)

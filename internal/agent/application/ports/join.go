@@ -11,6 +11,8 @@ import (
 // JoinRepository keeps a joining over restarts, and makes the machine a node.
 type JoinRepository interface {
 	Save(j *domain.Joining) error
+	// OutsideSpace is false once the machine is a node, by a joining or by hand.
+	OutsideSpace() bool
 	// StopJoin leaves nothing of a joining.
 	StopJoin() error
 	// Transports are those config.json allows, nil without a config.json.

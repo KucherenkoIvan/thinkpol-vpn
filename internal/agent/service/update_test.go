@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/trusteddir/trusteddirtest"
 )
 
@@ -213,14 +214,14 @@ func (h *updateHost) agent(context.Context) (AgentState, error) {
 	works := f[3] != "never-connects"
 	switch {
 	case h.closedOff:
-		st.Connection = agent.ConnectionServing
+		st.Connection = domain.ConnectionServing
 		if works {
 			st.ReadySpaces = h.spaces
 		}
 	case h.connected && works:
-		st.Connection = agent.ConnectionRunning
+		st.Connection = domain.ConnectionRunning
 	case h.connected:
-		st.Connection = agent.ConnectionStarting
+		st.Connection = domain.ConnectionStarting
 	}
 	return st, nil
 }
@@ -280,7 +281,7 @@ func TestAnUpdateToABinaryThatWorksHolds(t *testing.T) {
 				if now, _, _ := h.file(sys.DefinitionPath()); !bytes.Equal(now, def) {
 					t.Fatalf("the definition changed:\n%s", now)
 				}
-				if st, err := h.agent(context.Background()); err != nil || st.Connection != agent.ConnectionRunning || st.Version != "v2" {
+				if st, err := h.agent(context.Background()); err != nil || st.Connection != domain.ConnectionRunning || st.Version != "v2" {
 					t.Fatalf("the agent: %+v, %v", st, err)
 				}
 				h.noStaging()
@@ -317,9 +318,9 @@ func TestAFailedUpdatePutsTheInstalledBinaryBack(t *testing.T) {
 						}
 						h.expect(v1, older)
 						st, err := h.agent(context.Background())
-						want := agent.ConnectionRunning
+						want := domain.ConnectionRunning
 						if closedOff {
-							want = agent.ConnectionServing
+							want = domain.ConnectionServing
 						}
 						if err != nil || st.Connection != want || st.Version != "v1" {
 							t.Fatalf("the agent after the rollback: %+v, %v", st, err)
@@ -412,7 +413,7 @@ func TestAnUpdateKeepsADisconnectedDeviceDisconnected(t *testing.T) {
 		if err := h.up.Update(context.Background(), h.candidate("v2", fakeBinary("v2", "linux/amd64", "works")), false); err != nil {
 			t.Fatalf("%v\n%s", err, h.out)
 		}
-		if st, err := h.agent(context.Background()); err != nil || st.Connection != agent.ConnectionStopped {
+		if st, err := h.agent(context.Background()); err != nil || st.Connection != domain.ConnectionStopped {
 			t.Fatalf("the agent: %+v, %v", st, err)
 		}
 	})
@@ -438,7 +439,7 @@ func checkBack(t *testing.T, cases map[string]backCase) {
 	}
 }
 
-func device(c agent.ConnectionState) AgentState {
+func device(c domain.ConnectionState) AgentState {
 	return AgentState{Connection: c}
 }
 
@@ -446,14 +447,14 @@ func device(c agent.ConnectionState) AgentState {
 // still on its way up may come back anything but stopped; never as a server.
 func TestBackAsItWasIsTheDevicesTunnel(t *testing.T) {
 	checkBack(t, map[string]backCase{
-		"running comes back running":  {before: device(agent.ConnectionRunning), now: device(agent.ConnectionRunning), known: true, back: true},
-		"stopped comes back stopped":  {before: device(agent.ConnectionStopped), now: device(agent.ConnectionStopped), known: true, back: true},
-		"stopped comes back running":  {before: device(agent.ConnectionStopped), now: device(agent.ConnectionRunning), known: true},
-		"running comes back starting": {before: device(agent.ConnectionRunning), now: device(agent.ConnectionStarting), known: true},
-		"starting comes back running": {before: device(agent.ConnectionStarting), now: device(agent.ConnectionRunning), known: true, back: true},
-		"a device comes back a server": {before: device(agent.ConnectionRunning), now: AgentState{ClosedOff: true, Connection: agent.ConnectionServing},
+		"running comes back running":  {before: device(domain.ConnectionRunning), now: device(domain.ConnectionRunning), known: true, back: true},
+		"stopped comes back stopped":  {before: device(domain.ConnectionStopped), now: device(domain.ConnectionStopped), known: true, back: true},
+		"stopped comes back running":  {before: device(domain.ConnectionStopped), now: device(domain.ConnectionRunning), known: true},
+		"running comes back starting": {before: device(domain.ConnectionRunning), now: device(domain.ConnectionStarting), known: true},
+		"starting comes back running": {before: device(domain.ConnectionStarting), now: device(domain.ConnectionRunning), known: true, back: true},
+		"a device comes back a server": {before: device(domain.ConnectionRunning), now: AgentState{ClosedOff: true, Connection: domain.ConnectionServing},
 			known: true},
-		"starting comes back a server starting": {before: device(agent.ConnectionStarting), now: AgentState{ClosedOff: true, Connection: agent.ConnectionStarting},
+		"starting comes back a server starting": {before: device(domain.ConnectionStarting), now: AgentState{ClosedOff: true, Connection: domain.ConnectionStarting},
 			known: true},
 	})
 }
@@ -461,7 +462,7 @@ func TestBackAsItWasIsTheDevicesTunnel(t *testing.T) {
 // A server is back serving with every worker that was ready ready again.
 func TestBackAsItWasIsTheServersReadyWorkers(t *testing.T) {
 	server := func(ready ...string) AgentState {
-		return AgentState{ClosedOff: true, Connection: agent.ConnectionServing, ReadySpaces: ready}
+		return AgentState{ClosedOff: true, Connection: domain.ConnectionServing, ReadySpaces: ready}
 	}
 	checkBack(t, map[string]backCase{
 		"every ready worker ready again":   {before: server("a", "b"), now: server("b", "a"), known: true, back: true},
@@ -474,15 +475,15 @@ func TestBackAsItWasIsTheServersReadyWorkers(t *testing.T) {
 // new version (any, if it doesn't say); one that crashed since the binary
 // was installed, or since before, isn't.
 func TestBackAsItWasIsTheVersionAndNoCrash(t *testing.T) {
-	crashed := AgentState{Connection: agent.ConnectionRunning, Crashed: true}
+	crashed := AgentState{Connection: domain.ConnectionRunning, Crashed: true}
 	checkBack(t, map[string]backCase{
-		"unknown before, answering":              {now: device(agent.ConnectionStopped), back: true},
+		"unknown before, answering":              {now: device(domain.ConnectionStopped), back: true},
 		"unknown before, another version":        {now: AgentState{Version: "v0"}},
-		"another version":                        {before: device(agent.ConnectionRunning), now: AgentState{Connection: agent.ConnectionRunning, Version: "v1"}, known: true},
-		"no version reported":                    {before: device(agent.ConnectionRunning), now: device(agent.ConnectionRunning), known: true, back: true},
-		"crashed since the install":              {before: device(agent.ConnectionRunning), now: crashed, known: true, installed: true},
+		"another version":                        {before: device(domain.ConnectionRunning), now: AgentState{Connection: domain.ConnectionRunning, Version: "v1"}, known: true},
+		"no version reported":                    {before: device(domain.ConnectionRunning), now: device(domain.ConnectionRunning), known: true, back: true},
+		"crashed since the install":              {before: device(domain.ConnectionRunning), now: crashed, known: true, installed: true},
 		"crashed, and had before, not installed": {before: crashed, now: crashed, known: true, back: true},
-		"crashed, not before, not installed":     {before: device(agent.ConnectionRunning), now: crashed, known: true},
+		"crashed, not before, not installed":     {before: device(domain.ConnectionRunning), now: crashed, known: true},
 	})
 }
 
@@ -643,7 +644,7 @@ func TestAnUpdateInterruptedDuringTheWaitRollsBack(t *testing.T) {
 			t.Fatalf("got %v\n%s", err, h.out)
 		}
 		h.expect(v1, older)
-		if st, err := h.agent(context.Background()); err != nil || st.Version != "v1" || st.Connection != agent.ConnectionRunning {
+		if st, err := h.agent(context.Background()); err != nil || st.Version != "v1" || st.Connection != domain.ConnectionRunning {
 			t.Fatalf("the agent: %+v, %v", st, err)
 		}
 		h.noStaging()

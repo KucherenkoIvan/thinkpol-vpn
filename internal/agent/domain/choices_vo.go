@@ -142,7 +142,10 @@ func PickSplitTunnel(name string) (Choices, error) {
 
 // PickMode has last, the last section the node had: it may be back in the space with it.
 func PickMode(last netmap.Section, m Mode) (Choices, error) {
-	if m == ModeTunnel && rules.Exit(last.Rules, last.Presets) == "" {
+	switch {
+	case m != ModeTunnel && m != ModeLAN:
+		return Choices{}, ErrUnknownMode
+	case m == ModeTunnel && rules.Exit(last.Rules, last.Presets) == "":
 		return Choices{}, ErrNoExit
 	}
 	return Choices{Mode: &m}, nil

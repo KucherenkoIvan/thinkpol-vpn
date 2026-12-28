@@ -16,6 +16,7 @@ import (
 	"golang.zx2c4.com/wireguard/tun/tuntest"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/application/ports"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/supervisor"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/packettest"
@@ -82,7 +83,7 @@ func TestDeliveredPacketsReachTheStatus(t *testing.T) {
 		t.Fatalf("Write: %d, %v", n, err)
 	}
 
-	st := agent.Status{Connection: agent.ConnectionRunning,
+	st := agent.Status{Connection: domain.ConnectionRunning,
 		DataPlane: &dataplane.Status{Router: r.Counters(), Egresses: r.Egresses()}}
 	out := statusProto(st, "")
 	dp := out.GetDataPlane()
@@ -108,8 +109,8 @@ func TestDeliveredPacketsReachTheStatus(t *testing.T) {
 // code, never the error's text.
 func TestWorkerLastExitReachesStatusAndCLI(t *testing.T) {
 	st := agent.Status{
-		Connection: agent.ConnectionServing,
-		Workers: []agent.WorkerStatus{{
+		Connection: domain.ConnectionServing,
+		Workers: []ports.WorkerStatus{{
 			Space: netmap.SpaceID{0xab}, Ready: false, Starts: 1, LastExit: string(supervisor.ExitSpawnFailed),
 		}},
 	}
@@ -177,7 +178,7 @@ func TestEveryCounterHasAName(t *testing.T) {
 // The maps a node refused reach the status and the CLI; none, no line.
 func TestMapsRefusedReachStatusAndCLI(t *testing.T) {
 	for _, n := range []uint64{0, 3} {
-		out := statusProto(agent.Status{Connection: agent.ConnectionRunning, MapsRefused: n}, "")
+		out := statusProto(agent.Status{Connection: domain.ConnectionRunning, MapsRefused: n}, "")
 		if out.GetMapsRefused() != n {
 			t.Errorf("maps_refused %d, want %d", out.GetMapsRefused(), n)
 		}
@@ -209,7 +210,7 @@ func TestACorruptRecordReachesStatusAndCLI(t *testing.T) {
 		if tc.routes == 0 { // it failed before its first apply
 			rt.Enforced, rt.Error = false, dataplane.RouteTableApplyFailed
 		}
-		out := statusProto(agent.Status{Connection: agent.ConnectionRunning, DataPlane: &dataplane.Status{RouteTable: rt}}, "")
+		out := statusProto(agent.Status{Connection: domain.ConnectionRunning, DataPlane: &dataplane.Status{RouteTable: rt}}, "")
 		var text bytes.Buffer
 		if err := WriteStatus(&text, out, time.Now()); err != nil {
 			t.Fatal(err)
@@ -226,13 +227,13 @@ func TestACorruptRecordReachesStatusAndCLI(t *testing.T) {
 // the agent's first apply, not enforced after a failure, in place.
 func TestKillSwitchText(t *testing.T) {
 	for _, c := range []struct {
-		k    agent.KillSwitchStatus
+		k    domain.KillSwitchStatus
 		want string
 	}{
-		{agent.KillSwitchStatus{On: true, Error: agent.KillSwitchNotApplied}, "on, local network off (not applied yet)"},
-		{agent.KillSwitchStatus{On: true, Active: true, Error: agent.KillSwitchApplyFailed}, "on, local network off (not enforced: apply_failed, retrying)"},
-		{agent.KillSwitchStatus{On: true, AllowLocalNetwork: true, Active: true, Enforced: true}, "on, local network on (in place)"},
-		{agent.KillSwitchStatus{AllowLocalNetwork: true, Enforced: true, LocalNetwork: []netip.Prefix{netip.MustParsePrefix("192.168.1.0/24"), netip.MustParsePrefix("fd00:1::/64")}}, "off, local network on for 192.168.1.0/24, fd00:1::/64"},
+		{domain.KillSwitchStatus{On: true, Error: domain.KillSwitchNotApplied}, "on, local network off (not applied yet)"},
+		{domain.KillSwitchStatus{On: true, Active: true, Error: domain.KillSwitchApplyFailed}, "on, local network off (not enforced: apply_failed, retrying)"},
+		{domain.KillSwitchStatus{On: true, AllowLocalNetwork: true, Active: true, Enforced: true}, "on, local network on (in place)"},
+		{domain.KillSwitchStatus{AllowLocalNetwork: true, Enforced: true, LocalNetwork: []netip.Prefix{netip.MustParsePrefix("192.168.1.0/24"), netip.MustParsePrefix("fd00:1::/64")}}, "off, local network on for 192.168.1.0/24, fd00:1::/64"},
 	} {
 		got := KillSwitchText(statusProto(agent.Status{KillSwitch: c.k}, "").GetKillSwitch())
 		if got != c.want {
@@ -259,7 +260,7 @@ func TestTheModeReachesTheStatus(t *testing.T) {
 // (`up_since`), not one derived from up_for; unset while down.
 func TestNeighborUpSinceReachesTheStatus(t *testing.T) {
 	since := time.Date(2026, 11, 19, 10, 0, 0, 123456789, time.UTC)
-	st := agent.Status{Connection: agent.ConnectionRunning, DataPlane: &dataplane.Status{
+	st := agent.Status{Connection: domain.ConnectionRunning, DataPlane: &dataplane.Status{
 		Neighbors: []path.NeighborStatus{
 			{Node: path.NodeID{1}, Up: true, UpFor: 3 * time.Second, UpSince: since},
 			{Node: path.NodeID{2}},
@@ -292,8 +293,8 @@ func TestNeighborUpSinceReachesTheStatus(t *testing.T) {
 // bound is a node counter, and nothing dropped.
 func TestLinkDropsReachTheStatus(t *testing.T) {
 	for _, st := range []agent.Status{
-		{Connection: agent.ConnectionRunning},
-		{Isolation: supervisor.IsolationContainer, Connection: agent.ConnectionServing},
+		{Connection: domain.ConnectionRunning},
+		{Isolation: supervisor.IsolationContainer, Connection: domain.ConnectionServing},
 	} {
 		st.DataPlane = &dataplane.Status{
 			Neighbors: []path.NeighborStatus{{Node: path.NodeID{1}, Links: []path.LinkStatus{
@@ -327,12 +328,12 @@ func TestLinkDropsReachTheStatus(t *testing.T) {
 // Which relays answer reaches a device's status, and why a server's worker shows
 // no links a server's.
 func TestReachAndDataPlaneErrorReachTheStatus(t *testing.T) {
-	device := statusProto(agent.Status{Connection: agent.ConnectionRunning, DataPlane: &dataplane.Status{
+	device := statusProto(agent.Status{Connection: domain.ConnectionRunning, DataPlane: &dataplane.Status{
 		Neighbors: []path.NeighborStatus{{Node: path.NodeID{1}}, {Node: path.NodeID{2}, Up: true}}}}, "")
 	if r := device.GetReach(); r.GetEntryNodesUp() != 1 || r.GetEntryNodes() != 2 {
 		t.Errorf("reach %v, want 1 of 2", r)
 	}
-	server := statusProto(agent.Status{Isolation: supervisor.IsolationContainer, Connection: agent.ConnectionServing, DataPlaneError: agent.DataPlaneNoAnswer}, "")
+	server := statusProto(agent.Status{Isolation: supervisor.IsolationContainer, Connection: domain.ConnectionServing, DataPlaneError: agent.DataPlaneNoAnswer}, "")
 	if server.GetReach() != nil || server.GetDataPlane() != nil || server.GetDataPlaneError() != "no_answer" {
 		t.Errorf("server %v", server)
 	}
@@ -352,7 +353,7 @@ func TestATimeOutOfRangeDoesNotBreakTheJSON(t *testing.T) {
 // while DNS is protected.
 func TestDNSCausesReachStatusDiagAndCLI(t *testing.T) {
 	causes := []string{`DNS set by hand on "Wi-Fi"`, "another resolver takes names under example.net (/etc/resolver)", `systemd-resolved link eth1\x1b has domain ~example.net`}
-	st := agent.Status{Connection: agent.ConnectionRunning, DataPlane: &dataplane.Status{}}
+	st := agent.Status{Connection: domain.ConnectionRunning, DataPlane: &dataplane.Status{}}
 	st.Names.Unprotected, st.Names.Causes = true, []string{causes[0], causes[1], "systemd-resolved link eth1\x1b has domain ~example.net"}
 	out := statusProto(st, "")
 	if got := out.GetHealth().GetDnsCauses(); !slices.Equal(got, causes) {
@@ -390,7 +391,7 @@ func TestDNSCausesReachStatusDiagAndCLI(t *testing.T) {
 // What config.json doesn't allow is named beside its problem, sanitized: a
 // peer's name is the map's.
 func TestTheStatusNamesWhatTheConfigDoesNotAllow(t *testing.T) {
-	st := agent.Status{Isolation: supervisor.IsolationContainer, Connection: agent.ConnectionServing, Rejected: []agent.Rejected{
+	st := agent.Status{Isolation: supervisor.IsolationContainer, Connection: domain.ConnectionServing, Rejected: []domain.Rejected{
 		{What: "relay", Why: "switch_not_allowed"},
 		{What: "link to evil\x1b over udp", Why: "transport_not_allowed"}, {What: "udp listener", Why: "transport_not_allowed"},
 	}, Plugins: []agent.PluginStatus{{Transport: "pigeon", Down: program.Exited}, {Transport: "raven", Running: true}}}
@@ -407,22 +408,12 @@ func TestTheStatusNamesWhatTheConfigDoesNotAllow(t *testing.T) {
 	}
 }
 
-// The Connect refusal's causes leave the service sanitized, as the
-// status's do: a service name may hold anything.
-func TestTheDNSRefusalsCausesAreSanitized(t *testing.T) {
-	got := dnsUnprotected([]string{`DNS set by hand on "Wi-Fi"`, "DNS set by hand on \"Evil\x1b[2J\""})
-	want := ErrDNSUnprotected.withDetail(`DNS set by hand on "Wi-Fi"; DNS set by hand on "Evil\x1b[2J"`)
-	if got != want {
-		t.Errorf("refusal %q, want %q", got.Code(), want.Code())
-	}
-}
-
 // A dialed neighbor's redials, each link's health as its
 // transport last reported it and its transport's diagnostics reach the
 // status; a link never asked has no health, one with no
 // diagnostics none.
 func TestRedialsHealthAndDiagReachTheStatus(t *testing.T) {
-	st := agent.Status{Connection: agent.ConnectionRunning, DataPlane: &dataplane.Status{
+	st := agent.Status{Connection: domain.ConnectionRunning, DataPlane: &dataplane.Status{
 		Neighbors: []path.NeighborStatus{{Node: path.NodeID{1}, Up: true, Dialed: true,
 			Redials: 3,
 			Links: []path.LinkStatus{
@@ -454,7 +445,7 @@ func TestRedialsHealthAndDiagReachTheStatus(t *testing.T) {
 // Status names each rule that isn't applied as written, and why, unless only
 // the overlay is routed: then no rule is.
 func TestRulesNotAppliedReachStatus(t *testing.T) {
-	st := agent.Status{Connection: agent.ConnectionRunning, DataPlane: &dataplane.Status{Rules: dataplane.RuleStatus{Skipped: []rules.Skip{
+	st := agent.Status{Connection: domain.ConnectionRunning, DataPlane: &dataplane.Status{Rules: dataplane.RuleStatus{Skipped: []rules.Skip{
 		{Origin: rules.OriginLocal, Index: 1, Reason: rules.ReasonNoChain}, {Origin: rules.OriginSpace, Reason: rules.ReasonByName},
 	}}}}
 	s := statusProto(st, "").GetDataPlane().GetSkipped()

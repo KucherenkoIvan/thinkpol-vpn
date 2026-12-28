@@ -120,7 +120,6 @@ type Network interface {
 	Changed() <-chan struct{}
 	// Clear removes what a crashed run left.
 	Clear()
-	Unprotected() error
 	// Names is how names resolve from now on, for any goroutine.
 	Names() func() ports.Names
 	DNSCounters() any // nil without a resolver
@@ -145,20 +144,14 @@ type Shown struct {
 	LayoutFailed bool
 }
 
-// StartError is a data plane that failed to start. Step is safe to show anyone; Err
-// is the detail, for the node's own log.
-type StartError struct {
-	Step dataplane.Step
-	Err  error
-}
-
 const (
 	StepTUN    dataplane.Step = "tun" // creating the TUN or taking the overlay's network configuration
 	StepEngine dataplane.Step = "engine"
 )
 
-func (e *StartError) Error() string { return e.Err.Error() }
-func (e *StartError) Unwrap() error { return e.Err }
+func failedAt(step dataplane.Step, err error) error {
+	return &ports.StartError{Step: string(step), Err: err}
+}
 
 // RetryAfter is the wait before a failed Apply, start or listener is retried; a
 // server's apply waits a random 60% to 140% of it (servers.Spaces).
@@ -240,7 +233,7 @@ type failedApply struct {
 // tunMTU is the overlay's, below its links' network MTU.
 const tunMTU = 1420
 
-// Start fails with a *StartError, having undone what it set up, last first. It is retried
+// Start fails with a *ports.StartError, having undone what it set up, last first. It is retried
 // after RetryAfter if the connection has it so.
 func (r *Plane) Start(ctx context.Context, up func()) error {
 	err := r.start(ctx, up)
@@ -277,7 +270,7 @@ func (r *Plane) start(ctx context.Context, up func()) error {
 	if err != nil {
 		r.dp.Network.CloseResolver()
 		undo.run()
-		return &StartError{Step: StepEngine, Err: err}
+		return failedAt(StepEngine, err)
 	}
 	// The engine owns all openPorts opened now: its Close takes them down.
 	undo = undoStack{func() { _ = engine.Close() }, r.dp.Network.CloseResolver}
@@ -291,7 +284,7 @@ func (r *Plane) start(ctx context.Context, up func()) error {
 		r.followP2P(nil)
 		undo.run()
 		r.updateBlobs()
-		return &StartError{Step: step, Err: fmt.Errorf("applying map version %d: %w", r.dp.Member.Map().Header().Version, err)}
+		return failedAt(step, fmt.Errorf("applying map version %d: %w", r.dp.Member.Map().Header().Version, err))
 	}
 	r.engine = engine
 	up()
@@ -312,23 +305,23 @@ type startPorts struct {
 	routes dataplane.RouteTable
 }
 
-// openPorts pushes each port's Close onto undo. It fails with a *StartError,
+// openPorts pushes each port's Close onto undo. It fails with a *ports.StartError,
 // never once the route table is open.
 func (r *Plane) openPorts(undo *undoStack) (startPorts, error) {
 	var p startPorts
 	var err error
 	if p.ifc, err = r.dp.Network.OpenInterface(); err != nil {
-		return p, &StartError{Step: StepTUN, Err: err}
+		return p, failedAt(StepTUN, err)
 	}
 	if p.ifc != nil {
 		undo.push(func() { _ = p.ifc.Close() })
 	}
 	if p.tun, err = r.dp.Network.OpenTUN(r.dp.Interface, tunMTU); err != nil {
-		return p, &StartError{Step: StepTUN, Err: err}
+		return p, failedAt(StepTUN, err)
 	}
 	undo.push(func() { _ = p.tun.Close() })
 	if p.routes, err = r.dp.Network.OpenRoutes(); err != nil {
-		return p, &StartError{Step: dataplane.StepRouteTable, Err: err}
+		return p, failedAt(dataplane.StepRouteTable, err)
 	}
 	if p.routes != nil {
 		undo.push(func() { _ = p.routes.Close() })
@@ -529,7 +522,7 @@ func (r *Plane) LayOut() error {
 	return err
 }
 
-func (r *Plane) Unprotected() error { return r.dp.Network.Unprotected() }
+func (r *Plane) Names() ports.Names { return r.dp.Network.Names()() }
 
 // layOutRules leaves a failure to the next Apply, which lays out the rules the
 // engine kept. An unavailable split tunnel is no failure here: it is enforced failing
@@ -556,7 +549,7 @@ func (r *Plane) layOutRules() error {
 	if st.Rules.SplitTunnel == r.settings.Rules.SplitTunnel && st.Rules.Exit == r.settings.Rules.Exit {
 		return fmt.Errorf("%w: %w", ports.ErrSplitTunnelIncomplete, err)
 	}
-	return fmt.Errorf("%w: %w", ports.ErrSplitTunnelNotEnforced, err)
+	return err
 }
 
 func (r *Plane) Show() {

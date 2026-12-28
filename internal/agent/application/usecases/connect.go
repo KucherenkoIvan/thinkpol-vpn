@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/application/ports"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 )
 
@@ -40,7 +39,7 @@ func (c *DeviceCommands) Connect(ctx context.Context) error {
 	if err := c.Member.Asked(); err != nil {
 		return err
 	}
-	done, err := c.Turns.Take(ctx, func(ctx context.Context) error {
+	done, err := c.take(ctx, func(ctx context.Context) error {
 		c.record(func() bool { c.taken = true; return true })
 		err := c.connect(ctx)
 		_ = c.settle(ctx, false)
@@ -65,14 +64,16 @@ func (c *DeviceCommands) connect(ctx context.Context) error {
 	case domain.ConnectionRemoved:
 		c.Log.Info("connecting once a map has a section that this node runs")
 	case domain.ConnectionRunning:
-		return c.Plane.Unprotected()
+		if n := c.Plane.Names(); n.Unprotected {
+			return &domain.DNSUnprotectedError{Causes: n.Causes}
+		}
 	}
 	return nil
 }
 
 // Disconnect returns once the data plane is down. The choice is recorded before the node
 // hears of it, so a node that can't act on it (busy with a first start that fails:
-// ports.ErrNotRunning) starts disconnected next time. A caller whose ctx ends first
+// domain.ErrNotRunning) starts disconnected next time. A caller whose ctx ends first
 // while the node still runs puts the node's own choice back in the record.
 func (c *DeviceCommands) Disconnect(ctx context.Context) error {
 	if err := c.Member.Asked(); err != nil {
@@ -91,8 +92,8 @@ func (c *DeviceCommands) Disconnect(ctx context.Context) error {
 
 func (c *DeviceCommands) takeDown(ctx context.Context, do func(context.Context) error) (<-chan error, error) {
 	c.record(func() bool { return false })
-	done, err := c.Turns.Take(ctx, do)
-	if err != nil && !errors.Is(err, ports.ErrNotRunning) {
+	done, err := c.take(ctx, do)
+	if err != nil && !errors.Is(err, domain.ErrNotRunning) {
 		c.record(func() bool { return c.taken })
 	}
 	return done, err

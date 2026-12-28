@@ -2,7 +2,6 @@ package agent
 
 import (
 	"bytes"
-	"encoding/hex"
 	"errors"
 	"os"
 	"path/filepath"
@@ -19,32 +18,16 @@ import (
 // makeKeys has m's keys made, and s's next map name them.
 func (s *joinSpace) makeKeys(m *joinMachine) {
 	s.t.Helper()
-	public, err := m.n.MakeKeys()
+	r, err := m.n.MakeKeys()
 	if err != nil {
 		s.t.Fatal(err)
 	}
-	r, err := m.cfg.folder().JoinRecord()
-	if err != nil {
-		s.t.Fatal(err)
+	if kept, err := m.cfg.folder().JoinRecord(); err != nil || *kept != r {
+		s.t.Errorf("told %v, kept %v, %v", r.Node, kept, err)
 	}
 	keys := NodeKeys{ID: r.Node, Map: r.Map, WireGuard: r.WireGuard}
-	if !bytes.Equal(public, folder.PublicFile(keys)) {
-		s.t.Errorf("told %s, kept %v", public, keys.ID)
-	}
-	for _, private := range [][]byte{keys.Map[:], keys.WireGuard[:]} {
-		if bytes.Contains(public, []byte(hex.EncodeToString(private))) {
-			s.t.Error("a private key was told")
-		}
-	}
 	s.b = keys
 	s.publish(&join.Request{WireGuardKey: keys.WireGuard.Public(), MapKey: keys.Map.Public()})
-}
-
-func (s *joinSpace) trustFile() []byte {
-	t := s.trust()
-	return keyfile.SpacePublic().Text("", map[keyfile.Field]string{
-		keyfile.SpaceID(): t.SpaceID.String(), keyfile.SigningPublicKey(): hex.EncodeToString(t.SigningKey), keyfile.RecoveryPublicKey(): hex.EncodeToString(t.RecoveryKey),
-	})
 }
 
 func TestASpaceBeginsOnAMachine(t *testing.T) {
@@ -63,7 +46,7 @@ func TestASpaceBeginsOnAMachine(t *testing.T) {
 		if s.makeKeys(m); s.b != keys {
 			t.Error("asked again, it made other keys")
 		}
-		if v, err := m.n.HandInFirstMap(s.trustFile(), s.envelope); err != nil || v != s.version {
+		if v, err := m.n.HandInFirstMap(s.trust(), s.envelope); err != nil || v != s.version {
 			t.Fatalf("version %d, %v", v, err)
 		}
 		n := m.joined(s)
@@ -78,17 +61,12 @@ func TestASpaceBeginsOnAMachine(t *testing.T) {
 			t.Error("it starts disconnected")
 		}
 		before := contentsOf(t, m.cfg)
-		for name, in := range map[string]interface {
-			MakeKeys() ([]byte, error)
-			HandInFirstMap(trustFile, envelope []byte) (uint64, error)
-		}{"just in": m.n, "a node": n} {
-			_, errKeys := in.MakeKeys()
-			_, errMap := in.HandInFirstMap(s.trustFile(), s.envelope)
-			if !errors.Is(errKeys, ErrAlreadyInSpace) || !errors.Is(errMap, ErrAlreadyInSpace) {
-				t.Errorf("%s: %v, %v", name, errKeys, errMap)
-			}
+		_, errKeys := m.n.MakeKeys()
+		_, errMap := m.n.HandInFirstMap(s.trust(), s.envelope)
+		if !errors.Is(errKeys, domain.ErrAlreadyInSpace) || !errors.Is(errMap, domain.ErrAlreadyInSpace) {
+			t.Errorf("once more: %v, %v", errKeys, errMap)
 		}
-		if _, err := m.n.Join(JoinRequest{Link: s.text(), LAN: true}); !errors.Is(err, ErrAlreadyInSpace) {
+		if _, err := m.n.Join(domain.JoinRequest{Link: s.text(), LAN: true}); !errors.Is(err, domain.ErrAlreadyInSpace) {
 			t.Errorf("a join after it: %v", err)
 		}
 		if after := contentsOf(t, m.cfg); !bytes.Equal(before, after) {
@@ -104,12 +82,12 @@ func TestAFirstMapMakesNoMachineServe(t *testing.T) {
 		m.start()
 		s.makeKeys(m)
 		s.envelope = s.buildEditing(t, s.version, s.b, func(b *netmap.Section) { b.Node.Ingress, b.Node.Relay = true, true })
-		if _, err := m.n.HandInFirstMap(s.trustFile(), s.envelope); err != nil {
+		if _, err := m.n.HandInFirstMap(s.trust(), s.envelope); err != nil {
 			t.Fatal(err)
 		}
 		st := m.joined(s).Status()
 		for _, name := range []string{"ingress", "relay"} {
-			if !slices.Contains(st.Rejected, Rejected{What: name, Why: domain.SwitchNotAllowed}) {
+			if !slices.Contains(st.Rejected, domain.Rejected{What: name, Why: domain.SwitchNotAllowed}) {
 				t.Errorf("rejected %v, without %s", st.Rejected, name)
 			}
 		}
@@ -135,11 +113,11 @@ func TestAFirstMapThatIsRefused(t *testing.T) {
 		spoil  func(s *joinSpace, m *joinMachine)
 		want   error
 	}{
-		"damaged":              {"", func(s *joinSpace, _ *joinMachine) { s.envelope = s.envelope[:len(s.envelope)-1] }, ErrMapRefused},
-		"another space's":      {"", func(s *joinSpace, _ *joinMachine) { s.id = netmap.NewSpaceID() }, ErrMapRefused},
-		"with other keys":      {"", func(s *joinSpace, m *joinMachine) { makeOthers(s, m) }, ErrMapRefused},
-		"one that serves":      {"", func(s *joinSpace, _ *joinMachine) { s.envelope = s.buildEditing(s.t, 9, s.b, serves) }, ErrMapRefused},
-		"by another transport": {`{"mode": "tunnel", "transports": {"reality": {}}}`, func(*joinSpace, *joinMachine) {}, ErrConfigDiffers},
+		"damaged":              {"", func(s *joinSpace, _ *joinMachine) { s.envelope = s.envelope[:len(s.envelope)-1] }, domain.ErrMapRefused},
+		"another space's":      {"", func(s *joinSpace, _ *joinMachine) { s.id = netmap.NewSpaceID() }, domain.ErrMapRefused},
+		"with other keys":      {"", func(s *joinSpace, m *joinMachine) { makeOthers(s, m) }, domain.ErrMapRefused},
+		"one that serves":      {"", func(s *joinSpace, _ *joinMachine) { s.envelope = s.buildEditing(s.t, 9, s.b, serves) }, domain.ErrMapRefused},
+		"by another transport": {`{"mode": "tunnel", "transports": {"reality": {}}}`, func(*joinSpace, *joinMachine) {}, domain.ErrConfigDiffers},
 	} {
 		t.Run(name, func(t *testing.T) {
 			inJoinBubble(t, func(t *testing.T, s *joinSpace, m *joinMachine) {
@@ -147,12 +125,12 @@ func TestAFirstMapThatIsRefused(t *testing.T) {
 					withConfig(t, filepath.Dir(m.cfg.DataDir), tc.config)
 				}
 				m.start()
-				if _, err := m.n.HandInFirstMap(s.trustFile(), s.envelope); !errors.Is(err, ErrMapRefused) {
+				if _, err := m.n.HandInFirstMap(s.trust(), s.envelope); !errors.Is(err, domain.ErrMapRefused) {
 					t.Errorf("before it had keys: %v", err)
 				}
 				s.makeKeys(m)
 				tc.spoil(s, m)
-				if _, err := m.n.HandInFirstMap(s.trustFile(), s.envelope); !errors.Is(err, tc.want) {
+				if _, err := m.n.HandInFirstMap(s.trust(), s.envelope); !errors.Is(err, tc.want) {
 					t.Errorf("got %v, want %v", err, tc.want)
 				}
 				if _, err := os.Lstat(filepath.Join(m.cfg.DataDir, SpaceDir)); err == nil || !OutsideSpace(m.config()) {
@@ -187,7 +165,7 @@ func TestAFirstMapSurvivesACrashWhileItIsSaved(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, lost := range [][]string{{MapFileName}, {MapFileName, TrustFile}, {MapFileName, TrustFile, NodeKeyFile}} {
-			if _, err := m.n.HandInFirstMap(s.trustFile(), s.envelope); err != nil {
+			if _, err := m.n.HandInFirstMap(s.trust(), s.envelope); err != nil {
 				t.Fatal(err)
 			}
 			m.joined(s)
@@ -207,7 +185,7 @@ func TestALinkAndABeginningReplaceEachOther(t *testing.T) {
 	inJoinBubble(t, func(t *testing.T, s *joinSpace, m *joinMachine) {
 		m.start()
 		m.join(s)
-		m.reaches(JoinWaiting)
+		m.reaches(domain.JoinWaiting)
 		if _, err := m.n.MakeKeys(); err != nil {
 			t.Fatal(err)
 		}
@@ -215,10 +193,10 @@ func TestALinkAndABeginningReplaceEachOther(t *testing.T) {
 			t.Errorf("the link is still under way: %v", err)
 		}
 		m.join(s)
-		m.reaches(JoinUsed) // by the machine it was before
+		m.reaches(domain.JoinUsed) // by the machine it was before
 		m.halt()
 		m.start()
-		m.reaches(JoinUsed)
+		m.reaches(domain.JoinUsed)
 	})
 }
 
@@ -226,12 +204,12 @@ func TestALinkAndABeginningReplaceEachOther(t *testing.T) {
 func TestABeginningLeavesTheKeysThatAreThere(t *testing.T) {
 	inJoinBubble(t, func(t *testing.T, s *joinSpace, m *joinMachine) {
 		m.start()
-		if _, err := m.cfg.folder().MakeKeys(s.trustFile()); err != nil {
+		if _, err := m.cfg.folder().MakeKeys(keyfile.TrustText(s.trust())); err != nil {
 			t.Fatal(err)
 		}
 		_, errKeys := m.n.MakeKeys()
-		_, errMap := m.n.HandInFirstMap(s.trustFile(), s.envelope)
-		if !errors.Is(errKeys, ErrAlreadyInSpace) || !errors.Is(errMap, ErrAlreadyInSpace) || m.hasJoinFile() {
+		_, errMap := m.n.HandInFirstMap(s.trust(), s.envelope)
+		if !errors.Is(errKeys, domain.ErrAlreadyInSpace) || !errors.Is(errMap, domain.ErrAlreadyInSpace) || m.hasJoinFile() {
 			t.Errorf("%v, %v, a join record: %v", errKeys, errMap, m.hasJoinFile())
 		}
 	})

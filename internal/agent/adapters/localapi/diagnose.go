@@ -31,9 +31,9 @@ import (
 // Diagnose leaves out the host's parts, which name public addresses, for the group.
 func (s *server) Diagnose(ctx context.Context, _ *localapiv1.DiagnoseRequest) (*localapiv1.DiagnoseResponse, error) {
 	c, ok := callerFrom(ctx)
-	d := s.node.Diagnose(ctx, ok && s.policy.isAdmin(c))
+	d := s.o.Diagnose(ctx, ok && s.policy.isAdmin(c))
 	d.Agent = agent.AgentRunning
-	return &localapiv1.DiagnoseResponse{Diagnostics: diagnosticsProto(d, time.Now(), s.version)}, nil
+	return &localapiv1.DiagnoseResponse{Diagnostics: diagnosticsProto(d, time.Now(), s.o.Version)}, nil
 }
 
 func diagnosticsProto(d agent.Diagnostics, now time.Time, version string) *localapiv1.Diagnostics {
@@ -307,11 +307,11 @@ const DiagnoseWait = time.Minute
 type HostReader func(ctx context.Context, presence agent.AgentPresence) (agent.Diagnostics, error)
 
 // DiagnoseOrReadHost is the agent's snapshot, or readHost's when no agent gives one:
-// with no error if none runs, with an ErrServiceNotAnswering if one holds the socket
+// with no error if none runs, with a ServiceNotAnswering if one holds the socket
 // but stays silent for wait.
 // If an agent answers once the host has been read, it may have put the host back
 // meanwhile, so the snapshot is no dead run's: it is marked, and comes with an
-// ErrServiceRestarted. version is the reader's own.
+// ServiceRestarted. version is the reader's own.
 func DiagnoseOrReadHost(ctx context.Context, socket string, wait time.Duration, readHost HostReader, version string, waiting io.Writer) (*localapiv1.Diagnostics, error) {
 	presence := agent.AgentNotRunning
 	var notAnswering error
@@ -325,11 +325,11 @@ func DiagnoseOrReadHost(ctx context.Context, socket string, wait time.Duration, 
 			return d, err
 		}
 		presence = agent.AgentNotAnswering
-		notAnswering = &clientError{fmt.Sprintf("%s (%s, within %s): the host was read without it", refusalMsg(ErrServiceNotAnswering, ""), silent.why(socket), wait), ErrServiceNotAnswering}
-	case errors.Is(err, ErrServiceDown):
+		notAnswering = &Refusal{Code: ServiceNotAnswering, Details: map[string]string{"why": fmt.Sprintf("%s, within %s", silent.why(socket), wait)}}
+	case RefusalIn(err).Code == ServiceDown:
 	case dialTimedOut(err):
 		presence = agent.AgentNotAnswering
-		notAnswering = &clientError{fmt.Sprintf("%s (%v): the host was read without it", refusalMsg(ErrServiceNotAnswering, ""), err), ErrServiceNotAnswering}
+		notAnswering = &Refusal{Code: ServiceNotAnswering, Details: map[string]string{"why": err.Error()}}
 	default:
 		return nil, err
 	}
@@ -339,7 +339,7 @@ func DiagnoseOrReadHost(ctx context.Context, socket string, wait time.Duration, 
 	}
 	if answersNow(ctx, socket, min(wait, recheckWait)) {
 		hd.Agent = agent.AgentRestartedDuringRead
-		notAnswering = &clientError{fmt.Sprintf("%s (an agent answers at %s now, the host read as %s): the snapshot may hold what it put back", refusalMsg(ErrServiceRestarted, ""), socket, presence), ErrServiceRestarted}
+		notAnswering = &Refusal{Code: ServiceRestarted, Details: map[string]string{"socket": socket, "read_as": string(presence)}}
 	}
 	return sanitized(diagnosticsProto(hd, time.Now(), version)), notAnswering
 }

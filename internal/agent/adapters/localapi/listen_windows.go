@@ -11,12 +11,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-const (
-	// superuser is who may do everything.
-	superuser = "an administrator"
-
-	pipeBuffer = 64 << 10
-)
+const pipeBuffer = 64 << 10
 
 // Listen creates the pipe, which must not exist. go-winio hands over the rights
 // with the first instance only: they are the pipe's, and every later instance is

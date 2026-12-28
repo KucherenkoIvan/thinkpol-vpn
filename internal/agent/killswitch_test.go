@@ -14,7 +14,6 @@ import (
 
 	wgtun "golang.zx2c4.com/wireguard/tun"
 
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/application/ports"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/bubble"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/firewall"
@@ -83,7 +82,7 @@ func TestTheKillSwitchFollowsItsToggle(t *testing.T) {
 		b := startDevice(t, s, reg, false, withKillSwitch(host, nil))
 		ctx := context.Background()
 
-		b.tunnel(t, ConnectionStopped)
+		b.tunnel(t, domain.ConnectionStopped)
 		if host.rules() != nil {
 			t.Fatal("a kill switch in place with the toggle off, disconnected")
 		}
@@ -137,7 +136,7 @@ func TestTheCrashPostureHoldsWhileMeantUp(t *testing.T) {
 
 		host := &memKillSwitches{}
 		b := startDevice(t, s, reg, true, withKillSwitch(host, nil), withSplitTunnel(rules.SplitTunnelOff))
-		b.tunnel(t, ConnectionRunning)
+		b.tunnel(t, domain.ConnectionRunning)
 		inPlace(t, host, "connected")
 		if st := b.node.Status().KillSwitch; st.On || !st.Active {
 			t.Errorf("status %+v, want held by the posture", st)
@@ -151,7 +150,7 @@ func TestTheCrashPostureHoldsWhileMeantUp(t *testing.T) {
 		}
 		inPlace(t, host, "connected")
 		b.maps <- s.buildWithout(t, 2, s.b)
-		b.tunnel(t, ConnectionRemoved)
+		b.tunnel(t, domain.ConnectionRemoved)
 		if r := inPlace(t, host, "down"); !r.Allow.IsEmpty() {
 			t.Errorf("removed, it lets out %v", r.Allow.Prefixes())
 		}
@@ -171,7 +170,7 @@ func TestTheCrashPostureHoldsWhileMeantUp(t *testing.T) {
 
 		out := &memKillSwitches{}
 		o := startDevice(t, s, reg, true, withKillSwitch(out, func(c *Config) { c.FailClosedAfterCrash = false }), withSplitTunnel(rules.SplitTunnelOff))
-		o.tunnel(t, ConnectionRunning)
+		o.tunnel(t, domain.ConnectionRunning)
 		bubble.Pass(reapplyEvery)
 		if st := o.node.Status().KillSwitch; out.rules() != nil || st.Active {
 			t.Errorf("opted out, the kill switch went in: %+v", st)
@@ -189,24 +188,24 @@ func TestTheCrashPostureFollowsAFailedStart(t *testing.T) {
 		host := &memKillSwitches{}
 		b := startDevice(t, s, reg, false, withKillSwitch(host, nil), withSplitTunnel(rules.SplitTunnelOff))
 		b.failTUN <- struct{}{}
-		if err := b.node.Connect(t.Context()); !errors.As(err, new(*StartError)) {
+		if err := b.node.Connect(t.Context()); !errors.As(err, new(*domain.StartFailedError)) {
 			t.Fatalf("got %v, want a StartError", err)
 		}
-		if st := b.node.Status(); st.Connection != ConnectionStopped || st.KillSwitch.Active || host.rules() != nil {
+		if st := b.node.Status(); st.Connection != domain.ConnectionStopped || st.KillSwitch.Active || host.rules() != nil {
 			t.Fatalf("after a failed Connect: %s, %+v, %+v", st.Connection, st.KillSwitch, host.rules())
 		}
 		if err := b.node.Connect(t.Context()); err != nil {
 			t.Fatal(err)
 		}
 		b.maps <- s.buildWithout(t, 2, s.b)
-		b.tunnel(t, ConnectionRemoved)
+		b.tunnel(t, domain.ConnectionRemoved)
 		b.failTUN <- struct{}{}
 		b.maps <- s.build(t, 3)
-		st := b.tunnel(t, ConnectionRetrying)
+		st := b.tunnel(t, domain.ConnectionRetrying)
 		if r := inPlace(t, host, "down"); !st.KillSwitch.Active || !r.Allow.Contains(s.listen.Addr()) {
 			t.Fatalf("retrying: %+v, lets out %v", st.KillSwitch, r.Allow.Prefixes())
 		}
-		b.tunnel(t, ConnectionRunning)
+		b.tunnel(t, domain.ConnectionRunning)
 		inPlace(t, host, "connected")
 	})
 }
@@ -239,7 +238,7 @@ func TestAChangeReturnsWithTheKillSwitchItLeaves(t *testing.T) {
 	}
 	preset := func(t *testing.T, n *Node, p string) {
 		t.Helper()
-		if err := n.SetSplitTunnel(ctx, p); err != nil && !errors.Is(err, rules.ErrSplitTunnelUnavailable) {
+		if err := n.SetSplitTunnel(ctx, p); err != nil && !errors.Is(err, domain.ErrSplitTunnelUnavailable) {
 			t.Fatal(err)
 		}
 	}
@@ -249,7 +248,7 @@ func TestAChangeReturnsWithTheKillSwitchItLeaves(t *testing.T) {
 			s, reg := server(t)
 			host := &memKillSwitches{}
 			b := startDevice(t, s, reg, true, withKillSwitch(host, nil))
-			b.tunnel(t, ConnectionRunning)
+			b.tunnel(t, domain.ConnectionRunning)
 			inPlace(t, host, "none")
 			host.slowBy(300 * time.Millisecond)
 
@@ -259,7 +258,7 @@ func TestAChangeReturnsWithTheKillSwitchItLeaves(t *testing.T) {
 				t.Fatal(err)
 			}
 			held(t, "disconnect", host, b.node, false, "none")
-			if err := b.node.Connect(ctx); err != nil && !errors.Is(err, rules.ErrSplitTunnelUnavailable) {
+			if err := b.node.Connect(ctx); err != nil && !errors.Is(err, domain.ErrSplitTunnelUnavailable) {
 				t.Fatal(err)
 			}
 			held(t, "connect", host, b.node, true, "connected")
@@ -292,10 +291,10 @@ func TestAChangeReturnsWithTheKillSwitchItLeaves(t *testing.T) {
 			host := &memKillSwitches{}
 			b := startDevice(t, s, reg, true, withKillSwitch(host, nil))
 			t.Cleanup(func() { host.failWith(nil); host.failCloseWith(nil); host.slowBy(0) })
-			b.tunnel(t, ConnectionRunning)
+			b.tunnel(t, domain.ConnectionRunning)
 			inPlace(t, host, "none")
 			host.slowBy(300 * time.Millisecond)
-			notEnforced := func(t *testing.T, step string, active bool, want KillSwitchError) {
+			notEnforced := func(t *testing.T, step string, active bool, want domain.KillSwitchError) {
 				t.Helper()
 				if st := b.node.Status().KillSwitch; st.Active != active || st.Enforced || st.Error != want {
 					t.Fatalf("%s: returned with %+v, want active %v, not enforced: %s", step, st, active, want)
@@ -304,7 +303,7 @@ func TestAChangeReturnsWithTheKillSwitchItLeaves(t *testing.T) {
 
 			host.failWith(errors.New("nftables says no"))
 			preset(t, b.node, "off")
-			notEnforced(t, "split-tunnel off", true, KillSwitchApplyFailed)
+			notEnforced(t, "split-tunnel off", true, domain.KillSwitchApplyFailed)
 			host.failWith(nil)
 			if err := b.node.SetAllowLocalNetwork(ctx, false); err != nil { // the loop's own retry may have run before failWith(nil)
 				t.Fatal(err)
@@ -315,7 +314,7 @@ func TestAChangeReturnsWithTheKillSwitchItLeaves(t *testing.T) {
 			if err := b.node.Disconnect(ctx); err != nil {
 				t.Fatal(err)
 			}
-			notEnforced(t, "disconnect", false, KillSwitchRemoveFailed)
+			notEnforced(t, "disconnect", false, domain.KillSwitchRemoveFailed)
 		})
 	})
 }
@@ -366,10 +365,10 @@ func TestAFailingKillSwitchIsReportedAndRetried(t *testing.T) {
 		host := &memKillSwitches{}
 		host.failWith(errors.New("nftables says no"))
 		b := startDevice(t, s, reg, true, withKillSwitch(host, func(c *Config) { c.Defaults.KillSwitch = new(true) }))
-		b.tunnel(t, ConnectionRunning)
+		b.tunnel(t, domain.ConnectionRunning)
 		soon(t, func() bool {
 			st := b.node.Status().KillSwitch
-			return !st.Enforced && st.Error == KillSwitchApplyFailed
+			return !st.Enforced && st.Error == domain.KillSwitchApplyFailed
 		})
 		if h := b.node.Status().Health(); !slices.Contains(h.Problems, ProblemKillSwitch) {
 			t.Errorf("health %+v, want %s", h, ProblemKillSwitch)
@@ -402,10 +401,10 @@ func TestAKillSwitchPfSkipsIsReported(t *testing.T) {
 		host.failWith(pfSkip("en0"))
 		b := startDevice(t, s, reg, true, withKillSwitch(host, func(c *Config) { c.Defaults.KillSwitch = new(true) }),
 			deviceOpt{prepare: func(_ *Config, p *Platform) { p.KillSwitchReapply = 200 * time.Millisecond }})
-		b.tunnel(t, ConnectionRunning)
+		b.tunnel(t, domain.ConnectionRunning)
 		soon(t, func() bool {
 			st := b.node.Status().KillSwitch
-			return st.Active && !st.Enforced && st.Error == KillSwitchApplyFailed
+			return st.Active && !st.Enforced && st.Error == domain.KillSwitchApplyFailed
 		})
 		if h := b.node.Status().Health(); !slices.Contains(h.Problems, ProblemKillSwitch) {
 			t.Errorf("health %+v, want %s", h, ProblemKillSwitch)
@@ -440,7 +439,7 @@ func TestAStopAndAToggleApplyAHeldKillSwitch(t *testing.T) {
 			b := startDevice(t, s, reg, false, opts...)
 			soon(t, func() bool {
 				st := b.node.Status()
-				return st.Removed == removed && st.KillSwitch.Active && st.KillSwitch.Error == KillSwitchApplyFailed
+				return st.Removed == removed && st.KillSwitch.Active && st.KillSwitch.Error == domain.KillSwitchApplyFailed
 			})
 			return b, host
 		}
@@ -484,15 +483,15 @@ func TestAToggleSaysWhetherTheKillSwitchIsEnforced(t *testing.T) {
 		host := &memKillSwitches{}
 		b := startDevice(t, s, reg, false, withKillSwitch(host, nil))
 		ctx := context.Background()
-		b.tunnel(t, ConnectionStopped)
+		b.tunnel(t, domain.ConnectionStopped)
 
-		notEnforced := func(err error, want KillSwitchError) bool {
-			var ne *KillSwitchNotEnforcedError
-			return errors.As(err, &ne) && ne.Reason == want && errors.Is(err, ErrKillSwitchNotEnforced)
+		notEnforced := func(err error, want domain.KillSwitchError) bool {
+			var ne *domain.KillSwitchNotEnforcedError
+			return errors.As(err, &ne) && ne.Reason == want
 		}
 		host.failWith(errors.New("nftables says no"))
-		if err := b.node.SetKillSwitch(ctx, true); !notEnforced(err, KillSwitchApplyFailed) {
-			t.Fatalf("on while applying fails: %v, want %s", err, KillSwitchApplyFailed)
+		if err := b.node.SetKillSwitch(ctx, true); !notEnforced(err, domain.KillSwitchApplyFailed) {
+			t.Fatalf("on while applying fails: %v, want %s", err, domain.KillSwitchApplyFailed)
 		}
 		if st := b.node.Status().KillSwitch; !st.On || st.Enforced {
 			t.Errorf("status %+v, want on, not enforced", st)
@@ -503,8 +502,8 @@ func TestAToggleSaysWhetherTheKillSwitchIsEnforced(t *testing.T) {
 		}
 		inPlace(t, host, "down")
 		host.failCloseWith(errors.New("nftables says no"))
-		if err := b.node.SetKillSwitch(ctx, false); !notEnforced(err, KillSwitchRemoveFailed) {
-			t.Fatalf("off while removing fails: %v, want %s", err, KillSwitchRemoveFailed)
+		if err := b.node.SetKillSwitch(ctx, false); !notEnforced(err, domain.KillSwitchRemoveFailed) {
+			t.Fatalf("off while removing fails: %v, want %s", err, domain.KillSwitchRemoveFailed)
 		}
 		host.failCloseWith(nil)
 		if err := b.node.SetKillSwitch(ctx, false); err != nil {
@@ -519,7 +518,7 @@ func TestAToggleSaysWhetherTheKillSwitchIsEnforced(t *testing.T) {
 			t.Fatal("the node didn't stop")
 		}
 		b.done <- nil // for the cleanup
-		if err := b.node.SetKillSwitch(ctx, true); !errors.Is(err, ports.ErrNotRunning) {
+		if err := b.node.SetKillSwitch(ctx, true); !errors.Is(err, domain.ErrNotRunning) {
 			t.Fatalf("on with the node stopped: %v, want ErrNotRunning", err)
 		}
 		if p := domain.Settle(storedChoices(t, b.node.cfg), domain.Choices{}, domain.Choices{}); !p.KillSwitch {
@@ -557,8 +556,8 @@ func TestTheKillSwitchOnAMapThatAsksADeviceToServe(t *testing.T) {
 					err := b.node.SetKillSwitch(t.Context(), on)
 					st, r := b.node.Status().KillSwitch, host.rules()
 					if tc.left {
-						var ne *KillSwitchNotEnforcedError
-						if !errors.As(err, &ne) || ne.Reason != KillSwitchNotApplied || st.On != on || st.Enforced || st.Error != KillSwitchNotApplied || r == nil || r.TUN == "" {
+						var ne *domain.KillSwitchNotEnforcedError
+						if !errors.As(err, &ne) || ne.Reason != domain.KillSwitchNotApplied || st.On != on || st.Enforced || st.Error != domain.KillSwitchNotApplied || r == nil || r.TUN == "" {
 							t.Fatalf("on %v: %v, status %+v, on the host %+v; want the crashed run's left", on, err, st, r)
 						}
 						continue
@@ -607,7 +606,7 @@ func TestAStartNarrowsTheKillSwitchBeforeRestoringTheHost(t *testing.T) {
 		case <-time.After(10 * time.Second):
 			t.Fatal("the start restored no resolver configuration")
 		}
-		b.tunnel(t, ConnectionRunning)
+		b.tunnel(t, domain.ConnectionRunning)
 	})
 }
 
@@ -654,13 +653,13 @@ func TestADisconnectWaitedOutThroughAFailingStartIsHonouredAtTheNextStart(t *tes
 		case <-time.After(10 * time.Second):
 			t.Fatal("the start didn't return")
 		}
-		if err := <-disconnected; !errors.Is(err, ports.ErrNotRunning) {
+		if err := <-disconnected; !errors.Is(err, domain.ErrNotRunning) {
 			t.Errorf("Disconnect: %v, want ErrNotRunning", err)
 		}
 		inPlace(t, host, "down") // the crash posture holds while the agent is down
 
 		next := startDevice(t, s, reg, true, withKillSwitch(host, nil), withSplitTunnel(rules.SplitTunnelOff), deviceOpt{prepare: service})
-		next.tunnel(t, ConnectionStopped)
+		next.tunnel(t, domain.ConnectionStopped)
 		inPlace(t, host, "none")
 	})
 }
@@ -702,7 +701,7 @@ func TestADisconnectTheCallerAbandonsLeavesTheNodesChoiceRecorded(t *testing.T) 
 			t.Error("the record says disconnected while the node goes on connecting")
 		}
 		released()
-		b.tunnel(t, ConnectionRunning)
+		b.tunnel(t, domain.ConnectionRunning)
 		if c, _, _ := rec.Load(); !c {
 			t.Error("the record says disconnected with the node connected")
 		}
@@ -724,7 +723,7 @@ func TestAKillSwitchNotAppliedYetIsSaidSo(t *testing.T) {
 		t.Fatal(err)
 	}
 	st := n.Status()
-	if k := st.KillSwitch; k.Enforced || k.Error != KillSwitchNotApplied || !k.On {
+	if k := st.KillSwitch; k.Enforced || k.Error != domain.KillSwitchNotApplied || !k.On {
 		t.Errorf("kill switch before the start: %+v, want on, not applied", k)
 	}
 	if slices.Contains(st.Health().Problems, ProblemKillSwitch) {

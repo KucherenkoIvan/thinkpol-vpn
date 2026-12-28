@@ -35,11 +35,6 @@ import (
 
 var ErrUnsupported = errors.New("agent: unsupported")
 
-// StartError is why a node's data plane didn't start.
-type StartError = engine.StartError
-
-const StepTUN = engine.StepTUN
-
 // RetryAfter is the wait before a failed Apply, start or listener is retried; a
 // server's apply waits a random 60% to 140% of it.
 const RetryAfter = engine.RetryAfter

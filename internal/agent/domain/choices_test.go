@@ -109,6 +109,7 @@ func TestAPickIsCheckedAgainstTheMap(t *testing.T) {
 		"the tunnel":            {other(domain.PickMode(exits, domain.ModeTunnel)), domain.Choices{Mode: new(domain.ModeTunnel)}, false, nil},
 		"the tunnel, no exit":   {other(domain.PickMode(noExit, domain.ModeTunnel)), domain.Choices{}, false, domain.ErrNoExit},
 		"lan, no exit":          {other(domain.PickMode(noExit, domain.ModeLAN)), domain.Choices{Mode: new(domain.ModeLAN)}, false, nil},
+		"no mode there is":      {other(domain.PickMode(exits, "vpn")), domain.Choices{}, false, domain.ErrUnknownMode},
 		"an exit":               {other(domain.PickExit(exits, "nl")), domain.Choices{Exit: new("nl")}, false, nil},
 		"the space's exit":      {other(domain.PickExit(noExit, "")), domain.Choices{Exit: new("")}, false, nil},
 		"another exit":          {other(domain.PickExit(exits, "us")), domain.Choices{}, false, domain.ErrUnknownExit},

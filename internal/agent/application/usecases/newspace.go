@@ -1,7 +1,6 @@
 package usecases
 
 import (
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/application/ports"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
@@ -14,8 +13,8 @@ import (
 func (c *JoinCommands) MakeKeys() (domain.JoinRecord, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.joinedLocked() {
-		return domain.JoinRecord{}, domain.ErrAlreadyInSpace
+	if err := c.mayBeginLocked(); err != nil {
+		return domain.JoinRecord{}, err
 	}
 	if c.first == nil {
 		first := domain.BeginSpace(domain.JoinRecord{
@@ -30,16 +29,26 @@ func (c *JoinCommands) MakeKeys() (domain.JoinRecord, error) {
 	return c.first.Record(), nil
 }
 
+func (c *JoinCommands) mayBeginLocked() error {
+	if err := c.Member.AskedToJoin(); err != nil {
+		return err
+	}
+	if c.joinedLocked() || !c.Joins.OutsideSpace() {
+		return domain.ErrAlreadyInSpace
+	}
+	return nil
+}
+
 // HandInFirstMap makes this machine a node of the space that trust is of. The map has to
 // have a place for the keys of MakeKeys.
 func (c *JoinCommands) HandInFirstMap(trust netmap.Trust, envelope []byte) (version uint64, err error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	switch {
-	case c.joinedLocked():
-		return 0, domain.ErrAlreadyInSpace
-	case c.quit:
-		return 0, ports.ErrNotRunning
+	if err := c.mayBeginLocked(); err != nil {
+		return 0, err
+	}
+	if c.quit {
+		return 0, domain.ErrNotRunning
 	}
 	first := c.first
 	m, err := first.TakeFirstMap(trust, envelope, c.Joins.Transports())

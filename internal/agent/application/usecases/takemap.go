@@ -9,7 +9,6 @@ import (
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/application/ports"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
-	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
 // MapCommands is any node taking its space's maps.
@@ -45,7 +44,7 @@ func (c *MapCommands) Take(envelope []byte) (step domain.Step, taken bool) {
 	err := c.Member.TakeMap(envelope)
 	version := c.Member.Map().Header().Version
 	switch {
-	case errors.Is(err, netmap.ErrNotNewer):
+	case errors.Is(err, domain.ErrMapNotNewer):
 		c.Log.Debug("map not newer, ignored", "version", version)
 		return domain.Stay, false
 	case err != nil:

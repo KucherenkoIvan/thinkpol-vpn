@@ -92,7 +92,7 @@ func Fits(closedOff bool, s netmap.Section) bool {
 }
 
 // TakeMap takes a newer map of the space. Its error leaves the current one:
-// netmap.ErrNotNewer for one merely not newer.
+// ErrMapNotNewer for one merely not newer.
 func (s *Membership) TakeMap(envelope []byte) error {
 	m, section, err := NextMap(s.current, envelope, s.key, s.node)
 	if err != nil {
@@ -107,6 +107,9 @@ func (s *Membership) TakeMap(envelope []byte) error {
 // error comes with the map if it is one of the space.
 func NextMap(current *netmap.Map, envelope []byte, key netmap.NodePrivateKey, node netmap.NodeID) (*netmap.Map, *netmap.Section, error) {
 	m, err := current.Next(envelope)
+	if errors.Is(err, netmap.ErrNotNewer) {
+		return nil, nil, ErrMapNotNewer
+	}
 	if err != nil {
 		return nil, nil, err
 	}
@@ -164,12 +167,27 @@ func (s *Membership) Map() *netmap.Map { return s.current }
 
 func (s *Membership) ClosedOff() bool { return s.closedOff }
 
-// Asked is ErrClosedOff for a node that a member has nothing to ask of.
+// Asked refuses what a member asks of a node that runs closed off, and of a machine that is
+// in no space: it has no Membership.
 func (s *Membership) Asked() error {
-	if s.closedOff {
+	switch {
+	case s == nil:
+		return ErrNoSpace
+	case s.closedOff:
 		return ErrClosedOff
 	}
 	return nil
+}
+
+// AskedToJoin refuses all but a machine that is in no space.
+func (s *Membership) AskedToJoin() error {
+	if s == nil {
+		return nil
+	}
+	if err := s.Asked(); err != nil {
+		return err
+	}
+	return ErrAlreadyInSpace
 }
 
 // Section is the last one the node had, narrowed; with a mismatch, its defaults are those

@@ -156,10 +156,10 @@ func (j *Joining) TakeFirstMap(trust netmap.Trust, envelope []byte, transports [
 func (j *Joining) Join(r JoinRequest, transports []string, fresh JoinKeys) (*Joining, error) {
 	link, err := join.ParseLink(r.Link)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", ErrBadLink, err)
 	}
 	if !r.LAN && !r.Tunnel {
-		return nil, join.ErrNothingAsked
+		return nil, ErrNothingAsked
 	}
 	if r.Name != "" {
 		if err := netmap.CheckLabel(r.Name); err != nil {

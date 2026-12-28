@@ -469,8 +469,8 @@ func TestAStartPreparedBeforeARollbackFollowsTheRollback(t *testing.T) {
 				go func() { done <- a.Run(ctx) }()
 			}
 		}
-		soon(t, func() bool { return n.Status().KillSwitch.Error != KillSwitchNotApplied })
-		if st := n.Status(); st.Connection != ConnectionStopped {
+		soon(t, func() bool { return n.Status().KillSwitch.Error != domain.KillSwitchNotApplied })
+		if st := n.Status(); st.Connection != domain.ConnectionStopped {
 			t.Errorf("the start after the rollback: %s, want disconnected", st.Connection)
 		}
 		if r := h.ks.rules(); r != nil {

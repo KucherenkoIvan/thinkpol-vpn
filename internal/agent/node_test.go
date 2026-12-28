@@ -219,13 +219,13 @@ func TestARemovedDeviceTakesASplitTunnel(t *testing.T) {
 		b := startDevice(t, s, reg, true, deviceOpt{prepare: func(c *Config, _ *Platform) {
 			writeFile(t, c.MapPath(), s.buildWithout(t, 1, s.b), 0o600)
 		}})
-		b.tunnel(t, ConnectionRemoved)
+		b.tunnel(t, domain.ConnectionRemoved)
 		if err := b.node.SetSplitTunnel(t.Context(), "domestic-direct"); err != nil {
 			t.Fatal(err)
 		}
 		wantSplitTunnel(t, b.node, "domestic-direct")
 		b.maps <- s.build(t, 2)
-		if st := b.tunnel(t, ConnectionRunning); st.SplitTunnel != "domestic-direct" || !st.RulesEnforced {
+		if st := b.tunnel(t, domain.ConnectionRunning); st.SplitTunnel != "domestic-direct" || !st.RulesEnforced {
 			t.Fatalf("the data plane runs with %q, enforced %v", st.SplitTunnel, st.RulesEnforced)
 		}
 	})
@@ -260,9 +260,9 @@ func TestARemovedServerRefusesConnect(t *testing.T) {
 		if st := n.Status(); !st.Removed || !st.ClosedOff() {
 			t.Fatalf("status %+v", st)
 		}
-		soon(t, func() bool { return n.Status().Connection == ConnectionRemoved })
+		soon(t, func() bool { return n.Status().Connection == domain.ConnectionRemoved })
 		maps <- s.build(t, 2)
-		soon(t, func() bool { return n.Status().Connection == ConnectionServing })
+		soon(t, func() bool { return n.Status().Connection == domain.ConnectionServing })
 		cancel()
 		if err := <-done; err != nil {
 			t.Fatal(err)

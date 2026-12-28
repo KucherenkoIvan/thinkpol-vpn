@@ -9,18 +9,6 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 )
 
-var ErrKillSwitchNotEnforced = errors.New("agent: the kill switch is not enforced")
-
-// KillSwitchNotEnforcedError: what was chosen is stored and acted on, but the kill switch
-// isn't as meant, and the node tries again. errors.Is finds ErrKillSwitchNotEnforced in it.
-type KillSwitchNotEnforcedError struct{ Reason domain.KillSwitchError }
-
-func (e *KillSwitchNotEnforcedError) Error() string {
-	return ErrKillSwitchNotEnforced.Error() + ": " + string(e.Reason)
-}
-
-func (e *KillSwitchNotEnforcedError) Is(target error) bool { return target == ErrKillSwitchNotEnforced }
-
 // sendLocalNetworkDirect follows the toggle, and the device to another network.
 func (c *DeviceCommands) sendLocalNetworkDirect() (k domain.KillSwitchSettings, localNetwork []netip.Prefix) {
 	k = c.KillSwitchSettings()
@@ -57,7 +45,7 @@ func (c *DeviceCommands) followKillSwitch(ctx context.Context, due bool) error {
 	}
 	c.Report.KillSwitch(st)
 	if st.Error != "" {
-		return &KillSwitchNotEnforcedError{Reason: st.Error}
+		return &domain.KillSwitchNotEnforcedError{Reason: st.Error}
 	}
 	return nil
 }
