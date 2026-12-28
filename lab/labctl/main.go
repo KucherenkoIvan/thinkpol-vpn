@@ -15,11 +15,14 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/localapi"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/supervisor"
 	"github.com/KucherenkoIvan/thinkpol-vpn/lab"
 )
@@ -63,8 +66,34 @@ func run(ctx context.Context, args []string) (int, error) {
 	case "netns": // in a node: whether container mode takes this for the host's network namespace
 		_, err := fmt.Println(supervisor.InInitialNetns())
 		return 0, err
+	case "refresh": // in a node: that many refreshes within a second
+		n, err := strconv.Atoi(args[1])
+		if err != nil {
+			return 2, err
+		}
+		return 0, refresh(ctx, n)
 	}
 	return 2, fmt.Errorf("usage: %s", usage)
+}
+
+// refresh asks the node's agent for n refreshes, spread over a second, and returns
+// once all have ended.
+func refresh(ctx context.Context, n int) error {
+	c, err := localapi.Dial(agent.DefaultAPISocket())
+	if err != nil {
+		return err
+	}
+	defer func() { _ = c.Close() }()
+	var all sync.WaitGroup
+	failed := make([]error, n)
+	next := time.NewTicker(time.Second / time.Duration(n))
+	defer next.Stop()
+	for i := range n {
+		all.Go(func() { _, failed[i] = c.Refresh(ctx) })
+		<-next.C
+	}
+	all.Wait()
+	return errors.Join(failed...)
 }
 
 func test(ctx context.Context, args []string) (code int, err error) {
