@@ -33,7 +33,9 @@ func (f Folder) Forget(lists string) error {
 	if _, err := os.Lstat(left); errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
-	for _, path := range []string{filepath.Join(left, NodeKeyFile), filepath.Join(f.Data, PreferencesFile), f.joinPath(), lists, left} {
+	// A crash in the middle of saving a join record leaves the one aside, with its keys.
+	asideJoin := filepath.Join(f.Data, "."+JoinFile+".new")
+	for _, path := range []string{filepath.Join(left, NodeKeyFile), filepath.Join(f.Data, PreferencesFile), f.joinPath(), asideJoin, lists, left} {
 		if err := os.RemoveAll(path); err != nil {
 			return err
 		}

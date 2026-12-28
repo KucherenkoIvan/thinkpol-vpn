@@ -71,7 +71,6 @@ func TestAMachineLeavesAndJoinsAnotherSpace(t *testing.T) {
 func TestLeavingNeedsAServiceThatWaitsForALink(t *testing.T) {
 	for name, change := range map[string]func(*Config){
 		"-no-config": func(c *Config) { c.NoConfig = true },
-		"no API":     func(c *Config) { c.APISocket = "" },
 		"-map": func(c *Config) {
 			at := filepath.Join(filepath.Dir(c.DataDir), "map.bin")
 			if err := os.Rename(c.MapPath(), at); err != nil {

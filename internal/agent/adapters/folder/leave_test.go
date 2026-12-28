@@ -20,7 +20,7 @@ func leftFiles(t *testing.T) (f Folder, lists string) {
 		f.SaveJoinRecord(domain.JoinRecord{JoinRequest: domain.JoinRequest{Link: "a link"}, JoinKeys: domain.JoinKeys{Map: s.Keys.Map, WireGuard: s.Keys.WireGuard}})); err != nil {
 		t.Fatal(err)
 	}
-	for _, path := range []string{filepath.Join(f.space(), P2PFile), filepath.Join(f.Seeds(), "a list"), filepath.Join(lists, "a list")} {
+	for _, path := range []string{filepath.Join(f.space(), P2PFile), filepath.Join(f.Seeds(), "a list"), filepath.Join(f.Data, ".join.json.new"), filepath.Join(lists, "a list")} {
 		writeFile(t, path, []byte("of the space"), 0o600)
 	}
 	return f, lists

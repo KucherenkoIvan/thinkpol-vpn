@@ -119,6 +119,29 @@ func leavesTheHostAsItWas(t *testing.T, quit func(*Node, context.Context) error,
 	}
 }
 
+// A service told to stop as its member leaves stops: it doesn't go on in no space.
+func TestAStopWhileLeavingStops(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := newTestSpace(t)
+		_, reg := memoryRegistry(t)
+		startNode(t, reg, s.a, s.verified(t, 1))
+		host := &memKillSwitches{}
+		b := startDevice(t, s, reg, true, withKillSwitch(host, nil))
+		b.tunnel(t, domain.ConnectionRunning)
+		if err := b.node.SetKillSwitch(t.Context(), true); err != nil {
+			t.Fatal(err)
+		}
+		host.slowBy(time.Second)
+		time.AfterFunc(time.Second/2, b.stop)
+		if err := b.node.Leave(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if err := b.ended(t); err != nil || !OutsideSpace(b.node.cfg) {
+			t.Errorf("ended with %v, in no space %v", err, OutsideSpace(b.node.cfg))
+		}
+	})
+}
+
 // programsEnded is whether nothing is said of any program.
 func programsEnded(n *Node) bool {
 	return !slices.ContainsFunc(n.Status().Plugins, func(p PluginStatus) bool { return p != PluginStatus{Transport: p.Transport} })

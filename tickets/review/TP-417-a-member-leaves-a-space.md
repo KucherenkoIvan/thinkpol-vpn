@@ -27,6 +27,8 @@ A member can take their machine out of a space by themself: in the app, on the p
 ## Won't handle
 - A node that runs closed off: it has no member. It is refused.
 - Wiping the disk's free space of the old keys.
+- A crash right after the machine left, and then somebody who puts the files in `left/` back into `space/` by hand: the machine is a node again, reports `left/` as unexpected and keeps it until it leaves again.
+- A file that can't be removed (a disk that is read-only): the service says so and doesn't start until it can.
 
 ## Done when
 In the lab a machine that joined by a link leaves with the kill switch on: the internet works, no key, map or list is left on it, and it joins a second space by a link right after. The Mac app and the phone app have it too.
@@ -34,3 +36,4 @@ In the lab a machine that joined by a link leaves with the kill switch on: the i
 ## Log
 - 2026-12-28 created in backlog
 - 2026-12-28 backlog → in-progress — owner: agent-leave, branch: tp-417-leave
+- 2026-12-28 in-progress → review. The steps are Quit's, then one rename of `space/` to `left/`, which is the moment the machine is out, then a start in no space, which removes the rest. `config.json` and the plugins stay: nothing in them is the space's, and a second joining with other switches doesn't run into the first one's. A service started with `-map` or `-no-config` refuses (`files_elsewhere`). The service's log in memory, which only root reads, still has the old space's lines until it restarts. Docs that were wrong: internal/agent's doc.go and the words of `already_in_space` had leaving as done by hand; api-overview.md counted 23 calls. The Mac app is in thinkpol-tray, same branch name. The phone app isn't part of this branch. Not checked: Windows (built and linted only), the real app against a real service.

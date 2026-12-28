@@ -175,6 +175,8 @@ func (n *Node) runDevice(ctx context.Context, reg *transport.Registry, maps <-ch
 		return err
 	}
 	switch {
+	case n.Conn.HasLeft() && ctx.Err() != nil:
+		return nil // the service was told to stop: its next start is in no space
 	case n.Conn.HasLeft():
 		return ErrLeft
 	case n.Conn.HasQuit():

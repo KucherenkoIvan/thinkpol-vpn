@@ -142,7 +142,8 @@
 // directory on the way counts, and why that rules out macOS's /var/run).
 //
 // A second `thinkpol up` exits with "another thinkpol agent is running on
-// this host" (EX_TEMPFAIL, 75) and changes nothing. Its start-time
+// this host" (EX_TEMPFAIL, 75) and changes nothing, but that one in no
+// space removes what is left of the space it was in. Its start-time
 // cleanups (putting back a resolver configuration a crash left, clearing
 // a crashed run's route table and overlay routes) would otherwise undo
 // the running agent's.
