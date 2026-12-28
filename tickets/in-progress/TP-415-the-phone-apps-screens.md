@@ -8,8 +8,8 @@ repo: thinkpol-vpn
 size: M
 depends_on: [TP-405]
 refs: [PRD.md#release-plan]
-owner: ""
-branch: ""
+owner: "agent-window"
+branch: "tp-415-phone-screens"
 ---
 
 ## Goal
@@ -30,3 +30,5 @@ On an emulator every screen shows each state the service can be in, light and da
 ## Log
 - 2026-12-28 created in backlog, at the owner's go
 - 2026-12-28 starts beside TP-414 instead of after it: the owner wants the app today
+- 2026-12-28 backlog → in-progress — owner: agent-window, branch: tp-415-phone-screens; the code is in thinkpol-android's `window/`
+- 2026-12-28 the native module's contract and all screens are in `window/`, tested against a stand-in of the agent; not yet seen on an emulator
