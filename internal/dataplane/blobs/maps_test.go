@@ -183,10 +183,10 @@ func TestAMapSpreadsThroughNodesAtHome(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			s, tn := newMapSpace(t), blobstest.New()
 			v1, v2 := s.build(t, 1), s.build(t, 2)
-			h1 := startMapNodeWith(t, tn, 1, homeNode, v1, 2, 3, 4)
-			h2 := startMapNodeWith(t, tn, 2, homeNode, v1, 1, 3, 4)
-			d3 := startMapNode(t, tn, 3, false, v1, 1, 2)
-			d4 := startMapNode(t, tn, 4, false, v1, 1, 2)
+			h1 := startMapNodeWith(t, tn, 1, homeNode, v1, 2, 3)
+			h2 := startMapNodeWith(t, tn, 2, homeNode, v1, 1, 4)
+			d3 := startMapNode(t, tn, 3, false, v1, 1)
+			d4 := startMapNode(t, tn, 4, false, v1, 2)
 			h1.told, h2.told = []*mapNode{h2, d3}, []*mapNode{h1, d4}
 			d3.told, d4.told = []*mapNode{h1}, []*mapNode{h2}
 			all := []*mapNode{h1, h2, d3, d4}
