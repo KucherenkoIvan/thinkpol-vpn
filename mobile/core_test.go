@@ -4,6 +4,8 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"flag"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -14,6 +16,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/folder"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/agenttest"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/trusteddir"
 	"github.com/KucherenkoIvan/thinkpol-vpn/keyfile"
 	"github.com/KucherenkoIvan/thinkpol-vpn/mobile/android"
 )
@@ -37,6 +40,15 @@ type sink struct {
 func (s sink) Next(m string)  { s.next <- m }
 func (s sink) End(err string) { s.end <- err }
 
+func watchStatus(t *testing.T, c *Core) sink {
+	t.Helper()
+	s := sink{make(chan string, 10), make(chan string, 1)}
+	if _, err := c.Watch("WatchStatus", "{}", s); err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
 func within[T any](t *testing.T, what string, c <-chan T) T {
 	t.Helper()
 	select {
@@ -50,6 +62,11 @@ func within[T any](t *testing.T, what string, c <-chan T) T {
 
 func startCore(t *testing.T) (*Core, fakeHolder, <-chan error) {
 	t.Helper()
+	return startCoreOn(t, func(string) {})
+}
+
+func startCoreOn(t *testing.T, prepare func(dir string)) (*Core, fakeHolder, <-chan error) {
+	t.Helper()
 	dir, err := os.MkdirTemp("", "tpcore") // short enough for a socket
 	if err != nil {
 		t.Fatal(err)
@@ -58,6 +75,7 @@ func startCore(t *testing.T) (*Core, fakeHolder, <-chan error) {
 	if dir, err = filepath.EvalSymlinks(dir); err != nil {
 		t.Fatal(err)
 	}
+	prepare(dir)
 	h := fakeHolder{make(chan string, 1)}
 	c, err := NewCore(dir, "test", h)
 	if err != nil {
@@ -79,14 +97,29 @@ func refusal(t *testing.T, err error) (code string) {
 	return r.Code
 }
 
+// firstMap has the machine make its keys, and is what HandInFirstMap takes for them.
+func firstMap(t *testing.T, c *Core) string {
+	t.Helper()
+	if _, err := c.Call("MakeKeys", "{}"); err != nil {
+		t.Fatal(err)
+	}
+	r, err := folder.In(filepath.Join(c.dir, "data")).JoinRecord()
+	if err != nil {
+		t.Fatal(err)
+	}
+	trust, envelope := agenttest.New(t, agent.Status{NoSpace: true}).FirstMap(t, keyfile.NodeKeys{ID: r.Node, Map: r.Map, WireGuard: r.WireGuard})
+	first, err := json.Marshal(map[string]string{"spacePublic": base64.StdEncoding.EncodeToString(keyfile.TrustText(trust)), "map": base64.StdEncoding.EncodeToString(envelope)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(first)
+}
+
 // The window's calls reach the machine that joins, and in the same process the node that it
 // becomes, which asks the holder for a VPN and not before.
 func TestAMachineJoinsAndRuns(t *testing.T) {
 	c, h, done := startCore(t)
-	joining := sink{make(chan string, 10), make(chan string, 1)}
-	if _, err := c.Watch("WatchStatus", "{}", joining); err != nil {
-		t.Fatal(err)
-	}
+	joining := watchStatus(t, c)
 	within(t, "the status outside a space", joining.next)
 	if _, err := c.Call("Connect", "{}"); refusal(t, err) != "no_space" {
 		t.Errorf("connect outside a space: %v", err)
@@ -96,19 +129,11 @@ func TestAMachineJoinsAndRuns(t *testing.T) {
 			t.Errorf("%s: %v", method, err)
 		}
 	}
-	if _, err := c.Call("MakeKeys", "{}"); err != nil {
-		t.Fatal(err)
-	}
-	r, err := folder.In(filepath.Join(c.dir, "data")).JoinRecord()
-	if err != nil {
-		t.Fatal(err)
-	}
-	trust, envelope := agenttest.New(t, agent.Status{NoSpace: true}).FirstMap(t, keyfile.NodeKeys{ID: r.Node, Map: r.Map, WireGuard: r.WireGuard})
-	first, _ := json.Marshal(map[string]string{"spacePublic": base64.StdEncoding.EncodeToString(keyfile.TrustText(trust)), "map": base64.StdEncoding.EncodeToString(envelope)})
+	first := firstMap(t, c)
 	if d, err := (vpns{c}).SetUp(android.VPN{}); d != nil || err != nil || len(h.vpns) != 0 {
 		t.Errorf("a machine that joins gets the VPN %v, %v", d, err)
 	}
-	if _, err := c.Call("HandInFirstMap", string(first)); err != nil {
+	if _, err := c.Call("HandInFirstMap", first); err != nil {
 		t.Fatal(err)
 	}
 	if end := within(t, "the stream's end", joining.end); end != "" {
@@ -122,6 +147,73 @@ func TestAMachineJoinsAndRuns(t *testing.T) {
 		t.Errorf("the VPN's addresses: %v", vpn.Addresses)
 	}
 	// The holder then starts the core again.
+	if err := within(t, "the core's end", done); err == nil || !strings.Contains(err.Error(), "no VPN in this test") {
+		t.Errorf("without a VPN the core ended with %v", err)
+	}
+}
+
+// The core goes on in no space, with nothing of the one it left, and joins the next. It
+// starts disconnected, for there is no VPN to have here.
+func TestTheCoreLeavesAndJoinsAgain(t *testing.T) {
+	var list string
+	c, h, done := startCoreOn(t, func(dir string) {
+		keys := keyfile.NewNodeKeys()
+		trust, envelope := agenttest.New(t, agent.Status{NoSpace: true}).FirstMap(t, keys)
+		flags := flag.NewFlagSet("", flag.ContinueOnError)
+		config := agent.BindInitFlags(flags)
+		list = filepath.Join(dir, "cache", agent.BlobDir, "a list")
+		if err := errors.Join(
+			flags.Set("mode", "lan"), agent.InitConfig(filepath.Join(dir, agent.ConfigFile), config),
+			os.MkdirAll(filepath.Dir(list), 0o700), os.WriteFile(list, nil, 0o600),
+			os.Mkdir(filepath.Join(dir, "data"), 0o700),
+			folder.In(filepath.Join(dir, "data")).Save(folder.Space{Keys: keys, Trust: trust, Map: envelope}),
+			folder.ConnectRecord{Dir: filepath.Join(dir, "run"), Boot: trusteddir.BootSession}.Save(false),
+		); err != nil {
+			t.Fatal(err)
+		}
+	})
+	node := watchStatus(t, c)
+	if st := within(t, "the node's status", node.next); strings.Contains(st, "no_space") {
+		t.Fatalf("not in its space: %s", st)
+	}
+	// It names transports, and the test's maps have no link by any of them.
+	if err := os.Remove(filepath.Join(c.dir, agent.ConfigFile)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Call("Leave", "{}"); err != nil {
+		t.Fatal(err)
+	}
+	if end := within(t, "the stream's end", node.end); end != "" {
+		t.Errorf("the stream ended with: %s", end)
+	}
+	// The node's API may answer a last time before it goes.
+	tooLong := time.After(10 * time.Second)
+	for node, out := watchStatus(t, c), false; !out; {
+		select {
+		case st := <-node.next:
+			out = strings.Contains(st, "no_space")
+		case <-node.end:
+			node = watchStatus(t, c)
+		case <-tooLong:
+			t.Fatal("still not in no space")
+		}
+	}
+	if d, err := (vpns{c}).SetUp(android.VPN{}); d != nil || err != nil || len(h.vpns) != 0 {
+		t.Errorf("once out the machine gets the VPN %v, %v", d, err)
+	}
+	if left, err := os.ReadDir(filepath.Join(c.dir, "data")); err != nil || len(left) != 0 {
+		t.Errorf("left in data: %v, %v", left, err)
+	}
+	if _, err := os.Lstat(list); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("a list of the space: %v", err)
+	}
+	if err := c.SetNetwork("100", "192.0.2.7/24", "192.0.2.1", ""); err != nil {
+		t.Error(err)
+	}
+	if _, err := c.Call("HandInFirstMap", firstMap(t, c)); err != nil {
+		t.Fatal(err)
+	}
+	within(t, "the second space's VPN", h.vpns)
 	if err := within(t, "the core's end", done); err == nil || !strings.Contains(err.Error(), "no VPN in this test") {
 		t.Errorf("without a VPN the core ended with %v", err)
 	}

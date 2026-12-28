@@ -13,6 +13,7 @@
 //	<data>/preferences.pb  the member's choices on a device ([Choices])
 //	<data>/join.json       a link this machine joins its space by, or the keys it was
 //	                       given to begin one, until it is in
+//	<data>/left/           what space/ was, from leaving until the next start removes it
 //	<cache>/blobs/  a device's lists, each in a file named by its SHA-256 (hex) ([Cache])
 //
 // The node owner's config.json is elsewhere, and the data directory has two more that

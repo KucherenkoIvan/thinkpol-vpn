@@ -142,7 +142,8 @@
 // directory on the way counts, and why that rules out macOS's /var/run).
 //
 // A second `thinkpol up` exits with "another thinkpol agent is running on
-// this host" (EX_TEMPFAIL, 75) and changes nothing. Its start-time
+// this host" (EX_TEMPFAIL, 75) and changes nothing, but that one in no
+// space removes what is left of the space it was in. Its start-time
 // cleanups (putting back a resolver configuration a crash left, clearing
 // a crashed run's route table and overlay routes) would otherwise undo
 // the running agent's.
@@ -279,8 +280,20 @@
 // restarts, for the map that names them ([usecases.JoinCommands.HandInFirstMap]). Then it is saved as a
 // machine that a link let in, by the same steps. A link and such keys replace each other.
 //
-// A device in a space refuses all of it. Leaving is by hand: uninstall the service,
-// which removes its binary too, delete the space directory, and install it again.
+// A device in a space refuses all of it.
+//
+// # Leaving it
+//
+// [Node.Leave] quits, as above, and just before the node ends it renames the space
+// directory to left/ ([folder.Folder.Leave]). The node ends with [ErrLeft], and its process
+// goes on as at any start, which now finds no space. Every start in no space first removes what
+// left/ still has, the lists, and what the member chose, left/ itself last. So a crash
+// before the rename leaves the machine in the space, disconnected and with the kill
+// switch off, and one after it leaves it in none. config.json stays: nothing in it is the
+// space's, and the next space is joined with it. So do the plugins.
+//
+// Nobody is told, and no server is needed. A node that can't start again from no space
+// (its map is elsewhere, or it runs without a config.json) refuses before it changes anything.
 //
 // # A node's files
 //

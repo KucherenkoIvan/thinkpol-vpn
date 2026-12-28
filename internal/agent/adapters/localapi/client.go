@@ -112,6 +112,12 @@ func (c *Client) Quit(ctx context.Context) error {
 	return c.explain(err)
 }
 
+// Leave returns once the machine is in no space.
+func (c *Client) Leave(ctx context.Context) error {
+	_, err := c.api.Leave(ctx, &localapiv1.LeaveRequest{})
+	return c.explain(err)
+}
+
 func (c *Client) Spaces(ctx context.Context) ([]*localapiv1.Space, error) {
 	resp, err := c.api.ListSpaces(ctx, &localapiv1.ListSpacesRequest{})
 	if err != nil {

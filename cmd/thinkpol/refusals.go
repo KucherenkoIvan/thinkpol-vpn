@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"runtime"
 	"strings"
 	"text/template"
@@ -44,8 +43,9 @@ var refusals = map[string]struct {
 	localapi.BadAddressRule:        {exitUsage, fmt.Sprintf("not a rule for addresses: want an address or a prefix like 192.0.2.0/24 (IPv4 as IPv4), and direct, tunnel or block; at most %d", rules.MaxLocalRules)},
 	"host_not_restored":            {exitFailure, "some of what the service changed on this machine couldn't be put back ({{.left}}), so it runs on, disconnected: try again"},
 	"no_space":                     {exitFailure, "this machine isn't in a space yet: `thinkpol join <join link>` joins one"},
-	"already_in_space": {exitFailure, "this machine is already in a space. To leave it: `thinkpol service uninstall`, delete " +
-		filepath.Join(agent.DefaultDataDir, agent.SpaceDir) + ", then install thinkpol again as the first time"},
+	"already_in_space": {exitFailure, "this machine is already in a space: " +
+		"`thinkpol leave` takes it out"},
+	"files_elsewhere":   {exitFailure, "this service was started with -map or -no-config, so it can't go on without its space: stop it and remove its files by hand"},
 	"not_joining":       {exitFailure, "this machine isn't joining a space: `thinkpol join <join link>` starts it"},
 	"bad_link":          {exitUsage, "this isn't a whole join link: copy it again, from thinkpol:// to its end"},
 	"nothing_asked":     {exitUsage, "-lan and -tunnel are both off: leave at least one on"},

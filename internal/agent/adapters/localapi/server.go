@@ -192,6 +192,13 @@ func (s *server) Quit(ctx context.Context, _ *localapiv1.QuitRequest) (*localapi
 	return &localapiv1.QuitResponse{}, nil
 }
 
+func (s *server) Leave(ctx context.Context, _ *localapiv1.LeaveRequest) (*localapiv1.LeaveResponse, error) {
+	if err := s.o.Device.Leave(ctx); err != nil {
+		return nil, err
+	}
+	return &localapiv1.LeaveResponse{}, nil
+}
+
 func (s *server) ListSpaces(context.Context, *localapiv1.ListSpacesRequest) (*localapiv1.ListSpacesResponse, error) {
 	st := s.o.Status()
 	if st.NoSpace {

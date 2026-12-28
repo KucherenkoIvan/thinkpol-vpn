@@ -26,7 +26,8 @@ A Linux machine with a public address lets others in by `reality`, `udp` or a pl
 - After a member's valid hello, REALITY's server reads the site's answer in the process with rights. Avoiding that means copying all of `reality`'s traffic through the gate. The site is the admin's own pick (RR37).
 
 ## Done when
-In the lab, a device reaches the space through a member's Linux machine by `reality` and by `udp`, with the kill switch on there. Nothing else leaves that machine around the tunnel, the gate taken over or not. Killed, frozen or fed garbage, the gate costs the member nothing but the others' links. A stranger gets the site's answer.
+In the lab, a device reaches the space through a member's Linux machine by `reality` and by `udp`, with the kill switch on there. Nothing else leaves that machine around the tunnel: a program that runs as the gate's user gets through the firewall only with answers to what came in and with TCP to the listeners' sites. Killed, frozen or fed garbage, the gate costs the member nothing but the others' links. A stranger gets the site's answer.
 
 ## Log
 - 2026-12-28 created in backlog: the second half of TP-063
+- 2026-12-28 "Done when": a test of the firewall's rule in place of one with the gate taken over (owner). To be built after TP-419, which changes the same code
