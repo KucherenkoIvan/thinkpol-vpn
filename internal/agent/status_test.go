@@ -389,7 +389,7 @@ func TestAServerRefusesConnect(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, f := range []func(context.Context) error{n.Connect, n.Disconnect} {
+	for _, f := range []func(context.Context) error{n.Connect, n.Disconnect, n.Quit} {
 		if err := f(context.Background()); !errors.Is(err, domain.ErrClosedOff) {
 			t.Fatalf("got %v, want ErrClosedOff", err)
 		}

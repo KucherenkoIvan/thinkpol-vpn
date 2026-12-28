@@ -163,7 +163,7 @@ func TestEveryCommandExitsBySysexits(t *testing.T) {
 		name := strings.Join(line(), " ")
 		at := device
 		at.NoSpace = c.inNoSpace
-		serviceDown := exitRow{name: name + ": service down", args: line("-socket", down), code: exitUnavailable, stderr: `\[service_down\]`}
+		serviceDown := exitRow{name: name + ": service down", args: line("-socket", down), code: exitUnavailable, stderr: `at .*api\.sock\).*\[service_down\]`}
 		switch {
 		case c.readsTheHostWhenDown && root:
 			serviceDown = exitRow{name: name + ": service down, root reads the host", args: line("-socket", down), code: exitOK, stdout: `"agent": "not_running"`}
@@ -438,8 +438,8 @@ func TestDiagWithoutAnAgentExitsBySysexits(t *testing.T) {
 		stderr string
 	}{
 		{"not running", down, hostRead, "", exitOK, "not_running", `^$`},
-		{"not answering", hangs, hostRead, "", exitUnavailable, "not_answering", `waiting up to 0 s for it(.|\n)*\[service_not_answering\]`},
-		{"restarted during the read", later, restarts, "", exitUnavailable, "restarted_during_read", `\[service_restarted_during_read\]`},
+		{"not answering", hangs, hostRead, "", exitUnavailable, "not_answering", `waiting up to 0 s for it(.|\n)*\(.+ within .+\).*\[service_not_answering\]`},
+		{"restarted during the read", later, restarts, "", exitUnavailable, "restarted_during_read", `at .*later\.sock now, .* as not_running\).*\[service_restarted_during_read\]`},
 		{"not running, not root", down, refused, "", exitNoPerm, "", "as root"},
 		{"not answering, not root", hangs, refused, "", exitNoPerm, "", "as root"},
 		{"not running, the snapshot not written", down, hostRead, notAFile, exitFailure, "", "not a regular file"},

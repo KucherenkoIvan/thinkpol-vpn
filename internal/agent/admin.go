@@ -10,7 +10,7 @@ import (
 )
 
 // HandInMap takes a map as one a peer handed over (checked, saved, and found by the
-// watcher), and returns its version. [domain.ErrMapNotNewer] and [ErrMapRefused] are
+// watcher), and returns its version. [domain.ErrMapNotNewer] and [domain.ErrMapRefused] are
 // refusals; the map the node has is none.
 func (n *Node) HandInMap(envelope []byte) (uint64, error) {
 	m, err := n.watcher.take(envelope)
