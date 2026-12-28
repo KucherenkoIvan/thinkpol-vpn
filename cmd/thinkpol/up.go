@@ -32,6 +32,9 @@ func init() {
 // A variable so that tests can use their own file.
 var crashTracePath = agent.CrashTracePath
 
+// A variable too: gRPC takes a logger only before its first connection.
+var setGRPCLogger = grpckit.SetGRPCLogger
+
 func runUp(ctx context.Context, e env, args []string) error {
 	// First: under the service stderr is the crash trace file,
 	// holding the previous run's trace until the node has it.
@@ -51,7 +54,7 @@ func runUp(ctx context.Context, e env, args []string) error {
 	// nsthread logs through slog's default.
 	slog.SetDefault(logs.Logger)
 	// gRPC's errors would go to stderr: under the service the crash trace.
-	grpckit.SetGRPCLogger(logs.Logger)
+	setGRPCLogger(logs.Logger)
 	plat, err := runPlatform()
 	if err != nil {
 		return err

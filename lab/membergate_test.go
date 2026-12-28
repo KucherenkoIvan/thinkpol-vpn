@@ -115,27 +115,34 @@ paths:
 		t.Errorf("%d packets left around the tunnel, the first %+v", len(left), left[0])
 	}
 
-	// closed: nothing of the gate is left, nor of its rules unless thinkpol was killed.
-	closed := func(when string, killed bool) {
+	// left is what there is of the gate: its process, sockets, table and policy rules.
+	left := func() (all []string) {
 		t.Helper()
 		if res, _ := execResult(member, execTimeout, "pgrep", "-u", gateUser); res.Stdout != "" {
-			t.Errorf("%s: the gate runs: %s", when, res.Stdout)
+			all = append(all, "the process "+res.Stdout)
 		}
 		if out := member.MustExec(t, "ss", "-Hantu", "state", "listening", "state", "established", "state", "unconnected", "( sport = :443 or sport = :4500 )"); out != "" {
-			t.Errorf("%s: sockets:\n%s", when, out)
-		}
-		if killed {
-			return
+			all = append(all, "the sockets "+out)
 		}
 		if tables := member.MustExec(t, "nft", "list", "tables"); strings.Contains(tables, "thinkpol-programs") {
-			t.Errorf("%s: tables:\n%s", when, tables)
+			all = append(all, "the table")
 		}
 		if v4, v6, err := policyRules(member, execTimeout); err != nil || strings.Contains(v4+v6, "5297:") {
-			t.Errorf("%s: rules (%v):\n%s%s", when, err, v4, v6)
+			all = append(all, fmt.Sprintf("the rules (%v) %s%s", err, v4, v6))
+		}
+		return all
+	}
+	closed := func(when string) {
+		t.Helper()
+		if all := left(); len(all) > 0 {
+			t.Errorf("%s, there is still %q", when, all)
 		}
 	}
+	if all := left(); len(all) != 4 {
+		t.Errorf("of a gate that runs there is only %q", all)
+	}
 	member.MustExec(t, "thinkpol", "disconnect")
-	closed("off", false)
+	closed("off")
 	member.MustExec(t, "thinkpol", "connect")
 	in("on again")
 
@@ -146,7 +153,9 @@ paths:
 		}
 		return nil
 	})
-	closed("killed", true)
+	if all := left(); len(all) != 2 || strings.HasPrefix(all[0], "the process") || strings.HasPrefix(all[0], "the sockets") {
+		t.Errorf("killed, there is %q, want the table and the rules alone", all)
+	}
 	again := startUp(t, member)
 	in("after a crash")
 
@@ -154,10 +163,10 @@ paths:
 	waitLog(t, again, "others can come in by this interface alone")
 	in("mode LAN")
 	member.MustExec(t, "thinkpol", "quit")
-	closed("quit", false)
+	closed("quit")
 
 	startUp(t, member)
 	in("started again")
 	member.MustExec(t, "thinkpol", "leave", "-yes")
-	closed("left", false)
+	closed("left")
 }
