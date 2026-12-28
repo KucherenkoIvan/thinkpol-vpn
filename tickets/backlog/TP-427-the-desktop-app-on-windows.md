@@ -7,7 +7,7 @@ stream: clients
 repo: thinkpol-vpn
 size: L
 depends_on: [TP-330, TP-331]
-refs: [D2, D3, D4, D7, docs/design/desktop-client.md#the-desktop-app, docs/design/windows.md]
+refs: [D2, D3, D4, D7, docs/design/desktop-client.md#the-desktop-app, docs/design/windows.md#the-detour]
 needs_human: windows
 owner: ""
 branch: ""
