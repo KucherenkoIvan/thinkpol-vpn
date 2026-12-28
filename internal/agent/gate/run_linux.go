@@ -137,6 +137,7 @@ func (g *gate) connect(m ipc.Message) error {
 		return errors.New("malformed worker message")
 	}
 	space := transport.SpaceID(m.Payload)
+	g.log.Warn("diag: a worker's sockets")
 	data, err := ipc.FromFile(m.Files[0])
 	if err != nil {
 		return err

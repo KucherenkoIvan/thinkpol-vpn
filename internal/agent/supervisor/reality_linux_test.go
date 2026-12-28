@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"math/big"
 	"net"
 	"os"
@@ -47,7 +48,7 @@ const (
 func realityServe(ctx context.Context, s worker.Session) error {
 	say := func(format string, args ...any) { fmt.Fprintf(os.Stderr, "probe "+format+"\n", args...) }
 	peers := transport.NewPeerTable()
-	reg, err := transport.NewRegistry(reality.New(reality.Options{}))
+	reg, err := transport.NewRegistry(reality.New(reality.Options{Log: slog.New(slog.NewTextHandler(os.Stderr, nil))}))
 	if err != nil {
 		return err
 	}
@@ -361,7 +362,13 @@ func TestRealitySpacesShareAListener(t *testing.T) {
 		for _, d := range sp.Dialers {
 			l, err := dial(public, d)
 			if err != nil {
-				t.Fatalf("dialer %s of space %s: %v; output %q", d.Node, sp.ID, err, s.Output(sp.ID))
+				_ = supervisor.Heard.Until(2*time.Second, func() error {
+					if c := sharedOf(s, sp.ID); c.Streams+c.StreamsRefused == 0 {
+						return errors.New("not counted yet")
+					}
+					return nil
+				})
+				t.Fatalf("dialer %s of space %s: %v; listeners %+v, output %q", d.Node, sp.ID, err, s.Listeners(), s.Output(sp.ID))
 			}
 			links[d.Node] = l
 			if err := l.WritePacket([]byte("hello from " + d.Node.String())); err != nil {

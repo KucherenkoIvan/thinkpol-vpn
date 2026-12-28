@@ -347,6 +347,7 @@ func (l *listener) handshake(conn net.Conn, record []byte, sh sealedHello, peer 
 	_ = conn.SetDeadline(time.Now().Add(handshakeTimeout))
 	tlsConn, err := xreality.Server(context.Background(), &replayConn{Conn: conn, prefix: record}, l.realityConfig(sh, dial))
 	if err != nil {
+		l.t.log.Warn("diag: handshake", "err", err)
 		return // REALITY spliced the connection to the target or closed it
 	}
 	_ = conn.SetDeadline(time.Time{})
