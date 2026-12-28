@@ -22,6 +22,7 @@ branch: tp-431-refused-rules
 
 ## Won't handle
 - Working without the missing module: the machine's owner gets the error.
+- A process with 1024 or more files open: the library's `Flush` would panic there (it waits with `pselect`; its pull request 352), so writing or reading rules is an error until files are closed. What is in place stays, but the kill switch's direct destinations, which expire unrenewed.
 
 ## Done when
 With a rule the kernel refuses in silence, turning the kill switch on ends in an error, the status doesn't say it is in place, and the same holds for the guard and the supervisor's tables; a test shows it for each place that writes rules.
@@ -29,3 +30,4 @@ With a rule the kernel refuses in silence, turning the kill switch on ends in an
 ## Log
 - 2026-12-28 created in backlog
 - 2026-12-28 backlog → in-progress — owner: agent-firewall, branch: tp-431-refused-rules
+- 2026-12-28 The library's `master` reads every answer, so its pinned commit is the fix and nothing is read back; `PassUsers` no longer does either. The library has no release with it yet.
