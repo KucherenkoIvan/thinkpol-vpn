@@ -285,8 +285,8 @@
 // # Leaving it
 //
 // [Node.Leave] quits, as above, and just before the node ends it renames the space
-// directory to left/ ([folder.Folder.Leave]). The node ends with [ErrLeft], and `up` goes
-// on as at any start, which now finds no space. Every start in no space first removes what
+// directory to left/ ([folder.Folder.Leave]). The node ends with [ErrLeft], and its process
+// goes on as at any start, which now finds no space. Every start in no space first removes what
 // left/ still has, the lists, and what the member chose, left/ itself last. So a crash
 // before the rename leaves the machine in the space, disconnected and with the kill
 // switch off, and one after it leaves it in none. config.json stays: nothing in it is the

@@ -55,7 +55,7 @@ func (c *Core) Call(method, request string) (string, error) {
 }
 
 // Sink gets a stream's messages, then its end once, whose error is as Call's and empty for
-// one that just ended: the node stopped, or went from joining to its space.
+// one that just ended: the node stopped, went from joining to its space, or left it.
 type Sink interface {
 	Next(message string)
 	End(err string)
