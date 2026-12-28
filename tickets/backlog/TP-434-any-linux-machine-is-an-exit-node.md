@@ -7,7 +7,7 @@ stream: core
 repo: thinkpol-vpn
 size: L
 depends_on: [TP-413, TP-431]
-refs: [docs/design/nodes.md#steps, docs/design/server-agent.md]
+refs: [docs/design/nodes.md#steps, docs/design/server-agent.md#server-agent-one-worker-per-space]
 owner: ""
 branch: ""
 ---
