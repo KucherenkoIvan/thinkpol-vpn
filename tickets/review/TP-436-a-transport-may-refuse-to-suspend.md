@@ -44,3 +44,4 @@ Owner, 2026-12-29:
 - 2026-12-29 a goodbye that gets lost added: TP-435's full lab failed on it once (`TestAQuietDeviceHasNoLink/udp`)
 - 2026-12-29 backlog → in-progress — owner: agent-suspend-say, branch: tp-436-suspend-say
 - 2026-12-29 the transport reports no list of states: the calls say it already (a dial runs, returns a link, is told of a suspension or closed), and the core's own state is the one shown. The far end answers a goodbye now, so that one that got lost can be told from a closed link
+- 2026-12-29 in-progress → review. A plugin's link that refuses stays up and is asked every 2 s; both plugins are told of a suspension; a goodbye goes again until it is answered, 2 s at most. The two reviews' findings are answered. The full lab hasn't run on the last commit

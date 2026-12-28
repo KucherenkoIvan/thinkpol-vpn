@@ -112,8 +112,8 @@ func (d *dialLoop) dialFailed(err error) {
 // suspend says goodbye on l and returns once it is closed, or there is traffic for a new
 // link; false, with l carrying on, if its transport refuses or a packet was quicker. A
 // packet's sender notes the traffic, then looks whether l is up: so either this sees the
-// traffic, or the sender sees that l is leaving and the packet waits. again is a timer
-// that nobody waits for.
+// traffic, or the sender sees that l is leaving and the packet waits. again is carry's
+// timer, free meanwhile.
 func (d *dialLoop) suspend(l *link, again *time.Timer) bool {
 	if s, ok := l.tl.(transport.Suspender); ok && !s.MaySuspend() {
 		return false
