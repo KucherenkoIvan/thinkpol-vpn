@@ -158,9 +158,13 @@ func TestAMachineJoinsByALink(t *testing.T) {
 			if version == nil {
 				t.Fatalf("approving said %q", approved.Stderr)
 			}
+			next := l.Node(phone)
 			if restarts {
 				_ = serving.Stop()
 				startUp(t, server)
+				late := startRole(t, next, "machine", link)
+				said(t, late, 1, `^answer: used$`)
+				_ = late.Stop()
 				service = startUp(t, machine)
 			} else {
 				ends(t, window, true, "Joined.")
@@ -184,7 +188,8 @@ func TestAMachineJoinsByALink(t *testing.T) {
 			startUp(t, machine)
 			waitStatus(t, machine, mapApplied(version[1]), linkUp)
 
-			next := l.Node(phone)
+			getsNoAnswer(t, next, link)
+			ping(t, friend, own)
 			startUp(t, next)
 			waitStatus(t, next, problem("no_space"))
 			window = next.Start(t, "thinkpol", "join", space.newLink(t, "bob"))
@@ -194,6 +199,24 @@ func TestAMachineJoinsByALink(t *testing.T) {
 			waitStatus(t, next, problem("no_space"))
 		})
 	}
+}
+
+// getsNoAnswer waits until a copy of link opened at n is told nothing, for longer than an
+// answer takes.
+func getsNoAnswer(t *testing.T, n *lab.Node, link string) {
+	t.Helper()
+	lab.Eventually(t, 3*time.Minute, func() error {
+		copied := startRole(t, n, "machine", link)
+		select {
+		case <-copied.Done():
+		case <-time.After(30 * time.Second):
+		}
+		_ = copied.Stop()
+		if out := copied.Output(); strings.Contains(out, "answer:") {
+			return fmt.Errorf("the place still answers:\n%s", out)
+		}
+		return nil
+	})
 }
 
 // TestALinkThatFailsSaysWhy: a link that expires while the machine waits, and one that
