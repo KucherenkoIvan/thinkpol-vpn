@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-// turn waits until the machine has CPU to spare, 5 s at most, one lab at a time: a lab's
+// turn waits until the machine has CPU to spare, 10 s at most, one lab at a time: a lab's
 // start takes more of it than most of what comes after, and tests fail where all start at once.
 func turn() error {
 	f, err := os.OpenFile("/lab/turn", os.O_CREATE|os.O_RDWR, 0o600)
@@ -23,12 +23,12 @@ func turn() error {
 		if err != nil {
 			return err
 		}
-		time.Sleep(500 * time.Millisecond)
+		time.Sleep(time.Second)
 		idleNow, allNow, err := cpuTime()
 		if err != nil {
 			return err
 		}
-		if 100*(idleNow-idle) > 15*(allNow-all) {
+		if 100*(idleNow-idle) > 20*(allNow-all) {
 			return nil
 		}
 	}
