@@ -38,12 +38,9 @@ func statusProto(st agent.Status, version string) *localapiv1.Status {
 		SplitTunnel: st.SplitTunnel, RulesEnforced: st.RulesEnforced, SplitTunnelUnavailable: st.SplitTunnelUnavailable,
 		ConnectOnBoot: st.ConnectOnBoot, Mode: modeProto(st.Mode), LastRunCrashed: st.LastRunCrashed, LastRunUnreadable: st.LastRunUnreadable,
 		AgentVersion: version, DataPlaneError: string(st.DataPlaneError), Plugins: plugins(st),
-		SpaceName: st.SpaceName, Apps: st.Apps,
+		SpaceName: st.SpaceName, Apps: st.Apps, Sources: map[string]string{},
 	}
 	for key, from := range st.Sources {
-		if out.Sources == nil {
-			out.Sources = map[string]string{}
-		}
 		out.Sources[key] = string(from)
 	}
 	for _, s := range st.Spaces {
