@@ -20,6 +20,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/firewall"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/netcfg"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/redact"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/rules"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
@@ -241,7 +242,7 @@ func (r *runner) Start(ctx context.Context, up func()) error {
 	err := r.start(ctx, up)
 	if err != nil {
 		r.retryAt = time.Now().Add(r.dp.tuning.retryAfter)
-		r.dp.Log.Warn("starting the data plane failed", "version", r.membership.Map().Header().Version, "err", path.RedactError(err))
+		r.dp.Log.Warn("starting the data plane failed", "version", r.membership.Map().Header().Version, "err", redact.Error(err))
 	}
 	return err
 }
@@ -296,7 +297,7 @@ func (r *runner) start(ctx context.Context, up func()) error {
 	up()
 	if r.resolver != nil && r.routes != nil {
 		if err := r.routes.SetDirectUpstreams(ctx, r.upstreams); err != nil {
-			r.dp.Log.Warn("DNS: keeping the direct upstreams reachable failed", "err", path.RedactError(err))
+			r.dp.Log.Warn("DNS: keeping the direct upstreams reachable failed", "err", redact.Error(err))
 		}
 	}
 	r.openP2PLinks(ctx)
@@ -487,7 +488,7 @@ func (r *runner) openP2PLinks(ctx context.Context) {
 			addrs = append(addrs, w.To.Addr())
 		}
 		if err := r.routes.SetLearned(ctx, addrs); err != nil {
-			r.dp.Log.Warn("routes to a p2p link failed", "err", path.RedactError(err))
+			r.dp.Log.Warn("routes to a p2p link failed", "err", redact.Error(err))
 		}
 	}
 	_ = r.Follow(ctx, false)
@@ -622,7 +623,7 @@ func (r *runner) layOutRules() error {
 	}
 	r.rulesPending = true
 	r.retryAt = time.Now().Add(r.dp.tuning.retryAfter)
-	r.dp.Log.Warn("laying out the rules failed, retrying", "split_tunnel", r.settings.Rules.SplitTunnel, "in", r.dp.tuning.retryAfter, "err", path.RedactError(err))
+	r.dp.Log.Warn("laying out the rules failed, retrying", "split_tunnel", r.settings.Rules.SplitTunnel, "in", r.dp.tuning.retryAfter, "err", redact.Error(err))
 	if routedChoice(st.Rules) == choiceOf(r.settings.Rules) {
 		return fmt.Errorf("%w: %w", ErrSplitTunnelIncomplete, err)
 	}
@@ -692,7 +693,7 @@ func (r *runner) Apply(ctx context.Context, picked netmap.NodeID) {
 		}
 		r.applyFailed = failed
 		r.dp.Log.Log(ctx, level, "applying the map failed, retrying", "version", failed.version,
-			"step", failed.step, "in", r.dp.tuning.retryAfter, "err", path.RedactError(err))
+			"step", failed.step, "in", r.dp.tuning.retryAfter, "err", redact.Error(err))
 		return
 	}
 	r.applyFailed = failedApply{}

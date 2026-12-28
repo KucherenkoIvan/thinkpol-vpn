@@ -20,6 +20,7 @@ import (
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/supervisor"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/firewall"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/netcfg"
@@ -257,9 +258,11 @@ func TestClearingTheNetworkTriesBothOwners(t *testing.T) {
 type noRouteTable struct{}
 
 func (noRouteTable) Enforce(context.Context, routetable.Want) error { return nil }
-func (noRouteTable) Status() routetable.Status                      { return routetable.Status{Enforced: true} }
-func (noRouteTable) Changed() <-chan struct{}                       { return nil }
-func (noRouteTable) Close() error                                   { return nil }
+func (noRouteTable) Status() dataplane.RouteTableStatus {
+	return dataplane.RouteTableStatus{Enforced: true}
+}
+func (noRouteTable) Changed() <-chan struct{} { return nil }
+func (noRouteTable) Close() error             { return nil }
 
 // memConnectRecord is a ConnectRecord in memory, of one boot.
 type memConnectRecord struct {

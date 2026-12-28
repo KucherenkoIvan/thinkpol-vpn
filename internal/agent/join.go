@@ -22,7 +22,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/blobs"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/redact"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/tun"
@@ -150,7 +150,7 @@ func (s *joinServer) routeTo(ctx context.Context, server netmap.Endpoint) (forge
 func (s *joinServer) Ask(ctx context.Context, link join.Link, r domain.JoinRecord, news chan<- ports.JoinNews) error {
 	err := s.ask(ctx, link, r, news)
 	if err != nil {
-		err = errors.New(path.RedactError(err))
+		err = errors.New(redact.Error(err))
 	}
 	return err
 }
@@ -230,7 +230,7 @@ func (d watchedDialer) Dial(ctx context.Context, endpoint string, cfg transport.
 func (s *joinServer) FirstMap(ctx context.Context, l join.Link, r domain.JoinRecord, a join.Approval) (*netmap.Map, error) {
 	m, err := s.firstMap(ctx, l, NodeKeys{ID: a.Node, Map: r.Map, WireGuard: r.WireGuard}, a)
 	if err != nil {
-		return nil, errors.New(path.RedactError(err))
+		return nil, errors.New(redact.Error(err))
 	}
 	return m, nil
 }

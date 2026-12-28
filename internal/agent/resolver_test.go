@@ -23,6 +23,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/logring"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/supervisor"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
@@ -667,16 +668,16 @@ func (w *wantsTable) Enforce(_ context.Context, want routetable.Want) error {
 	return nil
 }
 
-func (w *wantsTable) Status() routetable.Status {
+func (w *wantsTable) Status() dataplane.RouteTableStatus {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	switch {
 	case w.broken:
-		return routetable.Status{Error: routetable.ErrorReapply}
+		return dataplane.RouteTableStatus{Error: dataplane.RouteTableReapplyFailed}
 	case w.failed:
-		return routetable.Status{Error: routetable.ErrorApply}
+		return dataplane.RouteTableStatus{Error: dataplane.RouteTableApplyFailed}
 	}
-	return routetable.Status{Enforced: true}
+	return dataplane.RouteTableStatus{Enforced: true}
 }
 
 func (w *wantsTable) Changed() <-chan struct{} { return nil }

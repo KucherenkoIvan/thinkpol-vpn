@@ -157,38 +157,7 @@ func (t *routeTable) exempt() (routetable.Exempt, bool) {
 	return *t.exempted, true
 }
 
-func (t *routeTable) Status() dataplane.RouteTableStatus {
-	st := t.rt.Status()
-	return dataplane.RouteTableStatus{
-		Enforced: st.Enforced, Error: routeTableError(st.Error), GuardEnforced: st.GuardEnforced, GuardError: routeTableError(st.GuardError),
-		Routes: st.Routes, LastApply: st.LastApply,
-		Reapplies: st.Reapplies, RulesAhead: st.RulesAhead, OverlayAhead: st.OverlayAhead,
-		CorruptRecords: st.CorruptRecords, UnownedRoutes: st.UnownedRoutes,
-		ReappliesBy: dataplane.RouteTableTriggers(st.ReappliesBy),
-		Events:      dataplane.RouteTableEvents(st.Events),
-	}
-}
-
-// routeTableError reports a code it doesn't know as a failed apply, so a
-// problem is never lost.
-func routeTableError(p routetable.ErrorCode) dataplane.RouteTableError {
-	if p == "" {
-		return ""
-	}
-	if e, ok := routeTableErrors[p]; ok {
-		return e
-	}
-	return dataplane.RouteTableApplyFailed
-}
-
-var routeTableErrors = map[routetable.ErrorCode]dataplane.RouteTableError{
-	routetable.ErrorApply:            dataplane.RouteTableApplyFailed,
-	routetable.ErrorReapply:          dataplane.RouteTableReapplyFailed,
-	routetable.ErrorUnsupported:      dataplane.RouteTableUnsupported,
-	routetable.ErrorTUNDown:          dataplane.RouteTableTUNDown,
-	routetable.ErrorGuard:            dataplane.RouteTableGuardFailed,
-	routetable.ErrorGuardUnsupported: dataplane.RouteTableGuardUnsupported,
-}
+func (t *routeTable) Status() dataplane.RouteTableStatus { return t.rt.Status() }
 
 func (t *routeTable) Close() error {
 	t.mu.Lock()

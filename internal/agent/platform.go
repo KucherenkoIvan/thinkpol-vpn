@@ -12,6 +12,7 @@ import (
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/application/ports"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/supervisor"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/blobs"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/firewall"
@@ -75,7 +76,7 @@ type RouteEnforcer interface {
 	Enforce(ctx context.Context, w routetable.Want) error
 	// Changed signals that the host's network may have changed.
 	Changed() <-chan struct{}
-	Status() routetable.Status
+	Status() dataplane.RouteTableStatus
 	Close() error
 }
 

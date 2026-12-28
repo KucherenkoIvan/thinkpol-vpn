@@ -846,11 +846,11 @@ func (h *heldRouteTable) Enforce(context.Context, routetable.Want) error {
 	return nil
 }
 
-func (h *heldRouteTable) Status() routetable.Status {
+func (h *heldRouteTable) Status() dataplane.RouteTableStatus {
 	if h.fail.Load() {
-		return routetable.Status{Error: routetable.ErrorApply}
+		return dataplane.RouteTableStatus{Error: dataplane.RouteTableApplyFailed}
 	}
-	return routetable.Status{Enforced: true}
+	return dataplane.RouteTableStatus{Enforced: true}
 }
 
 func (h *heldRouteTable) Changed() <-chan struct{} { return nil }

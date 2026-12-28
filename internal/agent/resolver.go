@@ -12,7 +12,7 @@ import (
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/supervisor"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/redact"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
@@ -196,7 +196,7 @@ func (r *runner) systemConfig() (dns.SystemConfig, bool) {
 			srv.SetUpstreams(ups)
 			if routes != nil {
 				if err := routes.SetDirectUpstreams(context.Background(), ups); err != nil {
-					log.Warn("DNS: keeping the direct upstreams reachable failed", "err", path.RedactError(err))
+					log.Warn("DNS: keeping the direct upstreams reachable failed", "err", redact.Error(err))
 				}
 			}
 			log.Info("DNS: the system's own resolvers changed", "upstreams", len(ups))

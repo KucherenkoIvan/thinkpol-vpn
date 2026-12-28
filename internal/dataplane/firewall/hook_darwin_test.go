@@ -13,6 +13,7 @@ import (
 	"unsafe"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/bubble"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 )
 
@@ -244,8 +245,8 @@ func TestTheRouteTableTakesTheGuardUnderTheRestoredHook(t *testing.T) {
 			t.Fatal(err)
 		}
 		// routesOnly shows no TUN, so the routes read as down, but they are in.
-		if st := enf.Status(); st.Routes == 0 || st.GuardEnforced || st.GuardError != routetable.ErrorGuard {
-			t.Fatalf("status %+v, want the routes and %s", st, routetable.ErrorGuard)
+		if st := enf.Status(); st.Routes == 0 || st.GuardEnforced || st.GuardError != dataplane.RouteTableGuardFailed {
+			t.Fatalf("status %+v, want the routes and %s", st, dataplane.RouteTableGuardFailed)
 		}
 		bubble.Pass(guardPoll + time.Second)
 		if st := enf.Status(); !st.GuardEnforced || st.GuardError != "" || !r.pf.isOn() {

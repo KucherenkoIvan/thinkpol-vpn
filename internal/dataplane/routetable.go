@@ -96,10 +96,10 @@ type RouteTableError string
 const (
 	RouteTableApplyFailed   RouteTableError = "apply_failed"
 	RouteTableReapplyFailed RouteTableError = "reapply_failed"
-	RouteTableUnsupported   RouteTableError = "unsupported"
-	RouteTableTUNDown       RouteTableError = "tun_down" // traffic is blocked
+	RouteTableUnsupported   RouteTableError = "unsupported" // Linux before 4.17; final
+	RouteTableTUNDown       RouteTableError = "tun_down"    // traffic is blocked
 	RouteTableGuardFailed   RouteTableError = "guard_failed"
-	// Interface-bound sockets aren't confined.
+	// Final: interface-bound sockets aren't confined.
 	RouteTableGuardUnsupported RouteTableError = "guard_unsupported"
 )
 
