@@ -23,6 +23,11 @@ Owner, 2026-12-28; the same as for the desktop app (TP-429).
 
 ## Won't handle
 - What goes on in a space that isn't active: nothing is known of it.
+- The moment in which Android puts one VPN in place of another (RR109): "Block connections without VPN" covers it. Before, a switch had no VPN for about 0.7 s.
+- A join link that a tap on a space gave up is spent, as with Stop joining: joining takes a new one.
+- After a Leave the next space opens not connected, as on every machine.
+- A field for a join link while in a space: the link is opened, from a message or a scanned code.
+- A space whose files go bad after the switch has read them, or whose start fails for another reason than its files: the holder starts the core again and again, and says so in the notification.
 
 ## Done when
 A phone in two spaces goes from the one to the other and back, and joins a third by a link meanwhile. Nothing leaves around the VPN while it switches.
