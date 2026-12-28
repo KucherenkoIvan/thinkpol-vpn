@@ -19,6 +19,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/trusteddir"
 	"github.com/KucherenkoIvan/thinkpol-vpn/keyfile"
 	"github.com/KucherenkoIvan/thinkpol-vpn/mobile/android"
+	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
 type fakeHolder struct {
@@ -253,7 +254,9 @@ func TestASwitchKeepsTheVPN(t *testing.T) {
 		}
 		for i := range 2 {
 			keys := keyfile.NewNodeKeys()
-			trust, envelope := agenttest.New(t, agent.Status{NoSpace: true}).FirstMap(t, keys)
+			admin := agenttest.New(t, agent.Status{NoSpace: true})
+			admin.Space = netmap.NewSpaceID()
+			trust, envelope := admin.FirstMap(t, keys)
 			in := folder.In(data)
 			if i > 0 {
 				in = in.Other(trust.SpaceID)
