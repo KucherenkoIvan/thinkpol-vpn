@@ -462,7 +462,9 @@
 //
 // # Elsewhere
 //
-// Android has no [SetSystem]: it fails, and [SystemUpstreams] is not known.
+// Android has no [SetSystem]: it fails, and [SystemUpstreams] is not known. An app's VPN says
+// where the phone asks, and that isn't an address of the node's sockets: there [Options.Net]
+// has the server listen on a TCP/IP stack of the node's own (module mobile).
 //
 // # Reading back
 //

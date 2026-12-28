@@ -38,6 +38,23 @@ func TestLoadStateOpensTheNodesSection(t *testing.T) {
 	}
 }
 
+// The node's public file names the space's first signing key for good.
+func TestANodeStartsOnAMapOfARecoveredSpace(t *testing.T) {
+	s := newTestSpace(t)
+	c := located(s.nodeDir(t, s.b, 7))
+	writeFile(t, c.MapPath(), s.recovered(t, 3).build(t, 2), 0o600)
+	st, err := LoadState(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h := st.Map.Header(); h.KeyEpoch != 3 || h.Version != 2 {
+		t.Fatalf("started on epoch %d, version %d", h.KeyEpoch, h.Version)
+	}
+	if _, err := st.Map.Next(s.build(t, 9)); err == nil {
+		t.Error("the old key's map was taken")
+	}
+}
+
 // Windows has one directory for the places.
 func TestPlacesInTheDataDirectoryAreExpected(t *testing.T) {
 	s := newTestSpace(t)

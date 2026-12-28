@@ -16,6 +16,7 @@ import (
 // adminApp is the admin's app as its page uses it.
 type adminApp struct {
 	node             *lab.Node
+	serving          *lab.Process
 	origin, key, jar string
 }
 
@@ -28,6 +29,8 @@ type adminView struct {
 	UpToDate   int
 	Publishing bool
 	Unsent     bool
+	RestoredOf int64
+	Backup     struct{ Of int64 }
 	CantBuild  string
 	Changes    []struct{ ID string }
 	Nodes      []adminNode
@@ -51,7 +54,7 @@ func openAdminApp(t *testing.T, n *lab.Node, dir string, flags ...string) *admin
 	t.Helper()
 	serving := n.Start(t, append(append([]string{"tpol-admin", "serve", "-no-open"}, flags...), dir)...)
 	link := said(t, serving, 1, `^(http://\S+)/open\?token=\S+$`)
-	a := &adminApp{node: n, origin: link[1], jar: "/tmp/cookies"}
+	a := &adminApp{node: n, serving: serving, origin: link[1], jar: "/tmp/cookies"}
 	page := n.MustExec(t, "curl", "-sS", "--fail", "-m", "10", "-c", a.jar, link[0])
 	key := regexp.MustCompile(`data-key="(\w+)"`).FindStringSubmatch(page)
 	if key == nil {
@@ -85,14 +88,19 @@ func (a *adminApp) see(t *testing.T, timeout time.Duration, want string, is func
 	return v
 }
 
-// do is one thing the admin does on the canvas.
-func (a *adminApp) do(t *testing.T, action any) {
+// do is one thing the admin does on the canvas, and returns the id of a node it adds.
+func (a *adminApp) do(t *testing.T, action any) (added string) {
 	t.Helper()
 	body, _ := json.Marshal(action)
 	res, err := execResult(a.node, execTimeout, "curl", "-sS", "--fail-with-body", "-m", "60", "-b", a.jar, "-d", string(body), a.origin+"/api/actions?key="+a.key)
 	if err != nil {
 		t.Fatalf("%s: %v\n%s", body, err, res.Stdout)
 	}
+	var answer struct{ Added string }
+	if err := json.Unmarshal([]byte(res.Stdout), &answer); err != nil {
+		t.Fatal(err)
+	}
+	return answer.Added
 }
 
 // leavesBy wants the device's traffic to go through server. A path is chosen for a
@@ -102,6 +110,25 @@ func leavesBy(t *testing.T, device *lab.Node, server string) {
 	pings := device.Start(t, "ping", "-i", "0.2", "203.0.113.1")
 	waitStatus(t, device, linkUp, via(server))
 	_ = pings.Stop()
+}
+
+// letIn has a machine that has only thinkpol join by a link made on the canvas, through
+// that server, which is its exit node too.
+func letIn(t *testing.T, app *adminApp, machine *lab.Node, server string) {
+	t.Helper()
+	waitStatus(t, machine, problem("no_space"))
+	id := app.do(t, map[string]string{"do": "add"})
+	app.do(t, map[string]string{"do": "rename", "on": id, "to": machine.Name})
+	app.do(t, map[string]string{"do": "pull", "layer": "network", "on": id, "to": server})
+	app.do(t, map[string]string{"do": "exit", "on": id, "to": server})
+	v := app.see(t, time.Minute, "a link that the server knows", func(v adminView) bool {
+		return v.named(machine.Name).InviteURL != "" && v.UpToDate == v.Known && !v.Publishing
+	})
+	window := machine.Start(t, "thinkpol", "join", v.named(machine.Name).InviteURL)
+	code := shownCode(t, window)
+	app.see(t, 90*time.Second, "the join code "+code, func(v adminView) bool { return v.named(machine.Name).JoinCode == code })
+	app.do(t, map[string]string{"do": "approve", "on": id, "to": code})
+	ends(t, window, true, "Joined.")
 }
 
 // TestTheAdminAppPublishes: tpol-admin serve opens a space of two servers and three
@@ -169,16 +196,7 @@ func TestTheAdminAppPublishes(t *testing.T) {
 
 	machine := l.Node(laptop)
 	startUp(t, machine)
-	waitStatus(t, machine, problem("no_space"))
-	app.do(t, map[string]string{"do": "add"}) // the first one added is n1
-	app.do(t, map[string]string{"do": "rename", "on": "n1", "to": laptop})
-	app.do(t, map[string]string{"do": "pull", "layer": "network", "on": "n1", "to": v.named(lab.Server1).ID})
-	v = app.see(t, time.Minute, "a link", func(v adminView) bool { return v.named(laptop).InviteURL != "" })
-	window := machine.Start(t, "thinkpol", "join", v.named(laptop).InviteURL)
-	code := shownCode(t, window)
-	app.see(t, 90*time.Second, "the join code "+code, func(v adminView) bool { return v.named(laptop).JoinCode == code })
-	app.do(t, map[string]string{"do": "approve", "on": "n1", "to": code})
-	ends(t, window, true, "Joined.")
+	letIn(t, app, machine, v.named(lab.Server1).ID)
 	last := published()
 	for _, name := range append(names, laptop) {
 		waitStatusFor(t, l.Node(name), 3*time.Minute, nil, mapApplied(last))

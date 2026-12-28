@@ -61,6 +61,7 @@ func (f Folder) MakeKeys(trustFile []byte) ([]byte, error) {
 	return keys.PublicText(), nil
 }
 
+// sameTrust: the signing key is another one after a recovery.
 func sameTrust(a, b netmap.Trust) bool {
-	return a.SpaceID == b.SpaceID && a.SigningKey.Equal(b.SigningKey) && a.RecoveryKey.Equal(b.RecoveryKey)
+	return a.SpaceID == b.SpaceID && a.RecoveryKey.Equal(b.RecoveryKey)
 }

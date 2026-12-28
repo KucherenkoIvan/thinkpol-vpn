@@ -24,10 +24,12 @@ import (
 
 // mapSpace signs maps of one node: the service never opens a section.
 type mapSpace struct {
-	signing  ed25519.PrivateKey
-	recovery ed25519.PublicKey
-	id       netmap.SpaceID
-	key      netmap.NodePrivateKey
+	signing     ed25519.PrivateKey
+	recovery    ed25519.PublicKey
+	recoveryKey ed25519.PrivateKey
+	record      []byte // the signing key's, nil for the first
+	id          netmap.SpaceID
+	key         netmap.NodePrivateKey
 }
 
 func newMapSpace(t *testing.T) *mapSpace {
@@ -36,16 +38,29 @@ func newMapSpace(t *testing.T) *mapSpace {
 	if err != nil {
 		t.Fatal(err)
 	}
-	recovery, _, err := ed25519.GenerateKey(nil)
+	recovery, recoveryKey, err := ed25519.GenerateKey(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &mapSpace{signing: signing, recovery: recovery, id: netmap.NewSpaceID(), key: netmap.GenerateNodeKey()}
+	return &mapSpace{signing: signing, recovery: recovery, recoveryKey: recoveryKey, id: netmap.NewSpaceID(), key: netmap.GenerateNodeKey()}
+}
+
+// recover has the recovery key name a new signing key.
+func (s *mapSpace) recover(t *testing.T, epoch uint64) {
+	t.Helper()
+	public, signing, err := ed25519.GenerateKey(nil)
+	if err == nil {
+		s.signing = signing
+		s.record, err = netmap.SignRecovery(s.recoveryKey, netmap.Recovery{SpaceID: s.id, KeyEpoch: epoch, SigningKey: public})
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
 }
 
 func (s *mapSpace) build(t *testing.T, version uint64) *netmap.Map {
 	t.Helper()
-	env, err := netmap.Build(s.signing, netmap.Contents{SpaceID: s.id, Version: version, RecoveryKey: s.recovery,
+	env, err := netmap.Build(s.signing, netmap.Contents{SpaceID: s.id, Version: version, RecoveryKey: s.recovery, Recovery: s.record,
 		Recipients: []netmap.Recipient{{Key: s.key.Public(), Section: netmap.Section{Node: netmap.NodeSettings{
 			ID: netmap.NodeID{1}, IPv4: overlay(1), IPv4Network: netip.MustParsePrefix("100.64.0.0/10"),
 			IPv6: netip.MustParseAddr("fd00:1:2::1"), IPv6Network: netip.MustParsePrefix("fd00:1:2::/48")}}}}})
@@ -84,7 +99,7 @@ func (n *mapNode) runs(m *netmap.Map) {
 	n.plan.Map = m
 	n.Update(n.plan)
 	for _, other := range n.told {
-		other.MapVersionHeard(n.id(), m.Header().Version)
+		other.MapVersionHeard(n.id(), m.Header().Order())
 	}
 }
 
@@ -199,6 +214,30 @@ func TestAMapSpreadsThroughNodesAtHome(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The old key's holder has everybody on the highest version there is, and one
+// server was off when the space went over to another key.
+func TestAMapOfANewKeySpreadsOverAnyVersionOfTheOld(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s, tn := newMapSpace(t), blobstest.New()
+		s1 := startMapNode(t, tn, 1, true, s.build(t, netmap.MaxVersion), 3, 4)
+		d3 := startMapNode(t, tn, 3, false, s.build(t, netmap.MaxVersion), 1, 2)
+		d4 := startMapNode(t, tn, 4, false, s.build(t, netmap.MaxVersion), 1)
+		s1.told, d3.told = []*mapNode{d3, d4}, []*mapNode{s1}
+		old := s.build(t, 1)
+		s.recover(t, 1)
+		d3.runs(s.build(t, 2))
+		bubble.Pass(time.Minute)
+		s2 := startMapNode(t, tn, 2, true, old, 3)
+		d3.MapVersionHeard(s2.id(), old.Header().Order())
+		bubble.Pass(time.Minute)
+		for _, n := range []*mapNode{s1, s2, d4} {
+			if got := n.takes(); !slices.Equal(got, []uint64{2}) {
+				t.Errorf("%v took %v, want version 2 of the new key", n.addr, got)
+			}
+		}
+	})
 }
 
 // Device 3 got the map while it was down: it learns that the space is behind from

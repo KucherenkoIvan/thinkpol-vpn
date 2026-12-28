@@ -73,6 +73,7 @@ type node struct {
 	closedOff bool                                // for EngineConfig.ClosedOff
 	suspends  bool                                // for EngineConfig.SuspendIdleLinks
 	routes    dataplane.RouteTable                // for EngineConfig.RouteTable
+	carries   bool                                // for EngineConfig.CarryDirect
 	standIn   func(netmap.BlobKind, string) (netmap.BlobRef, []byte, bool)
 	dns       dataplane.Resolver    // for EngineConfig.DNS
 	ifc       *fakeInterface        // for EngineConfig.Interface; nil: none
@@ -135,7 +136,7 @@ func (nd *node) start(t *testing.T, net *memory.Network) {
 	cfg := dataplane.EngineConfig{
 		ID: nd.id, Space: testSpace, WireGuardKey: nd.key, Registry: reg, TUN: ch.TUN(), Path: fastPaths, Blobs: nd.blobs, StandIn: nd.standIn, DNS: nd.dns,
 		ClosedOff:  nd.closedOff,
-		RouteTable: nd.routes, SuspendIdleLinks: nd.suspends,
+		RouteTable: nd.routes, CarryDirect: nd.carries, SuspendIdleLinks: nd.suspends,
 	}
 	if nd.ifc != nil {
 		cfg.Interface = nd.ifc

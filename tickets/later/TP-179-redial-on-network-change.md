@@ -31,6 +31,7 @@ From the 2026-10-15 macOS manual session: after sleep/wake or a network change, 
 ## Notes
 - Split from TP-085, 2026-11-07, owner's MVP cut.
 - Measured numbers from the macOS session: dead after 6 s probe timeout; recovery 1.4–3.5 s after the network returns.
+- The redial itself is there since TP-414: `path.Node.Moved`, which the phone's agent calls. What is left is that the route survey calls it.
 - Overlaps TP-019's sleep/wake checklist only where route survey already runs; this ticket is the fast redial policy.
 - Carried over from TP-019: during the Wi-Fi change, the capture covers step 8's items (during the join: nothing but DHCP and the link's own traffic on the old interface's filter; the new service's DNS republished with `ThinkpolOverride`), and the run records step 15b (whether `route -n get <a direct IP>` ever answers utunN during the change).
 

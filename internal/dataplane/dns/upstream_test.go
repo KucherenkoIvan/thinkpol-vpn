@@ -80,7 +80,7 @@ func askUpstream(t *testing.T, u *handUpstream) []string {
 	m := new(dns.Msg)
 	m.SetQuestion("example.org.", dns.TypeA)
 	m.SetEdns0(upstreamUDPSize, false)
-	r, err := exchangeWith(m, u.srv, nil, 2*time.Second)
+	r, err := exchangeWith(m, u.srv, dialWith(nil), 2*time.Second)
 	if err != nil {
 		t.Fatalf("exchange: %v", err)
 	}
@@ -252,7 +252,7 @@ func TestALinkLocalUpstreamWithANumericZoneIsAnswered(t *testing.T) {
 	srv := netip.AddrPortFrom(addr.WithZone(strconv.Itoa(ifc.Index)), pc.LocalAddr().(*net.UDPAddr).AddrPort().Port())
 	m := new(dns.Msg)
 	m.SetQuestion("example.org.", dns.TypeA)
-	r, err := exchangeWith(m, srv, nil, 2*time.Second)
+	r, err := exchangeWith(m, srv, dialWith(nil), 2*time.Second)
 	if err != nil {
 		t.Fatalf("%v: %v", srv, err)
 	}

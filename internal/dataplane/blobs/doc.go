@@ -99,6 +99,9 @@
 // sends it whole. A server asks nobody. A device that answers asks as well, since a space
 // may have no server. The request is as long as a blob's:
 //
+// Versions here and in probes are [netmap.Header.Order], so after a recovery a
+// map of the new signing key is newer than any of the old one.
+//
 //	request:  "TPM" | version 1 | newest map taken [8] | version run [8] | its envelope's length [8] | zeros
 //	response: status [1]
 //	  statusOK    the server's map is newer:   length [8] | envelope
