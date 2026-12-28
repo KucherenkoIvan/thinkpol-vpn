@@ -94,10 +94,9 @@ func (l *LoopCommands) End(within time.Duration) {
 }
 
 // FollowKillSwitch puts the kill switch as the connection, the choices and the data plane
-// have it. due: also if it was only just put so. Its error is a
-// *KillSwitchNotEnforcedError.
-func (l *LoopCommands) FollowKillSwitch(ctx context.Context, due bool) error {
-	return (*DeviceCommands)(l).followKillSwitch(ctx, due)
+// have it. The status says if that failed.
+func (l *LoopCommands) FollowKillSwitch(ctx context.Context) {
+	_ = (*DeviceCommands)(l).followKillSwitch(ctx, false)
 }
 
 // enterHost comes before anything is done to the machine: as the node begins, or with the

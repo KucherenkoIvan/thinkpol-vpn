@@ -32,7 +32,6 @@ type JoinServer struct {
 	Interface  string
 	LossRedial map[string]path.LossRedial
 	Links      map[string]netmap.LinkTiming
-	Path       path.Options
 	// Version is this binary's, told to the admin.
 	Version string
 	// MakeCode is join.Code.
@@ -82,8 +81,7 @@ func (s *JoinServer) ask(ctx context.Context, link join.Link, r domain.JoinRecor
 		return err
 	}
 	defer forget() // FirstMap has a route table of its own
-	opts := s.Path
-	opts.Log, opts.Links = s.Log, linkOptions(s.LossRedial, s.Links)
+	opts := path.Options{Log: s.Log, Links: linkOptions(s.LossRedial, s.Links)}
 	return dataplane.AskToJoin(ctx, reg, link, ask, opts, func(a join.Answer) {
 		select {
 		case news <- ports.JoinNews{Answer: &a}:
@@ -150,7 +148,7 @@ func (s *JoinServer) firstMap(ctx context.Context, l join.Link, keys keyfile.Nod
 	}
 	ctx, cancel := context.WithTimeout(ctx, firstMapWait)
 	defer cancel()
-	r := New(DataPlane{Keys: keys, Registry: reg, Interface: s.Interface, LossRedial: s.LossRedial, Log: s.Log, Network: s.Network, Tuning: Tuning{Path: s.Path}})
+	r := New(DataPlane{Keys: keys, Registry: reg, Interface: s.Interface, LossRedial: s.LossRedial, Log: s.Log, Network: s.Network})
 	r.settings = domain.Settings{Mode: domain.ModeLAN, Links: s.Links}
 	s.Network.Begin(domain.ModeLAN)
 	var undo undoStack

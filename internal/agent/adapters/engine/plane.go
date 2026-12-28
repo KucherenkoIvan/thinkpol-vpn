@@ -88,7 +88,7 @@ type Commands interface {
 	End(within time.Duration)
 	TakeMap(ctx context.Context, envelope []byte)
 	Retry(ctx context.Context)
-	FollowKillSwitch(ctx context.Context, due bool) error
+	FollowKillSwitch(ctx context.Context)
 	Settings() domain.Settings
 }
 
@@ -434,7 +434,7 @@ func (r *Plane) openP2PLinks(ctx context.Context) {
 	ways, placed := r.dp.P2P.opened.now()
 	defer placed()
 	r.dp.Network.Learn(ctx, append(r.dp.P2P.outsideWays(), ways...))
-	_ = r.commands.FollowKillSwitch(ctx, false)
+	r.commands.FollowKillSwitch(ctx)
 }
 
 func (r *Plane) loop(ctx context.Context) error {
@@ -458,7 +458,7 @@ func (r *Plane) loop(ctx context.Context) error {
 		if r.engine != nil {
 			networkChanged = r.dp.Network.Changed()
 		}
-		_ = r.commands.FollowKillSwitch(ctx, false)
+		r.commands.FollowKillSwitch(ctx)
 		r.Show()
 		if at, ok := r.nextRetry(); ok {
 			retry.Reset(time.Until(at))

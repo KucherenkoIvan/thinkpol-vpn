@@ -230,7 +230,7 @@ func (m *joinMachine) prepare() {
 	if err != nil {
 		m.t.Fatal(err)
 	}
-	n.none.tuning.path, n.server.MakeCode = fastPaths, m.code
+	n.server.MakeCode = m.code
 	m.n = n
 }
 
