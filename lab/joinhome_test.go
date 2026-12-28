@@ -27,6 +27,18 @@ rules:
   - default -> block
 `
 
+// buildHomes makes the space by spec, whose nodes meet at site.
+func (s *m0Space) buildHomes(t *testing.T, site, spec string) []byte {
+	t.Helper()
+	s.builder.MustExec(t, "sh", "-ec", `echo "$1 www.example.net" >>/etc/hosts
+		mkdir -p /tmp/m0 && cd /tmp/m0
+		tpol-admin space keygen -out keys >/dev/null
+		thinkpol keygen -out keys device-a device-c >/dev/null`, "sh", site)
+	s.builder.WriteFile(t, s.spec, []byte(strings.ReplaceAll(spec, "SITE", site)))
+	envelope, _ := s.build(t)
+	return envelope
+}
+
 // TestAMachineJoinsAtAHomeComputer: three homes, no server. device-b joins by a link to
 // device-c, which the admin makes there or at another node. A copy of the link hears before
 // the approval that it was used, and nothing once device-b is in, which it doesn't disturb.
@@ -41,12 +53,7 @@ func TestAMachineJoinsAtAHomeComputer(t *testing.T) {
 			home4, member4, own4 := netip.MustParseAddr("100.64.0.1"), netip.MustParseAddr("100.64.0.2"), netip.MustParseAddr("100.64.0.3")
 			site := l.Node(lab.Internet).IPv4(lab.NetServers).String()
 			space := &m0Space{builder: l.Node(admins), spec: "/tmp/m0/spec.yaml"}
-			space.builder.MustExec(t, "sh", "-ec", `echo "$1 www.example.net" >>/etc/hosts
-				mkdir -p /tmp/m0 && cd /tmp/m0
-				tpol-admin space keygen -out keys >/dev/null
-				thinkpol keygen -out keys device-a device-c >/dev/null`, "sh", site)
-			space.builder.WriteFile(t, space.spec, []byte(strings.ReplaceAll(homesSpec, "SITE", site)))
-			envelope, _ := space.build(t)
+			envelope := space.buildHomes(t, site, homesSpec)
 			for _, n := range []*lab.Node{home, member} {
 				space.install(t, n, n.Name, envelope)
 				configure(t, n, `{"mode": "lan", "ingress": {}}`)
