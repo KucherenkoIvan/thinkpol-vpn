@@ -118,14 +118,6 @@ func (c *Client) Leave(ctx context.Context) error {
 	return c.explain(err)
 }
 
-func (c *Client) Spaces(ctx context.Context) ([]*localapiv1.Space, error) {
-	resp, err := c.api.ListSpaces(ctx, &localapiv1.ListSpacesRequest{})
-	if err != nil {
-		return nil, c.explain(err)
-	}
-	return sanitized(resp).GetSpaces(), nil
-}
-
 func (c *Client) Join(ctx context.Context, r *localapiv1.JoinRequest) (*localapiv1.JoinProgress, error) {
 	resp, err := c.api.Join(ctx, r)
 	if err != nil {

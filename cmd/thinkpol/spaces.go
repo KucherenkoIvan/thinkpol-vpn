@@ -10,7 +10,7 @@ func init() {
 	register(command{
 		path:    "spaces",
 		args:    "[-socket path]",
-		summary: "list the spaces this node is enrolled in",
+		summary: "list the spaces this machine is in, or was approved for: name, id, mode and which is active",
 		run:     runSpaces,
 	})
 }
@@ -22,9 +22,9 @@ func runSpaces(ctx context.Context, e env, args []string) error {
 		return err
 	}
 	defer func() { _ = c.Close() }()
-	spaces, err := c.Spaces(ctx)
+	st, err := c.Status(ctx)
 	if err != nil {
 		return err
 	}
-	return localapi.WriteSpaces(e.stdout, spaces)
+	return localapi.WriteSpaces(e.stdout, st.GetSpaces())
 }

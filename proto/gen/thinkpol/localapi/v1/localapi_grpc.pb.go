@@ -41,7 +41,7 @@ const (
 	LocalService_WatchStatus_FullMethodName          = "/thinkpol.localapi.v1.LocalService/WatchStatus"
 	LocalService_Connect_FullMethodName              = "/thinkpol.localapi.v1.LocalService/Connect"
 	LocalService_Disconnect_FullMethodName           = "/thinkpol.localapi.v1.LocalService/Disconnect"
-	LocalService_ListSpaces_FullMethodName           = "/thinkpol.localapi.v1.LocalService/ListSpaces"
+	LocalService_ActivateSpace_FullMethodName        = "/thinkpol.localapi.v1.LocalService/ActivateSpace"
 	LocalService_SetSplitTunnel_FullMethodName       = "/thinkpol.localapi.v1.LocalService/SetSplitTunnel"
 	LocalService_SetConnectOnBoot_FullMethodName     = "/thinkpol.localapi.v1.LocalService/SetConnectOnBoot"
 	LocalService_SetKillSwitch_FullMethodName        = "/thinkpol.localapi.v1.LocalService/SetKillSwitch"
@@ -84,8 +84,20 @@ type LocalServiceClient interface {
 	// Disconnect takes a device's data plane down and returns once it is
 	// down; the device goes on following its space's maps.
 	Disconnect(ctx context.Context, in *DisconnectRequest, opts ...grpc.CallOption) (*DisconnectResponse, error)
-	// ListSpaces lists the spaces the node is enrolled in; one is active.
-	ListSpaces(ctx context.Context, in *ListSpacesRequest, opts ...grpc.CallOption) (*ListSpacesResponse, error)
+	// ActivateSpace has a device run another space of Status.spaces in place of the active
+	// one, or of none. It returns once the active one has stopped; the service then goes on
+	// from the other's files, so the API is gone for a moment. It is over once Status.space_id
+	// is that space's. A device that was connected connects there, one that
+	// wasn't doesn't; the kill switch stays on throughout, but a space in mode lan has none.
+	//
+	// One that is SPACE_STATE_APPROVED fetches its first map first: meanwhile it is active in
+	// Status.spaces, Status.space_id is empty, and WatchJoin tells how it goes. If that takes
+	// too long, another ActivateSpace goes back. The active space's id changes nothing.
+	//
+	// INVALID_ARGUMENT "unknown_space"; FAILED_PRECONDITION "space_unreadable", with the
+	// active one going on, "closed_off", and "files_elsewhere" for a service started with
+	// -map or -no-config.
+	ActivateSpace(ctx context.Context, in *ActivateSpaceRequest, opts ...grpc.CallOption) (*ActivateSpaceResponse, error)
 	// SetSplitTunnel sets what the device sends into the tunnel: "space",
 	// what the space's rules say; "off", everything but the local ranges;
 	// "domestic-direct", that but the space's domestic list. The choice is
@@ -104,6 +116,8 @@ type LocalServiceClient interface {
 	// device's preferences, in effect at once: while it is on and the
 	// tunnel is down, nothing leaves but traffic to the entry nodes (and to
 	// the local network, if that is allowed). FAILED_PRECONDITION "closed_off" on a node that runs closed off.
+	// It also works on a machine in no space, which a kill switch left on keeps off the
+	// network.
 	SetKillSwitch(ctx context.Context, in *SetKillSwitchRequest, opts ...grpc.CallOption) (*SetKillSwitchResponse, error)
 	// SetAllowLocalNetwork sets whether the private subnets the device is on go direct,
 	// past the kill switch too (as do link-local and multicast addresses),
@@ -159,14 +173,15 @@ type LocalServiceClient interface {
 	// connecting to it starts the service, and what can be read from it until
 	// it closes is "ok" or why not. On Windows the group may start the service.
 	Quit(ctx context.Context, in *QuitRequest, opts ...grpc.CallOption) (*QuitResponse, error)
-	// Leave takes the machine out of its space: as Quit it turns the kill switch
-	// off and takes the data plane down, then it removes the machine's keys, the
-	// space's map and lists and the member's choices. The service goes on as on a
-	// machine that is in no space, so the API is gone for a moment. It needs no
-	// server, and works after the admin removed the machine; the admin isn't told.
+	// Leave takes the machine out of one space. Out of the active one: as Quit it turns the
+	// kill switch off and takes the data plane down, then it removes the machine's keys, the
+	// space's map and lists and the member's choices for it. The service goes on as on a
+	// machine in no space, so the API is gone for a moment; its other spaces stay in
+	// Status.spaces, none active. Out of another one: its files go, and nothing else changes.
+	// It needs no server, and works after the admin removed the machine; the admin isn't told.
 	// It fails as Quit does, and then the machine is still in the space.
-	// FAILED_PRECONDITION "no_space", "closed_off", and "files_elsewhere" for a service
-	// started with -map or -no-config.
+	// INVALID_ARGUMENT "unknown_space"; FAILED_PRECONDITION "no_space", "closed_off", and
+	// "files_elsewhere" for a service started with -map or -no-config.
 	Leave(ctx context.Context, in *LeaveRequest, opts ...grpc.CallOption) (*LeaveResponse, error)
 	// TailLogs sends the agent's in-memory log: the last lines, then, when
 	// following, every new line until the client goes away or the service
@@ -181,7 +196,8 @@ type LocalServiceClient interface {
 	// checked against the node's space and signing key, saved, and picked up
 	// within seconds. The map's signature protects it, not who calls.
 	// Handing in the map the node already has succeeds. FAILED_PRECONDITION
-	// "map_refused" for one that isn't the space's or is damaged,
+	// "space_not_active" for one of another space of Status.spaces, "map_refused" for one that
+	// is neither's or is damaged,
 	// "map_not_newer" for an older one, or another of the same version.
 	HandInMap(ctx context.Context, in *HandInMapRequest, opts ...grpc.CallOption) (*HandInMapResponse, error)
 	// WatchServers asks servers, through the tunnel, or this node itself, which map
@@ -194,30 +210,40 @@ type LocalServiceClient interface {
 	// Join asks to join a space by a link (docs/design/control-plane.md "A
 	// device joins by a link") and returns at once. The service goes on with
 	// it until it is over or StopJoin, whoever watches. The same link again
-	// changes nothing, its name and switches included; another one replaces it. INVALID_ARGUMENT "bad_link",
-	// "nothing_asked" (neither lan nor tunnel) or "bad_name";
-	// FAILED_PRECONDITION "already_in_space", "closed_off" or
-	// "config_differs" (the machine's config.json lacks the link's transport).
+	// changes nothing, its name and switches included; another one replaces it.
+	//
+	// In a space the machine stays there, connected or not, while the admin decides. Then the
+	// new space is in Status.spaces as SPACE_STATE_APPROVED, for ActivateSpace.
+	//
+	// INVALID_ARGUMENT "bad_link", "nothing_asked" (neither lan nor tunnel) or "bad_name";
+	// FAILED_PRECONDITION "already_in_space" for a link to a space of Status.spaces that isn't
+	// only approved, "closed_off", "config_differs" (the machine's config.json lacks the
+	// link's transport), or "files_elsewhere" in a space, as ActivateSpace.
 	Join(ctx context.Context, in *JoinRequest, opts ...grpc.CallOption) (*JoinResponse, error)
 	// WatchJoin sends how the joining goes at once, then on every change; it
-	// ends after a state that is final, or when the service stops.
-	// FAILED_PRECONDITION "not_joining" without a Join, "closed_off"; a
-	// device in a space has joined.
+	// ends after a state that is final, or when the service stops. For a machine that asked
+	// from within a space JOIN_STATE_APPROVED is final too.
+	// FAILED_PRECONDITION "not_joining" without a Join, or once the service has started again
+	// in the space, and "closed_off".
 	WatchJoin(ctx context.Context, in *WatchJoinRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[WatchJoinResponse], error)
 	// StopJoin gives the joining up and forgets the link. The join request stays
 	// on the server until the link ends. Without a Join it does nothing.
+	// FAILED_PRECONDITION "already_in_space" once the space is in Status.spaces: Leave takes
+	// the machine out of it. "closed_off".
 	StopJoin(ctx context.Context, in *StopJoinRequest, opts ...grpc.CallOption) (*StopJoinResponse, error)
 	// MakeKeys makes the keys of the computer that a space begins on
 	// (docs/design/control-plane.md "A new space") and returns the public ones; asked
-	// again, the same ones. The private ones stay with the service. It ends a
-	// joining by a link. FAILED_PRECONDITION "already_in_space", "closed_off".
+	// again, the same ones. The private ones stay with the service. In no space it ends a
+	// joining by a link. It works in a space too, which goes on until HandInFirstMap.
+	// FAILED_PRECONDITION "closed_off", and "files_elsewhere" in a space, as ActivateSpace.
 	MakeKeys(ctx context.Context, in *MakeKeysRequest, opts ...grpc.CallOption) (*MakeKeysResponse, error)
 	// HandInFirstMap makes the machine a node of a space, with MakeKeys' keys:
 	// connected, in the mode that its switches in the map say, with the kill
 	// switch on in mode tunnel. The service goes on as that node, so the
-	// API is gone for a moment. FAILED_PRECONDITION "map_refused" for a map that is
-	// damaged, not that space's or not for those keys, "config_differs" (the machine's
-	// config.json has no transport of its links), "already_in_space", "closed_off".
+	// API is gone for a moment; a space that was active stays in Status.spaces.
+	// FAILED_PRECONDITION "map_refused" for a map that is damaged, not that space's or not for
+	// those keys, "config_differs" (the machine's config.json has no transport of its links),
+	// "already_in_space" for a space the machine is in, "closed_off", "files_elsewhere".
 	HandInFirstMap(ctx context.Context, in *HandInFirstMapRequest, opts ...grpc.CallOption) (*HandInFirstMapResponse, error)
 }
 
@@ -278,10 +304,10 @@ func (c *localServiceClient) Disconnect(ctx context.Context, in *DisconnectReque
 	return out, nil
 }
 
-func (c *localServiceClient) ListSpaces(ctx context.Context, in *ListSpacesRequest, opts ...grpc.CallOption) (*ListSpacesResponse, error) {
+func (c *localServiceClient) ActivateSpace(ctx context.Context, in *ActivateSpaceRequest, opts ...grpc.CallOption) (*ActivateSpaceResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(ListSpacesResponse)
-	err := c.cc.Invoke(ctx, LocalService_ListSpaces_FullMethodName, in, out, cOpts...)
+	out := new(ActivateSpaceResponse)
+	err := c.cc.Invoke(ctx, LocalService_ActivateSpace_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -535,8 +561,20 @@ type LocalServiceServer interface {
 	// Disconnect takes a device's data plane down and returns once it is
 	// down; the device goes on following its space's maps.
 	Disconnect(context.Context, *DisconnectRequest) (*DisconnectResponse, error)
-	// ListSpaces lists the spaces the node is enrolled in; one is active.
-	ListSpaces(context.Context, *ListSpacesRequest) (*ListSpacesResponse, error)
+	// ActivateSpace has a device run another space of Status.spaces in place of the active
+	// one, or of none. It returns once the active one has stopped; the service then goes on
+	// from the other's files, so the API is gone for a moment. It is over once Status.space_id
+	// is that space's. A device that was connected connects there, one that
+	// wasn't doesn't; the kill switch stays on throughout, but a space in mode lan has none.
+	//
+	// One that is SPACE_STATE_APPROVED fetches its first map first: meanwhile it is active in
+	// Status.spaces, Status.space_id is empty, and WatchJoin tells how it goes. If that takes
+	// too long, another ActivateSpace goes back. The active space's id changes nothing.
+	//
+	// INVALID_ARGUMENT "unknown_space"; FAILED_PRECONDITION "space_unreadable", with the
+	// active one going on, "closed_off", and "files_elsewhere" for a service started with
+	// -map or -no-config.
+	ActivateSpace(context.Context, *ActivateSpaceRequest) (*ActivateSpaceResponse, error)
 	// SetSplitTunnel sets what the device sends into the tunnel: "space",
 	// what the space's rules say; "off", everything but the local ranges;
 	// "domestic-direct", that but the space's domestic list. The choice is
@@ -555,6 +593,8 @@ type LocalServiceServer interface {
 	// device's preferences, in effect at once: while it is on and the
 	// tunnel is down, nothing leaves but traffic to the entry nodes (and to
 	// the local network, if that is allowed). FAILED_PRECONDITION "closed_off" on a node that runs closed off.
+	// It also works on a machine in no space, which a kill switch left on keeps off the
+	// network.
 	SetKillSwitch(context.Context, *SetKillSwitchRequest) (*SetKillSwitchResponse, error)
 	// SetAllowLocalNetwork sets whether the private subnets the device is on go direct,
 	// past the kill switch too (as do link-local and multicast addresses),
@@ -610,14 +650,15 @@ type LocalServiceServer interface {
 	// connecting to it starts the service, and what can be read from it until
 	// it closes is "ok" or why not. On Windows the group may start the service.
 	Quit(context.Context, *QuitRequest) (*QuitResponse, error)
-	// Leave takes the machine out of its space: as Quit it turns the kill switch
-	// off and takes the data plane down, then it removes the machine's keys, the
-	// space's map and lists and the member's choices. The service goes on as on a
-	// machine that is in no space, so the API is gone for a moment. It needs no
-	// server, and works after the admin removed the machine; the admin isn't told.
+	// Leave takes the machine out of one space. Out of the active one: as Quit it turns the
+	// kill switch off and takes the data plane down, then it removes the machine's keys, the
+	// space's map and lists and the member's choices for it. The service goes on as on a
+	// machine in no space, so the API is gone for a moment; its other spaces stay in
+	// Status.spaces, none active. Out of another one: its files go, and nothing else changes.
+	// It needs no server, and works after the admin removed the machine; the admin isn't told.
 	// It fails as Quit does, and then the machine is still in the space.
-	// FAILED_PRECONDITION "no_space", "closed_off", and "files_elsewhere" for a service
-	// started with -map or -no-config.
+	// INVALID_ARGUMENT "unknown_space"; FAILED_PRECONDITION "no_space", "closed_off", and
+	// "files_elsewhere" for a service started with -map or -no-config.
 	Leave(context.Context, *LeaveRequest) (*LeaveResponse, error)
 	// TailLogs sends the agent's in-memory log: the last lines, then, when
 	// following, every new line until the client goes away or the service
@@ -632,7 +673,8 @@ type LocalServiceServer interface {
 	// checked against the node's space and signing key, saved, and picked up
 	// within seconds. The map's signature protects it, not who calls.
 	// Handing in the map the node already has succeeds. FAILED_PRECONDITION
-	// "map_refused" for one that isn't the space's or is damaged,
+	// "space_not_active" for one of another space of Status.spaces, "map_refused" for one that
+	// is neither's or is damaged,
 	// "map_not_newer" for an older one, or another of the same version.
 	HandInMap(context.Context, *HandInMapRequest) (*HandInMapResponse, error)
 	// WatchServers asks servers, through the tunnel, or this node itself, which map
@@ -645,30 +687,40 @@ type LocalServiceServer interface {
 	// Join asks to join a space by a link (docs/design/control-plane.md "A
 	// device joins by a link") and returns at once. The service goes on with
 	// it until it is over or StopJoin, whoever watches. The same link again
-	// changes nothing, its name and switches included; another one replaces it. INVALID_ARGUMENT "bad_link",
-	// "nothing_asked" (neither lan nor tunnel) or "bad_name";
-	// FAILED_PRECONDITION "already_in_space", "closed_off" or
-	// "config_differs" (the machine's config.json lacks the link's transport).
+	// changes nothing, its name and switches included; another one replaces it.
+	//
+	// In a space the machine stays there, connected or not, while the admin decides. Then the
+	// new space is in Status.spaces as SPACE_STATE_APPROVED, for ActivateSpace.
+	//
+	// INVALID_ARGUMENT "bad_link", "nothing_asked" (neither lan nor tunnel) or "bad_name";
+	// FAILED_PRECONDITION "already_in_space" for a link to a space of Status.spaces that isn't
+	// only approved, "closed_off", "config_differs" (the machine's config.json lacks the
+	// link's transport), or "files_elsewhere" in a space, as ActivateSpace.
 	Join(context.Context, *JoinRequest) (*JoinResponse, error)
 	// WatchJoin sends how the joining goes at once, then on every change; it
-	// ends after a state that is final, or when the service stops.
-	// FAILED_PRECONDITION "not_joining" without a Join, "closed_off"; a
-	// device in a space has joined.
+	// ends after a state that is final, or when the service stops. For a machine that asked
+	// from within a space JOIN_STATE_APPROVED is final too.
+	// FAILED_PRECONDITION "not_joining" without a Join, or once the service has started again
+	// in the space, and "closed_off".
 	WatchJoin(*WatchJoinRequest, grpc.ServerStreamingServer[WatchJoinResponse]) error
 	// StopJoin gives the joining up and forgets the link. The join request stays
 	// on the server until the link ends. Without a Join it does nothing.
+	// FAILED_PRECONDITION "already_in_space" once the space is in Status.spaces: Leave takes
+	// the machine out of it. "closed_off".
 	StopJoin(context.Context, *StopJoinRequest) (*StopJoinResponse, error)
 	// MakeKeys makes the keys of the computer that a space begins on
 	// (docs/design/control-plane.md "A new space") and returns the public ones; asked
-	// again, the same ones. The private ones stay with the service. It ends a
-	// joining by a link. FAILED_PRECONDITION "already_in_space", "closed_off".
+	// again, the same ones. The private ones stay with the service. In no space it ends a
+	// joining by a link. It works in a space too, which goes on until HandInFirstMap.
+	// FAILED_PRECONDITION "closed_off", and "files_elsewhere" in a space, as ActivateSpace.
 	MakeKeys(context.Context, *MakeKeysRequest) (*MakeKeysResponse, error)
 	// HandInFirstMap makes the machine a node of a space, with MakeKeys' keys:
 	// connected, in the mode that its switches in the map say, with the kill
 	// switch on in mode tunnel. The service goes on as that node, so the
-	// API is gone for a moment. FAILED_PRECONDITION "map_refused" for a map that is
-	// damaged, not that space's or not for those keys, "config_differs" (the machine's
-	// config.json has no transport of its links), "already_in_space", "closed_off".
+	// API is gone for a moment; a space that was active stays in Status.spaces.
+	// FAILED_PRECONDITION "map_refused" for a map that is damaged, not that space's or not for
+	// those keys, "config_differs" (the machine's config.json has no transport of its links),
+	// "already_in_space" for a space the machine is in, "closed_off", "files_elsewhere".
 	HandInFirstMap(context.Context, *HandInFirstMapRequest) (*HandInFirstMapResponse, error)
 	mustEmbedUnimplementedLocalServiceServer()
 }
@@ -692,8 +744,8 @@ func (UnimplementedLocalServiceServer) Connect(context.Context, *ConnectRequest)
 func (UnimplementedLocalServiceServer) Disconnect(context.Context, *DisconnectRequest) (*DisconnectResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method Disconnect not implemented")
 }
-func (UnimplementedLocalServiceServer) ListSpaces(context.Context, *ListSpacesRequest) (*ListSpacesResponse, error) {
-	return nil, status.Error(codes.Unimplemented, "method ListSpaces not implemented")
+func (UnimplementedLocalServiceServer) ActivateSpace(context.Context, *ActivateSpaceRequest) (*ActivateSpaceResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ActivateSpace not implemented")
 }
 func (UnimplementedLocalServiceServer) SetSplitTunnel(context.Context, *SetSplitTunnelRequest) (*SetSplitTunnelResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method SetSplitTunnel not implemented")
@@ -841,20 +893,20 @@ func _LocalService_Disconnect_Handler(srv interface{}, ctx context.Context, dec 
 	return interceptor(ctx, in, info, handler)
 }
 
-func _LocalService_ListSpaces_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(ListSpacesRequest)
+func _LocalService_ActivateSpace_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ActivateSpaceRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
 	if interceptor == nil {
-		return srv.(LocalServiceServer).ListSpaces(ctx, in)
+		return srv.(LocalServiceServer).ActivateSpace(ctx, in)
 	}
 	info := &grpc.UnaryServerInfo{
 		Server:     srv,
-		FullMethod: LocalService_ListSpaces_FullMethodName,
+		FullMethod: LocalService_ActivateSpace_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(LocalServiceServer).ListSpaces(ctx, req.(*ListSpacesRequest))
+		return srv.(LocalServiceServer).ActivateSpace(ctx, req.(*ActivateSpaceRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -1218,8 +1270,8 @@ var LocalService_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _LocalService_Disconnect_Handler,
 		},
 		{
-			MethodName: "ListSpaces",
-			Handler:    _LocalService_ListSpaces_Handler,
+			MethodName: "ActivateSpace",
+			Handler:    _LocalService_ActivateSpace_Handler,
 		},
 		{
 			MethodName: "SetSplitTunnel",

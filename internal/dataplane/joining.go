@@ -159,7 +159,7 @@ func (w *waitingRoom) answerApprovedLocked(place netmap.Place, ask join.Ask) (jo
 	}
 	a := &join.Approval{
 		Node: p.ID, Server: s.Node.ID, ServerKey: w.self, ServerAddresses: []netip.Addr{s.Node.IPv4, s.Node.IPv6},
-		SealedCredential: sealed,
+		SealedCredential: sealed, SpaceName: s.SpaceName,
 	}
 	for _, addr := range p.Addresses {
 		if addr.Is4() {

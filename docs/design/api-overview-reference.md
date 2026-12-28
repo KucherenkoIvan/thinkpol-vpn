@@ -65,7 +65,7 @@ Signals. `up` owns SIGINT and SIGTERM: the go-kernel app shuts down gracefully, 
 | `quit` | `Quit` | root, group | one line | no |
 | `leave` | `Leave` | root, group | a question, one line | no |
 | `start` | the service manager | root, group | `ok` | no |
-| `spaces` | `ListSpaces` | root, group | one id per line | no |
+| `spaces` | `GetStatus` | root, group | name, id, mode, state and which is active, a space per line | no |
 | `split-tunnel` | `SetSplitTunnel` | root, group | status block | no |
 | `mode` | `SetMode` | root, group | status block | no |
 | `address` | `SetAddressRules` | root, group | one rule per line | no |
@@ -771,12 +771,12 @@ Limits: 32 connections and 16 calls per connection. All watchers share one statu
 | `Connect` | unary | control | `{}` | `{ status: Status }` once up and the kill switch follows | `closed_off`, `not_running`, `dns_not_protected`, `start_failed` |
 | `Disconnect` | unary | control | `{}` | `{ status: Status }` once down and the kill switch follows | `closed_off`, `not_running` |
 | `Quit` | unary | control | `{}` | `{}` once traffic goes direct, just before the service ends | `closed_off`, `not_running`, `kill_switch_not_enforced` (`remove_failed`), `host_not_restored` |
-| `Leave` | unary | control | `{}` | `{}` once traffic goes direct and the machine is in no space; the service goes on, its API gone for a moment | `Quit`'s, `no_space`, `files_elsewhere` |
-| `ListSpaces` | unary | control | `{}` | `{ spaces: [ { id, active } ] }` (always one, active) | — |
+| `Leave` | unary | control | `{ space_id: string }` (empty: the active one) | `{}` once the machine has left it. The active one: once traffic goes direct and none is active; the service goes on, its API gone for a moment | `Quit`'s, `no_space`, `unknown_space`, `files_elsewhere` |
+| `ActivateSpace` | unary | control | `{ space_id: string }` | `{}` once the active space has stopped; the service goes on in the other one, its API gone for a moment | `unknown_space`, `space_unreadable`, `not_running`, `files_elsewhere`, `closed_off` |
 | `SetSplitTunnel` | unary | control | `{ split_tunnel: string }` | `{ status: Status }` once the data plane and the kill switch follow | `unknown_split_tunnel`, `split_tunnel_unavailable` (stored anyway), `split_tunnel_not_enforced` (stored, the router keeps the one it had until a retry lays it out), `split_tunnel_incomplete` (stored and in place, the rest of its layout retried), `not_running` (stored for the next start), `closed_off` |
 | `TailLogs` | server stream | admin | `{ lines: uint32 (0: 100), follow: bool }` | stream of `{ lines: [string], missed: uint64 }` | — |
 | `Diagnose` | unary | control (host parts: admin) | `{}` | `{ diagnostics: Diagnostics }` | — |
-| `HandInMap` | unary | control | `{ map: bytes }`, the signed envelope | `{ version }` once saved; the node runs it seconds later | `map_refused`, `map_not_newer` |
+| `HandInMap` | unary | control | `{ map: bytes }`, the signed envelope | `{ version }` once saved; the node runs it seconds later | `map_refused`, `map_not_newer`, `space_not_active` |
 | `WatchServers` | server stream | control | `{ servers: [node id] }` | stream of `{ server, map_version, waiting: [ { place, sealed } ] }`, one server's at a time, when it first answers and on each change | `unknown_node`, `closed_off` |
 
 Any call can also fail with `permission_denied`.
@@ -793,6 +793,9 @@ Refusals are domain errors, which go-kernel's grpckit sends: the code is the gRP
 | `split_tunnel_not_enforced` | FailedPrecondition | the choice is stored, but laying it out failed before the router took it: the router keeps the split tunnel it had until a retry succeeds (see the status) |
 | `split_tunnel_incomplete` | FailedPrecondition | the choice is stored and in place, but laying out the rest of it (an exit node's device or the OS routing table) failed: retrying (see the status) |
 | `unknown_split_tunnel` | InvalidArgument | no such split tunnel: space, off or domestic-direct |
+| `unknown_space` | InvalidArgument | this machine has no such space: `thinkpol spaces` lists its spaces |
+| `space_unreadable` | FailedPrecondition | this machine's files of that space can't be read (the service's log says why): `thinkpol leave` removes them, and a new join link brings the machine back |
+| `space_not_active` | FailedPrecondition | a map of a space that this machine isn't running now: `thinkpol space <name or id>` starts it |
 | `map_refused` | FailedPrecondition | not a map this node can use: another space's, or damaged |
 | `map_not_newer` | FailedPrecondition | the node has a newer map, or another one with the same version |
 | `unknown_node` | InvalidArgument | no such node in this node's map |
@@ -807,6 +810,7 @@ Refusals are domain errors, which go-kernel's grpckit sends: the code is the gRP
 
 - `isolation`: `supervisor` or `container` on a node that runs closed off, else empty;
 - `space_id`, `map_version`, `removed`;
+- `spaces`: a device's, active or not: `id`, `active`, `name`, `mode` and `state` (`member`, `approved`, `unreadable`);
 - `connection`: `stopped`, `starting`, `running`, `retrying`, `removed` or `serving`;
 - `reach`: how many of a device's entry nodes answer, of how many, and the one carrying the background traffic; null on a server and while the data plane is down;
 - `retrying`;

@@ -39,8 +39,20 @@ service LocalService {
   // Disconnect takes a device's data plane down and returns once it is
   // down; the device goes on following its space's maps.
   rpc Disconnect(DisconnectRequest) returns (DisconnectResponse);
-  // ListSpaces lists the spaces the node is enrolled in; one is active.
-  rpc ListSpaces(ListSpacesRequest) returns (ListSpacesResponse);
+  // ActivateSpace has a device run another space of Status.spaces in place of the active
+  // one, or of none. It returns once the active one has stopped; the service then goes on
+  // from the other's files, so the API is gone for a moment. It is over once Status.space_id
+  // is that space's. A device that was connected connects there, one that
+  // wasn't doesn't; the kill switch stays on throughout, but a space in mode lan has none.
+  //
+  // One that is SPACE_STATE_APPROVED fetches its first map first: meanwhile it is active in
+  // Status.spaces, Status.space_id is empty, and WatchJoin tells how it goes. If that takes
+  // too long, another ActivateSpace goes back. The active space's id changes nothing.
+  //
+  // INVALID_ARGUMENT "unknown_space"; FAILED_PRECONDITION "space_unreadable", with the
+  // active one going on, "closed_off", and "files_elsewhere" for a service started with
+  // -map or -no-config.
+  rpc ActivateSpace(ActivateSpaceRequest) returns (ActivateSpaceResponse);
   // SetSplitTunnel sets what the device sends into the tunnel: "space",
   // what the space's rules say; "off", everything but the local ranges;
   // "domestic-direct", that but the space's domestic list. The choice is
@@ -59,6 +71,8 @@ service LocalService {
   // device's preferences, in effect at once: while it is on and the
   // tunnel is down, nothing leaves but traffic to the entry nodes (and to
   // the local network, if that is allowed). FAILED_PRECONDITION "closed_off" on a node that runs closed off.
+  // It also works on a machine in no space, which a kill switch left on keeps off the
+  // network.
   rpc SetKillSwitch(SetKillSwitchRequest) returns (SetKillSwitchResponse);
   // SetAllowLocalNetwork sets whether the private subnets the device is on go direct,
   // past the kill switch too (as do link-local and multicast addresses),
@@ -114,14 +128,15 @@ service LocalService {
   // connecting to it starts the service, and what can be read from it until
   // it closes is "ok" or why not. On Windows the group may start the service.
   rpc Quit(QuitRequest) returns (QuitResponse);
-  // Leave takes the machine out of its space: as Quit it turns the kill switch
-  // off and takes the data plane down, then it removes the machine's keys, the
-  // space's map and lists and the member's choices. The service goes on as on a
-  // machine that is in no space, so the API is gone for a moment. It needs no
-  // server, and works after the admin removed the machine; the admin isn't told.
+  // Leave takes the machine out of one space. Out of the active one: as Quit it turns the
+  // kill switch off and takes the data plane down, then it removes the machine's keys, the
+  // space's map and lists and the member's choices for it. The service goes on as on a
+  // machine in no space, so the API is gone for a moment; its other spaces stay in
+  // Status.spaces, none active. Out of another one: its files go, and nothing else changes.
+  // It needs no server, and works after the admin removed the machine; the admin isn't told.
   // It fails as Quit does, and then the machine is still in the space.
-  // FAILED_PRECONDITION "no_space", "closed_off", and "files_elsewhere" for a service
-  // started with -map or -no-config.
+  // INVALID_ARGUMENT "unknown_space"; FAILED_PRECONDITION "no_space", "closed_off", and
+  // "files_elsewhere" for a service started with -map or -no-config.
   rpc Leave(LeaveRequest) returns (LeaveResponse);
   // TailLogs sends the agent's in-memory log: the last lines, then, when
   // following, every new line until the client goes away or the service
@@ -137,7 +152,8 @@ service LocalService {
   // checked against the node's space and signing key, saved, and picked up
   // within seconds. The map's signature protects it, not who calls.
   // Handing in the map the node already has succeeds. FAILED_PRECONDITION
-  // "map_refused" for one that isn't the space's or is damaged,
+  // "space_not_active" for one of another space of Status.spaces, "map_refused" for one that
+  // is neither's or is damaged,
   // "map_not_newer" for an older one, or another of the same version.
   rpc HandInMap(HandInMapRequest) returns (HandInMapResponse);
   // WatchServers asks servers, through the tunnel, or this node itself, which map
@@ -151,31 +167,41 @@ service LocalService {
   // Join asks to join a space by a link (docs/design/control-plane.md "A
   // device joins by a link") and returns at once. The service goes on with
   // it until it is over or StopJoin, whoever watches. The same link again
-  // changes nothing, its name and switches included; another one replaces it. INVALID_ARGUMENT "bad_link",
-  // "nothing_asked" (neither lan nor tunnel) or "bad_name";
-  // FAILED_PRECONDITION "already_in_space", "closed_off" or
-  // "config_differs" (the machine's config.json lacks the link's transport).
+  // changes nothing, its name and switches included; another one replaces it.
+  //
+  // In a space the machine stays there, connected or not, while the admin decides. Then the
+  // new space is in Status.spaces as SPACE_STATE_APPROVED, for ActivateSpace.
+  //
+  // INVALID_ARGUMENT "bad_link", "nothing_asked" (neither lan nor tunnel) or "bad_name";
+  // FAILED_PRECONDITION "already_in_space" for a link to a space of Status.spaces that isn't
+  // only approved, "closed_off", "config_differs" (the machine's config.json lacks the
+  // link's transport), or "files_elsewhere" in a space, as ActivateSpace.
   rpc Join(JoinRequest) returns (JoinResponse);
   // WatchJoin sends how the joining goes at once, then on every change; it
-  // ends after a state that is final, or when the service stops.
-  // FAILED_PRECONDITION "not_joining" without a Join, "closed_off"; a
-  // device in a space has joined.
+  // ends after a state that is final, or when the service stops. For a machine that asked
+  // from within a space JOIN_STATE_APPROVED is final too.
+  // FAILED_PRECONDITION "not_joining" without a Join, or once the service has started again
+  // in the space, and "closed_off".
   rpc WatchJoin(WatchJoinRequest) returns (stream WatchJoinResponse);
   // StopJoin gives the joining up and forgets the link. The join request stays
   // on the server until the link ends. Without a Join it does nothing.
+  // FAILED_PRECONDITION "already_in_space" once the space is in Status.spaces: Leave takes
+  // the machine out of it. "closed_off".
   rpc StopJoin(StopJoinRequest) returns (StopJoinResponse);
 
   // MakeKeys makes the keys of the computer that a space begins on
   // (docs/design/control-plane.md "A new space") and returns the public ones; asked
-  // again, the same ones. The private ones stay with the service. It ends a
-  // joining by a link. FAILED_PRECONDITION "already_in_space", "closed_off".
+  // again, the same ones. The private ones stay with the service. In no space it ends a
+  // joining by a link. It works in a space too, which goes on until HandInFirstMap.
+  // FAILED_PRECONDITION "closed_off", and "files_elsewhere" in a space, as ActivateSpace.
   rpc MakeKeys(MakeKeysRequest) returns (MakeKeysResponse);
   // HandInFirstMap makes the machine a node of a space, with MakeKeys' keys:
   // connected, in the mode that its switches in the map say, with the kill
   // switch on in mode tunnel. The service goes on as that node, so the
-  // API is gone for a moment. FAILED_PRECONDITION "map_refused" for a map that is
-  // damaged, not that space's or not for those keys, "config_differs" (the machine's
-  // config.json has no transport of its links), "already_in_space", "closed_off".
+  // API is gone for a moment; a space that was active stays in Status.spaces.
+  // FAILED_PRECONDITION "map_refused" for a map that is damaged, not that space's or not for
+  // those keys, "config_differs" (the machine's config.json has no transport of its links),
+  // "already_in_space" for a space the machine is in, "closed_off", "files_elsewhere".
   rpc HandInFirstMap(HandInFirstMapRequest) returns (HandInFirstMapResponse);
 }
 
@@ -271,7 +297,8 @@ enum JoinState {
   JOIN_STATE_CONNECTING = 1;
   // The server keeps the join request, and the admin hasn't decided.
   JOIN_STATE_WAITING = 2;
-  // Fetching the first map through the tunnel.
+  // Fetching the first map through the tunnel; or, asked from within a space, waiting for
+  // ActivateSpace.
   JOIN_STATE_APPROVED = 3;
   // The rest are final.
   JOIN_STATE_JOINED = 4;
@@ -309,11 +336,11 @@ message DisconnectResponse {
   Status status = 1;
 }
 
-message ListSpacesRequest {}
-
-message ListSpacesResponse {
-  repeated Space spaces = 1;
+message ActivateSpaceRequest {
+  string space_id = 1;
 }
+
+message ActivateSpaceResponse {}
 
 message SetSplitTunnelRequest {
   string split_tunnel = 1;
@@ -396,7 +423,10 @@ message QuitRequest {}
 
 message QuitResponse {}
 
-message LeaveRequest {}
+message LeaveRequest {
+  // Empty: the active one.
+  string space_id = 1;
+}
 
 message LeaveResponse {}
 
@@ -789,17 +819,34 @@ message DiagResolver {
   bool node_written = 10;
 }
 
-// A space the node is enrolled in, by id.
+// A space the machine is in, or may be.
 message Space {
   string id = 1;
+  // The one the machine runs, at most one of them.
   bool active = 2;
+  // From its map; for an approved one from the admin's approval. Empty where neither gives
+  // one. Two spaces may have the same.
+  string name = 3;
+  // What the machine takes, or will take, into it. Unspecified for an unreadable one.
+  Mode mode = 4;
+  SpaceState state = 5;
+}
+
+enum SpaceState {
+  SPACE_STATE_UNSPECIFIED = 0;
+  // The machine is its node.
+  SPACE_STATE_MEMBER = 1;
+  // The admin let the machine in, and it has no map yet: the first ActivateSpace fetches it.
+  SPACE_STATE_APPROVED = 2;
+  // Its files on this machine don't read, which the service's log explains. It can be left.
+  SPACE_STATE_UNREADABLE = 3;
 }
 
 message Status {
   // How config.json has the node run closed off: "container", "supervisor", or
   // empty for a node that doesn't.
   string isolation = 30;
-  // The active space.
+  // The active space; empty in none, and until an approved one has its first map.
   string space_id = 2;
   // The version of the map the node follows.
   uint64 map_version = 3;
@@ -877,6 +924,9 @@ message Status {
   // The apps of a phone that use the tunnel, by package name, on the phone or not;
   // empty: every app. Their source is "apps", which a computer doesn't have.
   repeated string apps = 34;
+  // The machine's spaces, in no space too; none on a node that runs closed off. By name,
+  // then id.
+  repeated Space spaces = 35;
 
   reserved 1, 21, 29;
 }

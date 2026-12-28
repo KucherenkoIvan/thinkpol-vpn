@@ -172,10 +172,6 @@ func TestTheCLIControlsTheNode(t *testing.T) {
 		t.Fatalf("disconnect: %v, %v", st, err)
 	}
 
-	spaces, err := c.Spaces(ctx)
-	if err != nil || len(spaces) != 1 || !spaces[0].GetActive() || spaces[0].GetId() != st.GetSpaceId() {
-		t.Fatalf("spaces %v, %v", spaces, err)
-	}
 	if st, err := c.SetSplitTunnel(ctx, "off"); err != nil || st.GetSplitTunnel() != "off" {
 		t.Fatalf("preset: %v, %v", st, err)
 	}

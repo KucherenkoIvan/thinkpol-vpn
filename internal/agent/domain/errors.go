@@ -94,6 +94,10 @@ var (
 	ErrClosedOff = &RefusedError{code: "closed_off"}
 	// ErrNoSpace: the machine is in no space yet.
 	ErrNoSpace = &RefusedError{code: "no_space"}
+	// ErrUnknownSpace: the machine has no such space.
+	ErrUnknownSpace = &RefusedError{code: "unknown_space"}
+	// ErrSpaceUnreadable: the files of the space don't read.
+	ErrSpaceUnreadable = &RefusedError{code: "space_unreadable"}
 	// ErrFilesElsewhere: the service was started so that it couldn't go on without its space.
 	ErrFilesElsewhere = &RefusedError{code: "files_elsewhere"}
 	// ErrNotRunning: the node has ended. What was chosen is stored for its next start.
@@ -139,6 +143,8 @@ var (
 
 	// ErrMapRefused is a map the node can't use, whoever handed it over.
 	ErrMapRefused = &RefusedError{code: "map_refused"}
+	// ErrSpaceNotActive is a map of a space that the machine is in and doesn't run now.
+	ErrSpaceNotActive = &RefusedError{code: "space_not_active"}
 	// ErrMapNotNewer: an older map than the node's, or another of its version.
 	ErrMapNotNewer = &RefusedError{code: "map_not_newer"}
 )

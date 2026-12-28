@@ -362,6 +362,20 @@ func TestAskAndAnswerRoundTrip(t *testing.T) {
 	}
 }
 
+func TestApprovalHasTheSpacesNameIfItFits(t *testing.T) {
+	for name, want := range map[string]string{"home": "home", "": "", strings.Repeat("a", 63): "", "\x1b[2J": ""} {
+		a := testApproval()
+		a.SealedCredential, a.SpaceName = make([]byte, 80), name
+		b, err := Answer{Approved, a}.Encode()
+		if err != nil {
+			t.Fatalf("%q: %v", name, err)
+		}
+		if got, err := DecodeAnswer(b); err != nil || got.Approval.SpaceName != want {
+			t.Errorf("%q: got %+v, %v", name, got.Approval, err)
+		}
+	}
+}
+
 func TestApprovalKeepsTheMachinesSecret(t *testing.T) {
 	machine, other := netmap.GenerateWireGuardKey(), netmap.GenerateWireGuardKey()
 	secret := bytes.Repeat([]byte{5}, 32)

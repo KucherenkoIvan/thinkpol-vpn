@@ -44,6 +44,9 @@ func statusProto(st agent.Status, version string) *localapiv1.Status {
 		}
 		out.Sources[key] = string(from)
 	}
+	for _, s := range st.Spaces {
+		out.Spaces = append(out.Spaces, &localapiv1.Space{Id: s.ID.String(), Active: s.Active, Name: s.Name, Mode: modeProto(s.Mode), State: spaceStates[s.State]})
+	}
 	for _, r := range st.AddressRules {
 		out.AddressRules = append(out.AddressRules, &localapiv1.AddressRule{Prefix: r.Match.Prefix.String(), Action: addressActions[r.Action]})
 	}
@@ -97,6 +100,12 @@ func statusProto(st agent.Status, version string) *localapiv1.Status {
 		})
 	}
 	return sanitized(out)
+}
+
+var spaceStates = map[domain.SpaceState]localapiv1.SpaceState{
+	domain.SpaceMember:     localapiv1.SpaceState_SPACE_STATE_MEMBER,
+	domain.SpaceApproved:   localapiv1.SpaceState_SPACE_STATE_APPROVED,
+	domain.SpaceUnreadable: localapiv1.SpaceState_SPACE_STATE_UNREADABLE,
 }
 
 var joinStates = map[domain.JoinState]localapiv1.JoinState{

@@ -199,14 +199,6 @@ func (s *server) Leave(ctx context.Context, _ *localapiv1.LeaveRequest) (*locala
 	return &localapiv1.LeaveResponse{}, nil
 }
 
-func (s *server) ListSpaces(context.Context, *localapiv1.ListSpacesRequest) (*localapiv1.ListSpacesResponse, error) {
-	st := s.o.Status()
-	if st.NoSpace {
-		return &localapiv1.ListSpacesResponse{}, nil
-	}
-	return &localapiv1.ListSpacesResponse{Spaces: []*localapiv1.Space{{Id: st.Space.String(), Active: true}}}, nil
-}
-
 func (s *server) Join(_ context.Context, req *localapiv1.JoinRequest) (*localapiv1.JoinResponse, error) {
 	p, err := s.o.Join.Join(domain.JoinRequest{Link: req.GetLink(), Name: req.GetName(), LAN: req.GetLan(), Tunnel: req.GetTunnel(), KillSwitch: req.GetKillSwitch()})
 	if err != nil {

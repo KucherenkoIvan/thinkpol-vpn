@@ -20,8 +20,8 @@
 //     public listeners.
 //   - Connect and Disconnect, and Quit, which ends the service
 //     ([usecases.DeviceCommands.Quit]).
-//   - ListSpaces: the enrolled spaces (one per node until a device enrolls
-//     in several, TP-049).
+//   - ActivateSpace: another of the machine's spaces, which the status lists, in
+//     place of the active one.
 //   - SetSplitTunnel, SetMode, SetExit, SetAddressRules and SetTransports:
 //     what goes into the tunnel, and by what ([usecases.DeviceCommands.SetMode],
 //     [usecases.DeviceCommands.SetAddressRules]).

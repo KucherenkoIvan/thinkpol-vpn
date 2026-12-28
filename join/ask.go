@@ -96,6 +96,8 @@ type Approval struct {
 	// SealedCredential is what SealCredential made of the secret that connects the
 	// machine from now on, over the link's transport.
 	SealedCredential []byte
+	// SpaceName is for showing only; empty where there is none, or none that fits.
+	SpaceName string
 }
 
 // SealCredential keeps the machine's own secret from whoever else has the link, which
@@ -117,7 +119,7 @@ func (a Approval) Credential(machine netmap.WireGuardPrivateKey) ([]byte, error)
 func (a Answer) Encode() ([]byte, error) {
 	pb := &joinv1.Answer{Outcome: joinv1.Outcome(a.Outcome)}
 	if p := a.Approval; p != nil {
-		pb.Approval = &joinv1.Approval{Node: p.Node[:], Server: p.Server[:], ServerWireguardPublicKey: p.ServerKey[:], SealedCredential: p.SealedCredential}
+		pb.Approval = &joinv1.Approval{Node: p.Node[:], Server: p.Server[:], ServerWireguardPublicKey: p.ServerKey[:], SealedCredential: p.SealedCredential, SpaceName: p.SpaceName}
 		var err4, err6 error
 		pb.Approval.AddressV4, err4 = p.IPv4.MarshalBinary()
 		pb.Approval.AddressV6, err6 = p.IPv6.MarshalBinary()
@@ -131,6 +133,9 @@ func (a Answer) Encode() ([]byte, error) {
 			}
 			pb.Approval.ServerAddresses = append(pb.Approval.ServerAddresses, b)
 		}
+	}
+	if pb.Approval != nil && proto.Size(pb) >= AnswerSize {
+		pb.Approval.SpaceName = ""
 	}
 	b, err := proto.Marshal(pb)
 	if err != nil {
@@ -182,6 +187,9 @@ func approvalFromProto(pb *joinv1.Approval) (*Approval, error) {
 	}
 	if len(p.ServerAddresses) == 0 {
 		return nil, errAnswer
+	}
+	if name := pb.GetSpaceName(); netmap.CheckLabel(name) == nil {
+		p.SpaceName = name
 	}
 	return &p, nil
 }

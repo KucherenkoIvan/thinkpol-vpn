@@ -460,8 +460,11 @@ type Approval struct {
 	// The secret that connects the machine from now on, over the link's transport,
 	// sealed to its WireGuard key (an anonymous NaCl box).
 	SealedCredential []byte `protobuf:"bytes,7,opt,name=sealed_credential,json=sealedCredential,proto3" json:"sealed_credential,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	// The space's name, to show until the machine has its map. Empty if there is none, or it
+	// doesn't fit.
+	SpaceName     string `protobuf:"bytes,8,opt,name=space_name,json=spaceName,proto3" json:"space_name,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Approval) Reset() {
@@ -543,6 +546,13 @@ func (x *Approval) GetSealedCredential() []byte {
 	return nil
 }
 
+func (x *Approval) GetSpaceName() string {
+	if x != nil {
+		return x.SpaceName
+	}
+	return ""
+}
+
 var File_thinkpol_join_v1_join_proto protoreflect.FileDescriptor
 
 const file_thinkpol_join_v1_join_proto_rawDesc = "" +
@@ -579,7 +589,7 @@ const file_thinkpol_join_v1_join_proto_rawDesc = "" +
 	"\x06tunnel\x18\b \x01(\bR\x06tunnel\"u\n" +
 	"\x06Answer\x123\n" +
 	"\aoutcome\x18\x01 \x01(\x0e2\x19.thinkpol.join.v1.OutcomeR\aoutcome\x126\n" +
-	"\bapproval\x18\x02 \x01(\v2\x1a.thinkpol.join.v1.ApprovalR\bapproval\"\x8b\x02\n" +
+	"\bapproval\x18\x02 \x01(\v2\x1a.thinkpol.join.v1.ApprovalR\bapproval\"\xaa\x02\n" +
 	"\bApproval\x12\x12\n" +
 	"\x04node\x18\x01 \x01(\fR\x04node\x12\x1d\n" +
 	"\n" +
@@ -589,7 +599,9 @@ const file_thinkpol_join_v1_join_proto_rawDesc = "" +
 	"\x06server\x18\x04 \x01(\fR\x06server\x12=\n" +
 	"\x1bserver_wireguard_public_key\x18\x05 \x01(\fR\x18serverWireguardPublicKey\x12)\n" +
 	"\x10server_addresses\x18\x06 \x03(\fR\x0fserverAddresses\x12+\n" +
-	"\x11sealed_credential\x18\a \x01(\fR\x10sealedCredential*\x85\x01\n" +
+	"\x11sealed_credential\x18\a \x01(\fR\x10sealedCredential\x12\x1d\n" +
+	"\n" +
+	"space_name\x18\b \x01(\tR\tspaceName*\x85\x01\n" +
 	"\aOutcome\x12\x17\n" +
 	"\x13OUTCOME_UNSPECIFIED\x10\x00\x12\x10\n" +
 	"\fOUTCOME_KEPT\x10\x01\x12\x10\n" +

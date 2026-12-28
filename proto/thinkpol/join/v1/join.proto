@@ -90,4 +90,7 @@ message Approval {
   // The secret that connects the machine from now on, over the link's transport,
   // sealed to its WireGuard key (an anonymous NaCl box).
   bytes sealed_credential = 7;
+  // The space's name, to show until the machine has its map. Empty if there is none, or it
+  // doesn't fit.
+  string space_name = 8;
 }

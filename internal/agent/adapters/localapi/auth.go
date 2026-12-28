@@ -45,7 +45,7 @@ func (a Access) String() string {
 var methodAccess = map[string]Access{
 	localapiv1.LocalService_GetStatus_FullMethodName:            AccessControl,
 	localapiv1.LocalService_WatchStatus_FullMethodName:          AccessControl,
-	localapiv1.LocalService_ListSpaces_FullMethodName:           AccessControl,
+	localapiv1.LocalService_ActivateSpace_FullMethodName:        AccessControl,
 	localapiv1.LocalService_Connect_FullMethodName:              AccessControl,
 	localapiv1.LocalService_Disconnect_FullMethodName:           AccessControl,
 	localapiv1.LocalService_SetSplitTunnel_FullMethodName:       AccessControl,

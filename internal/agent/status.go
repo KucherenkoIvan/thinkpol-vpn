@@ -90,6 +90,8 @@ type Status struct {
 	Apps []string
 	// SpaceName is empty where the map gives none.
 	SpaceName string
+	// Spaces are a device's, by name, then id.
+	Spaces []domain.Space
 	// LastRunCrashed: the previous run under the service left a trace on
 	// its stderr; Diagnostics has it.
 	LastRunCrashed bool
@@ -270,6 +272,9 @@ func (p *report) statusWith(dp *dataplane.Status) Status {
 		})
 	} else {
 		s.ConnectOnBoot, s.EntryNodes = p.connectOnBoot, entryNodes(section, p.transports)
+		if !s.NoSpace {
+			s.Spaces = []domain.Space{{ID: s.Space, Active: true, Name: s.SpaceName, Mode: p.mode, State: domain.SpaceMember}}
+		}
 		s.KillSwitch, s.Mode, s.AddressRules, s.Apps, s.sleepers = p.killSwitch, p.mode, p.addressRules, p.apps, sleepers(p.section)
 	}
 	if p.engine != nil {
