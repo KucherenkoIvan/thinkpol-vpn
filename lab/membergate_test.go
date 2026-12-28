@@ -49,6 +49,7 @@ nodes:
   - {name: device-b}
   - {name: %[5]s}
 paths:
+  - [device-a, server-1]
   - [device-b, device-a, server-1]
   - [%[5]s, device-a, server-1]
 `, at, site, lab.CamouflageName, server.IPv4(lab.NetServers), devC))

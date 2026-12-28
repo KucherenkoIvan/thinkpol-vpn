@@ -1038,8 +1038,9 @@ message Health {
   // What the node rejects of the map, because its config.json doesn't list it:
   // a switch ("relay"), a "udp listener", a "link to <node> over
   // udp", a default ("transports.udp"); or because the node can't use it: a default
-  // ("transports.udp.idle_check"). reason is the problem it is under,
-  // "switch_not_allowed", "transport_not_allowed" or "default_not_usable".
+  // ("transports.udp.idle_check"), a listener on a system without the gate. reason is the
+  // problem it is under, "switch_not_allowed", "transport_not_allowed",
+  // "default_not_usable" or "listener_linux_only".
   repeated Skip rejected = 4;
   // The plugins that don't run ("transport_plugin_down"): item is
   // the transport, reason a code: "refused" (others than root could change its

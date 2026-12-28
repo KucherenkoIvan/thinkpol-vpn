@@ -27,20 +27,26 @@ They are five equal switches, shown as one list (owner, 2026-12-27). Ingress, re
 
 The map's builder refuses these with the reason, and a node given such a map runs nothing of it (`isolation_mismatch`):
 
-- **Ingress by `udp`, `reality` or a plugin on a node that doesn't run closed off:** strangers' packets would be read with full rights. It takes the gate (step 3).
 - **Egress on a node that doesn't run closed off** (step 4).
-- **Relay on a node that doesn't run closed off and has LAN and tunnel off:** nobody uses such a computer, so nothing asks for it. Only the node refuses this one: the builder can't know how it runs.
+- **Relay, or ingress by `udp`, `reality` or a plugin, on a node that doesn't run closed off and has LAN and tunnel off:** nobody uses such a computer, so nothing asks for it. Only the node refuses this one: the builder can't know how it runs.
 - **LAN or tunnel on a node that runs closed off:** it only serves.
+
+A member's machine that isn't Linux leaves out the map's `udp` and `reality` listeners and runs the rest (`listener_linux_only`).
 
 ## Processes
 
 - **Ingress off:** one process. Nothing listens for strangers; the port of a `p2p` link takes only what is sealed with that link's own secret.
 - **Ingress by `p2p` alone:** the same. What asks for such a link comes through the space, or sealed by a [meeting place](overlay.md#when-the-spaces-servers-cant-be-reached). What the node relays stays in the process, from link to link: it reaches neither its own programs nor its home network. A `config.json` that refuses ingress refuses relay too on such a node: a `p2p` link between two that talk needs no ingress, and would carry others' traffic.
-- **Ingress by a transport with a public port:** a second process, the **gate**. It has a user of its own and no rights on the machine. It reads what strangers send, shows them the camouflage, and passes on only what carries a valid credential. Linux first; elsewhere ingress is by `p2p` alone. A server has it (TP-063, built; [server agent](server-agent.md#server-agent-one-worker-per-space)).
+- **Ingress by a transport with a public port:** a second process, the **gate**. It has a user of its own and no rights on the machine. It reads what strangers send, shows them the camouflage, and passes on only what carries a valid credential. Linux only; elsewhere ingress is by `p2p` alone. A server has it (TP-063, built; [server agent](server-agent.md#server-agent-one-worker-per-space)), and so has a member's machine (TP-413, built), in one process with the links instead of a worker:
+  - **It runs only while there is something to listen for:** the map has such a listener, `config.json` allows ingress, and the connection is on. Off, a quit, leaving the space and a crash all end it, and its sockets with it.
+  - **Its user is held by the firewall** to answers to what came in, its sites, and UDP from its own ports, all around the tunnel and past the kill switch, and never into the tunnel. These rules are there before the gate starts and until it has ended. The kill switch's own rules don't change. A plugin's program runs beside the gate, as on any device.
+  - **The member's own traffic never waits for it:** what the gate doesn't take at once is lost, as on a network. A gate that hangs or ends costs only those who come in.
+  - **In mode LAN** it listens on the interface of the default route alone: another VPN may have the machine's traffic then. With Wi-Fi and a cable that is one of the two, and the log says which.
+  - **The machine's own firewall is its owner's:** where one (ufw, firewalld) closes the port, nobody comes in, and thinkpol doesn't open it. A strict reverse path filter (`rp_filter` 1) keeps the listeners closed in mode tunnel; the log names the setting.
 
 ## Steps
 
 1. The kinds go: TP-395, built. Nothing new works yet. The map's format changed, so all nodes of a space are updated together.
 2. Any node can be an entry and a relay by `p2p`: TP-396, built. A space whose nodes are all at home needs no way from each to each other: with [STUN and Nostr](overlay.md#when-the-spaces-servers-cant-be-reached) on it needs no server.
-3. The gate, on Linux: on a server TP-063, built; on a member's computer TP-413.
+3. The gate, on Linux: on a server TP-063, on a member's computer TP-413, both built.
 4. Any Linux node can be an exit node: when the owner asks for it. Until then egress needs a node that runs closed off.

@@ -454,5 +454,14 @@
 // key and target) reach only the workers of spaces with inbound links of its
 // transport.
 //
+// A member's machine has the same gate, without the rest of this package
+// ([DeviceGate]): the process that has the links is its worker ([worker.OwnGate]).
+// The rules that hold its user are the caller's ([GateOptions].Hold): asked for before
+// each gate starts, again with every question to it, as whoever loads other rules into
+// the machine's firewall may flush them, and taken back once no gate runs. A thinkpol
+// that is killed takes the gate with it and leaves the rules, for the next start. The
+// listeners' sockets carry [routetable.Mark], and so does each connection accepted from
+// one, which has them pass the kill switch and stay out of the tunnel.
+//
 //archcheck:ports-only it starts and isolates processes (DESIGN.md "Repository layout")
 package supervisor
