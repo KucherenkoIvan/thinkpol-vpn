@@ -40,8 +40,9 @@ func (o overlayInterface) Close() error { return o.c.Close() }
 // routeTable adds what the engine doesn't know: the resolver's direct upstreams
 // (macOS's scoped routes, and the leak guard's exemption).
 type routeTable struct {
-	rt   RouteTable
-	mode domain.Mode
+	rt       RouteTable
+	mode     domain.Mode
+	followed func() // NetworkOptions.Followed
 
 	// mu orders Enforce, SetDirectUpstreams and Close: every Enforce
 	// carries the upstreams of its time.
@@ -58,11 +59,12 @@ type routeTable struct {
 
 var errRouteTableClosed = errors.New("route table closed")
 
-func newRouteTable(rt RouteTable, mode domain.Mode) *routeTable {
-	return &routeTable{rt: rt, mode: mode}
+func newRouteTable(rt RouteTable, mode domain.Mode, followed func()) *routeTable {
+	return &routeTable{rt: rt, mode: mode, followed: followed}
 }
 
 func (t *routeTable) Enforce(ctx context.Context, w dataplane.RouteTableWant) error {
+	defer t.followed()
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	// Kept for SetDirectUpstreams, whose callers run on other goroutines:
@@ -152,6 +154,7 @@ func (t *routeTable) Changed() <-chan struct{}           { return t.rt.Changed()
 func (t *routeTable) Status() dataplane.RouteTableStatus { return t.rt.Status() }
 
 func (t *routeTable) Close() error {
+	defer t.followed()
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.closed = true

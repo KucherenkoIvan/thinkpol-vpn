@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/KucherenkoIvan/go-kernel/app"
@@ -32,6 +33,10 @@ type Node struct {
 	// What the member asks of a device. A node that runs closed off has it too, and
 	// refuses.
 	*usecases.DeviceCommands
+	// Joins has the machine join or begin another space, and Spaces switches between those it
+	// is in.
+	Joins  *usecases.JoinCommands
+	Spaces *usecases.SpaceCommands
 
 	common
 	state State
@@ -94,10 +99,15 @@ func Prepare(cfg Config, logs Logs, plat Platform) (*Node, error) {
 	if keepsConnect(cfg) {
 		n.Record = plat.ConnectRecord
 	}
-	if own := folder.In(cfg.DataDir); cfg.waitsOutsideSpace() && cfg.folder() == own {
-		n.Space = own
+	n.Spaces = &usecases.SpaceCommands{Member: member, Active: domain.Space{ID: st.Trust.SpaceID, Node: st.Keys.ID, Active: true}, Restart: n.Restart, LeaveActive: n.Leave}
+	n.Joins = &usecases.JoinCommands{Spaces: n.Spaces, Joins: joinFiles{cfg.folder(), &n.common}, Log: logs.Logger}
+	if cfg.changesSpace() {
+		n.Space, n.Spaces.Files = cfg.folder(), spaceFiles{cfg.folder(), cfg.blobDir()}
+		if !cfg.ClosedOff() {
+			n.Spaces.Resume(cfg.otherSpaces(logs.Logger))
+		}
 	}
-	n.report = report{isolation: cfg.Isolation, space: st.Trust.SpaceID}
+	n.report = report{isolation: cfg.Isolation, space: st.Trust.SpaceID, spaces: n.Spaces.Others}
 	if !cfg.ClosedOff() {
 		n.report.killSwitch.Error = domain.KillSwitchNotApplied
 	}
@@ -168,9 +178,6 @@ func knownNotClosedOff(cfg Config) bool {
 
 func (n *common) Status() Status { return n.report.status() }
 
-// ErrLeft ends a node's adapter: the machine is in no space now.
-var ErrLeft = errors.New("agent: left the space")
-
 // ErrQuit ends a node's or a Newcomer's adapter: the member quit, and the service
 // stays down.
 var ErrQuit = errors.New("agent: the member quit")
@@ -219,9 +226,7 @@ func (n *Node) Adapters(reload <-chan os.Signal) ([]app.Adapter, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := n.cfg.folder().RemoveJoinRecord(); err != nil {
-		n.logs.Warn("the link this machine joined by is still on disk", "err", err)
-	}
+	n.resumeJoins()
 	n.restore()
 	n.openMaps(reload)
 	reg, err := n.plat.Transports(TransportOptions{
@@ -241,6 +246,19 @@ func (n *Node) Adapters(reload <-chan os.Signal) ([]app.Adapter, error) {
 	}, nil
 }
 
+// resumeJoins goes on with the keys made to begin another space with, unless the machine is in
+// that by now. A link is done with.
+func (n *Node) resumeJoins() {
+	r, err := n.cfg.folder().JoinRecord()
+	if err != nil || r.Link != "" || slices.ContainsFunc(n.Spaces.All(), func(s domain.Space) bool { return s.Node == r.Node }) {
+		r = nil
+		if err := n.cfg.folder().RemoveJoinRecord(); err != nil {
+			n.logs.Warn("what this machine joined by is still on disk", "err", err)
+		}
+	}
+	_ = n.Joins.Resume(r) // fails for a link alone
+}
+
 // openMaps sets the watcher and a device's blobs and p2p links: a server's are its
 // workers'.
 func (n *Node) openMaps(reload <-chan os.Signal) {
@@ -255,7 +273,7 @@ func (n *Node) openMaps(reload <-chan os.Signal) {
 }
 
 func (n *Node) p2pMemory() p2p.Memory {
-	return folder.LinkMemory{Folder: n.cfg.folder(), Log: n.logs.Logger}
+	return folder.LinkMemory{Folder: n.cfg.folder(), Space: n.state.Trust.SpaceID, Log: n.logs.Logger}
 }
 
 func (n *Node) spaceLog() *slog.Logger { return n.logs.With("space", n.state.Trust.SpaceID.String()) }

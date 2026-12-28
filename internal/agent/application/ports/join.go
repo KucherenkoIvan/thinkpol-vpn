@@ -18,7 +18,7 @@ type JoinRepository interface {
 	// Transports are those config.json allows, nil without a config.json.
 	Transports() []string
 	// MakeNode writes the map last: until it is there a restart goes on joining, and from
-	// then on the machine is a node.
+	// then on the machine is a node. One that is a node already has another space then.
 	MakeNode(j *domain.Joining, node netmap.NodeID, m *netmap.Map) error
 }
 
@@ -26,6 +26,14 @@ type JoinRepository interface {
 type SpaceRepository interface {
 	// Leave makes it none, wholly or, with an error, not at all.
 	Leave() error
+}
+
+// SpacesRepository has the spaces that aren't active.
+type SpacesRepository interface {
+	// Activate has the next start go on in one.
+	Activate(id netmap.SpaceID) error
+	// LeaveOther removes all of one. After an error some of it may be gone.
+	LeaveOther(id netmap.SpaceID) error
 }
 
 // JoinNews is either how a dial to the server went or, not nil, its answer.

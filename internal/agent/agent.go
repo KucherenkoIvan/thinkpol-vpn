@@ -165,7 +165,7 @@ func (n *Node) runDevice(ctx context.Context, reg *transport.Registry, maps <-ch
 	}.open()
 	killSwitch := host.NewKillSwitch(&n.plat.Device, network, n.logs.Logger)
 	defer func() {
-		if killSwitch.InPlace() {
+		if killSwitch.InPlace() && !n.Conn.Restarts() {
 			n.logs.Warn("the agent stops; " + KillSwitchStopNote)
 		}
 	}()
@@ -185,10 +185,10 @@ func (n *Node) runDevice(ctx context.Context, reg *transport.Registry, maps <-ch
 		return err
 	}
 	switch {
-	case n.Conn.HasLeft() && ctx.Err() != nil:
-		return nil // the service was told to stop: its next start is in no space
-	case n.Conn.HasLeft():
-		return ErrLeft
+	case n.Conn.Restarts() && ctx.Err() != nil:
+		return nil // the service was told to stop: its next start goes on from the files
+	case n.Conn.Restarts():
+		return ErrRestart
 	case n.Conn.HasQuit():
 		return ErrQuit
 	}
@@ -199,7 +199,11 @@ func (n *Node) runDevice(ctx context.Context, reg *transport.Registry, maps <-ch
 func (n *Node) openLinks() {
 	log := n.spaceLog()
 	n.p2p = engine.NewDeviceP2P(n.state.Keys.WireGuard, log, nostrBoard, n.plat.Ways, n.AsksRouter, n.p2pMemory())
-	n.blobs = blobs.NewOnNet(blobs.Options{Store: folder.Cache{Dir: n.cfg.blobDir(), Log: log}, Log: log, TakeMap: n.watcher.save,
+	// Of a binary that kept one space's lists there.
+	if err := (folder.Cache{Dir: n.cfg.blobDir(), Log: log}).Prune(nil); err != nil {
+		log.Warn("removing lists that nothing uses failed", "err", err)
+	}
+	n.blobs = blobs.NewOnNet(blobs.Options{Store: folder.Cache{Dir: n.cfg.listsOf(n.state.Trust.SpaceID), Log: log}, Log: log, TakeMap: n.watcher.save,
 		Answers: []blobs.Answer{blobs.AnswerMaps, blobs.AnswerNews(n.report.telemetryNow), blobs.AnswerP2P(n.p2p.AnswerAsked)}}, n.plat.BlobNet)
 }
 
@@ -207,14 +211,14 @@ func nostrBoard(r netmap.NostrRelay, dial func(ctx context.Context, network, add
 	return nostr.Relay{URL: r.URL, Address: r.Address, Dial: dial}
 }
 
-func joinServer(cfg Config, log *slog.Logger, plat *Platform, version string) *engine.JoinServer {
+func joinServer(cfg Config, log *slog.Logger, plat *Platform, version string, network engine.JoinNetwork, asksRouter func() bool) *engine.JoinServer {
 	return &engine.JoinServer{
 		Open: func(own netmap.WireGuardPrivateKey) (*engine.P2P, *transport.Registry, error) {
-			ways := engine.NewDeviceP2P(own, log, nostrBoard, plat.Ways, func() bool { return true }, nil)
+			ways := engine.NewDeviceP2P(own, log, nostrBoard, plat.Ways, asksRouter, nil)
 			reg, err := plat.Transports(TransportOptions{RoutesAll: func() bool { return false }, Options: cfg.TransportOptions, P2P: ways.Transport(), Log: log})
 			return ways, reg, err
 		},
-		Network:   host.NewNetwork(host.NetworkOptions{Namespace: plat.Namespace, Device: &plat.Device, Log: log}),
+		Network:   network,
 		BlobNet:   plat.BlobNet,
 		Interface: cfg.Interface, LossRedial: cfg.LossRedial, Links: cfg.Defaults.Links,
 		Version: version, MakeCode: join.Code, Log: log,

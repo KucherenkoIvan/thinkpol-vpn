@@ -133,7 +133,7 @@ func TestTheAdminAppBeginsASpaceHere(t *testing.T) {
 	for name, c := range map[string]*Client{"just in": c, "a node": dial(t, serve(t, me()).socket)} {
 		_, errKeys := c.api.MakeKeys(ctx, &localapiv1.MakeKeysRequest{})
 		_, errMap := c.api.HandInFirstMap(ctx, first)
-		if RefusalIn(c.explain(errKeys)).Code != "already_in_space" || RefusalIn(c.explain(errMap)).Code != "already_in_space" {
+		if code := RefusalIn(c.explain(errKeys)).Code; code != map[string]string{"just in": "already_in_space"}[name] || RefusalIn(c.explain(errMap)).Code != "already_in_space" {
 			t.Errorf("%s: %v, %v", name, errKeys, errMap)
 		}
 	}

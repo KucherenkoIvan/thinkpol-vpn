@@ -32,7 +32,7 @@ Windows keeps its files as Linux and macOS do ([configuration](configuration.md#
 | What | Linux (macOS) on master | Windows |
 |---|---|---|
 | binary | `/usr/local/bin/thinkpol`, `thinkpol.previous`, `.thinkpol.update.lock`, `.thinkpol.previous.aside`, `.thinkpol.staged-*` | `%ProgramFiles%\thinkpol\thinkpol.exe`, `thinkpol.previous.exe`, the same dot files; `wintun.dll` beside them (decision 12) |
-| the node's files | [four places](configuration.md#four-places) | `%ProgramData%\thinkpol\config.json`, `space\` (`node.key`, `space.pub`, `map.bin`), `preferences.pb`, `crash-trace`, `cache\blobs\` |
+| the node's files | [four places](configuration.md#four-places) | `%ProgramData%\thinkpol\config.json`, `space\` (`node.key`, `space.pub`, `map.bin`), `spaces\`, `preferences.pb`, `crash-trace`, `cache\blobs\` |
 | runtime | `/run/thinkpol` (`/private/var/db/thinkpol`): `agent.lock`, the connect record, route and resolver records | `%ProgramData%\thinkpol\run\`, every record stamped with the boot session |
 | boot session | the kernel's boot id | a nonce in the volatile key `HKLM\SOFTWARE\thinkpol\Boot` |
 | local API | `/run/thinkpol-api/api.sock` | `\\.\pipe\ProtectedPrefix\Administrators\thinkpol\api` |

@@ -516,6 +516,17 @@ func Verify(envelope []byte, trust Trust) (*Map, error) {
 	return &Map{verified: true, raw: envelope, header: header, sections: sections}, nil
 }
 
+// SpaceOf is the space that an envelope says it is of, zero if it says none. Nobody has
+// verified it.
+func SpaceOf(envelope []byte) SpaceID {
+	var b netmapv1.Body
+	if body, _, _, err := parseEnvelope(envelope); err != nil || proto.Unmarshal(body, &b) != nil {
+		return SpaceID{}
+	}
+	id, _ := toArray[SpaceID]("space id", b.GetHeader().GetSpaceId())
+	return id
+}
+
 // parseEnvelope accepts only a canonical envelope, and doesn't copy. recovery is
 // nil in one without a record.
 func parseEnvelope(b []byte) (body, sig, recovery []byte, err error) {

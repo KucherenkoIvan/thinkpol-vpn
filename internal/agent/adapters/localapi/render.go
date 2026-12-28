@@ -326,16 +326,18 @@ var counterKinds = func() map[string]counterKind {
 }()
 
 func WriteSpaces(w io.Writer, spaces []*localapiv1.Space) error {
+	t := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	for _, s := range spaces {
-		mark := ""
-		if s.GetActive() {
-			mark = "  (active)"
+		mode, about := displayName(s.GetMode()), ""
+		switch {
+		case s.GetUnreadable():
+			mode, about = "-", "unreadable"
+		case s.GetActive():
+			about = "active"
 		}
-		if _, err := fmt.Fprintf(w, "%s%s\n", s.GetId(), mark); err != nil {
-			return err
-		}
+		_, _ = fmt.Fprintf(t, "%s\t%s\t%s\t%s\n", cmp.Or(s.GetName(), "-"), s.GetId(), mode, about)
 	}
-	return nil
+	return t.Flush()
 }
 
 func WriteLogLines(w io.Writer, lines []string, missed uint64) error {

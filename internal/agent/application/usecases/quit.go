@@ -42,6 +42,34 @@ func (c *DeviceCommands) Leave(ctx context.Context) error {
 	})
 }
 
+// Restart writes and ends the node, for the service to go on from the files. It returns once
+// the node has ended. That is a stop: the kill switch holds, and the next node connects if this
+// one was connected.
+func (c *DeviceCommands) Restart(ctx context.Context, write func() error) error {
+	done, err := c.take(ctx, func(context.Context) error {
+		// What this space's default turned on, a machine in no space wouldn't know of. In mode
+		// lan it wasn't applied.
+		if k := c.KillSwitchSettings(); k.On && !k.ModeLAN {
+			if _, err := c.store(func() (domain.Choices, error) { return domain.Choices{KillSwitch: new(true)}, nil }); err != nil {
+				return err
+			}
+		}
+		if err := write(); err != nil {
+			return err
+		}
+		c.Conn.Restart()
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if err := <-done; err != nil {
+		return err
+	}
+	c.Turns.Ended()
+	return nil
+}
+
 // end has last come once nothing of the node is on the host.
 func (c *DeviceCommands) end(ctx context.Context, last func() error) error {
 	if _, err := c.store(func() (domain.Choices, error) { return domain.Choices{KillSwitch: new(false)}, nil }); err != nil {

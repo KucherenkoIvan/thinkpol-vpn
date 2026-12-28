@@ -41,14 +41,19 @@ func newHomeOn(t *testing.T, l *lab.Lab, admin, server *lab.Node, transport stri
 	t.Helper()
 	s := newM0Space(t, admin, server)
 	s.env = append(s.env, "CAMOUFLAGE_IPV4="+lab.StartCamouflage(t, l)[0].Addr().String())
-	spec := map[string]string{linksettings.Reality: "reality.yaml", linksettings.UDP: "m0.yaml"}[transport]
+	s.nameHome(t, map[string]string{linksettings.Reality: "reality.yaml", linksettings.UDP: "m0.yaml"}[transport])
+	return s
+}
+
+// nameHome has the space made by lab/maps/<spec>, named, and with an exit: a machine asks for
+// the tunnel unless told otherwise.
+func (s *m0Space) nameHome(t *testing.T, spec string) {
+	t.Helper()
 	s.spec = "/tmp/m0/spec.yaml"
-	// Named, and with an exit: a machine asks for the tunnel unless told otherwise.
-	admin.MustExec(t, "sh", "-ec", `{
+	s.builder.MustExec(t, "sh", "-ec", `{
 		sed 's/^space: {/&name: home, /; s/^    relay: true$/&\n    egress: true/' /src/lab/maps/`+spec+`
 		printf 'rules:\n  - default -> chain:out\nchains:\n  - name: out\n    exit_node: server-1\n'
 	} >`+s.spec)
-	return s
 }
 
 // tpolAdmin runs the admin's program in the space's folder, and returns what it says.
@@ -296,7 +301,8 @@ func TestAMachineLeavesItsSpace(t *testing.T) {
 	}
 	_ = serving.Stop()
 	list := []byte("example.net\n")
-	writePrivate(t, machine, fmt.Sprintf("%s/%x", blobDir, sha256.Sum256(list)), list)
+	id := regexp.MustCompile(`[0-9a-f]{32}`).FindString(string(space.file(t, "keys/space.pub")))
+	writePrivate(t, machine, fmt.Sprintf("%s/%s/%x", blobDir, id, sha256.Sum256(list)), list)
 
 	machine.MustExec(t, "thinkpol", "leave", "-yes")
 	machine.MustExec(t, "ping", "-c", "3", "-W", "2", l.Node(lab.Internet).IPv4(lab.NetServers).String())
@@ -316,7 +322,6 @@ func TestAMachineLeavesItsSpace(t *testing.T) {
 	if files := machine.MustExec(t, "find", dataDir, path.Dir(blobDir), "-mindepth", "1"); files != "" {
 		t.Errorf("left on the disk:\n%s", files)
 	}
-	id := regexp.MustCompile(`[0-9a-f]{32}`).FindString(string(space.file(t, "keys/space.pub")))
 	if res, _ := execResult(machine, execTimeout, "grep", "-rlF", "-e", id, "/etc", "/var", "/root", "/run"); id == "" || res.Stdout != "" {
 		t.Errorf("the space %q is named in %s", id, res.Stdout)
 	}
