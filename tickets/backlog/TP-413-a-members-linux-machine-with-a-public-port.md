@@ -1,0 +1,32 @@
+---
+id: TP-413
+title: "A member's Linux machine lets others in by a public port"
+milestone: M5
+area: agent, transports
+stream: core
+repo: thinkpol-vpn
+size: M
+depends_on: [TP-063]
+refs: [N8, C2, docs/design/nodes.md#processes]
+owner: ""
+branch: ""
+---
+
+## Goal
+A Linux machine with a public address lets others in by `reality`, `udp` or a plugin while its member goes on using it. What strangers send is read by the gate (TP-063), and the process with rights gets only what passed.
+
+## Decisions
+- The owner, 2026-12-27, [step 3 of the design](../../docs/design/nodes.md#steps). The code is TP-063's: the one process takes the worker's side.
+- The gate's packets go around the tunnel and the kill switch as TP-063's rule says and no further: answers to what came in, and TCP to the listeners' sites.
+- The builder doesn't know a node's system. A Mac or a Windows PC whose map gives it a public listener leaves the listener out, says so, and runs everything else.
+- A plugin's listener is allowed: its program is a process without rights already.
+
+## Won't handle
+- macOS and Windows: ingress is by `p2p` alone there.
+- After a member's valid hello, REALITY's server reads the site's answer in the process with rights. Avoiding that means copying all of `reality`'s traffic through the gate. The site is the admin's own pick (RR37).
+
+## Done when
+In the lab, a device reaches the space through a member's Linux machine by `reality` and by `udp`, with the kill switch on there. Nothing else leaves that machine around the tunnel, the gate taken over or not. Killed, frozen or fed garbage, the gate costs the member nothing but the others' links. A stranger gets the site's answer.
+
+## Log
+- 2026-12-28 created in backlog: the second half of TP-063

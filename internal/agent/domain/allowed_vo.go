@@ -33,8 +33,11 @@ func (a Allowed) Narrow(s netmap.Section, selfListening func(transport string) b
 			leave(SwitchNotAllowed, name)
 		}
 	}
+	// The neighbors it talks to link to it by p2p without ingress too: with relay left on
+	// it would pass their traffic on.
+	refused := s.Node.LANOrTunnel() && !a.Ingress
 	turn("ingress", &s.Node.Ingress, a.Ingress)
-	turn("relay", &s.Node.Relay, a.Relay)
+	turn("relay", &s.Node.Relay, a.Relay && !refused)
 	turn("egress", &s.Node.Egress, a.Egress)
 	if !s.Node.Relay {
 		s.Routes = nil

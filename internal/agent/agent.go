@@ -186,7 +186,7 @@ func (n *Node) openLinks() {
 	n.p2p = engine.NewDeviceP2P(n.state.Keys.WireGuard, log, nostrBoard,
 		engine.DeviceWays{Control: host.PhysicalControl, Physical: host.PhysicalNetwork, Awaited: n.plat.LinksNeedRoutes}, n.AsksRouter, n.p2pMemory())
 	n.blobs = blobs.NewOnNet(blobs.Options{Store: folder.Cache{Dir: n.cfg.blobDir(), Log: log}, Log: log, TakeMap: n.watcher.save,
-		Answers: []blobs.Answer{blobs.AnswerP2P(n.p2p.AnswerAsked)}}, n.plat.BlobNet)
+		Answers: []blobs.Answer{blobs.AnswerMaps, blobs.AnswerP2P(n.p2p.AnswerAsked)}}, n.plat.BlobNet)
 }
 
 func nostrBoard(r netmap.NostrRelay, dial func(ctx context.Context, network, address string) (net.Conn, error)) meeting.Board {

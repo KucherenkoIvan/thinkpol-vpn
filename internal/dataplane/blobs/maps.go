@@ -32,7 +32,7 @@ type mapState struct {
 	// have is the newest version taken, version until then: one that take
 	// failed on isn't asked for again.
 	have uint64
-	// peers are those of the plan that don't sleep, on a node that asks (a device).
+	// peers are those of the plan that don't sleep, on a node that asks (a member's).
 	peers map[netmap.NodeID]*mapPeer
 	// behind: a peer told an older version since the plan's map came.
 	behind bool
@@ -57,7 +57,7 @@ func (s *Service) updateMapLocked() {
 	}
 	previous := m.peers
 	m.peers = map[netmap.NodeID]*mapPeer{}
-	if _, asked := s.answer[mapMagic]; asked || version == 0 || m.take == nil {
+	if _, server := s.answer[requestMagic]; server || version == 0 || m.take == nil {
 		return
 	}
 	for _, peer := range p.Peers {
@@ -366,6 +366,8 @@ func (s *Service) answerMap(key string, q mapRequest) (status, []byte) {
 	defer s.mu.Unlock()
 	m := &s.maps
 	switch {
+	case s.plan.KeepsMap:
+		return statusBadRequest, nil
 	case m.version > q.have:
 		return statusOK, m.envelope
 	case q.version <= m.have || m.version == 0 || m.take == nil:

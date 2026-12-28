@@ -107,7 +107,7 @@ type Options struct {
 	// returns. Nil: the service takes no maps.
 	TakeMap func(envelope []byte) error
 	// Answers are the kinds of question this node answers. One that answers for
-	// maps is asked for them and asks nobody.
+	// blobs, a server, asks nobody for maps.
 	Answers []Answer
 }
 
@@ -131,6 +131,8 @@ type Plan struct {
 	Local []netip.Addr
 	// Listen is empty on a node nobody asks anything: most devices.
 	Listen []netip.Addr
+	// KeepsMap: a question for the map is refused, as of a kind the node doesn't answer.
+	KeepsMap bool
 	// Waiting, on a server with places, is who waits there (ServerNews); its
 	// channel is closed once that changes.
 	Waiting func() (map[netmap.NodeID]SealedRequest, <-chan struct{})

@@ -22,9 +22,9 @@
 // WireGuard peers, and only for blobs it holds, all of which a signed map
 // of its space listed.
 //
-// A device holds the blobs its section names and passes none on. It answers one
-// question, the one for a p2p link, and listens ([Plan].Listen) only while its map
-// lets a peer in over p2p.
+// A device holds the blobs its section names and passes none on. It answers the
+// question for a p2p link and, with ingress on, the one for the map ([Plan].KeepsMap is
+// off), and listens ([Plan].Listen) only while its map lets a peer in over p2p.
 //
 // So each kind of question has an [Answer], and a node gives the service those for
 // the kinds it answers ([Options].Answers). Any other kind gets statusBadRequest.
@@ -93,9 +93,10 @@
 // # Maps
 //
 // Nodes tell their neighbors the version of the map they run in every probe
-// (path.Node.SetVersion). A difference makes a node ask that doesn't answer this
-// question itself, a device: it opens the connection, to a server's port, and
-// whichever end has the newer map sends it whole. The request is as long as a blob's:
+// (path.Node.SetVersion). A difference makes a device ask: it opens the connection, to
+// the port of a server or of a device with ingress on, and whichever end has the newer map
+// sends it whole. A server asks nobody. A device that answers asks as well, since a space
+// may have no server. The request is as long as a blob's:
 //
 //	request:  "TPM" | version 1 | newest map taken [8] | version run [8] | its envelope's length [8] | zeros
 //	response: status [1]

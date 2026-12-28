@@ -1,0 +1,28 @@
+# The lab's map of a space without a server and with two computers at home that relay,
+# device-c and device-b (TP-396). Both dial device-a, which dials nobody. Development
+# tooling; the format is in `tpol-admin map spec`.
+
+space:
+  ipv4: 100.64.0.0/10 # the tests know the nodes' addresses
+  stun: ["${INTERNET_IPV4}:3478"]
+  nostr: ["wss://www.example.net"]
+
+nodes:
+  - {name: device-c, ingress: true, relay: true}
+  - {name: device-b, ingress: true, relay: true}
+  - {name: device-a, ingress: true}
+
+paths:
+  - [device-c, device-b]
+  - [device-c, device-a]
+  - [device-b, device-a]
+  - [device-c, device-b, device-a]
+  - [device-b, device-c, device-a]
+
+links:
+  - {between: [device-c, device-b], transports: [p2p]}
+  - {between: [device-c, device-a], transports: [p2p]}
+  - {between: [device-b, device-a], transports: [p2p]}
+
+rules:
+  - default -> block

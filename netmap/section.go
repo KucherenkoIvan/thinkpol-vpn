@@ -92,7 +92,7 @@ type Peer struct {
 	// Follow: the peer picks among Paths (its Fastest).
 	Follow bool
 	// Sleeps: the peer may, as a phone does, so it is left alone while there is no
-	// traffic with it.
+	// traffic with it. One that lets others in doesn't.
 	Sleeps bool
 	// Name is a DNS label: a node is named only to those that have it as a peer.
 	Name string

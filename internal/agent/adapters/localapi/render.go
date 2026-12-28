@@ -285,6 +285,9 @@ func parenthesized(s string) string {
 }
 
 func writeCounters(line func(string, ...any), counters map[string]uint64) {
+	if n := counters["path.forwarded_bytes"]; n > 0 {
+		line("relayed:\t%s of other nodes' traffic", byteCount(n))
+	}
 	if n := counters["route_table.rules_ahead"]; n > 0 {
 		line("route table:\t%d policy rules of other software come first and may route around the tunnel", n)
 	}

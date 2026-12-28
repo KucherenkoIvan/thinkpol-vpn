@@ -14,10 +14,15 @@ import (
 )
 
 const (
-	netHome = "home"
+	netHome  = "home"
+	netHomeC = "home-c"
+
+	providerA = "provider-a"
+	providerB = "provider-b"
 
 	homeRouterA = "home-router-a" // device-a's
 	homeRouterB = "home-router-b" // server-2's
+	homeRouterC = "home-router-c" // the third home's
 	elsewhere   = "elsewhere"     // where device-a moves: another router, of the same provider
 )
 
@@ -42,10 +47,10 @@ func TestAP2PLinkBetweenHomes(t *testing.T) {
 
 var homeServer = lab.NodeSpec{Name: lab.Server2, Networks: []string{netHome}, Gateway: homeRouterB, Forward: true}
 
-// homes: the providers' and the home routers do NAT. other is what device-a reaches.
-func homes(t *testing.T, oneProvider bool, other lab.NodeSpec) *lab.Lab {
+// homes: the providers' and the home routers do NAT. other is what device-a reaches;
+// third is who lives in a third home (netHomeC), if any, whose provider is device-a's.
+func homes(t *testing.T, oneProvider bool, other lab.NodeSpec, third ...lab.NodeSpec) *lab.Lab {
 	t.Helper()
-	const providerA, providerB = "provider-a", "provider-b"
 	behindB := providerB
 	topo := lab.Topology{
 		Networks: []lab.Network{{Name: lab.NetServers}, {Name: providerA}, {Name: lab.NetDevices}, {Name: netHome}},
@@ -64,8 +69,14 @@ func homes(t *testing.T, oneProvider bool, other lab.NodeSpec) *lab.Lab {
 	} else {
 		topo = topo.WithNetworks(lab.Network{Name: providerB}).With(lab.NodeSpec{Name: providerB, Networks: []string{lab.NetServers, providerB}, Forward: true})
 	}
+	outsides := map[string]string{providerA: lab.NetServers, behindB: lab.NetServers, homeRouterA: providerA, elsewhere: providerA, homeRouterB: behindB}
+	if len(third) > 0 {
+		topo = topo.WithNetworks(lab.Network{Name: netHomeC}).With(third...).
+			With(lab.NodeSpec{Name: homeRouterC, Networks: []string{providerA, netHomeC}, Gateway: providerA, Forward: true})
+		outsides[homeRouterC] = providerA
+	}
 	l := lab.Start(t, topo.With(lab.NodeSpec{Name: homeRouterB, Networks: []string{behindB, netHome}, Gateway: behindB, Forward: true}))
-	for router, outside := range map[string]string{providerA: lab.NetServers, behindB: lab.NetServers, homeRouterA: providerA, elsewhere: providerA, homeRouterB: behindB} {
+	for router, outside := range outsides {
 		n := l.Node(router)
 		n.MustExec(t, "nft", fmt.Sprintf(`table inet nat {
 			chain out { type nat hook postrouting priority 100; oifname %[1]s masquerade; }
@@ -77,10 +88,10 @@ func homes(t *testing.T, oneProvider bool, other lab.NodeSpec) *lab.Lab {
 }
 
 // openPorts has a home router say that it opened the port it was asked for, and opens
-// every one to dev.
-func openPorts(t *testing.T, router, dev *lab.Node, outside string) {
+// every one to dev, on its network inside.
+func openPorts(t *testing.T, router, dev *lab.Node, inside, outside string) {
 	t.Helper()
-	at := router.IPv4(lab.NetDevices)
+	at := router.IPv4(inside)
 	router.WriteFile(t, "/tmp/found", []byte(fmt.Sprintf("HTTP/1.1 200 OK\r\nLOCATION: http://%v:5000/router.xml\r\n\r\n", at)))
 	router.WriteFile(t, "/tmp/upnp.conf", []byte(fmt.Sprintf(`user root;
 pid /tmp/upnp.pid;
@@ -98,7 +109,7 @@ http {
 	router.MustExec(t, "nginx", "-c", "/tmp/upnp.conf")
 	router.Start(t, "socat", "UDP-RECVFROM:1900,fork", "SYSTEM:cat /tmp/found")
 	router.MustExec(t, "nft", fmt.Sprintf(`table ip upnp { chain in { type nat hook prerouting priority -100; iifname %s meta l4proto udp dnat to %v; }; }`,
-		router.Interface(outside), dev.IPv4(lab.NetDevices)))
+		router.Interface(outside), dev.IPv4(inside)))
 }
 
 func p2pLinkBetweenHomes(t *testing.T, oneProvider bool) {
@@ -108,7 +119,7 @@ func p2pLinkBetweenHomes(t *testing.T, oneProvider bool) {
 	relay4, site := relay.IPv4(lab.NetServers), inet.IPv4(lab.NetServers)
 	settings := `{"defaults": {"kill_switch": true}}`
 	if oneProvider {
-		openPorts(t, routerA, dev, "provider-a")
+		openPorts(t, routerA, dev, lab.NetDevices, providerA)
 		// Without it the router isn't asked.
 		settings = `{"defaults": {"kill_switch": true, "allow_local_network": true}}`
 	}

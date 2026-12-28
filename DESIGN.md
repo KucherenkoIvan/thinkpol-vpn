@@ -78,7 +78,7 @@ Each package's `doc.go` holds its mechanism; this table is the way in.
 | [`dataplane/dns`](internal/dataplane/dns/doc.go) | the resolver; pointing the OS at it |
 | [`dataplane/blobs`](internal/dataplane/blobs/doc.go), [`lists`](lists/doc.go) | lists and their distribution |
 | [`netmap`](netmap/doc.go) | the signed map |
-| [`keyfile`](keyfile/doc.go) | the key files: field names, typed values, writing them |
+| [`keyfile`](keyfile/doc.go) | the key files: field names, typed values, reading and writing them |
 | [`linksettings`](linksettings/doc.go) | what the map says about a `udp` or `reality` link: sizes, checks, the overlay's MTU |
 | [`join`](join/doc.go) | joining by a link: its text, the sealed join request, the server's answers, the join code |
 | `proto` | the buf module; `gen/` is generated |

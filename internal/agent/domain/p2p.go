@@ -12,8 +12,21 @@ func isP2P(e netmap.Endpoint) bool { return e.Transport == linksettings.P2P }
 
 func HasP2P(l netmap.Link) bool { return slices.ContainsFunc(l.Endpoints, isP2P) }
 
-// OnlyP2P: the link may well never open, and its traffic has another path.
-func OnlyP2P(l netmap.Link) bool {
+// SpareNeighbors are those whose link may well never open while their traffic has another
+// path.
+func SpareNeighbors(s netmap.Section) (out []netmap.NodeID) {
+	for _, l := range s.Links {
+		elsewhere := slices.ContainsFunc(s.Peers, func(p netmap.Peer) bool {
+			return p.ID == l.Peer && slices.ContainsFunc(p.Paths, func(h netmap.Path) bool { return h.FirstHop != l.Peer })
+		})
+		if onlyP2P(l) && elsewhere {
+			out = append(out, l.Peer)
+		}
+	}
+	return out
+}
+
+func onlyP2P(l netmap.Link) bool {
 	return HasP2P(l) && !slices.ContainsFunc(l.Endpoints, func(e netmap.Endpoint) bool { return !isP2P(e) })
 }
 

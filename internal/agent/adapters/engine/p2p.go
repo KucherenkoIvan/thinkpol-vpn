@@ -43,6 +43,8 @@ type P2P struct {
 
 	mu  sync.Mutex
 	cur *p2pPlan // nil: stopped
+	// deaf ends listenWhileMissing, nil while it doesn't run.
+	deaf func()
 }
 
 type p2pPlan struct {
@@ -53,6 +55,8 @@ type p2pPlan struct {
 	tunnel  tunnel.Paths
 	// handshakes are the peers' last.
 	handshakes func() map[netmap.NodeID]time.Time
+	// awaits: others have to find this node at any time.
+	awaits bool
 }
 
 var (
@@ -82,6 +86,7 @@ func newP2P(own netmap.WireGuardPrivateKey, control socketControl, board NewBoar
 			return transport.NewBatchConn(c), nil
 		}
 	}
+	o.Quiet = func() bool { p := d.plan(); return p == nil || !p.awaits }
 	byTunnel := tunnel.New(d.paths)
 	o.Observers = d.observers
 	o.Tunnel = d.usableOnly(byTunnel.Ready, byTunnel.Ask)
@@ -117,7 +122,6 @@ func NewDeviceP2P(own netmap.WireGuardPrivateKey, log *slog.Logger, board NewBoa
 	var d *P2P
 	d = newP2P(own, w.Control, board, p2p.Options{
 		Log: log, Memory: m,
-		Quiet: true, // it may be a phone
 		Network: func() p2p.Network {
 			local, gateway := w.Physical()
 			if !askRouter() {
@@ -185,11 +189,21 @@ func (d *P2P) follow(space netmap.SpaceID, s netmap.Section, reg *transport.Regi
 				}
 				return last
 			},
+			awaits: d.opened == nil || s.Node.Ingress, // else it may be a phone
 		}
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.cur = p
+	switch awaits := p != nil && p.awaits; {
+	case awaits && d.deaf == nil:
+		ctx, cancel := context.WithCancel(context.Background())
+		d.deaf = cancel
+		go d.listenWhileMissing(ctx)
+	case !awaits && d.deaf != nil:
+		d.deaf()
+		d.deaf = nil
+	}
 }
 
 // serversOf are the endpoints this node dials, without those by the egress interface:
@@ -260,7 +274,7 @@ func (p *p2pPlan) peers(which func(netmap.Peer) bool) (out []meeting.Peer) {
 
 const (
 	missingEvery = 5 * time.Second
-	// missingFor is how long a server goes on listening once nobody is missing.
+	// missingFor is how long a node goes on listening once nobody is missing.
 	missingFor = time.Minute
 	// sessionFor is how long WireGuard uses a handshake's keys: a peer that talks has a
 	// later one.
@@ -288,10 +302,10 @@ func (p *p2pPlan) links(x netmap.Peer) bool {
 	return slices.ContainsFunc(p.section.Inbound, func(in netmap.InboundLink) bool { return in.Peer == x.ID && domain.ByP2P(in) })
 }
 
-// ListenWhileMissing listens at the meeting place, until ctx ends, while a node with
+// listenWhileMissing listens at the meeting place, until ctx ends, while a node with
 // a p2p link to this one is missing: for all of them, so that who reads along doesn't
 // learn which.
-func (d *P2P) ListenWhileMissing(ctx context.Context) {
+func (d *P2P) listenWhileMissing(ctx context.Context) {
 	type place struct {
 		relays []netmap.NostrRelay
 		peers  []meeting.Peer
