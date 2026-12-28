@@ -40,3 +40,4 @@ In the emulator, with a list of one app: this app comes out at the exit, another
 - 2026-12-28 created in backlog
 - 2026-12-28 backlog → in-progress — owner: agent-apps, branch: tp-420-apps
 - 2026-12-28 in-progress → review. Every line of "Done when" seen in the emulator. Reviewed by two: the Apps page now sends the picked apps once, as it closes, and not at every tap; what Android downloads for an app goes that app's way; UDP is asked for by port, not by destination. Asking Android costs 0.3 to 0.6 ms a flow. `config.json` got no key for it. Not checked: a real phone
+- 2026-12-28 review → done. Merged as reviewed: thinkpol-admin and thinkpol-android have their parts under the same branch name.
