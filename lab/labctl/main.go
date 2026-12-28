@@ -122,17 +122,7 @@ func test(ctx context.Context, args []string) (code int, err error) {
 			longErr = cmd.Run()
 		})
 	}
-	// Tests that need a real container run on the host, where Docker is.
-	beside.Go(func() {
-		var names string
-		if names, hostErr = containerTests(ctx, root, pkgs, *match); hostErr != nil || names == "" {
-			return
-		}
-		cmd := command(ctx, root, append(flags, "-run="+names, "-skip="+*skip, "./lab")...)
-		cmd.Env = append(os.Environ(), hub.Env()...)
-		cmd.Stdout, cmd.Stderr = &hostOut, &hostOut
-		hostErr = cmd.Run()
-	})
+	beside.Go(func() { hostErr = testOnHost(ctx, hub, root, pkgs, *match, append(flags, "-skip="+*skip), &hostOut) })
 	rest := inHub(*match, restSkip, 24, pkgs...)
 	var said bytes.Buffer
 	rest.Stdout, rest.Stderr = io.MultiWriter(os.Stdout, &said), os.Stderr
@@ -146,6 +136,18 @@ func test(ctx context.Context, args []string) (code int, err error) {
 		return 1, errors.New("no test ran: does one match -run?")
 	}
 	return 0, nil
+}
+
+// testOnHost runs the tests that need a real container, on the host, where Docker is.
+func testOnHost(ctx context.Context, hub *lab.Hub, root string, pkgs []string, match string, flags []string, out io.Writer) error {
+	names, err := containerTests(ctx, root, pkgs, match)
+	if err != nil || names == "" {
+		return err
+	}
+	cmd := command(ctx, root, append(flags, "-run="+names, "./lab")...)
+	cmd.Env = append(os.Environ(), hub.Env()...)
+	cmd.Stdout, cmd.Stderr = out, out
+	return cmd.Run()
 }
 
 // longTests are ./lab's that take over 100 s and wait for most of it. In a full run they
