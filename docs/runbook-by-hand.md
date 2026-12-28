@@ -34,9 +34,11 @@ A **node** (server or device) holds only:
     space.pub               # the space's id and public keys: what every map is verified against
     map.bin                 # the latest map; the node can open only its own section
     seeds/                  # a server's GeoIP list blobs, if it seeds any: files named by their SHA-256
-  preferences.pb            # what the member chose on a device, written by the service only
+    preferences.pb          # what the member chose for this space on a device, written by the service only
+  spaces/                   # the same for each space that a device is in and doesn't run now
+  preferences.pb            # what the member chose for the device: kill switch, local network, connect on boot
   crash-trace               # a device's last crash
-/var/cache/thinkpol/blobs/  # a device's GeoIP lists, fetched from peers
+/var/cache/thinkpol/blobs/  # a device's GeoIP lists, fetched from peers, by space
 ```
 
 On macOS they are `/private/etc/thinkpol`, `/private/var/lib/thinkpol` and

@@ -29,10 +29,11 @@ All of the owner, 2026-12-28.
 - Two spaces at once, a switch by network or place, a space per app.
 - Servers in several spaces (N5): a node that runs closed off refuses all of this.
 - A space that isn't active hears nothing: a newer map comes, and a removal shows, after the switch.
-- While the machine waits in no space, its kill switch's rules aren't renewed every 10 s: one that other software removed is back with the next try to join or the next start.
-- A crash after a link was accepted and before the old space stopped: the machine is still in the old one, and the link is opened again.
+- While the machine waits in no space, its kill switch's rules aren't renewed every 10 s: one that other software removed, or that failed, is back with the next try to join or the next start. Without a link nothing tries, and an allowed local network isn't followed to another one either.
 - A map handed in for a space that isn't active is refused, with a code of its own.
-- A crash in the middle of a switch may leave the machine in none of its spaces, disconnected. All are still in the list, and a kill switch that was on holds.
+- If the old space's files can't be put aside for a join (a full disk), the machine goes on in the old space, the service's log says why, and the link is to be opened again. `thinkpol join`, which watched, may say "Joined." then.
+- A crash while a space that isn't active is being left leaves it in the list as one that doesn't read. It is left once more.
+- After the update to this version a device fetches its lists again, once: they are kept by space now.
 
 ## Done when
 In the lab, a machine that downloads something through its first space accepts a link to a second one, which has no server; the download ends there, and after Approve the second space's machines answer, the first one's don't. With the kill switch on nothing but thinkpol's own packets leaves at any moment of it. One command switches back without a link, and it leaves either of the two. Killed at any moment, it starts again with both in the list.

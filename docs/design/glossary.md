@@ -87,7 +87,9 @@ A new business word enters this page in the commit that brings it into the code.
 | **Declined** | what the admin said to a join request | rejected |
 | **Rejected** | parts of a map a node doesn't run, because its own `config.json` doesn't allow them or it can't use them | left out, declined |
 | **Removed** | the newest map has no section for this node | left |
-| **Leave** | take this machine out of its space, by its member: its keys, the map and their choices are removed | quit, disconnect, removed |
+| **Active space** | the one that a device runs, of those it is in; at most one | current space, enrolled |
+| **Switch** (to a space) | make another space the active one | connect, one of a node's five switches |
+| **Leave** | take this machine out of a space, by its member: its keys, the map and their choices there are removed | quit, disconnect, switch, removed |
 | **Place** | the seat an invite keeps in the map until its machine has come in, or its end date | a position on the canvas |
 | **Recovery key** | the space's second key, which its admin saves or prints once and the admin app doesn't keep. It is for the day the signing key is lost or stolen | |
 | **Recovery record** | what the recovery key signs: from this key epoch on, the signing key is that one | |
@@ -110,7 +112,7 @@ A new business word enters this page in the commit that brings it into the code.
 | **Out**, **mismatch** | *out*: the node runs nothing of the map, because it is removed or because of a *mismatch*: the map asks for what the node doesn't do as it runs |
 | **Choice**, **settings** | *choice*: what a member picked for one thing their node does (its mode, the kill switch), or its owner in `config.json` or the space's admin in the map did for them; *settings*: what the node runs with, each the choice that stands |
 | **Source** | whose word a setting is: the member's, `config.json`'s, the space's or the build's |
-| **Folder** | the files that make a machine a node of its space, with its member's choices and what it joins by |
+| **Folder** | the files that make a machine a node of each space it is in, with its member's choices and what it joins by |
 | **Joining**, **join record** | *joining*: a machine's way into a space, by one join link or as the computer it begins on, until it is in or it is over; *join record*: what it goes on from after a restart |
 | **Window**, **holder**, **core** | the three processes of the Android app: what the member sees; what Android knows as the VPN, which stays while the core is away; and the agent |
 | **Refused dial** | the far end answered, and doesn't know the link's secret. Not a link that doesn't come up |

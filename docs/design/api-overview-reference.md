@@ -34,7 +34,7 @@ commands:
   diag                     print a JSON snapshot of what the node changed on the host (root's names entry and other public addresses)
   disconnect               disconnect this device: take its data plane down (the service keeps running)
   keygen                   make nodes' keys, for a map built by hand
-  leave                    take this machine out of its space, after asking: the kill switch goes off, and its keys, the map and your choices are removed; the service goes on and waits for thinkpol join. The admin isn't told
+  leave                    take this machine out of a space, after asking: its keys, the map and your choices there are removed. Out of the active one, or without a name, the kill switch goes off too, and the service waits for thinkpol join or thinkpol space. The admin isn't told
   mode                     show or set what goes through the space: the internet too (tunnel), or only what goes to its nodes (lan)
   logs                     print the running node's in-memory log (root only)
   quit                     turn the kill switch off, disconnect this device and end the service, with traffic going direct; it stays down until thinkpol start or the machine's restart
@@ -43,7 +43,8 @@ commands:
   service install          run this node as a service (systemd, launchd), started at boot; as root
   service uninstall        stop the service and remove it and its binary (its group and the node's keys and map stay); as root
   service update           install another thinkpol binary as the service's, keeping the installed one, and put it back unless the agent comes back as it was; as root
-  spaces                   list the spaces this node is enrolled in
+  space                    switch to another space that this machine is in; the kill switch holds meanwhile, and a joining that is under way is given up
+  spaces                   list the spaces this machine is in: name, id, mode and which is active
   split-tunnel             show or set what this device sends into the tunnel
   start                    start the installed service if it is down; after a quit it comes up disconnected; for the thinkpol group, no root needed
   status                   show the running node's state: connection, relays that answer, health, links, peers
@@ -65,6 +66,7 @@ Signals. `up` owns SIGINT and SIGTERM: the go-kernel app shuts down gracefully, 
 | `quit` | `Quit` | root, group | one line | no |
 | `leave` | `Leave` | root, group | a question, one line | no |
 | `start` | the service manager | root, group | `ok` | no |
+| `space` | `GetStatus`, `ActivateSpace` | root, group | status block | no |
 | `spaces` | `GetStatus` | root, group | name, id, mode and which is active, a space per line | no |
 | `split-tunnel` | `SetSplitTunnel` | root, group | status block | no |
 | `mode` | `SetMode` | root, group | status block | no |
@@ -389,12 +391,17 @@ Errors:
 
 #### `spaces`
 
-Lists the enrolled spaces and marks the active one. A node has one space until TP-049. The only flag is `-socket`.
+Lists the spaces that this machine is in, with what goes through each, and marks the active one (TP-426). The only flag is `-socket`.
 
 ```
 $ thinkpol spaces
-740e402e696b17850eebc1d43a451bd1  (active)
+home    740e402e696b17850eebc1d43a451bd1  tunnel  active
+family  0c5f1d1b6b0f4c0e9a3d2e7f8a9b0c1d  lan
 ```
+
+#### `space`
+
+`thinkpol space <name or id>` switches to another of them, waits up to 15 s for the service to be there, and prints its status block. Two spaces of one name are told apart by their ids.
 
 #### `split-tunnel`
 
