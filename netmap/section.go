@@ -421,7 +421,7 @@ type transportAddr struct {
 
 func (s *Section) validateNode() error {
 	n := &s.Node
-	if err := n.CanRun(len(n.Listeners) > 0); err != nil {
+	if err := n.CanRun(false); err != nil {
 		return err
 	}
 

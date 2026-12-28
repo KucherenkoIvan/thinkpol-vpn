@@ -65,6 +65,7 @@ func TestADevicesGateIsHeldForAsLongAsItLives(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(g.Close)
 	next := func(what string, is func(held) bool) held {
 		t.Helper()
 		for timeout := time.After(20 * time.Second); ; {
@@ -80,7 +81,7 @@ func TestADevicesGateIsHeldForAsLongAsItLives(t *testing.T) {
 	}
 	listens := func() {
 		t.Helper()
-		supervisor.Await(t, 20*time.Second, "a gate that listens", func() error {
+		supervisor.PollKernel(t, 20*time.Second, "a gate that listens", func() error {
 			if open := gatesOpen(t); len(open) < 2 {
 				return fmt.Errorf("open: %v", open)
 			}
@@ -135,8 +136,8 @@ func TestAKilledDevicesGateGoesBeforeItsRules(t *testing.T) {
 	if err := device.Start(); err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = device.Process.Kill() }()
-	supervisor.Await(t, 20*time.Second, "a gate that listens", func() error {
+	defer func() { _, _ = device.Process.Kill(), device.Wait() }()
+	supervisor.PollKernel(t, 20*time.Second, "a gate that listens", func() error {
 		if open := gatesOpen(t); len(open) < 2 {
 			return fmt.Errorf("open: %v", open)
 		}
@@ -146,7 +147,7 @@ func TestAKilledDevicesGateGoesBeforeItsRules(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = device.Wait()
-	supervisor.Await(t, 5*time.Second, "the gate's end", func() error {
+	supervisor.PollKernel(t, 5*time.Second, "the gate's end", func() error {
 		if open := gatesOpen(t); len(open) > 0 {
 			return fmt.Errorf("open: %v", open)
 		}
