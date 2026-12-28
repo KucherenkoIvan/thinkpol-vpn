@@ -22,10 +22,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/ipc"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/supervisor"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/worker"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/reality"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/udp"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
@@ -39,17 +41,19 @@ const (
 // sharedConfig is a test worker's config: its own map's inbound udp links.
 type sharedConfig struct {
 	Inbound []transport.PeerLink `json:"inbound"`
+	// Streams are its inbound reality links.
+	Streams []transport.PeerLink `json:"streams"`
 }
 
 // sharedServe is a worker's data plane reduced to its listeners: udp
-// behind the supervisor's shared listener, for the links its own map
+// behind the shared listener, for the links its own map
 // lists. It reports every link it accepts and every packet ("probe ..."
 // lines), echoes packets starting with "echo", only counts those starting
 // with "bulk", and reports its listener's counters.
 func sharedServe(ctx context.Context, s worker.Session) error {
 	say := func(format string, args ...any) { fmt.Fprintf(os.Stderr, "probe "+format+"\n", args...) }
-	peers := transport.NewPeerTable()
-	reg, err := transport.NewRegistry(udp.New(udp.Options{}))
+	peers, streamPeers := transport.NewPeerTable(), transport.NewPeerTable()
+	reg, err := transport.NewRegistry(udp.New(udp.Options{}), reality.New(reality.Options{}))
 	if err != nil {
 		return err
 	}
@@ -62,10 +66,18 @@ func sharedServe(ctx context.Context, s worker.Session) error {
 	var pending []worker.SharedListener
 	open := func(ls []worker.SharedListener) error {
 		for _, l := range ls {
-			if serving[l.ID] || l.Stream || l.Transport != udp.Name {
+			if serving[l.ID] {
 				continue
 			}
 			serving[l.ID] = true
+			if l.Stream {
+				tl, err := l.Listen(reg, transport.Admission{Peers: streamPeers})
+				if err != nil {
+					return err
+				}
+				go acceptStreamLinks(ctx, tl, say)
+				continue
+			}
 			tl, err := l.Listen(reg, transport.Admission{Peers: peers})
 			if err != nil {
 				return err
@@ -94,6 +106,7 @@ func sharedServe(ctx context.Context, s worker.Session) error {
 				}
 			}
 			peers.Set(c.Inbound)
+			streamPeers.Set(c.Streams)
 			say("config links=%d", len(c.Inbound))
 			if !configured {
 				configured = true
@@ -110,7 +123,7 @@ func sharedServe(ctx context.Context, s worker.Session) error {
 				return err
 			}
 		case c := <-s.SharedCounters:
-			say("shared forwarded=%d replies=%d replayed=%d", c.Forwarded, c.Replies, c.Replayed)
+			sayShared(say, c)
 		case <-tick.C:
 			var c udp.Counters
 			for _, l := range listeners {
@@ -124,6 +137,11 @@ func sharedServe(ctx context.Context, s worker.Session) error {
 			say("drops %+v", s.SharedDrops())
 		}
 	}
+}
+
+func sayShared(say func(string, ...any), c ipc.SharedCounters) {
+	b, _ := json.Marshal(c)
+	say("shared %s", b)
 }
 
 func acceptLinks(ctx context.Context, l *udp.Listener, say func(string, ...any), bulk *atomic.Uint64) {
@@ -365,16 +383,12 @@ func TestTwoSpacesShareAListener(t *testing.T) {
 		})
 		// The worker gets its space's counters for its telemetry.
 		supervisor.Await(t, 5*time.Second, "the counters at the worker", func() error {
-			want := fmt.Sprintf("shared forwarded=%d replies=%d replayed=0", len(sp.Dialers), len(sp.Dialers))
-			if got := lastLine(s, sp.ID, "shared "); got != want {
-				return fmt.Errorf("%q, want %q", got, want)
+			n := uint64(len(sp.Dialers))
+			if c := sharedOf(s, sp.ID); c.Forwarded != n || c.Replies != n || c.Replayed != 0 || c.RepliesNotAllowed != 0 {
+				return fmt.Errorf("%+v, want %d forwarded and as many replies", c, n)
 			}
 			return nil
 		})
-		w, _ := info(s, sp.ID)
-		if w.Shared.Forwarded != uint64(len(sp.Dialers)) || w.Shared.Replies != uint64(len(sp.Dialers)) || w.Shared.RepliesNotAllowed != 0 {
-			t.Errorf("space %s: %+v", sp.ID, w.Shared)
-		}
 	}
 }
 
@@ -492,7 +506,7 @@ func runSharedSupervisor() int {
 		select {
 		case <-ctx.Done():
 			for _, w := range s.Workers() {
-				fmt.Printf("%s shared %+v\n", w.Space, w.Shared)
+				fmt.Printf("%s shared %+v\n", w.Space, sharedOf(s, w.Space))
 			}
 			return 0
 		case <-time.After(100 * time.Millisecond):
@@ -503,7 +517,7 @@ func runSharedSupervisor() int {
 			}
 		}
 		for _, w := range s.Workers() {
-			if b, err := json.Marshal(w.Shared); err == nil {
+			if b, err := json.Marshal(sharedOf(s, w.Space)); err == nil {
 				fmt.Printf("%s counters %s\n", w.Space, b)
 			}
 		}
@@ -562,7 +576,7 @@ func TestSharedListenerThroughput(t *testing.T) {
 	var mu sync.Mutex
 	var lastBytes uint64
 	var lastAt int64
-	var counters supervisor.SharedCounters
+	var counters ipc.SharedCounters
 	var routed uint64
 	ready := make(chan []string, 1)
 	finished := make(chan []string, 1)
@@ -583,7 +597,7 @@ func TestSharedListenerThroughput(t *testing.T) {
 					mu.Unlock()
 				}
 			case strings.HasPrefix(line, busy.ID.String()+" counters "):
-				var c supervisor.SharedCounters
+				var c ipc.SharedCounters
 				if json.Unmarshal([]byte(strings.TrimPrefix(line, busy.ID.String()+" counters ")), &c) == nil {
 					mu.Lock()
 					counters = c
@@ -638,7 +652,7 @@ func TestSharedListenerThroughput(t *testing.T) {
 		copy(p, prefix)
 		return p
 	}
-	snapshot := func() (supervisor.SharedCounters, uint64, uint64) {
+	snapshot := func() (ipc.SharedCounters, uint64, uint64) {
 		time.Sleep(300 * time.Millisecond) //nolint:forbidigo // the next reports, make lab-perf only
 		mu.Lock()
 		defer mu.Unlock()
@@ -862,165 +876,8 @@ func medianThroughput(a, b, c throughput) throughput {
 	}
 }
 
-// sharedOf is what the shared listeners did for space, as the supervisor
-// reports it.
-func sharedOf(s *supervisor.Supervisor, space netmap.SpaceID) supervisor.SharedCounters {
-	for _, w := range s.Workers() {
-		if w.Space == space {
-			return w.Shared
-		}
-	}
-	return supervisor.SharedCounters{}
-}
-
-// A server's first datagram, sent the moment SetListeners returns while
-// the space's worker is still starting, reaches the worker: the listener
-// is served only once the worker is routed to and knows it.
-func TestFirstDatagramAfterStartReachesTheWorker(t *testing.T) {
-	needsLab(t)
-	d := newDialer()
-	sp := handMadeSpace(t, d)
-	s, err := supervisor.New(sharedOptions())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if err := s.Close(); err != nil {
-			t.Error(err)
-		}
-	})
-	if err := s.SetSpaces([]supervisor.Space{sp.Space}); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.SetListeners([]supervisor.Listener{{Transport: udp.Name, Address: fmt.Sprintf("0.0.0.0:%d", sharedPort)}}); err != nil {
-		t.Fatal(err)
-	}
-	if err := dialSpace(t, d).WritePacket([]byte("first")); err != nil {
-		t.Fatal(err)
-	}
-	id := transport.Identity{Space: transport.SpaceID(sp.ID), Node: transport.NodeID(d.Node)}
-	supervisor.Await(t, 5*time.Second, "the first datagram at the worker", func() error {
-		if got := sharedOf(s, sp.ID); got.NoWorker != 0 {
-			return fmt.Errorf("dropped for lack of a worker: %+v", got)
-		}
-		if !hasLine(s, sp.ID, "packet "+id.String()+" first") {
-			return fmt.Errorf("output %q", probeLines(s, sp.ID))
-		}
-		return nil
-	})
-}
-
-// startAnswering starts a supervisor of one space whose worker answers its
-// Listeners as mode says (runAnsweringWorker), with one udp listener.
-func startAnswering(t *testing.T, mode string) (*supervisor.Supervisor, netmap.SpaceID, supervisor.Options) {
-	t.Helper()
-	opts := sharedOptions()
-	opts.Env = append(opts.Env, envAnswers+"="+mode)
-	space := netmap.NewSpaceID()
-	s, err := supervisor.New(opts)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if err := s.Close(); err != nil {
-			t.Error(err)
-		}
-	})
-	// Not waiting for it ready: one that breaks the protocol may never be.
-	if err := s.SetSpaces(spacesOf(space)); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.SetListeners([]supervisor.Listener{{Transport: udp.Name, Address: fmt.Sprintf("0.0.0.0:%d", sharedPort)}}); err != nil {
-		t.Fatal(err)
-	}
-	return s, space, opts
-}
-
-// A running worker that reads a Listeners message and never answers it is
-// killed StopTimeout after the send, and restarted; SetListeners waits for
-// it no longer than that.
-func TestWorkerNotAnsweringListenersIsRestarted(t *testing.T) {
-	needsLab(t)
-	s, space, opts := startAnswering(t, answerFirst)
-	waitReady(t, s, space)
-	// Every Listeners message so far answered: the kill can come only
-	// from the send below.
-	supervisor.AwaitListenersAnswered(t, s, space)
-	begin := time.Now()
-	if err := s.SetListeners([]supervisor.Listener{
-		{Transport: udp.Name, Address: fmt.Sprintf("0.0.0.0:%d", sharedPort)},
-		{Transport: udp.Name, Address: fmt.Sprintf("0.0.0.0:%d", sharedPort+1)},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if took := time.Since(begin); took > opts.StopTimeout+time.Second {
-		t.Fatalf("SetListeners took %v, want at most StopTimeout %v", took, opts.StopTimeout)
-	}
-	supervisor.Await(t, 2*opts.StopTimeout, "the worker killed", func() error {
-		if w, _ := info(s, space); w.LastExitReason != supervisor.ExitUnresponsive || !strings.Contains(w.LastExit, "listeners") {
-			return fmt.Errorf("got %+v, want exit %q over the listeners", w, supervisor.ExitUnresponsive)
-		}
-		return nil
-	})
-	if took := time.Since(begin); took < opts.StopTimeout {
-		t.Errorf("killed %v after the send, want StopTimeout %v", took, opts.StopTimeout)
-	}
-	supervisor.Await(t, 25*time.Second, "the worker restarted", func() error {
-		if w, _ := info(s, space); w.Starts < 2 || !w.Ready {
-			return fmt.Errorf("got %+v, want a second start, ready", w)
-		}
-		return nil
-	})
-}
-
-// A worker that answers a Listeners message it wasn't sent breaks the
-// protocol: it is killed and restarted.
-func TestUnsolicitedListenersAnswerIsAProtocolError(t *testing.T) {
-	needsLab(t)
-	s, space, _ := startAnswering(t, answerTwice)
-	supervisor.Await(t, 10*time.Second, "the worker ended over the extra answer", func() error {
-		if w, _ := info(s, space); w.LastExitReason != supervisor.ExitProtocolError {
-			return fmt.Errorf("got %+v, want exit %q", w, supervisor.ExitProtocolError)
-		}
-		return nil
-	})
-}
-
-// A worker reads ready only once the shared listeners route to it, and
-// SetListeners returns only then: one that answers its Listeners slowAnswer
-// late, though it reported Ready at once, isn't ready before that, and is
-// ready the moment SetListeners returns. A server logs "map applied" and
-// reads serving only once SetListeners returns (the agent's
-// TestServerSaysAppliedOnceItsListenersServe), so neither comes before a
-// connection can reach the worker.
-func TestWorkerIsReadyOnceRoutedTo(t *testing.T) {
-	needsLab(t)
-	opts := sharedOptions()
-	opts.Env = append(opts.Env, envAnswers+"="+answerSlow)
-	// Room for a loaded machine: an answer slowAnswer late is far inside
-	// the answer timeout, which would kill the worker.
-	opts.StopTimeout = slowAnswer + 9*time.Second
-	space := netmap.NewSpaceID()
-	s, err := supervisor.New(opts)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if err := s.Close(); err != nil {
-			t.Error(err)
-		}
-	})
-	if err := s.SetSpaces(spacesOf(space)); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.SetListeners([]supervisor.Listener{{Transport: udp.Name, Address: fmt.Sprintf("0.0.0.0:%d", sharedPort)}}); err != nil {
-		t.Fatal(err)
-	}
-	w, _ := info(s, space)
-	if !w.Ready || w.Starts != 1 || w.LastExit != "" {
-		t.Fatalf("SetListeners returned with the worker %+v, want it ready, started once", w)
-	}
-	if took := w.ReadyAt.Sub(w.StartedAt); took < slowAnswer {
-		t.Errorf("ready %v after its process started, want not before it answered the listeners (%v)", took, slowAnswer)
-	}
+// sharedOf is what the gate last told space's worker of the shared listeners.
+func sharedOf(s *supervisor.Supervisor, space netmap.SpaceID) (c ipc.SharedCounters) {
+	_ = json.Unmarshal([]byte(strings.TrimPrefix(lastLine(s, space, "shared "), "shared ")), &c)
+	return c
 }

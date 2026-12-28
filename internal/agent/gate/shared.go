@@ -69,12 +69,10 @@ type shared struct {
 	// camouflage gets what a datagram listener turns away (tests); nil drops it.
 	camouflage transport.Camouflage
 
-	mu sync.Mutex // guards the fields down to the routers
-	// listeners are all, those being opened too; byID has those that serve.
-	listeners map[uint32]*publicListener
-	tables    map[string]*transport.PeerTable
-	// One router per transport, shared by all its listeners and kept across
-	// their reopens: replay state is per credential, not per socket.
+	mu     sync.Mutex // guards the fields down to the routers, and changes of byID
+	tables map[string]*transport.PeerTable
+	// One router per transport, shared by all its listeners: replay state is per
+	// credential, not per socket.
 	packetRouters map[string]transport.PacketRouter
 	streamRouters map[string]transport.StreamRouter
 
@@ -86,7 +84,7 @@ type shared struct {
 func newShared(reg *transport.Registry, log *slog.Logger, now func() time.Time) *shared {
 	s := &shared{
 		reg: reg, log: log, now: now, routingLimit: maxRoutingStreams,
-		listeners: map[uint32]*publicListener{}, tables: map[string]*transport.PeerTable{},
+		tables:        map[string]*transport.PeerTable{},
 		packetRouters: map[string]transport.PacketRouter{}, streamRouters: map[string]transport.StreamRouter{},
 	}
 	s.routes.Store(&map[transport.SpaceID]*route{})
@@ -120,10 +118,7 @@ type publicListener struct {
 	ln      transport.StreamListener
 	streams transport.StreamRouter
 	camo    transport.Camouflage // a datagram listener's
-	ctx     context.Context      // ends when the listener closes
-	cancel  context.CancelFunc
-	wg      sync.WaitGroup
-	routing chan struct{} // a token per stream being routed
+	routing chan struct{}        // a token per stream being routed
 
 	routed, unauthenticated, noSpace, streamsOverloaded, streamsBoundClosed atomic.Uint64
 }
@@ -219,31 +214,17 @@ type Socket struct {
 	Listen  func() (net.Listener, error)
 }
 
-// add is before serve, so that an order to close l finds it.
-func (s *shared) add(l Listener) *publicListener {
+// serve returns once l is served on so. A stream transport's checks may take seconds.
+func (s *shared) serve(l Listener, so Socket) error {
 	pl := &publicListener{Listener: l, camo: transport.OrDrop(s.camouflage), routing: make(chan struct{}, s.routingLimit)}
-	pl.ctx, pl.cancel = context.WithCancel(context.Background())
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.listeners[l.ID] = pl
-	return pl
-}
-
-// serve returns once pl serves on so. A stream transport's checks may take seconds, or
-// until pl is closed.
-func (s *shared) serve(pl *publicListener, so Socket) error {
 	if err := pl.open(s, so); err != nil {
-		s.closeListener(pl.ID)
 		return err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.listeners[pl.ID] != pl { // closed meanwhile
-		pl.close()
-		return net.ErrClosed
-	}
-	s.setServing(func(byID map[uint32]*publicListener) { byID[pl.ID] = pl })
-	pl.wg.Add(1)
+	byID := maps.Clone(*s.byID.Load())
+	byID[pl.ID] = pl
+	s.byID.Store(&byID)
 	if pl.udp != nil {
 		go s.serveDatagrams(pl)
 	} else {
@@ -261,32 +242,11 @@ func (pl *publicListener) open(s *shared, so Socket) (err error) {
 		pl.udp, pl.packets = transport.NewBatchConn(so.Packets), s.packetRouter(pl.Transport, pt)
 	case streams && so.Listen != nil:
 		pl.streams = s.streamRouter(pl.Transport, st)
-		pl.ln, err = st.ListenStream(pl.ctx, pl.Settings, so.Listen, pl.streams)
+		pl.ln, err = st.ListenStream(context.Background(), pl.Settings, so.Listen, pl.streams)
 	default:
 		err = fmt.Errorf("transport %q can't serve on such a socket", pl.Transport)
 	}
 	return err
-}
-
-// s.mu held.
-func (s *shared) setServing(change func(map[uint32]*publicListener)) {
-	byID := maps.Clone(*s.byID.Load())
-	change(byID)
-	s.byID.Store(&byID)
-}
-
-func (s *shared) closeListener(id uint32) {
-	s.mu.Lock()
-	pl, served := s.listeners[id], (*s.byID.Load())[id] != nil
-	delete(s.listeners, id)
-	s.setServing(func(byID map[uint32]*publicListener) { delete(byID, id) })
-	s.mu.Unlock()
-	switch {
-	case served:
-		pl.close()
-	case pl != nil:
-		pl.cancel() // serve closes it
-	}
 }
 
 func (pl *publicListener) camouflage() transport.Camouflage {
@@ -295,19 +255,6 @@ func (pl *publicListener) camouflage() transport.Camouflage {
 	}
 	return pl.camo
 }
-
-func (pl *publicListener) close() {
-	pl.cancel()
-	if pl.udp != nil {
-		_ = pl.udp.Close()
-	}
-	if pl.ln != nil {
-		_ = pl.ln.Close()
-	}
-	pl.wg.Wait()
-}
-
-func (pl *publicListener) closed() bool { return pl.ctx.Err() != nil }
 
 func (pl *publicListener) counts() Counts {
 	var socketDrops uint64
@@ -339,15 +286,6 @@ func (s *shared) counters(space transport.SpaceID) ipc.SharedCounters {
 	return ipc.SharedCounters{}
 }
 
-func (s *shared) close() {
-	s.mu.Lock()
-	ids := slices.Collect(maps.Keys(s.listeners))
-	s.mu.Unlock()
-	for _, id := range ids {
-		s.closeListener(id)
-	}
-}
-
 // attach routes space's traffic to a running worker's sockets until detach is called.
 func (s *shared) attach(space transport.SpaceID, ws *workerSockets) (detach func()) {
 	r := (*s.routes.Load())[space]
@@ -359,13 +297,12 @@ func (s *shared) attach(space transport.SpaceID, ws *workerSockets) (detach func
 }
 
 func (s *shared) serveDatagrams(pl *publicListener) {
-	defer pl.wg.Done()
 	var out outgoing
 	var pause time.Duration
 	for {
 		ds, err := pl.udp.ReadBatch()
 		if err != nil {
-			if pl.closed() || errors.Is(err, net.ErrClosed) {
+			if errors.Is(err, net.ErrClosed) {
 				return
 			}
 			// e.g. an ICMP error surfacing on the socket
@@ -464,12 +401,11 @@ func (s *shared) flush(out *outgoing) {
 // serveStreams routes each connection on its own goroutine, so a slow one holds up no
 // other.
 func (s *shared) serveStreams(pl *publicListener) {
-	defer pl.wg.Done()
 	var pause time.Duration
 	for {
 		conn, err := pl.ln.Accept()
 		if err != nil {
-			if pl.closed() || errors.Is(err, net.ErrClosed) {
+			if errors.Is(err, net.ErrClosed) {
 				return
 			}
 			pause = min(max(2*pause, 5*time.Millisecond), time.Second)
@@ -484,9 +420,7 @@ func (s *shared) serveStreams(pl *publicListener) {
 			pl.camouflage().Stream(conn, nil)
 			continue
 		}
-		pl.wg.Add(1)
 		go func() {
-			defer pl.wg.Done()
 			done := sync.OnceFunc(func() { <-pl.routing })
 			defer done()
 			s.routeStream(pl, conn, done)
@@ -498,10 +432,8 @@ func (s *shared) serveStreams(pl *publicListener) {
 // lets go of the connection's routing slot.
 func (s *shared) routeStream(pl *publicListener, conn net.Conn, waiting func()) {
 	_ = conn.SetReadDeadline(s.now().Add(streamRouteTimeout))
-	stop := context.AfterFunc(pl.ctx, func() { _ = conn.SetReadDeadline(time.Unix(1, 0)) })
 	serves := func(peer transport.Identity) bool { return (*s.routes.Load())[peer.Space] != nil }
 	h, verdict := pl.ln.RouteStream(conn, serves, waiting)
-	stop()
 	var r *route
 	if verdict != transport.StreamUnknown && verdict != transport.StreamBoundClosed {
 		r = (*s.routes.Load())[h.Peer.Space]

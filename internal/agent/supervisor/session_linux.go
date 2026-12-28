@@ -76,7 +76,6 @@ func (sn *session) markReady() {
 	sn.w.ready = true
 	sn.w.readyAt = sn.sup.opts.now()
 	sn.w.mu.Unlock()
-	sn.sup.gate.wake()
 	sn.log.Info("worker ready")
 }
 

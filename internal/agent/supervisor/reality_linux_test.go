@@ -41,7 +41,7 @@ const (
 )
 
 // realityServe is a worker's data plane reduced to its reality listeners
-// behind the supervisor's shared listener, for the links its own map
+// behind the shared listener, for the links its own map
 // lists: it reports every link it accepts and every packet ("probe ..."
 // lines) and answers each packet.
 func realityServe(ctx context.Context, s worker.Session) error {
@@ -78,7 +78,7 @@ func realityServe(ctx context.Context, s worker.Session) error {
 			}
 			say("listeners %d", len(serving))
 		case c := <-s.SharedCounters:
-			say("shared replayed=%d", c.Replayed)
+			sayShared(say, c)
 		}
 	}
 }
@@ -108,8 +108,7 @@ func acceptStreamLinks(ctx context.Context, l transport.Listener, say func(strin
 // target: it records the raw bytes of every connection.
 type realityTarget struct {
 	ln    net.Listener
-	roots *x509.CertPool
-
+	cert  []byte
 	mu    sync.Mutex
 	conns []*bytes.Buffer
 }
@@ -126,15 +125,13 @@ func startRealityTarget(t *testing.T) *realityTarget {
 	if err != nil {
 		t.Fatal(err)
 	}
-	leaf, _ := x509.ParseCertificate(der)
-	tg := &realityTarget{roots: x509.NewCertPool()}
-	tg.roots.AddCert(leaf)
+	tg := &realityTarget{cert: der}
 	if tg.ln, err = net.Listen("tcp", "127.0.0.1:0"); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = tg.ln.Close() })
 	cfg := &tls.Config{MinVersion: tls.VersionTLS13, NextProtos: []string{"h2", "http/1.1"},
-		Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key, Leaf: leaf}}}
+		Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}}
 	go func() {
 		for {
 			c, err := tg.ln.Accept()
@@ -155,6 +152,16 @@ func startRealityTarget(t *testing.T) *realityTarget {
 		}
 	}()
 	return tg
+}
+
+// trusted has the gate trust the target's certificate.
+func (tg *realityTarget) trusted(t *testing.T) map[string]json.RawMessage {
+	t.Helper()
+	b, err := json.Marshal(tg.cert)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return map[string]json.RawMessage{optionRoots: b}
 }
 
 type recordingConn struct {
@@ -282,7 +289,7 @@ func newRealityDialer() dialer {
 // TP-201's acceptance: two spaces on one server behind one reality
 // listener. The short id selects the space, and the connection goes to
 // that space's worker, which completes REALITY's handshake in its sandbox
-// (with the target's records the supervisor learned) and carries packets
+// (with the target's records the gate learned) and carries packets
 // both ways. A wrong short id and a replay are spliced to the target, raw
 // and whole, and reach no worker.
 func TestRealitySpacesShareAListener(t *testing.T) {
@@ -300,14 +307,14 @@ func TestRealitySpacesShareAListener(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	reg, err := transport.NewRegistry(reality.New(reality.Options{TrustTargetRoots: tg.roots}))
+	reg, err := transport.NewRegistry(reality.New(reality.Options{}))
 	if err != nil {
 		t.Fatal(err)
 	}
 	a1, a2, b1 := newRealityDialer(), newRealityDialer(), newRealityDialer()
 	spA, spB := realitySpace(t, reg, a1, a2), realitySpace(t, reg, b1)
 	o := options([]string{envReality + "=1"})
-	o.Transports = reg
+	o.Transports, o.TransportOptions = reg, tg.trusted(t)
 	o.CountersInterval = 200 * time.Millisecond
 	s, err := supervisor.New(o)
 	if err != nil {
@@ -422,10 +429,8 @@ func TestRealitySpacesShareAListener(t *testing.T) {
 		if ls := s.Listeners(); len(ls) != 1 || ls[0].Unauthenticated != 1 || ls[0].Routed != 4 {
 			return fmt.Errorf("listeners %+v", ls)
 		}
-		for _, w := range s.Workers() {
-			if w.Space == spA.ID && w.Shared.Replayed != 1 {
-				return fmt.Errorf("space A %+v", w.Shared)
-			}
+		if c := sharedOf(s, spA.ID); c.Replayed != 1 {
+			return fmt.Errorf("space A %+v", c)
 		}
 		return nil
 	})

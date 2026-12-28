@@ -12,7 +12,6 @@ import (
 	"maps"
 	"net"
 	"net/netip"
-	"reflect"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -32,8 +31,8 @@ const (
 )
 
 // fakeWorker is a worker in this process: its "sockets" queue what the
-// supervisor forwards for a udp Listener (ListenForwarded) and send its
-// replies back through the supervisor, as the real data socket does.
+// gate forwards for a udp Listener (ListenForwarded) and send its
+// replies back through the gate, as the real data socket does.
 type fakeWorker struct {
 	s     *shared
 	space transport.SpaceID
@@ -42,17 +41,7 @@ type fakeWorker struct {
 	got   atomic.Int64
 	// streams gets the connections handed over, rebuilt from the passed
 	// descriptor as the real worker does.
-	streams chan handedStream
-	// onListeners, if set, is called with each Listeners message sent.
-	onListeners func([]ipc.Listener)
-	// acks, once set (acking), is the sockets the worker answers each
-	// Listeners message as, and known what it answered with last: like the
-	// real worker, it closes a connection naming a listener it doesn't
-	// know, and counts it in unknownStreams.
-	acks           *workerSockets
-	known          atomic.Pointer[map[uint32]bool]
-	unknownStreams atomic.Int64
-
+	streams   chan handedStream
 	closeOnce sync.Once
 	done      chan struct{}
 
@@ -105,6 +94,7 @@ type handedStream struct {
 	consumed   []byte
 	target     net.Conn // nil unless the router handed one over
 	targetRead []byte
+	learned    []byte
 }
 
 func newFakeWorker(s *shared, space transport.SpaceID) *fakeWorker {
@@ -115,14 +105,6 @@ func newFakeWorker(s *shared, space transport.SpaceID) *fakeWorker {
 }
 
 func (w *fakeWorker) sockets() *workerSockets { return &workerSockets{data: w, control: w} }
-
-// acking makes the worker answer each Listeners message, as the sockets
-// it returns.
-func (w *fakeWorker) acking() *workerSockets {
-	w.acks = w.sockets()
-	w.known.Store(&map[uint32]bool{})
-	return w.acks
-}
 
 func (w *fakeWorker) TrySendDatagrams(m *ipc.Datagrams) error {
 	if w.full.Load() {
@@ -136,40 +118,15 @@ func (w *fakeWorker) TrySendDatagrams(m *ipc.Datagrams) error {
 }
 
 func (w *fakeWorker) TrySend(m ipc.Message) error {
-	if m.Kind == ipc.KindListeners {
-		ls, err := ipc.DecodeListeners(m)
-		if err == nil && w.onListeners != nil {
-			w.onListeners(ls)
-		}
-		if err == nil && w.acks != nil {
-			known := map[uint32]bool{}
-			ids := make([]uint32, 0, len(ls))
-			for _, l := range ls {
-				known[l.ID] = true
-				ids = append(ids, l.ID)
-			}
-			w.known.Store(&known)
-			err = w.s.setKnown(w.acks, ids)
-		}
-		return err
-	}
 	st, f, tf, err := ipc.DecodeStream(m)
 	if err != nil {
 		return err
-	}
-	if known := w.known.Load(); known != nil && !(*known)[st.Listener] {
-		w.unknownStreams.Add(1)
-		_ = f.Close()
-		if tf != nil {
-			_ = tf.Close()
-		}
-		return nil
 	}
 	conn, err := net.FileConn(f) // a descriptor of its own, as SCM_RIGHTS gives
 	if err != nil {
 		return err
 	}
-	hs := handedStream{listener: st.Listener, conn: conn, consumed: bytes.Clone(st.Consumed), targetRead: bytes.Clone(st.TargetRead)}
+	hs := handedStream{listener: st.Listener, conn: conn, consumed: bytes.Clone(st.Consumed), targetRead: bytes.Clone(st.TargetRead), learned: st.Learned}
 	if tf != nil {
 		if hs.target, err = net.FileConn(tf); err != nil {
 			return err
@@ -214,16 +171,7 @@ func (w *fakeWorker) Close() error {
 
 func (w *fakeWorker) LocalAddr() net.Addr { return &net.UDPAddr{} }
 
-// openAndServe opens ls and serves what it opened, as SetListeners does
-// without telling the workers: it waits for them only answerTimeout, zero
-// unless a test sets it.
-func (s *shared) openAndServe(ctx context.Context, ls []Listener) (bool, error) {
-	opened, changed, err := s.openListeners(ctx, ls)
-	s.serveOpened(opened)
-	return changed, err
-}
-
-func newTestShared(t *testing.T, fair FairShare, transports ...transport.Transport) *shared {
+func newTestShared(t *testing.T, transports ...transport.Transport) *shared {
 	t.Helper()
 	if len(transports) == 0 {
 		transports = []transport.Transport{udp.New(udp.Options{})}
@@ -232,9 +180,42 @@ func newTestShared(t *testing.T, fair FairShare, transports ...transport.Transpo
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := newShared(reg, fair, slog.New(slog.DiscardHandler), time.Now)
-	t.Cleanup(s.close)
+	s := newShared(reg, slog.New(slog.DiscardHandler), time.Now)
+	t.Cleanup(s.closeSockets)
 	return s
+}
+
+// closeSockets is what the end of the gate's process does.
+func (s *shared) closeSockets() {
+	for _, pl := range *s.byID.Load() {
+		if pl.udp != nil {
+			_ = pl.udp.Close()
+		} else {
+			_ = pl.ln.Close()
+		}
+	}
+}
+
+// listen serves on a socket of address, and returns the listener and where it is bound.
+func listen(t *testing.T, s *shared, name, address string) (*publicListener, string) {
+	t.Helper()
+	l := Listener{ID: uint32(len(*s.byID.Load()) + 1), Transport: name}
+	so := Socket{Listen: func() (net.Listener, error) { return net.Listen("tcp", address) }}
+	if name == udp.Name {
+		pc, err := net.ListenPacket("udp", address)
+		if err != nil {
+			t.Fatal(err)
+		}
+		so = Socket{Packets: pc.(*net.UDPConn)}
+	}
+	if err := s.serve(l, so); err != nil {
+		t.Fatal(err)
+	}
+	pl := (*s.byID.Load())[l.ID]
+	if pl.udp != nil {
+		return pl, pl.udp.LocalAddr().String()
+	}
+	return pl, pl.ln.Addr().String()
 }
 
 // publicUDP is an open udp listener, and its camouflage.
@@ -254,7 +235,7 @@ func (p *publicUDP) Datagram(b []byte, from net.Addr) {
 	p.Recorder.Datagram(b, from)
 }
 
-// passed returns once the supervisor is done with what was sent to p so far:
+// passed returns once the gate is done with what was sent to p so far:
 // it takes datagrams in order, in batches, and a marker sent once an earlier one
 // was turned away is in a later batch than what came before that.
 func (p *publicUDP) passed(t *testing.T) {
@@ -279,15 +260,9 @@ func (p *publicUDP) passed(t *testing.T) {
 func listenUDP(t *testing.T, s *shared) *publicUDP {
 	t.Helper()
 	p := &publicUDP{markers: make(chan string, 1)}
-	if _, err := s.openAndServe(context.Background(), []Listener{{Transport: udp.Name, Address: "127.0.0.1:0", Camouflage: p}}); err != nil {
-		t.Fatal(err)
-	}
-	for _, pl := range *s.byID.Load() {
-		p.address = pl.udp.LocalAddr().String()
-		return p
-	}
-	t.Fatal("no listener")
-	return nil
+	s.camouflage = p
+	_, p.address = listen(t, s, udp.Name, "127.0.0.1:0")
+	return p
 }
 
 func randomSpace() transport.SpaceID {
@@ -356,7 +331,7 @@ func read(t *testing.T, l transport.Link) string {
 // space's links, each link's space is the one its table was listed under
 // (not what the entry said), and replies reach the dialers.
 func TestWorkersGetOnlyTheirOwnLinks(t *testing.T) {
-	s := newTestShared(t, nil)
+	s := newTestShared(t)
 	public := listenUDP(t, s)
 	spaceA, spaceB := randomSpace(), randomSpace()
 	a, b := transporttest.SymmetricPeer(), transporttest.SymmetricPeer()
@@ -412,7 +387,7 @@ func TestWorkersGetOnlyTheirOwnLinks(t *testing.T) {
 			t.Errorf("space %s: %+v", space, c)
 		}
 	}
-	if li := s.infos(); len(li) != 1 || li[0].Routed != 2 || li[0].Unauthenticated != 1 {
+	if li := s.counts(); len(li) != 1 || li[0].Routed != 2 || li[0].Unauthenticated != 1 {
 		t.Errorf("listener: %+v", li)
 	}
 }
@@ -420,7 +395,7 @@ func TestWorkersGetOnlyTheirOwnLinks(t *testing.T) {
 // Nothing that fails authentication is forwarded: unknown credentials,
 // forgeries, junk, and a space with no map entry for the transport.
 func TestBadCredentialsNeverReachAWorker(t *testing.T) {
-	s := newTestShared(t, nil)
+	s := newTestShared(t)
 	public := listenUDP(t, s)
 	space := randomSpace()
 	good := transporttest.SymmetricPeer()
@@ -492,7 +467,7 @@ func TestBadCredentialsNeverReachAWorker(t *testing.T) {
 // A stuck worker (its socket full) loses its own space's datagrams, and the
 // other space's flow on the same public socket goes on.
 func TestAStuckWorkerStallsOnlyItsSpace(t *testing.T) {
-	s := newTestShared(t, nil)
+	s := newTestShared(t)
 	public := listenUDP(t, s)
 	stuck, live := randomSpace(), randomSpace()
 	ps, pl := transporttest.SymmetricPeer(), transporttest.SymmetricPeer()
@@ -556,108 +531,11 @@ func TestAStuckWorkerStallsOnlyItsSpace(t *testing.T) {
 	}
 }
 
-type meter struct {
-	mu      sync.Mutex
-	allow   bool
-	charged map[transport.SpaceID]int
-}
-
-func (m *meter) Allow(transport.SpaceID, int) bool {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.allow
-}
-
-func (m *meter) Charge(space transport.SpaceID, n int) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.charged[space] += n
-}
-
-func (m *meter) of(space transport.SpaceID) int {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.charged[space]
-}
-
-func (m *meter) set(allow bool) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.allow = allow
-}
-
-// A space's fair share is charged only for what its worker's socket took
-// and what it sent; datagrams it refuses never reach the worker, and
-// unauthenticated ones and a full socket cost nothing.
-func TestFairShareChargedAfterTheWorkerAccepts(t *testing.T) {
-	m := &meter{allow: true, charged: map[transport.SpaceID]int{}}
-	s := newTestShared(t, m)
-	public := listenUDP(t, s)
-	space := randomSpace()
-	p := transporttest.SymmetricPeer()
-	s.setSpaces(map[transport.SpaceID]map[string][]transport.PeerLink{space: {udp.Name: {p.PeerLink}}})
-	w := newFakeWorker(s, space)
-	s.attach(space, w.sockets())
-	l := serve(t, w, p.PeerLink)
-	d := dial(t, public.address, p)
-
-	if err := d.WritePacket(make([]byte, 1000)); err != nil {
-		t.Fatal(err)
-	}
-	link, _ := acceptLink(t, l)
-	read(t, link)
-	if got := m.of(space); got != 1000+udp.Overhead {
-		t.Fatalf("charged %d after one datagram, want %d", got, 1000+udp.Overhead)
-	}
-	if err := link.WritePacket(make([]byte, 500)); err != nil {
-		t.Fatal(err)
-	}
-	read(t, d)
-	if got := m.of(space); got != 1500+2*udp.Overhead {
-		t.Fatalf("charged %d after the reply, want %d", got, 1500+2*udp.Overhead)
-	}
-	if err := dial(t, public.address, transporttest.SymmetricPeer()).WritePacket(make([]byte, 1000)); err != nil {
-		t.Fatal(err)
-	}
-	w.full.Store(true)
-	if err := d.WritePacket(make([]byte, 1000)); err != nil {
-		t.Fatal(err)
-	}
-	if public.passed(t); s.counters(space).WorkerFull != 1 {
-		t.Fatalf("waiting for the full socket's drop: %+v", s.counters(space))
-	}
-	w.full.Store(false)
-	m.set(false)
-	if err := d.WritePacket(make([]byte, 1000)); err != nil {
-		t.Fatal(err)
-	}
-	if public.passed(t); s.counters(space).OverShare != 1 {
-		t.Fatalf("waiting for the refusal: %+v", s.counters(space))
-	}
-	// A refused datagram from a new address leaves no address to answer.
-	remotes := len((*s.routes.Load())[space].remotesForTest())
-	if err := dial(t, public.address, p).WritePacket(make([]byte, 1000)); err != nil {
-		t.Fatal(err)
-	}
-	if public.passed(t); s.counters(space).OverShare != 2 {
-		t.Fatalf("waiting for the second refusal: %+v", s.counters(space))
-	}
-	if n := len((*s.routes.Load())[space].remotesForTest()); n != remotes {
-		t.Fatalf("%d addresses to answer after a refused datagram, want %d", n, remotes)
-	}
-	if got := m.of(space); got != 1500+2*udp.Overhead {
-		t.Fatalf("charged %d, want only what went through", got)
-	}
-	if got := w.got.Load(); got != 1 {
-		t.Fatalf("the worker was forwarded %d datagrams, want 1", got)
-	}
-}
-
 // Datagrams of two spaces that arrive together, even from one address, each
 // reach their own space's worker only, in order, and what is nobody's among them
 // neither.
 func TestABatchIsSplitBySpace(t *testing.T) {
-	s := newTestShared(t, nil)
+	s := newTestShared(t)
 	public := listenUDP(t, s)
 	capture, err := net.ListenPacket("udp", "127.0.0.1:0")
 	if err != nil {
@@ -733,7 +611,7 @@ func TestABatchIsSplitBySpace(t *testing.T) {
 
 // A worker that goes while a batch for it is being gathered takes the batch with it.
 func TestAWorkerGoneWithABatchInFlight(t *testing.T) {
-	s := newTestShared(t, nil)
+	s := newTestShared(t)
 	space := randomSpace()
 	s.setSpaces(map[transport.SpaceID]map[string][]transport.PeerLink{space: {udp.Name: {transporttest.SymmetricPeer().PeerLink}}})
 	w := newFakeWorker(s, space)
@@ -758,7 +636,7 @@ func TestAWorkerGoneWithABatchInFlight(t *testing.T) {
 // through a listener that isn't there, never leaves the public socket; a
 // reply to its own dialer does.
 func TestWorkersOnlyAnswer(t *testing.T) {
-	s := newTestShared(t, nil)
+	s := newTestShared(t)
 	public := listenUDP(t, s)
 	space, other := randomSpace(), randomSpace()
 	p, q := transporttest.SymmetricPeer(), transporttest.SymmetricPeer()
@@ -829,7 +707,7 @@ func TestWorkersOnlyAnswer(t *testing.T) {
 	}
 }
 
-// answeringWorker answers every datagram before the supervisor's hand-off
+// answeringWorker answers every datagram before the gate's hand-off
 // returns, as a worker process can.
 type answeringWorker struct {
 	*fakeWorker
@@ -842,10 +720,10 @@ func (w answeringWorker) TrySendDatagrams(m *ipc.Datagrams) error {
 	return w.fakeWorker.TrySendDatagrams(m)
 }
 
-// The worker is another process: its answer can reach the supervisor
+// The worker is another process: its answer can reach the gate
 // before forwarding the question has returned, and still goes out.
 func TestAnAnswerMayBeatTheHandOff(t *testing.T) {
-	s := newTestShared(t, nil)
+	s := newTestShared(t)
 	public := listenUDP(t, s)
 	space := randomSpace()
 	p := transporttest.SymmetricPeer()
@@ -864,11 +742,10 @@ func TestAnAnswerMayBeatTheHandOff(t *testing.T) {
 }
 
 // A replay of a link's genuine datagram, from anywhere, is dropped before
-// it reaches the worker, costs its space nothing and gives the worker no
+// it reaches the worker and gives the worker no
 // new address to send to.
 func TestReplaysCostNothing(t *testing.T) {
-	m := &meter{allow: true, charged: map[transport.SpaceID]int{}}
-	s := newTestShared(t, m)
+	s := newTestShared(t)
 	public := listenUDP(t, s)
 	space := randomSpace()
 	p := transporttest.SymmetricPeer()
@@ -907,24 +784,23 @@ func TestReplaysCostNothing(t *testing.T) {
 	if public.passed(t); s.counters(space).Replayed != 2 {
 		t.Fatalf("waiting for the replays counted: %+v", s.counters(space))
 	}
-	if w.got.Load() != 1 || m.of(space) != n {
-		t.Fatalf("forwarded %d, charged %d: want the first only", w.got.Load(), m.of(space))
+	if w.got.Load() != 1 {
+		t.Fatalf("forwarded %d, want the first only", w.got.Load())
 	}
 	if remotes := (*s.routes.Load())[space].remotesForTest(); len(remotes) != 1 {
 		t.Fatalf("remembered %v, want the first sender only", remotes)
 	}
-	listener := s.ipcListeners(space)[0].ID
 	for _, c := range senders[1:] {
-		s.reply(space, ipc.DatagramHeader{Listener: listener, Remote: netip.MustParseAddrPort(c.LocalAddr().String())}, [][]byte{[]byte("x")})
+		s.reply(space, ipc.DatagramHeader{Listener: 1, Remote: netip.MustParseAddrPort(c.LocalAddr().String())}, [][]byte{[]byte("x")})
 	}
 	if c := s.counters(space); c.RepliesNotAllowed != 2 {
 		t.Fatalf("replies to the replayers: %+v", c)
 	}
 }
 
-// A supervisor restart, which starts the transport's router afresh while
+// A restart of the gate, which starts the transport's router afresh while
 // a tap's capture is still fresh, doesn't let the capture through: replayed
-// to the new supervisor it reaches no worker, costs its space nothing and
+// to the new gate it reaches no worker and
 // gives the worker no address to answer, while the dialer, sending on with
 // the same sender, is forwarded at once (TP-069).
 func TestReplaysAfterARestartCostNothing(t *testing.T) {
@@ -932,14 +808,13 @@ func TestReplaysAfterARestartCostNothing(t *testing.T) {
 	now := func() time.Time { return time.Now().Add(time.Duration(ahead.Load())) }
 	p := transporttest.SymmetricPeer()
 	space := randomSpace()
-	start := func() (*shared, *meter, *fakeWorker, *publicUDP) {
-		m := &meter{allow: true, charged: map[transport.SpaceID]int{}}
-		s := newTestShared(t, m, udp.New(udp.Options{Now: now}))
+	start := func() (*shared, *fakeWorker, *publicUDP) {
+		s := newTestShared(t, udp.New(udp.Options{Now: now}))
 		public := listenUDP(t, s)
 		s.setSpaces(map[transport.SpaceID]map[string][]transport.PeerLink{space: {udp.Name: {p.PeerLink}}})
 		w := newFakeWorker(s, space)
 		s.attach(space, w.sockets())
-		return s, m, w, public
+		return s, w, public
 	}
 
 	// The dialer sends through a passive tap, which keeps a copy.
@@ -979,28 +854,27 @@ func TestReplaysAfterARestartCostNothing(t *testing.T) {
 		return c
 	}
 
-	first, _, w, public := start()
+	first, w, public := start()
 	genuine := captureNext()
 	send(public.address, genuine)
 	if public.passed(t); w.got.Load() != 1 {
 		t.Fatalf("waiting for the genuine datagram forwarded: %+v", first.counters(space))
 	}
-	first.close()
+	first.closeSockets()
 
 	ahead.Store(int64(time.Second)) // the restart ends in a later second than the capture
-	s, m, w, public := start()
+	s, w, public := start()
 	replayer := send(public.address, genuine)
 	if public.passed(t); s.counters(space).Stale != 1 {
 		t.Fatalf("waiting for the replay counted: %+v", s.counters(space))
 	}
-	if w.got.Load() != 0 || m.of(space) != 0 {
-		t.Fatalf("forwarded %d, charged %d: want nothing", w.got.Load(), m.of(space))
+	if w.got.Load() != 0 {
+		t.Fatalf("forwarded %d, want nothing", w.got.Load())
 	}
 	if remotes := (*s.routes.Load())[space].remotesForTest(); len(remotes) != 0 {
 		t.Fatalf("remembered %v, want no address", remotes)
 	}
-	listener := s.ipcListeners(space)[0].ID
-	s.reply(space, ipc.DatagramHeader{Listener: listener, Remote: netip.MustParseAddrPort(replayer.LocalAddr().String())}, [][]byte{[]byte("x")})
+	s.reply(space, ipc.DatagramHeader{Listener: 1, Remote: netip.MustParseAddrPort(replayer.LocalAddr().String())}, [][]byte{[]byte("x")})
 	if c := s.counters(space); c.RepliesNotAllowed != 1 || c.Replies != 0 {
 		t.Fatalf("a reply to the replayer: %+v", c)
 	}
@@ -1093,7 +967,7 @@ func (lr *linkRemotes) entriesForTest() []replyKey {
 // (each a fresh, authenticated sender) doesn't hold up another space's
 // traffic on the same socket; the churn stays within its own link's cap.
 func TestASourceFloodStallsNoOtherSpace(t *testing.T) {
-	s := newTestShared(t, nil)
+	s := newTestShared(t)
 	public := listenUDP(t, s)
 	noisy, calm := randomSpace(), randomSpace()
 	pn, pc := transporttest.SymmetricPeer(), transporttest.SymmetricPeer()
@@ -1210,7 +1084,7 @@ func TestASourceFloodStallsNoOtherSpace(t *testing.T) {
 // dropped and counted, and flow again once the next incarnation attaches;
 // a detached incarnation never gets more.
 func TestRoutesFollowTheCurrentIncarnation(t *testing.T) {
-	s := newTestShared(t, nil)
+	s := newTestShared(t)
 	public := listenUDP(t, s)
 	space := randomSpace()
 	p := transporttest.SymmetricPeer()
@@ -1255,14 +1129,13 @@ func TestRoutesFollowTheCurrentIncarnation(t *testing.T) {
 	}
 }
 
-func TestDropExpiredDoesntWaitForAListenerChange(t *testing.T) {
+func TestExpiredLinksGo(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		reg, err := transport.NewRegistry(udp.New(udp.Options{}))
 		if err != nil {
 			t.Fatal(err)
 		}
-		s := newShared(reg, nil, slog.New(slog.DiscardHandler), time.Now)
-		defer s.close()
+		s := newShared(reg, slog.New(slog.DiscardHandler), time.Now)
 		previous := transporttest.SymmetricPeer().PeerLink
 		previous.Until = time.Now().Add(time.Hour)
 		s.setSpaces(map[transport.SpaceID]map[string][]transport.PeerLink{{1}: {udp.Name: {transporttest.SymmetricPeer().PeerLink, previous}}})
@@ -1275,9 +1148,6 @@ func TestDropExpiredDoesntWaitForAListenerChange(t *testing.T) {
 			t.Fatalf("%d links before the end, want 2", n)
 		}
 		bubble.Pass(time.Hour)
-		s.mu.Lock() // as openListeners holds it while it checks a target
-		s.dropExpired()
-		s.mu.Unlock()
 		s.dropExpired()
 		if n := left(); n != 1 {
 			t.Fatalf("%d links after the end, want 1", n)
@@ -1288,7 +1158,7 @@ func TestDropExpiredDoesntWaitForAListenerChange(t *testing.T) {
 // One secret listed by two spaces is nobody's: both entries are dropped and
 // reported, rather than one space guessed.
 func TestASecretTwoSpacesShareIsRefused(t *testing.T) {
-	s := newTestShared(t, nil)
+	s := newTestShared(t)
 	public := listenUDP(t, s)
 	a, b := randomSpace(), randomSpace()
 	p := transporttest.SymmetricPeer()
@@ -1303,41 +1173,15 @@ func TestASecretTwoSpacesShareIsRefused(t *testing.T) {
 	if wa.got.Load()+wb.got.Load() != 0 {
 		t.Fatal("a shared secret was routed")
 	}
-	rejected := s.infos()[0].Rejected
-	if len(rejected) != 2 || rejected[0].Peer.Space == rejected[1].Peer.Space {
-		t.Fatalf("rejected %v, want both spaces' entries", rejected)
+	if n := s.counts()[0].Refused; n != 2 {
+		t.Fatalf("%d links refused, want both spaces' entries", n)
 	}
 }
 
-func TestSetListenersKeepsWhatStays(t *testing.T) {
-	s := newTestShared(t, nil)
-	keep := Listener{Transport: udp.Name, Address: "127.0.0.1:0"}
-	if _, err := s.openAndServe(context.Background(), []Listener{keep}); err != nil {
-		t.Fatal(err)
-	}
-	first := s.ipcListeners(transport.SpaceID{})
-	if changed, err := s.openAndServe(context.Background(), []Listener{keep}); err != nil || changed {
-		t.Fatalf("the same set: changed %v, %v", changed, err)
-	}
-	if again := s.ipcListeners(transport.SpaceID{}); len(again) != 1 || !reflect.DeepEqual(again, first) {
-		t.Fatalf("listeners %v, then %v", first, again)
-	}
-	changed, err := s.openAndServe(context.Background(), []Listener{keep, {Transport: "carrier-pigeon", Address: "127.0.0.1:0"}})
-	if err == nil || changed {
-		t.Fatalf("an unknown transport: changed %v, %v", changed, err)
-	}
-	if _, err := s.openAndServe(context.Background(), []Listener{keep, keep}); err == nil {
-		t.Fatal("a listener listed twice")
-	}
-	if changed, err := s.openAndServe(context.Background(), nil); err != nil || !changed || len(s.ipcListeners(transport.SpaceID{})) != 0 {
-		t.Fatalf("no listeners: changed %v, %v, %v", changed, err, s.ipcListeners(transport.SpaceID{}))
-	}
-}
-
-// Behind the supervisor's shared listener, udp passes the conformance
+// Behind the gate, udp passes the conformance
 // suite: every space's links reach the one in-process worker serving them
 // all, and its replies leave through the public socket.
-func TestConformanceBehindTheSupervisor(t *testing.T) {
+func TestConformanceBehindTheGate(t *testing.T) {
 	tr := udp.New(udp.Options{})
 	transporttest.Run(t, transporttest.Harness{
 		Listen: func(t *testing.T, address string, peers transport.Peers, camouflage transport.Camouflage) (transport.Listener, transporttest.Endpoint) {
@@ -1345,10 +1189,9 @@ func TestConformanceBehindTheSupervisor(t *testing.T) {
 				address = "127.0.0.1:0"
 			}
 			reg, _ := transport.NewRegistry(tr)
-			s := newShared(reg, nil, slog.New(slog.DiscardHandler), time.Now)
-			if _, err := s.openAndServe(context.Background(), []Listener{{Transport: udp.Name, Address: address, Camouflage: camouflage}}); err != nil {
-				t.Fatal(err)
-			}
+			s := newShared(reg, slog.New(slog.DiscardHandler), time.Now)
+			s.camouflage = camouflage
+			_, public := listen(t, s, udp.Name, address)
 			w := newFakeWorker(s, transport.SpaceID{})
 			// The suite's peers each have a space of their own; the one
 			// worker serves them all, and follows the table's changes.
@@ -1361,7 +1204,7 @@ func TestConformanceBehindTheSupervisor(t *testing.T) {
 					}
 					bySpace[pl.Peer.Space][udp.Name] = append(bySpace[pl.Peer.Space][udp.Name], pl)
 				}
-				// As the supervisor does: a new space's worker is attached
+				// As the node does: a new space's worker is attached
 				// before its links authenticate; the others keep theirs.
 				first := maps.Clone(prev)
 				for space := range bySpace {
@@ -1379,7 +1222,7 @@ func TestConformanceBehindTheSupervisor(t *testing.T) {
 			links, changed := peers.Snapshot()
 			follow(links)
 			// The worker's table changes last, so what the suite sees of a
-			// change there says the supervisor has it too.
+			// change there says the gate has it too.
 			own := transport.NewPeerTable(links...)
 			go func() {
 				for {
@@ -1397,10 +1240,6 @@ func TestConformanceBehindTheSupervisor(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			var public string
-			for _, pl := range *s.byID.Load() {
-				public = pl.udp.LocalAddr().String()
-			}
 			return l, transporttest.Endpoint{Address: public}
 		},
 		Dialer: tr.Dialer(),
@@ -1416,7 +1255,7 @@ type closingWorker struct {
 
 func (c *closingWorker) Close() error {
 	_ = c.fakeWorker.Close()
-	c.s.close()
+	c.s.closeSockets()
 	return nil
 }
 
@@ -1433,13 +1272,6 @@ type lineTransport struct {
 	target string
 	camo   transport.Camouflage
 	waited chan struct{}
-	// hold, if set, is called before each listener opens, with its
-	// configured address; bound, if set, gets each listener's bound
-	// address once open.
-	hold  func(address string)
-	bound chan<- string
-	// accepting, if set, is called as a listener is first served.
-	accepting func()
 }
 
 func (lineTransport) Name() string                   { return "line" }
@@ -1449,25 +1281,19 @@ func (lineTransport) DefaultTiming() transport.Timing {
 	return transport.Timing{IdleCheckMin: transport.MinIdleCheck, IdleCheckMax: transport.MinIdleCheck}
 }
 func (lineTransport) Configure(json.RawMessage) error                  { return nil }
+func (lineTransport) Target([]byte) (netip.AddrPort, error)            { return netip.AddrPort{}, nil }
 func (lineTransport) Network() string                                  { return "tcp" }
 func (lineTransport) CheckEndpoint(string, transport.DialConfig) error { return nil }
 func (lineTransport) CheckInbound(transport.PeerLink) error            { return nil }
 func (lineTransport) Listen(context.Context, transport.ListenConfig, transport.Admission) (transport.Listener, error) {
 	return nil, errors.ErrUnsupported
 }
-func (lt lineTransport) ListenStream(ctx context.Context, cfg transport.ListenConfig, r transport.StreamRouter) (transport.StreamListener, error) {
+func (lt lineTransport) ListenStream(_ context.Context, _ []byte, listen func() (net.Listener, error), r transport.StreamRouter) (transport.StreamListener, error) {
 	lr, ok := r.(lineRouter)
 	if !ok {
 		return nil, fmt.Errorf("a %T", r)
 	}
-	if lt.hold != nil {
-		lt.hold(cfg.Address)
-	}
-	var lc net.ListenConfig
-	ln, err := lc.Listen(ctx, "tcp", cfg.Address)
-	if err == nil && lt.bound != nil {
-		lt.bound <- ln.Addr().String()
-	}
+	ln, err := listen()
 	return lineListener{Listener: ln, lt: lt, peers: lr.peers}, err
 }
 func (lineTransport) Handoff(string, []byte, transport.Admission) (transport.HandoffListener, error) {
@@ -1487,14 +1313,6 @@ type lineListener struct {
 	peers transport.Peers
 }
 
-func (l lineListener) Accept() (net.Conn, error) {
-	if l.lt.accepting != nil {
-		l.lt.accepting()
-	}
-	return l.Listener.Accept()
-}
-
-func (lineListener) HandoffSettings() []byte { return []byte("line settings") }
 func (l lineListener) Camouflage() transport.Camouflage {
 	if l.lt.camo == nil {
 		return transport.Drop{}
@@ -1526,7 +1344,7 @@ func (l lineListener) RouteStream(conn net.Conn, serves func(transport.Identity)
 			l.Camouflage().Stream(conn, line)
 			return transport.StreamHandoff{Peer: pl.Peer}, transport.StreamUnserved
 		}
-		h := transport.StreamHandoff{Peer: pl.Peer, Conn: conn, Consumed: line}
+		h := transport.StreamHandoff{Peer: pl.Peer, Conn: conn, Consumed: line, Learned: []byte("learned")}
 		if l.lt.target != "" {
 			var err error
 			if h.Target, err = net.Dial("tcp", l.lt.target); err != nil {
@@ -1551,18 +1369,16 @@ func (c streamCamouflage) Stream(conn net.Conn, consumed []byte) {
 	c.got <- consumed
 }
 
-// lineAddress is the shared's one listener's address.
-func lineAddress(s *shared) string {
-	for _, pl := range *s.byID.Load() {
-		return pl.ln.Addr().String()
+// routed returns once every connection pl accepted so far is.
+func (pl *publicListener) settled() {
+	for range cap(pl.routing) {
+		pl.routing <- struct{}{}
 	}
-	return ""
 }
 
 // A stream connection goes, descriptor and consumed bytes, to its space's
 // worker, which talks to the dialer on it, with the target connection its
-// router opened (descriptor and what it read) and the listener's handoff
-// settings; an unauthenticated one goes whole to the listener's
+// router opened (descriptor and what it read) and what the listener learned; an unauthenticated one goes whole to the listener's
 // camouflage.
 func TestStreamsAreHandedOver(t *testing.T) {
 	target, err := net.Listen("tcp", "127.0.0.1:0")
@@ -1571,11 +1387,8 @@ func TestStreamsAreHandedOver(t *testing.T) {
 	}
 	defer func() { _ = target.Close() }()
 	camo := streamCamouflage{got: make(chan []byte, 4)}
-	s := newTestShared(t, nil, lineTransport{target: target.Addr().String(), camo: camo})
-	if _, err := s.openAndServe(context.Background(), []Listener{{Transport: "line", Address: "127.0.0.1:0"}}); err != nil {
-		t.Fatal(err)
-	}
-	address := lineAddress(s)
+	s := newTestShared(t, lineTransport{target: target.Addr().String(), camo: camo})
+	pl, address := listen(t, s, "line", "127.0.0.1:0")
 	a, b := randomSpace(), randomSpace()
 	s.setSpaces(map[transport.SpaceID]map[string][]transport.PeerLink{
 		a: {"line": {{Peer: transport.Identity{Node: transport.NodeID{1}}, Verifier: []byte("alpha")}}},
@@ -1602,12 +1415,8 @@ func TestStreamsAreHandedOver(t *testing.T) {
 		t.Fatal("no handoff")
 	}
 	defer func() { _ = hs.conn.Close() }()
-	listeners := s.ipcListeners(b)
-	if string(hs.consumed) != "bravo\n" || hs.listener != listeners[0].ID {
-		t.Fatalf("handed over listener %d with %q", hs.listener, hs.consumed)
-	}
-	if got := string(listeners[0].Handoff); got != "line settings" {
-		t.Fatalf("the workers are told handoff settings %q", got)
+	if string(hs.consumed) != "bravo\n" || hs.listener != pl.ID || string(hs.learned) != "learned" {
+		t.Fatalf("handed over listener %d with %q, learned %q", hs.listener, hs.consumed, hs.learned)
 	}
 	if hs.target == nil || string(hs.targetRead) != "early" {
 		t.Fatalf("handed over target %v with %q read", hs.target, hs.targetRead)
@@ -1657,7 +1466,7 @@ func TestStreamsAreHandedOver(t *testing.T) {
 	case <-time.After(wait):
 		t.Fatal("the probe never reached the camouflage")
 	}
-	s.close() // which ends every connection's routing first
+	pl.settled()
 	if len(wa.streams)+len(wb.streams) != 0 {
 		t.Fatal("a probe reached a worker")
 	}
@@ -1666,100 +1475,13 @@ func TestStreamsAreHandedOver(t *testing.T) {
 	}
 }
 
-// A stream listener's handoff settings (reality's private key and
-// target) go only to the workers of spaces whose inbound table has links
-// of its transport, and a space that gains or loses such links is
-// reported, for its worker's Listeners to be sent again. Every listener
-// is described with the address it is bound to.
-func TestAStreamListenersSettingsGoOnlyToSpacesWithItsLinks(t *testing.T) {
-	s := newTestShared(t, nil, lineTransport{}, udp.New(udp.Options{}))
-	if _, err := s.openAndServe(context.Background(), []Listener{{Transport: "line", Address: "127.0.0.1:0"}, {Transport: udp.Name, Address: "127.0.0.1:0"}}); err != nil {
-		t.Fatal(err)
-	}
-	a, b := randomSpace(), randomSpace()
-	line := transport.PeerLink{Peer: transport.Identity{Node: transport.NodeID{1}}, Verifier: []byte("alpha")}
-	p := transporttest.SymmetricPeer()
-	if changed := s.setSpaces(map[transport.SpaceID]map[string][]transport.PeerLink{a: {"line": {line}}, b: {udp.Name: {p.PeerLink}}}); len(changed) != 0 {
-		t.Fatalf("new spaces reported as changed: %v", changed)
-	}
-	transports := func(space transport.SpaceID) map[string]ipc.Listener {
-		out := map[string]ipc.Listener{}
-		for _, l := range s.ipcListeners(space) {
-			out[l.Transport] = l
-			if ap, err := netip.ParseAddrPort(l.Address); err != nil || ap.Port() == 0 {
-				t.Errorf("%s listener described at %q, not where it is bound", l.Transport, l.Address)
-			}
-		}
-		return out
-	}
-	if got := transports(a); got["line"].Handoff == nil || len(got) != 2 {
-		t.Errorf("space A, with line links, is told %v", got)
-	}
-	if got := transports(b); len(got) != 1 || got[udp.Name].ID == 0 {
-		t.Errorf("space B, without line links, is told %v", got)
-	}
-	changed := s.setSpaces(map[transport.SpaceID]map[string][]transport.PeerLink{a: {"line": {line}}, b: {udp.Name: {p.PeerLink}, "line": {{Peer: transport.Identity{Node: transport.NodeID{2}}, Verifier: []byte("bravo")}}}})
-	if !slices.Equal(changed, []transport.SpaceID{b}) {
-		t.Fatalf("changed %v, want space B", changed)
-	}
-	if got := transports(b); got["line"].Handoff == nil {
-		t.Errorf("space B, given line links, is told %v", got)
-	}
-}
-
-// A running worker whose space gains a stream transport is sent the
-// transport's listener before the space's new links route: a member
-// routed first would reach a worker that doesn't know the listener and
-// be closed.
-func TestASpaceGainingATransportIsToldItsListenerBeforeItsLinksRoute(t *testing.T) {
-	s := newTestShared(t, nil, lineTransport{}, udp.New(udp.Options{}))
-	if _, err := s.openAndServe(context.Background(), []Listener{{Transport: "line", Address: "127.0.0.1:0"}, {Transport: udp.Name, Address: "127.0.0.1:0"}}); err != nil {
-		t.Fatal(err)
-	}
-	a := randomSpace()
-	p := transporttest.SymmetricPeer()
-	s.setSpaces(map[transport.SpaceID]map[string][]transport.PeerLink{a: {udp.Name: {p.PeerLink}}})
-	w := newFakeWorker(s, a)
-	var told []string
-	w.onListeners = func(ls []ipc.Listener) {
-		listed := slices.ContainsFunc(ls, func(l ipc.Listener) bool { return l.Transport == "line" })
-		routed, _ := s.table("line").Snapshot() // setSpaces holds s.mu, on this goroutine
-		told = append(told, fmt.Sprintf("line listed %v, %d line links routed", listed, len(routed)))
-	}
-	s.attach(a, w.sockets())
-	line := transport.PeerLink{Peer: transport.Identity{Node: transport.NodeID{1}}, Verifier: []byte("alpha")}
-	changed := s.setSpaces(map[transport.SpaceID]map[string][]transport.PeerLink{a: {udp.Name: {p.PeerLink}, "line": {line}}})
-	if want := []string{"line listed true, 0 line links routed"}; !slices.Equal(told, want) {
-		t.Errorf("the worker was told %q, want %q", told, want)
-	}
-	if !slices.Equal(changed, []transport.SpaceID{a}) {
-		t.Errorf("changed %v, want space A (its session sends the final listing)", changed)
-	}
-}
-
-// A stream listener turns away to its transport's own camouflage:
-// SetListeners refuses one configured with a camouflage of its own.
-func TestAStreamListenerTakesNoCamouflage(t *testing.T) {
-	s := newTestShared(t, nil, lineTransport{})
-	camo := streamCamouflage{got: make(chan []byte, 1)}
-	if _, err := s.openAndServe(context.Background(), []Listener{{Transport: "line", Address: "127.0.0.1:0", Camouflage: camo}}); err == nil {
-		t.Fatal("a stream listener with a camouflage was opened")
-	}
-	if len(s.infos()) != 0 {
-		t.Fatalf("listeners %+v", s.infos())
-	}
-}
-
 // A listener has at most so many connections in their routing work at
 // once; the rest go straight to the camouflage, counted.
 func TestStreamRoutingIsBounded(t *testing.T) {
 	camo := streamCamouflage{got: make(chan []byte, 4)}
-	s := newTestShared(t, nil, lineTransport{camo: camo})
+	s := newTestShared(t, lineTransport{camo: camo})
 	s.routingLimit = 2
-	if _, err := s.openAndServe(context.Background(), []Listener{{Transport: "line", Address: "127.0.0.1:0"}}); err != nil {
-		t.Fatal(err)
-	}
-	address := lineAddress(s)
+	_, address := listen(t, s, "line", "127.0.0.1:0")
 	for range 3 { // silent: they hold their routing slots
 		c, err := net.Dial("tcp", address)
 		if err != nil {
@@ -1775,7 +1497,7 @@ func TestStreamRoutingIsBounded(t *testing.T) {
 	case <-time.After(wait):
 		t.Fatal("the third connection wasn't turned away")
 	}
-	if li := s.infos(); li[0].StreamsOverloaded != 1 {
+	if li := s.counts(); li[0].StreamsOverloaded != 1 {
 		t.Fatalf("listener %+v", li[0])
 	}
 }
@@ -1790,12 +1512,9 @@ func TestStreamRoutingIsBounded(t *testing.T) {
 func TestIdleStreamsDontStarveRouting(t *testing.T) {
 	camo := streamCamouflage{got: make(chan []byte, 8)}
 	waited := make(chan struct{}, 8)
-	s := newTestShared(t, nil, lineTransport{camo: camo, waited: waited})
+	s := newTestShared(t, lineTransport{camo: camo, waited: waited})
 	s.routingLimit = 2
-	if _, err := s.openAndServe(context.Background(), []Listener{{Transport: "line", Address: "127.0.0.1:0"}}); err != nil {
-		t.Fatal(err)
-	}
-	address := lineAddress(s)
+	_, address := listen(t, s, "line", "127.0.0.1:0")
 	a := randomSpace()
 	s.setSpaces(map[transport.SpaceID]map[string][]transport.PeerLink{
 		a: {"line": {{Peer: transport.Identity{Node: transport.NodeID{1}}, Verifier: []byte("alpha")}}},
@@ -1811,7 +1530,7 @@ func TestIdleStreamsDontStarveRouting(t *testing.T) {
 		select {
 		case <-waited:
 		case <-time.After(wait):
-			t.Fatalf("idle connection %d never waited on its dialer; listener %+v", i+1, s.infos()[0])
+			t.Fatalf("idle connection %d never waited on its dialer; listener %+v", i+1, s.counts()[0])
 		}
 	}
 	member, err := net.Dial("tcp", address)
@@ -1828,25 +1547,19 @@ func TestIdleStreamsDontStarveRouting(t *testing.T) {
 	case <-time.After(wait):
 		t.Fatal("the member was never handed over")
 	}
-	if li := s.infos(); li[0].StreamsOverloaded != 0 {
+	if li := s.counts(); li[0].StreamsOverloaded != 0 {
 		t.Fatalf("listener %+v", li[0])
 	}
 }
 
-// A credential's replay history spans every listener of its transport and
-// survives a listener's reopening: a datagram captured on one listener and
-// sent to another, or to the reopened one, is a replay.
+// A credential's replay history spans every listener of its transport: a datagram
+// captured on one and sent to another is a replay.
 func TestReplaysAcrossListeners(t *testing.T) {
-	s := newTestShared(t, nil)
+	s := newTestShared(t)
 	camo := &transporttest.Recorder{}
-	a, b := Listener{Transport: udp.Name, Address: "127.0.0.1:0", Camouflage: camo}, Listener{Transport: udp.Name, Address: "[::1]:0", Camouflage: camo}
-	if _, err := s.openAndServe(context.Background(), []Listener{a, b}); err != nil {
-		t.Fatal(err)
-	}
-	addrs := map[string]string{}
-	for _, pl := range *s.byID.Load() {
-		addrs[pl.cfg.Address] = pl.udp.LocalAddr().String()
-	}
+	s.camouflage = camo
+	_, a := listen(t, s, udp.Name, "127.0.0.1:0")
+	_, b := listen(t, s, udp.Name, "[::1]:0")
 	space := randomSpace()
 	p := transporttest.SymmetricPeer()
 	s.setSpaces(map[transport.SpaceID]map[string][]transport.PeerLink{space: {udp.Name: {p.PeerLink}}})
@@ -1879,383 +1592,21 @@ func TestReplaysAcrossListeners(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	send(addrs[a.Address])
+	send(a)
 	select {
 	case <-w.in:
 	case <-time.After(wait):
 		t.Fatal("the genuine datagram on A wasn't forwarded")
 	}
-	send(addrs[b.Address])
+	send(b)
 	camo.Await(t, 1)
 	if c := s.counters(space); c.Replayed != 1 {
 		t.Fatalf("the replay on B: %+v", c)
-	}
-	// A reopened: a new socket, the same history.
-	if _, err := s.openAndServe(context.Background(), []Listener{b}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.openAndServe(context.Background(), []Listener{a, b}); err != nil {
-		t.Fatal(err)
-	}
-	for _, pl := range *s.byID.Load() {
-		if pl.cfg.Address == a.Address {
-			send(pl.udp.LocalAddr().String())
-		}
-	}
-	camo.Await(t, 2)
-	if c := s.counters(space); c.Replayed != 2 {
-		t.Fatalf("the replay on the reopened A: %+v", c)
 	}
 	if w.got.Load() != 1 {
 		t.Fatalf("forwarded %d, want the genuine datagram only", w.got.Load())
 	}
 	if remotes := (*s.routes.Load())[space].remotesForTest(); len(remotes) != 1 {
 		t.Fatalf("remembered %v, want the genuine sender only", remotes)
-	}
-}
-
-// announce sends ws the Listeners message space's worker gets, as its
-// session does when the listeners change.
-func announce(s *shared, space transport.SpaceID, ws *workerSockets) error {
-	m, err := ipc.ListenersMessage(s.ipcListeners(space))
-	if err != nil {
-		return err
-	}
-	return ws.sendListeners(m, ws.control.TrySend)
-}
-
-// freeAddress is a loopback TCP address nothing listens on.
-func freeAddress(t *testing.T) string {
-	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = ln.Close() }()
-	return ln.Addr().String()
-}
-
-func alphaLink() []transport.PeerLink {
-	return []transport.PeerLink{{Peer: transport.Identity{Node: transport.NodeID{1}}, Verifier: []byte("alpha")}}
-}
-
-// handedOver waits for w's next handoff and checks it is the member's.
-func handedOver(t *testing.T, w *fakeWorker, credential string) {
-	t.Helper()
-	select {
-	case hs := <-w.streams:
-		_ = hs.conn.Close()
-		if want := credential + "\n"; string(hs.consumed) != want {
-			t.Fatalf("handed over %q, want %q", hs.consumed, want)
-		}
-	case <-time.After(wait):
-		t.Fatalf("no handoff, want the member's (%d closed by the worker as an unknown listener's)", w.unknownStreams.Load())
-	}
-	if n := w.unknownStreams.Load(); n != 0 {
-		t.Fatalf("%d connections closed by the worker as an unknown listener's, want 0", n)
-	}
-}
-
-// dialMember connects to address and sends alpha's credential and hello.
-func dialMember(t *testing.T, address string) {
-	t.Helper()
-	conn, err := net.Dial("tcp", address)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = conn.Close() })
-	if _, err := conn.Write([]byte("alpha\nhello")); err != nil {
-		t.Fatal(err)
-	}
-}
-
-// A connection accepted on a listener while a later one of the same set
-// is still opening waits until the space's running worker has answered
-// with the listener, then is handed over under an id the worker knows, not
-// closed by the worker as an unknown listener's (as SetListeners does it:
-// open, tell the workers, serve).
-func TestConnectionDuringOpenWaitsForTheWorkers(t *testing.T) {
-	second := freeAddress(t)
-	opening, release := make(chan struct{}), make(chan struct{})
-	bound := make(chan string, 2)
-	var told, early atomic.Bool
-	accepting := func() {
-		if !told.Load() {
-			early.Store(true)
-		}
-	}
-	s := newTestShared(t, nil, lineTransport{bound: bound, accepting: accepting, hold: func(address string) {
-		if address == second {
-			close(opening)
-			<-release
-		}
-	}})
-	s.answerTimeout = wait
-	space := randomSpace()
-	s.setSpaces(map[transport.SpaceID]map[string][]transport.PeerLink{space: {"line": alphaLink()}})
-	w := newFakeWorker(s, space)
-	ws := w.acking()
-	s.attach(space, ws)
-
-	done := make(chan error, 1)
-	go func() {
-		opened, _, err := s.openListeners(context.Background(), []Listener{{Transport: "line", Address: "127.0.0.1:0"}, {Transport: "line", Address: second}})
-		if err == nil {
-			told.Store(true)
-			err = announce(s, space, ws)
-		}
-		s.serveOpened(opened)
-		done <- err
-	}()
-	var first string
-	select {
-	case first = <-bound:
-	case <-time.After(wait):
-		t.Fatal("the first listener never opened")
-	}
-	<-opening
-	dialMember(t, first)
-	close(release)
-	if err := <-done; err != nil {
-		t.Fatal(err)
-	}
-	handedOver(t, w, "alpha")
-	if early.Load() {
-		t.Fatal("served before the worker was told of it: it would hand the connection to a worker that doesn't know it yet")
-	}
-}
-
-// A new listener waits for a space whose worker is starting, or
-// restarting, and so not attached: served at once, it would refuse the
-// space's first connection for lack of a worker. It is served once the
-// new worker process has answered for it and is attached, and the
-// connection that waited meanwhile is handed over.
-func TestListenerWaitsForAWorkerNotAttachedYet(t *testing.T) {
-	for _, restart := range []bool{false, true} {
-		name := map[bool]string{false: "starting", true: "restarting"}[restart]
-		t.Run(name, func(t *testing.T) {
-			s := newTestShared(t, nil, lineTransport{})
-			s.answerTimeout = time.Minute
-			space := randomSpace()
-			s.setSpaces(map[transport.SpaceID]map[string][]transport.PeerLink{space: {"line": alphaLink()}})
-			if restart {
-				w := newFakeWorker(s, space)
-				detach, ok := s.attachKnowing(space, w.acking())
-				if !ok {
-					t.Fatal("the first worker wasn't attached")
-				}
-				detach() // it died
-			}
-			waiting := make(chan struct{}, 1)
-			s.waiting = func() {
-				select {
-				case waiting <- struct{}{}:
-				default:
-				}
-			}
-			opened, _, err := s.openListeners(context.Background(), []Listener{{Transport: "line", Address: "127.0.0.1:0"}})
-			if err != nil {
-				t.Fatal(err)
-			}
-			served := make(chan struct{})
-			go func() {
-				s.serveOpened(opened)
-				close(served)
-			}()
-			select {
-			case <-waiting:
-			case <-served:
-				t.Fatal("served with no worker attached, want it to wait for the worker")
-			}
-			dialMember(t, lineAddress(s))
-
-			w := newFakeWorker(s, space) // the new process, as its session starts it
-			ws := w.acking()
-			if err := announce(s, space, ws); err != nil {
-				t.Fatal(err)
-			}
-			<-waiting // answered, not attached yet: still waiting
-			if _, ok := s.attachKnowing(space, ws); !ok {
-				t.Fatal("not attached once it answered with the listener")
-			}
-			select {
-			case <-served:
-			case <-time.After(wait):
-				t.Fatal("not served once the worker was attached")
-			}
-			handedOver(t, w, "alpha")
-			if c := s.counters(space); c.StreamsRefused != 0 {
-				t.Fatalf("%d connections refused, want 0", c.StreamsRefused)
-			}
-		})
-	}
-}
-
-// A worker process is attached, and so routed to, only once it has
-// answered with every listener it may be routed.
-func TestWorkerAttachedOnceItKnowsTheListeners(t *testing.T) {
-	s := newTestShared(t, nil, lineTransport{})
-	space := randomSpace()
-	s.setSpaces(map[transport.SpaceID]map[string][]transport.PeerLink{space: {"line": alphaLink()}})
-	if _, err := s.openAndServe(context.Background(), []Listener{{Transport: "line", Address: "127.0.0.1:0"}}); err != nil {
-		t.Fatal(err)
-	}
-	w := newFakeWorker(s, space)
-	ws := w.acking()
-	if _, ok := s.attachKnowing(space, ws); ok {
-		t.Fatal("attached before it answered with the listener")
-	}
-	if err := announce(s, space, ws); err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := s.attachKnowing(space, ws); !ok {
-		t.Fatal("not attached once it answered with the listener")
-	}
-	conn, err := net.Dial("tcp", lineAddress(s))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = conn.Close() }()
-	if _, err := conn.Write([]byte("alpha\n")); err != nil {
-		t.Fatal(err)
-	}
-	handedOver(t, w, "alpha")
-}
-
-// A worker that never answers holds a new listener up for answerTimeout
-// only: then it is served, for the other spaces too.
-func TestUnansweringWorkerHoldsUpNothingLong(t *testing.T) {
-	s := newTestShared(t, nil, lineTransport{})
-	const answer = 50 * time.Millisecond
-	s.answerTimeout = answer
-	deaf, live := randomSpace(), randomSpace()
-	s.setSpaces(map[transport.SpaceID]map[string][]transport.PeerLink{
-		deaf: {"line": {{Peer: transport.Identity{Node: transport.NodeID{9}}, Verifier: []byte("deaf")}}},
-		live: {"line": alphaLink()},
-	})
-	s.attach(deaf, newFakeWorker(s, deaf).sockets())
-	w := newFakeWorker(s, live)
-	ws := w.acking()
-	s.attach(live, ws)
-	begin := time.Now()
-	opened, _, err := s.openListeners(context.Background(), []Listener{{Transport: "line", Address: "127.0.0.1:0"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := announce(s, live, ws); err != nil {
-		t.Fatal(err)
-	}
-	s.serveOpened(opened)
-	if took := time.Since(begin); took < answer || took > wait {
-		t.Fatalf("served after %v, want the answer timeout %v", took, answer)
-	}
-	conn, err := net.Dial("tcp", lineAddress(s))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = conn.Close() }()
-	if _, err := conn.Write([]byte("alpha\n")); err != nil {
-		t.Fatal(err)
-	}
-	handedOver(t, w, "alpha")
-}
-
-// A listener closed while it waits for the workers is never served, and
-// the wait ends with it.
-func TestListenerClosedWhileWaitingIsNotServed(t *testing.T) {
-	s := newTestShared(t, nil, lineTransport{})
-	s.answerTimeout = time.Minute
-	waiting := make(chan struct{}, 1)
-	s.waiting = func() {
-		select {
-		case waiting <- struct{}{}:
-		default:
-		}
-	}
-	space := randomSpace()
-	s.setSpaces(map[transport.SpaceID]map[string][]transport.PeerLink{space: {"line": alphaLink()}})
-	s.attach(space, newFakeWorker(s, space).sockets()) // never answers
-	opened, _, err := s.openListeners(context.Background(), []Listener{{Transport: "line", Address: "127.0.0.1:0"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	pl := (*s.byID.Load())[opened[0]]
-	served := make(chan struct{})
-	go func() {
-		s.serveOpened(opened)
-		close(served)
-	}()
-	<-waiting
-	if _, _, err := s.openListeners(context.Background(), nil); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case <-served:
-	case <-time.After(wait):
-		t.Fatal("still waiting for a listener that closed")
-	}
-	s.mu.Lock()
-	serving := pl.serving
-	s.mu.Unlock()
-	if serving {
-		t.Fatal("a closed listener was served")
-	}
-}
-
-// serveOpened serves the listeners its own call opened, not another
-// call's still waiting.
-func TestServeOpenedServesItsOwnListeners(t *testing.T) {
-	s := newTestShared(t, nil, lineTransport{})
-	first, _, err := s.openListeners(context.Background(), []Listener{{Transport: "line", Address: "127.0.0.1:0"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	second, _, err := s.openListeners(context.Background(), []Listener{
-		{Transport: "line", Address: "127.0.0.1:0"},
-		{Transport: "line", Address: "localhost:0"},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(first) != 1 || len(second) != 1 || first[0] == second[0] {
-		t.Fatalf("opened %v, then %v, want one new listener each", first, second)
-	}
-	s.serveOpened(second)
-	byID := *s.byID.Load()
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if !byID[second[0]].serving || byID[first[0]].serving {
-		t.Fatalf("serving: own %v, the other call's %v; want true, false", byID[second[0]].serving, byID[first[0]].serving)
-	}
-}
-
-// Each answer must answer a Listeners message sent to the worker, the
-// one setSpaces sends a space gaining a transport included: an extra one
-// is a protocol error.
-func TestAnswerToNoListenersIsAProtocolError(t *testing.T) {
-	s := newTestShared(t, nil, lineTransport{})
-	space := randomSpace()
-	s.setSpaces(map[transport.SpaceID]map[string][]transport.PeerLink{space: {}})
-	if _, err := s.openAndServe(context.Background(), []Listener{{Transport: "line", Address: "127.0.0.1:0"}}); err != nil {
-		t.Fatal(err)
-	}
-	ws := newFakeWorker(s, space).sockets()
-	s.attach(space, ws)
-	if err := s.setKnown(ws, nil); err == nil {
-		t.Fatal("an answer before any Listeners was taken, want a protocol error")
-	}
-	ws = newFakeWorker(s, space).sockets()
-	s.attach(space, ws)
-	if err := announce(s, space, ws); err != nil {
-		t.Fatal(err)
-	}
-	s.setSpaces(map[transport.SpaceID]map[string][]transport.PeerLink{space: {"line": alphaLink()}}) // gains line: told at once
-	for i := range 2 {
-		if err := s.setKnown(ws, nil); err != nil {
-			t.Fatalf("answer %d of 2 refused: %v", i+1, err)
-		}
-	}
-	if err := s.setKnown(ws, nil); err == nil {
-		t.Fatal("a third answer to two Listeners was taken, want a protocol error")
 	}
 }

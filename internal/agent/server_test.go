@@ -21,6 +21,7 @@ import (
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/application/usecases"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/gate"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/ipc"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/logring"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/supervisor"
@@ -104,7 +105,7 @@ func (f *fakeSupervisor) SetListeners(ls []supervisor.Listener) error {
 	}
 	f.open = f.open[:0]
 	for i, l := range served {
-		f.open = append(f.open, supervisor.ListenerInfo{ID: uint32(i + 1), Transport: l.Transport, Address: l.Address})
+		f.open = append(f.open, supervisor.ListenerInfo{Transport: l.Transport, Address: l.Address, Counts: gate.Counts{ID: uint32(i + 1)}})
 	}
 	return err
 }

@@ -17,24 +17,23 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/ipc"
 )
 
-// pair makes a control socket pair and returns the supervisor and worker
-// ends of it.
+// pair makes both ends of a socket.
 func pair(t *testing.T) (*ipc.Conn, *ipc.Conn) {
 	t.Helper()
-	ends, child, err := ipc.NewPair()
+	ends, err := ipc.NewPair()
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = ends.Control.Close(); _ = ends.Data.Close() })
-	w, err := ipc.FromFile(child[0])
-	for _, f := range child {
+	var conns [2]*ipc.Conn
+	for i, f := range ends {
+		conns[i], err = ipc.FromFile(f)
 		_ = f.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = conns[i].Close() })
 	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = w.Close() })
-	return ends.Control, w
+	return conns[0], conns[1]
 }
 
 func TestMessagesKeepTheirBoundaries(t *testing.T) {
@@ -131,24 +130,10 @@ func TestPassesFileDescriptors(t *testing.T) {
 // TrySend never blocks: when the worker stops reading the data socket, it
 // fills, and further sends drop instead of blocking, counted in Drops.
 func TestTrySendDropsWhenFull(t *testing.T) {
-	ends, child, err := ipc.NewPair()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = ends.Control.Close(); _ = ends.Data.Close() }()
-	// Keep the worker's data end open but never read it.
-	w, err := ipc.FromFile(child[1])
-	for _, f := range child {
-		_ = f.Close()
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = w.Close() }()
-
+	sup, _ := pair(t) // the other end is open and never read
 	full := false
 	for range 100000 {
-		err := ends.Data.TrySend(ipc.Message{Kind: ipc.KindDatagrams, Payload: bytes.Repeat([]byte{1}, 1024)})
+		err := sup.TrySend(ipc.Message{Kind: ipc.KindDatagrams, Payload: bytes.Repeat([]byte{1}, 1024)})
 		if errors.Is(err, ipc.ErrFull) {
 			full = true
 			break
@@ -160,7 +145,7 @@ func TestTrySendDropsWhenFull(t *testing.T) {
 	if !full {
 		t.Fatal("TrySend never reported the buffer full")
 	}
-	if ends.Data.Drops() == 0 {
+	if sup.Drops() == 0 {
 		t.Fatal("a full-buffer drop was not counted")
 	}
 }
@@ -184,26 +169,8 @@ func TestOnlySeqpacketSockets(t *testing.T) {
 	}
 }
 
-func dataPair(t *testing.T) (*ipc.Conn, *ipc.Conn) {
-	t.Helper()
-	ends, child, err := ipc.NewPair()
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = ends.Control.Close(); _ = ends.Data.Close() })
-	w, err := ipc.FromFile(child[1])
-	for _, f := range child {
-		_ = f.Close()
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = w.Close() })
-	return ends.Data, w
-}
-
 func TestDatagramsCrossBothWays(t *testing.T) {
-	sup, w := dataPair(t)
+	sup, w := pair(t)
 	h := ipc.DatagramHeader{Listener: 3, Remote: netip.MustParseAddrPort("[2001:db8::7]:51820")}
 	big := bytes.Repeat([]byte{0x5a}, ipc.MaxDatagramSize)
 	var in, out ipc.Datagrams
@@ -235,7 +202,7 @@ func TestDatagramsCrossBothWays(t *testing.T) {
 }
 
 func TestTrySendDatagramsDropsWhenFull(t *testing.T) {
-	sup, _ := dataPair(t)
+	sup, _ := pair(t)
 	var m ipc.Datagrams
 	m.Add(ipc.DatagramHeader{Listener: 1, Remote: netip.MustParseAddrPort("192.0.2.1:1")}, make([]byte, 1400))
 	for range 100000 {
@@ -277,12 +244,11 @@ func TestSendTimeoutGivesUp(t *testing.T) {
 }
 
 func TestPairsHaveLargeBuffers(t *testing.T) {
-	ends, child, err := ipc.NewPair()
+	ends, err := ipc.NewPair()
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = ends.Control.Close(); _ = ends.Data.Close() }()
-	for _, f := range child {
+	for _, f := range ends {
 		for _, o := range []int{unix.SO_SNDBUF, unix.SO_RCVBUF} {
 			// The kernel reports twice what was set.
 			if n, err := unix.GetsockoptInt(int(f.Fd()), unix.SOL_SOCKET, o); err != nil || n < ipc.SocketBuffer {
@@ -302,5 +268,43 @@ func TestClosedPeerWithUnreadMessagesIsEOF(t *testing.T) {
 	_ = w.Close()
 	if _, err := sup.Receive(); !errors.Is(err, io.EOF) {
 		t.Fatalf("receive after the peer closed unread: %v, want EOF", err)
+	}
+}
+
+// What a gate taken over sends ends neither the connection nor its reader: messages
+// after the malformed ones still come.
+func TestEachSkipsWhatIsMalformed(t *testing.T) {
+	ends, err := ipc.NewPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader, err := ipc.FromFile(ends[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = reader.Close() }()
+	raw := int(ends[0].Fd())
+	null, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = null.Close() }()
+	fds := slices.Repeat([]int{int(null.Fd())}, ipc.MaxFiles+20)
+	for _, m := range []struct{ b, oob []byte }{
+		{b: make([]byte, ipc.MaxMessageSize+1)},
+		{b: []byte{1}, oob: unix.UnixRights(fds...)},
+		{b: []byte{byte(ipc.KindCounters)}},
+	} {
+		if err := unix.Sendmsg(raw, m.b, m.oob, nil, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, f := range ends {
+		_ = f.Close()
+	}
+	var got []ipc.Kind
+	reader.Each(func(m ipc.Message) { got = append(got, m.Kind) })
+	if !slices.Equal(got, []ipc.Kind{ipc.KindCounters}) {
+		t.Fatalf("got %v, want the one well-formed message", got)
 	}
 }

@@ -116,7 +116,7 @@ func (s *Supervisor) signalWorkers(what func(*worker) chan struct{}) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, w := range s.workers {
-		w.signal(what(w))
+		signal(what(w))
 	}
 }
 
@@ -226,7 +226,7 @@ func (s *Supervisor) leaveSpaces(want map[netmap.SpaceID]Space) ([]*worker, erro
 func (s *Supervisor) setLinks(inbound map[transport.SpaceID]map[string][]transport.PeerLink) {
 	s.gate.setLinks(inbound)
 	for _, w := range s.workers {
-		w.signal(w.listenersChanged)
+		signal(w.listenersChanged)
 	}
 }
 
@@ -496,7 +496,7 @@ func (s *Supervisor) restoreEgress(in egressBeforeRebuild) {
 	}
 	for w, e := range wired {
 		if !s.spaceEgress(w).same(e) {
-			w.signal(w.egressChanged)
+			signal(w.egressChanged)
 		}
 	}
 }
@@ -557,11 +557,9 @@ func (s *Supervisor) SetListeners(ls []Listener) error {
 	if err := s.openTo(reach); err != nil {
 		return errors.Join(refused, err)
 	}
-	s.gate.want(ls)
+	s.gate.setListeners(ls)
 	s.signalWorkers(func(w *worker) chan struct{} { return w.listenersChanged })
-	s.awaitWorkers()
-	s.gate.open(false)
-	return errors.Join(refused, s.gate.awaitOpened())
+	return errors.Join(refused, s.gate.awaitAnswers())
 }
 
 func (s *Supervisor) Listeners() []ListenerInfo { return s.gate.infos() }

@@ -26,6 +26,8 @@ const (
 	maxThreads = 256
 )
 
+const serveAgain = 5 * time.Second
+
 // Run is the gate's process. It ends with the supervisor.
 func Run(log *slog.Logger, transports func(options map[string]json.RawMessage) (*transport.Registry, error)) error {
 	control, err := ipc.FromFD(ipc.ControlFD, "control")
@@ -170,27 +172,24 @@ func (g *gate) connect(m ipc.Message) error {
 	return nil
 }
 
-// listen: without a socket, the listener is to close.
+// listen goes on until the listener serves: a site that can't be checked now may be later.
 func (g *gate) listen(m ipc.Message) error {
 	var l Listener
-	if err := json.Unmarshal(m.Payload, &l); err != nil {
-		return fmt.Errorf("listener: %w", err)
+	if err := json.Unmarshal(m.Payload, &l); err != nil || len(m.Files) != 1 {
+		return fmt.Errorf("listener with %d sockets: %w", len(m.Files), err)
 	}
-	if len(m.Files) != 1 {
-		go func() {
-			g.closeListener(l.ID)
-			g.say(Heard{ID: l.ID, Closed: true})
-		}()
-		return nil
-	}
-	pl := g.add(l)
 	go func() {
 		defer m.CloseFiles()
-		h := Heard{ID: l.ID}
-		if err := g.serve(pl, socketOf(m.Files[0])); err != nil {
-			h.Err = err.Error()
+		socket := socketOf(m.Files[0])
+		for {
+			err := g.serve(l, socket)
+			if err == nil {
+				g.say(Heard{ID: l.ID})
+				return
+			}
+			g.say(Heard{ID: l.ID, Err: err.Error()})
+			time.Sleep(serveAgain)
 		}
-		g.say(h)
 	}()
 	return nil
 }

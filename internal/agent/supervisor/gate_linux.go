@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"maps"
 	"net/netip"
 	"os"
 	"os/exec"
@@ -25,8 +24,9 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/program"
 )
 
-// gateHost runs the gate and keeps what it is told, for the next one. No send to it
-// waits: one with a full socket is stuck, and ends.
+// gateHost runs the gate and keeps what it is told, for the next one. The listeners never
+// change under a gate: others get a new one. No send to it waits: one with a full socket
+// is stuck, and ends.
 type gateHost struct {
 	opts Options
 	log  *slog.Logger
@@ -42,33 +42,34 @@ type gateHost struct {
 	links     []gate.SpaceLinks
 	listeners []*publicListener
 	nextID    uint32
-	// changed is closed, and replaced, when a listener's stage or a worker's changes.
-	changed chan struct{}
+	// stale: the gate that runs, or none, was started with other listeners. relisted
+	// has a token then.
+	stale    bool
+	relisted chan struct{}
+	// heard has a token when a listener's state changed.
+	heard chan struct{}
 }
 
-type stage uint8
-
-const (
-	unbound stage = iota // or refused (err), and tried again with each question
-	handed               // the gate checks it
-	serving
-	closing // its address is taken until the gate has closed it
-)
-
+// publicListener is one, and what the last gate said of it.
 type publicListener struct {
 	Listener
-	id     uint32
-	stage  stage
-	err    error
-	counts gate.Counts
+	id      uint32
+	serving bool
+	err     error // why not; nil too before the gate says
+	counts  gate.Counts
 }
+
+var errRelisted = errors.New("its listeners changed")
 
 // listenWithin has room for the checks of a few listeners' sites (package reality).
 const listenWithin = 45 * time.Second
 
 func newGateHost(opts Options, started func()) *gateHost {
 	ctx, cancel := context.WithCancel(context.Background())
-	g := &gateHost{opts: opts, log: opts.Log.With("program", "gate"), started: started, cancel: cancel, done: make(chan struct{}), changed: make(chan struct{})}
+	g := &gateHost{
+		opts: opts, log: opts.Log.With("program", "gate"), started: started, cancel: cancel,
+		done: make(chan struct{}), relisted: make(chan struct{}, 1), heard: make(chan struct{}, 1),
+	}
 	go g.keep(ctx)
 	return g
 }
@@ -78,23 +79,45 @@ func (g *gateHost) close() {
 	<-g.done
 }
 
+// keep has a gate run while there are listeners.
 func (g *gateHost) keep(ctx context.Context) {
 	defer close(g.done)
 	var delay time.Duration
-	for {
-		began := g.opts.now()
-		err := g.run(ctx)
-		if ctx.Err() != nil {
-			return
+	for ctx.Err() == nil {
+		var wait <-chan time.Time
+		if g.renew() {
+			began := g.opts.now()
+			err := g.run(ctx)
+			if ctx.Err() != nil || errors.Is(err, errRelisted) {
+				continue
+			}
+			delay = g.opts.Backoff.next(delay, g.opts.now().Sub(began))
+			g.log.Warn("the gate ended, starting it again", "err", err, "in", delay)
+			wait = time.After(delay)
 		}
-		delay = g.opts.Backoff.next(delay, g.opts.now().Sub(began))
-		g.log.Warn("the gate ended, starting it again", "err", err, "in", delay)
 		select {
 		case <-ctx.Done():
-			return
-		case <-time.After(delay):
+		case <-g.relisted:
+		case <-wait:
 		}
 	}
+}
+
+// renew forgets what the last gate said, once it is gone. It reports whether there is
+// anything for a next one to do.
+func (g *gateHost) renew() bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	select {
+	case <-g.relisted: // the next one gets that list
+	default:
+	}
+	g.stale, g.asked = false, time.Time{}
+	for _, l := range g.listeners {
+		l.serving, l.err, l.counts = false, nil, gate.Counts{}
+	}
+	signal(g.heard)
+	return len(g.listeners) > 0
 }
 
 // run returns why the gate ended.
@@ -103,27 +126,31 @@ func (g *gateHost) run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	heard := make(chan error, 1)
+	var hearing sync.WaitGroup
+	hearing.Go(func() { heard <- g.hear(conn) })
 	defer func() {
 		g.mu.Lock()
 		g.conn = nil
 		g.mu.Unlock()
 		p.kill()
 		_ = conn.Close()
+		hearing.Wait()
 	}()
-	heard := make(chan error, 1)
-	go func() { heard <- g.hear(conn) }()
-	if err := g.tellAll(p, conn); err != nil {
+	unbound, err := g.tellAll(p, conn)
+	if err != nil {
 		return err
 	}
 	g.log.Info("the gate runs", "pid", p.pid)
 	g.started()
-	g.open(false)
 	tick := time.NewTicker(g.opts.CountersInterval)
 	defer tick.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return nil
+		case <-g.relisted:
+			return errRelisted
 		case <-p.gone:
 			return p.exit()
 		case err := <-heard:
@@ -135,7 +162,9 @@ func (g *gateHost) run(ctx context.Context) error {
 			if err := g.ask(); err != nil {
 				return err
 			}
-			g.open(true)
+			if slices.ContainsFunc(unbound, g.canBind) {
+				return errRelisted
+			}
 		}
 	}
 }
@@ -165,21 +194,36 @@ func (g *gateHost) start() (*process, *ipc.Conn, error) {
 	return p, conn, nil
 }
 
-// tellAll makes a new gate the one that is told.
-func (g *gateHost) tellAll(p *process, conn *ipc.Conn) error {
+// tellAll makes a new gate the one that is told, and returns the listeners whose
+// addresses can't be bound.
+func (g *gateHost) tellAll(p *process, conn *ipc.Conn) (unbound []Listener, err error) {
 	m, err := gate.StartMessage(g.opts.TransportOptions)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	g.conn, g.proc, g.asked = conn, p, time.Time{}
-	g.listeners = slices.DeleteFunc(g.listeners, func(l *publicListener) bool { return l.stage == closing })
-	for _, l := range g.listeners {
-		l.stage, l.err, l.counts = unbound, nil, gate.Counts{}
-	}
+	g.conn, g.proc = conn, p
 	g.send(m)
-	return g.sendLinks()
+	if err := g.sendLinks(); err != nil {
+		return nil, err
+	}
+	for _, l := range g.listeners {
+		if l.err = g.hand(l); l.err != nil {
+			unbound = append(unbound, l.Listener)
+		}
+	}
+	signal(g.heard)
+	return unbound, nil
+}
+
+func (g *gateHost) canBind(l Listener) bool {
+	socket, err := bind(g.opts.Transports, l)
+	if err != nil {
+		return false
+	}
+	_ = socket.Close()
+	return true
 }
 
 // send: g.mu held.
@@ -250,29 +294,18 @@ func (g *gateHost) hear(conn *ipc.Conn) error {
 			if err := json.Unmarshal(m.Payload, &h); err != nil {
 				return fmt.Errorf("a listener's answer: %w", err)
 			}
-			g.heard(h)
+			g.mu.Lock()
+			if l := g.listener(h.ID); l != nil {
+				l.serving, l.err = h.Err == "", nil
+				if !l.serving {
+					l.err = errors.New(h.Err[:min(len(h.Err), 512)])
+				}
+			}
+			g.mu.Unlock()
+			signal(g.heard)
 		default:
 			return fmt.Errorf("unexpected %v message", m.Kind)
 		}
-	}
-}
-
-func (g *gateHost) heard(h gate.Heard) {
-	g.mu.Lock()
-	l := g.listener(h.ID)
-	switch {
-	case l == nil:
-	case l.stage == closing && h.Closed:
-		g.listeners = slices.DeleteFunc(g.listeners, func(x *publicListener) bool { return x == l })
-	case l.stage == handed && h.Err != "":
-		l.stage, l.err = unbound, errors.New(h.Err[:min(len(h.Err), 512)])
-	case l.stage == handed:
-		l.stage = serving
-	}
-	g.wakeLocked()
-	g.mu.Unlock()
-	if h.Closed {
-		g.open(false) // what waited for its address
 	}
 }
 
@@ -282,24 +315,6 @@ func (g *gateHost) listener(id uint32) *publicListener {
 		return g.listeners[i]
 	}
 	return nil
-}
-
-// changes must be taken before a check, so no change is missed. wake makes one.
-func (g *gateHost) changes() <-chan struct{} {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	return g.changed
-}
-
-func (g *gateHost) wake() {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	g.wakeLocked()
-}
-
-func (g *gateHost) wakeLocked() {
-	close(g.changed)
-	g.changed = make(chan struct{})
 }
 
 func (g *gateHost) setLinks(inbound map[transport.SpaceID]map[string][]transport.PeerLink) {
@@ -315,55 +330,31 @@ func (g *gateHost) setLinks(inbound map[transport.SpaceID]map[string][]transport
 	}
 }
 
-// want makes the listeners those of ls, without opening the new ones. One whose
-// settings changed is another listener.
-func (g *gateHost) want(ls []Listener) {
+// setListeners has a new gate started if ls differ from what the last was started with.
+// A listener keeps its id, and with it the connections a worker has from it.
+func (g *gateHost) setListeners(ls []Listener) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	for _, l := range slices.Clone(g.listeners) {
-		if l.stage == closing || slices.ContainsFunc(ls, l.same) {
-			continue
-		}
-		if l.stage == unbound || g.conn == nil {
-			g.listeners = slices.DeleteFunc(g.listeners, func(x *publicListener) bool { return x == l })
-			continue
-		}
-		l.stage = closing
-		if m, err := gate.CloseMessage(l.id); err == nil {
-			g.send(m)
-		}
-	}
+	next := make([]*publicListener, 0, len(ls))
+	changed := len(ls) != len(g.listeners)
 	for _, l := range ls {
-		if !slices.ContainsFunc(g.listeners, func(x *publicListener) bool { return x.stage != closing && x.same(l) }) {
-			g.nextID++
-			g.listeners = append(g.listeners, &publicListener{Listener: l, id: g.nextID})
+		if i := slices.IndexFunc(g.listeners, func(x *publicListener) bool { return x.same(l) }); i >= 0 {
+			next = append(next, g.listeners[i])
+			continue
 		}
+		changed = true
+		g.nextID++
+		next = append(next, &publicListener{Listener: l, id: g.nextID})
 	}
+	if !changed {
+		return
+	}
+	g.listeners, g.stale = next, true
+	signal(g.relisted)
 }
 
 func (l *publicListener) same(o Listener) bool {
 	return l.Transport == o.Transport && l.Address == o.Address && string(l.Settings) == string(o.Settings)
-}
-
-// open binds what isn't bound and hands it to the gate. again takes those refused too.
-func (g *gateHost) open(again bool) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if g.conn == nil {
-		return
-	}
-	for _, l := range g.listeners {
-		taken := slices.ContainsFunc(g.listeners, func(x *publicListener) bool {
-			return x.stage == closing && x.Address == l.Address && x.Transport == l.Transport
-		})
-		if l.stage != unbound || taken || l.err != nil && !again {
-			continue
-		}
-		if l.err = g.hand(l); l.err == nil {
-			l.stage = handed
-		}
-		g.wakeLocked()
-	}
 }
 
 // hand: g.mu held.
@@ -381,18 +372,18 @@ func (g *gateHost) hand(l *publicListener) error {
 	return nil
 }
 
-// awaitOpened returns why the gate refused listeners, once it has answered for each.
-func (g *gateHost) awaitOpened() error {
+// awaitAnswers returns why listeners don't serve, once a gate has answered for each. It
+// has one caller at a time.
+func (g *gateHost) awaitAnswers() error {
 	timeout := time.NewTimer(listenWithin)
 	defer timeout.Stop()
 	for {
-		changed := g.changes()
 		waits, err := g.refused()
 		if !waits {
 			return err
 		}
 		select {
-		case <-changed:
+		case <-g.heard:
 		case <-g.done:
 			return errors.New("supervisor: closed")
 		case <-timeout.C:
@@ -404,13 +395,12 @@ func (g *gateHost) awaitOpened() error {
 func (g *gateHost) refused() (waits bool, err error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	waits = g.stale
 	for _, l := range g.listeners {
-		switch {
-		case l.err != nil:
+		if l.err != nil {
 			err = errors.Join(err, fmt.Errorf("supervisor: listener %s %s: %w", l.Transport, l.Address, l.err))
-		case l.stage == unbound, l.stage == handed:
-			waits = true
 		}
+		waits = waits || l.err == nil && !l.serving
 	}
 	return waits, err
 }
@@ -420,7 +410,7 @@ func (g *gateHost) infos() []ListenerInfo {
 	defer g.mu.Unlock()
 	var out []ListenerInfo
 	for _, l := range g.listeners {
-		if l.stage == serving {
+		if l.serving && !g.stale {
 			out = append(out, ListenerInfo{Transport: l.Transport, Address: l.Address, Counts: l.counts})
 		}
 	}
@@ -441,9 +431,6 @@ func (g *gateHost) workerListeners(space transport.SpaceID) []ipc.Listener {
 	}
 	var out []ipc.Listener
 	for _, l := range g.listeners {
-		if l.stage == closing {
-			continue
-		}
 		il := ipc.Listener{ID: l.id, Transport: l.Transport, Address: l.Address}
 		if t, _ := g.opts.Transports.Get(l.Transport); isStream(t) {
 			if len(links[l.Transport]) == 0 {
@@ -593,25 +580,4 @@ func (s *Supervisor) openTo(reach gateReach) error {
 		s.mu.Unlock()
 	}
 	return err
-}
-
-// awaitWorkers waits a little for every worker to run: a member's first connection to a
-// listener that serves before them would be closed.
-func (s *Supervisor) awaitWorkers() {
-	timeout := time.NewTimer(s.opts.StopTimeout)
-	defer timeout.Stop()
-	for {
-		changed := s.gate.changes()
-		s.mu.Lock()
-		workers := slices.Collect(maps.Values(s.workers))
-		s.mu.Unlock()
-		if !slices.ContainsFunc(workers, func(w *worker) bool { return !w.info().Ready }) {
-			return
-		}
-		select {
-		case <-changed:
-		case <-timeout.C:
-			return
-		}
-	}
 }

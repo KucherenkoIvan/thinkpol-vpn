@@ -58,8 +58,8 @@ func learnedRecords(store recordsStore, dest string, names map[string]bool) (map
 			key := recordsKey(dest, name, alpn)
 			v, _ := store.load(key)
 			lens, ok := v.([]int)
-			if !ok {
-				return nil, fmt.Errorf("reality: target %s: no records learned under %q", dest, key)
+			if !ok || !validRecords(lens) {
+				return nil, fmt.Errorf("reality: target %s: the records learned under %q: %v", dest, key, v)
 			}
 			out[key] = lens
 		}

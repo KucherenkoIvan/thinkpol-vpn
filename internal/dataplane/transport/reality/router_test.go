@@ -23,9 +23,9 @@ import (
 )
 
 // sharedNode is a server node's shared listener in one process: the
-// supervisor's public listener and router, and a handoff listener per
+// gate's public listener and router, and a handoff listener per
 // space (its worker's), each connection the router hands over passed on
-// as the supervisor passes it, as fresh descriptors, and served one after
+// as the gate passes it, as fresh descriptors, and served one after
 // another, as a worker serves them.
 type sharedNode struct {
 	tr      *Transport
@@ -36,28 +36,32 @@ type sharedNode struct {
 	// connection's verdict.
 	handed   chan transport.Identity
 	verdicts chan transport.StreamVerdict
-	// handoff, if set, replaces the listener's handoff settings.
-	handoff []byte
+	settings []byte
+	// learned, if set, replaces what the listener learned of the target.
+	learned []byte
 
 	mu       sync.Mutex
 	unserved map[transport.SpaceID]bool
 }
+
+func listenLoopback() (net.Listener, error) { return net.Listen("tcp", "127.0.0.1:0") }
 
 // listenShared opens a public reality listener whose target is tg, with
 // its router; serve starts routing.
 func listenShared(t *testing.T, tr *Transport, tg *target, k keys) *sharedNode {
 	t.Helper()
 	table := transport.NewPeerTable()
-	ln, err := tr.ListenStream(t.Context(), transport.ListenConfig{Address: "127.0.0.1:0", Settings: listenSettingsFor(t, k, tg, 0)}, tr.StreamRouter(table))
+	settings := listenSettingsFor(t, k, tg, 0)
+	ln, err := tr.ListenStream(t.Context(), settings, listenLoopback, tr.StreamRouter(table))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = ln.Close() })
-	return newSharedNode(tr, ln, table)
+	return newSharedNode(tr, ln, settings, table)
 }
 
-func newSharedNode(tr *Transport, ln transport.StreamListener, table *transport.PeerTable) *sharedNode {
-	return &sharedNode{tr: tr, ln: ln, table: table, workers: map[transport.SpaceID]transport.HandoffListener{},
+func newSharedNode(tr *Transport, ln transport.StreamListener, settings []byte, table *transport.PeerTable) *sharedNode {
+	return &sharedNode{tr: tr, ln: ln, settings: settings, table: table, workers: map[transport.SpaceID]transport.HandoffListener{},
 		handed: make(chan transport.Identity, 16), verdicts: make(chan transport.StreamVerdict, 64), unserved: map[transport.SpaceID]bool{}}
 }
 
@@ -80,11 +84,7 @@ func (n *sharedNode) serve(t *testing.T, spaces map[transport.SpaceID][]transpor
 			links[i].Peer.Space = space
 		}
 		merged = append(merged, links...)
-		settings := n.ln.HandoffSettings()
-		if n.handoff != nil {
-			settings = n.handoff
-		}
-		hl, err := n.tr.Handoff(n.addr(), settings, transport.Admission{Peers: transport.NewPeerTable(links...)})
+		hl, err := n.tr.Handoff(n.addr(), n.settings, transport.Admission{Peers: transport.NewPeerTable(links...)})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -124,6 +124,9 @@ func (n *sharedNode) serve(t *testing.T, spaces map[transport.SpaceID][]transpor
 					return
 				}
 				h.Conn, h.Target = redescribe(t, h.Conn), redescribe(t, h.Target)
+				if n.learned != nil {
+					h.Learned = n.learned
+				}
 				queues[h.Peer.Space] <- h
 			}()
 		}
@@ -397,7 +400,7 @@ func TestAHandoffTheWorkerRefusesIsSplicedWholeToTheTarget(t *testing.T) {
 	}
 }
 
-// The router's read deadline (the supervisor's bound on routing) passing
+// The router's read deadline (the gate's bound on routing) passing
 // before the hello is whole ends the routing, not the connection: it stays
 // spliced to the target, which closes it when the site would. waiting is
 // called once the mirror is up, before the hello is decided.
@@ -406,7 +409,7 @@ func TestARoutingDeadlineLeavesTheConnectionToTheTarget(t *testing.T) {
 	tr := newTransport(Options{})
 	k := newKeys(t)
 	tg := newIdleTarget(t, time.Second, nil)
-	ln, err := tr.ListenStream(t.Context(), transport.ListenConfig{Address: "127.0.0.1:0", Settings: listenSettingsFor(t, k, tg, 0)}, tr.StreamRouter(transport.NewPeerTable()))
+	ln, err := tr.ListenStream(t.Context(), listenSettingsFor(t, k, tg, 0), listenLoopback, tr.StreamRouter(transport.NewPeerTable()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -511,12 +514,11 @@ func TestPastTheMirrorBoundAStrangerIsClosedAndReportedBoundClosed(t *testing.T)
 
 // A fresh worker, whose REALITY has detected nothing, answers a member's
 // handshake with the post-handshake records the target itself sends:
-// Handoff puts what the supervisor learned where REALITY reads it.
-// Settings missing a key are refused. (REALITY's detection verifies the
-// target against the system roots, so it learns nothing from the
-// self-signed fixture here: the test measures the target itself and puts
-// that in the settings, as the supervisor's detection does in the lab.)
-func TestHandoffPutsTheTargetsRecordsWhereREALITYReadsThem(t *testing.T) {
+// what the gate learned goes where REALITY reads it. (REALITY's detection
+// verifies the target against the system roots, so it learns nothing from the
+// self-signed fixture here: the test measures the target itself and hands that
+// over, as the gate's detection does in the lab.)
+func TestTheTargetsRecordsAreWhereREALITYReadsThem(t *testing.T) {
 	tr := newTransport(Options{})
 	k := newKeys(t)
 	tg := newGreetingTarget(t, make([]byte, 18), make([]byte, 13))
@@ -553,19 +555,12 @@ func TestHandoffPutsTheTargetsRecordsWhereREALITYReadsThem(t *testing.T) {
 	}
 
 	n := listenShared(t, tr, tg, k)
-	var hs handoffSettings
-	if err := json.Unmarshal(n.ln.HandoffSettings(), &hs); err != nil {
-		t.Fatal(err)
-	}
-	for key := range hs.Records {
-		hs.Records[key] = want
+	records := learnedBy(t, n)
+	for key := range records {
+		records[key] = want
 		xreality.GlobalPostHandshakeRecordsLens.Delete(key) // as in a worker, which never detected
 	}
-	settings, err := json.Marshal(hs)
-	if err != nil {
-		t.Fatal(err)
-	}
-	n.handoff = settings
+	n.learned = mustJSON(t, records)
 	n.serve(t, map[transport.SpaceID][]transport.PeerLink{a: {peerLink(id)}})
 	got := postHandshakeRecords(t, n.addr(), func(address string) {
 		dialled, err := dial(t, tr, address, k, id)
@@ -583,17 +578,57 @@ func TestHandoffPutsTheTargetsRecordsWhereREALITYReadsThem(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Fatalf("the worker's post-handshake records %v, the target's %v", got, want)
 	}
+}
 
-	for key := range hs.Records {
-		delete(hs.Records, key)
-		break
+func learnedBy(t *testing.T, n *sharedNode) map[string][]int {
+	t.Helper()
+	var records map[string][]int
+	if err := json.Unmarshal(n.ln.(*publicListener).learned, &records); err != nil || len(records) == 0 {
+		t.Fatalf("learned %v, %v", records, err)
 	}
-	if settings, err = json.Marshal(hs); err != nil {
+	return records
+}
+
+func mustJSON(t *testing.T, v any) []byte {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := tr.Handoff(n.addr(), settings, transport.Admission{Peers: transport.NewPeerTable()}); !errors.Is(err, ErrSettings) {
-		t.Fatalf("handoff settings missing a key: %v, want %v", err, ErrSettings)
+	return b
+}
+
+// A gate that is taken over can say anything of the target's records, which
+// REALITY's server allocates and indexes by: the connection is lost, not the worker.
+func TestRecordsNoTargetSendsCostOnlyTheirConnection(t *testing.T) {
+	tr := newTransport(Options{})
+	k := newKeys(t)
+	id, _ := shortIDs()
+	a := randomSpace()
+	n := listenShared(t, tr, theTarget(t), k)
+	n.serve(t, map[transport.SpaceID][]transport.PeerLink{a: {peerLink(id)}})
+	all := func(lens ...int) []byte {
+		records := learnedBy(t, n)
+		for key := range records {
+			records[key] = lens
+		}
+		return mustJSON(t, records)
 	}
+	for name, learned := range map[string][]byte{
+		"shorter than a record": all(5), "negative": all(-1), "longer than a record": all(1 << 20), "too many": all(slices.Repeat([]int{100}, maxRecords+1)...),
+		"none": []byte("{}"), "not JSON": []byte("garbage"),
+	} {
+		n.learned = learned
+		if l, err := dial(t, tr, n.addr(), k, id); err == nil {
+			_ = l.Close()
+			t.Errorf("%s: linked", name)
+		}
+		if v := n.verdict(t); v != transport.StreamRouted {
+			t.Fatalf("%s: verdict %d", name, v)
+		}
+	}
+	n.learned = all(100)
+	acceptsNext(t, n.workers[a], tr, n.addr(), k, id)
 }
 
 // postHandshakeRecords puts a record tap in front of address, runs

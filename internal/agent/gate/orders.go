@@ -27,11 +27,10 @@ type Listener struct {
 	Settings  []byte
 }
 
-// Heard is what became of a Listener: served, refused (Err), or, on Close, closed.
+// Heard is how a Listener does: it serves, or Err says why not, and the gate tries again.
 type Heard struct {
-	ID     uint32
-	Closed bool
-	Err    string
+	ID  uint32
+	Err string
 }
 
 // SpaceLinks are what a space's own map says to accept, by transport.
@@ -48,8 +47,6 @@ func StartMessage(options map[string]json.RawMessage) (ipc.Message, error) {
 func ListenMessage(l Listener, socket *os.File) (ipc.Message, error) {
 	return message(ipc.KindListen, l, socket)
 }
-
-func CloseMessage(id uint32) (ipc.Message, error) { return message(ipc.KindListen, Listener{ID: id}) }
 
 // WorkerMessage gives the gate its ends of the sockets to space's worker.
 func WorkerMessage(space transport.SpaceID, ends [2]*os.File) ipc.Message {

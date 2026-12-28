@@ -86,7 +86,7 @@ func (w *worker) setConfig(config []byte, seeds func() [][]byte, networks []neti
 	w.config, w.seeds, w.networks = config, seeds, networks
 	w.mu.Unlock()
 	if !same {
-		w.signal(w.notify)
+		signal(w.notify)
 	}
 }
 
@@ -103,7 +103,7 @@ func (w *worker) egressRules() (EgressGrant, []Dial) {
 	return w.egress, slices.Clone(w.dials)
 }
 
-func (w *worker) signal(ch chan struct{}) {
+func signal(ch chan struct{}) {
 	select {
 	case ch <- struct{}{}:
 	default:
