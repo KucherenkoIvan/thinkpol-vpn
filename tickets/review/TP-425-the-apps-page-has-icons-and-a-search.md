@@ -23,6 +23,7 @@ On the page *Apps* a member finds an app at a glance or by typing, among the hun
 ## Won't handle
 - Icons of apps on the list that aren't on the phone: the row has none.
 - The admin app: it has no phone to ask for names or icons.
+- An icon that changes while the window is open: the old one stays until the window is opened again.
 
 ## Done when
 In the emulator with a hundred apps or more: the page opens without a wait that one notices, scrolls smoothly, shows each app's own icon, and typing part of a name leaves the apps that match. An app picked from a search uses the tunnel once the page is left.
@@ -30,3 +31,4 @@ In the emulator with a hundred apps or more: the page opens without a wait that 
 ## Log
 - 2026-12-28 created in backlog
 - 2026-12-28 backlog → in-progress — owner: agent-clients, branch: tp-425-app-icons
+- 2026-12-28 in-progress → review — thinkpol-android, branch tp-425-app-icons. Seen in the emulator with 120 apps and a stand-in for the agent; a list picked from a search wasn't sent to a real space, only to the stand-in.
