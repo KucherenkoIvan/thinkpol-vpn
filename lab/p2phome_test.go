@@ -81,7 +81,7 @@ func homeRelay(t *testing.T, mode string) {
 		startUp(t, m.Node)
 	}
 	began := time.Now()
-	reaches(t, a, b4, time.Minute)
+	reaches(t, a, b4, homesMeet)
 	t.Logf("device-b is reached %v after the start", time.Since(began))
 	for _, m := range machines {
 		waitStatus(t, m.Node, mapApplied(version), activeLink("p2p"), health("ok"))
@@ -154,7 +154,7 @@ func homeRelay(t *testing.T, mode string) {
 	}
 	c.MustExec(t, "thinkpol", "connect")
 	again := time.Now()
-	reaches(t, a, b4, 3*time.Minute)
+	reaches(t, a, b4, homesMeet)
 	t.Logf("device-b is reached %v after device-c's connect", time.Since(again))
 
 	if err := up.Stop(); err != nil {
@@ -169,13 +169,17 @@ func homeRelay(t *testing.T, mode string) {
 		}
 	}
 	for _, n := range []*lab.Node{a, b} {
-		reaches(t, n, c4, 2*time.Minute) // the links are there: it's device-c that doesn't relay
+		reaches(t, n, c4, homesMeet) // the links are there: it's device-c that doesn't relay
 	}
 	unreached(t, a, b4, 10)
 	if n := relayedBytes(t, c); n > 0 {
 		t.Errorf("%d bytes relayed without config.json's yes", n)
 	}
 }
+
+// homesMeet leaves time for two attempts that are lost, as about one in 25 is: thinkpol makes
+// the next after 1 min, and the one after that 2 min later. Mostly it takes 17 s.
+const homesMeet = 4 * time.Minute
 
 // threeHomes are device-a, device-b and device-c, each behind a router of its own, and what
 // they find each other by, with the space of lab/maps/<spec>. "neighbor" is another
@@ -213,7 +217,7 @@ func TestTwoHomeRelaysFindAThirdNode(t *testing.T) {
 	}
 	startUp(t, c)
 	startUp(t, b)
-	reaches(t, c, b4, 2*time.Minute)
+	reaches(t, c, b4, homesMeet)
 	startUp(t, a)
 	on := time.Now()
 	for _, n := range []*lab.Node{c, b} {
