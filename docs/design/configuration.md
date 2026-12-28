@@ -172,7 +172,7 @@ What the member chose on this node: binary protobuf, written whole and atomicall
 | `mode` | at once: a connected device goes down and comes back in the other mode, with the kill switch in place meanwhile whatever its toggle, so other connections, the local network's too without the local network allowed, break. A start that fails is `start_failed`, and retried; the mode stays chosen, and the kill switch is as the new mode and its toggle have it |
 | `exit` | as `split-tunnel`, with the same codes. One the space no longer offers gives way to the space's choice until it is back |
 | `transport` | at once: the link in use carries on until the first of the order answers, or closes if its transport isn't in the order. Turning off the last server that is on disconnects |
-| a phone's apps | at once, by [a new VPN](../../mobile/android/phone.go); a connection that is open breaks |
+| a phone's apps | at once, by [a new VPN](../../mobile/android/phone.go); an open connection breaks if it goes direct |
 | `connect-on-boot` | at the next boot |
 | `kill-switch`, `local-network` | at once |
 | a default of the space | with the map that changes it, as the member's own change would. `dns.upstream`: the next time the node connects. A link's timings: on an open link from its next answer on, without closing it; `link_redial_interval_ms` from an endpoint's next dial; `suspend_idle_links` at once, without closing a link in use |

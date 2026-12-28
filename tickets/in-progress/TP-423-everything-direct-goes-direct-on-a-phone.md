@@ -23,6 +23,9 @@ What the rules send direct leaves a phone directly, whatever the length of the l
 
 ## Won't handle
 - What Android was told to leave outside goes direct until the next connect, also once a new list no longer has it (as today).
+- A packet in fragments, or of another protocol than TCP, UDP and ping, to a direct address that enters the TUN: dropped.
+- Why a far end can't be reached: a TCP connection is refused or times out, a datagram gets no answer.
+- The ranges a list lost when a core starts again: that makes a new VPN (RR109).
 
 ## Done when
 In the emulator, with a list of thousands of ranges: a destination that isn't among the largest sees the phone's own address, by TCP and by UDP, and so does an address that the member set to direct; one off the list sees the exit's. A new list counts without a new VPN. The report says what a download over this path costs in speed and CPU, against one that Android leaves outside.
