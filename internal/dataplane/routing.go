@@ -116,6 +116,7 @@ func (e *Engine) compileRules(s *ruleInput, networks []netip.Prefix) error {
 	t := rules.Compile(entries, rules.Options{
 		Overlay: networks,
 		GeoIP:   e.geoip(s.blobs, standIns),
+		Sites:   e.sites != nil,
 		Chain:   func(name string) bool { _, ok := e.chainExit[name]; return ok },
 	})
 	inUse := standIns
@@ -222,6 +223,18 @@ func (e *Engine) ruleRoutes(egresses map[string]*router.Egress) []router.Route {
 	return out
 }
 
+// siteWay has no egress for a site that goes direct: such a packet never gets here.
+func (e *Engine) siteWay(egresses map[string]*router.Egress) func() (*router.Egress, bool) {
+	exits := e.chainExit // a new map with each Apply
+	return func() (*router.Egress, bool) {
+		way, ok := e.sites.Way()
+		if exit, known := exits[way.Chain]; known && way.Kind == netmap.ActionChain {
+			return egresses[exitDevice(exit)], ok
+		}
+		return nil, ok
+	}
+}
+
 // SetRules enforces l at once, without waiting for a map. A preset the map
 // can't build fails closed and is reported with rules.ErrSplitTunnelUnavailable.
 // When laying the result out fails, the engine keeps l all the same for the
@@ -261,7 +274,7 @@ func (e *Engine) recompileRules(routes func() RouteTableWant) error {
 		return nil // the first Apply that can run compiles them
 	}
 	unavailable := e.compileRules(e.ruleInput, e.ruleNetworks)
-	_, err := e.routes.around(e.ctx, e.ruleTable.Direct(), func() (Step, error) {
+	_, err := e.routes.around(e.ctx, func() (Step, error) {
 		want := e.assign(*e.overlay)
 		if err := e.devices.remove(want, true, e.paths, e.setTable); err != nil {
 			return "", err

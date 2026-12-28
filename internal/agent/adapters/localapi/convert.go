@@ -6,8 +6,10 @@ import (
 	"maps"
 	"net/netip"
 	"slices"
+	"strings"
 	"time"
 
+	"golang.org/x/net/idna"
 	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
@@ -48,7 +50,13 @@ func statusProto(st agent.Status, version string) *localapiv1.Status {
 		out.Spaces = append(out.Spaces, &localapiv1.Space{Id: s.ID.String(), Active: s.Active, Name: s.Name, Mode: modeProto(s.Mode), Unreadable: s.Unreadable})
 	}
 	for _, r := range st.AddressRules {
-		out.AddressRules = append(out.AddressRules, &localapiv1.AddressRule{Prefix: r.Match.Prefix.String(), Action: addressActions[r.Action]})
+		own := &localapiv1.AddressRule{Action: addressActions[r.Action]}
+		if r.Match.Kind == netmap.MatchDomainSuffix {
+			own.Name = siteText(r.Match)
+		} else {
+			own.Prefix = r.Match.Prefix.String()
+		}
+		out.AddressRules = append(out.AddressRules, own)
 	}
 	if r := st.Reach(); r != nil {
 		out.Reach = &localapiv1.Reach{EntryNodesUp: uint32(r.Up), EntryNodes: uint32(r.Total), Via: r.Via}
@@ -280,17 +288,24 @@ var addressActions = map[netmap.Action]localapiv1.AddressAction{
 	netmap.Block:  localapiv1.AddressAction_ADDRESS_ACTION_BLOCK,
 }
 
+// addressRules has the sites first, those with more labels ahead: a site is always meant
+// more narrowly than whatever address it is at.
 func addressRules(in []*localapiv1.AddressRule) ([]netmap.Rule, error) {
 	if len(in) > rules.MaxLocalRules {
 		return nil, &Refusal{Code: BadAddressRule}
 	}
 	var out []netmap.Rule
 	for _, r := range in {
+		var rule netmap.Rule
 		p, err := parsePrefix(r.GetPrefix())
-		if err != nil {
+		rule.Match = netmap.Match{Kind: netmap.MatchCIDR, Prefix: p}
+		both := r.GetName() != "" && r.GetPrefix() != ""
+		if r.GetName() != "" {
+			rule.Match, err = parseSite(r.GetName())
+		}
+		if err != nil || both {
 			return nil, &Refusal{Code: BadAddressRule}
 		}
-		rule := netmap.Rule{Match: netmap.Match{Kind: netmap.MatchCIDR, Prefix: p}}
 		for a, v := range addressActions {
 			if v == r.GetAction() {
 				rule.Action = a
@@ -301,7 +316,34 @@ func addressRules(in []*localapiv1.AddressRule) ([]netmap.Rule, error) {
 		}
 		out = append(out, rule)
 	}
+	labels := func(r netmap.Rule) int { return strings.Count(r.Match.Value+".", ".") }
+	slices.SortStableFunc(out, func(a, b netmap.Rule) int {
+		if a.Match.Kind != b.Match.Kind {
+			return int(b.Match.Kind) - int(a.Match.Kind) // a domain suffix, then a prefix
+		}
+		return labels(b) - labels(a)
+	})
 	return out, nil
+}
+
+// parseSite takes a name in any alphabet, and nothing that looks like an address or a whole
+// top-level domain.
+func parseSite(s string) (netmap.Match, error) {
+	name, err := idna.Lookup.ToASCII(strings.TrimSuffix(s, "."))
+	if err != nil {
+		return netmap.Match{}, err
+	}
+	last := name[strings.LastIndexByte(name, '.')+1:]
+	if last == name || strings.Trim(last, "0123456789") == "" {
+		return netmap.Match{}, fmt.Errorf("%q names no site", s)
+	}
+	return netmap.ParseMatch("domain-suffix:" + name)
+}
+
+// siteText is the name as its owner writes it.
+func siteText(m netmap.Match) string {
+	name, _ := idna.Display.ToUnicode(m.Value)
+	return name
 }
 
 // parsePrefix takes an address too, and drops host bits.

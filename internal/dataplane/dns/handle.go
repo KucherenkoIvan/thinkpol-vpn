@@ -20,7 +20,13 @@ const upstreamUDPSize = 1232
 func (s *Server) serveDNS(w dns.ResponseWriter, req *dns.Msg) {
 	s.n.queries.Add(1)
 	src := addrOf(w.RemoteAddr())
-	resp := s.answer(s.cfg.Load(), src, req)
+	cfg := s.cfg.Load()
+	resp := s.answer(cfg, src, req)
+	// A rule by name that has come meanwhile, or the real address could go another way.
+	for s.opts.Sites != nil && s.cfg.Load() != cfg {
+		cfg = s.cfg.Load()
+		resp = s.answer(cfg, src, req)
+	}
 	_, udp := w.LocalAddr().(*net.UDPAddr)
 	fit(resp, req, udp)
 	_ = w.WriteMsg(resp)
@@ -50,7 +56,19 @@ func (s *Server) answer(cfg *Config, src netip.Addr, req *dns.Msg) *dns.Msg {
 	if !ok {
 		return reply(req, dns.RcodeServerFailure)
 	}
-	return s.forward(req, src, name, route, ups)
+	m = s.forward(req, src, name, route, ups)
+	if s.opts.Sites == nil {
+		return m
+	}
+	if route.ByName {
+		m = s.siteAnswer(cfg, req, m, name)
+	}
+	// The OS must ask again for each connection: by an answer that it keeps, the site would
+	// go on as before when the rules have changed. The resolver's own cache has the rest.
+	for _, rr := range slices.Concat(m.Answer, m.Ns) {
+		rr.Header().Ttl = 0
+	}
+	return m
 }
 
 // refuse returns nil for a query the resolver takes.

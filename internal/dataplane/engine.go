@@ -105,6 +105,7 @@ type Engine struct {
 	node    *path.Node
 	router  *router.Router
 	waiting *waitingRoom
+	sites   SiteTUN // nil for a TUN that is none
 	// layout and ruleRoutes, unless a test swaps them.
 	assign func(OverlayConfig) map[string][]devicePeer
 	rules  func(egresses map[string]*router.Egress) []router.Route
@@ -242,6 +243,7 @@ func NewEngine(cfg EngineConfig) (*Engine, error) {
 		linkEvents:    linkEvents,
 		linksFollowed: make(chan struct{}),
 	}
+	e.sites, _ = cfg.TUN.(SiteTUN)
 	e.assign, e.rules = e.layout, e.ruleRoutes
 	e.devices = deviceSet{key: cfg.WireGuardKey, router: e.router, node: node, log: cfg.Log, byName: map[string]*egressDevice{}}
 	e.routes = osRoutes{table: cfg.RouteTable, mu: &e.mu, warn: e.warn}
@@ -381,7 +383,7 @@ func (e *Engine) apply(ctx context.Context, s netmap.Section, mtu int) (Step, er
 	e.chainExit = chainExits(s.Chains, oc.Peers)
 	_ = e.compileRules(ruleInputOf(s), oc.Networks) // an unavailable preset is in Status
 	e.tracing.mark(StepRules, nil)
-	return e.routes.around(ctx, e.ruleTable.Direct(), func() (Step, error) {
+	return e.routes.around(ctx, func() (Step, error) {
 		e.overlay, e.paths = &oc, pc.Peers
 		e.endpoints, e.nodes = bypassOf(pc.dialedEndpoints(e.cfg.Registry)), nodesOf(s, oc)
 		return e.carry(ctx, s.Node, oc)
@@ -477,6 +479,9 @@ func (e *Engine) table() router.Table {
 	}
 	if e.rules != nil {
 		t.Rules = e.rules(egresses)
+	}
+	if e.sites != nil {
+		t.Way = e.siteWay(egresses)
 	}
 	// The space's nodes are the overlay device's peers;
 	// a chain's exit device carries replies from its exit, never

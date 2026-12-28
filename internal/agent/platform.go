@@ -42,8 +42,8 @@ type Platform struct {
 	Ways engine.DeviceWays
 	// SuspendIdleLinks: a machine that runs on a battery, where nobody chose otherwise.
 	SuspendIdleLinks bool
-	// PicksApps is usecases.SettingsQuery's.
-	PicksApps bool
+	// PicksApps and RoutesSites are usecases.SettingsQuery's.
+	PicksApps, RoutesSites bool
 	// MapPoll zero, as in production, is mapPoll; the lab sets it.
 	MapPoll time.Duration
 }

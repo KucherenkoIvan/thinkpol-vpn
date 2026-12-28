@@ -254,6 +254,7 @@ func (c *Core) platform() agent.Platform {
 
 		SuspendIdleLinks: true,
 		PicksApps:        true,
+		RoutesSites:      true,
 
 		Inspect: agent.Inspector{
 			Interface: func(string) netcfg.InterfaceReport { return netcfg.InterfaceReport{Unreadable: notHere} },

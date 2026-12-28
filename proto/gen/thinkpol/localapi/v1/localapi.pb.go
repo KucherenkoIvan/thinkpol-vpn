@@ -5622,12 +5622,14 @@ func (x *EntryNodeTransport) GetFallbackOnly() bool {
 	return false
 }
 
-// AddressRule is a device's own `prefix, action`.
+// AddressRule is a device's own, for a prefix or, on a phone, a site.
 type AddressRule struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// An address or a prefix; the status has it as a prefix in canonical form.
-	Prefix        string        `protobuf:"bytes,1,opt,name=prefix,proto3" json:"prefix,omitempty"`
-	Action        AddressAction `protobuf:"varint,2,opt,name=action,proto3,enum=thinkpol.localapi.v1.AddressAction" json:"action,omitempty"`
+	Prefix string        `protobuf:"bytes,1,opt,name=prefix,proto3" json:"prefix,omitempty"`
+	Action AddressAction `protobuf:"varint,2,opt,name=action,proto3,enum=thinkpol.localapi.v1.AddressAction" json:"action,omitempty"`
+	// Instead of a prefix, a site by its name, with every name below it.
+	Name          string `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -5674,6 +5676,13 @@ func (x *AddressRule) GetAction() AddressAction {
 		return x.Action
 	}
 	return AddressAction_ADDRESS_ACTION_UNSPECIFIED
+}
+
+func (x *AddressRule) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
 }
 
 // TransportPlugin is a transport that comes as a program of its own.
@@ -7422,10 +7431,11 @@ const file_thinkpol_localapi_v1_localapi_proto_rawDesc = "" +
 	"\x05order\x18\x02 \x03(\tR\x05order\"W\n" +
 	"\x12EntryNodeTransport\x12\x1c\n" +
 	"\ttransport\x18\x01 \x01(\tR\ttransport\x12#\n" +
-	"\rfallback_only\x18\x02 \x01(\bR\ffallbackOnly\"b\n" +
+	"\rfallback_only\x18\x02 \x01(\bR\ffallbackOnly\"v\n" +
 	"\vAddressRule\x12\x16\n" +
 	"\x06prefix\x18\x01 \x01(\tR\x06prefix\x12;\n" +
-	"\x06action\x18\x02 \x01(\x0e2#.thinkpol.localapi.v1.AddressActionR\x06action\"_\n" +
+	"\x06action\x18\x02 \x01(\x0e2#.thinkpol.localapi.v1.AddressActionR\x06action\x12\x12\n" +
+	"\x04name\x18\x03 \x01(\tR\x04name\"_\n" +
 	"\x0fTransportPlugin\x12\x1c\n" +
 	"\ttransport\x18\x01 \x01(\tR\ttransport\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\tR\aversion\x12\x14\n" +

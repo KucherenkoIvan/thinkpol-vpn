@@ -114,6 +114,8 @@ var (
 	// exit node's device, the OS routing table) failed and is retried.
 	ErrSplitTunnelIncomplete = &RefusedError{code: "split_tunnel_incomplete"}
 
+	// ErrNamesUnsupported: only a phone routes by a site's name.
+	ErrNamesUnsupported = &RefusedError{code: "names_unsupported"}
 	// ErrAppsUnsupported: only a phone can have some of its apps outside the tunnel.
 	ErrAppsUnsupported = &RefusedError{code: "apps_unsupported"}
 	ErrBadApp          = &RefusedError{code: "bad_app"}

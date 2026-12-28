@@ -147,8 +147,10 @@ type LocalServiceClient interface {
 	SetTransports(ctx context.Context, in *SetTransportsRequest, opts ...grpc.CallOption) (*SetTransportsResponse, error)
 	// SetAddressRules replaces the device's own rules for addresses, which go
 	// ahead of the split tunnel's; the first that matches decides. Stored and in
-	// effect as SetSplitTunnel. INVALID_ARGUMENT "bad_address_rule" (not a
-	// prefix, an unspecified action, or more than 1024); FAILED_PRECONDITION
+	// effect as SetSplitTunnel. Rules for sites are put ahead of the others, a
+	// site's ahead of those it is below. INVALID_ARGUMENT "bad_address_rule"
+	// (neither a prefix nor a site, an unspecified action, or more than 1024);
+	// FAILED_PRECONDITION "names_unsupported" for a site on a computer,
 	// "closed_off" on a node that runs closed off.
 	SetAddressRules(ctx context.Context, in *SetAddressRulesRequest, opts ...grpc.CallOption) (*SetAddressRulesResponse, error)
 	// SetApps sets which apps of a phone use the tunnel; none is every app. Stored and in
@@ -622,8 +624,10 @@ type LocalServiceServer interface {
 	SetTransports(context.Context, *SetTransportsRequest) (*SetTransportsResponse, error)
 	// SetAddressRules replaces the device's own rules for addresses, which go
 	// ahead of the split tunnel's; the first that matches decides. Stored and in
-	// effect as SetSplitTunnel. INVALID_ARGUMENT "bad_address_rule" (not a
-	// prefix, an unspecified action, or more than 1024); FAILED_PRECONDITION
+	// effect as SetSplitTunnel. Rules for sites are put ahead of the others, a
+	// site's ahead of those it is below. INVALID_ARGUMENT "bad_address_rule"
+	// (neither a prefix nor a site, an unspecified action, or more than 1024);
+	// FAILED_PRECONDITION "names_unsupported" for a site on a computer,
 	// "closed_off" on a node that runs closed off.
 	SetAddressRules(context.Context, *SetAddressRulesRequest) (*SetAddressRulesResponse, error)
 	// SetApps sets which apps of a phone use the tunnel; none is every app. Stored and in

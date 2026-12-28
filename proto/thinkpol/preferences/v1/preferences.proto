@@ -51,6 +51,8 @@ message AddressRule {
   // Canonical text form.
   string prefix = 1;
   AddressAction action = 2;
+  // Instead of a prefix: a domain suffix, in ASCII.
+  string name = 3;
 }
 
 enum AddressAction {
