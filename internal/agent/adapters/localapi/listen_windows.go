@@ -9,6 +9,8 @@ import (
 
 	"github.com/Microsoft/go-winio"
 	"golang.org/x/sys/windows"
+
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/winhost"
 )
 
 const pipeBuffer = 64 << 10
@@ -17,7 +19,14 @@ const pipeBuffer = 64 << 10
 // with the first instance only: they are the pipe's, and every later instance is
 // opened under them.
 func Listen(path string, p Policy) (net.Listener, error) {
-	l, err := winio.ListenPipe(path, &winio.PipeConfig{SecurityDescriptor: pipeSDDL(p.Group), InputBufferSize: pipeBuffer, OutputBufferSize: pipeBuffer})
+	var members []string
+	if p.Members != nil {
+		var err error
+		if members, err = p.Members.Members(); err != nil {
+			return nil, err
+		}
+	}
+	l, err := winio.ListenPipe(path, &winio.PipeConfig{SecurityDescriptor: pipeSDDL(p.Group, members), InputBufferSize: pipeBuffer, OutputBufferSize: pipeBuffer})
 	if err != nil {
 		return nil, err
 	}
@@ -27,7 +36,11 @@ func Listen(path string, p Policy) (net.Listener, error) {
 // dialSocket checks on every connection that an administrator or SYSTEM made the
 // pipe. The server may learn who the client is, not act as it.
 func dialSocket(ctx context.Context, path string) (net.Conn, error) {
-	conn, err := winio.DialPipeAccessImpLevel(ctx, path, pipeClientRights, winio.PipeImpLevelIdentification)
+	return dialPipe(ctx, path, pipeClientRights)
+}
+
+func dialPipe(ctx context.Context, path string, rights uint32) (net.Conn, error) {
+	conn, err := winio.DialPipeAccessImpLevel(ctx, path, rights, winio.PipeImpLevelIdentification)
 	if err != nil {
 		return nil, err
 	}
@@ -36,6 +49,42 @@ func dialSocket(ctx context.Context, path string) (net.Conn, error) {
 		return nil, err
 	}
 	return conn, nil
+}
+
+// AdmitMembers lets who is in the group now open the pipe of an agent that runs on;
+// one that doesn't run reads the group when it starts. As an administrator.
+func AdmitMembers(ctx context.Context, path, group string) error {
+	id, err := findGroup(group)
+	if err != nil {
+		return err
+	}
+	members, err := winhost.GroupMembers(group)
+	if err != nil {
+		return err
+	}
+	sd, err := windows.SecurityDescriptorFromString(pipeSDDL(id, members))
+	if err != nil {
+		return err
+	}
+	dacl, _, err := sd.DACL()
+	if err != nil {
+		return err
+	}
+	conn, err := dialPipe(ctx, path, pipeClientRights|windows.WRITE_DAC)
+	if errors.Is(err, windows.ERROR_FILE_NOT_FOUND) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer func() { _ = conn.Close() }()
+	h, err := pipeHandle(conn)
+	if err != nil {
+		return err
+	}
+	// The rights are the pipe's, whichever end of it they are set through.
+	return winhost.Err("SetSecurityInfo", windows.SetSecurityInfo(h, windows.SE_KERNEL_OBJECT,
+		windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, dacl, nil))
 }
 
 func checkPipeOwner(conn net.Conn) error {
@@ -143,5 +192,12 @@ func findGroup(name string) (string, error) {
 	return sid.String(), nil
 }
 
-// systemMembership is none: only the token's groups count.
+// systemMembership is none: systemMembers says more.
 func systemMembership() Membership { return nil }
+
+// localGroup has the name: that is what Windows is asked by.
+type localGroup string
+
+func (g localGroup) Members() ([]string, error) { return winhost.GroupMembers(string(g)) }
+
+func systemMembers(group string) Members { return localGroup(group) }

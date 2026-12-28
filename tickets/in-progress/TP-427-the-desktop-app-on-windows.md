@@ -9,8 +9,8 @@ size: L
 depends_on: [TP-330, TP-331]
 refs: [D2, D3, D4, D7, docs/design/desktop-client.md#the-desktop-app, docs/design/windows.md#the-detour]
 needs_human: windows
-owner: ""
-branch: ""
+owner: "agent-tray"
+branch: "tp-427-windows"
 ---
 
 ## Goal
@@ -21,7 +21,7 @@ A person with a Windows 11 PC uses thinkpol without a terminal, from the first c
 - [The desktop app](../../docs/design/desktop-client.md#the-desktop-app), with the content and the actions of the Mac's: the eye in the tray, its menu, one window, the join window. Its controls are Windows 11's own, light and dark. Native, in Rust, no web view, lighter than the service under it.
 - One program for both systems: the calls, the model and the menu's contents are shared, and only the drawing is each system's.
 - It takes `thinkpol://` links.
-- Where the service isn't installed the app offers to install it: one question, Windows asks for an administrator, and the member may use it at once. So a folder with the app, `thinkpol.exe` and `wintun.dll` is all that somebody needs.
+- Where the service isn't installed the app offers to install it: one question, Windows asks for an administrator, and the member may use it at once. So the folder with the app, WinUI's files and `thinkpol.exe` is all that somebody needs.
 
 ## Won't handle
 - Windows 10, and Windows on ARM.
@@ -34,3 +34,5 @@ On a Windows 11 PC that never had thinkpol: the folder is copied, the app opened
 
 ## Log
 - 2026-12-28 created in backlog
+- 2026-12-28 backlog → in-progress — owner: agent-tray, branch: tp-427-windows (here and in thinkpol-tray)
+- 2026-12-28 Decisions corrected: `wintun.dll` is inside `thinkpol.exe`, and WinUI's own files lie beside the app.

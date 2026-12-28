@@ -17,14 +17,40 @@ import (
 	"golang.org/x/sys/windows/svc/mgr"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/winhost"
 )
 
 const hostRoot = ""
 
 func runtimeDirs() []string { return []string{filepath.Join(agent.DefaultDataDir, "run")} }
 
-func hostSystem() System {
-	return SCM{Query: queryService, WaitExit: waitExit, GroupSID: groupSID, Poll: 100 * time.Millisecond}
+func hostSystem() System { return hostSCM() }
+
+func hostSCM() SCM {
+	return SCM{
+		Query: queryService, WaitExit: waitExit, GroupSID: groupSID, Members: winhost.GroupMembers, Account: accountName,
+		Poll: 100 * time.Millisecond,
+	}
+}
+
+// Allow is SCM's, on this machine.
+func Allow(ctx context.Context, user string) error { return hostSCM().Allow(ctx, runTool, user) }
+
+func accountName(sid string) (string, error) {
+	u, err := user.LookupId(sid)
+	if err != nil {
+		return "", err
+	}
+	return shortName(u), nil
+}
+
+// shortName leaves this machine's own name out, as net.exe does.
+func shortName(u *user.User) string {
+	host, name, _ := strings.Cut(u.Username, `\`)
+	if here, err := windows.ComputerName(); err == nil && strings.EqualFold(host, here) {
+		return name
+	}
+	return u.Username
 }
 
 // HostService is what Windows has of the service, for diag.
@@ -99,11 +125,7 @@ func InstallingUser() string {
 	if err != nil || u.Uid == "S-1-5-18" { // SYSTEM
 		return ""
 	}
-	host, name, _ := strings.Cut(u.Username, `\`)
-	if here, err := windows.ComputerName(); err == nil && strings.EqualFold(host, here) {
-		return name
-	}
-	return u.Username
+	return shortName(u)
 }
 
 // runTool never looks a tool up in %PATH%: install runs as an administrator.

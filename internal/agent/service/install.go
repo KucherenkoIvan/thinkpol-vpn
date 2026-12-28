@@ -80,6 +80,8 @@ type Options struct {
 	User string
 	// Config is the config.json to write if the node has none.
 	Config *agent.ConfigInit
+	// App is the desktop app to install too.
+	App *App
 }
 
 var (
@@ -144,7 +146,12 @@ func (in Installer) Install(ctx context.Context, opts Options) error {
 		if err := in.System.AddToGroup(ctx, in.Run, opts.User, Group); err != nil {
 			return fmt.Errorf("adding %s to group %s: %w", opts.User, Group, err)
 		}
-		in.say("%s is in group %s: the local API is theirs from their next login", opts.User, Group)
+		in.say("%s is in group %s: the local API is theirs%s", opts.User, Group, onceInGroup)
+	}
+	if opts.App != nil {
+		if err := in.installApp(*opts.App); err != nil {
+			return fmt.Errorf("the app: %w", err)
+		}
 	}
 	if err := in.installBinary(); err != nil {
 		return err
@@ -240,6 +247,9 @@ func (in Installer) Uninstall(ctx context.Context, force bool) error {
 		in.say("stopped and removed %s", in.System.DefinitionPath())
 	}
 	in.removeShort()
+	if err := in.removeApp(); err != nil {
+		return err
+	}
 	if err := in.removeBinaries(); err != nil {
 		return err
 	}

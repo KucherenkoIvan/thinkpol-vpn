@@ -19,6 +19,10 @@ type SCM struct {
 	WaitExit func(pid uint32, limit time.Duration)
 	// GroupSID is a local group's.
 	GroupSID func(name string) (string, error)
+	// Members are the SIDs of who is in a local group now.
+	Members func(group string) ([]string, error)
+	// Account is a user's name, as net.exe takes it.
+	Account func(sid string) (string, error)
 	// Poll is how often a stop looks: Windows' notification of a state change
 	// wants a thread that sleeps for it.
 	Poll time.Duration
@@ -62,9 +66,46 @@ const (
 // a service's own, for whoever isn't SYSTEM or an administrator: with it any user
 // could stop the agent for good (controlStopForGood).
 //
-// The group may also start the service, never stop it: a quit goes through the
-// agent, which leaves nothing on the host.
-const serviceRights = "D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;CCLCSWLORC;;;IU)(A;;CCLCSWLORC;;;SU)(A;;CCLCSWRPLORC;;;%s)"
+// The group and each of its members may also start the service, never stop it: a quit
+// goes through the agent, which leaves nothing on the host. The members are named
+// because their tokens have the group only from the next time they sign in.
+const serviceRights = "D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;CCLCSWLORC;;;IU)(A;;CCLCSWLORC;;;SU)"
+
+func (s SCM) setRights(ctx context.Context, run Runner, groupSID string) error {
+	members, err := s.Members(Group)
+	if err != nil {
+		return err
+	}
+	rights := serviceRights
+	for _, sid := range append([]string{groupSID}, members...) {
+		rights += "(A;;CCLCSWRPLORC;;;" + sid + ")"
+	}
+	_, err = run(ctx, "sc.exe", "sdset", ServiceName, rights)
+	return err
+}
+
+func (s SCM) refreshRights(ctx context.Context, run Runner) error {
+	id, err := s.GroupSID(Group)
+	if err != nil {
+		return err
+	}
+	return s.setRights(ctx, run, id)
+}
+
+// Allow lets one more user use the service, which goes on meanwhile.
+func (s SCM) Allow(ctx context.Context, run Runner, user string) error {
+	if _, err := s.Query(); errors.Is(err, fs.ErrNotExist) {
+		return ErrNotInstalled
+	}
+	id, err := s.EnsureGroup(ctx, run, Group)
+	if err != nil {
+		return err
+	}
+	if err := s.AddToGroup(ctx, run, user, Group); err != nil {
+		return err
+	}
+	return s.setRights(ctx, run, id)
+}
 
 func scmService(d Definition) SCMService {
 	return SCMService{
@@ -108,7 +149,7 @@ func (s SCM) Define(ctx context.Context, run Runner, _ string, d Definition) err
 		"depend=", strings.Join(want.DependsOn, "/"), "obj=", want.Account); err != nil {
 		return err
 	}
-	if _, err := run(ctx, "sc.exe", "sdset", ServiceName, fmt.Sprintf(serviceRights, d.GroupID)); err != nil {
+	if err := s.setRights(ctx, run, d.GroupID); err != nil {
 		return err
 	}
 	_, err := run(ctx, "sc.exe", "failure", ServiceName, "reset=", fmt.Sprint(want.ResetSeconds),
@@ -217,8 +258,16 @@ func (s SCM) EnsureGroup(ctx context.Context, run Runner, group string) (string,
 	return s.GroupSID(group)
 }
 
-// AddToGroup looks for the name on a line of its own, which no language changes.
-func (SCM) AddToGroup(ctx context.Context, run Runner, user, group string) error {
+// AddToGroup takes a name or a SID, which is the app's: its user's name may hold
+// anything. It looks for the name on a line of its own, which no language changes.
+func (s SCM) AddToGroup(ctx context.Context, run Runner, user, group string) error {
+	if strings.HasPrefix(user, "S-1-") {
+		name, err := s.Account(user)
+		if err != nil {
+			return err
+		}
+		user = name
+	}
 	_, err := run(ctx, "net.exe", "localgroup", group, user, "/add")
 	if err == nil {
 		return nil

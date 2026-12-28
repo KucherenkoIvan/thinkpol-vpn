@@ -41,7 +41,15 @@ func (h *fakeHost) system(sys System) System {
 					return "", errors.New("no such group")
 				}
 				return testSID, nil
-			}}
+			},
+			Members: func(group string) ([]string, error) {
+				var sids []string
+				for _, name := range h.groups[group] {
+					sids = append(sids, "S-1-5-21-"+name)
+				}
+				return sids, nil
+			},
+			Account: func(sid string) (string, error) { return strings.TrimPrefix(sid, "S-1-5-21-"), nil }}
 	}
 	return sys
 }
@@ -203,6 +211,38 @@ func TestInstallUnderWindows(t *testing.T) {
 	}
 	if err := in.installed(testGID); err != nil {
 		t.Fatalf("after an install over it: %v", err)
+	}
+}
+
+// The service goes on, and its rights name each member there is.
+func TestAllowingOneMoreUser(t *testing.T) {
+	h := newFakeHost(t)
+	in, _ := h.installer(SCM{})
+	ctx := context.Background()
+	scm := h.system(SCM{}).(SCM)
+	if err := scm.Allow(ctx, in.Run, "S-1-5-21-bob"); !errors.Is(err, ErrNotInstalled) {
+		t.Fatalf("without the service: %v", err)
+	}
+	if err := in.Install(ctx, Options{User: "alice"}); err != nil {
+		t.Fatal(err)
+	}
+	agent := h.agentImage
+	if err := scm.Allow(ctx, in.Run, "S-1-5-21-bob"); err != nil {
+		t.Fatal(err)
+	}
+	if h.agentImage != agent || h.service.State != scmRunning {
+		t.Fatal("the service was restarted")
+	}
+	may := func(sid string) bool { return strings.Contains(h.rights, "(A;;CCLCSWRPLORC;;;"+sid+")") }
+	if !may(testSID) || !may("S-1-5-21-alice") || !may("S-1-5-21-bob") {
+		t.Fatalf("the rights are %s", h.rights)
+	}
+	h.groups[Group] = []string{"bob"} // by hand
+	if err := scm.refreshRights(ctx, in.Run); err != nil {
+		t.Fatal(err)
+	}
+	if may("S-1-5-21-alice") || !may("S-1-5-21-bob") {
+		t.Fatalf("with alice taken out the rights are %s", h.rights)
 	}
 }
 
