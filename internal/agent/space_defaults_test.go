@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"testing"
@@ -8,6 +9,7 @@ import (
 	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/bubble"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/memory"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
@@ -150,14 +152,14 @@ func TestADeviceFollowsTheSpacesDefaults(t *testing.T) {
 		b := startDevice(t, s, reg, true)
 		b.tunnel(t, domain.ConnectionRunning)
 		timing := map[string]netmap.LinkTiming{memory.Name: {WakeupLimit: new(8 * time.Second), IdleCheck: &netmap.IdleCheck{Min: time.Minute, Max: time.Minute}}}
-		d := netmap.Defaults{AllowLocalNetwork: new(true), ConnectOnBoot: new(true), SplitTunnel: netmap.SplitTunnelOff, RedialInterval: new(time.Second), Links: timing}
+		d := netmap.Defaults{AllowLocalNetwork: new(true), ConnectOnBoot: new(true), SplitTunnel: netmap.SplitTunnelOff, RedialInterval: new(time.Second), SuspendIdleLinks: new(true), Links: timing}
 		b.maps <- s.buildDefaults(t, 2, d)
 		soon(t, func() bool { st := b.node.Status(); return st.SplitTunnel == "off" && st.RulesEnforced })
 		st := b.onMap(t, 2)
 		if !st.ConnectOnBoot || !st.KillSwitch.AllowLocalNetwork {
 			t.Errorf("status %+v", st)
 		}
-		for _, key := range []string{"connect_on_boot", "allow_local_network", "split_tunnel", "link_redial_interval_ms", "transports.memory.wakeup_limit_seconds", "transports.memory.idle_check"} {
+		for _, key := range []string{"connect_on_boot", "allow_local_network", "split_tunnel", "link_redial_interval_ms", "suspend_idle_links", "transports.memory.wakeup_limit_seconds", "transports.memory.idle_check"} {
 			if st.Sources[key] != domain.FromSpace {
 				t.Errorf("%s is from %q", key, st.Sources[key])
 			}
@@ -166,6 +168,57 @@ func TestADeviceFollowsTheSpacesDefaults(t *testing.T) {
 		soon(t, func() bool { st := b.node.Status(); return st.SplitTunnel == "space" && st.RulesEnforced })
 		if st := b.onMap(t, 3); st.ConnectOnBoot || st.KillSwitch.AllowLocalNetwork || !maps.Equal(st.Sources, domain.Settle(domain.Choices{}, domain.Choices{}, domain.Choices{}).Sources) {
 			t.Errorf("taken back: status %+v", st)
+		}
+	})
+}
+
+// A device that rests has no link and nothing wrong with it, also after it connected anew,
+// and is at work again with what it sends.
+func TestADeviceRests(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := newTestSpace(t)
+		_, reg := memoryRegistry(t)
+		a := startNode(t, reg, s.a, s.verified(t, 1))
+		b := startDevice(t, s, reg, true)
+		b.tunnel(t, domain.ConnectionRunning)
+		b.maps <- s.buildDefaults(t, 2, netmap.Defaults{SuspendIdleLinks: new(true)})
+		b.applied(t, 2)
+		ctx := t.Context()
+		reaches := func() {
+			t.Helper()
+			from, _ := overlay(2)
+			to, _ := overlay(1)
+			b.ping(t, from, to)
+		}
+		reaches()
+		if err := b.node.Rest(ctx, true); err != nil {
+			t.Fatal(err)
+		}
+		rests := func() {
+			t.Helper()
+			st := b.node.Status()
+			if n := neighborsOf(st); len(n) != 1 || n[0].Up || !n[0].Suspended || st.Health().Level != HealthOK || st.Reach().Up != 1 {
+				t.Fatalf("neighbors %+v, health %+v, reach %+v", n, st.Health(), st.Reach())
+			}
+		}
+		rests()
+		if n := neighborsOf(a.status()); len(n) != 1 || !n[0].Suspended {
+			t.Fatalf("the far end sees %+v", n)
+		}
+		reaches()
+
+		if err := errors.Join(b.node.Disconnect(ctx), b.node.Rest(ctx, true), b.node.Connect(ctx)); err != nil {
+			t.Fatal(err)
+		}
+		bubble.Pass(time.Minute)
+		rests()
+		if err := b.node.Rest(ctx, false); err != nil {
+			t.Fatal(err)
+		}
+		reaches()
+		bubble.Pass(time.Minute)
+		if n := neighborsOf(b.node.Status()); !n[0].Up {
+			t.Fatal("awake, the link was suspended within a minute")
 		}
 	})
 }

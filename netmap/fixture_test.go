@@ -142,7 +142,7 @@ func newFixture(t testing.TB, servers, devices int) *fixture {
 			{Transport: "tls", Address: netip.MustParseAddrPort("[::]:443"), Settings: []byte("camouflage=www.example.org")},
 		}
 		for j := i + 1; j < servers; j++ {
-			s.Links = append(s.Links, Link{Peer: ids[j], Endpoints: []Endpoint{
+			s.Links = append(s.Links, Link{Peer: ids[j], Suspend: new(j%2 == 0), Endpoints: []Endpoint{
 				{Transport: "udp", Address: netip.MustParseAddrPort(fmt.Sprintf("198.51.100.%d:4500", j+1)), Credential: cred(i, j, "udp"), Previous: previous(i, j, "udp", ""), ByEgressInterface: true},
 			}})
 			sections[j].Inbound = append(sections[j].Inbound, InboundLink{

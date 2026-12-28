@@ -1,6 +1,7 @@
 package dataplane
 
 import (
+	"cmp"
 	"fmt"
 	"math"
 	"net/netip"
@@ -67,8 +68,7 @@ func (b *pathConfigBuilder) links(s netmap.Section, reg *transport.Registry) {
 			b.skip(l.Peer, ItemLink, ReasonNotANode, nil)
 			continue
 		}
-		link := path.Link{Node: path.NodeID(l.Peer),
-			OnDemand: slices.ContainsFunc(s.Peers, func(p netmap.Peer) bool { return p.ID == l.Peer && p.Sleeps })}
+		link := path.Link{Node: path.NodeID(l.Peer)}
 		var mtus []int
 		set := false
 		for i, e := range l.Endpoints {
@@ -94,6 +94,15 @@ func (b *pathConfigBuilder) links(s netmap.Section, reg *transport.Registry) {
 		b.adjacent[l.Peer] = true
 		b.c.Table.Links = append(b.c.Table.Links, link)
 	}
+}
+
+// suspends: what the map says of the link itself goes first, then what its two ends do.
+// Two nodes that others get through keep their link; one that sleeps is none, as far as
+// this node knows.
+func suspends(s netmap.Section, l netmap.Link, idle, closedOff bool) bool {
+	sleeps := slices.ContainsFunc(s.Peers, func(p netmap.Peer) bool { return p.ID == l.Peer && p.Sleeps })
+	through := closedOff || s.Node.Ingress || s.Node.Relay || s.Node.Egress
+	return *cmp.Or(l.Suspend, new(sleeps || idle)) && (sleeps || !through)
 }
 
 func (b *pathConfigBuilder) hops(of netmap.NodeID, ids []netmap.NodeID) []path.NodeID {

@@ -109,6 +109,8 @@ type Link struct {
 	Peer NodeID
 	// Endpoints are in priority order.
 	Endpoints []Endpoint
+	// Suspend, unless nil, goes ahead of what the two nodes say.
+	Suspend *bool
 }
 
 type Endpoint struct {
@@ -711,7 +713,7 @@ func sectionToProto(s *Section, h *Header) *netmapv1.Section {
 		pb.Peers = append(pb.Peers, pp)
 	}
 	for _, l := range s.Links {
-		pl := &netmapv1.Link{Peer: idBytes(l.Peer)}
+		pl := &netmapv1.Link{Peer: idBytes(l.Peer), Suspend: l.Suspend}
 		for _, e := range l.Endpoints {
 			pl.Endpoints = append(pl.Endpoints, &netmapv1.Endpoint{
 				Transport: e.Transport, Address: AddrPortString(e.Address), Credential: e.Credential, Settings: e.Settings, Shaping: e.Shaping, LinkMtu: e.LinkMTU,
@@ -851,7 +853,7 @@ func linksFromProto(pbs []*netmapv1.Link) ([]Link, error) {
 	var links []Link
 	var err error
 	for _, pl := range pbs {
-		var l Link
+		l := Link{Suspend: pl.Suspend}
 		if l.Peer, err = toArray[NodeID]("link peer", pl.GetPeer()); err != nil {
 			return nil, err
 		}

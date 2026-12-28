@@ -9,6 +9,7 @@ import (
 	"runtime/debug"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -66,7 +67,12 @@ type pnode struct {
 
 func newNode(t *testing.T, n *memory.Network, name string) *pnode {
 	t.Helper()
-	node, err := path.NewNode(id(name), fast)
+	return newNodeWith(t, n, name, fast)
+}
+
+func newNodeWith(t *testing.T, n *memory.Network, name string, opts path.Options) *pnode {
+	t.Helper()
+	node, err := path.NewNode(id(name), opts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -389,6 +395,57 @@ func TestAPeersInitiationClearsAPendingOne(t *testing.T) {
 			t.Fatalf("A answered X's initiation, still pending: %+v", p)
 		}
 	})
+}
+
+// The far end lost its session while the link was suspended, or while the machine slept
+// with it open: WireGuard would find that out after 15 s. A packet sent then arrives at once.
+func TestASessionEndsWithItsLinks(t *testing.T) {
+	for name, slept := range map[string]time.Duration{"suspended": 0, "slept": time.Hour} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				net := memory.NewNetwork(memory.Stream)
+				var asleep atomic.Int64
+				opts := fast
+				opts.WallClock = func() time.Time { return time.Now().Add(time.Duration(asleep.Load())) }
+				a, x := newNodeWith(t, net, "A", opts), newNode(t, net, "X")
+				dial(net, a, x)
+				a.table.Links[0].Suspends = true
+				a.Update(a.table)
+				aEnd, xEnd := newEnd(t, a), newEnd(t, x)
+				setPeers(t, a, map[*path.Bind][]path.Peer{aEnd.dev.Bind(): {{ID: id("X"), FirstHops: []path.NodeID{id("X")}}}})
+				setPeers(t, x, map[*path.Bind][]path.Peer{xEnd.dev.Bind(): {{ID: id("A"), FirstHops: []path.NodeID{id("A")}}}})
+				src, dst := addr("100.64.0.1"), addr("100.64.0.2")
+				toX := wg.Peer{Key: xEnd.key.Public(), Node: id("X"), AllowedIPs: []netip.Prefix{netip.PrefixFrom(dst, 32)}}
+				toA := wg.Peer{Key: aEnd.key.Public(), Node: id("A"), AllowedIPs: []netip.Prefix{netip.PrefixFrom(src, 32)}}
+				configure(t, aEnd.dev, aEnd.key, toX)
+				configure(t, xEnd.dev, xEnd.key, toA)
+				arrives := func(seq uint16) {
+					t.Helper()
+					start := time.Now()
+					aEnd.tun.Outbound <- packettest.Echo(src, dst, 1, seq, nil)
+					expect(t, xEnd.tun.Inbound, "ping", func(p packettest.Packet) bool { return p.Dst == dst })
+					if took := time.Since(start); took > time.Second {
+						t.Fatalf("ping %d took %v", seq, took)
+					}
+				}
+				arrives(1)
+				if slept == 0 {
+					<-a.Rest(true)
+				}
+				configure(t, xEnd.dev, xEnd.key)
+				configure(t, xEnd.dev, xEnd.key, toA)
+				asleep.Add(int64(slept))
+				if slept > 0 { // this one may go with the old session
+					aEnd.tun.Outbound <- packettest.Echo(src, dst, 1, 2, nil)
+					bubble.Pass(time.Second)
+					if peers, err := xEnd.dev.Peers(); err != nil || peers[0].LastHandshake.IsZero() {
+						t.Errorf("no new session until the next packet: %+v, %v", peers, err)
+					}
+				}
+				arrives(3)
+			})
+		})
+	}
 }
 
 // The name the log's handshake tracking computes for a peer is the one

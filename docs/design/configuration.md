@@ -88,7 +88,8 @@ One that runs closed off:
 | `egress.dns_upstream` | list of `IP` or `IP:port` | `["192.0.2.53"]` | public resolvers | the exit node's resolvers; asked by `egress.interface` when that is set, so one on the node's own network then doesn't answer |
 | `interface_name` | string | `"tp0"` | the platform's | 1–15 printable ASCII, no `/`, `:` or space, not `.` or `..` |
 | `log_level` | enum | `"info"` | `"info"` | `debug`, `info`, `warn`, `error` |
-| `link_redial_interval_ms` | int | `600000` | `0` | 0 to 3600000: an endpoint of another node is dialed at most once in that time (up to a quarter more, at random), counted from the start of its last dial, whether that failed or its link died later. On Linux, Android and macOS the time a machine is suspended doesn't count. With a large value, a node whose endpoints all had their dial has no link until the time is over, even if it answers again sooner, and a link that moved to another transport goes back later. Replacing a degraded link has its own limits (`redial`), and joining by a link doesn't wait |
+| `link_redial_interval_ms` | int | `600000` | `0` | 0 to 3600000: an endpoint of another node is dialed at most once in that time (up to a quarter more, at random), counted from the start of its last dial, whether that failed or its link died later. On Linux, Android and macOS the time a machine sleeps doesn't count. With a large value, a node whose endpoints all had their dial has no link until the time is over, even if it answers again sooner, and a link that moved to another transport goes back later. Replacing a degraded link has its own limits (`redial`), and joining by a link doesn't wait |
+| `suspend_idle_links` | bool | `true` | `false` | a device closes a link that carried nothing for 3 minutes (16 s while a phone's screen is off), and the next packet opens it again and waits for that ([`path`](../../internal/dataplane/path/doc.go) "Suspended links"). Until then nothing sent to the device arrives. What the map says of a link itself goes first. No effect on a node that runs closed off, or has ingress, relay or egress on |
 | `dns.enabled` | bool | `true` | `true` | the node's resolver: in `tunnel` the OS resolves through it; in `lan` only the space's names; an exit node answers members with it |
 | `dns.upstream` | list of `IP` or `IP:port` | `["192.0.2.53"]` | what the OS used | refused with `isolation` (an exit node's is `egress.dns_upstream`) |
 | `fail_closed_after_crash` | bool | `true` | `true` | after a crash, with split tunnel `off` or `domestic-direct`, nothing but the entry nodes gets out until the node connects again ([security](security.md#kill-switch)); with `space` only the kill switch does that; holds nothing in `lan` |
@@ -170,7 +171,7 @@ What the member chose on this node: binary protobuf, written whole and atomicall
 | `transport` | at once: the link in use carries on until the first of the order answers, or closes if its transport isn't in the order. Turning off the last server that is on disconnects |
 | `connect-on-boot` | at the next boot |
 | `kill-switch`, `local-network` | at once |
-| a default of the space | with the map that changes it, as the member's own change would. `dns.upstream`: the next time the node connects. A link's timings: on an open link from its next answer on, without closing it; `link_redial_interval_ms` from an endpoint's next dial |
+| a default of the space | with the map that changes it, as the member's own change would. `dns.upstream`: the next time the node connects. A link's timings: on an open link from its next answer on, without closing it; `link_redial_interval_ms` from an endpoint's next dial; `suspend_idle_links` at once, without closing a link in use |
 
 **Updating the binary** (`thinkpol service update`) writes none of the four places. Going back to an older one needs any key it doesn't know removed from `config.json`; `preferences.pb` needs nothing.
 
@@ -192,7 +193,7 @@ Approved by the owner, 2026-12-27. `spec.yaml` has them under `defaults:`, the s
 
 | Options | From the space |
 |---|---|
-| `kill_switch`, `split_tunnel`, `allow_local_network`, `connect_on_boot`, `dns.upstream` | as above |
+| `kill_switch`, `split_tunnel`, `allow_local_network`, `connect_on_boot`, `dns.upstream`, `suspend_idle_links` | as above |
 | `link_redial_interval_ms`, a transport's `idle_check` and `wakeup_limit_seconds` | as above. Both ends of a link need them alike, so the space is the better place anyway. An `idle_check` is one option: with either end of it in `config.json`, the file's holds |
 | exit, transports of a link, rules | in the map already, in the space's order |
 | [the five switches](nodes.md) | filled in when the admin app adds a machine to set up over SSH or its own computer, and the node's own from then on: a changed default never turns an old node into an exit node. A machine that joins by a link has the two that its join request asks for |

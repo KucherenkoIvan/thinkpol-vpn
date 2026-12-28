@@ -33,6 +33,8 @@ func (d *asking) Dial(ctx context.Context, endpoint string, cfg transport.DialCo
 	return d.silenceable.Dial(ctx, endpoint, cfg)
 }
 
+func (d *asking) DialTimeout() time.Duration { return path.DefaultDialTimeout }
+
 func newPairOnDemand(t *testing.T, f *fabric) *pairOnDemand {
 	p := &pairOnDemand{fabric: f}
 	f.add("A", "B", "S")
@@ -42,7 +44,7 @@ func newPairOnDemand(t *testing.T, f *fabric) *pairOnDemand {
 	f.route("S", "B", "B")
 	secret := f.accept("B", "A", transport.SpaceID{})
 	n := f.node("A")
-	n.table.Links = append(n.table.Links, path.Link{Node: id("B"), OnDemand: true, Endpoints: []path.Endpoint{{
+	n.table.Links = append(n.table.Links, path.Link{Node: id("B"), Suspends: true, Endpoints: []path.Endpoint{{
 		Transport: memory.Name, Dialer: &asking{silenceable{f: f, from: "A", to: "B"}, func() { _ = p.a.Send([][]byte{wgMsg("asked")}, p.toB) }}, Address: "B",
 		Config: transport.DialConfig{Credential: secret},
 	}}})

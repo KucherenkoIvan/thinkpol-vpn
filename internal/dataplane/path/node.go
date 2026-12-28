@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"reflect"
 	"slices"
@@ -95,6 +96,8 @@ type Options struct {
 	Space transport.SpaceID
 	// Nil discards.
 	Log *slog.Logger
+	// WallClock, for tests, is time.Now as seen by a machine that sleeps.
+	WallClock func() time.Time
 }
 
 // LinkOptions are one transport's.
@@ -173,6 +176,9 @@ func (o Options) withDefaults() (Options, error) {
 	if o.Log == nil {
 		o.Log = slog.New(slog.DiscardHandler)
 	}
+	if o.WallClock == nil {
+		o.WallClock = time.Now
+	}
 	errs := []error{o.Burst.check("Burst"), o.Response.check("Response")}
 	if o.Idle != (Range{}) {
 		errs = append(errs, o.Idle.check("Idle"))
@@ -199,9 +205,9 @@ type Link struct {
 	Node NodeID
 	// Endpoints are in priority order (doc.go, "Switching").
 	Endpoints []Endpoint
-	// OnDemand: the link is there only while there is traffic with Node, by
-	// whatever way (doc.go, "Links on demand").
-	OnDemand bool
+	// Suspends: the link is there only while there is something to say (doc.go,
+	// "Suspended links").
+	Suspends bool
 }
 
 type Endpoint struct {
@@ -244,8 +250,12 @@ type Node struct {
 
 	mu    sync.Mutex // the table, the dials and the Binds' peers
 	dials map[NodeID]*dialLoop
-	// onDemand are the dials of the links on demand.
-	onDemand atomic.Pointer[map[NodeID]*dialLoop]
+	// loops are dials, for the packet path.
+	loops  atomic.Pointer[map[NodeID]*dialLoop]
+	linked chan struct{} // there is a new link
+	resting
+	behind atomic.Int64 // how far the monotonic clock is behind the wall clock
+	asleep atomic.Int64 // how long the machine slept, together
 	// tryPreferred is for the next Update.
 	tryPreferred NodeID
 	binds        map[*Bind]struct{}
@@ -285,7 +295,8 @@ func NewNode(id NodeID, opts Options) (*Node, error) {
 		places:    make(map[NodeID]*neighbor),
 	}
 	n.SetLinks(opts.Links, opts.RedialInterval)
-	n.onDemand.Store(&map[NodeID]*dialLoop{})
+	n.linked = make(chan struct{}, 1)
+	n.loops.Store(&map[NodeID]*dialLoop{})
 	n.routes.Store(&map[NodeID]*routeState{})
 	n.peers.Store(&map[NodeID]*peerState{})
 	n.spawn(n.watch)
@@ -369,7 +380,7 @@ func (n *Node) Update(t Table) {
 			}
 		}
 		if len(eps) > 0 {
-			want[l.Node] = Link{Node: l.Node, Endpoints: eps, OnDemand: l.OnDemand}
+			want[l.Node] = Link{Node: l.Node, Endpoints: eps, Suspends: l.Suspends}
 		}
 	}
 
@@ -403,24 +414,21 @@ func (n *Node) Update(t Table) {
 	for id, d := range n.dials {
 		l, ok := want[id]
 		switch {
-		case ok && id == n.tryPreferred:
+		case ok && (id == n.tryPreferred || d.suspends != l.Suspends && sameEndpoints(d.endpoints, l.Endpoints)):
 			n.dials[id] = n.startDial(l, d)
-		case !ok || d.onDemand != l.OnDemand || !sameEndpoints(d.endpoints, l.Endpoints):
+		case !ok || !sameEndpoints(d.endpoints, l.Endpoints):
 			d.stop()
 			delete(n.dials, id)
 		}
 	}
 	n.tryPreferred = NodeID{}
-	onDemand := map[NodeID]*dialLoop{}
 	for id, l := range want {
 		if _, ok := n.dials[id]; !ok {
 			n.dials[id] = n.startDial(l, nil)
 		}
-		if l.OnDemand {
-			onDemand[id] = n.dials[id]
-		}
 	}
-	n.onDemand.Store(&onDemand)
+	n.loops.Store(new(maps.Clone(n.dials)))
+	n.checkRested()
 	n.pruneLocked()
 }
 
@@ -432,6 +440,12 @@ func (n *Node) cleanHops(in []NodeID) []NodeID {
 		}
 	}
 	return hops
+}
+
+func (n *Node) prune() {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.pruneLocked()
 }
 
 // Callers hold n.mu.
@@ -551,6 +565,7 @@ func (n *Node) Close() error {
 		l.close("the node stopped", nil)
 	}
 	n.wg.Wait()
+	n.Rest(false)
 	return nil
 }
 
@@ -560,22 +575,28 @@ func (n *Node) lookupNeighbor(id NodeID) *neighbor {
 	return n.neighbors[id]
 }
 
-// Liveness isn't watch's: it runs on each link's own timer.
+// Liveness isn't watch's: it runs on each link's own timer. Without a link it stands still.
 func (n *Node) watch() {
 	tick := time.NewTicker(watchEvery)
 	defer tick.Stop()
 	var pruned int64
 	for {
+		next := tick.C
+		if len(n.allLinks()) == 0 {
+			n.prune()
+			next = nil // and the ticker's timer with it
+		}
 		select {
 		case <-n.ctx.Done():
 			return
-		case <-tick.C:
+		case <-n.linked:
+			continue
+		case <-next:
 		}
+		n.noticeSleep()
 		now := n.now()
 		if now-pruned >= int64(n.opts.DialTimeout) {
-			n.mu.Lock()
-			n.pruneLocked()
-			n.mu.Unlock()
+			n.prune()
 			pruned = now
 		}
 		for _, l := range n.allLinks() {
@@ -597,8 +618,8 @@ func (n *Node) handle(l *link, b *[]byte) {
 		n.counters.controlReceived.Add(1)
 		l.onFrame(now, f, probeSeq, 0)
 		if closeNotice(f) {
+			l.farEndCloses(goodbye(f))
 			putBuf(b)
-			l.close("the far end closed it", nil)
 			return
 		}
 		n.heardVersion(l, f)
@@ -648,6 +669,15 @@ func (n *Node) handle(l *link, b *[]byte) {
 	if l.nb.place {
 		l.close("a machine that may only ask to join sent something else", nil)
 	}
+}
+
+func (l *link) farEndCloses(goodbye bool) {
+	why := "the far end closed it"
+	if goodbye && !l.dialed {
+		why = "the far end suspended it"
+		l.leaving.Store(true)
+	}
+	l.close(why, nil)
 }
 
 func (n *Node) deliver(src, via NodeID, b *[]byte) {
@@ -764,9 +794,12 @@ func (n *Node) Counters() Counters {
 
 // NeighborStatus holds no network addresses, so it may go into telemetry.
 type NeighborStatus struct {
-	Node  NodeID
-	Up    bool
-	UpFor time.Duration
+	Node NodeID
+	Up   bool
+	// Suspended: there is no link because nobody has anything to say. The next packet
+	// of the dialing end opens one.
+	Suspended bool
+	UpFor     time.Duration
 	// UpSince is on the node's clock; zero when down. Use it rather than
 	// subtracting UpFor from a later clock reading, which moves it by the time
 	// between the two.
@@ -829,7 +862,7 @@ func (n *Node) Neighbors() []NeighborStatus {
 	for _, nb := range nbs {
 		c := n.candidate(nb.id, now)
 		d, dialed := dialing[nb.id]
-		st := NeighborStatus{Node: nb.id, Up: c.Up, UpFor: c.UpFor, Dialed: dialed, Links: nb.status(now)}
+		st := NeighborStatus{Node: nb.id, Up: c.Up, Suspended: !c.Up && nb.isSuspended(), UpFor: c.UpFor, Dialed: dialed, Links: nb.status(now)}
 		if l, _ := nb.pick(); l != nil {
 			st.RTT = time.Duration(l.rtt.Load())
 		}
@@ -845,7 +878,9 @@ func (n *Node) Neighbors() []NeighborStatus {
 	// A dialed node keeps its neighbor once it had a link (pruning spares
 	// dialed nodes), so what is left never linked since its dial started.
 	for id, d := range dialing {
-		if d.failed.Load() || now-d.started >= int64(n.dialTimeout(d.endpoints[0].Transport)) {
+		if d.suspended.Load() && !d.down.Load() {
+			out = append(out, NeighborStatus{Node: id, Dialed: true, Suspended: true})
+		} else if d.failed.Load() || now-d.started >= int64(n.dialTimeout(d.endpoints[0].Transport)) {
 			out = append(out, NeighborStatus{Node: id, Dialed: true, Redials: d.redials.Load()})
 		}
 	}
