@@ -124,7 +124,7 @@ func p2pLinkBetweenHomes(t *testing.T, oneProvider bool) {
 		settings = `{"defaults": {"kill_switch": true, "allow_local_network": true}}`
 	}
 	const size = 1_000_000
-	inet.Start(t, "socat", "TCP-LISTEN:5001,reuseaddr,fork", fmt.Sprintf("SYSTEM:head -c %d /dev/zero", size))
+	inet.Start(t, "socat", "-t", "30", "TCP-LISTEN:5001,reuseaddr,fork", fmt.Sprintf("SYSTEM:head -c %d /dev/zero", size))
 	waitListeners(t, inet, 5001, 1)
 
 	space := &m0Space{builder: inet, spec: "/src/lab/maps/p2p.yaml", env: []string{"SERVER_1_IPV4=" + relay4.String()}}
@@ -314,7 +314,7 @@ func (k *twoDevices) run(t *testing.T) {
 	}
 
 	const size = 1_000_000
-	k.b.Start(t, "socat", "TCP-LISTEN:5001,reuseaddr,fork", fmt.Sprintf("SYSTEM:head -c %d /dev/zero", size))
+	k.b.Start(t, "socat", "-t", "30", "TCP-LISTEN:5001,reuseaddr,fork", fmt.Sprintf("SYSTEM:head -c %d /dev/zero", size))
 	waitListeners(t, k.b, 5001, 1)
 	// device-a is the one that dials: device-b's traffic wakes it.
 	k.answersAtOnce(t, k.b, a4)

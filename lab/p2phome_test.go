@@ -88,7 +88,7 @@ func homeRelay(t *testing.T, mode string) {
 	}
 
 	const size = 1_000_000
-	b.Start(t, "socat", "TCP-LISTEN:5001,reuseaddr,fork", fmt.Sprintf("SYSTEM:head -c %d /dev/zero", size))
+	b.Start(t, "socat", "-t", "30", "TCP-LISTEN:5001,reuseaddr,fork", fmt.Sprintf("SYSTEM:head -c %d /dev/zero", size))
 	waitListeners(t, b, 5001, 1)
 	before := relayedBytes(t, c)
 	got, err := execRead(a, time.Minute, "sh", "-c", fmt.Sprintf("socat -u TCP:%v:5001,connect-timeout=20 - | wc -c", b4))
