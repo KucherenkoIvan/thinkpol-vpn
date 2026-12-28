@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strconv"
 	"testing"
+
+	"github.com/KucherenkoIvan/thinkpol-vpn/apisocket"
 )
 
 func TestPolicy(t *testing.T) {
@@ -51,12 +53,12 @@ func TestWhoGetsThroughThePipe(t *testing.T) {
 		rights uint64
 		access Access
 	}{
-		{"the service", system, []tokenGroup{{sidAdministrators, 0xe}, {"S-1-1-0", on}}, full, AccessAdmin},
-		{"an elevated administrator", person, with(tokenGroup{sidAdministrators, 0xf}), full, AccessAdmin},
-		{"a member", person, with(tokenGroup{thinkpol, on}), pipeClientRights, AccessControl},
-		{"an administrator's ordinary terminal", person, with(tokenGroup{sidAdministrators, denyOnly}), 0, AccessNone},
-		{"the same, enabled and deny-only", person, with(tokenGroup{sidAdministrators, denyOnly | on}), 0, AccessNone},
-		{"the same, a member", person, with(tokenGroup{sidAdministrators, denyOnly}, tokenGroup{thinkpol, on}), pipeClientRights, AccessControl},
+		{"the service", system, []tokenGroup{{apisocket.Administrators, 0xe}, {"S-1-1-0", on}}, full, AccessAdmin},
+		{"an elevated administrator", person, with(tokenGroup{apisocket.Administrators, 0xf}), full, AccessAdmin},
+		{"a member", person, with(tokenGroup{thinkpol, on}), apisocket.PipeClientRights, AccessControl},
+		{"an administrator's ordinary terminal", person, with(tokenGroup{apisocket.Administrators, denyOnly}), 0, AccessNone},
+		{"the same, enabled and deny-only", person, with(tokenGroup{apisocket.Administrators, denyOnly | on}), 0, AccessNone},
+		{"the same, a member", person, with(tokenGroup{apisocket.Administrators, denyOnly}, tokenGroup{thinkpol, on}), apisocket.PipeClientRights, AccessControl},
 		{"a member with the group disabled", person, with(tokenGroup{thinkpol, 0}), 0, AccessNone},
 		{"someone outside the group", person, ordinary, 0, AccessNone},
 		{"a remote logon", person, []tokenGroup{{"S-1-1-0", on}, {"S-1-5-2", on}, {"S-1-5-11", on}, {users, on}}, 0, AccessNone},
@@ -67,7 +69,7 @@ func TestWhoGetsThroughThePipe(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := tokenCaller(tc.user, tc.groups)
-			if got := rightsOf(t, pipeSDDL(thinkpol), c); got != tc.rights {
+			if got := rightsOf(t, pipeSDDL(thinkpol, nil), c); got != tc.rights {
 				t.Errorf("rights %#x, want %#x", got, tc.rights)
 			}
 			// The service's own uid is NewPolicy's on Windows.
@@ -79,7 +81,7 @@ func TestWhoGetsThroughThePipe(t *testing.T) {
 			if tc.access != AccessAdmin {
 				wantRights, wantAccess = 0, AccessNone
 			}
-			if got := rightsOf(t, pipeSDDL(""), c); got != wantRights {
+			if got := rightsOf(t, pipeSDDL("", nil), c); got != wantRights {
 				t.Errorf("no group: rights %#x, want %#x", got, wantRights)
 			}
 			if got, _ := (Policy{Service: "-1"}).access(context.Background(), c); got != wantAccess {
@@ -87,8 +89,44 @@ func TestWhoGetsThroughThePipe(t *testing.T) {
 			}
 		})
 	}
-	if pipeClientRights&0x4 != 0 {
+	if apisocket.PipeClientRights&0x4 != 0 {
 		t.Error("the group may create instances of the pipe: any member could pose as the service")
+	}
+}
+
+type groupNow struct {
+	members []string
+	err     error
+}
+
+func (g *groupNow) Members() ([]string, error) { return g.members, g.err }
+
+// A token has the groups of when its user signed in: who was added since gets in, and
+// who was taken out doesn't, whatever the token says.
+func TestTheGroupsMembersAreThoseOfNow(t *testing.T) {
+	const thinkpol, added, removed, team = "S-1-5-21-1-1005", "S-1-5-21-1-1001", "S-1-5-21-1-1002", "S-1-5-21-1-1100"
+	g := &groupNow{members: []string{added, team}}
+	p := Policy{Service: "-1", Group: thinkpol, Members: g}
+	for _, tc := range []struct {
+		name string
+		c    Caller
+		want Access
+	}{
+		{"added since", Caller{User: added}, AccessControl},
+		{"taken out since", Caller{User: removed, Groups: []string{thinkpol}}, AccessNone},
+		{"in a group that is in it", Caller{User: "S-1-5-21-1-1003", Groups: []string{team}}, AccessControl},
+		{"an administrator", Caller{Admin: true}, AccessAdmin},
+	} {
+		if got, err := p.access(context.Background(), tc.c); got != tc.want || err != nil {
+			t.Errorf("%s: %v, %v; want %v", tc.name, got, err, tc.want)
+		}
+	}
+	if got := rightsOf(t, pipeSDDL(thinkpol, g.members), Caller{User: added}); got != apisocket.PipeClientRights {
+		t.Errorf("added since: rights %#x to the pipe", got)
+	}
+	g.members, g.err = []string{added}, context.DeadlineExceeded
+	if got, err := p.access(context.Background(), Caller{User: added, Groups: []string{thinkpol}}); got != AccessNone || err == nil {
+		t.Errorf("with the group not read: %v, %v", got, err)
 	}
 }
 
@@ -109,7 +147,7 @@ func rightsOf(t *testing.T, sddl string, c Caller) uint64 {
 	var rights uint64
 	for _, e := range allowEntry.FindAllStringSubmatch(m[1], -1) {
 		mask, sid := e[1], e[2]
-		if long, ok := map[string]string{"SY": "S-1-5-18", "BA": sidAdministrators}[sid]; ok {
+		if long, ok := map[string]string{"SY": "S-1-5-18", "BA": apisocket.Administrators}[sid]; ok {
 			sid = long
 		}
 		if mask == "FA" {

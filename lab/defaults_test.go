@@ -117,9 +117,9 @@ func TestTwoNodesCheckTheirQuietLinkAsTheMapSays(t *testing.T) {
 	from := len(k.capture.Packets())
 	var gaps []time.Duration
 	lab.Eventually(t, 5*time.Minute, func() error {
-		// The first may have begun before the map.
-		if gaps = idleGaps(k.capture.Packets()[from:]); len(gaps) < 1+idleIntervals {
-			return fmt.Errorf("%d idle intervals so far, want %d", len(gaps), 1+idleIntervals)
+		// The first may have begun before the map; one after it is over udp's own 14 s.
+		if gaps = idleGaps(k.capture.Packets()[from:]); len(gaps) < 2 {
+			return fmt.Errorf("%d idle intervals so far, want 2", len(gaps))
 		}
 		return nil
 	})

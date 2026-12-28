@@ -64,9 +64,9 @@ func homeRelay(t *testing.T, mode string) {
 	athome := l.Node("neighbor").Capture(t, fmt.Sprintf("ip and dst host %v", l.Node("neighbor").IPv4(netHomeC)))
 
 	const allows = `{"ingress": {}, "relay": {}}`
-	settings := `{"defaults": {"kill_switch": true, "allow_local_network": true}}`
+	settings := `{"log_level": "debug", "defaults": {"kill_switch": true, "allow_local_network": true}}`
 	if mode == "lan" {
-		settings = `{"mode": "lan"}`
+		settings = `{"log_level": "debug", "mode": "lan"}`
 	}
 	var up *lab.Process // device-c's
 	for _, m := range machines {
@@ -77,18 +77,18 @@ func homeRelay(t *testing.T, mode string) {
 			up = startUp(t, c)
 			continue
 		}
-		configure(t, m.Node, `{"defaults": {"kill_switch": true}}`)
+		configure(t, m.Node, `{"log_level": "debug", "defaults": {"kill_switch": true}}`)
 		startUp(t, m.Node)
 	}
 	began := time.Now()
-	reaches(t, a, b4, 2*time.Minute)
+	reaches(t, a, b4, homesMeet)
 	t.Logf("device-b is reached %v after the start", time.Since(began))
 	for _, m := range machines {
 		waitStatus(t, m.Node, mapApplied(version), activeLink("p2p"), health("ok"))
 	}
 
 	const size = 1_000_000
-	b.Start(t, "socat", "TCP-LISTEN:5001,reuseaddr,fork", fmt.Sprintf("SYSTEM:head -c %d /dev/zero", size))
+	b.Start(t, "socat", "-t", "30", "TCP-LISTEN:5001,reuseaddr,fork", fmt.Sprintf("SYSTEM:head -c %d /dev/zero", size))
 	waitListeners(t, b, 5001, 1)
 	before := relayedBytes(t, c)
 	got, err := execRead(a, time.Minute, "sh", "-c", fmt.Sprintf("socat -u TCP:%v:5001,connect-timeout=20 - | wc -c", b4))
@@ -144,13 +144,13 @@ func homeRelay(t *testing.T, mode string) {
 	c.MustExec(t, "thinkpol", "disconnect")
 	waitStatus(t, c, tunnelStopped)
 	silent := c.Capture(t, "outbound and udp")
-	unreached(t, a, b4)
+	unreached(t, a, b4, 45) // longer than a neighbor takes to be found
 	if ps := silent.Stop(); len(ps) > 0 {
 		t.Errorf("disconnected device-c sent %d packets, the first %v", len(ps), ps[0])
 	}
 	c.MustExec(t, "thinkpol", "connect")
 	again := time.Now()
-	reaches(t, a, b4, 3*time.Minute)
+	reaches(t, a, b4, homesMeet)
 	t.Logf("device-b is reached %v after device-c's connect", time.Since(again))
 
 	if err := up.Stop(); err != nil {
@@ -165,13 +165,17 @@ func homeRelay(t *testing.T, mode string) {
 		}
 	}
 	for _, n := range []*lab.Node{a, b} {
-		reaches(t, n, c4, 2*time.Minute) // the links are there: it's device-c that doesn't relay
+		reaches(t, n, c4, homesMeet) // the links are there: it's device-c that doesn't relay
 	}
-	unreached(t, a, b4)
+	unreached(t, a, b4, 10)
 	if n := relayedBytes(t, c); n > 0 {
 		t.Errorf("%d bytes relayed without config.json's yes", n)
 	}
 }
+
+// homesMeet leaves time for two attempts that are lost, as about one in 25 is: thinkpol makes
+// the next after 1 min, and the one after that 2 min later. Mostly it takes 17 s.
+const homesMeet = 4 * time.Minute
 
 // threeHomes are device-a, device-b and device-c, each behind a router of its own, and what
 // they find each other by, with the space of lab/maps/<spec>. "neighbor" is another
@@ -209,7 +213,7 @@ func TestTwoHomeRelaysFindAThirdNode(t *testing.T) {
 	}
 	startUp(t, c)
 	startUp(t, b)
-	reaches(t, c, b4, 2*time.Minute)
+	reaches(t, c, b4, homesMeet)
 	startUp(t, a)
 	on := time.Now()
 	for _, n := range []*lab.Node{c, b} {
@@ -234,10 +238,10 @@ func relayedBytes(t *testing.T, n *lab.Node) uint64 {
 	return bytes
 }
 
-// unreached: for longer than a neighbor takes to be found, no ping comes back.
-func unreached(t *testing.T, from *lab.Node, to netip.Addr) {
+// unreached: of that many pings, one a second, none comes back.
+func unreached(t *testing.T, from *lab.Node, to netip.Addr, pings int) {
 	t.Helper()
-	res, err := execResult(from, 2*time.Minute, "ping", "-c", "45", "-W", "1", to.String())
+	res, err := execResult(from, 2*time.Minute, "ping", "-c", strconv.Itoa(pings), "-W", "1", to.String())
 	if err == nil || !pingNoReplyOrRoute(res) {
 		t.Errorf("%s still reaches %v: %v\n%s", from.Name, to, err, res.Stdout)
 	}

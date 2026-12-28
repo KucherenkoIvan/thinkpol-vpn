@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!-- With a manifest of its own thinkpol.exe takes none, nor a .local, from its folder,
+     and either could name other libraries. It is in thinkpol_windows_amd64.syso:
+     echo '1 24 "thinkpol.manifest"' > m.rc && llvm-windres -F pe-x86-64 m.rc thinkpol_windows_amd64.syso -->
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+  <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
+    <security><requestedPrivileges><requestedExecutionLevel level="asInvoker" uiAccess="false"/></requestedPrivileges></security>
+  </trustInfo>
+</assembly>

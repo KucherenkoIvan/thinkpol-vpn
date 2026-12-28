@@ -37,6 +37,7 @@ Windows keeps its files as Linux and macOS do ([configuration](configuration.md#
 | boot session | the kernel's boot id | a nonce in the volatile key `HKLM\SOFTWARE\thinkpol\Boot` |
 | local API | `/run/thinkpol-api/api.sock` | `\\.\pipe\ProtectedPrefix\Administrators\thinkpol\api` |
 | service | systemd unit, launchd plist | the SCM's service `thinkpol`, made by `sc.exe` |
+| the desktop app (TP-427) | — | `%ProgramFiles%\thinkpol\app\`; `HKLM\SOFTWARE\Classes\thinkpol` for `thinkpol://` links; the Start menu's `thinkpol.lnk`, every user's |
 
 - `%ProgramData%\thinkpol` gets a protected DACL: SYSTEM and Administrators only. `%ProgramFiles%\thinkpol` gets the same and lets every user read and run, since members run `thinkpol` from it. The binary's `previous` keeps `.exe`, as rollback runs its own `service install`.
 - **Trusted owners** and what is refused: [`trusteddir`](../../internal/dataplane/trusteddir/doc.go). What it makes is Administrators', so the service trusts what an elevated `up` made before it (keys and map kept).
@@ -99,7 +100,7 @@ What Windows takes with thousands of direct routes [5] is measured in the ticket
 
 ## Service
 
-Built (TP-331): [`service`](../../internal/agent/service/doc.go), "Windows". Left out of the first design, as `service install` or a restart puts the same cases right: `failureflag` (it counts only from the next boot, so before it a stop would not have been followed by a restart; the agent ends without reporting STOPPED instead), the intended-stop marker (a service control of our own says it), preshutdown (a stop cut short is a crash), the displaced copy's name in the journal, and `sidtype`.
+Built (TP-331): [`service`](../../internal/agent/service/doc.go), "Windows"; it installs the desktop app too (TP-427). Left out of the first design, as `service install` or a restart puts the same cases right: `failureflag` (it counts only from the next boot, so before it a stop would not have been followed by a restart; the agent ends without reporting STOPPED instead), the intended-stop marker (a service control of our own says it), preshutdown (a stop cut short is a crash), the displaced copy's name in the journal, and `sidtype`.
 
 - **BFE.** `net stop bfe` stops its dependents first, thinkpol among them, while BFE still runs; the restart starts BFE again. A0 proves the order; failing that, `sc.exe start thinkpol` or a restart brings it back (RR78).
 - **The engine.** The agent reports RUNNING at once, so nothing it waits for is a start timeout; the service depends on BFE, so the firewall is there before it. A stop cut short by a shutdown aborts any WFP transaction in flight, leaving the set whole. A stop leaves the down shape ("a stop is not a disconnect").
@@ -130,7 +131,7 @@ After fixing or reinstalling: `sc.exe config thinkpol start= auto`, then `sc.exe
 
 ## Local API over a named pipe
 
-Built (TP-330): [`localapi`](../../internal/agent/adapters/localapi/doc.go), "On Windows".
+Built (TP-330): [`localapi`](../../internal/agent/adapters/localapi/doc.go), "On Windows". Since TP-427 the group's members count as they are at each call, not as they were at a user's last sign-in, so nobody signs out after an install.
 
 ## What the configuration revision changes
 
