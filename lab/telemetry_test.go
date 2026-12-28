@@ -89,18 +89,6 @@ func TestTheAppHearsOfACutBetweenServers(t *testing.T) {
 		})
 		return last
 	}
-	farUp := func(up bool) statusCheck {
-		return func(st nodeStatus) error {
-			if st.DataPlane != nil {
-				for _, n := range st.DataPlane.Neighbors {
-					if n.NodeID == farID.String() && n.Up == up {
-						return nil
-					}
-				}
-			}
-			return fmt.Errorf("the other server isn't up: %v", up)
-		}
-	}
 	const way = 5 * time.Second // to the device, and until this test sees it
 
 	watch, others := startRole(t, dev, "watch", serverID.String()), startRole(t, other, "watch", serverID.String())
@@ -117,12 +105,8 @@ func TestTheAppHearsOfACutBetweenServers(t *testing.T) {
 		}
 	}
 
-	server.WriteFile(t, "/tmp/cut.nft", fmt.Appendf(nil, `table inet cut {
-	chain in { type filter hook prerouting priority -300; ip saddr %[1]s drop; }
-	chain out { type filter hook output priority -300; ip daddr %[1]s drop; }
-}`, far.IPv4(lab.NetServers)))
-	server.MustExec(t, "nft", "-f", "/tmp/cut.nft")
-	waitStatusFor(t, server, 60*time.Second, nil, farUp(false))
+	cut(t, server, far)
+	waitStatusFor(t, server, 60*time.Second, nil, linkWith(farID.String(), false))
 	noticed := time.Now()
 	r := await(watch, 30*time.Second+way, telemetry.Up, telemetry.Down)
 	t.Logf("the device knew %v after the server did", time.Since(noticed).Round(100*time.Millisecond))
@@ -135,7 +119,7 @@ func TestTheAppHearsOfACutBetweenServers(t *testing.T) {
 	_ = watch.Stop()
 	_ = up[dev].Stop()
 	server.MustExec(t, "nft", "delete", "table", "inet", "cut")
-	waitStatusFor(t, server, 60*time.Second, nil, farUp(true))
+	waitStatusFor(t, server, 60*time.Second, nil, linkWith(farID.String(), true))
 	time.Sleep(31 * time.Second) //nolint:forbidigo // the server must have recorded it before device-a is back, and tells nobody that this test could ask
 	startUp(t, dev)
 	waitStatus(t, dev, linkUp)
@@ -143,3 +127,27 @@ func TestTheAppHearsOfACutBetweenServers(t *testing.T) {
 }
 
 var recordLine = regexp.MustCompile(`(?m)^record (\S+)$`)
+
+// linkWith: the node's link with a neighbor is up, or isn't.
+func linkWith(neighbor string, up bool) statusCheck {
+	return func(st nodeStatus) error {
+		if st.DataPlane != nil {
+			for _, n := range st.DataPlane.Neighbors {
+				if n.NodeID == neighbor && n.Up == up {
+					return nil
+				}
+			}
+		}
+		return fmt.Errorf("the link with %s isn't as it should be; up: %v", neighbor, up)
+	}
+}
+
+// cut has n and other hear nothing of each other between the servers, until the table goes.
+func cut(t *testing.T, n, other *lab.Node) {
+	t.Helper()
+	n.WriteFile(t, "/tmp/cut.nft", fmt.Appendf(nil, `table inet cut {
+	chain in { type filter hook prerouting priority -300; ip saddr %[1]s drop; }
+	chain out { type filter hook output priority -300; ip daddr %[1]s drop; }
+}`, other.IPv4(lab.NetServers)))
+	n.MustExec(t, "nft", "-f", "/tmp/cut.nft")
+}

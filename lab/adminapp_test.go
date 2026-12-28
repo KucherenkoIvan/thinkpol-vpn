@@ -5,6 +5,7 @@ package lab_test
 import (
 	"encoding/json"
 	"fmt"
+	"net/netip"
 	"regexp"
 	"strings"
 	"testing"
@@ -35,10 +36,35 @@ type adminView struct {
 	CantBuild  string
 	Changes    []struct{ ID string }
 	Nodes      []adminNode
+	Links      []adminLink
 	Machines   []adminMachine
 }
 
-type adminNode struct{ ID, Name, IPv4, InviteURL, JoinCode string }
+type adminNode struct {
+	ID, Name, IPv4, InviteURL, JoinCode, Wrong string
+	Health                                     struct {
+		Says     string
+		Happened []struct{ Link, Says string }
+	}
+}
+
+type adminLink struct {
+	From, To string
+	Down     bool
+	Told     []struct {
+		By, State, Transport string
+		Delay                float64
+	}
+}
+
+func (v adminView) between(a, b string) adminLink {
+	for _, l := range v.Links {
+		if ends := [2]string{v.named(a).ID, v.named(b).ID}; ends == [2]string{l.From, l.To} || ends == [2]string{l.To, l.From} {
+			return l
+		}
+	}
+	return adminLink{}
+}
 
 func (v adminView) named(name string) adminNode {
 	for _, n := range v.Nodes {
@@ -50,7 +76,7 @@ func (v adminView) named(name string) adminNode {
 }
 
 // openAdminApp starts the app in the space's folder on n and opens its link, as a
-// browser does.
+// browser does, and its page, which stays open: the app asks the nodes nothing without one.
 func openAdminApp(t *testing.T, n *lab.Node, dir string, flags ...string) *adminApp {
 	t.Helper()
 	serving := n.Start(t, append(append([]string{"tpol-admin", "serve", "-no-open"}, flags...), dir)...)
@@ -62,7 +88,14 @@ func openAdminApp(t *testing.T, n *lab.Node, dir string, flags ...string) *admin
 		t.Fatalf("the link opens %q", page)
 	}
 	a.key = key[1]
+	a.page(t, "")
 	return a
+}
+
+// page is one more page, until it is stopped. With "&look=1" the admin is at a Health tab.
+func (a *adminApp) page(t *testing.T, look string) *lab.Process {
+	t.Helper()
+	return a.node.Start(t, "curl", "-sSN", "-o", "/dev/null", "-b", a.jar, a.origin+"/api/view?key="+a.key+look)
 }
 
 // see waits for a view that is as wanted.
@@ -149,20 +182,8 @@ func TestTheAdminAppPublishes(t *testing.T) {
 	l := lab.Start(t, lab.Standard().With(device(deviceC), device(laptop)).
 		Only(lab.Router, lab.Server1, lab.Server2, lab.DeviceA, lab.DeviceB, deviceC, laptop))
 	admin, friend := l.Node(lab.DeviceA), l.Node(lab.DeviceB)
-	space := &m0Space{builder: admin, spec: "spec.yaml", env: []string{
-		"SERVER_1_IPV4=" + l.Node(lab.Server1).IPv4(lab.NetServers).String(),
-		"SERVER_2_IPV4=" + l.Node(lab.Server2).IPv4(lab.NetServers).String(),
-	}}
 	names := []string{lab.Server1, lab.Server2, lab.DeviceA, lab.DeviceB, deviceC}
-	admin.MustExec(t, "sh", "-ec", `mkdir -p /tmp/m0 && cd /tmp/m0
-		cp /src/lab/maps/admin.yaml spec.yaml
-		tpol-admin space keygen -out keys >/dev/null
-		thinkpol keygen -out keys "$@" >/dev/null`, "sh", names[0], names[1], names[2], names[3], names[4])
-	first, version := space.build(t)
-	for _, name := range names {
-		space.install(t, l.Node(name), name, first)
-		startUp(t, l.Node(name))
-	}
+	space, version, _ := startAdminSpace(t, l, names...)
 	app := openAdminApp(t, admin, "/tmp/m0")
 	all := func(v adminView) bool { return v.Problem == "" && v.Known == 3 && v.UpToDate == 3 && !v.Publishing }
 	v := app.see(t, 90*time.Second, "this machine and both servers on the first map", all)
@@ -207,4 +228,84 @@ func TestTheAdminAppPublishes(t *testing.T) {
 	}
 	leavesBy(t, machine, lab.Server1)
 	app.see(t, time.Minute, laptop+" in the space", func(v adminView) bool { return all(v) && v.named(laptop).ID != "n1" && len(v.Changes) == 0 })
+}
+
+// startAdminSpace has the nodes of lab/maps/admin.yaml that are named run its first map, made
+// on device-a.
+func startAdminSpace(t *testing.T, l *lab.Lab, names ...string) (space *m0Space, version string, running map[string]*lab.Process) {
+	t.Helper()
+	admin := l.Node(lab.DeviceA)
+	space = &m0Space{builder: admin, spec: "spec.yaml", env: []string{
+		"SERVER_1_IPV4=" + l.Node(lab.Server1).IPv4(lab.NetServers).String(),
+		"SERVER_2_IPV4=" + l.Node(lab.Server2).IPv4(lab.NetServers).String(),
+	}}
+	admin.MustExec(t, "sh", "-ec", `mkdir -p /tmp/m0 && cd /tmp/m0
+		cp /src/lab/maps/admin.yaml spec.yaml
+		tpol-admin space keygen -out keys >/dev/null
+		thinkpol keygen -out keys server-1 server-2 device-a device-b device-c >/dev/null`)
+	first, version := space.build(t)
+	running = map[string]*lab.Process{}
+	for _, name := range names {
+		space.install(t, l.Node(name), name, first)
+		if name == lab.Server1 { // it dials the other one, whose address is private here
+			configure(t, l.Node(name), egressTo(netip.PrefixFrom(l.Node(lab.Server2).IPv4(lab.NetServers), 24).Masked()))
+		}
+		running[name] = startUp(t, l.Node(name))
+	}
+	return space, version, running
+}
+
+// TestTheAdminAppShowsWhatIsWrong: the link between the two servers is cut, and is wrong in
+// the app on device-a until it is there again. At the Health tab of device-b, which tells
+// nothing itself, its links are as the servers say. Then server-2 stops: this app may not
+// reach it at first, and in the end nobody hears it.
+func TestTheAdminAppShowsWhatIsWrong(t *testing.T) {
+	t.Parallel()
+	l := lab.Start(t, lab.Standard())
+	near, far := l.Node(lab.Server1), l.Node(lab.Server2)
+	_, version, running := startAdminSpace(t, l, lab.Server1, lab.Server2, lab.DeviceA, lab.DeviceB)
+	for name := range running {
+		waitStatus(t, l.Node(name), mapApplied(version), linkUp)
+	}
+	app := openAdminApp(t, l.Node(lab.DeviceA), "/tmp/m0")
+	servers := func(v adminView) adminLink { return v.between(lab.Server1, lab.Server2) }
+	well := func(v adminView) bool {
+		return v.Problem == "" && v.Known == 3 && !servers(v).Down && v.named(lab.Server1).Wrong+v.named(lab.Server2).Wrong == ""
+	}
+	v := app.see(t, 90*time.Second, "both servers", func(v adminView) bool { return v.Known == 3 })
+	waitStatus(t, near, linkWith(v.named(lab.Server2).ID, true))
+	app.see(t, time.Minute, "nothing wrong", well)
+
+	cut(t, near, far)
+	began := time.Now()
+	v = app.see(t, 2*time.Minute, "the cut link", func(v adminView) bool { return servers(v).Down })
+	t.Logf("wrong %v after the cut", time.Since(began).Round(time.Second))
+	if v.named(lab.Server1).Wrong+v.named(lab.Server2).Wrong != "" || v.between(lab.DeviceB, lab.Server1).Down {
+		t.Errorf("more than the link is wrong: %+v", v)
+	}
+	near.MustExec(t, "nft", "delete", "table", "inet", "cut")
+	began = time.Now()
+	app.see(t, 2*time.Minute, "nothing wrong again", well)
+	t.Logf("right %v after it healed", time.Since(began).Round(time.Second))
+
+	look := app.page(t, "&look=1")
+	v = app.see(t, time.Minute, "device-b's link by the word of server-1", func(v adminView) bool {
+		told := v.between(lab.DeviceB, lab.Server1).Told
+		return len(told) == 1 && told[0].State == "up" && told[0].Transport == "udp" && told[0].Delay > 0 && len(v.named(lab.Server1).Health.Happened) > 0
+	})
+	if by := v.between(lab.DeviceB, lab.Server1).Told[0].By; by != v.named(lab.Server1).ID {
+		t.Errorf("by the word of %s", by)
+	}
+	_ = look.Stop()
+
+	_ = running[lab.Server2].Stop()
+	began = time.Now()
+	app.see(t, 3*time.Minute, "that nobody hears server-2", func(v adminView) bool {
+		n := v.named(lab.Server2)
+		if says := n.Health.Says; says != "" && says != "this app can't reach it" && n.Wrong == "" {
+			t.Errorf("before that: %q", says)
+		}
+		return n.Wrong == "nobody hears it"
+	})
+	t.Logf("nobody hears it %v after it stopped", time.Since(began).Round(time.Second))
 }
