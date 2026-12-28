@@ -234,6 +234,48 @@ func TestADeviceFetchesItsListFromAServer(t *testing.T) {
 	})
 }
 
+// Without a link nothing is asked for again: a question would wait in vain, or wake a machine
+// that rests. Once a link is up, both go at once.
+func TestWhatIsMissingWaitsForALink(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		data, ref := geoip(t, "ru", "192.0.2.0/24")
+		s, tn := newMapSpace(t), blobstest.New()
+		var up atomic.Bool
+		var asked atomic.Int32
+		device := startNode(t, tn, 3, newMemStore(), Limits{})                            // the usual waits
+		tn.Fake(t, netip.AddrPortFrom(overlay(5), Port), func(net.Conn) { asked.Add(1) }) // has nothing
+		server := startNode(t, tn, 1, newMemStore(data), fast)
+		plan := device.plan([]netmap.BlobRef{ref}, server)
+		plan.Linked = up.Load
+		device.Update(plan)
+		soon(t, "a first round", func() bool { return asked.Load() > 0 })
+		mapDevice := startMapNode(t, tn, 4, false, s.build(t, 2), 2)
+		mapDevice.plan.Linked = up.Load
+		mapDevice.Update(mapDevice.plan)
+		bubble.Pass(time.Minute)
+
+		before := asked.Load()
+		bubble.Pass(6 * time.Hour)
+		if n := asked.Load() - before; n != 0 {
+			t.Errorf("asked %d times without a link", n)
+		}
+		server.Update(server.plan([]netmap.BlobRef{{Kind: ref.Kind, Size: ref.Size, SHA256: ref.SHA256}}))
+		mapServer := startMapNode(t, tn, 2, true, s.build(t, 1), 4)
+		mapDevice.MapVersionHeard(mapServer.id(), 1)
+		bubble.Pass(6 * time.Hour)
+		if got := mapServer.takes(); len(got) != 0 {
+			t.Errorf("without a link the server took maps %v", got)
+		}
+		up.Store(true)
+		device.AskAgain()
+		mapDevice.AskAgain()
+		soon(t, "the list", func() bool { _, ok := device.Get(ref.SHA256); return ok })
+		if got := mapServer.takes(); !slices.Equal(got, []uint64{2}) {
+			t.Errorf("the server took maps %v, want version 2", got)
+		}
+	})
+}
+
 // onRecord calls on with each record before the wrapped handler handles it.
 type onRecord struct {
 	slog.Handler

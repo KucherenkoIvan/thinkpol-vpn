@@ -15,7 +15,7 @@ How a node tells that a link to an adjacent node works (TP-080). Approved (owner
 
 ```
 packet:       kind=6 | hop limit | destination [8] | source [8] | seq [4] | ack [4] | WireGuard message
-probe, reply: kind=2, 3 | flags | token [8] | seq [4] | ack [4] | map version [8]      flags: bit 1 closing
+probe, reply: kind=2, 3 | flags | token [8] | seq [4] | ack [4] | map version [8]      flags: bit 1 closing, bit 2 with it: suspended
 ```
 
 Seq and ack are per link, inside the seal, start at random, and are 32-bit serial numbers (RFC 1982); an ack ahead of our latest seq, or 2³¹ behind it, is ignored. **A new far end:** a redial or restart can land on our still-open link (`udp` carries a redial on the same link) with a seq drawn afresh, behind the one we last read half the time; acking that old seq would leave the new link answerless, probing under traffic for its life. So a seq more than 1024 behind the newest read (past any reordering) is acked from then on; a new link that starts within that window (once in 4 million) is acked once its seq has passed it. An **answer** is a frame whose ack is newer than any before or covers our latest frame; a deaf far end's stale ack proves nothing once we have written since. Replies, close notices and WireGuard keepalives (32 bytes, told by length at relays) expect no answer.
@@ -72,6 +72,7 @@ Liveness closes a link that went silent. A `reality` link whose outer TCP connec
 | One-way stream | a probe and reply every 0.75–2.5 s, drawn; a sparse one, one per burst | one reverse record size |
 | Break under traffic | 2 probes, 1 per sibling, 1 close notice | sibling probes leave together, tying the links |
 | Idle | one exchange per 8–24 s (`reality`), 5–14 s (`udp`) | the exchange's shape |
+| Suspended ([`path`](../../internal/dataplane/path/doc.go) "Suspended links"), 3 min after the last packet or 16 s at rest | one more record of that size from the device, then the server closes the connection; nothing after it | one dial to each entry node, at once, per time the device has something to say |
 | Break further along a chain | up to 4 probes about 1 s apart, drawn, and one when the traffic has moved; then one per 20–40 s of traffic until the earlier node works; each, and its answer, as large as a WireGuard keepalive | the traffic moving from one entry node to the next |
 | On a fallback endpoint | a dial of each earlier endpoint of another transport, 2 s after it failed, then ever less often, down to every 5 min, spread ±25 %; after a move, the fallback's connection beside the new one for 10 s | no fixed beat, but a device that keeps reaching for an endpoint the censor blocked is marked by it (RR71) |
 | Lossy outer connection | a second connection to the same endpoint, the old one closed 10 s later; at least 2 min apart, spread by up to a quarter, at most 4 an hour; a connect unanswered within 2 s tried again from a new port | a device whose connections churn more than a browser's is marked (RR73) |

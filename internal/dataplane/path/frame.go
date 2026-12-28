@@ -17,7 +17,7 @@ type NodeID = transport.NodeID
 //	join:         kind=7 | 0 [17] | seq [4] | ack [4] | an ask, or the answer to one (the join package)
 //
 // Flags: bit 1, a close notice (a probe the far end obeys by closing the link,
-// without a reply). Seq and ack are per link and serial numbers (RFC 1982): seq
+// without a reply); with bit 2 it is a goodbye: the link is suspended. Seq and ack are per link and serial numbers (RFC 1982): seq
 // starts at random, ack is the newest seq read, 0 before any
 // (docs/design/path-liveness.md, "Acks in the frames"). The map version
 // (Node.SetVersion) is there always, so a new map changes no frame's size.
@@ -30,7 +30,8 @@ const (
 	kindPacket     = 6
 	kindJoin       = 7
 
-	flagClosing = 1 << 1
+	flagClosing    = 1 << 1
+	flagSuspending = 1 << 2
 
 	HeaderSize     = 26
 	MaxMessageSize = transport.MaxPacketSize - HeaderSize
@@ -185,6 +186,8 @@ func wgControlFrame(f []byte) bool {
 func livenessFrame(f []byte) bool { return f[0] == kindProbe || f[0] == kindProbeReply }
 
 func closeNotice(f []byte) bool { return f[0] == kindProbe && f[1]&flagClosing != 0 }
+
+func goodbye(f []byte) bool { return closeNotice(f) && f[1]&flagSuspending != 0 }
 
 func handshakeFrame(f []byte) bool { return wgControlFrame(f) && !keepalive(f[HeaderSize:]) }
 

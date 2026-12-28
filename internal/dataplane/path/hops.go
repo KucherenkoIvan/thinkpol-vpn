@@ -152,6 +152,9 @@ func (n *Node) upLink(hop NodeID) *link {
 // LinkUp reports whether a link to hop is up.
 func (n *Node) LinkUp(hop NodeID) bool { return n.upLink(hop) != nil }
 
+// Linked reports whether any link is up.
+func (n *Node) Linked() bool { return slices.ContainsFunc(n.allLinks(), (*link).up) }
+
 func (n *Node) candidate(h NodeID, now int64) candidate {
 	c := candidate{Hop: h}
 	if nb := n.lookupNeighbor(h); nb != nil {

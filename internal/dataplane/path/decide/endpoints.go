@@ -83,7 +83,7 @@ func (e *Endpoints) OthersFailed() bool { return e.Failures >= len(e.transports)
 // DialFailed is the endpoint to dial after i's dial failed with nothing carrying,
 // and the wait before it: every endpoint in turn, cooling down or not.
 func (e *Endpoints) DialFailed(i int, now int64) (int, time.Duration) {
-	next, wait := e.due((i+1)%len(e.cooldowns), now, e.rand.Jitter(e.backoff))
+	next, wait := e.Due((i+1)%len(e.cooldowns), now, e.rand.Jitter(e.backoff))
 	e.Failures++
 	e.backoff = min(2*e.backoff, e.redial.Max)
 	return next, wait
@@ -105,12 +105,12 @@ func (e *Endpoints) LinkEnded(i int, now int64) (int, time.Duration) {
 			next = j
 		}
 	}
-	return e.due(next, now, e.rand.Jitter(e.backoff))
+	return e.Due(next, now, e.rand.Jitter(e.backoff))
 }
 
-// due is the endpoint to dial next and the wait before it: the first from i on in
+// Due is the endpoint to dial next and the wait before it: the first from i on in
 // the map's order whose interval is over after wait, or else the first to be.
-func (e *Endpoints) due(i int, now int64, wait time.Duration) (int, time.Duration) {
+func (e *Endpoints) Due(i int, now int64, wait time.Duration) (int, time.Duration) {
 	first := i
 	for k := range e.cooldowns {
 		j := (i + k) % len(e.cooldowns)

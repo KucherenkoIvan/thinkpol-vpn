@@ -1379,7 +1379,8 @@ func (*Tunnel) Descriptor() ([]byte, []int) {
 // one it can't use and takes the rest.
 type Defaults struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The first five are for a node with a member; one that runs closed off has none.
+	// The first five, and suspend_idle_links, are for a node with a member; one that runs
+	// closed off has none.
 	KillSwitch *bool `protobuf:"varint,1,opt,name=kill_switch,json=killSwitch,proto3,oneof" json:"kill_switch,omitempty"`
 	// As the local API names it; empty: none.
 	SplitTunnel       string `protobuf:"bytes,2,opt,name=split_tunnel,json=splitTunnel,proto3" json:"split_tunnel,omitempty"`
@@ -1389,9 +1390,10 @@ type Defaults struct {
 	DnsUpstreams         []string `protobuf:"bytes,5,rep,name=dns_upstreams,json=dnsUpstreams,proto3" json:"dns_upstreams,omitempty"`
 	LinkRedialIntervalMs *uint32  `protobuf:"varint,6,opt,name=link_redial_interval_ms,json=linkRedialIntervalMs,proto3,oneof" json:"link_redial_interval_ms,omitempty"`
 	// By the transport's name.
-	Links         map[string]*LinkTiming `protobuf:"bytes,7,rep,name=links,proto3" json:"links,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Links            map[string]*LinkTiming `protobuf:"bytes,7,rep,name=links,proto3" json:"links,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	SuspendIdleLinks *bool                  `protobuf:"varint,8,opt,name=suspend_idle_links,json=suspendIdleLinks,proto3,oneof" json:"suspend_idle_links,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *Defaults) Reset() {
@@ -1471,6 +1473,13 @@ func (x *Defaults) GetLinks() map[string]*LinkTiming {
 		return x.Links
 	}
 	return nil
+}
+
+func (x *Defaults) GetSuspendIdleLinks() bool {
+	if x != nil && x.SuspendIdleLinks != nil {
+		return *x.SuspendIdleLinks
+	}
+	return false
 }
 
 // LinkTiming is one transport's; both ends of a link need the same.
@@ -1876,7 +1885,11 @@ type Link struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Peer  []byte                 `protobuf:"bytes,1,opt,name=peer,proto3" json:"peer,omitempty"`
 	// Ways to reach the peer, in priority order.
-	Endpoints     []*Endpoint `protobuf:"bytes,2,rep,name=endpoints,proto3" json:"endpoints,omitempty"`
+	Endpoints []*Endpoint `protobuf:"bytes,2,rep,name=endpoints,proto3" json:"endpoints,omitempty"`
+	// Whether the link is closed while nobody has anything to say. Absent: as the two
+	// nodes say (the peer's `sleeps`, this one's suspend_idle_links). True is ignored
+	// between two nodes that each run closed off or have ingress, relay or egress on.
+	Suspend       *bool `protobuf:"varint,3,opt,name=suspend,proto3,oneof" json:"suspend,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1923,6 +1936,13 @@ func (x *Link) GetEndpoints() []*Endpoint {
 		return x.Endpoints
 	}
 	return nil
+}
+
+func (x *Link) GetSuspend() bool {
+	if x != nil && x.Suspend != nil {
+		return *x.Suspend
+	}
+	return false
 }
 
 type Endpoint struct {
@@ -2702,7 +2722,7 @@ const file_thinkpol_netmap_v1_netmap_proto_rawDesc = "" +
 	"\x05Relay\"\b\n" +
 	"\x06Egress\"\x05\n" +
 	"\x03LAN\"\b\n" +
-	"\x06Tunnel\"\x87\x04\n" +
+	"\x06Tunnel\"\xd1\x04\n" +
 	"\bDefaults\x12$\n" +
 	"\vkill_switch\x18\x01 \x01(\bH\x00R\n" +
 	"killSwitch\x88\x01\x01\x12!\n" +
@@ -2711,7 +2731,8 @@ const file_thinkpol_netmap_v1_netmap_proto_rawDesc = "" +
 	"\x0fconnect_on_boot\x18\x04 \x01(\bH\x02R\rconnectOnBoot\x88\x01\x01\x12#\n" +
 	"\rdns_upstreams\x18\x05 \x03(\tR\fdnsUpstreams\x12:\n" +
 	"\x17link_redial_interval_ms\x18\x06 \x01(\rH\x03R\x14linkRedialIntervalMs\x88\x01\x01\x12=\n" +
-	"\x05links\x18\a \x03(\v2'.thinkpol.netmap.v1.Defaults.LinksEntryR\x05links\x1aX\n" +
+	"\x05links\x18\a \x03(\v2'.thinkpol.netmap.v1.Defaults.LinksEntryR\x05links\x121\n" +
+	"\x12suspend_idle_links\x18\b \x01(\bH\x04R\x10suspendIdleLinks\x88\x01\x01\x1aX\n" +
 	"\n" +
 	"LinksEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x124\n" +
@@ -2719,7 +2740,8 @@ const file_thinkpol_netmap_v1_netmap_proto_rawDesc = "" +
 	"\f_kill_switchB\x16\n" +
 	"\x14_allow_local_networkB\x12\n" +
 	"\x10_connect_on_bootB\x1a\n" +
-	"\x18_link_redial_interval_ms\"\x9a\x01\n" +
+	"\x18_link_redial_interval_msB\x15\n" +
+	"\x13_suspend_idle_links\"\x9a\x01\n" +
 	"\n" +
 	"LinkTiming\x125\n" +
 	"\x14wakeup_limit_seconds\x18\x01 \x01(\rH\x00R\x12wakeupLimitSeconds\x88\x01\x01\x12<\n" +
@@ -2747,10 +2769,13 @@ const file_thinkpol_netmap_v1_netmap_proto_rawDesc = "" +
 	"\aFastest\"\b\n" +
 	"\x06Sleeps\"#\n" +
 	"\x04Path\x12\x1b\n" +
-	"\tfirst_hop\x18\x01 \x01(\fR\bfirstHop\"V\n" +
+	"\tfirst_hop\x18\x01 \x01(\fR\bfirstHop\"\x81\x01\n" +
 	"\x04Link\x12\x12\n" +
 	"\x04peer\x18\x01 \x01(\fR\x04peer\x12:\n" +
-	"\tendpoints\x18\x02 \x03(\v2\x1c.thinkpol.netmap.v1.EndpointR\tendpoints\"\xcc\x02\n" +
+	"\tendpoints\x18\x02 \x03(\v2\x1c.thinkpol.netmap.v1.EndpointR\tendpoints\x12\x1d\n" +
+	"\asuspend\x18\x03 \x01(\bH\x00R\asuspend\x88\x01\x01B\n" +
+	"\n" +
+	"\b_suspend\"\xcc\x02\n" +
 	"\bEndpoint\x12\x1c\n" +
 	"\ttransport\x18\x01 \x01(\tR\ttransport\x12\x18\n" +
 	"\aaddress\x18\x02 \x01(\tR\aaddress\x12\x1e\n" +
@@ -2937,6 +2962,7 @@ func file_thinkpol_netmap_v1_netmap_proto_init() {
 	}
 	file_thinkpol_netmap_v1_netmap_proto_msgTypes[17].OneofWrappers = []any{}
 	file_thinkpol_netmap_v1_netmap_proto_msgTypes[18].OneofWrappers = []any{}
+	file_thinkpol_netmap_v1_netmap_proto_msgTypes[25].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{

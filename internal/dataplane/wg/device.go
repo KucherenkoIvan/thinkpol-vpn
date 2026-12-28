@@ -91,13 +91,31 @@ func New(name string, t tun.Device, b *path.Bind, log *slog.Logger) *Device {
 	// HandshakePendingSince comes from the verbose messages, log or not.
 	hs := newHandshakes(log)
 	logger.Verbosef = hs.verbosef
-	return &Device{
+	d := &Device{
 		name:   name,
 		hs:     hs,
 		dev:    device.NewDevice(t, b, logger),
 		bind:   b,
 		peers:  make(map[netmap.WireGuardKey]Peer),
 		synced: true,
+	}
+	b.OnSessionEnd(d.endSession)
+	return d
+}
+
+// endSession has the next packet to a peer wait for a new handshake; renew: which starts
+// now. It runs on the path layer's goroutine, which holds no lock then. Configure may hold
+// mu over a Send, but no Send waits for that goroutine or for mu.
+func (d *Device) endSession(peer path.NodeID, renew bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for k, p := range d.peers {
+		if wp := d.dev.LookupPeer(device.NoisePublicKey(k)); wp != nil && p.Node == peer {
+			wp.ExpireCurrentKeypairs()
+			if renew {
+				_ = wp.SendHandshakeInitiation(false) // WireGuard tries again itself
+			}
+		}
 	}
 }
 

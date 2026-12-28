@@ -15,14 +15,14 @@ func TestDefaultsComeThrough(t *testing.T) {
 		"all": {
 			KillSwitch: new(true), AllowLocalNetwork: new(true), ConnectOnBoot: new(true), SplitTunnel: SplitTunnelDomesticDirect,
 			DNSUpstreams:   []netip.AddrPort{netip.MustParseAddrPort("192.0.2.53:53"), netip.MustParseAddrPort("[2001:db8::53]:5353")},
-			RedialInterval: new(1500 * time.Millisecond),
+			RedialInterval: new(1500 * time.Millisecond), SuspendIdleLinks: new(true),
 			Links: map[string]LinkTiming{
 				"udp":     {WakeupLimit: new(8 * time.Second), IdleCheck: &IdleCheck{5 * time.Second, 10 * time.Minute}},
 				"reality": {WakeupLimit: new(time.Duration(0))},
 				"pigeon":  {IdleCheck: &IdleCheck{time.Minute, time.Minute}},
 			},
 		},
-		"off and zero": {KillSwitch: new(false), AllowLocalNetwork: new(false), ConnectOnBoot: new(false), RedialInterval: new(time.Duration(0))},
+		"off and zero": {KillSwitch: new(false), AllowLocalNetwork: new(false), ConnectOnBoot: new(false), RedialInterval: new(time.Duration(0)), SuspendIdleLinks: new(false)},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t, 1, 1)

@@ -580,6 +580,16 @@ func (b *rawBind) expectNothing(t *testing.T) {
 	}
 }
 
+// one is the next message that has arrived.
+func (b *rawBind) one() (received, bool) {
+	select {
+	case r := <-b.got:
+		return r, true
+	default:
+		return received{}, false
+	}
+}
+
 // drain empties what arrived so far and returns the last of it.
 func (b *rawBind) drain() (received, bool) {
 	var last received
