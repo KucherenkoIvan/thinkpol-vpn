@@ -16,7 +16,7 @@ import (
 
 func TestTheEngineTakesTheLinksSettings(t *testing.T) {
 	redial := map[string]path.LossRedial{"reality": {Off: true, MinWait: 5 * time.Minute, MaxPerHour: 2}}
-	r := New(DataPlane{LossRedial: redial})
+	r := New(DataPlane{LossRedial: redial, Network: &upstreamsNetwork{}})
 	r.Use(domain.Settings{RedialInterval: time.Minute, Links: map[string]netmap.LinkTiming{
 		"reality": {WakeupLimit: new(8 * time.Second), IdleCheck: &netmap.IdleCheck{Min: time.Minute, Max: 2 * time.Minute}},
 		"udp":     {IdleCheck: &netmap.IdleCheck{Min: time.Second, Max: 5 * time.Second}}}})
@@ -55,6 +55,7 @@ type upstreamsNetwork struct {
 
 func (n *upstreamsNetwork) SetUpstreams(ups []netip.AddrPort) { n.upstreams = ups }
 func (*upstreamsNetwork) RetryAt() time.Time                  { return time.Time{} }
+func (*upstreamsNetwork) CarriesDirect() bool                 { return false }
 func (*upstreamsNetwork) Names() func() ports.Names           { return nil }
 
 type noView struct{ View }

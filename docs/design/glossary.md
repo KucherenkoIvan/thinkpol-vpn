@@ -105,6 +105,7 @@ A new business word enters this page in the commit that brings it into the code.
 | **Source** | whose word a setting is: the member's, `config.json`'s, the space's or the build's |
 | **Folder** | the files that make a machine a node of its space, with its member's choices and what it joins by |
 | **Joining**, **join record** | *joining*: a machine's way into a space, by one join link or as the computer it begins on, until it is in or it is over; *join record*: what it goes on from after a restart |
+| **Window**, **holder**, **core** | the three processes of the Android app: what the member sees; what Android knows as the VPN, which stays while the core is away; and the agent |
 | **Refused dial** | the far end answered, and doesn't know the link's secret. Not a link that doesn't come up |
 | **Meant up** | the connection is up, or comes up by itself as soon as it can |
 | **Crash posture** | with the kill switch off, nothing leaves after a crash of a node that was meant up, unless its split tunnel is the space's |

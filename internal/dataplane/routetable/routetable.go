@@ -87,6 +87,9 @@ type Want struct {
 	// Users are whose own packets go around the tunnel, whatever their
 	// destination: the transports' programs. Linux alone has them.
 	Users []uint32
+	// ListArrived: Direct differs from the last by the content of a list alone. Android,
+	// whose routes change only with a new TUN, leaves it for the next start.
+	ListArrived bool
 }
 
 func (w Want) Equal(o Want) bool {

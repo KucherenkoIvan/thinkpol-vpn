@@ -11,13 +11,11 @@ import (
 	"path/filepath"
 	"syscall"
 
-	"github.com/KucherenkoIvan/go-kernel/app"
 	"github.com/KucherenkoIvan/go-kernel/config"
 	"github.com/KucherenkoIvan/go-kernel/grpckit"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/localapi"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/application/usecases"
 )
 
 func init() {
@@ -57,14 +55,16 @@ func runUp(ctx context.Context, e env, args []string) error {
 	if err != nil {
 		return err
 	}
+	run := localapi.Run{Config: cfg, Logs: logs, Trace: trace, Version: resolveVersion()}
 	if agent.OutsideSpace(cfg) {
-		if err := runNewcomer(ctx, cfg, logs, plat, trace); !errors.Is(err, agent.ErrJoined) {
+		if err := run.Newcomer(ctx, plat); !errors.Is(err, agent.ErrJoined) {
 			return upEnded(cfg, err)
 		}
 		// A start from the files, as any other: joining wrote them.
 		if cfg, err = configOfStart(e, args, trace); err != nil {
 			return err
 		}
+		run.Config = cfg
 	}
 	reload := make(chan os.Signal, 1)
 	signal.Notify(reload, syscall.SIGHUP)
@@ -82,20 +82,7 @@ func runUp(ctx context.Context, e env, args []string) error {
 	if err != nil {
 		return inputAt(err, []string{cfg.MapPath()}, []string{cfg.DataDir, filepath.Join(cfg.DataDir, agent.SpaceDir), cfg.CacheDir})
 	}
-	if err := node.KeepLastRun(trace); err != nil {
-		return err
-	}
-	adapters, err := node.Adapters(reload)
-	if err != nil {
-		return err
-	}
-	if cfg.APISocket != "" {
-		adapters = append(adapters, apiAdapter(cfg, logs, localapi.Options{
-			Device: node.DeviceCommands, Join: &usecases.JoinCommands{Member: node.Member}, Quit: node.Quit,
-			Status: node.Status, Diagnose: node.Diagnose, HandInMap: node.HandInMap, WatchServers: node.WatchServers,
-		}))
-	}
-	return upEnded(cfg, app.RunWith(ctx, app.Options{Logger: logs.Logger}, adapters...))
+	return upEnded(cfg, run.Node(ctx, node, reload))
 }
 
 // configOfStart also drops the trace, before anything else can fail or panic, of a node that
@@ -128,31 +115,6 @@ func upEnded(cfg agent.Config, err error) error {
 		return errStopped
 	}
 	return err
-}
-
-func apiAdapter(cfg agent.Config, logs agent.Logs, o localapi.Options) app.Adapter {
-	o.Socket, o.Group, o.Version = cfg.APISocket, cfg.APIGroup, resolveVersion()
-	o.Logs, o.Log = logs.Ring, logs.With("component", "local API")
-	return localapi.Adapter(o)
-}
-
-// runNewcomer ends with agent.ErrJoined once the machine is in a space.
-func runNewcomer(ctx context.Context, cfg agent.Config, logs agent.Logs, plat agent.Platform, trace *agent.CrashTrace) error {
-	n, err := agent.PrepareNewcomer(cfg, logs, plat, resolveVersion())
-	if err != nil {
-		return err
-	}
-	if err := n.KeepLastRun(trace); err != nil {
-		return err
-	}
-	adapters, err := n.Adapters()
-	if err != nil {
-		return err
-	}
-	return app.RunWith(ctx, app.Options{Logger: logs.Logger}, append(adapters, apiAdapter(cfg, logs, localapi.Options{
-		Device: &usecases.DeviceCommands{}, Join: n.JoinCommands, Quit: n.Quit,
-		Status: n.Status, Diagnose: n.Diagnose, HandInMap: n.HandInMap, WatchServers: n.WatchServers,
-	}))...)
 }
 
 func upConfig(name string, e env, args []string) (agent.Config, error) {

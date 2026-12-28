@@ -360,6 +360,13 @@
 // ([NeighborStatus].Suspended) until a dial fails. The accepting end can't open the link,
 // so nothing reaches the machine until it speaks.
 //
+// # Another network
+//
+// [Node.Moved] says that the machine changed networks. What it dialed is closed and dialed
+// anew at once, at the endpoint in use, with earlier failures forgotten; only
+// [Options.RedialInterval] still holds. Without a network nothing is dialed. A link that
+// was accepted is the far end's to dial, and suspended ones stay suspended.
+//
 // # Paths
 //
 // A [Bind] serves one WireGuard device. Its endpoints are peers' node ids;

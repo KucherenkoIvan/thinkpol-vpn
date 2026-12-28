@@ -108,6 +108,14 @@ func (e *Endpoints) LinkEnded(i int, now int64) (int, time.Duration) {
 	return e.Due(next, now, e.rand.Jitter(e.backoff))
 }
 
+// Moved: the machine is on another network, where earlier failures say nothing.
+func (e *Endpoints) Moved() {
+	e.backoff, e.Failures = e.redial.Min, 0
+	for i := range e.cooldowns {
+		e.cooldowns[i].failures, e.cooldowns[i].until = 0, 0
+	}
+}
+
 // Due is the endpoint to dial next and the wait before it: the first from i on in
 // the map's order whose interval is over after wait, or else the first to be.
 func (e *Endpoints) Due(i int, now int64, wait time.Duration) (int, time.Duration) {
