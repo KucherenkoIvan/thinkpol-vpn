@@ -311,7 +311,7 @@ func statusWithin(n *lab.Node, timeout time.Duration, flags []string, checks ...
 			}
 			return last, fmt.Errorf("%s: not within %s: %w", n.Name, timeout, err)
 		}
-		time.Sleep(200 * time.Millisecond) //nolint:forbidigo // as lab.Eventually, which would fail the test
+		time.Sleep(500 * time.Millisecond) //nolint:forbidigo // as lab.Eventually, which would fail the test
 	}
 }
 

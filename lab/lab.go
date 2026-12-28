@@ -99,6 +99,11 @@ func (l *Lab) up(ctx context.Context) error {
 	if os.Getenv(HubEnv) == "" && os.Getenv(mountsEnv) == "" {
 		return errors.New("lab: this test runs through make lab-gotest or make lab-test")
 	}
+	if os.Getenv(HubEnv) == "" { // else this runs beside the hub
+		if err := turn(); err != nil {
+			return err
+		}
+	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 	// The switch: a network namespace with a bridge for each lab network,

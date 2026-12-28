@@ -133,7 +133,7 @@ func test(ctx context.Context, args []string) (code int, err error) {
 		cmd.Stdout, cmd.Stderr = &hostOut, &hostOut
 		hostErr = cmd.Run()
 	})
-	rest := inHub(*match, restSkip, 12, pkgs...)
+	rest := inHub(*match, restSkip, 16, pkgs...)
 	var said bytes.Buffer
 	rest.Stdout, rest.Stderr = io.MultiWriter(os.Stdout, &said), os.Stderr
 	err = rest.Run()
