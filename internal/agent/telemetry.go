@@ -93,10 +93,7 @@ func (p *report) telemetryNow() []byte {
 	if app.IsZero() {
 		return nil
 	}
-	sealed, err := r.Seal(app)
-	if err != nil {
-		return nil
-	}
+	sealed, _ := r.Seal(app) // nil on an error
 	return sealed
 }
 
