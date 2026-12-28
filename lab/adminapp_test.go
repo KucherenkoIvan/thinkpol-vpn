@@ -113,13 +113,14 @@ func leavesBy(t *testing.T, device *lab.Node, server string) {
 }
 
 // letIn has a machine that has only thinkpol join by a link made on the canvas, through
-// that server.
+// that server, which is its exit node too.
 func letIn(t *testing.T, app *adminApp, machine *lab.Node, server string) {
 	t.Helper()
 	waitStatus(t, machine, problem("no_space"))
 	id := app.do(t, map[string]string{"do": "add"})
 	app.do(t, map[string]string{"do": "rename", "on": id, "to": machine.Name})
 	app.do(t, map[string]string{"do": "pull", "layer": "network", "on": id, "to": server})
+	app.do(t, map[string]string{"do": "exit", "on": id, "to": server})
 	v := app.see(t, time.Minute, "a link that the server knows", func(v adminView) bool {
 		return v.named(machine.Name).InviteURL != "" && v.UpToDate == v.Known && !v.Publishing
 	})

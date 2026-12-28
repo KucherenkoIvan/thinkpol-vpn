@@ -13,18 +13,18 @@ import (
 // TestASpaceIsRestoredFromABackup: the admin's computer is gone, and another device is
 // off meanwhile. On a third computer the app makes the space again from the last backup
 // and the recovery key, with a signing key of its own. The rented machine gets its map
-// over SSH, and the device that was off from there. A map that the old computer's folder
-// makes after all that is refused by every node, for its key. The links have delay and
+// over SSH, though the old key signed one of a far higher version for it, and the device
+// that was off has it from there. The next map of the old key is refused by every node. The links have delay and
 // loss, and the addresses are documentation ones, as in TestAMachineIsSetUpOverSSH.
 func TestASpaceIsRestoredFromABackup(t *testing.T) {
 	t.Parallel()
-	const dir, backups, friend, next = "/tmp/space", "/tmp/backups", "friend", "computer-2"
+	const dir, backups, friend, another = "/tmp/space", "/tmp/backups", "friend", "computer-2"
 	device := func(name string) lab.NodeSpec {
 		return lab.NodeSpec{Name: name, Networks: []string{lab.NetDevices}, Gateway: lab.Router}
 	}
-	l := lab.Start(t, lab.Upstream().With(withSystemd(bare), device(laptop), device(friend), device(next)).
-		Only(lab.Router, laptop, friend, next, lab.Internet, lab.Camouflage, bare))
-	old, computer, machine, off := l.Node(laptop), l.Node(next), l.Node(bare), l.Node(friend)
+	l := lab.Start(t, lab.Upstream().With(withSystemd(bare), device(laptop), device(friend), device(another)).
+		Only(lab.Router, laptop, friend, another, lab.Internet, lab.Camouflage, bare))
+	old, computer, machine, off := l.Node(laptop), l.Node(another), l.Node(bare), l.Node(friend)
 	rent(t, l, old, map[string]string{bare: bareAddr})
 	oldUp := startUp(t, old)
 	app, recovery, server := beginSpace(t, old, dir)
@@ -41,6 +41,16 @@ func TestASpaceIsRestoredFromABackup(t *testing.T) {
 	waitStatus(t, off, linkUp)
 	_ = offUp.Stop()
 	_ = app.serving.Stop()
+	// whoever has that computer signs any version, and the machine takes it
+	stolen := func(version string) []byte {
+		t.Helper()
+		old.MustExec(t, "sh", "-ec", `cd "$1" && tpol-admin map build -force -version "$2" -out stolen.bin spec.yaml`, "sh", dir, version)
+		return fileOf(t, old, dir+"/stolen.bin")
+	}
+	const high, higher = "4000000000", "4000000001"
+	stolen(high)
+	old.MustExec(t, "tpol-admin", "map", "send", "-out", dir+"/stolen.bin")
+	waitStatusFor(t, machine, 2*time.Minute, nil, mapApplied(high))
 	_ = oldUp.Stop()
 	backup := old.MustExec(t, "sh", "-ec", `base64 -w0 "$(ls "$1"/*.backup | tail -n 1)"`, "sh", backups)
 
@@ -70,11 +80,9 @@ func TestASpaceIsRestoredFromABackup(t *testing.T) {
 	waitStatusFor(t, off, 3*time.Minute, nil, mapApplied(version), linkUp)
 	leavesBy(t, off, bare)
 
-	// its version is the time too, so it is above the restored space's
-	old.MustExec(t, "sh", "-ec", `cd "$1" && tpol-admin map build -force -out stolen.bin spec.yaml`, "sh", dir)
-	stolen := fileOf(t, old, dir+"/stolen.bin")
+	next := stolen(higher)
 	for _, n := range []*lab.Node{computer, off, machine} {
-		n.WriteFile(t, "/tmp/stolen.bin", stolen)
+		n.WriteFile(t, "/tmp/stolen.bin", next)
 		res, err := execResult(n, execTimeout, "tpol-admin", "map", "send", "-out", "/tmp/stolen.bin")
 		if said := res.Stdout + res.Stderr; err == nil || !strings.Contains(said, "newer map") {
 			t.Errorf("%s: a map signed with the old key: %v, %s", n.Name, err, said)
