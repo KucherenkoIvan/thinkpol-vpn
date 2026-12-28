@@ -4,7 +4,8 @@
 // They talk over AF_UNIX SOCK_SEQPACKET sockets, pairs the supervisor makes:
 //
 //   - a control socket from the supervisor to each worker and to the gate,
-//     inherited as a file descriptor (ControlFD = 3).
+//     inherited as a file descriptor (ControlFD = 3). The gate's carries only
+//     orders; it answers on a pipe (gate.Said).
 //   - two from the gate to each worker, whose ends the supervisor hands to both
 //     (KindGate): one for forwarded datagrams both ways, one for the stream
 //     handoff and the counters, which so never queue behind bulk data. The gate
@@ -44,10 +45,8 @@
 //	supervisor → gate  Init     (JSON) once, first, with the protocol version
 //	supervisor → gate  Links    (a sealed memfd attached) then, and on change: every space's inbound links
 //	supervisor → gate  Listen   (JSON; the bound socket) per public listener
-//	gate → supervisor  Listen   (JSON) whether that one serves, or why not
 //	supervisor → gate  Gate     (the space's id; the gate's ends of its two sockets to a worker) per worker process
 //	supervisor → gate  Counters (empty) periodically; one at a time
-//	gate → supervisor  Counters (JSON) after each
 //
 // The gate and a worker, on the second of their sockets:
 //

@@ -145,9 +145,6 @@ func TestTrySendDropsWhenFull(t *testing.T) {
 	if !full {
 		t.Fatal("TrySend never reported the buffer full")
 	}
-	if sup.Drops() == 0 {
-		t.Fatal("a full-buffer drop was not counted")
-	}
 }
 
 func TestClosedPeerIsEOF(t *testing.T) {
@@ -208,9 +205,6 @@ func TestTrySendDatagramsDropsWhenFull(t *testing.T) {
 	for range 100000 {
 		err := sup.TrySendDatagrams(&m)
 		if errors.Is(err, ipc.ErrFull) {
-			if sup.Drops() != 1 {
-				t.Fatalf("%d drops counted, want 1", sup.Drops())
-			}
 			return
 		}
 		if err != nil {
@@ -306,5 +300,27 @@ func TestEachSkipsWhatIsMalformed(t *testing.T) {
 	reader.Each(func(m ipc.Message) { got = append(got, m.Kind) })
 	if !slices.Equal(got, []ipc.Kind{ipc.KindCounters}) {
 		t.Fatalf("got %v, want the one well-formed message", got)
+	}
+}
+
+// The side that only sends can't be given a descriptor, and still sends.
+func TestSendOnly(t *testing.T) {
+	from, to := pair(t)
+	if err := from.SendOnly(); err != nil {
+		t.Fatal(err)
+	}
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _, _ = r.Close(), w.Close() }()
+	if err := to.TrySend(ipc.Message{Kind: ipc.KindMap, Files: []*os.File{r}}); !errors.Is(err, unix.EPIPE) {
+		t.Errorf("a file came the other way: %v", err)
+	}
+	if err := from.Send(ipc.Message{Kind: ipc.KindStop}); err != nil {
+		t.Fatal(err)
+	}
+	if m, err := to.Receive(); err != nil || m.Kind != ipc.KindStop {
+		t.Fatalf("%v, %v", m.Kind, err)
 	}
 }

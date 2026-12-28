@@ -427,7 +427,8 @@
 // That user ([GateUID]) may send answers to what came in, TCP to the listeners'
 // sites, and UDP from the datagram listeners' own ports, which a server needs that
 // speaks first to a member once conntrack has forgotten them. Nothing else, in
-// either mode. The sites are named by their addresses, so one in a private network
+// either mode. The connections handed to workers are that user's too, so a host whose
+// own rules keep a listener's port out of conntrack (notrack) cuts them. The sites are named by their addresses, so one in a private network
 // needs no other setting.
 //
 // The gate lives as long as its list of listeners. A changed list ends it and starts
@@ -438,7 +439,10 @@
 // One that ends is started again with the workers' backoff and told everything anew.
 // Until then new connections are refused and udp links wait; connections already handed
 // to a worker don't notice. What it says is taken as a stranger's: a listener's state
-// and counters, for the listeners it was given, and nothing else.
+// and counters, for the listeners it was given, and nothing else. It says it over a
+// pipe, and the supervisor closes a worker's ends of its sockets to the gate before the
+// gate has its own, so no descriptor of the gate's choice is ever the supervisor's to
+// close, which could take for ever.
 //
 // The credentials it gets are the spaces' [Space.Inbound], each
 // dataplane.AcceptedInbound of the space's own section. On a node with ingress off

@@ -78,7 +78,7 @@
 //
 // The gate may be taken over, so nothing it sends ends the worker: what is
 // malformed, names a listener the worker doesn't have or attaches anything but
-// a TCP connection is dropped.
+// a TCP connection is dropped, and nothing waits for the closing of what it sent.
 //
 //archcheck:ignore package-outside-layers it is a process that the supervisor starts (DESIGN.md "Repository layout")
 package worker

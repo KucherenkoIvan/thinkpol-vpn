@@ -159,8 +159,8 @@
 // prober would see. A shared listener's socket stays bound and doesn't listen
 // through the check, so it refuses them.
 //
-// A server's agent retries a listener that failed a random 3 to 7 s after
-// each failed apply (uniform, 5 s on average: agent.RetryAfter). A target
+// A server's gate retries a listener whose check failed a random 3 to 7 s
+// later (uniform, 5 s on average: package gate). A target
 // whose check failed is held for a wait drawn at random from the upper
 // half of 10 s, doubling with each failure in a row up to 2 minutes, per
 // target and server names for the transport's life; until then Listen
@@ -183,8 +183,8 @@
 // down. Each re-check sends one hello per server name, and after a check
 // whose detection stalled it re-runs REALITY's detection for the stalled
 // keys (up to 6 connections per server name, with ChangeCipherSpec
-// records). A check that passed isn't repeated: the agent keeps a listener
-// that opened across its retries, until the map changes it.
+// records). A check that passed isn't repeated while that gate runs. A new
+// gate checks every target again, and starts the waits afresh.
 //
 // Before checking the target, Listen has crypto/x509 read the system
 // roots, which on Linux and the BSDs it does from disk once per process,

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"math/rand/v2"
 	"net"
 	"net/netip"
 	"os"
@@ -212,6 +213,23 @@ func (s *shared) streamRouter(name string, t transport.StreamRoutable) transport
 type Socket struct {
 	Packets *net.UDPConn
 	Listen  func() (net.Listener, error)
+}
+
+// keepTrying goes on until l is served or say fails: a site that can't be checked now may
+// be later. The waits are random so that the site's checks keep to no period
+// (RESIDUAL-RISKS.md RR66).
+func (s *shared) keepTrying(l Listener, so Socket, say func(Heard) error) {
+	for {
+		h := Heard{ID: l.ID}
+		err := s.serve(l, so)
+		if err != nil {
+			h.Err = err.Error()
+		}
+		if say(h) != nil || err == nil {
+			return
+		}
+		time.Sleep(3*time.Second + rand.N(4*time.Second))
+	}
 }
 
 // serve returns once l is served on so. A stream transport's checks may take seconds.

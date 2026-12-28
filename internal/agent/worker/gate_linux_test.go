@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"os"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/unix"
 
@@ -120,4 +121,120 @@ func TestGarbageFromTheGateIsLostAlone(t *testing.T) {
 			_ = f.Close()
 		}
 	}
+}
+
+// trap is a TCP connection whose last close waits for the far end, which reads nothing
+// until the test ends, as a gate that is taken over can make one.
+func trap(t *testing.T) *os.File {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ln.Close() }()
+	c, err := net.Dial("tcp", ln.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	far, err := ln.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = far.(*net.TCPConn).SetLinger(0); _ = far.Close() })
+	tc := c.(*net.TCPConn)
+	defer func() { _ = tc.Close() }()
+	if err := tc.SetLinger(3600); err != nil {
+		t.Fatal(err)
+	}
+	f, err := tc.File()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for err == nil { // until neither side has room
+		err = unix.Sendto(int(f.Fd()), make([]byte, 1<<16), unix.MSG_DONTWAIT, nil)
+	}
+	return f
+}
+
+func within(d time.Duration, f func()) bool {
+	done := make(chan struct{})
+	go func() { f(); close(done) }()
+	select {
+	case <-done:
+		return true
+	case <-time.After(d):
+		return false
+	}
+}
+
+// Closing what a gate sent may take as long as that gate likes. The worker takes the
+// next gate meanwhile, and closes a connection it was handed at once.
+func TestNothingWaitsForWhatAGateSent(t *testing.T) {
+	if f := trap(t); within(200*time.Millisecond, func() { _ = f.Close() }) {
+		t.Fatal("closing a trap doesn't wait, so this test shows nothing")
+	}
+	g := &gateLink{}
+	defer g.close()
+	shared := newSharedListeners(g)
+	ls := shared.update([]ipc.Listener{{ID: 2, Transport: "reality", Stream: true, Address: "192.0.2.1:443"}})
+	counters := make(chan ipc.SharedCounters, 1)
+
+	gate := connected(t, g, shared, counters)
+	stream := ipc.StreamMessage(ipc.Stream{Listener: 2, Consumed: []byte("hello")}, trap(t), nil)
+	send(t, gate.control, stream.Kind, stream.Payload, stream.Files...)
+	stream.CloseFiles()
+	h := <-ls[0].streams
+	if !within(5*time.Second, h.Close) {
+		t.Error("closing a connection that was handed over waits")
+	}
+	for _, f := range []*os.File{gate.control, gate.data} {
+		for range 2 { // one that is read, one that is still unread as the socket closes
+			tr := trap(t)
+			send(t, f, 200, nil, tr)
+			within(time.Second, func() { _ = tr.Close() }) // it waits here if the worker was faster
+		}
+	}
+	if !within(5*time.Second, func() { connected(t, g, shared, counters) }) {
+		t.Error("the next gate waits for what the last one sent")
+	}
+}
+
+// A gate may take back that its port can be shared, for a connection it hands over.
+func TestAHandedOverConnectionLeavesThePortFree(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dialed, err := net.Dial("tcp", ln.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = dialed.Close() }()
+	c, err := ln.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = ln.Close()
+	f, err := c.(*net.TCPConn).File()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = c.Close()
+	if err := unix.SetsockoptInt(int(f.Fd()), unix.SOL_SOCKET, unix.SO_REUSEADDR, 0); err != nil {
+		t.Fatal(err)
+	}
+	if next, err := net.Listen("tcp", ln.Addr().String()); err == nil {
+		_ = next.Close()
+		t.Fatal("the port was free all along, so this test shows nothing")
+	}
+	h, err := tcpConn(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = h.Close() }()
+	next, err := net.Listen("tcp", ln.Addr().String())
+	if err != nil {
+		t.Fatalf("the next gate's listener: %v", err)
+	}
+	_ = next.Close()
 }

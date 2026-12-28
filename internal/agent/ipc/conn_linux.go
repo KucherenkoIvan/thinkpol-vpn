@@ -10,7 +10,6 @@ import (
 	"os"
 	"runtime"
 	"sync"
-	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -20,9 +19,8 @@ import (
 // Conn is one end of a socket between a server's processes. Send and TrySend are safe
 // for concurrent use; Receive is for one reader at a time.
 type Conn struct {
-	c     *net.UnixConn
-	raw   syscall.RawConn
-	drops atomic.Uint64
+	c   *net.UnixConn
+	raw syscall.RawConn
 
 	rmu sync.Mutex
 	buf []byte
@@ -160,8 +158,8 @@ func (c *Conn) Send(m Message) error {
 	return nil
 }
 
-// TrySend never blocks, because a stuck worker must not block the supervisor:
-// a full send buffer is ErrFull and a counted drop.
+// TrySend never blocks, because a stuck reader must not block the sender:
+// a full send buffer is ErrFull.
 func (c *Conn) TrySend(m Message) error {
 	b, oob, err := m.marshal()
 	if err != nil {
@@ -177,7 +175,6 @@ func (c *Conn) TrySend(m Message) error {
 		return fmt.Errorf("ipc: send %v: %w", m.Kind, ctrlErr)
 	}
 	if errors.Is(sendErr, unix.EAGAIN) || errors.Is(sendErr, unix.EWOULDBLOCK) {
-		c.drops.Add(1)
 		return ErrFull
 	}
 	if sendErr != nil {
@@ -202,7 +199,6 @@ func (c *Conn) sendDatagrams(m *Datagrams, block bool) error {
 		return fmt.Errorf("ipc: send %v: %w", KindDatagrams, ctrlErr)
 	}
 	if errors.Is(sendErr, unix.EAGAIN) {
-		c.drops.Add(1)
 		return ErrFull
 	}
 	if sendErr != nil {
@@ -211,8 +207,10 @@ func (c *Conn) sendDatagrams(m *Datagrams, block bool) error {
 	return nil
 }
 
-// Drops counts the messages dropped because the send buffer was full.
-func (c *Conn) Drops() uint64 { return c.drops.Load() }
+// SendOnly has the kernel refuse whatever the other end sends from now on. A received
+// descriptor can be a trap: closing a TCP connection's last one waits as long as its
+// SO_LINGER says, and so does closing a socket with such a message unread.
+func (c *Conn) SendOnly() error { return c.c.CloseRead() }
 
 // Receive returns io.EOF when the other end is gone. Received descriptors are
 // close-on-exec: ReadMsgUnix passes MSG_CMSG_CLOEXEC.

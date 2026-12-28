@@ -1,7 +1,8 @@
 // Package gate is the process that reads what strangers send to a node that runs
 // closed off (docs/design/nodes.md "Processes"): `thinkpol gate`, started by the
-// supervisor as a user of its own, with no capability, no environment and one
-// descriptor, its control socket.
+// supervisor as a user of its own, with no capability, no environment and two
+// descriptors: the socket its orders come by, and a pipe for its answers, which so
+// carry no descriptor to the supervisor ([ipc.Conn.SendOnly]).
 //
 // The gate may be taken over by what it reads. So it is told no more than checking a
 // credential takes (udp's link secrets; reality's short ids and private key), its
@@ -11,12 +12,12 @@
 //
 // # Orders
 //
-// Over the control socket the supervisor sends the start with the transports' options,
+// The supervisor sends the start with the listeners' transports' options,
 // every space's inbound links, and the public listeners, each with its socket, bound and
 // not listening yet; links come again whenever they change, and the ends of a new pair
 // of sockets for each worker that starts. The listeners never change: others get a new
 // gate. A listener whose site can't be checked keeps its socket, refusing connections,
-// and is tried again every 5 s; the gate says each time whether it serves. Asked for its
+// and is tried again every 3 to 7 s; the gate says each time whether it serves. Asked for its
 // counters it answers, which also says that it lives, and sends each worker its own
 // space's. It ends with the supervisor's end of the socket.
 //

@@ -20,8 +20,8 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/trusteddir"
 )
 
-// What a program may take of the machine: one that grows is refused memory, or is the
-// first the kernel kills.
+// What a program, or the gate, may take of the machine: one that grows is refused
+// memory, or is the first the kernel kills.
 const (
 	maxMemory  = 512 << 20
 	maxThreads = 256
@@ -104,21 +104,29 @@ func RunConfined(path string) error {
 	if err := unix.Setpriority(unix.PRIO_PROCESS, 0, niceness); err != nil {
 		return fmt.Errorf("setpriority: %w", err)
 	}
-	if err := os.WriteFile("/proc/self/oom_score_adj", []byte("1000"), 0); err != nil {
-		return err
-	}
 	// The signal that ends this process with thinkpol doesn't come if thinkpol was
 	// killed before it was asked for. Standard input has ended then.
 	if n, _ := unix.Poll([]unix.PollFd{{Fd: 0}}, 0); n != 0 {
 		return errors.New("thinkpol is gone")
 	}
 	env := os.Environ()
+	if err := Bound(); err != nil {
+		return err
+	}
+	return &os.PathError{Op: "run", Path: path, Err: unix.Exec(path, []string{path}, env)}
+}
+
+// Bound limits what this process may take of the machine.
+func Bound() error {
+	if err := os.WriteFile("/proc/self/oom_score_adj", []byte("1000"), 0); err != nil {
+		return err
+	}
 	for what, max := range map[int]uint64{unix.RLIMIT_CORE: 0, unix.RLIMIT_NPROC: maxThreads, unix.RLIMIT_DATA: maxMemory} {
 		if err := unix.Setrlimit(what, &unix.Rlimit{Cur: max, Max: max}); err != nil {
 			return fmt.Errorf("rlimit %d: %w", what, err)
 		}
 	}
-	return &os.PathError{Op: "run", Path: path, Err: unix.Exec(path, []string{path}, env)}
+	return nil
 }
 
 // as runs f with the program's group and user as the ones files are opened with.

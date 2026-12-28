@@ -249,7 +249,7 @@ What each capability is for, and nothing else is needed:
 | Capability | For |
 |---|---|
 | `NET_ADMIN` | the supervisor's nftables table and routes; the worker's TUN, routes and tables |
-| `SETUID`, `SETGID` | starting the worker and the gate, which reads what strangers send, each as its own unprivileged user (uid and gid 2000300000 and 2000309998) with no supplementary groups, so they can't read root's files in the container, the node's key included |
+| `SETUID`, `SETGID` | starting the worker and the gate, which reads what strangers send, each as its own unprivileged user (uid and gid 2000300000 and 2000299999) with no supplementary groups, so they can't read root's files in the container, the node's key included |
 | `KILL` | stopping the gate, and a worker that doesn't stop when asked: other users' processes |
 
 `-p 443:443/tcp` is P = 443; use your P on both sides. On a host booted

@@ -194,15 +194,29 @@ func (sn *session) sendListeners() error {
 	return sn.control.SendTimeout(m, sn.sup.opts.StopTimeout)
 }
 
-// connectGate comes after the listeners: what the gate hands over names one.
+// connectGate comes after the listeners: what the gate hands over names one. The worker
+// has its ends, and they are closed here, before the gate has its own: what the gate
+// sends must not be ours to close (ipc.Conn.SendOnly).
 func (sn *session) connectGate() error {
-	ends, err := sn.sup.gate.connect(transport.SpaceID(sn.w.space))
-	if err != nil || ends == nil {
+	data, err := ipc.NewPair()
+	if err != nil {
 		return err
 	}
-	m := ipc.Message{Kind: ipc.KindGate, Files: ends}
-	defer m.CloseFiles()
-	return sn.control.SendTimeout(m, sn.sup.opts.StopTimeout)
+	control, err := ipc.NewPair()
+	if err != nil {
+		ipc.Message{Files: data[:]}.CloseFiles()
+		return err
+	}
+	theirs := [2]*os.File{data[0], control[0]}
+	defer ipc.Message{Files: theirs[:]}.CloseFiles()
+	m := ipc.Message{Kind: ipc.KindGate, Files: []*os.File{data[1], control[1]}}
+	err = sn.control.SendTimeout(m, sn.sup.opts.StopTimeout)
+	m.CloseFiles()
+	if err != nil {
+		return err
+	}
+	sn.sup.gate.connect(transport.SpaceID(sn.w.space), theirs)
+	return nil
 }
 
 // sendSeeds sends each seed the process hasn't had; nothing of them is kept here.

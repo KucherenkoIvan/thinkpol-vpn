@@ -226,10 +226,7 @@ func (s *Spaces) publicListeners() []netmap.Listener {
 	return slices.DeleteFunc(slices.Clone(s.Commands.Member.Section().Node.Listeners), func(l netmap.Listener) bool { return s.Registry.SelfRouted(l.Transport) })
 }
 
-// retryIn draws the wait uniformly from 60% to 140% of retryAfter. A reality
-// target whose check failed is checked again only by the first retry after its
-// own wait ends (RR66): on a fixed period, those re-checks would all be whole
-// periods apart.
+// retryIn draws the wait uniformly from 60% to 140% of retryAfter.
 func (s *Spaces) retryIn() (<-chan time.Time, time.Duration) {
 	d := s.RetryAfter*3/5 + rand.N(s.RetryAfter*4/5+1)
 	return s.After(d), d.Round(time.Millisecond)

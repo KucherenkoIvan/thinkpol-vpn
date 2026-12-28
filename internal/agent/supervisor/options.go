@@ -36,9 +36,9 @@ const (
 	// (2 000 200 000) and below 2^31, clear of real users; it needs no passwd
 	// entries.
 	DefaultUIDBase = 2_000_300_000
-	// GateUID is whom the gate runs as: no worker, and no transport's program
-	// (package plugins), has it.
-	GateUID = 2_000_309_998
+	// GateUID is whom the gate runs as: below every worker's and every transport's
+	// program's (package plugins).
+	GateUID = DefaultUIDBase - 1
 )
 
 var (

@@ -11,6 +11,7 @@ import (
 	"math"
 	"net"
 	"os"
+	"sync"
 	"syscall"
 	"time"
 
@@ -18,15 +19,8 @@ import (
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/ipc"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/program"
 )
-
-// What a flood, or a gate taken over, may take of the machine.
-const (
-	maxMemory  = 512 << 20
-	maxThreads = 256
-)
-
-const serveAgain = 5 * time.Second
 
 // Run is the gate's process. It ends with the supervisor.
 func Run(log *slog.Logger, transports func(options map[string]json.RawMessage) (*transport.Registry, error)) error {
@@ -50,7 +44,7 @@ func Run(log *slog.Logger, transports func(options map[string]json.RawMessage) (
 	if err != nil {
 		return fmt.Errorf("gate: %w", err)
 	}
-	g := &gate{shared: newShared(reg, log, time.Now), control: control, workers: map[transport.SpaceID]*workerEnds{}}
+	g := &gate{shared: newShared(reg, log, time.Now), says: json.NewEncoder(os.NewFile(SaysFD, "says")), workers: map[transport.SpaceID]*workerEnds{}}
 	for {
 		m, err := control.Receive()
 		if errors.Is(err, io.EOF) {
@@ -80,12 +74,7 @@ func confine() error {
 	if _, _, e := syscall.AllThreadsSyscall(unix.SYS_PRCTL, unix.PR_SET_NO_NEW_PRIVS, 1, 0); e != 0 {
 		return fmt.Errorf("no_new_privs: %w", e)
 	}
-	for what, limit := range map[int]uint64{unix.RLIMIT_CORE: 0, unix.RLIMIT_NPROC: maxThreads, unix.RLIMIT_DATA: maxMemory} {
-		if err := unix.Setrlimit(what, &unix.Rlimit{Cur: limit, Max: limit}); err != nil {
-			return fmt.Errorf("rlimit %d: %w", what, err)
-		}
-	}
-	return nil
+	return program.Bound()
 }
 
 // LinksMessage is of every space served. The caller closes its file.
@@ -103,7 +92,8 @@ func LinksMessage(spaces []SpaceLinks) (ipc.Message, error) {
 
 type gate struct {
 	*shared
-	control *ipc.Conn
+	mu      sync.Mutex // guards says
+	says    *json.Encoder
 	workers map[transport.SpaceID]*workerEnds
 }
 
@@ -172,7 +162,6 @@ func (g *gate) connect(m ipc.Message) error {
 	return nil
 }
 
-// listen goes on until the listener serves: a site that can't be checked now may be later.
 func (g *gate) listen(m ipc.Message) error {
 	var l Listener
 	if err := json.Unmarshal(m.Payload, &l); err != nil || len(m.Files) != 1 {
@@ -180,28 +169,15 @@ func (g *gate) listen(m ipc.Message) error {
 	}
 	go func() {
 		defer m.CloseFiles()
-		socket := socketOf(m.Files[0])
-		for {
-			err := g.serve(l, socket)
-			if err == nil {
-				g.say(Heard{ID: l.ID})
-				return
-			}
-			g.say(Heard{ID: l.ID, Err: err.Error()})
-			time.Sleep(serveAgain)
-		}
+		g.keepTrying(l, socketOf(m.Files[0]), func(h Heard) error { return g.say(Said{Heard: &h}) })
 	}()
 	return nil
 }
 
-func (g *gate) say(h Heard) {
-	m, err := message(ipc.KindListen, h)
-	if err == nil {
-		err = g.control.Send(m)
-	}
-	if err != nil && !errors.Is(err, net.ErrClosed) {
-		g.log.Warn("answering the supervisor", "err", err)
-	}
+func (g *gate) say(s Said) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.says.Encode(s)
 }
 
 // socketOf's sockets have descriptors of their own.
@@ -227,9 +203,5 @@ func (g *gate) report() error {
 			_ = we.control.TrySend(m) // skipped when the socket is full, or the worker gone
 		}
 	}
-	m, err := message(ipc.KindCounters, g.counts())
-	if err != nil {
-		return err
-	}
-	return g.control.Send(m)
+	return g.say(Said{Counts: g.counts()})
 }

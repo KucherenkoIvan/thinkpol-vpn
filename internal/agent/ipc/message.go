@@ -30,7 +30,7 @@ const (
 	KindDatagrams Kind = 5 // data socket, both ways: Datagrams
 	KindStream    Kind = 6 // the connection's fd and the target's, if any, attached
 	KindListeners Kind = 7 // JSON []Listener
-	KindCounters  Kind = 8 // periodically: JSON SharedCounters, to a worker; empty, to the gate, which answers
+	KindCounters  Kind = 8 // periodically: JSON SharedCounters, to a worker; empty, to the gate
 	KindBlob      Kind = 9 // one blob seed, a sealed memfd attached
 	// Empty from the supervisor, which asks; the worker's answer is JSON, opaque
 	// here.
@@ -50,8 +50,7 @@ const (
 	KindGate Kind = 16
 	// To the gate: every space's inbound links, a sealed memfd attached.
 	KindLinks Kind = 17
-	// To the gate: a public listener, its socket attached. The answers say whether it
-	// serves.
+	// To the gate: a public listener, its socket attached.
 	KindListen Kind = 18
 )
 

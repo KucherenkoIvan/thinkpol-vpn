@@ -3,6 +3,8 @@
 package supervisor
 
 import (
+	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -122,19 +124,20 @@ func (g *gateHost) renew() bool {
 
 // run returns why the gate ended.
 func (g *gateHost) run(ctx context.Context) error {
-	p, conn, err := g.start()
+	p, conn, says, err := g.start()
 	if err != nil {
 		return err
 	}
 	heard := make(chan error, 1)
 	var hearing sync.WaitGroup
-	hearing.Go(func() { heard <- g.hear(conn) })
+	hearing.Go(func() { heard <- g.hear(says) })
 	defer func() {
 		g.mu.Lock()
 		g.conn = nil
 		g.mu.Unlock()
 		p.kill()
 		_ = conn.Close()
+		_ = says.Close()
 		hearing.Wait()
 	}()
 	unbound, err := g.tellAll(p, conn)
@@ -169,40 +172,57 @@ func (g *gateHost) run(ctx context.Context) error {
 	}
 }
 
-func (g *gateHost) start() (*process, *ipc.Conn, error) {
+// start returns too the pipe that the gate writes on: its socket sends us nothing, so no
+// descriptor of its choice is ever ours.
+func (g *gateHost) start() (p *process, conn *ipc.Conn, says *os.File, err error) {
 	if err := program.KillUser(GateUID); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	conn, child, err := ipc.NewChild()
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	defer func() { _ = child.Close() }()
+	says, theirs, err := os.Pipe()
+	if err != nil {
+		_ = conn.Close()
+		return nil, nil, nil, err
+	}
+	defer func() { _ = theirs.Close() }()
 	cmd := exec.Command(selfExe, "gate")
 	cmd.Args[0] = "thinkpol"
 	cmd.Env, cmd.Dir = []string{}, "/"
 	out := &program.Output{Log: g.log}
 	cmd.Stdout, cmd.Stderr = out, out
-	cmd.ExtraFiles = []*os.File{child} // ControlFD
+	cmd.ExtraFiles = []*os.File{child, theirs} // ControlFD, SaysFD
 	cmd.WaitDelay = time.Second
 	cmd.SysProcAttr = program.ProcAttr(GateUID)
-	p, err := start(cmd)
+	if err = conn.SendOnly(); err == nil {
+		p, err = start(cmd)
+	}
 	if err != nil {
 		_ = conn.Close()
-		return nil, nil, fmt.Errorf("start: %w", err)
+		_ = says.Close()
+		return nil, nil, nil, fmt.Errorf("start: %w", err)
 	}
-	return p, conn, nil
+	return p, conn, says, nil
 }
 
 // tellAll makes a new gate the one that is told, and returns the listeners whose
 // addresses can't be bound.
 func (g *gateHost) tellAll(p *process, conn *ipc.Conn) (unbound []Listener, err error) {
-	m, err := gate.StartMessage(g.opts.TransportOptions)
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	options := map[string]json.RawMessage{} // no other transport's: a plugin's may hold a secret
+	for _, l := range g.listeners {
+		if o := g.opts.TransportOptions[l.Transport]; o != nil {
+			options[l.Transport] = o
+		}
+	}
+	m, err := gate.StartMessage(options)
 	if err != nil {
 		return nil, err
 	}
-	g.mu.Lock()
-	defer g.mu.Unlock()
 	g.conn, g.proc = conn, p
 	g.send(m)
 	if err := g.sendLinks(); err != nil {
@@ -268,45 +288,38 @@ func (g *gateHost) ask() error {
 }
 
 // hear takes what the gate says as a stranger's: it may be taken over.
-func (g *gateHost) hear(conn *ipc.Conn) error {
-	for {
-		m, err := conn.Receive()
-		if err != nil {
-			return err
+func (g *gateHost) hear(says io.Reader) error {
+	lines := bufio.NewScanner(says)
+	lines.Buffer(nil, ipc.MaxMessageSize)
+	for lines.Scan() {
+		var s gate.Said
+		if err := json.Unmarshal(lines.Bytes(), &s); err != nil {
+			return fmt.Errorf("what it says: %w", err)
 		}
-		m.CloseFiles()
-		switch m.Kind {
-		case ipc.KindCounters:
-			var counts []gate.Counts
-			if err := json.Unmarshal(m.Payload, &counts); err != nil {
-				return fmt.Errorf("its counters: %w", err)
+		g.take(s)
+	}
+	return cmp.Or(lines.Err(), io.EOF)
+}
+
+func (g *gateHost) take(s gate.Said) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if s.Heard == nil {
+		g.asked = time.Time{}
+		for _, c := range s.Counts {
+			if l := g.listener(c.ID); l != nil {
+				l.counts = c
 			}
-			g.mu.Lock()
-			g.asked = time.Time{}
-			for _, c := range counts {
-				if l := g.listener(c.ID); l != nil {
-					l.counts = c
-				}
-			}
-			g.mu.Unlock()
-		case ipc.KindListen:
-			var h gate.Heard
-			if err := json.Unmarshal(m.Payload, &h); err != nil {
-				return fmt.Errorf("a listener's answer: %w", err)
-			}
-			g.mu.Lock()
-			if l := g.listener(h.ID); l != nil {
-				l.serving, l.err = h.Err == "", nil
-				if !l.serving {
-					l.err = errors.New(h.Err[:min(len(h.Err), 512)])
-				}
-			}
-			g.mu.Unlock()
-			signal(g.heard)
-		default:
-			return fmt.Errorf("unexpected %v message", m.Kind)
+		}
+		return
+	}
+	if l := g.listener(s.Heard.ID); l != nil {
+		l.serving, l.err = s.Heard.Err == "", nil
+		if !l.serving {
+			l.err = errors.New(s.Heard.Err[:min(len(s.Heard.Err), 512)])
 		}
 	}
+	signal(g.heard)
 }
 
 // listener: g.mu held.
@@ -448,27 +461,11 @@ func isStream(t transport.Transport) bool {
 	return is
 }
 
-// connect makes the sockets between the gate and space's worker and returns the
-// worker's ends, the caller's to close; none while no gate runs.
-func (g *gateHost) connect(space transport.SpaceID) ([]*os.File, error) {
+// connect gives the gate that runs, if any, its ends of the sockets to space's worker.
+func (g *gateHost) connect(space transport.SpaceID, ends [2]*os.File) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if g.conn == nil {
-		return nil, nil
-	}
-	data, err := ipc.NewPair()
-	if err != nil {
-		return nil, err
-	}
-	control, err := ipc.NewPair()
-	if err != nil {
-		ipc.Message{Files: data[:]}.CloseFiles()
-		return nil, err
-	}
-	m := gate.WorkerMessage(space, [2]*os.File{data[0], control[0]})
-	defer m.CloseFiles()
-	g.send(m)
-	return []*os.File{data[1], control[1]}, nil
+	g.send(gate.WorkerMessage(space, ends))
 }
 
 // bind opens l's socket as the gate's user, so that what it sends is the gate's to the

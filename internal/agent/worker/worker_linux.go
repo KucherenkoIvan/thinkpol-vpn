@@ -115,14 +115,16 @@ type channels struct {
 	gate      func(ipc.Message) error
 }
 
-// latest replaces a pending value the serve loop hasn't taken. Each channel has one
-// sender, so it never blocks.
+// latest replaces a pending value the serve loop hasn't taken. It never blocks.
 func latest[T any](ch chan T, v T) {
 	select {
 	case <-ch:
 	default:
 	}
-	ch <- v
+	select {
+	case ch <- v:
+	default: // another sender was first
+	}
 }
 
 func readControl(control *ipc.Conn, shared *sharedListeners, ch channels, seeds *Seeds, cancel context.CancelCauseFunc) {

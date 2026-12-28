@@ -226,7 +226,7 @@ func (g *doorway) splice(conn, target net.Conn, toTarget, toClient []byte) {
 }
 
 // keepSpliced runs splice, which must return only once conn and target (both tracked)
-// are closed, under a splice slot; without a free slot, or once the gate is closed, it
+// are closed, under a splice slot; without a free slot, or once the doorway is closed, it
 // runs drop instead. It reports false when it found no free slot.
 func (g *doorway) keepSpliced(conn, target net.Conn, splice, drop func()) bool {
 	if !take(g.splices) {
