@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/gate"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/ipc"
 	agentworker "github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/worker"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
@@ -175,7 +174,7 @@ func TestAWorkerIsConnectedToEachGateOnce(t *testing.T) {
 			}
 		}
 		m, err := gateEnd.Receive()
-		if err != nil || m.Kind != gate.WorkerMessage(transport.SpaceID{1}, [2]*os.File{}).Kind || told != i+1 {
+		if err != nil || m.Kind != ipc.KindGate || told != i+1 {
 			t.Fatalf("gate %d got %v (%v), its worker was told %d times", i+1, m.Kind, err, told)
 		}
 		m.CloseFiles()
