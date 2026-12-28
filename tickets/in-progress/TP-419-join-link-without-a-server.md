@@ -8,8 +8,8 @@ repo: thinkpol-vpn
 size: M
 depends_on: [TP-359, TP-417, TP-414]
 refs: [A2, docs/design/control-plane.md#a-device-joins-by-a-link, docs/design/overlay.md#when-the-spaces-servers-cant-be-reached]
-owner: ""
-branch: ""
+owner: "claude"
+branch: "tp-419-join-file"
 ---
 
 ## Goal
@@ -34,3 +34,4 @@ In the lab, two home computers behind different routers and no server get a thir
 - 2026-12-28 backlog → later, on hold until TP-421
 - 2026-12-28 later → backlog: the owner decided for the one-time map and the join code, without waiting for TP-421
 - 2026-12-28 the file is out, the owner decided for the join link alone
+- 2026-12-28 backlog → in-progress — owner: claude, branch: tp-419-join-file
