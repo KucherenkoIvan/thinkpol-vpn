@@ -19,7 +19,7 @@ A member sees their spaces and switches with one click, on the Mac, on Windows a
 Owner, 2026-12-28.
 - The spaces are at the top of the tray's menu, the active one ticked. On the phone, and in the window, a tap on the space's name opens the list.
 - Each has its mode beside its name: in LAN the kill switch doesn't apply.
-- A space whose admin has just approved the machine is in the list, and says so.
+- A machine that accepted a join link is switched to the new space by itself, with no click for it.
 - A join link opened in a space opens the join window, as it does without one.
 - Leave asks for the space it is about, by name.
 
