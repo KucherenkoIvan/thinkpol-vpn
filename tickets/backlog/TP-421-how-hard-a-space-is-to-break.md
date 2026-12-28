@@ -16,10 +16,10 @@ branch: ""
 The owner knows what each thing somebody could get hold of is worth to them, from trying it on a space in the lab, not from reading the design.
 
 ## Decisions
-- Asked for by the owner, 2026-12-28, before joining by a file (TP-419) is decided.
-- What the attacker has, one case each: only a server's address; a join link, before its machine used it, after, and past its end; the member's chat with the join link in it, live; the folder of a member's machine; everything on a server; the machine of a node that was removed; a member's node that wants more than its map gives it.
+- Asked for by the owner, 2026-12-28.
+- What the attacker has, one case each: only a server's address; a join link, before its machine used it, after, and past its end; the folder of a member's machine; everything on a server; the machine of a node that was removed; a member's node that wants more than its map gives it.
+- That somebody reads a member's chat and uses a join link before the member does is taken as given and not tried (owner, 2026-12-28). What the join code then stops is part of the link's case.
 - Per case: into the space or not, what they read, whom they reach, how long it lasts, what the admin and the member notice, and what ends it.
-- For a file locked with a code: what a guess costs on a rented graphics card, for the code of TP-419.
 - Only in the lab, on a space made for it.
 
 ## Won't handle
