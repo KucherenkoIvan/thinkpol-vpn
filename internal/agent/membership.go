@@ -2,6 +2,7 @@ package agent
 
 import (
 	"log/slog"
+	"slices"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
@@ -9,24 +10,37 @@ import (
 )
 
 const (
-	needsIsolationMsg = `the map has this node let traffic out, listen, or relay with LAN and tunnel off, which only a node that runs closed off does: ` +
+	needsIsolationMsg = `the map has this node let traffic out, or listen or relay with LAN and tunnel off, which only a node that runs closed off does: ` +
 		`it carries nothing; put "isolation" in place of "mode" in config.json and restart`
 	needsModeMsg = `the map turns on LAN or tunnel for this node, which one that runs closed off doesn't do: ` +
 		`it carries nothing; put "mode": "tunnel" or "lan" in place of "isolation" in config.json and restart`
 )
 
 func newMembership(m *netmap.Map, keys NodeKeys, closedOff bool, allowed domain.Allowed) (*domain.Membership, error) {
-	return domain.NewMembership(m, keys.Map, keys.ID, closedOff, narrowTo(allowed))
+	return domain.NewMembership(m, keys.Map, keys.ID, closedOff, narrowTo(allowed, closedOff || gateRuns))
 }
 
-func narrowTo(a domain.Allowed) domain.Narrow {
+// narrowTo: listens is whether the node can open the ports of the build's transports. A
+// plugin opens its own.
+func narrowTo(a domain.Allowed, listens bool) domain.Narrow {
 	built := buildTransports()
 	return func(s netmap.Section) (netmap.Section, []domain.Rejected) {
-		return a.Narrow(s, func(name string) bool {
+		s, out := a.Narrow(s, func(name string) bool {
 			t, _ := built.Get(name)
 			_, alone := t.(transport.SelfListening)
 			return alone
 		})
+		if listens {
+			return s, out
+		}
+		s.Node.Listeners = slices.DeleteFunc(s.Node.Listeners, func(l netmap.Listener) bool { // Narrow's own
+			_, ours := built.Get(l.Transport)
+			if ours {
+				out = append(out, domain.Rejected{What: l.Transport + " listener", Why: domain.ListenerLinuxOnly})
+			}
+			return ours
+		})
+		return s, out
 	}
 }
 
@@ -50,8 +64,11 @@ func logRecorded(m *domain.Membership, c *domain.Connection, log *slog.Logger) {
 		case domain.PartsRejected:
 			for _, l := range m.Rejected() {
 				why := "config.json doesn't allow it"
-				if l.Why == domain.DefaultNotUsable {
+				switch l.Why {
+				case domain.DefaultNotUsable:
 					why = "a default that this node can't use"
+				case domain.ListenerLinuxOnly:
+					why = "a member's machine lets others in by a public port on Linux only"
 				}
 				log.Warn("rejected from the map: "+why, "what", l.What, "problem", l.Why)
 			}

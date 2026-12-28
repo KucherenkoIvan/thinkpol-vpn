@@ -67,3 +67,19 @@ func TestAStreamListenersSettingsGoOnlyToSpacesWithItsLinks(t *testing.T) {
 		t.Errorf("a space without its links is told %+v", ls)
 	}
 }
+
+// A gate that is taken over has the secrets of its listeners' transports and no others.
+func TestTheGateGetsOnlyItsListenersTransportsLinks(t *testing.T) {
+	g := idleGateHost(t)
+	g.setListeners([]Listener{{Transport: udp.Name, Address: "192.0.2.1:443"}})
+	all := map[string][]transport.PeerLink{udp.Name: {{Verifier: []byte("udp's")}}, reality.Name: {{Verifier: []byte("reality's")}}}
+	g.setLinks(map[transport.SpaceID]map[string][]transport.PeerLink{{1}: all})
+	told := g.linksToListeners()
+	if len(told) != 1 || len(told[0].Links) != 1 || len(told[0].Links[udp.Name]) != 1 {
+		t.Errorf("told %+v", told)
+	}
+	g.setListeners([]Listener{{Transport: reality.Name, Address: "192.0.2.1:443"}})
+	if told := g.linksToListeners(); len(told[0].Links[reality.Name]) != 1 || len(told[0].Links) != 1 {
+		t.Errorf("with a reality listener told %+v", told)
+	}
+}

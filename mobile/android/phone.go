@@ -21,6 +21,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/host"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/blobs"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/firewall"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/netcfg"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 )
@@ -158,7 +159,7 @@ func (p *Phone) Device() host.Device {
 		},
 		Subnets:       func() []netip.Prefix { return nil },
 		NewKillSwitch: func() host.Firewall { return nil }, // Android has one of its own
-		PassUsers:     func([]uint32) error { return nil },
+		PassUsers:     func([]uint32, *firewall.Held) error { return nil },
 		Stack: &host.Stack{
 			Net:      dns.Net{ListenPacket: p.stack.listenPacket, Listen: p.stack.listen, Dial: p.dial},
 			Sites:    p.sites,

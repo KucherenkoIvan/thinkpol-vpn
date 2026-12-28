@@ -238,3 +238,36 @@ func TestAHandedOverConnectionLeavesThePortFree(t *testing.T) {
 	}
 	_ = next.Close()
 }
+
+// A device's own traffic goes the way that its answers to others go, so a gate that reads
+// nothing makes nobody wait: what it has no room for is lost.
+func TestNothingOfADeviceWaitsForItsGate(t *testing.T) {
+	own := NewOwnGate()
+	defer own.Close()
+	ls := own.Update([]ipc.Listener{{ID: 1, Transport: "udp", Address: "192.0.2.1:443"}})
+	to := net.UDPAddrFromAddrPort(netip.MustParseAddrPort("192.0.2.9:9"))
+	if err := ls[0].packets.WriteBatch([][]byte{[]byte("no gate yet")}, to); err != nil {
+		t.Fatal(err)
+	}
+	gate := connected(t, own.link, own.shared, own.counters)
+	defer func() { _ = gate.data.Close(); _ = gate.control.Close() }()
+	written := make(chan error, 1)
+	go func() {
+		packet := make([]byte, 1400)
+		for range 4 * ipc.SocketBuffer / len(packet) {
+			if err := ls[0].packets.WriteBatch([][]byte{packet}, to); err != nil {
+				written <- err
+				return
+			}
+		}
+		written <- nil
+	}()
+	select {
+	case err := <-written:
+		if err != nil {
+			t.Error(err)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("it waits for a gate that reads nothing")
+	}
+}

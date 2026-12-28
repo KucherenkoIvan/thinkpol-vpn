@@ -72,6 +72,8 @@ func TestMain(m *testing.M) {
 		os.Exit(runDeafWorker())
 	case os.Getenv(envWorker) != "":
 		os.Exit(runTestWorker())
+	case os.Getenv(envDeviceGate) != "":
+		os.Exit(runDeviceGate())
 	case os.Getenv(envSupervisor) != "":
 		os.Exit(runTestSupervisor())
 	case os.Getenv(envSharedSupervisor) != "":

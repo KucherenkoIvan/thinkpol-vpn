@@ -127,7 +127,7 @@ func (n *Network) OpenRoutes() (dataplane.RouteTable, error) {
 		}
 	}
 	n.routes = newRouteTable(rt, n.mode)
-	n.o.Users.follow(n.routes, n.o.Log)
+	n.o.Users.follow(n.routes, n.tun, n.o.Log)
 	return n.routes, nil
 }
 

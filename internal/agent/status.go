@@ -467,6 +467,8 @@ const (
 	ProblemSwitchNotAllowed    = Problem(domain.SwitchNotAllowed)
 	// The map has a default for the node that it can't use (Rejected).
 	ProblemDefaultNotUsable = Problem(domain.DefaultNotUsable)
+	// The map has a listener for a member's machine that doesn't run Linux (Rejected).
+	ProblemListenerLinuxOnly = Problem(domain.ListenerLinuxOnly)
 
 	// A plugin doesn't run (Plugins) and is started again.
 	ProblemTransportPluginDown Problem = "transport_plugin_down"

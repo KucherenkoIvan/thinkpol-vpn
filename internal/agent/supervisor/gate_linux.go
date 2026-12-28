@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/netip"
 	"os"
 	"os/exec"
@@ -22,15 +23,22 @@ import (
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/gate"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/ipc"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/firewall"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/program"
 )
+
+// gateChain holds the gate's user to what its listeners need.
+const gateChain = "gate"
 
 // gateHost runs the gate and keeps what it is told, for the next one. The listeners never
 // change under a gate: others get a new one. No send to it waits: one with a full socket
 // is stuck, and ends.
 type gateHost struct {
 	opts Options
+	// hold is a device's, nil on a server ([GateOptions]).
+	hold func(*firewall.Reach) error
 	log  *slog.Logger
 	// started tells the workers of a new gate.
 	started func()
@@ -66,10 +74,10 @@ var errRelisted = errors.New("its listeners changed")
 // listenWithin has room for the checks of a few listeners' sites (package reality).
 const listenWithin = 45 * time.Second
 
-func newGateHost(opts Options, started func()) *gateHost {
+func newGateHost(opts Options, hold func(*firewall.Reach) error, started func()) *gateHost {
 	ctx, cancel := context.WithCancel(context.Background())
 	g := &gateHost{
-		opts: opts, log: opts.Log.With("program", "gate"), started: started, cancel: cancel,
+		opts: opts, hold: hold, log: opts.Log.With("program", "gate"), started: started, cancel: cancel,
 		done: make(chan struct{}), relisted: make(chan struct{}, 1), heard: make(chan struct{}, 1),
 	}
 	go g.keep(ctx)
@@ -84,6 +92,7 @@ func (g *gateHost) close() {
 // keep has a gate run while there are listeners.
 func (g *gateHost) keep(ctx context.Context) {
 	defer close(g.done)
+	defer g.letGo()
 	var delay time.Duration
 	for ctx.Err() == nil {
 		var wait <-chan time.Time
@@ -96,12 +105,39 @@ func (g *gateHost) keep(ctx context.Context) {
 			delay = g.opts.Backoff.next(delay, g.opts.now().Sub(began))
 			g.log.Warn("the gate ended, starting it again", "err", err, "in", delay)
 			wait = time.After(delay)
+		} else {
+			g.letGo()
 		}
 		select {
 		case <-ctx.Done():
 		case <-g.relisted:
 		case <-wait:
 		}
+	}
+}
+
+// holdUser comes before a device's gate starts, and again while it runs: whoever loads
+// other rules into the machine's firewall may flush these.
+func (g *gateHost) holdUser() error {
+	if g.hold == nil {
+		return nil
+	}
+	g.mu.Lock()
+	var reach firewall.Reach
+	for _, l := range g.listeners {
+		_ = addReach(&reach, g.opts.Transports, l.Listener) // checked when it was taken
+	}
+	g.mu.Unlock()
+	return g.hold(&reach)
+}
+
+// letGo comes once no gate runs.
+func (g *gateHost) letGo() {
+	if g.hold == nil {
+		return
+	}
+	if err := g.hold(nil); err != nil {
+		g.log.Warn("the gate's rules stay in the firewall", "err", err)
 	}
 }
 
@@ -124,6 +160,9 @@ func (g *gateHost) renew() bool {
 
 // run returns why the gate ended.
 func (g *gateHost) run(ctx context.Context) error {
+	if err := g.holdUser(); err != nil {
+		return err
+	}
 	p, conn, says, err := g.start()
 	if err != nil {
 		return err
@@ -162,7 +201,7 @@ func (g *gateHost) run(ctx context.Context) error {
 			}
 			heard = nil // its exit tells why
 		case <-tick.C:
-			if err := g.ask(); err != nil {
+			if err := cmp.Or(g.ask(), g.holdUser()); err != nil {
 				return err
 			}
 			if slices.ContainsFunc(unbound, g.canBind) {
@@ -238,7 +277,7 @@ func (g *gateHost) tellAll(p *process, conn *ipc.Conn) (unbound []Listener, err 
 }
 
 func (g *gateHost) canBind(l Listener) bool {
-	socket, err := bind(g.opts.Transports, l)
+	socket, err := g.bind(l)
 	if err != nil {
 		return false
 	}
@@ -262,13 +301,26 @@ func (g *gateHost) sendLinks() error {
 	if g.conn == nil {
 		return nil
 	}
-	m, err := gate.LinksMessage(g.links)
+	m, err := gate.LinksMessage(g.linksToListeners())
 	if err != nil {
 		return err
 	}
 	defer m.CloseFiles()
 	g.send(m)
 	return nil
+}
+
+// linksToListeners leaves out the links of transports without a listener: their secrets
+// are nothing to the gate. g.mu held.
+func (g *gateHost) linksToListeners() []gate.SpaceLinks {
+	out := slices.Clone(g.links)
+	for i := range out {
+		out[i].Links = maps.Clone(out[i].Links)
+		maps.DeleteFunc(out[i].Links, func(name string, _ []transport.PeerLink) bool {
+			return !slices.ContainsFunc(g.listeners, func(l *publicListener) bool { return l.Transport == name })
+		})
+	}
+	return out
 }
 
 // ask fails if the gate left the last question unanswered.
@@ -367,12 +419,12 @@ func (g *gateHost) setListeners(ls []Listener) {
 }
 
 func (l *publicListener) same(o Listener) bool {
-	return l.Transport == o.Transport && l.Address == o.Address && string(l.Settings) == string(o.Settings)
+	return l.Transport == o.Transport && l.Address == o.Address && l.Interface == o.Interface && string(l.Settings) == string(o.Settings)
 }
 
 // hand: g.mu held.
 func (g *gateHost) hand(l *publicListener) error {
-	socket, err := bind(g.opts.Transports, l.Listener)
+	socket, err := g.bind(l.Listener)
 	if err != nil {
 		return err
 	}
@@ -461,11 +513,59 @@ func isStream(t transport.Transport) bool {
 	return is
 }
 
-// connect gives the gate that runs, if any, its ends of the sockets to space's worker.
-func (g *gateHost) connect(space transport.SpaceID, ends [2]*os.File) {
+// connect joins the gate that runs, if any, with who serves space, whom tell gives its
+// ends of the sockets. The gate's own go to it only once the others have left: what it
+// sends must not be the supervisor's to close (ipc.Conn.SendOnly).
+func (g *gateHost) connect(space transport.SpaceID, tell func(ipc.Message) error) error {
+	data, err := ipc.NewPair()
+	if err != nil {
+		return err
+	}
+	control, err := ipc.NewPair()
+	if err != nil {
+		ipc.Message{Files: data[:]}.CloseFiles()
+		return err
+	}
+	theirs := [2]*os.File{data[0], control[0]}
+	defer ipc.Message{Files: theirs[:]}.CloseFiles()
+	m := ipc.Message{Kind: ipc.KindGate, Files: []*os.File{data[1], control[1]}}
+	err = tell(m)
+	m.CloseFiles()
+	if err != nil {
+		return err
+	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	g.send(gate.WorkerMessage(space, ends))
+	g.send(gate.WorkerMessage(space, theirs))
+	return nil
+}
+
+func (g *gateHost) bind(l Listener) (*os.File, error) {
+	socket, err := bind(g.opts.Transports, l)
+	if err != nil || g.hold == nil {
+		return socket, err
+	}
+	if err := aroundTunnel(socket, l.Interface); err != nil {
+		_ = socket.Close()
+		return nil, err
+	}
+	return socket, nil
+}
+
+// aroundTunnel marks the socket as thinkpol's, and with it each connection it accepts.
+func aroundTunnel(socket *os.File, by string) error {
+	raw, err := socket.SyscallConn()
+	if err != nil {
+		return err
+	}
+	var serr error
+	err = raw.Control(func(fd uintptr) {
+		serr = unix.SetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_MARK, routetable.Mark)
+		if serr == nil && by != "" {
+			serr = unix.BindToDevice(int(fd), by)
+		}
+	})
+	return errors.Join(err, os.NewSyscallError("setsockopt", serr))
 }
 
 // bind opens l's socket as the gate's user, so that what it sends is the gate's to the
@@ -521,7 +621,7 @@ func bindTCP(address string) (*os.File, error) {
 
 // checkListeners returns the listeners that can be, what the gate has to reach for them,
 // and why the others can't.
-func (s *Supervisor) checkListeners(ls []Listener) (good []Listener, reach gateReach, refused error) {
+func (s *Supervisor) checkListeners(ls []Listener) (good []Listener, reach firewall.Reach, refused error) {
 	for _, l := range ls {
 		if err := s.checkListener(l, &reach); err != nil {
 			refused = errors.Join(refused, fmt.Errorf("supervisor: listener %s %s: %w", l.Transport, l.Address, err))
@@ -532,7 +632,7 @@ func (s *Supervisor) checkListeners(ls []Listener) (good []Listener, reach gateR
 	return good, reach, refused
 }
 
-func (s *Supervisor) checkListener(l Listener, reach *gateReach) error {
+func (s *Supervisor) checkListener(l Listener, reach *firewall.Reach) error {
 	ap, err := netip.ParseAddrPort(l.Address)
 	if err != nil {
 		return err
@@ -540,16 +640,25 @@ func (s *Supervisor) checkListener(l Listener, reach *gateReach) error {
 	if ap.Port() >= MasqueradePorts[0] && ap.Port() <= MasqueradePorts[1] {
 		return fmt.Errorf("port inside the masquerade range %d-%d", MasqueradePorts[0], MasqueradePorts[1])
 	}
-	t, _ := s.opts.Transports.Get(l.Transport)
+	return addReach(reach, s.opts.Transports, l)
+}
+
+// addReach adds what the gate needs of the network for l.
+func addReach(reach *firewall.Reach, reg *transport.Registry, l Listener) error {
+	ap, err := netip.ParseAddrPort(l.Address)
+	if err != nil {
+		return err
+	}
+	t, _ := reg.Get(l.Transport)
 	switch t := t.(type) {
 	case transport.PacketRoutable:
-		reach.ports = append(reach.ports, ap.Port())
+		reach.UDP = append(reach.UDP, ap.Port())
 	case transport.StreamRoutable:
 		site, err := t.Target(l.Settings)
 		if err != nil {
 			return err
 		}
-		reach.sites = append(reach.sites, site)
+		reach.Sites, reach.TCP = append(reach.Sites, site), append(reach.TCP, ap.Port())
 	default:
 		return errors.New("no transport for a shared listener")
 	}
@@ -557,7 +666,7 @@ func (s *Supervisor) checkListener(l Listener, reach *gateReach) error {
 }
 
 // openTo lets the gate's user reach that and no more.
-func (s *Supervisor) openTo(reach gateReach) error {
+func (s *Supervisor) openTo(reach firewall.Reach) error {
 	s.setMu.Lock()
 	defer s.setMu.Unlock()
 	s.mu.Lock()
@@ -567,7 +676,7 @@ func (s *Supervisor) openTo(reach gateReach) error {
 	if closed {
 		return errors.New("supervisor: closed")
 	}
-	if was.equal(reach) {
+	if was.Equal(reach) {
 		return nil
 	}
 	err := s.applyTables(before)

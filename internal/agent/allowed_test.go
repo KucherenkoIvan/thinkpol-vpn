@@ -19,6 +19,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/packettest"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/memory"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/program"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
@@ -246,4 +247,37 @@ func TestADeviceWithNoAllowedTransportHasNoLink(t *testing.T) {
 			t.Errorf("the kill switch lets out %v", e)
 		}
 	})
+}
+
+// config.json that doesn't allow ingress wins over the map: no listener of it is opened,
+// a plugin's included.
+func TestAMachineWithoutIngressAllowedOpensNoPort(t *testing.T) {
+	_, reg := memoryRegistry(t, program.New("pigeon"))
+	at := netip.MustParseAddrPort("192.0.2.9:7000")
+	asked := netmap.Section{Node: netmap.NodeSettings{Switches: netmap.Switches{LAN: true, Ingress: true},
+		Listeners: []netmap.Listener{{Transport: memory.Name, Address: at}, {Transport: "pigeon", Address: at}}}}
+	for ingress, want := range map[bool]int{true: 2, false: 0} {
+		s, _ := narrowTo(domain.Allowed{Transports: []string{memory.Name, "pigeon"}, Ingress: ingress}, true)(asked)
+		if got := (withIngress{engine.DirectInbound(reg)}).Listeners(s); len(got) != want {
+			t.Errorf("ingress allowed %v: %d listeners, want %d", ingress, len(got), want)
+		}
+	}
+}
+
+// Only Linux has a gate for a member's machine: elsewhere the build's own transports
+// aren't listened on, which the status names, and the rest of the map is run.
+func TestAMachineWithoutAGateLeavesOutItsListeners(t *testing.T) {
+	asked := netmap.Section{Node: netmap.NodeSettings{Switches: netmap.Switches{Tunnel: true, Ingress: true},
+		Listeners: []netmap.Listener{{Transport: "reality"}, {Transport: "pigeon"}}}, Links: []netmap.Link{{}}}
+	allowed := domain.Allowed{Transports: []string{"reality", "pigeon"}, Ingress: true}
+	s, left := narrowTo(allowed, false)(asked)
+	if len(s.Node.Listeners) != 1 || s.Node.Listeners[0].Transport != "pigeon" || len(s.Links) != 1 || !s.Node.Ingress {
+		t.Errorf("it runs %+v", s)
+	}
+	if want := []domain.Rejected{{What: "reality listener", Why: domain.ListenerLinuxOnly}}; !slices.Equal(left, want) {
+		t.Errorf("rejected %v, want %v", left, want)
+	}
+	if s, left := narrowTo(allowed, true)(asked); len(s.Node.Listeners) != 2 || left != nil {
+		t.Errorf("with a gate it runs %+v, without %v", s, left)
+	}
 }

@@ -59,6 +59,9 @@ type Listener struct {
 	Transport string
 	Address   string
 	Settings  []byte
+	// Interface, if set, is the only one that it takes connections by. A server's take
+	// them by all.
+	Interface string
 }
 
 // ListenerInfo is of a listener that serves, and the node's own business: none of it

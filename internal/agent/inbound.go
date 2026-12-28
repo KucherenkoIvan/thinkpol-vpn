@@ -50,6 +50,16 @@ func (p programInbound) Listeners(s netmap.Section) []engine.Listener {
 	return append(p.Inbound.Listeners(s), own...)
 }
 
+// withIngress is a device's: config.json's word on ingress is above the map's listeners.
+type withIngress struct{ engine.Inbound }
+
+func (w withIngress) Listeners(s netmap.Section) []engine.Listener {
+	if !s.Node.Ingress {
+		s.Node.Listeners = nil
+	}
+	return w.Inbound.Listeners(s)
+}
+
 type sharedInbound struct {
 	reg     *transport.Registry
 	changed chan struct{}
@@ -61,14 +71,18 @@ type sharedInbound struct {
 func (s *sharedInbound) Listeners(netmap.Section) []engine.Listener {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	out := make([]engine.Listener, 0, len(s.current))
-	for _, l := range s.current {
+	return sharedListeners(s.reg, s.current)
+}
+
+func sharedListeners(reg *transport.Registry, ls []worker.SharedListener) []engine.Listener {
+	out := make([]engine.Listener, 0, len(ls))
+	for _, l := range ls {
 		out = append(out, engine.Listener{
 			Key:       "shared " + strconv.FormatUint(uint64(l.ID), 10),
 			Transport: l.Transport,
 			Address:   l.Address,
 			Open: func(_ context.Context, peers transport.Peers) (transport.Listener, error) {
-				return l.Listen(s.reg, transport.Admission{Peers: peers})
+				return l.Listen(reg, transport.Admission{Peers: peers})
 			},
 			Done: l.Done,
 		})
@@ -77,3 +91,5 @@ func (s *sharedInbound) Listeners(netmap.Section) []engine.Listener {
 }
 
 func (s *sharedInbound) Changed() <-chan struct{} { return s.changed }
+
+func (s *sharedInbound) Stop() {}

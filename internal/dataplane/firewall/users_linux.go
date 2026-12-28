@@ -12,8 +12,6 @@ import (
 	"github.com/google/nftables"
 	"github.com/google/nftables/binaryutil"
 	"github.com/google/nftables/expr"
-
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 )
 
 const (
@@ -22,21 +20,28 @@ const (
 )
 
 // PassUsers lets what users send for DirectTimeout, and nobody else's packets by it,
-// around the kill switch and the IPv6 guard, with one table in the calling thread's
-// network namespace that replaces the one before; without users it's removed:
+// around the kill switch and the IPv6 guard, and holds held to its reach, with one table in
+// the calling thread's network namespace that replaces the one before; without either it's
+// removed:
 //
 //	table inet thinkpol-programs {
 //	  set users { type uid; flags timeout; timeout 30s; elements = <users> }
 //	  chain output { type filter hook output priority -150; policy accept;
 //	    meta skuid @users meta mark set <routetable.Mark>
+//	    meta skuid <held> oifname <TUN> drop
+//	    per site: meta skuid <held> daddr A meta l4proto tcp th dport P meta mark set <routetable.Mark>
+//	  }
+//	  chain held { as AddReach has it }
+//	  chain input { type filter hook input priority filter; policy accept;
+//	    per listener: iifname <TUN> meta l4proto <udp or tcp> th dport P drop
 //	  }
 //	}
 //
 // The kill switch and the guard, which come last, let that mark out. It isn't what
 // routes the packets: routetable.Want.Users does. A thinkpol that is killed leaves the
-// table, and no user in it 30 seconds later.
-func PassUsers(users []uint32) error {
-	if len(users) > 0 {
+// table, and no user in the set 30 seconds later; held has no process then.
+func PassUsers(users []uint32, held *Held) error {
+	if len(users) > 0 || held != nil && held.AroundTunnel {
 		if err := checkReversePath("/proc"); err != nil {
 			return err
 		}
@@ -46,7 +51,7 @@ func PassUsers(users []uint32) error {
 		return err
 	}
 	if err := new(KillSwitch).probe(c); err != nil {
-		if len(users) == 0 && errors.Is(err, ErrKillSwitchUnsupported) {
+		if len(users) == 0 && held == nil && errors.Is(err, ErrKillSwitchUnsupported) {
 			return nil // no table to remove
 		}
 		return err
@@ -54,7 +59,7 @@ func PassUsers(users []uint32) error {
 	table := &nftables.Table{Family: nftables.TableFamilyINet, Name: usersTable}
 	c.AddTable(table)
 	c.DelTable(table)
-	if len(users) > 0 {
+	if len(users) > 0 || held != nil {
 		c.AddTable(table)
 		set := &nftables.Set{Table: table, Name: usersSet, KeyType: nftables.TypeUID, HasTimeout: true, Timeout: DirectTimeout}
 		var elements []nftables.SetElement
@@ -67,12 +72,13 @@ func PassUsers(users []uint32) error {
 		accept := nftables.ChainPolicyAccept
 		chain := c.AddChain(&nftables.Chain{Name: outputChain, Table: table, Type: nftables.ChainTypeFilter,
 			Hooknum: nftables.ChainHookOutput, Priority: nftables.ChainPriorityMangle, Policy: &accept})
-		c.AddRule(&nftables.Rule{Table: table, Chain: chain, Exprs: []expr.Any{
+		c.AddRule(&nftables.Rule{Table: table, Chain: chain, Exprs: append([]expr.Any{
 			&expr.Meta{Key: expr.MetaKeySKUID, Register: 1},
 			&expr.Lookup{SourceRegister: 1, SetName: set.Name, SetID: set.ID},
-			&expr.Immediate{Register: 1, Data: binaryutil.NativeEndian.PutUint32(routetable.Mark)},
-			&expr.Meta{Key: expr.MetaKeyMARK, Register: 1, SourceRegister: true},
-		}})
+		}, setMark()...)})
+		if held != nil {
+			addHeld(c, table, chain, held)
+		}
 	}
 	if err := c.Flush(); err != nil {
 		return fmt.Errorf("firewall: let the programs' users out: %w", err)
@@ -100,7 +106,7 @@ func checkReversePath(proc string) error {
 		}
 		// The kernel takes the greater of the two.
 		if own := filter(f[0]); max(all, own) == "1" {
-			return fmt.Errorf("firewall: rp_filter drops what a transport's program receives on %s: run sysctl -w net.ipv4.conf.all.rp_filter=2", f[0])
+			return fmt.Errorf("firewall: rp_filter drops what answers a transport's program or this node's listeners on %s: run sysctl -w net.ipv4.conf.all.rp_filter=2", f[0])
 		}
 	}
 	return nil
