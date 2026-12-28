@@ -5,7 +5,7 @@
 //
 // A worker starts as the root of a fresh user namespace, with fresh
 // network, mount, PID, IPC, UTS and cgroup namespaces inside it, and its
-// sockets to the supervisor at ipc.ControlFD and ipc.DataFD. It waits for
+// socket to the supervisor at ipc.ControlFD. It waits for
 // the supervisor's Init (its namespace is wired by then), sandboxes itself,
 // reports Ready and serves until the supervisor says Stop or goes away.
 //
@@ -64,24 +64,21 @@
 //
 // # Shared listeners
 //
-// The supervisor owns the node's public listeners. It tells the worker
-// which ones serve it (Session.Listeners): a datagram listener is a
-// transport.BatchConn reading what the supervisor authenticated and forwarded
-// over the data socket, whose writes go back out through the public
-// socket, to the addresses the supervisor allows; a stream listener
-// delivers the connections whose descriptors the supervisor passed over
-// the control socket (with reality, each with the target connection the
-// supervisor dialled for it), served with the listener's handoff
-// settings from the Listeners message. The transport's listener on top of them
-// ([SharedListener.Listen]) decrypts and filters again, as on any other
-// listener. Replies are sent to the supervisor blocking, so a full data
-// socket holds up only this worker. The worker answers each Listeners
-// message, once it has taken it in, with the ids it now has
-// (ListenersKnown), within the supervisor's StopTimeout or it is killed:
-// the supervisor routes to a new worker process only once it has answered
-// for every listener it may be routed, and serves a new listener only
-// once every such worker has it, or after StopTimeout (the supervisor
-// package's "Shared listeners").
+// The node's public listeners are the gate's (package gate). The supervisor
+// tells the worker which ones serve it (Session.Listeners) and gives it its
+// sockets to the gate, new ones whenever a gate starts again: a datagram
+// listener is a transport.BatchConn over what the gate authenticated and
+// forwarded, whose writes go back out through the public socket, to the
+// addresses the gate allows; a stream listener delivers the connections whose
+// descriptors the gate passed (with reality, each with the target connection
+// the gate dialled for it), served with the settings from the Listeners
+// message. The transport's listener on top of them ([SharedListener.Listen])
+// decrypts and filters again, as on any other listener. While no gate runs,
+// replies are lost, as on a network.
+//
+// The gate may be taken over, so nothing it sends ends the worker: what is
+// malformed, names a listener the worker doesn't have or attaches anything but
+// a TCP connection is dropped, and nothing waits for the closing of what it sent.
 //
 //archcheck:ignore package-outside-layers it is a process that the supervisor starts (DESIGN.md "Repository layout")
 package worker

@@ -1,9 +1,8 @@
-package supervisor
+package gate
 
 import (
 	"net"
 	"net/netip"
-	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -25,7 +24,6 @@ const (
 
 // route is one space's way to its current worker, across the worker's restarts.
 type route struct {
-	space    transport.SpaceID
 	end      atomic.Pointer[workerSockets] // nil while no worker runs
 	counters counters
 	peers    replyPeers
@@ -171,18 +169,6 @@ func (s *shared) reply(space transport.SpaceID, h ipc.DatagramHeader, ds [][]byt
 		r.counters.repliesNotAllowed.Add(uint64(len(ds)))
 		return
 	}
-	if s.fair != nil {
-		ds = slices.DeleteFunc(ds, func(d []byte) bool {
-			over := !s.fair.Allow(space, len(d))
-			if over {
-				r.counters.repliesOverShare.Add(1)
-			}
-			return over
-		})
-	}
-	if len(ds) == 0 {
-		return
-	}
 	if err := pl.udp.WriteBatch(ds, net.UDPAddrFromAddrPort(to)); err != nil {
 		r.counters.replyErrors.Add(1)
 		ds = ds[:len(ds)-1]
@@ -193,7 +179,4 @@ func (s *shared) reply(space transport.SpaceID, h ipc.DatagramHeader, ds [][]byt
 	}
 	r.counters.replies.Add(uint64(len(ds)))
 	r.counters.replyBytes.Add(uint64(size))
-	if s.fair != nil {
-		s.fair.Charge(space, size)
-	}
 }

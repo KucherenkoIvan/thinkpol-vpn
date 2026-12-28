@@ -51,21 +51,19 @@ func TestAWorkersMapIsReadAsAStrangers(t *testing.T) {
 		}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			ends, child, err := ipc.NewPair()
+			control, child, err := ipc.NewChild()
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer func() { _ = ends.Control.Close(); _ = ends.Data.Close() }()
-			w, err := ipc.FromFile(child[0])
-			for _, f := range child {
-				_ = f.Close()
-			}
+			defer func() { _ = control.Close() }()
+			w, err := ipc.FromFile(child)
+			_ = child.Close()
 			if err != nil {
 				t.Fatal(err)
 			}
 			ready, gone := make(chan error, 1), make(chan error, 1)
 			var got []byte
-			go readControl(ends.Control, ready, gone, nil, nil, func(b []byte) error {
+			go readControl(control, ready, gone, nil, func(b []byte) error {
 				got = b
 				if tc.refuse {
 					return errors.New("not a map")

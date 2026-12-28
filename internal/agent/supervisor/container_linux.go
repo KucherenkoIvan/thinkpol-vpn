@@ -85,6 +85,11 @@ import (
 //	    daddr in egressBlocked drop
 //	    goto program_accept }
 //	  chain program_accept { oifname <uplink> accept; drop }
+//	  chain gate { hook output priority filter;
+//	    meta skuid <GateUID> ct state established accept
+//	    per listener's site: meta skuid <GateUID> daddr A meta l4proto tcp th dport P accept
+//	    per datagram listener: meta skuid <GateUID> meta l4proto udp th sport P accept
+//	    meta skuid <GateUID> drop }
 //	  chain postrouting { type nat hook postrouting priority srcnat;
 //	    meta mark & spaceMark != 0 oifname <exit> masquerade to :MasqueradePorts }
 //	}
@@ -317,12 +322,13 @@ type containerState struct {
 	programs        []uint32
 	maxFlows        int
 	egressAllowed   []netip.Prefix
+	gate            gateReach
 }
 
 // containerState: the caller holds s.mu. The one worker is in slot 0 and so runs as
 // UIDBase: the table names that user before the worker runs.
 func (s *Supervisor) containerState() (containerState, error) {
-	st := containerState{uplink: s.uplink.Name, exit: s.exit.Name, egressInterface: s.opts.EgressInterface, uid: s.opts.UIDBase, workers: len(s.workers), maxFlows: s.maxFlows, egressAllowed: s.opts.EgressAllowed, programs: s.opts.ProgramUsers}
+	st := containerState{uplink: s.uplink.Name, exit: s.exit.Name, egressInterface: s.opts.EgressInterface, uid: s.opts.UIDBase, workers: len(s.workers), maxFlows: s.maxFlows, egressAllowed: s.opts.EgressAllowed, programs: s.opts.ProgramUsers, gate: s.gateReach}
 	if st.workers > 1 {
 		return st, fmt.Errorf("container isolation with %d workers", st.workers)
 	}
@@ -387,9 +393,8 @@ func buildContainerTable(st containerState) error {
 	st.addLearned(add, workerOut)
 	addRefusals(add, workerOut, workerAccept, st.egressAllowed, egressBlocked)
 	st.addAccepts(add, spaceAccept, workerAccept)
-	if len(st.programs) > 0 {
-		st.addPrograms(add, output, regular("program_out"), regular("program_accept"))
-	}
+	st.addPrograms(add, regular, output)
+	addGate(c, table, st.gate)
 
 	if st.exit != "" {
 		add(nat, all(markBit(spaceMark), linkExact(expr.MetaKeyOIFNAME, st.exit), []expr.Any{
@@ -466,7 +471,11 @@ func (st *containerState) addAccepts(add func(*nftables.Chain, ...expr.Any), spa
 	add(worker, drop(nil)...)
 }
 
-func (st *containerState) addPrograms(add func(*nftables.Chain, ...expr.Any), output, out, accepting *nftables.Chain) {
+func (st *containerState) addPrograms(add func(*nftables.Chain, ...expr.Any), regular func(name string) *nftables.Chain, output *nftables.Chain) {
+	if len(st.programs) == 0 {
+		return
+	}
+	out, accepting := regular("program_out"), regular("program_accept")
 	for _, uid := range st.programs {
 		add(output, all(skuid(uid), jump(out))...)
 	}

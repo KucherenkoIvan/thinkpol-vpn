@@ -30,7 +30,7 @@ func socketBound(t *testing.T, l transport.Link) int {
 // Options.NotSentLowat bounds the unsent bytes of every link's socket: the
 // dialled end's, its first connect stalled or not, a standalone
 // listener's accepted end's, and the end a worker accepts on a
-// descriptor its supervisor's router handed over.
+// descriptor the gate's router handed over.
 func TestLinksBoundTheirUnsentBytes(t *testing.T) {
 	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
 		t.Skip("no TCP_NOTSENT_LOWAT on " + runtime.GOOS)

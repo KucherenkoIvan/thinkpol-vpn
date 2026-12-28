@@ -15,7 +15,7 @@ This is everything a person or a script sees of thinkpol today: the CLI, the loc
   - the service: `start`, `service install|uninstall|update`;
   - keys for a map built by hand: `keygen`; the map itself is built with `tpol-admin` (thinkpol-admin).
   
-  Plus `version`, the hidden `worker` and `service start-requested` (what the system runs for `start`), and the hidden `service connect-on-boot`, kept only to refuse with a message (TP-166).
+  Plus `version`, the hidden `worker` and `gate`, and `service start-requested` (what the system runs for `start`), and the hidden `service connect-on-boot`, kept only to refuse with a message (TP-166).
 - **A gRPC local API, `LocalService`, with 23 calls,** over a Unix socket in a directory that only root and the `thinkpol` group can reach. The group may call everything except `TailLogs`. `Diagnose` gives the group its snapshot without the host parts.
 - **Configuration is flags and one file, `config.json`** ([configuration](configuration.md#configjson)). Nothing is read from the environment; a member's choices live in `preferences.pb`. A lab node's `thinkpol` also reads the lab variables below. The installed service runs `thinkpol up -service` and sets nothing.
 - **On-disk state:**

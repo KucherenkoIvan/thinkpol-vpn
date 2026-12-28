@@ -211,8 +211,8 @@ func (n *Node) runServer(ctx context.Context, reg *transport.Registry, maps chan
 	own := n.state.Trust.SpaceID
 	out := &workerOutput{w: logOutput(n.logs)}
 	sup, err := supervisor.New(supervisor.Options{
-		Isolation:       n.cfg.Isolation,
-		Transports:      reg,
+		Isolation:  n.cfg.Isolation,
+		Transports: reg, TransportOptions: n.cfg.TransportOptions,
 		EgressAllowed:   n.cfg.EgressAllowed,
 		EgressInterface: n.cfg.EgressInterface,
 		Log:             n.logs.With("component", "supervisor"),

@@ -36,11 +36,11 @@ The map's builder refuses these with the reason, and a node given such a map run
 
 - **Ingress off:** one process. Nothing listens for strangers; the port of a `p2p` link takes only what is sealed with that link's own secret.
 - **Ingress by `p2p` alone:** the same. What asks for such a link comes through the space, or sealed by a [meeting place](overlay.md#when-the-spaces-servers-cant-be-reached). What the node relays stays in the process, from link to link: it reaches neither its own programs nor its home network. A `config.json` that refuses ingress refuses relay too on such a node: a `p2p` link between two that talk needs no ingress, and would carry others' traffic.
-- **Ingress by a transport with a public port:** a second process, the **gate**. It has a user of its own and no rights on the machine. It reads what strangers send, shows them the camouflage, and passes on only what carries a valid credential. Linux first; elsewhere ingress is by `p2p` alone. On a server it takes over what the supervisor reads today with full rights (RR37).
+- **Ingress by a transport with a public port:** a second process, the **gate**. It has a user of its own and no rights on the machine. It reads what strangers send, shows them the camouflage, and passes on only what carries a valid credential. Linux first; elsewhere ingress is by `p2p` alone. A server has it (TP-063, built; [server agent](server-agent.md#server-agent-one-worker-per-space)).
 
 ## Steps
 
 1. The kinds go: TP-395, built. Nothing new works yet. The map's format changed, so all nodes of a space are updated together.
 2. Any node can be an entry and a relay by `p2p`: TP-396, built. A space whose nodes are all at home needs no way from each to each other: with [STUN and Nostr](overlay.md#when-the-spaces-servers-cant-be-reached) on it needs no server.
-3. The gate, on Linux: TP-063.
+3. The gate, on Linux: on a server TP-063, built; on a member's computer TP-413.
 4. Any Linux node can be an exit node: when the owner asks for it. Until then egress needs a node that runs closed off.

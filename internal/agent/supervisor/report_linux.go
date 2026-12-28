@@ -55,7 +55,7 @@ func (w *worker) askReport() *reportAsk {
 		w.reportAsk = &reportAsk{done: make(chan struct{})}
 		// The session's loop sends it: a send here could wait for one the
 		// worker isn't reading.
-		w.signal(w.reportWanted)
+		signal(w.reportWanted)
 	}
 	return w.reportAsk
 }

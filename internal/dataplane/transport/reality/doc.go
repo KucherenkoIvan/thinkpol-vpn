@@ -81,7 +81,7 @@
 // send_timeout cuts no reader the site alone would keep. Closing
 // the listener ends its splices, cancels its dials to the target and
 // waits for both. A standalone listener gives the
-// hello at most 10 s from accept, as the supervisor's routing deadline
+// hello at most 10 s from accept, as the gate's routing deadline
 // does behind a shared listener: what isn't whole by then stays spliced
 // to the target. With an Admission.Camouflage, the hello is read whole
 // (for at most 10 s) before anything is dialled, and what fails goes to
@@ -156,11 +156,11 @@
 // that can't bind never dials the target; it closes that socket at once
 // and listens again after the check. Held through the check, the port
 // would take connections and answer none of them for seconds, which a
-// prober would see. (How a shared listener's first connections reach the
-// workers is the supervisor's: TP-278.)
+// prober would see. A shared listener's socket stays bound and doesn't listen
+// through the check, so it refuses them.
 //
-// A server's agent retries a listener that failed a random 3 to 7 s after
-// each failed apply (uniform, 5 s on average: agent.RetryAfter). A target
+// A server's gate retries a listener whose check failed a random 3 to 7 s
+// later (uniform, 5 s on average: package gate). A target
 // whose check failed is held for a wait drawn at random from the upper
 // half of 10 s, doubling with each failure in a row up to 2 minutes, per
 // target and server names for the transport's life; until then Listen
@@ -183,8 +183,8 @@
 // down. Each re-check sends one hello per server name, and after a check
 // whose detection stalled it re-runs REALITY's detection for the stalled
 // keys (up to 6 connections per server name, with ChangeCipherSpec
-// records). A check that passed isn't repeated: the agent keeps a listener
-// that opened across its retries, until the map changes it.
+// records). A check that passed isn't repeated while that gate runs. A new
+// gate checks every target again, and starts the waits afresh.
 //
 // Before checking the target, Listen has crypto/x509 read the system
 // roots, which on Linux and the BSDs it does from disk once per process,
@@ -255,7 +255,7 @@
 // source port, within the dial's context; a refusal isn't retried.
 //
 // Every link's TCP connection, dialled or accepted (a worker's included,
-// on the descriptor its supervisor handed over), holds at most a bound of
+// on the descriptor the gate handed over), holds at most a bound of
 // bytes not yet sent (TCP_NOTSENT_LOWAT: transport.SetTCPNotSentLowat),
 // the option unsent_limit_bytes: past it the link's writer waits, and what
 // the path layer sends meanwhile waits in the link's queue, where its
@@ -412,41 +412,41 @@
 //
 // # Behind a shared listener
 //
-// On a server node the supervisor owns the public address
+// On a server node the gate has the public address
 // (transport.StreamRoutable). One StreamRouter serves every reality
-// listener of the supervisor, over the merged table of every space
+// listener of the gate, over the merged table of every space
 // served: it holds the table and the replay cache (per space, remembered
 // for five minutes whatever each listener's window) and the start rule,
 // taken when it was made. ListenStream binds a public listener to it
 // (another transport's router is an error), after the same checks as
 // Listen (the target's certificate, then REALITY's detection of its
-// records), and reads what REALITY learned of the records out of its
-// per-process store into the listener's handoff settings (its settings
-// and the records, JSON: the supervisor and its workers are one binary).
+// records). What REALITY learned of the records goes with every connection
+// handed over.
 //
 // The public listener's RouteStream decides each connection exactly as a
 // standalone listener does up to the decision, with the same code (a
 // gate, its bounds included): the target dialled at accept, the hello
 // mirrored to it but its last byte, the seal opened with the listener's
 // key, the short id found in the merged table, its space served (the
-// supervisor's callback), the time within the listener's window and not
+// gate's callback), the time within the listener's window and not
 // before the router's start, the hello admitted once in its space's
 // cache. It calls waiting once the mirror is up: from then on the
 // connection only waits for its dialer, under the listener's bounds,
-// and the supervisor's bound on routing work lets go of it. What fails
+// and the gate's bound on routing work lets go of it. What fails
 // is spliced to the target there, and the verdict says why (unknown, a
 // space not served, stale, replayed), the space included where the hello
-// authenticated. The supervisor's routing deadline (10 s) passing before
+// authenticated. The gate's routing deadline (10 s) passing before
 // the hello was whole ends the routing, not the connection: it stays
 // spliced to the target, whose own timeouts end it, as a standalone
-// listener's would. The listener's Camouflage, where the supervisor
+// listener's would. The listener's Camouflage, where the gate
 // sends what it turns away before routing, is the same splice to the
 // target, under the same splice bound. What authenticates is handed over
 // with the target connection, which has all of the hello but its last
 // byte, and anything the target sent before the mirror stopped (the
-// supervisor passes both descriptors to the space's worker).
+// gate passes both descriptors to the space's worker).
 //
-// The worker's Handoff first puts the records from the handoff settings
+// The worker's Handoff first checks the records that came with a connection
+// (the gate may be taken over, and REALITY allocates by them) and puts them
 // into its own process's store, where REALITY's server reads them: the
 // worker's sandbox has no CA bundle, so REALITY's detection there could
 // never verify the target, and a guest space's worker can't reach the

@@ -6,10 +6,10 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 )
 
-// This file is the decision on a hello. public.go is the rest of the supervisor's side,
+// This file is the decision on a hello. public.go is the rest of the gate's side,
 // handoff.go the worker's.
 
-// StreamRouter's one router serves every reality listener of a supervisor, so the replay
+// StreamRouter's one router serves every reality listener of a gate, so the replay
 // cache is per credential, not per listener, and outlives a listener's reopening.
 func (t *Transport) StreamRouter(peers transport.Peers) transport.StreamRouter {
 	return &router{t: t, peers: peers, check: helloCheck{

@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net/netip"
 	"slices"
 	"strings"
 	"sync"
@@ -38,7 +37,7 @@ type Supervisor struct {
 	// root is held for the supervisor's life: one supervisor per node
 	// (netcfg.ErrBusy for a second).
 	root       netcfg.Configurator
-	shared     *shared
+	gate       *gateHost
 	forwarding rootForwarding
 
 	setMu sync.Mutex // one SetSpaces (or Close teardown) at a time
@@ -51,6 +50,7 @@ type Supervisor struct {
 	programs       map[string]programState
 	programChanges uint64
 	waysOut
+	gateReach gateReach
 	// routeErr is why the members' traffic isn't routed to exit.
 	routeErr error
 	// maxFlows caps each space's flows through the root (0: none).
@@ -95,13 +95,11 @@ func New(opts Options) (*Supervisor, error) {
 	}
 	s := &Supervisor{
 		opts: opts, log: opts.Log, root: root,
-		shared:  newShared(opts.Transports, opts.FairShare, opts.Log, opts.now),
 		workers: map[netmap.SpaceID]*worker{}, slots: map[int]bool{}, programs: map[string]programState{},
 		forwarding: rootForwarding{sys: opts.sysctls},
 		maxFlows:   maxFlows(opts.MaxFlowsPerSpace, opts.sysctls),
 		watchDone:  make(chan struct{}),
 	}
-	s.shared.answerTimeout = opts.StopTimeout
 	s.iso = newIsolator(s)
 	if err := s.iso.start(); err != nil {
 		_ = root.Close()
@@ -110,7 +108,16 @@ func New(opts Options) (*Supervisor, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	s.stopWatch = cancel
 	go s.watchWaysOut(ctx)
+	s.gate = newGateHost(opts, func() { s.signalWorkers(func(w *worker) chan struct{} { return w.gateChanged }) })
 	return s, nil
+}
+
+func (s *Supervisor) signalWorkers(what func(*worker) chan struct{}) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, w := range s.workers {
+		signal(what(w))
+	}
 }
 
 // removeStaleLinks deletes veths named like a space's: only a dead supervisor can have
@@ -203,11 +210,7 @@ func (s *Supervisor) leaveSpaces(want map[netmap.SpaceID]Space) ([]*worker, erro
 	for id, sp := range want {
 		inbound[transport.SpaceID(id)] = sp.Inbound
 	}
-	for _, id := range s.shared.setSpaces(inbound) {
-		if w := s.workers[netmap.SpaceID(id)]; w != nil {
-			w.signal(w.listenersChanged)
-		}
-	}
+	s.setLinks(inbound)
 	var stopping []*worker
 	for id, w := range s.workers {
 		if _, ok := want[id]; !ok {
@@ -216,6 +219,15 @@ func (s *Supervisor) leaveSpaces(want map[netmap.SpaceID]Space) ([]*worker, erro
 		}
 	}
 	return stopping, nil
+}
+
+// setLinks also has the workers told their listeners again, which depend on the links; the
+// caller holds s.mu.
+func (s *Supervisor) setLinks(inbound map[transport.SpaceID]map[string][]transport.PeerLink) {
+	s.gate.setLinks(inbound)
+	for _, w := range s.workers {
+		signal(w.listenersChanged)
+	}
 }
 
 // updateWorkers creates the new spaces' workers without supervising them (started). It
@@ -484,7 +496,7 @@ func (s *Supervisor) restoreEgress(in egressBeforeRebuild) {
 	}
 	for w, e := range wired {
 		if !s.spaceEgress(w).same(e) {
-			w.signal(w.egressChanged)
+			signal(w.egressChanged)
 		}
 	}
 }
@@ -501,12 +513,7 @@ func (s *Supervisor) rollback(ws []*worker) {
 	for id, w := range s.workers {
 		inbound[transport.SpaceID(id)] = w.inbound
 	}
-	changed := s.shared.setSpaces(inbound)
-	for _, id := range changed {
-		if w := s.workers[netmap.SpaceID(id)]; w != nil {
-			w.signal(w.listenersChanged)
-		}
-	}
+	s.setLinks(inbound)
 	s.mu.Unlock()
 	for _, w := range ws {
 		close(w.done)
@@ -538,33 +545,24 @@ func (s *Supervisor) stopAll(ws []*worker) {
 }
 
 // SetListeners makes the node listen on exactly ls. A listener that can't be opened is
-// reported and the others are served. It returns once its new listeners serve
-// ("Shared listeners" in the package doc). One caller at a time: a listener opened by
-// a call still waiting is served by that call.
+// reported, and tried again while it is wanted; the others are served. It returns once
+// each serves or was refused. One caller at a time.
 func (s *Supervisor) SetListeners(ls []Listener) error {
-	var refused []error
-	ls = slices.DeleteFunc(slices.Clone(ls), func(l Listener) bool {
-		ap, err := netip.ParseAddrPort(l.Address)
-		if err == nil && ap.Port() >= MasqueradePorts[0] && ap.Port() <= MasqueradePorts[1] {
-			refused = append(refused, fmt.Errorf("supervisor: listener %s: port inside the masquerade range %d-%d", l.Address, MasqueradePorts[0], MasqueradePorts[1]))
-			return true
+	for i, l := range ls {
+		if slices.ContainsFunc(ls[:i], func(o Listener) bool { return o.Transport == l.Transport && o.Address == l.Address }) {
+			return fmt.Errorf("supervisor: listener %s %s listed twice", l.Transport, l.Address)
 		}
-		return false
-	})
-	opened, changed, err := s.shared.openListeners(context.Background(), ls)
-	err = errors.Join(append(refused, err)...)
-	if changed {
-		s.mu.Lock()
-		for _, w := range s.workers {
-			w.signal(w.listenersChanged)
-		}
-		s.mu.Unlock()
 	}
-	s.shared.serveOpened(opened)
-	return err
+	ls, reach, refused := s.checkListeners(ls)
+	if err := s.openTo(reach); err != nil {
+		return errors.Join(refused, err)
+	}
+	s.gate.setListeners(ls)
+	s.signalWorkers(func(w *worker) chan struct{} { return w.listenersChanged })
+	return errors.Join(refused, s.gate.awaitAnswers())
 }
 
-func (s *Supervisor) Listeners() []ListenerInfo { return s.shared.infos() }
+func (s *Supervisor) Listeners() []ListenerInfo { return s.gate.infos() }
 
 func (s *Supervisor) Workers() []WorkerInfo {
 	s.mu.Lock()
@@ -577,7 +575,6 @@ func (s *Supervisor) Workers() []WorkerInfo {
 	out := make([]WorkerInfo, len(ws))
 	for i, w := range ws {
 		out[i] = w.info()
-		out[i].Shared = s.shared.counters(transport.SpaceID(w.space))
 	}
 	return out
 }
@@ -604,7 +601,7 @@ func (s *Supervisor) Close() error {
 	}
 	s.closed = true
 	s.mu.Unlock()
-	s.shared.close()
+	s.gate.close()
 	s.stopWatch()
 	<-s.watchDone
 

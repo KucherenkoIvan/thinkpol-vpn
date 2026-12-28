@@ -24,7 +24,7 @@ Each area's design is a file of its own under `docs/design/`; this file is the e
 | [Overlay](docs/design/overlay.md) | the data plane, IPv6 addressing, destination routing, p2p links, the node agent |
 | [Transports](docs/design/transports.md) | the transport port and traffic shape |
 | [Path liveness](docs/design/path-liveness.md) | how a link is proven alive: liveness on data, idle probes backing off (TP-080; approved by the owner, 2026-11-22) |
-| [Server agent](docs/design/server-agent.md) | the supervisor, one worker per space, egress, container mode |
+| [Server agent](docs/design/server-agent.md) | the supervisor, the gate, one worker per space, egress, container mode |
 | [Routing](docs/design/routing.md) | routing rules, the route table, DNS, lists |
 | [Desktop client](docs/design/desktop-client.md) | the client and the local API |
 | [Windows](docs/design/windows.md) | approved 2026-12-12, built by the six tickets it lists: the Windows device from the CLI, a detour (owner, 2026-12-12) built alongside what is left before M3 (owner, 2026-12-23): both route layouts, WFP guard and kill switch, DNS, the service, the named-pipe local API |
@@ -55,7 +55,8 @@ Each package's `doc.go` holds its mechanism; this table is the way in.
 | [`agent/adapters/crashtrace`](internal/agent/adapters/crashtrace/file.go) | the file a device's service sends the agent's stderr to |
 | [`agent/adapters/plugins`](internal/agent/adapters/plugins/installed.go) | the plugins' programs: trying, installing, and whom each runs as |
 | [`agent/service`](internal/agent/service/doc.go) | installing the agent as the host's service: the systemd unit, the launchd daemon, listing the unit's (unsupported) drop-ins |
-| [`agent/supervisor`](internal/agent/supervisor/doc.go) | servers: shared listeners, isolation, egress; the planned gatekeeper |
+| [`agent/supervisor`](internal/agent/supervisor/doc.go) | servers: isolation, egress, the workers and the gate as processes |
+| [`agent/gate`](internal/agent/gate/doc.go) | the process that reads what strangers send to a server |
 | [`agent/learned`](internal/agent/learned/learned.go) | the rule for addresses learned from a peer, and how many a node may send to |
 | [`agent/worker`](internal/agent/worker/doc.go), [`agent/ipc`](internal/agent/ipc/doc.go) | a space's sandboxed data plane and its protocol |
 | [`agent/adapters/localapi`](internal/agent/adapters/localapi/doc.go) | the local API: socket, gates, limits |
@@ -92,7 +93,7 @@ Each package's `doc.go` holds its mechanism; this table is the way in.
 - **Lists** sit outside `dataplane` because both planes use them: built offline (`tpol-admin lists build`), distributed by `dataplane/blobs`, read by the rules.
 - **Dependency direction**: `dataplane` and what the map builder needs too import neither `agent` nor go-kernel. The planes meet only through the signed map: this repository never imports thinkpol-admin, but for the lab, which makes its maps with it (`lab/tools`).
 - **The agent's rules know no host.** `agent/domain` and `agent/application` import nothing that touches routes, the firewall, interfaces, DNS, the supervisor or the engine; `make lint` refuses it. Package `agent` binds their ports to `agent/adapters`: a node's in `agent.go`, a server's worker's in `servespace.go`.
-- **Processes are infrastructure.** `agent/supervisor`, `agent/worker`, their messages (`agent/ipc`) and `agent/service` start, isolate and install processes. They decide nothing about a node, so they stay outside the agent's layers.
+- **Processes are infrastructure.** `agent/supervisor`, `agent/worker`, `agent/gate`, their messages (`agent/ipc`) and `agent/service` start, isolate and install processes. They decide nothing about a node, so they stay outside the agent's layers.
 - **Domain outside the agent**: `netmap`, `lists` and `internal/dataplane/rules` are what a space and its members decide, not how a host does it, so the agent's domain may import them. thinkpol-admin imports the first two.
 - **Mobile**: everything under `dataplane`, `netmap`, `lists`, `linksettings` and `join` is pure Go; all of it except `tun`, `egress` and `firewall` builds for Android.
 
