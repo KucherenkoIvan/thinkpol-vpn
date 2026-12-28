@@ -15,7 +15,7 @@ import (
 func init() {
 	register(command{
 		path:    "gate",
-		summary: "read what strangers send a server (started by the supervisor, never by hand)",
+		summary: "read what strangers send to this node's public ports (started by thinkpol, never by hand)",
 		hidden:  true,
 		run: func(_ context.Context, e env, args []string) error {
 			if len(args) != 0 {

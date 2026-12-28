@@ -132,6 +132,9 @@ func (n *Newcomer) Adapters() ([]app.Adapter, error) {
 func (n *Newcomer) run(ctx context.Context) error {
 	n.logs.Info("this machine is in no space: `thinkpol join <join link>` joins one")
 	_ = n.FollowKillSwitch()
+	if err := n.plat.PassUsers(nil, nil); err != nil {
+		n.logs.Warn("removing the way around the kill switch of a node that crashed failed", "err", err)
+	}
 	switch restarts, quit := n.Run(ctx); {
 	case quit:
 		return ErrQuit

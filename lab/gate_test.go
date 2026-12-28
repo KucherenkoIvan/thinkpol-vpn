@@ -55,49 +55,57 @@ func TestLinksOutliveTheGate(t *testing.T) {
 			target, _ := space.overlay(1)
 			ping(t, devA, target)
 			ping(t, devB, target)
-			connection, worker := reality443Ports(t, devA), server.MustExec(t, "pgrep", "-f", "^thinkpol worker")
-
-			for _, c := range []struct {
-				what     string
-				do       func()
-				a, b     time.Duration // the longest silence each device may see
-				nextGate bool
-			}{
-				{"fed junk", func() { sendJunk(t, l.Node(lab.Router), server.IPv4(network)) }, 3 * time.Second, 3 * time.Second, false},
-				{"killed", func() { server.MustExec(t, "pkill", "-KILL", "-f", "^thinkpol gate") }, 3 * time.Second, 15 * time.Second, true},
-				{"frozen", func() { server.MustExec(t, "pkill", "-STOP", "-f", "^thinkpol gate") }, 3 * time.Second, frozenGateBound, true},
-			} {
-				gate := server.MustExec(t, "pgrep", "-f", "^thinkpol gate")
-				a, b := pingThrough(t, devA, target), pingThrough(t, devB, target)
-				c.do()
-				if c.nextGate {
-					lab.Eventually(t, frozenGateBound, func() error {
-						res, err := execResult(server, execTimeout, "pgrep", "-f", "^thinkpol gate")
-						if err != nil || res.Stdout == gate {
-							return fmt.Errorf("gate %q, was %q (%w)", res.Stdout, gate, err)
-						}
-						return nil
-					})
-				} else if now := server.MustExec(t, "pgrep", "-f", "^thinkpol gate"); now != gate {
-					t.Errorf("%s: another gate, %s, was %s", c.what, now, gate)
-				}
-				ping(t, devB, target)
-				silentA, silentB := a(), b()
-				t.Logf("the gate %s: device-a (reality) heard nothing for %v at most, device-b (udp) for %v", c.what, silentA, silentB)
-				if silentA > c.a {
-					t.Errorf("%s: device-a heard nothing for %v, want at most %v", c.what, silentA, c.a)
-				}
-				if silentB > c.b {
-					t.Errorf("%s: device-b heard nothing for %v, want at most %v", c.what, silentB, c.b)
-				}
-			}
-			if now := reality443Ports(t, devA); !slices.Equal(now, connection) {
-				t.Errorf("device-a's reality connection %v, was %v", now, connection)
-			}
+			worker := server.MustExec(t, "pgrep", "-f", "^thinkpol worker")
+			gateTroubles(t, l.Node(lab.Router), server, server.IPv4(network), devA, devB, target)
 			if now := server.MustExec(t, "pgrep", "-f", "^thinkpol worker"); now != worker {
 				t.Errorf("the worker is %s, was %s", now, worker)
 			}
 		})
+	}
+}
+
+// gateTroubles has strangers send host, at its address at, junk, and its gate killed and
+// frozen, while two nodes ping target through it: byReality keeps the very connection it
+// had and misses nothing, byUDP is back once the next gate runs.
+func gateTroubles(t *testing.T, stranger, host *lab.Node, at netip.Addr, byReality, byUDP *lab.Node, target netip.Addr) {
+	t.Helper()
+	connection := reality443Ports(t, byReality)
+	for _, c := range []struct {
+		what         string
+		do           func()
+		reality, udp time.Duration // the longest silence each may see
+		nextGate     bool
+	}{
+		{"fed junk", func() { sendJunk(t, stranger, at) }, 3 * time.Second, 3 * time.Second, false},
+		{"killed", func() { host.MustExec(t, "pkill", "-KILL", "-f", "^thinkpol gate") }, 3 * time.Second, 15 * time.Second, true},
+		{"frozen", func() { host.MustExec(t, "pkill", "-STOP", "-f", "^thinkpol gate") }, 3 * time.Second, frozenGateBound, true},
+	} {
+		gate := host.MustExec(t, "pgrep", "-f", "^thinkpol gate")
+		overReality, overUDP := pingThrough(t, byReality, target), pingThrough(t, byUDP, target)
+		c.do()
+		if c.nextGate {
+			lab.Eventually(t, frozenGateBound, func() error {
+				res, err := execResult(host, execTimeout, "pgrep", "-f", "^thinkpol gate")
+				if err != nil || res.Stdout == gate {
+					return fmt.Errorf("gate %q, was %q (%w)", res.Stdout, gate, err)
+				}
+				return nil
+			})
+		} else if now := host.MustExec(t, "pgrep", "-f", "^thinkpol gate"); now != gate {
+			t.Errorf("%s: another gate, %s, was %s", c.what, now, gate)
+		}
+		ping(t, byUDP, target)
+		silentReality, silentUDP := overReality(), overUDP()
+		t.Logf("the gate %s: %s (reality) heard nothing for %v at most, %s (udp) for %v", c.what, byReality.Name, silentReality, byUDP.Name, silentUDP)
+		if silentReality > c.reality {
+			t.Errorf("%s: %s heard nothing for %v, want at most %v", c.what, byReality.Name, silentReality, c.reality)
+		}
+		if silentUDP > c.udp {
+			t.Errorf("%s: %s heard nothing for %v, want at most %v", c.what, byUDP.Name, silentUDP, c.udp)
+		}
+	}
+	if now := reality443Ports(t, byReality); !slices.Equal(now, connection) {
+		t.Errorf("%s's reality connection %v, was %v", byReality.Name, now, connection)
 	}
 }
 

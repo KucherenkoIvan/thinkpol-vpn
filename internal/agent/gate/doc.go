@@ -1,6 +1,7 @@
-// Package gate is the process that reads what strangers send to a node that runs
-// closed off (docs/design/nodes.md "Processes"): `thinkpol gate`, started by the
-// supervisor as a user of its own, with no capability, no environment and two
+// Package gate is the process that reads what strangers send to a node's public
+// ports (docs/design/nodes.md "Processes"): `thinkpol gate`, started by the
+// supervisor, or on a member's machine by the one process there, which does the
+// supervisor's part of what follows and a worker's, as a user of its own, with no capability, no environment and two
 // descriptors: the socket its orders come by, and a pipe for its answers, which so
 // carry no descriptor to the supervisor ([ipc.Conn.SendOnly]).
 //

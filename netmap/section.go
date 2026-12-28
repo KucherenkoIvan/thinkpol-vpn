@@ -427,7 +427,7 @@ type transportAddr struct {
 
 func (s *Section) validateNode() error {
 	n := &s.Node
-	if err := n.CanRun(len(n.Listeners) > 0); err != nil {
+	if err := n.CanRun(false); err != nil {
 		return err
 	}
 
@@ -535,9 +535,6 @@ func (s *Section) validatePlaces(credentials map[transportCredential]bool) error
 	for _, p := range s.Places {
 		if err := errors.Join(CheckTransport(p.Transport), checkCredential(p.Credential), checkSettings(p.Settings, p.Shaping)); err != nil {
 			return fmt.Errorf("place %v: %w", p.Node, err)
-		}
-		if s.Node.LANOrTunnel() && p.Transport != linksettings.P2P {
-			return fmt.Errorf("place %v: a node with LAN or tunnel on accepts links by p2p only", p.Node)
 		}
 		if p.Until.Unix() <= 0 {
 			return fmt.Errorf("place %v: no end", p.Node)

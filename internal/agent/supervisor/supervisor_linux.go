@@ -20,6 +20,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/egress"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/firewall"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/netcfg"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
@@ -50,7 +51,7 @@ type Supervisor struct {
 	programs       map[string]programState
 	programChanges uint64
 	waysOut
-	gateReach gateReach
+	gateReach firewall.Reach
 	// routeErr is why the members' traffic isn't routed to exit.
 	routeErr error
 	// maxFlows caps each space's flows through the root (0: none).
@@ -108,7 +109,10 @@ func New(opts Options) (*Supervisor, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	s.stopWatch = cancel
 	go s.watchWaysOut(ctx)
-	s.gate = newGateHost(opts, func() { s.signalWorkers(func(w *worker) chan struct{} { return w.gateChanged }) })
+	s.gate = newGateHost(opts, nil, func() error {
+		s.signalWorkers(func(w *worker) chan struct{} { return w.gateChanged })
+		return nil
+	})
 	return s, nil
 }
 

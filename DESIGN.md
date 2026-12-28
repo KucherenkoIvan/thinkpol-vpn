@@ -19,7 +19,7 @@ Each area's design is a file of its own under `docs/design/`; this file is the e
 | File | Topic |
 |---|---|
 | [Glossary](docs/design/glossary.md) | what each word means, one meaning a word |
-| [One rank of nodes](docs/design/nodes.md) | approved 2026-12-27: five switches in place of device and server (built), the gate (to be built) |
+| [One rank of nodes](docs/design/nodes.md) | approved 2026-12-27: five switches in place of device and server, the gate (built) |
 | [Security](docs/design/security.md) | the threat model, the rules, the IPv6 leak guard, the kill switch, node safety |
 | [Overlay](docs/design/overlay.md) | the data plane, IPv6 addressing, destination routing, p2p links, the node agent |
 | [Transports](docs/design/transports.md) | the transport port and traffic shape |
@@ -55,8 +55,8 @@ Each package's `doc.go` holds its mechanism; this table is the way in.
 | [`agent/adapters/crashtrace`](internal/agent/adapters/crashtrace/file.go) | the file a device's service sends the agent's stderr to |
 | [`agent/adapters/plugins`](internal/agent/adapters/plugins/installed.go) | the plugins' programs: trying, installing, and whom each runs as |
 | [`agent/service`](internal/agent/service/doc.go) | installing the agent as the host's service: the systemd unit, the launchd daemon, listing the unit's (unsupported) drop-ins |
-| [`agent/supervisor`](internal/agent/supervisor/doc.go) | servers: isolation, egress, the workers and the gate as processes |
-| [`agent/gate`](internal/agent/gate/doc.go) | the process that reads what strangers send to a server |
+| [`agent/supervisor`](internal/agent/supervisor/doc.go) | servers: isolation, egress, the workers as processes; the gate as a process, a member's machine's too |
+| [`agent/gate`](internal/agent/gate/doc.go) | the process that reads what strangers send to a node |
 | [`agent/learned`](internal/agent/learned/learned.go) | the rule for addresses learned from a peer, and how many a node may send to |
 | [`agent/worker`](internal/agent/worker/doc.go), [`agent/ipc`](internal/agent/ipc/doc.go) | a space's sandboxed data plane and its protocol |
 | [`agent/adapters/localapi`](internal/agent/adapters/localapi/doc.go) | the local API: socket, gates, limits |

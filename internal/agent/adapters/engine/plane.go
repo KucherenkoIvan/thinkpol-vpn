@@ -25,7 +25,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
-// DataPlane is one space's data plane on a node: a device's ([DirectInbound]), or a server's
+// DataPlane is one space's data plane on a node: a device's, or a server's
 // worker's.
 type DataPlane struct {
 	Keys keyfile.NodeKeys
@@ -398,6 +398,7 @@ func (r *Plane) stop() {
 		r.dp.Log.Warn("closing the data plane", "err", err)
 	}
 	listeners.wait()
+	r.dp.Inbound.Stop()
 }
 
 func (r *Plane) Entries() (entries []netip.AddrPort, routed bool) {
@@ -696,7 +697,7 @@ func (r *Plane) runBlobs(engine *dataplane.Engine) {
 	}
 	p := blobs.PlanFrom(r.dp.Member.Map().Header().Blobs, r.dialed(), engine.Status().IPv6, engine.TUNName(), r.dp.Worker)
 	p.Map, p.Linked, p.Waiting = r.dp.Member.Map(), engine.Linked, engine.Waiting
-	if s := r.dp.Member.Section(); !r.dp.Worker && (domain.AnswersP2P(s) || !s.TelemetryKey.IsZero()) {
+	if s := r.dp.Member.Section(); !r.dp.Worker && (domain.AnswersNeighbors(s) || !s.TelemetryKey.IsZero()) {
 		p.KeepsNews = !s.Node.Ingress && s.TelemetryKey.IsZero()
 		p.Listen, p.KeepsMap = p.Local, !s.Node.Ingress
 	}

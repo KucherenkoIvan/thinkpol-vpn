@@ -9,8 +9,8 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
-// Rejected is a part of the map that the node's config.json doesn't allow, or a default
-// that the node can't use. What names no public address.
+// Rejected is a part of the map that the node's config.json doesn't allow, or that the
+// node can't use. What names no public address.
 type Rejected struct {
 	What string
 	Why  Reason
@@ -22,6 +22,8 @@ const (
 	TransportNotAllowed Reason = "transport_not_allowed"
 	SwitchNotAllowed    Reason = "switch_not_allowed"
 	DefaultNotUsable    Reason = "default_not_usable"
+	// ListenerLinuxOnly: a member's machine has a public port on Linux alone.
+	ListenerLinuxOnly Reason = "listener_linux_only"
 )
 
 // Narrow cuts a section to what the node's config.json allows.
@@ -88,7 +90,7 @@ func Fits(closedOff bool, s netmap.Section) bool {
 	if closedOff {
 		return !s.Node.LANOrTunnel()
 	}
-	return !s.Node.Egress && len(s.Node.Listeners) == 0 && (s.Node.LANOrTunnel() || !s.Node.Relay)
+	return !s.Node.Egress && (s.Node.LANOrTunnel() || !s.Node.Relay && len(s.Node.Listeners) == 0)
 }
 
 // TakeMap takes a newer map of the space. Its error leaves the current one:

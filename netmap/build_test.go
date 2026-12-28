@@ -110,9 +110,6 @@ func TestBuildRejectsInvalidContents(t *testing.T) {
 		{"tunnel on an exit node", exit(func(s *Section) { s.Node.Tunnel = true })},
 		{"egress on a member's node", device(func(s *Section) { s.Node.Egress = true })},
 		{"rules with tunnel off", device(func(s *Section) { s.Node.Tunnel = false })},
-		{"a member's node listens", device(func(s *Section) {
-			s.Node.Listeners = []Listener{{Transport: "udp", Address: netip.MustParseAddrPort("[::]:51820")}}
-		})},
 		// a hidden node: no link with a device either way, nobody passes for
 		// another, its address under no other id
 		{"device links to a relay whose ingress goes off", entry(func(s *Section) { s.Node.Ingress = false })},
@@ -193,7 +190,6 @@ func TestBuildRejectsInvalidContents(t *testing.T) {
 		{"place on a node with ingress off", exit(func(s *Section) {
 			s.Places = []Place{{Node: NodeID{7}, Transport: "udp", Credential: []byte("its secret"), Until: time.Unix(1, 0)}}
 		})},
-		{"place on a member's node, but not over p2p", device(func(s *Section) { s.Node.Ingress, s.Places = true, f.contents.Recipients[0].Section.Places })},
 		{"place for self", entry(func(s *Section) { s.Places[0].Node = entryID })},
 		{"place for nobody", entry(func(s *Section) { s.Places[0].Node = NodeID{} })},
 		{"two places for one machine", entry(func(s *Section) { s.Places[1].Node = s.Places[0].Node })},
@@ -494,5 +490,17 @@ func TestP2PBetweenNodesThatTalkNeedsNoIngress(t *testing.T) {
 				t.Errorf("err = %v", err)
 			}
 		})
+	}
+}
+
+// A member's machine has a public port as a server has, for links and for places.
+func TestAMembersNodeMayListen(t *testing.T) {
+	f := newFixture(t, 2, 2) // 0 entry, 2 a device
+	entry, device := &f.contents.Recipients[0].Section, &f.contents.Recipients[2].Section
+	device.Node.Ingress = true
+	device.Node.Listeners = []Listener{{Transport: "udp", Address: netip.MustParseAddrPort("[::]:51820")}}
+	device.Places, entry.Places = entry.Places, nil
+	if _, err := Build(f.signing, f.contents); err != nil {
+		t.Fatal(err)
 	}
 }
