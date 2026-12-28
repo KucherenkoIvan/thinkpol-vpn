@@ -14,8 +14,7 @@ const (
 	askAgain = time.Second
 )
 
-// flow is a connection, or what one UDP socket exchanges with one address; from is the
-// sender's end.
+// flow is a connection, or all that leaves one UDP port; from is the sender's end.
 type flow struct {
 	protocol byte
 	from, to netip.AddrPort
@@ -32,6 +31,7 @@ type flow struct {
 // asked for. The rest is dropped:
 //   - pings, and whatever else isn't TCP or UDP;
 //   - a datagram larger than the MTU, which comes in fragments;
+//   - the last datagram of a socket that is closed at once;
 //   - TCP of a socket bound to the interface by its name;
 //   - Android's own lookups with a private DNS provider set by name in its settings: with it,
 //     the apps on the list resolve nothing. Its "Automatic" works.
@@ -53,6 +53,10 @@ func (f *flows) pass(packet []byte) bool {
 	if flags == syn|ack {
 		return true
 	}
+	to := of.to
+	if of.protocol == udpProtocol {
+		of.to = netip.AddrPort{} // a socket may send to hundreds
+	}
 	v, known := f.known[of]
 	if known && flags != syn && (of.protocol == tcpProtocol && v.pass || time.Since(v.asked) < askAgain) {
 		return v.pass
@@ -60,7 +64,7 @@ func (f *flows) pass(packet []byte) bool {
 	if f.known == nil || len(f.known) >= maxFlows {
 		f.known = map[flow]verdict{}
 	}
-	v = verdict{f.covers(of.protocol, of.from, of.to), time.Now()}
+	v = verdict{f.covers(of.protocol, of.from, to), time.Now()}
 	f.known[of] = v
 	return v.pass
 }

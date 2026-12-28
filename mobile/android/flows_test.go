@@ -82,7 +82,7 @@ func TestAFlowIsAskedForOnce(t *testing.T) {
 
 		step("a datagram", datagram(from, to), true, 1)
 		step("the next", datagram(from, to), true, 0)
-		step("to another", datagram(from, "192.0.2.2:443"), true, 1)
+		step("to another", datagram(from, "192.0.2.2:443"), true, 0)
 		covered = false
 		bubble.Pass(askAgain)
 		step("another app's from the same port", datagram(from, to), false, 1)
