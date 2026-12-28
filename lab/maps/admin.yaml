@@ -27,6 +27,7 @@ nodes:
   - name: device-c
 
 paths:
+  - [server-1, server-2]
   - [device-a, server-1]
   - [device-a, server-2]
   - [device-b, server-1]
