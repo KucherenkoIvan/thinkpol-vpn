@@ -60,6 +60,7 @@ type device struct {
 	// defaults are the space's in the next mapFor.
 	defaults netmap.Defaults
 	rest     func(resting bool) <-chan struct{}
+	refresh  chan struct{}
 
 	cleaned  bool
 	leaveErr error
@@ -233,6 +234,7 @@ func (d killSwitch) Remove() error { return d.follow(context.Background(), false
 func (plane) SendDirect([]netip.Prefix)           {}
 func (p plane) Rest(resting bool) <-chan struct{} { return p.rest(resting) }
 func (plane) Moved(bool)                          {}
+func (p plane) Refresh() <-chan struct{}          { return p.refresh }
 func (plane) Entries() ([]netip.AddrPort, bool)   { return nil, true }
 
 func (d *device) RunPrograms(context.Context) { d.programs++ }
@@ -302,6 +304,38 @@ func TestAnAnswerComesOnceEverythingFollowed(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Refresh waits outside the node's turn until the links are known, and says no error if that
+// takes too long, the turn itself included.
+func TestARefreshWaitsForTheLinksAlone(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		d := newDevice(t, true)
+		d.refresh = make(chan struct{})
+		d.rest = func(bool) <-chan struct{} { return nil }
+		start := time.Now()
+		if err := d.Refresh(t.Context()); err != nil || time.Since(start) != 10*time.Second {
+			t.Errorf("%v after %v", err, time.Since(start))
+		}
+		over := make(chan error, 1)
+		go func() { over <- d.Refresh(t.Context()) }()
+		synctest.Wait()
+		if err := d.Rest(t.Context(), false); err != nil || len(over) != 0 { // its turn comes
+			t.Errorf("%v; the refresh is over: %v", err, len(over) != 0)
+		}
+		close(d.refresh)
+		if err := <-over; err != nil {
+			t.Error(err)
+		}
+		gone, cancel := context.WithCancel(t.Context())
+		cancel()
+		if err := d.Refresh(gone); !errors.Is(err, context.Canceled) {
+			t.Errorf("a caller that has gone hears %v", err)
+		}
+		if err := new(usecases.DeviceCommands).Refresh(t.Context()); err != nil {
+			t.Errorf("in no space: %v", err)
+		}
+	})
 }
 
 // Rest waits outside the node's turn, no longer than its caller does, and only for the rest.

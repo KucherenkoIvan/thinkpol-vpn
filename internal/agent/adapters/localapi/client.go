@@ -107,6 +107,15 @@ func (c *Client) Disconnect(ctx context.Context) (*localapiv1.Status, error) {
 	return sanitized(resp).GetStatus(), nil
 }
 
+// Refresh returns once each link has answered or failed, after 10 s at the latest.
+func (c *Client) Refresh(ctx context.Context) (*localapiv1.Status, error) {
+	resp, err := c.api.Refresh(ctx, &localapiv1.RefreshRequest{})
+	if err != nil {
+		return nil, c.explain(err)
+	}
+	return sanitized(resp).GetStatus(), nil
+}
+
 // Quit returns once traffic goes direct and the service is about to end.
 func (c *Client) Quit(ctx context.Context) error {
 	_, err := c.api.Quit(ctx, &localapiv1.QuitRequest{})

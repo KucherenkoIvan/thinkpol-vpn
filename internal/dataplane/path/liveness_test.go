@@ -742,3 +742,57 @@ func TestEachLinkDrawsApart(t *testing.T) {
 type failingRand struct{}
 
 func (failingRand) Read([]byte) (int, error) { return 0, errors.New("no randomness") }
+
+// A busy link sends no probes, and what it knows of its delay grows old. A refresh is one
+// probe, however many ask, and no doubt about the link, which stays the one in use even
+// where a reply takes longer than a link in doubt may wait for it to be sure.
+func TestARefreshMeasuresABusyLink(t *testing.T) {
+	inBubble(t, func(t *testing.T) {
+		h := newHarness(t, nil)
+		la, lb, ab, ba := h.link("udp", transport.Shaping{})
+		slower := func(w *wire, d time.Duration) {
+			w.mu.Lock()
+			defer w.mu.Unlock()
+			w.delay = d
+		}
+		busy := func() {
+			data(la)
+			data(lb)
+			if la.doubted() || lb.doubted() || la.closed() || lb.closed() {
+				t.Fatal("a healthy link is in doubt, or closed")
+			}
+		}
+		for _, trip := range []time.Duration{200 * time.Millisecond, 1800 * time.Millisecond, 100 * time.Millisecond} {
+			slower(ab, trip/2)
+			slower(ba, trip/2)
+			h.run(20*time.Second, func() { data(la); data(lb) }) // the change itself may cast doubt
+			at := h.elapsed()
+			known := h.a.Refresh()
+			synctest.Wait()
+			if la.doubted() {
+				t.Error("the refresh itself casts doubt")
+			}
+			for range 19 {
+				if h.a.Refresh() != known {
+					t.Fatal("another refresh beside one that is under way")
+				}
+			}
+			took := h.until("the refresh is over", 2*time.Second, func() bool {
+				select {
+				case <-known:
+					return true
+				default:
+					return false
+				}
+			}, busy)
+			if rtt := time.Duration(la.rtt.Load()); rtt < trip || rtt > trip+h.step || took > trip+2*h.step {
+				t.Errorf("a trip of %v: measured %v in %v", trip, rtt, took)
+			}
+			<-h.a.Refresh() // so soon it sends nothing
+			h.run(time.Second, busy)
+			if n := probes(ab, at); n != 1 {
+				t.Errorf("%d probes", n)
+			}
+		}
+	})
+}

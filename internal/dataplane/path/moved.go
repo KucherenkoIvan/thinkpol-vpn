@@ -18,9 +18,11 @@ func (n *Node) newNetwork(online bool) *network {
 // What it dialed over the last one is closed, and dialed anew at once or as soon as there is
 // a network. Suspended links stay suspended.
 func (n *Node) Moved(online bool) {
-	n.network.Swap(n.newNetwork(online)).end()
+	old := n.network.Swap(n.newNetwork(online))
+	links := n.allLinks() // before a loop hears of it and dials: that link is to stay
+	old.end()
 	loops := *n.loops.Load()
-	for _, l := range n.allLinks() {
+	for _, l := range links {
 		if loops[l.nb.id] != nil {
 			n.spawn(func() { l.close(networkChanged, nil) })
 		}
