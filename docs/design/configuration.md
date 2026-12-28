@@ -178,7 +178,7 @@ What the member chose on this node: binary protobuf, written whole and atomicall
 
 ## Defaults from the space
 
-Approved by the owner, 2026-12-27. `spec.yaml` has them under `defaults:`, the space's at its top and a node's own at the node, with the keys of `config.json` and, for the space, the five switches. The admin app shows them in its window *Defaults* and in each node's (TP-409, TP-410).
+Approved by the owner, 2026-12-27. `spec.yaml` has them under `defaults:`, the space's at the top level and a node's own at the node, with the keys of `config.json` and, for the space, the five switches. The admin app shows them in its window *Defaults* and in each node's (TP-409, TP-410).
 
 **The admin app holds one value per option for the space,** and a node follows it until the admin gives it a value of its own. The map builder works out each node's values as it builds the map, and leaves out the space's timings for a transport that none of the node's links has, so a node's section has only the result: a node doesn't learn what the others got, nor that a value is the space's (S1).
 
@@ -195,7 +195,7 @@ Approved by the owner, 2026-12-27. `spec.yaml` has them under `defaults:`, the s
 | `kill_switch`, `split_tunnel`, `allow_local_network`, `connect_on_boot`, `dns.upstream` | as above |
 | `link_redial_interval_ms`, a transport's `idle_check` and `wakeup_limit_seconds` | as above. Both ends of a link need them alike, so the space is the better place anyway. An `idle_check` is one option: with either end of it in `config.json`, the file's holds |
 | exit, transports of a link, rules | in the map already, in the space's order |
-| [the five switches](nodes.md) | filled in when a node is added in the admin app, and the node's own from then on: a changed default never turns an old node into an exit node. A machine that joins by a link has the two that its join request asks for |
+| [the five switches](nodes.md) | filled in when the admin app adds a machine to set up over SSH or its own computer, and the node's own from then on: a changed default never turns an old node into an exit node. A machine that joins by a link has the two that its join request asks for |
 | what a machine allows: ingress, relay, egress, transports, `isolation` | never by the map, as a stolen signing key must not widen it. The admin app writes it when it [sets a machine up over SSH](control-plane.md#a-machine-set-up-over-ssh) |
 | what is true for one machine only: names of interfaces, addresses, the log level | no default from the space |
 
