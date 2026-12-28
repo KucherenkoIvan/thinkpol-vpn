@@ -120,7 +120,7 @@ func test(ctx context.Context, args []string) (code int, err error) {
 		beside.Go(func() { longErr = inHub(&longOut, longTests, *skip, 64, "./lab") })
 	}
 	beside.Go(func() { hostErr = testOnHost(ctx, hub, root, pkgs, *match, append(flags, "-skip="+*skip), &hostOut) })
-	err = inHub(io.MultiWriter(os.Stdout, &said), *match, restSkip, 24, pkgs...)
+	err = inHub(io.MultiWriter(os.Stdout, &said), *match, restSkip, 16, pkgs...)
 	beside.Wait()
 	_, _ = os.Stdout.Write(append(longOut.Bytes(), hostOut.Bytes()...))
 	if err = errors.Join(err, longErr, hostErr); err != nil {
@@ -144,10 +144,12 @@ func testOnHost(ctx context.Context, hub *lab.Hub, root string, pkgs []string, m
 	return cmd.Run()
 }
 
-// longTests are ./lab's that take over 100 s and wait for most of it. In a full run they
-// all begin at once, beside the others: go test would start most of them last.
-const longTests = "^(TestAMachineIsSetUpOverSSH|TestAHomeComputerRelays|TestTwoHomeRelaysFindAThirdNode|TestAP2PLink.*|" +
-	"TestLinksStayUpAtProductionTimings|TestANewMapSpreadsByItself|TestASpaceIsRestoredFromABackup|TestAChainSwitchesUnderATransfer)$"
+// longTests are ./lab's that take longest and wait for most of it: over 100 s, or over 70 s
+// in subtests, which go test starts after every other test. In a full run they all begin
+// at once, beside the others.
+const longTests = "^(TestAChainSwitchesUnderATransfer|TestAHomeComputerRelays|TestAMachineIsSetUpOverSSH|TestAMachineJoinsByALink|" +
+	"TestANewMapSpreadsByItself|TestAP2PLink.*|TestAQuietDeviceHasNoLink|TestAServersLinkLeavesByTheEgressInterface|" +
+	"TestASpaceIsRestoredFromABackup|TestIdleLinksProbeWithinTheirRange|TestLinksStayUpAtProductionTimings|TestTwoHomeRelaysFindAThirdNode)$"
 
 // ranATest matches go test's line for a package some of whose tests ran.
 var ranATest = regexp.MustCompile(`(?m)^ok\s.*s$`)
