@@ -6,9 +6,10 @@ syntax = "proto3";
 package thinkpol.join.v1;
 
 // Link is what thinkpol://join/ carries, in base64url without padding. Every
-// field but shaping is required.
+// field but shaping is required, the address or what stands in for it.
 message Link {
-  // The server's address and port, as netip.AddrPort marshals them.
+  // The server's address and port, as netip.AddrPort marshals them. Empty over p2p:
+  // the two ends find each other by the last three fields.
   bytes address = 1;
   // How to dial it, as an Endpoint of the map has it.
   string transport = 2;
@@ -23,6 +24,17 @@ message Link {
   bytes admin_public_key = 8;
   // Unix seconds.
   int64 until = 9;
+  // The server's WireGuard key. With the credential, a WireGuard private key then, it
+  // makes the keys of the notes the two leave for each other.
+  bytes server_wireguard_public_key = 10;
+  // As the space's map has them; addresses as netip.AddrPort marshals them.
+  repeated bytes stun_servers = 11;
+  repeated NostrRelay nostr_relays = 12;
+}
+
+message NostrRelay {
+  string url = 1;
+  bytes address = 2;
 }
 
 // Request is a join request, padded and sealed to the admin app (an anonymous NaCl box). The
@@ -63,7 +75,7 @@ enum Outcome {
 }
 
 // Approval is what the machine needs to open the tunnel to the server, through
-// which it fetches its first map. The link's secret still connects it.
+// which it fetches its first map.
 message Approval {
   // The machine's own id, and its overlay addresses with their networks'
   // lengths, as netip.Prefix marshals them.
@@ -75,4 +87,7 @@ message Approval {
   bytes server = 4;
   bytes server_wireguard_public_key = 5;
   repeated bytes server_addresses = 6;
+  // The secret that connects the machine from now on, over the link's transport,
+  // sealed to its WireGuard key (an anonymous NaCl box).
+  bytes sealed_credential = 7;
 }

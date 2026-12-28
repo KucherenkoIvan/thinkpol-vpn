@@ -32,3 +32,4 @@ One table with the cases, what was tried and what came of it. What gets further 
 ## Log
 - 2026-12-28 created in backlog
 - 2026-12-28 backlog → later — on hold (owner)
+- 2026-12-28 later → done (closed, owner): a review of the design and the code found nothing beyond what security.md and RESIDUAL-RISKS.md say. The table and the lab tests of "Done when" are not kept

@@ -66,7 +66,7 @@ func p2pSection(dials bool) netmap.Section {
 
 func (d *P2P) run(s netmap.Section, up func(netmap.NodeID) bool) *p2pPlan {
 	d.cur = &p2pPlan{section: s, outside: domain.OutsideOf(s), tunnel: tunnel.Paths{Peers: s.Peers, LinkUp: up},
-		handshakes: func() map[netmap.NodeID]time.Time { return nil }}
+		handshakes: func() map[netmap.NodeID]time.Time { return nil }, places: func() []netmap.Place { return s.Places }}
 	return d.cur
 }
 
@@ -128,14 +128,14 @@ func TestALateNoteLeavesALinkAlone(t *testing.T) {
 	d, b := testWays(), netmap.NodeID{2}
 	up := true
 	d.run(p2pSection(false), func(n netmap.NodeID) bool { return up && n == b })
-	if _, err := d.answerNote(t.Context(), b, p2p.Request{}); !errors.Is(err, errLinked) {
+	if _, err := d.answerNote(t.Context(), meeting.Peer{ID: b}, p2p.Request{}); !errors.Is(err, errLinked) {
 		t.Errorf("linked: %v", err)
 	}
-	if _, err := d.answer(t.Context(), b, p2p.Request{}); errors.Is(err, errLinked) {
+	if _, err := d.answer(t.Context(), meeting.Peer{ID: b}, p2p.Request{}); errors.Is(err, errLinked) {
 		t.Error("a request by the tunnel is refused, which is how a better link opens")
 	}
 	up = false
-	if _, err := d.answerNote(t.Context(), b, p2p.Request{}); errors.Is(err, errLinked) {
+	if _, err := d.answerNote(t.Context(), meeting.Peer{ID: b}, p2p.Request{}); errors.Is(err, errLinked) {
 		t.Error("refused without a link")
 	}
 }
@@ -258,6 +258,16 @@ func TestAServerListensWhileANodeIsMissing(t *testing.T) {
 		listens("this end dials", false)
 		set(state{section: on})
 		listens("no link again", true)
+		set(state{section: on, up: b})
+		listens("linked again", false)
+		withPlace := on
+		withPlace.Places = []netmap.Place{{Node: netmap.NodeID{9}, Transport: p2p.Name, Credential: make([]byte, 32)}}
+		set(state{section: withPlace, up: b})
+		listens("a place is open", true)
+		set(state{section: on, up: b})
+		listens("the place is over", false)
+		set(state{section: on})
+		listens("missing once more", true)
 		cancel()
 		synctest.Wait()
 		if dialed.Load() > 0 {

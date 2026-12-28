@@ -22,11 +22,13 @@ type waitingRoom struct {
 	mu      sync.Mutex
 	section netmap.Section
 	kept    map[netmap.NodeID]join.Ask
+	// over has the places whose machine has come in as a node.
+	over    map[netmap.NodeID]bool
 	changed chan struct{}
 }
 
 func newWaitingRoom(self netmap.WireGuardKey) *waitingRoom {
-	return &waitingRoom{self: self, kept: make(map[netmap.NodeID]join.Ask), changed: make(chan struct{})}
+	return &waitingRoom{self: self, kept: make(map[netmap.NodeID]join.Ask), over: make(map[netmap.NodeID]bool), changed: make(chan struct{})}
 }
 
 // follow returns the places whose machines get another answer from now on.
@@ -35,13 +37,33 @@ func (w *waitingRoom) follow(s netmap.Section) []netmap.NodeID {
 	defer w.mu.Unlock()
 	var decided []netmap.NodeID
 	for _, old := range w.section.Places {
-		if now, ok := placeOf(&s, old.Node); !ok || now.Declined != old.Declined {
+		now, ok := placeOf(&s, old.Node)
+		if !ok {
+			delete(w.over, old.Node)
+		}
+		if !ok || now.Declined != old.Declined || peerOf(&s, old.Node) != nil && peerOf(&w.section, old.Node) == nil {
 			decided = append(decided, old.Node)
 		}
 	}
 	w.section = s
 	w.dropLocked()
 	return decided
+}
+
+// heardVersion ends the place of a node that runs a map of its own: it has its own
+// secret, and whoever else has the link gets no answer from now on.
+func (w *waitingRoom) heardVersion(id netmap.NodeID, version uint64) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if _, ok := placeOf(&w.section, id); ok && version > 0 {
+		w.over[id] = true
+	}
+}
+
+func (w *waitingRoom) isOver(pl transport.PeerLink) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return pl.Peer.Place && w.over[netmap.NodeID(pl.Peer.Node)]
 }
 
 func (w *waitingRoom) dropEnded() {
@@ -52,7 +74,7 @@ func (w *waitingRoom) dropEnded() {
 
 func (w *waitingRoom) dropLocked() {
 	for id := range w.kept {
-		if p, ok := placeOf(&w.section, id); !ok || p.Declined || !time.Now().Before(p.Until) {
+		if p, ok := placeOf(&w.section, id); !ok || peerOf(&w.section, id) != nil || p.Declined || !time.Now().Before(p.Until) {
 			delete(w.kept, id)
 			w.changedLocked()
 		}
@@ -72,8 +94,14 @@ func placeOf(s *netmap.Section, id netmap.NodeID) (netmap.Place, bool) {
 	return s.Places[i], true
 }
 
-// answer goes by the place's id alone, not by from.Place: a machine that has just
-// become a node may still be on its old connection.
+func peerOf(s *netmap.Section, id netmap.NodeID) *netmap.Peer {
+	i := slices.IndexFunc(s.Peers, func(p netmap.Peer) bool { return p.ID == id })
+	if i < 0 {
+		return nil
+	}
+	return &s.Peers[i]
+}
+
 func (w *waitingRoom) answer(from transport.Identity, body []byte) []byte {
 	ask, err := join.DecodeAsk(body)
 	if err != nil {
@@ -95,8 +123,10 @@ func (w *waitingRoom) answerTo(id netmap.NodeID, ask join.Ask) (join.Answer, boo
 	defer w.mu.Unlock()
 	p, ok := placeOf(&w.section, id)
 	switch {
-	case !ok:
-		return w.answerNodeLocked(id, ask)
+	case !ok || w.over[id]:
+		return join.Answer{}, false
+	case peerOf(&w.section, id) != nil:
+		return w.answerApprovedLocked(p, ask)
 	case p.Declined:
 		return join.Answer{Outcome: join.Declined}, true
 	case !time.Now().Before(p.Until):
@@ -113,19 +143,24 @@ func (w *waitingRoom) answerTo(id netmap.NodeID, ask join.Ask) (join.Answer, boo
 	return join.Answer{Outcome: join.Kept}, true
 }
 
-// answerNodeLocked: the place's machine is a node now, and connected with the
-// link's secret or its new one.
-func (w *waitingRoom) answerNodeLocked(id netmap.NodeID, ask join.Ask) (join.Answer, bool) {
+func (w *waitingRoom) answerApprovedLocked(place netmap.Place, ask join.Ask) (join.Answer, bool) {
 	s := &w.section
-	i := slices.IndexFunc(s.Peers, func(p netmap.Peer) bool { return p.ID == id })
-	if i < 0 {
-		return join.Answer{}, false
-	}
-	p := s.Peers[i]
+	p := peerOf(s, place.Node)
 	if join.MachineTag(p.WireGuardKey) != ask.Machine {
 		return join.Answer{Outcome: join.Used}, true
 	}
-	a := &join.Approval{Node: id, Server: s.Node.ID, ServerKey: w.self, ServerAddresses: []netip.Addr{s.Node.IPv4, s.Node.IPv6}}
+	i := slices.IndexFunc(s.Inbound, func(in netmap.InboundLink) bool { return in.Peer == p.ID && in.Transport == place.Transport })
+	if i < 0 {
+		return join.Answer{}, false
+	}
+	sealed, err := join.SealCredential(p.WireGuardKey, s.Inbound[i].Credential)
+	if err != nil {
+		return join.Answer{}, false
+	}
+	a := &join.Approval{
+		Node: p.ID, Server: s.Node.ID, ServerKey: w.self, ServerAddresses: []netip.Addr{s.Node.IPv4, s.Node.IPv6},
+		SealedCredential: sealed,
+	}
 	for _, addr := range p.Addresses {
 		if addr.Is4() {
 			a.IPv4 = netip.PrefixFrom(addr, s.Node.IPv4Network.Bits())
@@ -149,10 +184,21 @@ func (e *Engine) Waiting() (map[netmap.NodeID][join.SealedSize]byte, <-chan stru
 	return out, w.changed
 }
 
+// OpenPlaces are those where a machine may still ask, or hear what the admin said.
+func (e *Engine) OpenPlaces() []netmap.Place {
+	w := e.waiting
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if !w.section.Node.Ingress {
+		return nil
+	}
+	return slices.DeleteFunc(slices.Clone(w.section.Places), func(p netmap.Place) bool { return w.over[p.Node] || !time.Now().Before(p.Until) })
+}
+
 // AskToJoin takes ask to the link's server and stays connected until ctx ends.
 // onAnswer gets the answer on each new connection, on a goroutine that must not
 // be blocked: the server closes a connection whose answer has changed. After an
-// approval end ctx, and dial the server as any node does, with the link's secret.
+// approval end ctx, and dial the server as any node does, with the approval's secret.
 //
 // A secret the server doesn't know gets no answer at all, only a camouflage site
 // or silence; opts.OnLinks and its Log tell of connections.

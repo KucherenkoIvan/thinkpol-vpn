@@ -261,9 +261,8 @@ func hiddenStayHidden(recipients []Recipient) error {
 
 const hiddenRule = "a node that relays or lets traffic out with ingress off is linked only with nodes with ingress, relay or egress on"
 
-// placesAreNobodys: a place is on one node, and its id nobody's in the map: not
-// even another node may know it as a peer yet.
-func placesAreNobodys(recipients []Recipient) error {
+// placesOnce: a place is on one node.
+func placesOnce(recipients []Recipient) error {
 	places := make(map[NodeID]bool)
 	for i, r := range recipients {
 		for _, p := range r.Section.Places {
@@ -271,16 +270,6 @@ func placesAreNobodys(recipients []Recipient) error {
 				return fmt.Errorf("recipient %d: place %v is on another node too", i, p.Node)
 			}
 			places[p.Node] = true
-		}
-	}
-	for i, r := range recipients {
-		if places[r.Section.Node.ID] {
-			return fmt.Errorf("recipient %d: node %v is in the map and has a place", i, r.Section.Node.ID)
-		}
-		for _, p := range r.Section.Peers {
-			if places[p.ID] {
-				return fmt.Errorf("recipient %d: peer %v has only a place", i, p.ID)
-			}
 		}
 	}
 	return nil
@@ -304,7 +293,7 @@ func Build(signingKey ed25519.PrivateKey, c Contents) ([]byte, error) {
 	if err := hiddenStayHidden(c.Recipients); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrInvalidContents, err)
 	}
-	if err := placesAreNobodys(c.Recipients); err != nil {
+	if err := placesOnce(c.Recipients); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrInvalidContents, err)
 	}
 	if err := chainsEndAtExits(c.Recipients); err != nil {
