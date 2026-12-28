@@ -42,7 +42,7 @@ func (f *fabric) keepsItsLink(d time.Duration, during func()) {
 		at, of string
 		was    path.NeighborStatus
 	}{{"A", "B", a}, {"B", "A", b}} {
-		if s, _ := f.neighbor(end.at, end.of); !s.Up || !s.UpSince.Equal(end.was.UpSince) || len(s.Links) != 1 {
+		if s, _ := f.neighbor(end.at, end.of); s.State != path.Up || !s.UpSince.Equal(end.was.UpSince) || len(s.Links) != 1 {
 			f.t.Errorf("%s after %v: %+v, want the link of %v", end.at, d, s, end.was.UpSince)
 		}
 	}

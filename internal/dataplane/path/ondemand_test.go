@@ -2,7 +2,6 @@ package path_test
 
 import (
 	"context"
-	"fmt"
 	"slices"
 	"testing"
 	"testing/synctest"
@@ -179,67 +178,95 @@ func TestALinkOnDemandThatFailsIsLeftAlone(t *testing.T) {
 	})
 }
 
-// shows is what the status tells of A's link to B.
-func (p *pairOnDemand) shows() string {
-	n, _ := p.neighbor("A", "B")
-	switch {
-	case n.Up && !n.Suspended && !n.Dialing && !n.NeverUsed:
-		return "up"
-	case n.NeverUsed && !n.Up && !n.Suspended && !n.Dialing:
-		return "never used"
-	case n.Dialing && !n.Up && !n.NeverUsed:
-		return "dialing"
-	case n.Suspended && !n.Up && !n.NeverUsed:
-		return "suspended"
-	case n.LastFailure != "" && !n.Up && !n.NeverUsed:
-		return "failed"
-	}
-	return fmt.Sprintf("%+v", n)
-}
-
 func TestALinkSaysWhereItStands(t *testing.T) {
 	eachSemantics(t, func(t *testing.T, f *fabric) {
 		p := newPairOnDemand(t, f)
 		f.waitUp("A", "S")
-		want := func(when, state string) {
+		want := func(when string, state path.State) {
 			t.Helper()
 			synctest.Wait()
-			if got := p.shows(); got != state {
-				t.Fatalf("%s: %s, want %s", when, got, state)
+			if n, _ := p.neighbor("A", "B"); n.State != state {
+				t.Fatalf("%s: %+v, want %v", when, n, state)
 			}
 		}
 		speak := func() { p.a.send(t, p.toB, "hello") }
 		pass(time.Hour)
-		want("after the start", "never used")
+		want("after the start", path.NeverUsed)
 		f.node("A").Moved(false)
 		f.node("A").Moved(true)
 		f.waitUp("A", "S")
-		want("on another network", "never used")
+		want("on another network", path.NeverUsed)
 
 		f.silence("A", "B", true)
 		speak()
-		want("from the first packet on", "dialing")
+		want("from the first packet on", path.Connecting)
 		f.node("A").Moved(false)
-		synctest.Wait()
-		if n, _ := p.neighbor("A", "B"); n.Dialing || n.NeverUsed || n.Suspended {
-			t.Fatalf("without a network: %+v", n)
-		}
+		want("without a network", path.Down)
 		f.node("A").Moved(true)
-		want("with a network again", "dialing")
+		want("with a network again", path.Connecting)
 		f.silence("A", "B", false)
 		f.until("the link is up", p.linked)
-		want("answered", "up")
+		want("answered", path.Up)
 
 		pass(quietAfter)
 		f.until("the link is closed", func() bool { return !p.linked() })
-		want("with nothing to say", "suspended")
+		want("with nothing to say", path.Suspended)
 		pass(time.Hour)
-		want("an hour later", "suspended")
+		want("an hour later", path.Suspended)
+		f.node("A").TryPreferred(id("B"))
+		f.node("A").Update(f.node("A").table)
+		want("its transports picked", path.Suspended)
 		f.silence("A", "B", true)
 		speak()
-		want("woken", "dialing")
+		want("woken", path.Connecting)
+		f.node("A").Moved(false)
+		want("woken without a network", path.Suspended)
+		f.node("A").Moved(true)
+		want("woken with a network again", path.Connecting)
 		pass(2 * path.DefaultDialTimeout)
-		want("unanswered", "failed")
+		want("unanswered", path.Down)
+	})
+}
+
+func TestNoLinkIsConnectingWithoutADial(t *testing.T) {
+	eachSemantics(t, func(t *testing.T, f *fabric) {
+		f.opts.RedialInterval = time.Hour
+		f.add("A", "B")
+		f.dial("A", "B")
+		f.route("A", "B", "B")
+		n := f.node("A")
+		want := func(when string, state path.State) {
+			t.Helper()
+			synctest.Wait()
+			if s, _ := f.neighbor("A", "B"); s.State != state || s.Dialed != (len(n.table.Links) > 0) {
+				t.Fatalf("%s: %+v, want %v", when, s, state)
+			}
+		}
+		links := n.table.Links
+		n.table.Links = nil
+		n.Update(n.table)
+		want("no longer dialed", path.Down)
+		f.silence("A", "B", true)
+		n.Moved(false)
+		n.table.Links = links
+		n.Update(n.table)
+		want("started without a network", path.Down)
+		n.Moved(true)
+		want("with a network", path.Connecting)
+		n.Moved(true)
+		want("on another network, with the next dial an hour away", path.Down)
+		secret := n.table.Links[0].Endpoints[0].Config.Credential
+		for i := range 20 {
+			l := n.table.Links[0]
+			l.Endpoints = slices.Clone(l.Endpoints)
+			l.Endpoints[0].Config.Credential = append(slices.Clone(secret), byte(i))
+			n.table.Links = []path.Link{l}
+			n.Update(n.table)
+			want("given up for a new endpoint", path.Connecting)
+		}
+		n.table.Links = nil
+		n.Update(n.table)
+		want("no longer dialed while it was", path.Down)
 	})
 }
 
@@ -252,8 +279,8 @@ func TestALinkThatFailedIsNotNew(t *testing.T) {
 			p.a.send(t, p.toB, "hello")
 			pass(path.DefaultDialTimeout + time.Second)
 			during(time.Minute, func() {
-				if got := p.shows(); got != "failed" {
-					t.Fatalf("after its first dial failed: %s", got)
+				if n, _ := p.neighbor("A", "B"); n.State != path.Down || n.LastFailure == "" || n.DownSince.IsZero() {
+					t.Fatalf("after its first dial failed: %+v", n)
 				}
 			})
 		}
@@ -265,8 +292,8 @@ func TestALinkThatFailedIsNotNew(t *testing.T) {
 		b.Endpoints[0].Address = "elsewhere"
 		n.Update(n.table)
 		synctest.Wait()
-		if got := p.shows(); got != "never used" {
-			t.Fatalf("at a new endpoint: %s", got)
+		if n, _ := p.neighbor("A", "B"); n.State != path.NeverUsed {
+			t.Fatalf("at a new endpoint: %+v", n)
 		}
 	})
 }
@@ -279,21 +306,21 @@ func TestAPickedEndpointIsDialedAfresh(t *testing.T) {
 		p.silent(true)
 		p.p.send(t, p.toX, "hello")
 		during(time.Minute, func() {
-			if s, _ := p.neighbor("P", "S1"); s.Dialing {
+			if s, _ := p.neighbor("P", "S1"); s.State == path.Connecting {
 				t.Fatalf("a broken link: %+v", s)
 			}
 		})
-		if s, _ := p.neighbor("P", "S1"); s.Up || s.LastFailure == "" {
+		if s, _ := p.neighbor("P", "S1"); s.State != path.Down || s.LastFailure == "" {
 			t.Fatalf("dead: %+v", s)
 		}
 		n.TryPreferred(id("S1"))
 		n.Update(n.table)
 		synctest.Wait()
-		if s, _ := p.neighbor("P", "S1"); !s.Dialing {
+		if s, _ := p.neighbor("P", "S1"); s.State != path.Connecting {
 			t.Fatalf("just picked: %+v", s)
 		}
 		pass(path.DefaultDialTimeout + step)
-		if s, _ := p.neighbor("P", "S1"); s.Dialing || s.NeverUsed || s.Up {
+		if s, _ := p.neighbor("P", "S1"); s.State != path.Down {
 			t.Fatalf("no answer to the pick: %+v", s)
 		}
 	})

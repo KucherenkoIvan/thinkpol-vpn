@@ -20,7 +20,7 @@ func suspended(n int) statusCheck {
 		got := 0
 		if st.DataPlane != nil {
 			for _, nb := range st.DataPlane.Neighbors {
-				if nb.Suspended && !nb.Up {
+				if nb.State == "suspended" {
 					got++
 				}
 			}

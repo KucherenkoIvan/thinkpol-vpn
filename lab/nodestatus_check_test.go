@@ -38,7 +38,7 @@ func TestStatusChecksFailWithoutTheirFact(t *testing.T) {
 		Health: &localapiv1.Health{Level: localapiv1.HealthLevel_HEALTH_LEVEL_DOWN, Problems: []string{"no_link_up", "dns_not_protected"}},
 		DataPlane: &localapiv1.DataPlane{
 			Mtu: 1380, Ipv6Off: "mtu_below_1280", Interface: "thinkpol0",
-			Neighbors: []*localapiv1.Neighbor{{NodeId: "431756c42f1667bf", Up: true}},
+			Neighbors: []*localapiv1.Neighbor{{NodeId: "431756c42f1667bf", State: localapiv1.NeighborState_NEIGHBOR_STATE_UP}},
 			Counters:  map[string]uint64{"route_table.routes": 12, "router.no_route": 1 << 40},
 		},
 		LastRunCrashed: true,
@@ -110,7 +110,9 @@ func TestStatusChecksFailWithoutTheirFact(t *testing.T) {
 			func(s *localapiv1.Status) { s.DataPlane.Ipv6, s.DataPlane.Ipv6Off = true, "" },
 		}},
 		{"a link up", device, linkUp, []func(*localapiv1.Status){
-			func(s *localapiv1.Status) { s.DataPlane.Neighbors[0].Up = false },
+			func(s *localapiv1.Status) {
+				s.DataPlane.Neighbors[0].State = localapiv1.NeighborState_NEIGHBOR_STATE_DOWN
+			},
 			func(s *localapiv1.Status) { s.DataPlane.Neighbors = nil },
 		}},
 		{"the data plane", device, dataPlaneUp, []func(*localapiv1.Status){

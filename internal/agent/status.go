@@ -369,7 +369,7 @@ func sleepers(s netmap.Section) (out []path.NodeID) {
 
 func withoutAsleep(neighbors []path.NeighborStatus, sleepers []path.NodeID) []path.NeighborStatus {
 	return slices.DeleteFunc(slices.Clone(neighbors), func(n path.NeighborStatus) bool {
-		return !n.Up && slices.Contains(sleepers, n.Node)
+		return n.State != path.Up && slices.Contains(sleepers, n.Node)
 	})
 }
 
@@ -395,7 +395,7 @@ func entryNodes(s netmap.Section, choices domain.TransportChoices) []EntryNodeSt
 
 // Reach counts a device's entry nodes, the nodes it links to itself that never sleep.
 type Reach struct {
-	// Up counts those that wait for a packet too. One that is dialed for the first time is in neither.
+	// Up counts all but those that are down: a packet brings up one at rest.
 	Up, Total int
 	// Via names the entry node that carries the background traffic now: the first
 	// hop of the exit node that takes it, by id where the map names none. Empty before the first
@@ -413,11 +413,11 @@ func (s Status) Reach() *Reach {
 	r := &Reach{}
 	names := map[netmap.NodeID]string{}
 	for _, n := range s.DataPlane.Neighbors {
-		if slices.Contains(s.sleepers, n.Node) || n.Dialing && !n.Suspended {
+		if slices.Contains(s.sleepers, n.Node) {
 			continue
 		}
 		r.Total++
-		if n.Up || n.Suspended || n.NeverUsed {
+		if n.State != path.Down {
 			r.Up++
 		}
 	}
@@ -685,19 +685,17 @@ func (s Status) dataPlaneProblems(add func(HealthLevel, Problem)) {
 	if dp.LastApplyError != "" {
 		add(HealthDegraded, ProblemApplyFailed)
 	}
-	up, down, first := 0, 0, 0
+	up, down := 0, 0
 	for _, n := range dp.Neighbors {
 		switch {
-		case n.Up || n.Suspended || n.NeverUsed:
+		case n.State != path.Down:
 			up++
-		case n.Dialing:
-			first++
 		case !slices.Contains(s.spare, netmap.NodeID(n.Node)):
 			down++
 		}
 	}
 	switch {
-	case up == 0 && (len(dp.Neighbors) > first || s.NoEndpoint):
+	case up == 0 && (len(dp.Neighbors) > 0 || s.NoEndpoint):
 		add(HealthDown, ProblemNoLinkUp)
 	case down > 0:
 		add(HealthDegraded, ProblemNeighborDown)

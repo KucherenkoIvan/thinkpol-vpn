@@ -66,7 +66,7 @@ func (d *deviceNode) carries(t *testing.T, transport string) {
 	soon(t, func() bool {
 		for _, n := range neighborsOf(d.node.Status()) {
 			for _, l := range n.Links {
-				if n.Up && l.Active && l.Transport == transport {
+				if n.State == path.Up && l.Active && l.Transport == transport {
 					return true
 				}
 			}
@@ -135,7 +135,7 @@ func TestOnlyThePickedTransportsAreTried(t *testing.T) {
 		for range 10 {
 			<-first.dials
 		}
-		if slices.ContainsFunc(neighborsOf(b.node.Status()), func(n path.NeighborStatus) bool { return n.Up }) {
+		if slices.ContainsFunc(neighborsOf(b.node.Status()), func(n path.NeighborStatus) bool { return n.State == path.Up }) {
 			t.Errorf("a link that wasn't picked is up: %+v", neighborsOf(b.node.Status()))
 		}
 

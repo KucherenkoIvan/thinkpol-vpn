@@ -131,7 +131,6 @@ func (d *dialLoop) dialNow() <-chan struct{} {
 }
 
 func (d *dialLoop) dialEnded() {
-	d.dialing.Store(false)
 	d.hurryMu.Lock()
 	defer d.hurryMu.Unlock()
 	d.triedLocked()

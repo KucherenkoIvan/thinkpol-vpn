@@ -185,25 +185,28 @@ func writePeers(line func(string, ...any), ps []*localapiv1.Peer, name func(id s
 	}
 }
 
+// linkSays has the words of the desktop and the phone app.
+var linkSays = map[localapiv1.NeighborState]string{
+	localapiv1.NeighborState_NEIGHBOR_STATE_CONNECTING: "connecting…",
+	localapiv1.NeighborState_NEIGHBOR_STATE_NEVER_USED: "not used yet",
+	localapiv1.NeighborState_NEIGHBOR_STATE_SUSPENDED:  "at rest",
+	localapiv1.NeighborState_NEIGHBOR_STATE_DOWN:       "no answer",
+}
+
 func writeLinks(line func(string, ...any), ns []*localapiv1.Neighbor, name func(id string) string) {
 	if len(ns) == 0 {
 		return
 	}
 	line("links:")
 	for _, n := range ns {
-		state := "down"
-		if n.GetUp() {
+		up := n.GetState() == localapiv1.NeighborState_NEIGHBOR_STATE_UP
+		state := linkSays[n.GetState()]
+		if up {
 			state = "up " + round(n.GetUpFor().AsDuration()).String()
-		} else if n.GetDialing() {
-			state = "connecting"
-		} else if n.GetNeverUsed() {
-			state = "not used yet"
-		} else if n.GetSuspended() {
-			state = "suspended"
 		}
 		var links []string
 		for _, l := range n.GetLinks() {
-			links = append(links, linkText(l, n.GetUp()))
+			links = append(links, linkText(l, up))
 		}
 		line("  %s\t%s\trtt %s\t%s", name(n.GetNodeId()), state, rtt(n.GetRtt()), strings.Join(links, ", "))
 	}

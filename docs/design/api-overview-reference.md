@@ -299,10 +299,7 @@ Other lines appear when they apply:
     "neighbors": [
       {
         "node_id": "431756c42f1667bf",
-        "up": true,
-        "suspended": false,
-        "dialing": false,
-        "never_used": false,
+        "state": "up",
         "up_for": "3.200s",
         "rtt": "0.027600s",
         "dialed": true,

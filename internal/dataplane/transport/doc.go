@@ -25,6 +25,11 @@
 // datagram link whose peer went away simply stops delivering, and the path
 // layer above notices and redials.
 //
+// The path layer also closes links that work, once nobody has anything to say: at
+// either end that is no failure. The next packet dials anew and waits for that dial, so a
+// dial is an everyday thing that a user waits for (package path, "The state of a neighbor"
+// and "Suspended links").
+//
 // A link judges itself too: Health is its transport's verdict ([Health]:
 // healthy, degraded or down, with a short reason such as "loss"), which
 // the path layer pulls only on the links it dialed and acts on, never on
@@ -87,6 +92,9 @@
 // Accept may return a link that is already closed. Closing a listener closes every link
 // it accepted; a dialer's link either carries on with a listener restarted
 // at the same endpoint or closes, so the layer above redials.
+//
+// A credential dials for the first time, after a failure and after every suspended link
+// alike; nothing tells the listener which.
 //
 // A peer can have two links in the table, its credential and the one before,
 // which the table drops at its end ([PeerLink].Until, [PeerTable.DropExpired]);

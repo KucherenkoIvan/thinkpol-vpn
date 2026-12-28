@@ -161,7 +161,7 @@ func hasMTU(t *testing.T, nd *node, mtu int, ipv6 bool) {
 
 func (nd *node) linkUp(to *node) bool {
 	return slices.ContainsFunc(nd.engine.Status().Neighbors, func(n path.NeighborStatus) bool {
-		return n.Node == path.NodeID(to.id) && n.Up
+		return n.Node == path.NodeID(to.id) && n.State == path.Up
 	})
 }
 

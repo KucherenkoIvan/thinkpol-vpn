@@ -50,7 +50,7 @@ func TestARefreshShowsThatAServerAtRestIsDead(t *testing.T) {
 			t.Errorf("it took %v", took)
 		}
 		for _, s := range servers {
-			if n, _ := p.neighbor("P", s); n.Up || n.Suspended || n.LastFailure != path.FailureNoAnswer {
+			if n, _ := p.neighbor("P", s); n.State != path.Down || n.LastFailure != path.FailureNoAnswer {
 				t.Errorf("%s: %+v, want it down", s, n)
 			}
 		}

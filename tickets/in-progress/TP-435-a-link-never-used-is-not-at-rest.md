@@ -17,13 +17,14 @@ The window says "at rest", with the green dot, only of a link that was up and ha
 
 ## Decisions
 - Reported by the owner on 2026-12-29: a link that hasn't started yet reads as suspended before it gets to connect.
-- The status tells four things apart when a link isn't up: at rest (it was up), being dialed now, never used, and failed. The first is as today, and so is the last.
+- **The core keeps the state** (Owner, 2026-12-29). The links and their dial loops report each change, and the core keeps one state per neighbor: up, connecting, never used, at rest, down. Health, `Reach`, telemetry and the local API read that one; the local API has it as one enum in place of `up` and `suspended`. Both apps and `tpol status` only put it into words, the same ones, and work nothing out themselves.
+- **The documented life of a link says so too** (Owner, 2026-12-29: "Suspend logic also changed the documented transport lifecycle."). Written once, in `internal/dataplane/path/doc.go`, "The state of a neighbor"; the transport contract, the plugin contract and the guide for authors agree with it.
 - When links are dialed doesn't change: a direct link still waits for its first traffic (`internal/dataplane/path/doc.go`, "Suspended links").
-- Neither a link never used nor one being dialed for the first time is a problem to health, as today.
+- Neither a link never used nor one being dialed for the first time is a problem to health, as today. Health and `Reach` count both as they count one at rest, so that a link that wakes is no news. A server's record leaves out a link never used, for which it has no word, and tells one being dialed as suspended.
 - In both apps: "connecting…" for one being dialed and "not used yet" for one never used, both with a grey dot.
 
 ## Done when
-In a test on the fake clock, a direct link reads as never used after the start, as being dialed from its first packet on, then up, then at rest, then as being dialed again; one whose first dial fails reads as failed. Both apps show each of these.
+In a test on the fake clock, a direct link reads as never used after the start, as being dialed from its first packet on, then up, then at rest, then as being dialed again; one whose first dial fails reads as failed. Both apps and `tpol status` show each of these. The transport contract, the plugin contract and the guide say when a link is closed and dialed again.
 
 ## Log
 - 2026-12-29 created in backlog

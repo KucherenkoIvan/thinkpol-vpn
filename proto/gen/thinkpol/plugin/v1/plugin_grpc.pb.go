@@ -47,6 +47,13 @@ type TransportServiceClient interface {
 	// Its code means something in one case: UNAUTHENTICATED before a dialed link is open
 	// says that the far end answered, and doesn't know the credential. A machine that joins
 	// a space gives up after three of those in a row. Any other failure is tried again.
+	//
+	// A call can end though nothing is wrong. The machine that dialed may close a link once
+	// nobody has sent anything for a few minutes, on a phone at rest for some seconds, and the
+	// call for it ends on both machines. The next packet opens a new link: a new call, with
+	// the same credential, at any time and many times a day. The user's first packets wait for
+	// it, and are lost after a few seconds. So be quick to open a link, and keep nothing in it
+	// that the next one needs.
 	Link(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[LinkRequest, LinkResponse], error)
 }
 
@@ -110,6 +117,13 @@ type TransportServiceServer interface {
 	// Its code means something in one case: UNAUTHENTICATED before a dialed link is open
 	// says that the far end answered, and doesn't know the credential. A machine that joins
 	// a space gives up after three of those in a row. Any other failure is tried again.
+	//
+	// A call can end though nothing is wrong. The machine that dialed may close a link once
+	// nobody has sent anything for a few minutes, on a phone at rest for some seconds, and the
+	// call for it ends on both machines. The next packet opens a new link: a new call, with
+	// the same credential, at any time and many times a day. The user's first packets wait for
+	// it, and are lost after a few seconds. So be quick to open a link, and keep nothing in it
+	// that the next one needs.
 	Link(grpc.BidiStreamingServer[LinkRequest, LinkResponse]) error
 	mustEmbedUnimplementedTransportServiceServer()
 }

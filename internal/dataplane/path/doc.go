@@ -10,7 +10,8 @@
 //
 // Relays, chains and device-to-device traffic are one mechanism: packets
 // are routed by destination node id. A [Node] is one node's path layer. It
-// keeps a link to every adjacent node its [Table] says to dial and takes
+// dials the adjacent nodes its [Table] says to, some only while there is something
+// to say ("The state of a neighbor"), and takes
 // the links adjacent nodes open to it ([Node.Serve]). Each WireGuard
 // message travels in a packet frame with a header of [HeaderSize] bytes:
 // destination node id, source node id, a hop limit, and the link's seq
@@ -257,14 +258,8 @@
 // ([LinkOptions]), 0 by default.
 //
 // A link never answered probes every 2 s, whatever else it writes, and
-// closes after [Options.DialTimeout] (6 s by default) and the wakeup limit. [Node.Neighbors]
-// lists a dialed node that never gave a link as down once a dial attempt
-// has failed (as with no route) or as long has passed since the dial
-// started, whichever comes first, so a dial that
-// never succeeds reads like a link that died; until then a first dial reads as
-// one ([NeighborStatus].Dialing). The deadline counts from the
-// latest dial start: a map change of the node's endpoints restarts the
-// dial, and the clock. A probe's token counts the link's probes,
+// closes after [Options.DialTimeout] (6 s by default) and the wakeup limit.
+// A probe's token counts the link's probes,
 // and a reply counts by its token only if it answers a probe still
 // awaited. Its round trip is an
 // upper bound: a transport that shapes may hold each probe and each reply
@@ -325,6 +320,29 @@
 // not the order changes, but there the new loop takes over the link and tries
 // the earlier endpoints at once. A link whose endpoint is no longer listed closes.
 //
+// # The state of a neighbor
+//
+// The links to a neighbor and the loop that dials it report each change, and the node
+// keeps what it comes to as one [State], which [Node.Neighbors] hands out:
+//
+//	state       what is so                              what ends it
+//	NeverUsed   a link on demand, and no traffic yet    traffic, or a refresh: Connecting
+//	Connecting  the first dial, or the first one after  an answer: Up
+//	            a suspension                            a failure: Down
+//	                                                    given up, as the network went:
+//	                                                    Suspended if it was, or Down
+//	Up          a link was answered                     no traffic: Suspended
+//	                                                    the last link closed: Down
+//	Suspended   closed for want of traffic              traffic, or a refresh: Connecting
+//	Down        a link or a dial failed; it is dialed   an answer: Up
+//	            again and again, or at the next traffic
+//
+// A link that comes up, from either end, ends every other state. New endpoints in the map,
+// or transports picked by hand, start a neighbor without a link over, at NeverUsed or
+// Connecting, but a link on demand that is quiet stays Suspended or Down. The end that only
+// accepts knows Up, Suspended and Down. What sends packets goes by the links
+// themselves, never by the state.
+//
 // # Suspended links
 //
 // A link that suspends ([Link.Suspends]) is there only while there is something to say:
@@ -356,9 +374,8 @@
 // A machine that slept with a link open finds the wall clock ahead of the monotonic one.
 // It closes such links and ends their sessions, and the next packet dials at once.
 //
-// Suspended is no failure: no redial, no other hop, and the status of both ends says so
-// ([NeighborStatus].Suspended) until a dial fails. A link on demand that nothing was said on
-// yet isn't suspended but never used ([NeighborStatus].NeverUsed). The accepting end can't open the link,
+// Suspended is no failure: no redial, no other hop, no cooldown for the endpoint, and both
+// ends say so. The accepting end can't open the link,
 // so nothing reaches the machine until it speaks.
 //
 // # A refresh

@@ -110,36 +110,37 @@ func (p *report) telemetry(figures bool) (telemetry.Record, netmap.NodePublicKey
 	slices.Sort(r.Problems)
 	r.Problems = slices.Compact(r.Problems)
 	if st.DataPlane != nil {
-		for _, n := range st.DataPlane.Neighbors {
-			if l, ok := linkTelemetry(n, figures); ok {
-				r.Links = append(r.Links, l)
-			}
-		}
+		r.Links = linksTelemetry(st.DataPlane.Neighbors, figures)
 	}
 	return r, section.TelemetryKey
 }
 
-// linkTelemetry: ok is false before the end of a link's first dial, with nothing to tell.
-func linkTelemetry(n path.NeighborStatus, figures bool) (l telemetry.Link, ok bool) {
-	if n.NeverUsed || n.Dialing && !n.Suspended {
-		return l, false
+func linksTelemetry(neighbors []path.NeighborStatus, figures bool) (out []telemetry.Link) {
+	for _, n := range neighbors {
+		if n.State != path.NeverUsed { // a record has no word for it
+			out = append(out, linkTelemetry(n, figures))
+		}
 	}
-	l = telemetry.Link{Neighbor: netmap.NodeID(n.Node), State: telemetry.Down, Since: n.DownSince, LastFailure: string(n.LastFailure)}
-	switch {
-	case n.Up:
+	return out
+}
+
+func linkTelemetry(n path.NeighborStatus, figures bool) telemetry.Link {
+	l := telemetry.Link{Neighbor: netmap.NodeID(n.Node), State: telemetry.Down, Since: n.DownSince, LastFailure: string(n.LastFailure)}
+	switch n.State {
+	case path.Up:
 		l.State, l.Since = telemetry.Up, n.UpSince
-	case n.Suspended:
+	case path.Suspended, path.Connecting: // so a link that wakes is no change
 		l.State, l.Since = telemetry.Suspended, time.Time{}
 	}
 	i := slices.IndexFunc(n.Links, func(l path.LinkStatus) bool { return l.Active })
 	if i < 0 {
-		return l, true
+		return l
 	}
 	l.Transport = n.Links[i].Transport
 	if figures {
 		l.Figures = &telemetry.Figures{RoundTrip: n.Links[i].RTT, BytesIn: n.Links[i].BytesIn, BytesOut: n.Links[i].BytesOut}
 	}
-	return l, true
+	return l
 }
 
 // tellWorker keeps the worker of the node owner's space told of what only the supervisor

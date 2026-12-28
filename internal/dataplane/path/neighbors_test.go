@@ -63,7 +63,7 @@ func wantDownNoLinks(t *testing.T, f *fabric) {
 	switch {
 	case !ok:
 		t.Fatal("B, dialed with no link, isn't listed")
-	case s.Up || !s.Dialed || len(s.Links) != 0:
+	case s.State != path.Down || !s.Dialed || len(s.Links) != 0:
 		t.Fatalf("B = %+v, want dialed, down, no links", s)
 	}
 }
@@ -106,14 +106,11 @@ func TestNeighborsListAnUnansweredDialPastTheDialTimeout(t *testing.T) {
 		a := dialB(f, unanswered{f: f, open: open})
 
 		pass(path.DefaultDialTimeout - step)
-		if s, _ := f.neighbor("A", "B"); !s.Dialing {
+		if s, _ := f.neighbor("A", "B"); s.State != path.Connecting {
 			t.Fatalf("before the dial timeout: %+v", s)
 		}
 		pass(step)
 		wantDownNoLinks(t, f)
-		if s, _ := f.neighbor("A", "B"); s.Dialing {
-			t.Fatalf("after a dial failed: %+v", s)
-		}
 
 		close(open)
 		waitUpOnce(t, f, a)
@@ -158,7 +155,7 @@ func TestANeighborsUpSinceIsWhenItCameUp(t *testing.T) {
 		}
 		pass(3 * time.Second)
 		later, ok := f.neighbor("A", "B")
-		if !ok || !later.Up || !later.UpSince.Equal(first.UpSince) || later.UpFor < first.UpFor+3*time.Second {
+		if !ok || later.State != path.Up || !later.UpSince.Equal(first.UpSince) || later.UpFor < first.UpFor+3*time.Second {
 			t.Fatalf("3 s later: %+v, want up since %v", later, first.UpSince)
 		}
 	})

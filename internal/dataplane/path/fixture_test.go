@@ -269,7 +269,7 @@ func (f *fabric) neighbor(at, of string) (path.NeighborStatus, bool) {
 
 func (f *fabric) isUp(at, of string) bool {
 	s, ok := f.neighbor(at, of)
-	return ok && s.Up
+	return ok && s.State == path.Up
 }
 
 func (f *fabric) waitUp(at, of string) {
