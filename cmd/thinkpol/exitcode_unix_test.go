@@ -144,6 +144,8 @@ func TestEveryCommandExitsBySysexits(t *testing.T) {
 			{err: fmt.Errorf("%w: laying out failed", domain.ErrSplitTunnelNotEnforced), code: "split_tunnel_not_enforced"}}},
 		{path: []string{"quit"}, partials: []partial{serverMode, notEnforced(domain.KillSwitchRemoveFailed, removeFailed),
 			{err: &domain.HostNotRestoredError{Left: []string{"dns"}}, code: "host_not_restored"}}},
+		{path: []string{"leave"}, values: []string{"-yes"}, partials: []partial{serverMode, notEnforced(domain.KillSwitchRemoveFailed, removeFailed),
+			{err: domain.ErrFilesElsewhere, code: "files_elsewhere"}}},
 		{path: []string{"join"}},
 		{path: []string{"join"}, values: []string{agenttest.Link(t)}, inNoSpace: true, partials: []partial{serverMode, {err: domain.ErrAlreadyInSpace, code: "already_in_space"}, {err: domain.ErrConfigDiffers, code: "config_differs"}}},
 		{path: []string{"kill-switch"}, values: []string{"on"}, partials: []partial{serverMode, notEnforced(domain.KillSwitchApplyFailed, applyFailed)}},

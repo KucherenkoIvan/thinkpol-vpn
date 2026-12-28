@@ -273,7 +273,7 @@ func TestAnAnswerComesOnceEverythingFollowed(t *testing.T) {
 	}{
 		"a disconnect":    {(*device).disconnects, domain.ConnectionStopped},
 		"a quit":          {func(d *device, ctx context.Context) error { return d.Quit(ctx) }, domain.ConnectionStopped},
-		"leaving":         {func(d *device, ctx context.Context) error { return d.DeviceCommands.Leave(ctx) }, domain.ConnectionStopped},
+		"leaving":         {func(d *device, ctx context.Context) error { return d.Leave(ctx) }, domain.ConnectionStopped},
 		"another mode":    {func(d *device, ctx context.Context) error { return d.SetMode(ctx, domain.ModeLAN) }, domain.ConnectionRunning},
 		"a split tunnel":  {func(d *device, ctx context.Context) error { return d.SetSplitTunnel(ctx, "off") }, domain.ConnectionRunning},
 		"an entry node":   {func(d *device, ctx context.Context) error { return d.SetTransports(ctx, first, off) }, domain.ConnectionRunning},
@@ -461,14 +461,14 @@ func TestAQuitOpensTheKillSwitchFirst(t *testing.T) {
 func TestAMachineThatCantLeaveStays(t *testing.T) {
 	d := newDevice(t, true)
 	d.leaveErr = errors.New("a disk that is read-only")
-	if err := d.DeviceCommands.Leave(t.Context()); !errors.Is(err, d.leaveErr) || d.Conn.HasQuit() || d.up {
+	if err := d.Leave(t.Context()); !errors.Is(err, d.leaveErr) || d.Conn.HasQuit() || d.up {
 		t.Fatalf("%v, ended %v, the tunnel up %v", err, d.Conn.HasQuit(), d.up)
 	}
 	if err := d.Connect(t.Context()); err != nil || !d.up {
 		t.Fatalf("connecting again: %v", err)
 	}
 	d.leaveErr = nil
-	if err := d.DeviceCommands.Leave(t.Context()); err != nil || !d.Conn.HasLeft() {
+	if err := d.Leave(t.Context()); err != nil || !d.Conn.HasLeft() {
 		t.Errorf("%v, left %v", err, d.Conn.HasLeft())
 	}
 }
@@ -480,7 +480,7 @@ func TestAServiceWithFilesElsewhereCantLeave(t *testing.T) {
 		t.Fatal(err)
 	}
 	d.Space = nil
-	if err := d.DeviceCommands.Leave(t.Context()); !errors.Is(err, domain.ErrFilesElsewhere) || !d.up || !d.heldOn {
+	if err := d.Leave(t.Context()); !errors.Is(err, domain.ErrFilesElsewhere) || !d.up || !d.heldOn {
 		t.Errorf("%v, the tunnel up %v, the kill switch on %v", err, d.up, d.heldOn)
 	}
 }

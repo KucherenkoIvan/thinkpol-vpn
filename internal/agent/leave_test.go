@@ -6,9 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sync"
 	"testing"
-
-	"github.com/KucherenkoIvan/go-kernel/app"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/blobs"
@@ -27,12 +26,20 @@ func TestAMachineLeavesAndJoinsAnotherSpace(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		done := make(chan error, 1)
-		go func() { done <- app.RunWith(t.Context(), app.Options{}, adapters...) }()
+		ctx, stop := context.WithCancelCause(t.Context())
+		var node sync.WaitGroup
+		for _, a := range adapters {
+			node.Go(func() {
+				if err := errors.Join(a.Run(ctx), a.Close(context.Background())); err != nil {
+					stop(err)
+				}
+			})
+		}
 		if err := errors.Join(n.SetKillSwitch(t.Context(), true), n.SetAllowLocalNetwork(t.Context(), true), n.Leave(t.Context())); err != nil {
 			t.Fatal(err)
 		}
-		if err := <-done; !errors.Is(err, ErrLeft) {
+		node.Wait()
+		if err := context.Cause(ctx); !errors.Is(err, ErrLeft) {
 			t.Fatalf("ended with %v", err)
 		}
 
