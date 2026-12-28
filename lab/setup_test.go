@@ -207,6 +207,7 @@ func TestAMachineIsSetUpOverSSH(t *testing.T) {
 	do("set-up", "")
 	m = see("it set up", func(m adminMachine) bool { return m.Card == "ready" })
 	app.do(t, map[string]string{"do": "pull", "layer": "network", "on": m.Node, "to": named(lab.Server1)})
+	app.see(t, 2*time.Minute, "that the map before is everywhere", func(v adminView) bool { return !v.Publishing })
 	app.do(t, map[string]string{"do": "publish"})
 	if m := see("an end of its first map", brought); m.Card != "" {
 		t.Fatalf("%+v", m)
