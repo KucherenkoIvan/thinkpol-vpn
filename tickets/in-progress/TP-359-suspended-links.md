@@ -33,6 +33,9 @@ After this, such a link is **suspended**: it says goodbye and closes, nobody loo
 - **A machine whose links are suspended can't be reached** until it sends something. It learns of a new map then, too.
 - **An answer that comes after more than 3 minutes of silence** (a slow report, a long poll, a message pushed over a connection of the app's own) waits until the machine sends something; an app that only listens doesn't get it before.
 - Test dials while suspended: each is one more handshake for a censor to count, and its answer is old by the time it is needed.
+- **Within `link_redial_interval_ms` a suspended link stays away,** as any link does whose endpoints all had their dial: the setting caps the dials, whoever asks for one.
+- **A packet that comes in the very moment** in which the member picks a transport or changes `suspend_idle_links` may not wake the link: the next one does, WireGuard's own after 5 s. So may one in the nanoseconds in which the node notices that the machine slept, and a handshake that ends just as the session does.
+- Lists that a new set of settings or a new map asks for are fetched once at once, which opens a suspended link; only the tries after that wait for one.
 - Replacing a busy link after a maximum age. Cover records: TP-237.
 
 ## Done when
@@ -48,3 +51,15 @@ After this, such a link is **suspended**: it says goodbye and closes, nobody loo
 - 2026-12-24 created in later, at the owner's request
 - 2026-12-28 later → backlog: the owner's go, with the Android client; rewritten
 - 2026-12-28 backlog → in-progress — owner: agent-suspended, branch: tp-359-suspended-links; the orchestrator's numbers: 3 minutes awake and 16 s at rest instead of 75 s and 10 s
+- 2026-12-28 the orchestrator's three questions:
+  - The wall clock set back changes nothing: only a jump forward counts as sleep, each way has its test.
+  - Set forward, it costs a busy link one ordinary dial. The packets after it wait for the new link; only what was in flight is lost (`TestAClockSetForwardStopsABusyLinkForADial`).
+  - `endSession` can't be waited for by a `Send`: it runs on a dial loop's goroutine, which holds no lock of the path layer then, and `Send` takes neither the device's lock nor waits for a dial loop. Both reviewers followed every lock, with a Configure and a Close at the same time: no deadlock.
+- 2026-12-28 reviewed once by two reviewers, findings answered. Fixed:
+  - A packet sent in the instant in which its link was suspended after all, and wasn't, was dropped: `Send` looked at the link twice. It looks once now. No test reaches it; with the instant made longer by hand the old code loses the packet and the new one doesn't.
+  - A suspension didn't end the count of failed dials before it, so the first dials after a wake-up came slower than they should; and it went past `link_redial_interval_ms`.
+  - The admin app called a suspended link down, with an alarm. An entry of the spec with `by_egress_interface` and `suspend` but no transports would have lost the first with the second: refused.
+  - A link by p2p in use was suspended at once when the map stopped saying that it stays open.
+  - A link closed because the machine slept could be taken back by its suspension in the same instant.
+  - One word for two things: `waitingRoom` and `asks` got other names in `path`.
+- 2026-12-28 findings not followed: `Rest` has no caller yet (TP-414 brings it); "idle" on the page is of the time without traffic, not of the link; a node that relays doesn't see relayed traffic as use, but the builder lets no path go through a relay without ingress, and one with it keeps its links; the engine looks each link up again to say whether it suspends, which costs less than carrying the setting through the three callers of `PathConfigFrom`
