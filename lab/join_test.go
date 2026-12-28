@@ -220,9 +220,7 @@ func (j *joinSpace) approve(r join.Request, v4, v6 netip.Addr) {
 	server := &j.recipients[0].Section
 	p, secret := server.Places[0], make([]byte, len(server.Places[0].Credential))
 	_, _ = rand.Read(secret)
-	server.Places = server.Places[1:]
-	server.Inbound = append(server.Inbound, netmap.InboundLink{Peer: p.Node, Transport: p.Transport, Credential: secret,
-		Previous: &netmap.PreviousCredential{Credential: p.Credential, Until: time.Now().Add(7 * 24 * time.Hour).Truncate(time.Second)}})
+	server.Inbound = append(server.Inbound, netmap.InboundLink{Peer: p.Node, Transport: p.Transport, Credential: secret})
 	server.Peers = append(server.Peers, netmap.Peer{ID: p.Node, WireGuardKey: r.WireGuardKey, Addresses: []netip.Addr{v4, v6},
 		Paths: []netmap.Path{{FirstHop: p.Node}}})
 }
