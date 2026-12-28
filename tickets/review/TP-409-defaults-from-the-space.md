@@ -44,3 +44,4 @@ In the lab, a map with a default turns a device's kill switch on where nobody ch
 - 2026-12-27 created in backlog, the owner approved the design
 - 2026-12-28 decision added: new config files leave out what nobody asked for
 - 2026-12-28 backlog → in-progress — owner: agent-defaults, branch: tp-409-space-defaults
+- 2026-12-28 in-progress → review — built and reviewed once by two reviewers, findings answered (one leak closed: a map that asks a device for what it does not do dropped the kill switch the space had turned on). The lab shows every line of "Done when", five times; lint, unit tests, the race runs near the change and the full lab pass on the merge with TP-408. thinkpol-admin has the other half on a branch of the same name: it goes in after this one, then `lab/tools` moves to it. Not tried: a real Mac or Windows PC
