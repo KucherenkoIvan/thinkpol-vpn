@@ -8,8 +8,8 @@ repo: thinkpol-vpn
 size: M
 depends_on: []
 refs: [S1, docs/design/configuration.md#four-places]
-owner: ""
-branch: ""
+owner: agent-leave
+branch: tp-417-leave
 ---
 
 ## Goal
@@ -33,3 +33,4 @@ In the lab a machine that joined by a link leaves with the kill switch on: the i
 
 ## Log
 - 2026-12-28 created in backlog
+- 2026-12-28 backlog → in-progress — owner: agent-leave, branch: tp-417-leave
