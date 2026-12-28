@@ -356,7 +356,7 @@ func entryNodes(s netmap.Section, choices domain.TransportChoices) []EntryNodeSt
 
 // Reach counts a device's entry nodes, the nodes it links to itself that never sleep.
 type Reach struct {
-	// Up is with the suspended ones.
+	// Up counts the suspended ones too: a packet brings them up.
 	Up, Total int
 	// Via names the entry node that carries the background traffic now: the first
 	// hop of the exit node that takes it, by id where the map names none. Empty before the first

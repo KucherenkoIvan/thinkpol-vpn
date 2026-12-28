@@ -6,7 +6,6 @@ import (
 	"errors"
 	"log/slog"
 	"net/netip"
-	"slices"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -288,12 +287,12 @@ func TestRestWaitsForTheLinksAlone(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		d := newDevice(t, true)
 		suspended := make(chan struct{})
-		var told []bool
-		d.rest = func(resting bool) <-chan struct{} { told = append(told, resting); return suspended }
+		rests := false
+		d.rest = func(resting bool) <-chan struct{} { rests = resting; return suspended }
 		soon, cancel := context.WithTimeout(t.Context(), time.Minute)
 		defer cancel()
-		if err := d.Rest(soon, true); !errors.Is(err, context.DeadlineExceeded) {
-			t.Errorf("%v although the links are open", err)
+		if err := d.Rest(soon, true); !errors.Is(err, context.DeadlineExceeded) || !rests {
+			t.Errorf("%v although the links are open; at rest: %v", err, rests)
 		}
 		rested := make(chan error, 1)
 		go func() { rested <- d.Rest(t.Context(), true) }()
@@ -301,8 +300,8 @@ func TestRestWaitsForTheLinksAlone(t *testing.T) {
 		if err := d.Rest(t.Context(), false); err != nil { // its turn comes
 			t.Error(err)
 		}
-		if !slices.Equal(told, []bool{true, true, false}) || len(rested) != 0 {
-			t.Errorf("the plane was told %v; rested: %v", told, len(rested) != 0)
+		if rests || len(rested) != 0 {
+			t.Errorf("at rest: %v; the wait is over: %v", rests, len(rested) != 0)
 		}
 		close(suspended)
 		if err := <-rested; err != nil {

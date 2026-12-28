@@ -35,8 +35,8 @@ func signal(c chan struct{}) {
 // suspending is a dial loop's.
 type suspending struct {
 	suspends bool
-	// asks: its dials ask the far end through the tunnel (transport.SlowDialer).
-	asks      bool
+	// viaTunnel: its dials ask the far end through the tunnel (transport.SlowDialer).
+	viaTunnel bool
 	traffic   atomic.Int64  // when the latest was, by Node.sinceStart (0: none since it was quiet)
 	wake      chan struct{} // there was some
 	down      atomic.Bool   // the latest dial failed
@@ -48,11 +48,11 @@ type suspending struct {
 // begin counts a new link as wanted, so that connecting shows whether it can be had.
 func (s *suspending) begin(to Link, before *dialLoop, now int64) {
 	s.suspends, s.wake = to.Suspends, make(chan struct{}, 1)
-	s.asks = slices.ContainsFunc(to.Endpoints, func(e Endpoint) bool { _, ok := e.Dialer.(transport.SlowDialer); return ok })
+	s.viaTunnel = slices.ContainsFunc(to.Endpoints, func(e Endpoint) bool { _, ok := e.Dialer.(transport.SlowDialer); return ok })
 	s.kept.Store(int64(keptResting))
 	if before != nil && before.suspends {
 		s.traffic.Store(before.traffic.Load())
-	} else if !s.asks {
+	} else if !s.viaTunnel || before != nil {
 		s.traffic.Store(now)
 	}
 }
@@ -103,7 +103,9 @@ func (d *dialLoop) dialFailed() {
 // traffic, then looks whether l is up: so either this sees the traffic, or the sender sees
 // that l is leaving and the packet waits.
 func (d *dialLoop) suspend(l *link) bool {
-	l.leaving.Store(true)
+	if !l.leaving.CompareAndSwap(false, true) {
+		return true // noticeSleep closes it
+	}
 	if !d.quiet() {
 		l.leaving.Store(false)
 		d.node.release(l)
@@ -140,7 +142,7 @@ func (n *Node) sawTraffic(ps *peerState, packet bool) {
 	loops, hops, now := *n.loops.Load(), *ps.hops.Load(), n.sinceStart()
 	for _, h := range hops {
 		d := loops[h]
-		if d == nil || !d.suspends || d.asks && !n.LinkUp(h) && !n.mayAsk(h, hops, loops, packet) {
+		if d == nil || !d.suspends || d.viaTunnel && !n.LinkUp(h) && !n.mayAsk(h, hops, loops, packet) {
 			continue
 		}
 		d.traffic.Store(now)
@@ -164,9 +166,8 @@ func (n *Node) mayAsk(h NodeID, hops []NodeID, loops map[NodeID]*dialLoop, packe
 	return !coming
 }
 
-// waitingRoom has what a peer's packets wait in while no first hop has a link. Under
-// peerState.mu.
-type waitingRoom struct {
+// heldPackets are a peer's while no first hop has a link. Under peerState.mu.
+type heldPackets struct {
 	waiting []queuedFrame
 	over    bool // the session was ended, and no link has been up since
 }

@@ -100,6 +100,14 @@ func (d *dialLoop) run(before *dialLoop) {
 	for l != nil || d.wanted() {
 		var err error
 		if l == nil {
+			// A packet that wakes the loop doesn't end an endpoint's interval.
+			var wait time.Duration
+			if at, wait = d.choice.Due(at, d.node.now(), 0); wait > 0 {
+				select {
+				case <-d.ctx.Done():
+				case <-time.After(wait):
+				}
+			}
 			l, err = d.open(d.ctx, at)
 			check = jitter(checkEvery)
 		}
@@ -108,12 +116,12 @@ func (d *dialLoop) run(before *dialLoop) {
 		if err == nil {
 			ended, suspended := d.carry(l, check)
 			l = nil
+			next, wait = d.choice.LinkEnded(ended, d.node.now())
 			if suspended {
 				at = ended
 				d.node.endSessions(d)
 				continue
 			}
-			next, wait = d.choice.LinkEnded(ended, d.node.now())
 		} else if next, wait = d.choice.DialFailed(at, d.node.now()); d.ctx.Err() == nil {
 			d.failed.Store(true)
 			d.dialFailed()
@@ -129,7 +137,7 @@ func (d *dialLoop) run(before *dialLoop) {
 		case <-d.ctx.Done():
 		case <-time.After(wait):
 		}
-		if d.asks {
+		if d.viaTunnel {
 			// The dial itself may have made traffic. What is still going on says so at once.
 			d.traffic.Store(0)
 		}

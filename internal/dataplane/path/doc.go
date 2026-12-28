@@ -344,7 +344,7 @@
 // the [Bind] for the first link that comes up, at most [Options.DialTimeout]. A handshake goes
 // by every link that comes up until the peer is heard, since the first may lead to a
 // server with no way to the peer; a probe with it shows the relays the way back. A woken
-// loop starts at the endpoint that carried last. Two kinds of traffic don't wait: what
+// loop starts at the endpoint that carried last, once its [Options.RedialInterval] is over. Two kinds of traffic don't wait: what
 // another hop's link can carry, and nothing at all for a dial that asks the far end
 // through the tunnel (transport.SlowDialer): it starts once a server's link is up and there is a
 // packet, or once no server's comes.

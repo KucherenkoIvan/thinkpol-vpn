@@ -222,6 +222,51 @@ func TestAWakingMachineSeesThatAServerIsDead(t *testing.T) {
 	})
 }
 
+// A link that was suspended had worked: the dial that fails next is the first again.
+func TestTheRetriesStartOverAfterASuspension(t *testing.T) {
+	eachPhone(t, func(t *testing.T, p *phone) {
+		silent := func(on bool) {
+			for _, s := range servers {
+				p.silence("P", s, on)
+			}
+		}
+		p.untilSuspended()
+		silent(true)
+		p.p.send(t, p.toX, "hello")
+		pass(time.Minute)
+		silent(false)
+		p.untilSuspended()
+		silent(true)
+		before := len(p.dials("P", "S1"))
+		p.p.send(t, p.toX, "hello")
+		pass(path.DefaultDialTimeout + time.Second)
+		if n := len(p.dials("P", "S1")) - before; n != 2 {
+			t.Errorf("%d dials, want the second soon after the first failed", n)
+		}
+	})
+}
+
+// A packet doesn't end the RedialInterval.
+func TestAWakingMachineKeepsTheRedialInterval(t *testing.T) {
+	eachPhone(t, func(t *testing.T, p *phone) {
+		p.node("P").SetLinks(p.opts.Links, 10*time.Minute)
+		p.untilSuspended()
+		pass(time.Hour)
+		p.arrives("hello")
+		dialed, at := p.dialed(), time.Now()
+		p.untilSuspended()
+		p.p.send(t, p.toX, "hello")
+		pass(6 * time.Minute)
+		if p.dialed() != dialed {
+			t.Fatalf("dialed again within %v", time.Since(at))
+		}
+		pass(5 * time.Minute)
+		if p.dialed() != dialed+2 {
+			t.Fatalf("%d dials after %v, want one to each server", p.dialed()-dialed, time.Since(at))
+		}
+	})
+}
+
 func TestAMachineAtRestSuspendsSoonerButDoesNotFlap(t *testing.T) {
 	eachPhone(t, func(t *testing.T, p *phone) {
 		p.arrives("hello")
@@ -351,6 +396,30 @@ func TestAClockSetForwardStopsABusyLinkForADial(t *testing.T) {
 		}
 		if inFlight := int(4 * latency / every); gap > 10*latency || sent-got > 2*inFlight {
 			t.Fatalf("nothing arrived for %v, %d of %d packets were lost", gap, sent-got, sent)
+		}
+	})
+}
+
+// A link that stayed open and now may be suspended is kept while it was used of late.
+func TestALinkInUseThatMaySuspendFromNowOnStays(t *testing.T) {
+	eachSemantics(t, func(t *testing.T, f *fabric) {
+		p := newPairOnDemand(t, f)
+		n := f.node("A")
+		suspends := func(on bool) {
+			n.table.Links[1].Suspends = on
+			n.Update(n.table)
+		}
+		suspends(false)
+		f.until("the link is up", p.linked)
+		pass(time.Hour)
+		suspends(true)
+		pass(quietAfter - 10*time.Second)
+		if !p.linked() {
+			t.Fatal("suspended at once")
+		}
+		pass(20 * time.Second)
+		if p.linked() {
+			t.Fatal("not suspended")
 		}
 	})
 }

@@ -369,7 +369,7 @@ type peerState struct {
 	hopChoice
 	follows bool // under mu: the peer leads
 	measuring
-	waitingRoom
+	heldPackets
 	bind atomic.Pointer[Bind]
 
 	// Under mu. asked is when the first packet that nothing answered was sent
