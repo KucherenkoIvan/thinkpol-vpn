@@ -136,13 +136,13 @@ func TestTheCoreQuits(t *testing.T) {
 	if err := within(t, "the core's end", done); err != nil {
 		t.Errorf("the core ended with %v", err)
 	}
-	if err := c.SetNetwork("192.0.2.7", "", ""); err == nil {
+	if err := c.SetNetwork("100", "192.0.2.7", "", ""); err == nil {
 		t.Error("an address without its network was taken")
 	}
-	if err := c.SetNetwork("192.0.2.7/24", "192.0.2.1", "192.0.2.53 2001:db8::53"); err != nil {
+	if err := c.SetNetwork("100", "192.0.2.7/24", "192.0.2.1", "192.0.2.53 2001:db8::53"); err != nil {
 		t.Error(err)
 	}
-	if err := c.SetNetwork("", "", ""); err != nil {
+	if err := c.SetNetwork("", "", "", ""); err != nil {
 		t.Error(err)
 	}
 }

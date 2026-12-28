@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/KucherenkoIvan/go-kernel/grpckit"
 	"golang.org/x/sys/unix"
@@ -48,7 +49,9 @@ type Core struct {
 	logs         agent.Logs
 	holder       Holder
 	phone        *android.Phone
+	network      string // the one there is: Android's name for it and the phone's address in it
 	joining      atomic.Bool
+	node         atomic.Pointer[agent.Node]
 	api          *grpc.ClientConn
 	ctx          context.Context
 	stop         context.CancelFunc
@@ -114,6 +117,7 @@ func (c *Core) run() error {
 	if err != nil {
 		return err
 	}
+	c.node.Store(node)
 	return agent.CleanStop(run.Node(c.ctx, node, nil))
 }
 
@@ -128,9 +132,24 @@ func (c *Core) config() (agent.Config, error) {
 
 func (c *Core) Stop() { c.stop() }
 
-// SetNetwork is the phone's network without the VPN: its IPv4 address as a prefix, its
-// gateway, and its resolvers, separated by spaces. Empty: there is none.
-func (c *Core) SetNetwork(address, gateway, resolvers string) error {
+// restWithin is how long the phone stays awake for its links to be suspended, which takes
+// some 20 s without traffic.
+const restWithin = time.Minute
+
+// Rest says whether the phone rests, its screen off. With resting it returns once the phone
+// may sleep.
+func (c *Core) Rest(resting bool) {
+	ctx, cancel := context.WithTimeout(c.ctx, restWithin)
+	defer cancel()
+	if n := c.node.Load(); n != nil {
+		_ = n.Rest(ctx, resting) // it may sleep whatever came of it
+	}
+}
+
+// SetNetwork is the phone's network without the VPN: what Android calls it, the phone's IPv4
+// address in it as a prefix, its gateway, and its resolvers, separated by spaces. Empty:
+// there is none. One call at a time.
+func (c *Core) SetNetwork(name, address, gateway, resolvers string) error {
 	var n android.Network
 	var err error
 	if address != "" {
@@ -151,6 +170,11 @@ func (c *Core) SetNetwork(address, gateway, resolvers string) error {
 		n.Resolvers = append(n.Resolvers, a)
 	}
 	c.phone.SetNetwork(n)
+	before := c.network
+	c.network = strings.TrimSpace(name + " " + address)
+	if node := c.node.Load(); node != nil && before != c.network {
+		_ = node.Moved(c.ctx, name != "") // fails for a node that ends, and has no links then
+	}
 	return nil
 }
 
@@ -203,6 +227,9 @@ func (c *Core) platform() agent.Platform {
 		LockHost:      func() (func(), error) { return func() {}, nil },
 		ConnectRecord: folder.ConnectRecord{Dir: filepath.Join(c.dir, "run"), Boot: trusteddir.BootSession},
 		Ways:          c.phone.Ways(),
+
+		SuspendIdleLinks: true,
+
 		Inspect: agent.Inspector{
 			Interface: func(string) netcfg.InterfaceReport { return netcfg.InterfaceReport{Unreadable: notHere} },
 			Routes: func() netcfg.Inspection {
