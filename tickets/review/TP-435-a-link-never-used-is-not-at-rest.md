@@ -2,7 +2,7 @@
 id: TP-435
 title: "A link that never connected doesn't read \"at rest\""
 milestone: M5
-area: agent, desktop app, phone app
+area: agent, desktop app, phone app, admin app
 stream: clients
 repo: thinkpol-vpn
 size: S
@@ -21,6 +21,7 @@ The window says "at rest", with the green dot, only of a link that was up and ha
 - **The documented life of a link says so too** (Owner, 2026-12-29: "Suspend logic also changed the documented transport lifecycle."). Written once, in `internal/dataplane/path/doc.go`, "The state of a neighbor"; the transport contract, the plugin contract and the guide for authors agree with it.
 - When links are dialed doesn't change: a direct link still waits for its first traffic (`internal/dataplane/path/doc.go`, "Suspended links").
 - Neither a link never used nor one being dialed for the first time is a problem to health, as today. Health and `Reach` count both as they count one at rest, so that a link that wakes is no news. A server's record leaves both out: it has no words for them.
+- The admin app reads the state too: of its own computer's links only one that is down is wrong. One never used or being dialed is left out of that computer's word, as out of a server's record, so the page has the other end's word for it, or "unknown".
 - In both apps: "connecting…" for one being dialed and "not used yet" for one never used, both with a grey dot.
 
 ## Done when
