@@ -60,6 +60,9 @@ type DataPlane interface {
 	Rest(resting bool) (suspended <-chan struct{})
 	// Moved has it open its links anew at once, or as soon as there is a network.
 	Moved(online bool)
+	// Refresh has it ask how each link is now. known is closed once each has answered or
+	// failed, or some seconds later.
+	Refresh() (known <-chan struct{})
 	// Entries are the addresses at which it may dial its entry nodes, on Apply's map.
 	// routed is whether the OS sends it traffic now.
 	Entries() (entries []netip.AddrPort, routed bool)

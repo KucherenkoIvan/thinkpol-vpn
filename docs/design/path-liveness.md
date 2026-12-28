@@ -49,6 +49,8 @@ Each end probes after no answer for I, drawn per wait: **8–24 s on `reality`, 
 
 A suspect link's second probe, sent only if still unanswered, also goes to each **sibling**: the neighbor's other links and each peer's or route's next up candidate on this hop. **A double failure is found within S + R + 1.5·T = 5.5 s** (9 s without sibling probes). Acks prove arrival, not speed, so a draining queue never looks dead. **Accepted:** a `reality` TCP stall longer than S + R + T redials the link, as today's code does past 4–6.5 s.
 
+**A refresh** (TP-433), a member asking how things are, sends one probe on every link that is up, busy or idle. It is a frame like any other: an answer within S + R leaves the link as it was, and none finds a dead link within the busy bound. Two are at least 2 s apart.
+
 ## Loss
 
 Liveness closes a link that went silent. A `reality` link whose outer TCP connection keeps losing packets never goes silent: TCP resends, and the link crawls at about 1 Mbit/s for as long as the connection lives (measured on a real path: 5–6 % of bytes resent, cwnd 9–17, for 1 h 22 min, while a fresh connection minutes later carried 16–34 Mbit/s with 4 KB resent in 9 MB). On that path about 20 % of new connections are lossy for their whole life and a new one is a fresh draw whatever its source port, so the remedy is a new connection, not a slower sender. **Silence closes and redials; loss only replaces** (TP-303). `reality` judges its own links and reports `degraded: loss`; what core does about it is in [link-health](link-health.md#the-endpoint-rule-and-cooldowns).
