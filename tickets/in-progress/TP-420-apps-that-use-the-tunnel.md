@@ -8,8 +8,8 @@ repo: thinkpol-vpn
 size: L
 depends_on: [TP-414, TP-415]
 refs: [R10, docs/design/configuration.md#defaults-from-the-space]
-owner: ""
-branch: ""
+owner: agent-apps
+branch: tp-420-apps
 ---
 
 ## Goal
@@ -32,3 +32,4 @@ In the emulator, with a list of one app: this app comes out at the exit, another
 
 ## Log
 - 2026-12-28 created in backlog
+- 2026-12-28 backlog → in-progress — owner: agent-apps, branch: tp-420-apps

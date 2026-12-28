@@ -13,7 +13,7 @@ func TestDefaultsComeThrough(t *testing.T) {
 	for name, d := range map[string]Defaults{
 		"none": {},
 		"all": {
-			KillSwitch: new(true), AllowLocalNetwork: new(true), ConnectOnBoot: new(true), SplitTunnel: SplitTunnelDomesticDirect,
+			KillSwitch: new(true), AllowLocalNetwork: new(true), ConnectOnBoot: new(true), SplitTunnel: SplitTunnelDomesticDirect, Apps: []string{"org.example.mail", "org.example.app_2"},
 			DNSUpstreams:   []netip.AddrPort{netip.MustParseAddrPort("192.0.2.53:53"), netip.MustParseAddrPort("[2001:db8::53]:5353")},
 			RedialInterval: new(1500 * time.Millisecond), SuspendIdleLinks: new(true),
 			Links: map[string]LinkTiming{
@@ -44,6 +44,7 @@ func TestDefaultsNoNodeCanUse(t *testing.T) {
 		keys []string
 	}{
 		"split tunnel":           {Defaults{SplitTunnel: "everything"}, []string{"split_tunnel"}},
+		"app":                    {Defaults{Apps: []string{"org.example.mail", "mail"}}, []string{"apps"}},
 		"no address":             {Defaults{DNSUpstreams: []netip.AddrPort{addr("192.0.2.53:53"), {}}}, []string{"dns.upstream"}},
 		"no port":                {Defaults{DNSUpstreams: []netip.AddrPort{addr("192.0.2.53:0")}}, []string{"dns.upstream"}},
 		"redial interval":        {Defaults{RedialInterval: new(time.Hour + time.Millisecond)}, []string{"link_redial_interval_ms"}},

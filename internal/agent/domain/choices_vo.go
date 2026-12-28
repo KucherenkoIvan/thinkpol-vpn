@@ -32,6 +32,8 @@ type Choices struct {
 	// Exit "" is the space's.
 	Exit         *string
 	AddressRules *[]netmap.Rule
+	// Apps are rules.Local's.
+	Apps *[]string
 	// Transports are by entry node.
 	Transports TransportChoices
 	// KillSwitch and AllowLocalNetwork are docs/design/security.md "Kill switch".
@@ -56,6 +58,9 @@ func SpaceChoices(s netmap.Section) Choices {
 	}
 	if len(d.DNSUpstreams) > 0 {
 		c.DNSUpstreams = &d.DNSUpstreams
+	}
+	if len(d.Apps) > 0 {
+		c.Apps = &d.Apps
 	}
 	return c
 }
@@ -90,7 +95,7 @@ type Settings struct {
 }
 
 var builtIn = Choices{
-	ConnectOnBoot: new(false), Mode: new(ModeTunnel), SplitTunnel: new(rules.SplitTunnelSpace), Exit: new(""), AddressRules: new([]netmap.Rule),
+	ConnectOnBoot: new(false), Mode: new(ModeTunnel), SplitTunnel: new(rules.SplitTunnelSpace), Exit: new(""), AddressRules: new([]netmap.Rule), Apps: new([]string),
 	KillSwitch: new(false), AllowLocalNetwork: new(false), DNSUpstreams: new([]netip.AddrPort), RedialInterval: new(time.Duration), SuspendIdleLinks: new(false),
 }
 
@@ -111,6 +116,7 @@ func (s *Settings) take(c Choices, from Source) {
 	take(s, &s.Rules.SplitTunnel, c.SplitTunnel, "split_tunnel", from)
 	take(s, &s.Rules.Exit, c.Exit, "exit", from)
 	take(s, &s.Rules.Rules, c.AddressRules, "routing_rules", from)
+	take(s, &s.Rules.Apps, c.Apps, "apps", from)
 	take(s, &s.KillSwitch, c.KillSwitch, "kill_switch", from)
 	take(s, &s.AllowLocalNetwork, c.AllowLocalNetwork, "allow_local_network", from)
 	take(s, &s.DNSUpstreams, c.DNSUpstreams, "dns.upstream", from)
@@ -162,4 +168,12 @@ func PickExit(s netmap.Section, exit string) (Choices, error) {
 		return Choices{}, ErrUnknownExit
 	}
 	return Choices{Exit: &exit}, nil
+}
+
+// PickApps picks the apps that use the tunnel; none is every app.
+func PickApps(names []string) (Choices, error) {
+	if slices.ContainsFunc(names, func(name string) bool { return !netmap.IsApp(name) }) {
+		return Choices{}, ErrBadApp
+	}
+	return Choices{Apps: &names}, nil
 }

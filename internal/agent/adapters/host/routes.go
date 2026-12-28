@@ -74,11 +74,11 @@ func (t *routeTable) Enforce(ctx context.Context, w dataplane.RouteTableWant) er
 
 func (t *routeTable) wantOf(w dataplane.RouteTableWant) routetable.Want {
 	if t.mode == domain.ModeLAN {
-		return routetable.Want{Mode: routetable.ModeLAN, TUN: w.TUN, Nodes: w.Nodes, IPv6: w.IPv6, Bypass: w.Bypass, Learned: t.learned}
+		return routetable.Want{Mode: routetable.ModeLAN, TUN: w.TUN, Nodes: w.Nodes, IPv6: w.IPv6, Bypass: w.Bypass, Learned: t.learned, Apps: w.Apps}
 	}
 	return routetable.Want{
 		TUN: w.TUN, Overlay: w.Overlay, Direct: w.Direct, Bypass: w.Bypass, IPv6: w.IPv6,
-		Upstreams: t.upstreams, Users: t.users, Learned: t.learned, ListArrived: w.ListArrived,
+		Upstreams: t.upstreams, Users: t.users, Learned: t.learned, ListArrived: w.ListArrived, Apps: w.Apps,
 	}
 }
 

@@ -34,6 +34,8 @@ var refusals = map[string]struct {
 	"split_tunnel_not_enforced":    {exitFailure, "the choice is stored, but laying it out failed before the router took it: the router keeps the split tunnel it had until a retry succeeds (see the status)"},
 	"split_tunnel_incomplete":      {exitFailure, "the choice is stored and in place, but laying out the rest of it (an exit node's device or the OS routing table) failed: retrying (see the status)"},
 	"unknown_split_tunnel":         {exitUsage, "no such split tunnel: space, off or domestic-direct"},
+	"apps_unsupported":             {exitFailure, "only a phone can have some of its apps outside the tunnel"},
+	"bad_app":                      {exitUsage, "not an app's package name, like org.example.app"},
 	"dns_not_protected":            {exitFailure, "connected, but DNS is not protected: the system may resolve names outside the tunnel; the tunnel stays up{{with .causes}} ({{.}}){{end}}"},
 	"start_failed":                 {exitFailure, "starting the data plane failed at step {{printf \"%q\" .step}}"},
 	"kill_switch_not_enforced":     {exitFailure, "the setting is kept, but the kill switch is not enforced: {{.reason}}"},

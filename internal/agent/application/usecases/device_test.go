@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/netip"
+	"slices"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -153,6 +154,9 @@ func (d store) Change(c domain.Choices) error {
 	}
 	if c.SplitTunnel != nil {
 		d.choices.SplitTunnel = c.SplitTunnel
+	}
+	if c.Apps != nil {
+		d.choices.Apps = c.Apps
 	}
 	if c.Transports != nil {
 		next := domain.TransportChoices{}
@@ -424,6 +428,36 @@ func TestAMapsDefaultsAreTakenAsAChoiceIs(t *testing.T) {
 	d.loop().TakeMap(t.Context(), d.mapFor(4, d.key, false))
 	if s := d.Settings(); s.KillSwitch || s.ConnectOnBoot || d.runs.Rules.SplitTunnel != rules.SplitTunnelDomesticDirect {
 		t.Errorf("taken back: %+v, runs %+v", s, d.runs)
+	}
+}
+
+// A phone's own list goes ahead of the space's, an empty one too, and a computer has none
+// whatever the map says.
+func TestOnlyAPhoneHasAppsOutsideTheTunnel(t *testing.T) {
+	d := newDevice(t, true)
+	d.defaults = netmap.Defaults{Apps: []string{"org.example.a"}}
+	d.loop().TakeMap(t.Context(), d.mapFor(2, d.key, false))
+	if err := d.SetApps(t.Context(), nil); !errors.Is(err, domain.ErrAppsUnsupported) || d.choices.Apps != nil {
+		t.Errorf("a computer: %v, stored %v", err, d.choices.Apps)
+	}
+	if s := d.Settings(); s.Rules.Apps != nil || s.Sources["apps"] != "" {
+		t.Errorf("a computer has %v from %q", s.Rules.Apps, s.Sources["apps"])
+	}
+	d.PicksApps = true
+	d.loop().TakeMap(t.Context(), d.mapFor(3, d.key, false))
+	if !slices.Equal(d.runs.Rules.Apps, d.defaults.Apps) {
+		t.Errorf("the space's: runs %v", d.runs.Rules.Apps)
+	}
+	if err := d.SetApps(t.Context(), []string{"org.example.b", "no app"}); !errors.Is(err, domain.ErrBadApp) {
+		t.Errorf("a bad name: %v", err)
+	}
+	for _, own := range [][]string{{"org.example.b"}, {}} {
+		if err := d.SetApps(t.Context(), own); err != nil {
+			t.Fatal(err)
+		}
+		if s := d.Settings(); !slices.Equal(d.runs.Rules.Apps, own) || s.Sources["apps"] != domain.FromMember {
+			t.Errorf("runs %v, want %v; from %q", d.runs.Rules.Apps, own, s.Sources["apps"])
+		}
 	}
 }
 

@@ -18,9 +18,9 @@ import (
 // member's "off" stands over the owner's "on", and an empty list is a choice.
 func TestAChoiceFallsBackToTheOwnersThenTheBuiltIn(t *testing.T) {
 	list := []netmap.Rule{{Action: netmap.Direct}}
-	owner := domain.Choices{ConnectOnBoot: new(true), Mode: new(domain.ModeLAN), SplitTunnel: new(rules.SplitTunnelOff), Exit: new("nl"), AddressRules: &list,
+	owner := domain.Choices{ConnectOnBoot: new(true), Mode: new(domain.ModeLAN), SplitTunnel: new(rules.SplitTunnelOff), Exit: new("nl"), AddressRules: &list, Apps: &[]string{"org.example.a"},
 		KillSwitch: new(true), AllowLocalNetwork: new(true)}
-	owners := domain.Settings{ConnectOnBoot: true, Mode: domain.ModeLAN, Rules: rules.Local{SplitTunnel: rules.SplitTunnelOff, Exit: "nl", Rules: list}, KillSwitch: true, AllowLocalNetwork: true}
+	owners := domain.Settings{ConnectOnBoot: true, Mode: domain.ModeLAN, Rules: rules.Local{SplitTunnel: rules.SplitTunnelOff, Exit: "nl", Rules: list, Apps: []string{"org.example.a"}}, KillSwitch: true, AllowLocalNetwork: true}
 	but := func(change func(*domain.Settings)) domain.Settings {
 		s := owners
 		change(&s)
@@ -34,7 +34,7 @@ func TestAChoiceFallsBackToTheOwnersThenTheBuiltIn(t *testing.T) {
 		"nothing chosen":                 {domain.Choices{}, domain.Choices{}, domain.Settings{Mode: domain.ModeTunnel}},
 		"the owner's":                    {domain.Choices{}, owner, owners},
 		"the member's over the built-in": {owner, domain.Choices{}, owners},
-		"the member's over the owner's": {domain.Choices{ConnectOnBoot: new(false), Mode: new(domain.ModeTunnel), SplitTunnel: new(rules.SplitTunnelSpace), Exit: new(""), AddressRules: new([]netmap.Rule(nil)),
+		"the member's over the owner's": {domain.Choices{ConnectOnBoot: new(false), Mode: new(domain.ModeTunnel), SplitTunnel: new(rules.SplitTunnelSpace), Exit: new(""), AddressRules: new([]netmap.Rule(nil)), Apps: new([]string(nil)),
 			KillSwitch: new(false), AllowLocalNetwork: new(false)}, owner, domain.Settings{Mode: domain.ModeTunnel}},
 		"one of each":           {domain.Choices{KillSwitch: new(false)}, owner, but(func(s *domain.Settings) { s.KillSwitch = false })},
 		"transports":            {domain.Choices{Transports: picked}, owner, but(func(s *domain.Settings) { s.Transports = picked })},
@@ -55,12 +55,12 @@ func TestAChoiceFallsBackToTheOwnersThenTheBuiltIn(t *testing.T) {
 func TestTheSpacesDefaultComesLast(t *testing.T) {
 	upstream, minute := []netip.AddrPort{netip.MustParseAddrPort("192.0.2.53:53")}, &netmap.IdleCheck{Min: time.Minute, Max: time.Minute}
 	var s netmap.Section
-	s.Node.Defaults = netmap.Defaults{KillSwitch: new(true), AllowLocalNetwork: new(true), ConnectOnBoot: new(true), SplitTunnel: netmap.SplitTunnelOff, DNSUpstreams: upstream,
+	s.Node.Defaults = netmap.Defaults{KillSwitch: new(true), AllowLocalNetwork: new(true), ConnectOnBoot: new(true), SplitTunnel: netmap.SplitTunnelOff, DNSUpstreams: upstream, Apps: []string{"org.example.a"},
 		RedialInterval: new(time.Second), SuspendIdleLinks: new(true), Links: map[string]netmap.LinkTiming{"udp": {WakeupLimit: new(8 * time.Second), IdleCheck: minute}, "reality": {IdleCheck: minute}}}
 	space := domain.SpaceChoices(s)
 
 	got := domain.Settle(domain.Choices{}, domain.Choices{}, space)
-	if !got.KillSwitch || !got.AllowLocalNetwork || !got.ConnectOnBoot || got.Rules.SplitTunnel != rules.SplitTunnelOff || !slices.Equal(got.DNSUpstreams, upstream) ||
+	if !got.KillSwitch || !got.AllowLocalNetwork || !got.ConnectOnBoot || got.Rules.SplitTunnel != rules.SplitTunnelOff || !slices.Equal(got.Rules.Apps, s.Node.Defaults.Apps) || !slices.Equal(got.DNSUpstreams, upstream) ||
 		got.RedialInterval != time.Second || !got.SuspendIdleLinks || !reflect.DeepEqual(got.Links, s.Node.Defaults.Links) {
 		t.Errorf("nobody chose: %+v", got)
 	}
@@ -73,7 +73,7 @@ func TestTheSpacesDefaultComesLast(t *testing.T) {
 	}
 	want := map[string]domain.Source{
 		"kill_switch": domain.FromMember, "exit": domain.FromMember, "allow_local_network": domain.FromConfig, "dns.upstream": domain.FromConfig,
-		"connect_on_boot": domain.FromSpace, "split_tunnel": domain.FromSpace, "link_redial_interval_ms": domain.FromSpace, "suspend_idle_links": domain.FromSpace, "mode": domain.BuiltIn, "routing_rules": domain.BuiltIn,
+		"connect_on_boot": domain.FromSpace, "split_tunnel": domain.FromSpace, "apps": domain.FromSpace, "link_redial_interval_ms": domain.FromSpace, "suspend_idle_links": domain.FromSpace, "mode": domain.BuiltIn, "routing_rules": domain.BuiltIn,
 		"transports.udp.idle_check": domain.FromConfig, "transports.udp.wakeup_limit_seconds": domain.FromSpace, "transports.reality.idle_check": domain.FromSpace,
 	}
 	if !maps.Equal(got.Sources, want) {

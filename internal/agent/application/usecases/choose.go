@@ -30,6 +30,16 @@ func (c *DeviceCommands) SetAddressRules(ctx context.Context, own []netmap.Rule)
 	return ignoreUnavailable(c.choose(ctx, func() (domain.Choices, error) { return domain.Choices{AddressRules: &own}, nil }, c.layOut, "rules", len(own)))
 }
 
+// SetApps sets which apps use the tunnel, by package name; none is every app.
+func (c *DeviceCommands) SetApps(ctx context.Context, names []string) error {
+	return ignoreUnavailable(c.choose(ctx, func() (domain.Choices, error) {
+		if !c.PicksApps {
+			return domain.Choices{}, domain.ErrAppsUnsupported
+		}
+		return domain.PickApps(names)
+	}, c.layOut, "apps", len(names)))
+}
+
 // SetMode sets what the device takes into the tunnel. One that is connected has a new data
 // plane when it returns.
 func (c *DeviceCommands) SetMode(ctx context.Context, mode domain.Mode) error {

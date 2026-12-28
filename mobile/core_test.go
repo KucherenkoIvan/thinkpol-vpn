@@ -27,6 +27,8 @@ func (h fakeHolder) SetUp(vpn string) (int, error) {
 
 func (fakeHolder) TakeDown() error { return nil }
 
+func (fakeHolder) Covers(int, []byte, int, []byte, int) bool { return false }
+
 type sink struct {
 	next chan string
 	end  chan string
