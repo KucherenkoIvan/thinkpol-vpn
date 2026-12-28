@@ -458,11 +458,11 @@ func (d *P2P) AnswerAsked(ctx context.Context, from netmap.NodeID, r blobs.P2PRe
 
 // answerNote is the meeting place's answer. A note may come minutes late, and must not
 // close the link that opened meanwhile.
-func (d *P2P) answerNote(ctx context.Context, from netmap.NodeID, r p2p.Request) (p2p.Answer, error) {
-	if p := d.plan(); p != nil && p.tunnel.LinkUp(from) {
+func (d *P2P) answerNote(ctx context.Context, from meeting.Peer, r p2p.Request) (p2p.Answer, error) {
+	if p := d.plan(); p != nil && p.tunnel.LinkUp(from.ID) {
 		return p2p.Answer{}, errLinked
 	}
-	return d.answer(ctx, from, r)
+	return d.answer(ctx, from.ID, r)
 }
 
 // listener is the one that takes the peers' p2p links, if the map has any. Nothing

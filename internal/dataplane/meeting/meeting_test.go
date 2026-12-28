@@ -165,9 +165,9 @@ func newNode(n byte, boards ...*board) *node {
 
 // start is the process's.
 func (m *node) start() {
-	m.Meeting = New(m.own, func() Plan { return m.plan }, func(_ context.Context, from netmap.NodeID, r p2p.Request) (p2p.Answer, error) {
-		if from != m.plan.Peers[0].ID {
-			return p2p.Answer{}, fmt.Errorf("asked by %v", from)
+	m.Meeting = New(m.own, func() Plan { return m.plan }, func(_ context.Context, from Peer, r p2p.Request) (p2p.Answer, error) {
+		if from.Key != m.plan.Peers[0].Key {
+			return p2p.Answer{}, fmt.Errorf("asked by %v", from.ID)
 		}
 		m.mu.Lock()
 		defer m.mu.Unlock()

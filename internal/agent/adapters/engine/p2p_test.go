@@ -128,14 +128,14 @@ func TestALateNoteLeavesALinkAlone(t *testing.T) {
 	d, b := testWays(), netmap.NodeID{2}
 	up := true
 	d.run(p2pSection(false), func(n netmap.NodeID) bool { return up && n == b })
-	if _, err := d.answerNote(t.Context(), b, p2p.Request{}); !errors.Is(err, errLinked) {
+	if _, err := d.answerNote(t.Context(), meeting.Peer{ID: b}, p2p.Request{}); !errors.Is(err, errLinked) {
 		t.Errorf("linked: %v", err)
 	}
 	if _, err := d.answer(t.Context(), b, p2p.Request{}); errors.Is(err, errLinked) {
 		t.Error("a request by the tunnel is refused, which is how a better link opens")
 	}
 	up = false
-	if _, err := d.answerNote(t.Context(), b, p2p.Request{}); errors.Is(err, errLinked) {
+	if _, err := d.answerNote(t.Context(), meeting.Peer{ID: b}, p2p.Request{}); errors.Is(err, errLinked) {
 		t.Error("refused without a link")
 	}
 }
