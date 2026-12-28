@@ -78,9 +78,6 @@ func (n *Network) stack() *Stack {
 	return n.o.Device.Stack
 }
 
-// CarriesDirect is whether the OS leaves direct destinations in the TUN.
-func (n *Network) CarriesDirect() bool { return n.stack() != nil }
-
 func (n *Network) Begin(m domain.Mode) {
 	n.mode = m
 	n.guard.setMode(m)

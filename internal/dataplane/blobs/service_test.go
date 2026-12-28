@@ -415,6 +415,25 @@ func TestABlobInTheStoreNeedsNoPeer(t *testing.T) {
 	})
 }
 
+func TestStoredListsAreThereForTheFirstRules(t *testing.T) {
+	data, ref := geoip(t, "ru", "192.0.2.0/24")
+	former, formerRef := geoip(t, "de", "198.51.100.0/24")
+	_, newRef := geoip(t, "de", "203.0.113.0/24")
+	store := newMemStore(data)
+	if err := store.Save(formerRef, former); err != nil {
+		t.Fatal(err)
+	}
+	device := New(Options{Store: store})
+	device.Update(Plan{Want: []netmap.BlobRef{ref, newRef}})
+	device.LoadStored()
+	if _, ok := device.Get(ref.SHA256); !ok {
+		t.Error("the stored list isn't held")
+	}
+	if got, _, ok := device.Latest(netmap.BlobGeoIP, "de"); !ok || got != formerRef {
+		t.Errorf("Latest = %v, %v; want the former list while the new one is missing", got, ok)
+	}
+}
+
 func TestTheFormerListServesUntilItsSuccessorIsVerified(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		v1, ref1 := geoip(t, "ru", "192.0.2.0/24")

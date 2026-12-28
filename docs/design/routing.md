@@ -28,6 +28,8 @@ Two ways to enforce the same rules:
 | **Route table** (first) | Install `direct` IP ranges as OS routes to the physical gateway, everything else into TUN | IP only (`geoip`, `cidr`); domain rules are skipped with a warning |
 | **Userspace** (later) | Everything enters TUN; a userspace TCP/IP stack opens each connection itself, `direct` or tunneled | IP, domain (DNS interception, SNI), per app |
 
+**A phone does both.** Android takes a VPN's routes only as it is made, and few of them, so the 500 largest `direct` ranges stay outside the VPN, at no cost to the battery. Every other `direct` destination enters the TUN, and [the app](../../mobile/android/direct.go) opens the connection itself, outside the tunnel: TCP, UDP and pings, by the rules of the moment and with no new VPN. Whatever goes `direct` no more loses its connections at once, and another network ends them all. A phone has at most 1024 such TCP connections, where one more is refused, and 512 UDP ports and pings, where the one unused for longest gives way. A `direct` packet of another protocol, or one in fragments, is dropped, never sent through the tunnel.
+
 ## Route table
 
 What route-table mode guarantees on every OS:
