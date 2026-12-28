@@ -57,6 +57,7 @@ var methodAccess = map[string]Access{
 	localapiv1.LocalService_SetTransports_FullMethodName:        AccessControl,
 	localapiv1.LocalService_SetAddressRules_FullMethodName:      AccessControl,
 	localapiv1.LocalService_Quit_FullMethodName:                 AccessControl,
+	localapiv1.LocalService_Leave_FullMethodName:                AccessControl,
 	localapiv1.LocalService_Diagnose_FullMethodName:             AccessControl,
 	localapiv1.LocalService_Join_FullMethodName:                 AccessControl,
 	localapiv1.LocalService_WatchJoin_FullMethodName:            AccessControl,

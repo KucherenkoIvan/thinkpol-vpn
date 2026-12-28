@@ -123,9 +123,9 @@ type Host interface {
 	RunPrograms(ctx context.Context)
 	// Subnets are the networks it is on.
 	Subnets() []netip.Prefix
-	// Leave takes away everything of the node that is on it. left is what it couldn't, by
+	// Clean takes away everything of the node that is on it. left is what it couldn't, by
 	// name.
-	Leave() (left []string)
+	Clean() (left []string)
 }
 
 // Report is what the status says of the choices and of maps. Any goroutine may call it.

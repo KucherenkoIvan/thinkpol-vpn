@@ -52,3 +52,7 @@ func (d *Dir) Create(name string, data []byte) error {
 }
 
 func (d *Dir) Remove(name string) error { return trusteddir.Remove(d.f, name) }
+
+func (d *Dir) rename(from, to string) error {
+	return os.Rename(filepath.Join(d.path, from), filepath.Join(d.path, to))
+}

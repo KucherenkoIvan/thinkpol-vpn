@@ -64,8 +64,9 @@ type Connection struct {
 	retried bool
 	// changing: the data plane goes down and comes back in another mode.
 	changing bool
-	quit     bool
-	refused  int
+	// left goes with quit.
+	quit, left bool
+	refused    int
 }
 
 // NewConnection starts a node; out is Membership.Out.
@@ -96,7 +97,10 @@ func (c *Connection) State() ConnectionState { return c.state }
 // it: a stop is not a disconnect.
 func (c *Connection) MeantUp() bool { return c.meantUp }
 
+// HasQuit is so after a Leave too.
 func (c *Connection) HasQuit() bool { return c.quit }
+
+func (c *Connection) HasLeft() bool { return c.left }
 
 // Refused counts the moves refused.
 func (c *Connection) Refused() int { return c.refused }
@@ -229,4 +233,11 @@ func (c *Connection) Quit() error {
 	}
 	c.quit = true
 	return nil
+}
+
+// Leave is a Quit of a machine that is in no space any more.
+func (c *Connection) Leave() error {
+	err := c.Quit()
+	c.left = err == nil
+	return err
 }
