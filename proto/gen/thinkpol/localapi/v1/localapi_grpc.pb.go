@@ -50,6 +50,7 @@ const (
 	LocalService_SetExit_FullMethodName              = "/thinkpol.localapi.v1.LocalService/SetExit"
 	LocalService_SetTransports_FullMethodName        = "/thinkpol.localapi.v1.LocalService/SetTransports"
 	LocalService_SetAddressRules_FullMethodName      = "/thinkpol.localapi.v1.LocalService/SetAddressRules"
+	LocalService_SetApps_FullMethodName              = "/thinkpol.localapi.v1.LocalService/SetApps"
 	LocalService_Quit_FullMethodName                 = "/thinkpol.localapi.v1.LocalService/Quit"
 	LocalService_Leave_FullMethodName                = "/thinkpol.localapi.v1.LocalService/Leave"
 	LocalService_TailLogs_FullMethodName             = "/thinkpol.localapi.v1.LocalService/TailLogs"
@@ -139,6 +140,10 @@ type LocalServiceClient interface {
 	// prefix, an unspecified action, or more than 1024); FAILED_PRECONDITION
 	// "closed_off" on a node that runs closed off.
 	SetAddressRules(ctx context.Context, in *SetAddressRulesRequest, opts ...grpc.CallOption) (*SetAddressRulesResponse, error)
+	// SetApps sets which apps of a phone use the tunnel; none is every app. Stored and in
+	// effect as SetSplitTunnel. INVALID_ARGUMENT "bad_app" for what is no package name;
+	// FAILED_PRECONDITION "apps_unsupported" on a computer.
+	SetApps(ctx context.Context, in *SetAppsRequest, opts ...grpc.CallOption) (*SetAppsResponse, error)
 	// Quit turns the kill switch off, takes the data plane down and ends the
 	// service, which then stays down until someone starts it or the machine
 	// restarts. It returns once traffic goes direct, just before the end; when
@@ -363,6 +368,16 @@ func (c *localServiceClient) SetAddressRules(ctx context.Context, in *SetAddress
 	return out, nil
 }
 
+func (c *localServiceClient) SetApps(ctx context.Context, in *SetAppsRequest, opts ...grpc.CallOption) (*SetAppsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SetAppsResponse)
+	err := c.cc.Invoke(ctx, LocalService_SetApps_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *localServiceClient) Quit(ctx context.Context, in *QuitRequest, opts ...grpc.CallOption) (*QuitResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(QuitResponse)
@@ -576,6 +591,10 @@ type LocalServiceServer interface {
 	// prefix, an unspecified action, or more than 1024); FAILED_PRECONDITION
 	// "closed_off" on a node that runs closed off.
 	SetAddressRules(context.Context, *SetAddressRulesRequest) (*SetAddressRulesResponse, error)
+	// SetApps sets which apps of a phone use the tunnel; none is every app. Stored and in
+	// effect as SetSplitTunnel. INVALID_ARGUMENT "bad_app" for what is no package name;
+	// FAILED_PRECONDITION "apps_unsupported" on a computer.
+	SetApps(context.Context, *SetAppsRequest) (*SetAppsResponse, error)
 	// Quit turns the kill switch off, takes the data plane down and ends the
 	// service, which then stays down until someone starts it or the machine
 	// restarts. It returns once traffic goes direct, just before the end; when
@@ -699,6 +718,9 @@ func (UnimplementedLocalServiceServer) SetTransports(context.Context, *SetTransp
 }
 func (UnimplementedLocalServiceServer) SetAddressRules(context.Context, *SetAddressRulesRequest) (*SetAddressRulesResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method SetAddressRules not implemented")
+}
+func (UnimplementedLocalServiceServer) SetApps(context.Context, *SetAppsRequest) (*SetAppsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SetApps not implemented")
 }
 func (UnimplementedLocalServiceServer) Quit(context.Context, *QuitRequest) (*QuitResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method Quit not implemented")
@@ -981,6 +1003,24 @@ func _LocalService_SetAddressRules_Handler(srv interface{}, ctx context.Context,
 	return interceptor(ctx, in, info, handler)
 }
 
+func _LocalService_SetApps_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SetAppsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(LocalServiceServer).SetApps(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: LocalService_SetApps_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(LocalServiceServer).SetApps(ctx, req.(*SetAppsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _LocalService_Quit_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(QuitRequest)
 	if err := dec(in); err != nil {
@@ -1212,6 +1252,10 @@ var LocalService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "SetAddressRules",
 			Handler:    _LocalService_SetAddressRules_Handler,
+		},
+		{
+			MethodName: "SetApps",
+			Handler:    _LocalService_SetApps_Handler,
 		},
 		{
 			MethodName: "Quit",

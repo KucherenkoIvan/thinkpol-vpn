@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -124,6 +125,8 @@ func TestChoicesAreKept(t *testing.T) {
 		func(c *domain.Choices) { c.Exit = new("nl") },
 		func(c *domain.Choices) { c.AddressRules = &list },
 		func(c *domain.Choices) { c.AddressRules = new([]netmap.Rule(nil)) },
+		func(c *domain.Choices) { c.Apps = &[]string{"org.example.a", "org.example.b"} },
+		func(c *domain.Choices) { c.Apps = new([]string(nil)) },
 		func(c *domain.Choices) {
 			c.Transports = domain.TransportChoices{entry: {Off: true}, other: {Order: []string{"udp", "reality"}}}
 		},
@@ -145,6 +148,17 @@ func TestChoicesAreKept(t *testing.T) {
 	delete(want.Transports, entry)
 	if got := storedChoices(t, f).Get(); !reflect.DeepEqual(got, want) {
 		t.Errorf("with two taken back: %+v, want %+v", got, want)
+	}
+}
+
+// A choice that the next start couldn't read isn't stored.
+func TestChoicesFitTheFile(t *testing.T) {
+	f := newFolder(t)
+	if err := storedChoices(t, f).Change(domain.Choices{Apps: new(slices.Repeat([]string{"org.example.app"}, 5000))}); err == nil {
+		t.Error("stored")
+	}
+	if got := storedChoices(t, f).Get(); got.Apps != nil {
+		t.Errorf("%d apps", len(*got.Apps))
 	}
 }
 

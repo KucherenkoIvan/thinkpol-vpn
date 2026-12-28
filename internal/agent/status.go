@@ -86,6 +86,8 @@ type Status struct {
 	Mode domain.Mode
 	// AddressRules are the member's own (Node.SetAddressRules), not config.json's.
 	AddressRules []netmap.Rule
+	// Apps are rules.Local's.
+	Apps []string
 	// SpaceName is empty where the map gives none.
 	SpaceName string
 	// LastRunCrashed: the previous run under the service left a trace on
@@ -155,6 +157,7 @@ type report struct {
 	killSwitch        domain.KillSwitchStatus
 	mode              domain.Mode
 	addressRules      []netmap.Rule
+	apps              []string
 	sources           map[string]domain.Source
 	// section is the last one the node had, and transports are
 	// domain.Settings.Transports.
@@ -182,7 +185,7 @@ func (p *report) Took(s domain.Settings) {
 
 func (p *report) Chose(own domain.Choices, s domain.Settings) {
 	p.set(func(p *report) {
-		p.connectOnBoot, p.mode, p.addressRules, p.sources = s.ConnectOnBoot, s.Mode, nil, s.Sources
+		p.connectOnBoot, p.mode, p.addressRules, p.apps, p.sources = s.ConnectOnBoot, s.Mode, nil, s.Rules.Apps, s.Sources
 		if own.AddressRules != nil {
 			p.addressRules = *own.AddressRules
 		}
@@ -267,7 +270,7 @@ func (p *report) statusWith(dp *dataplane.Status) Status {
 		})
 	} else {
 		s.ConnectOnBoot, s.EntryNodes = p.connectOnBoot, entryNodes(section, p.transports)
-		s.KillSwitch, s.Mode, s.AddressRules, s.sleepers = p.killSwitch, p.mode, p.addressRules, sleepers(p.section)
+		s.KillSwitch, s.Mode, s.AddressRules, s.Apps, s.sleepers = p.killSwitch, p.mode, p.addressRules, p.apps, sleepers(p.section)
 	}
 	if p.engine != nil {
 		if dp == nil {
