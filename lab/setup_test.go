@@ -148,6 +148,9 @@ func TestAMachineIsSetUpOverSSH(t *testing.T) {
 		cutOff(m)
 		do("set-up", "")
 	}
+	if len(cut) == 0 {
+		t.Error("it was never cut off")
+	}
 	for name, was := range cut {
 		if !was && !strings.HasPrefix(name, "Answers as ") { // that isn't asked over SSH
 			t.Errorf("it was never cut off at %q", name)
