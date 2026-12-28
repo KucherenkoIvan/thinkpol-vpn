@@ -35,8 +35,8 @@ func suspended(n int) statusCheck {
 // TestAQuietDeviceHasNoLink: device-a's chain has two entry nodes and a relay behind them.
 // With nobody using it, its links close, nothing crosses the router any more, and nobody
 // says that something is wrong. A page asked for long after (WireGuard's session is over
-// too) comes at once, also with the first entry node dead. Over reality the space has links
-// suspend, over udp config.json.
+// too) comes at once, also with the first entry node dead. Over reality the map says of each
+// link that it suspends, over udp config.json of all.
 func TestAQuietDeviceHasNoLink(t *testing.T) {
 	t.Parallel()
 	for transport, spec := range map[string]string{"reality": "suspend.yaml", "udp": "failover.yaml"} {
