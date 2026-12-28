@@ -657,6 +657,9 @@ func (e *Engine) Linked() bool { return e.node.Linked() }
 // Rest is path.Node.Rest.
 func (e *Engine) Rest(rests bool) <-chan struct{} { return e.node.Rest(rests) }
 
+// Moved is path.Node.Moved.
+func (e *Engine) Moved(online bool) { e.node.Moved(online) }
+
 func (e *Engine) Close() error {
 	e.cancel()
 	if e.interfaceWatched != nil {
