@@ -374,42 +374,33 @@ func TestRouteTableGetsTheMapsNodes(t *testing.T) {
 	})
 }
 
-// Where the OS keeps only some of the direct destinations out of the TUN, one that enters
-// it goes through an exit, and the OS is given each new set once.
-func TestDirectIsCarried(t *testing.T) {
+// The OS is told which of the sets it is given for one change is the last.
+func TestTheLastSetOfAChange(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		for name, tc := range map[string]struct {
-			rules []string
-			want  func(exit string) string
-		}{
-			"by the default chain": {[]string{"cidr:198.51.100.0/24 -> direct", "default -> chain:nl"}, func(exit string) string { return exit }},
-			"direct by default":    {[]string{"cidr:203.0.113.0/24 -> chain:nl", "default -> direct"}, func(exit string) string { return exit }},
-			"no chain":             {[]string{"default -> direct"}, func(string) string { return sentDirect }},
+		net := memory.NewNetwork(memory.Datagram)
+		a, s, _ := m0()
+		withChain(t, a, s, "cidr:198.51.100.0/24 -> direct", "default -> chain:nl")
+		a.section.Presets = netmap.RulePresets{Chain: "nl"}
+		rt := &fakeRouteTable{}
+		a.routes = rt
+		s.start(t, net)
+		a.start(t, net)
+		for what, change := range map[string]func() error{
+			"a choice": func() error { return a.engine.SetRules(rules.Local{SplitTunnel: rules.SplitTunnelOff}) },
+			"a list":   a.engine.ReloadRules,
 		} {
-			net := memory.NewNetwork(memory.Datagram)
-			a, s, _ := m0()
-			withChain(t, a, s, tc.rules...)
-			a.section.Presets = netmap.RulePresets{Chain: "nl"}
-			rt := &fakeRouteTable{}
-			a.routes, a.carries = rt, true
-			s.start(t, net)
-			a.start(t, net)
-			if got, want := routeOf(t, a, netip.MustParseAddr("198.51.100.7")), tc.want(exitOf(s)); got != want {
-				t.Errorf("%s: %s, want %s", name, got, want)
-			}
 			_, n := rt.since(0)
-			if err := a.engine.SetRules(rules.Local{SplitTunnel: rules.SplitTunnelOff}); err != nil {
+			if err := change(); err != nil {
 				t.Fatal(err)
 			}
-			if calls, _ := rt.since(n); len(calls) != 1 || calls[0].ListArrived {
-				t.Errorf("%s: a choice enforced %+v, want one set", name, calls)
+			calls, _ := rt.since(n)
+			for i, c := range calls {
+				if last := i == len(calls)-1; c.Interim == last || last && c.ListArrived != (what == "a list") {
+					t.Errorf("%s: set %d of %d is %+v", what, i+1, len(calls), c)
+				}
 			}
-			_, n = rt.since(0)
-			if err := a.engine.ReloadRules(); err != nil {
-				t.Fatal(err)
-			}
-			if calls, _ := rt.since(n); len(calls) != 1 || !calls[0].ListArrived {
-				t.Errorf("%s: a list enforced %+v, want one set that says so", name, calls)
+			if len(calls) == 0 {
+				t.Errorf("%s: no set", what)
 			}
 		}
 	})

@@ -71,8 +71,6 @@ type Table struct {
 	nzero      int
 	background [2]netmap.Action
 	chains     []string
-	def        netmap.Action
-	defSet     bool
 	overlay    *lists.Set
 	direct     *lists.Set
 	skipped    []Skip
@@ -87,9 +85,6 @@ func Compile(entries []Entry, o Options) *Table {
 		rest = netmap.Direct
 	}
 	p.claim(rest, lists.All())
-	if !t.defSet {
-		t.def = rest
-	}
 
 	// Per family, the action with the most prefixes becomes a /0 route,
 	// which the other actions' disjoint prefixes override. That takes far
@@ -193,9 +188,6 @@ func (t *Table) claimRules(entries []Entry, o Options, p *partition) {
 		case action == netmap.Direct && unknown:
 			skip(ReasonAfterUnknown)
 			continue
-		}
-		if r.Match.Kind == netmap.MatchDefault && !t.defSet {
-			t.def, t.defSet = action, true
 		}
 		if p.claim(action, set) && action == netmap.Direct {
 			for _, i := range byName {
@@ -346,12 +338,6 @@ func (t *Table) Lookup(a netip.Addr) (netmap.Action, bool) {
 }
 
 func (t *Table) Direct() *lists.Set { return t.direct }
-
-// Default is the first default rule's action as enforced, or, with none, what
-// Compile gives the rest. Rules ahead of it may leave it no destinations at all
-// (`cidr:0.0.0.0/0` and `cidr:::/0`), so it isn't what carries the bulk of the
-// traffic: Background is.
-func (t *Table) Default() netmap.Action { return t.def }
 
 // Background is the action of each family's /0 route (IPv4, IPv6), the zero
 // Action for a family with none.
