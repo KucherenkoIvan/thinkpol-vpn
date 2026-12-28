@@ -8,8 +8,8 @@ repo: thinkpol-vpn
 size: L
 depends_on: [TP-063, TP-359]
 refs: [S2, S3, S4, A8]
-owner: ""
-branch: ""
+owner: agent-tp-041
+branch: tp-041-reports
 ---
 
 ## Goal
@@ -42,3 +42,4 @@ In the lab, a link between two servers is cut and the app's node knows it within
 - 2026-10-11 docs (TP-010 review): notes from the shared listener
 - 2026-10-12 docs (TP-017): notes from blob distribution
 - 2026-12-28 rewritten after the owner's answers: now, and a small buffer
+- 2026-12-28 backlog → in-progress — owner: agent-tp-041, branch: tp-041-reports

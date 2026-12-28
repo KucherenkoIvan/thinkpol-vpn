@@ -47,6 +47,8 @@ type DataPlane struct {
 	StatusAttrs func() []any
 	// Blobs, if set, holds and fetches the lists the map names.
 	Blobs *blobs.Service
+	// OnLinks is path.Options.OnLinks.
+	OnLinks func()
 	// DNS runs the node's resolver on its overlay addresses.
 	DNS bool
 	P2P *P2P // nil: no p2p links
@@ -350,6 +352,9 @@ func (r *Plane) engineConfig(p startPorts, resolver dataplane.Resolver) dataplan
 		SuspendIdleLinks: r.settings.SuspendIdleLinks,
 	}
 	cfg.Path.Links, cfg.Path.RedialInterval = linkOptions(r.dp.LossRedial, r.settings.Links), r.settings.RedialInterval
+	if r.dp.OnLinks != nil {
+		cfg.Path.OnLinks = r.dp.OnLinks
+	}
 	if b := r.dp.Blobs; b != nil {
 		cfg.Path.OnUp = b.AskAgain
 		cfg.Path.OnVersion = func(from path.NodeID, version uint64) { b.MapVersionHeard(netmap.NodeID(from), version) }
@@ -672,7 +677,7 @@ func (r *Plane) runBlobs(engine *dataplane.Engine) {
 	p.Map, p.Linked = r.dp.Member.Map(), engine.Linked
 	if r.dp.Worker {
 		p.Waiting = engine.Waiting
-	} else if s := r.dp.Member.Section(); domain.AnswersP2P(s) {
+	} else if s := r.dp.Member.Section(); domain.AnswersP2P(s) || s.TelemetryKey != (netmap.NodePublicKey{}) {
 		p.Listen, p.KeepsMap = p.Local, !s.Node.Ingress
 	}
 	r.dp.Blobs.Update(p)

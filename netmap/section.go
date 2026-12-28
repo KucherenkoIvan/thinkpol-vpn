@@ -46,6 +46,9 @@ type Section struct {
 	SpaceName string
 	// Outside is for nodes with a p2p link only.
 	Outside Outside
+	// TelemetryKey is the admin app's, for a node with ingress, relay or egress on to seal
+	// its telemetry to (package telemetry). Zero: it keeps and tells none.
+	TelemetryKey NodePublicKey
 }
 
 type NodeSettings struct {
@@ -411,6 +414,9 @@ func (s *Section) validate(headerBlobs []BlobRef) error {
 	if err := s.validateNode(); err != nil {
 		return err
 	}
+	if !s.TelemetryKey.IsZero() && !s.Node.ingressRelayOrEgress() {
+		return errors.New("a telemetry key on a node without ingress, relay and egress")
+	}
 	adjacent, err := s.validateLinks()
 	if err != nil {
 		return err
@@ -751,6 +757,9 @@ func sectionToProto(s *Section, h *Header) *netmapv1.Section {
 	for _, r := range s.Routes {
 		pb.Routes = append(pb.Routes, &netmapv1.Route{Destination: idBytes(r.Destination), NextHops: idsBytes(r.NextHops), Follow: presence[netmapv1.Follow](r.Follow)})
 	}
+	if !s.TelemetryKey.IsZero() {
+		pb.TelemetryPublicKey = s.TelemetryKey[:]
+	}
 	rulesToProto(s, pb)
 	outsideToProto(s.Outside, pb)
 	return pb
@@ -802,6 +811,14 @@ func sectionFromProto(pb *netmapv1.Section) (Section, error) {
 	}
 	if s.Outside, err = outsideFromProto(pb); err != nil {
 		return s, err
+	}
+	if k := pb.GetTelemetryPublicKey(); len(k) > 0 {
+		if s.TelemetryKey, err = toArray[NodePublicKey]("telemetry key", k); err != nil {
+			return s, err
+		}
+		if err := s.TelemetryKey.Check(); err != nil {
+			return s, err
+		}
 	}
 	return s, nil
 }

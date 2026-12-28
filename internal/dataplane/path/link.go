@@ -43,6 +43,35 @@ type neighbor struct {
 
 	// suspended: the latest link that was up is or was leaving, and no dial has failed since.
 	suspended bool
+
+	failure   Failure
+	downSince int64 // 0 before a link that was up closed
+}
+
+// fails notes why l is about to close, if that leaves the neighbor without a link that
+// is up. The first reason counts; up is false for a link being suspended.
+func (nb *neighbor) fails(l *link, why Failure) {
+	nb.mu.Lock()
+	defer nb.mu.Unlock()
+	other := slices.ContainsFunc(nb.links, func(x *link) bool { return x != l && x.up() })
+	if l.up() && !other && !l.noted {
+		nb.failure, l.noted = why, true
+	}
+}
+
+func (nb *neighbor) setFailure(why Failure) {
+	nb.mu.Lock()
+	defer nb.mu.Unlock()
+	nb.failure = why
+}
+
+func (nb *neighbor) lastFailure(connected bool) (Failure, time.Time) {
+	nb.mu.Lock()
+	defer nb.mu.Unlock()
+	if connected || nb.downSince == 0 {
+		return nb.failure, time.Time{}
+	}
+	return nb.failure, nb.node.wall(nb.downSince)
 }
 
 func (nb *neighbor) all() []*link {
@@ -62,7 +91,7 @@ func (nb *neighbor) remove(l *link) {
 	defer nb.mu.Unlock()
 	nb.links = slices.DeleteFunc(nb.links, func(x *link) bool { return x == l })
 	if l.upSince.Load() != 0 && !slices.ContainsFunc(nb.links, (*link).up) {
-		nb.suspended = l.leaving.Load()
+		nb.suspended, nb.downSince = l.leaving.Load(), nb.node.now()
 	}
 	if nb.active == l {
 		nb.active = nil
@@ -235,6 +264,7 @@ type link struct {
 	done      chan struct{}
 	closeOnce sync.Once
 	upCh      chan struct{} // closed when the link comes up
+	noted     bool          // why it closes, in nb.failure; under nb.mu
 
 	// Node times in nanoseconds; zero is never.
 	created    int64
@@ -637,6 +667,7 @@ func (l *link) countOut(size int, control bool) {
 func (l *link) writeFailed(size int, err error) bool {
 	switch {
 	case errors.Is(err, net.ErrClosed):
+		l.nb.fails(l, FailureClosed)
 		l.close("the transport closed it", err)
 		return false
 	case errors.Is(err, transport.ErrPacketTooLong) || errors.Is(err, transport.ErrPacketSize):
@@ -720,6 +751,7 @@ func (l *link) readLoop() {
 		if err != nil {
 			putBuf(b)
 			if errors.Is(err, net.ErrClosed) {
+				l.nb.fails(l, FailureClosed)
 				l.close("the transport closed it", err)
 				return
 			}

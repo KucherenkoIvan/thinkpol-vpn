@@ -22,8 +22,8 @@ func (n *Node) HandInMap(envelope []byte) (uint64, error) {
 
 // WatchServers calls got, one call at a time, with each server's news when it first
 // comes and each time it changes, until ctx ends or got fails. A server that
-// doesn't answer is asked on.
-func (n *Node) WatchServers(ctx context.Context, servers []netmap.NodeID, got func(netmap.NodeID, blobs.ServerNews) error) error {
+// doesn't answer is asked on. With now each also says every 10 s how it is.
+func (n *Node) WatchServers(ctx context.Context, servers []netmap.NodeID, now bool, got func(netmap.NodeID, blobs.ServerNews) error) error {
 	if n.closedOff() {
 		return domain.ErrClosedOff
 	}
@@ -51,7 +51,7 @@ func (n *Node) WatchServers(ctx context.Context, servers []netmap.NodeID, got fu
 		}
 		known[id] = false
 		watches.Go(func() {
-			n.blobs.WatchServer(ctx, id, func(news blobs.ServerNews) {
+			n.blobs.WatchServer(ctx, id, now, func(news blobs.ServerNews) {
 				one.Lock()
 				defer one.Unlock()
 				if ctx.Err() != nil {

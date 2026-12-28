@@ -37,7 +37,7 @@ type Options struct {
 	Status       func() agent.Status
 	Diagnose     func(ctx context.Context, withHostParts bool) agent.Diagnostics
 	HandInMap    func(envelope []byte) (version uint64, err error)
-	WatchServers func(ctx context.Context, servers []netmap.NodeID, got func(netmap.NodeID, blobs.ServerNews) error) error
+	WatchServers func(ctx context.Context, servers []netmap.NodeID, now bool, got func(netmap.NodeID, blobs.ServerNews) error) error
 	Logs         *logring.Ring
 	Log          *slog.Logger
 	// RetryAfter is how long to wait before serving again after the API
@@ -348,8 +348,8 @@ func (s *server) WatchServers(req *localapiv1.WatchServersRequest, stream grpc.S
 		case <-ctx.Done():
 		}
 	}()
-	err := s.o.WatchServers(ctx, servers, func(id netmap.NodeID, news blobs.ServerNews) error {
-		resp := &localapiv1.WatchServersResponse{Server: id.String(), MapVersion: news.MapVersion}
+	err := s.o.WatchServers(ctx, servers, req.GetNow(), func(id netmap.NodeID, news blobs.ServerNews) error {
+		resp := &localapiv1.WatchServersResponse{Server: id.String(), MapVersion: news.MapVersion, Records: news.Records, Now: news.Now}
 		for place, sealed := range news.Waiting {
 			resp.Waiting = append(resp.Waiting, &localapiv1.WaitingJoinRequest{Place: place.String(), Sealed: sealed[:]})
 		}

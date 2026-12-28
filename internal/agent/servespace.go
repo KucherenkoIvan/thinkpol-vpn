@@ -69,6 +69,7 @@ func serveSpace(log *slog.Logger, base DataPlane) worker.Serve {
 		go followCounters(ctx, s, &counters)
 
 		go answerReports(ctx, s, base.report, log)
+		go followProblems(ctx, s, base.report, log)
 		go followPrograms(ctx, s.Programs, attachedPrograms{reg}, log)
 
 		dp := workerDataPlane(base, first, log, seeds, s.HandMap, ways)
@@ -80,6 +81,7 @@ func serveSpace(log *slog.Logger, base DataPlane) worker.Serve {
 		dp.NewUpstreams = ups.changed
 		// The space's own figures only.
 		dp.StatusAttrs = func() []any { return sharedAttrs(s, counters.Load()) }
+		go base.report.keepTelemetry(ctx, dp.Blobs.KeepRecord, log)
 		err = dp.run(ctx)
 		if bad := badConfig.Load(); bad != nil {
 			return *bad
@@ -223,7 +225,7 @@ func workerDataPlane(base DataPlane, first servers.WorkerConfig, log *slog.Logge
 	bo := base.tuning.blobOptions
 	bo.Store, bo.Log, bo.Limits.MaxHeld = seedStore{seeds}, log, blobs.ServerMaxHeldSize
 	bo.TakeMap = takeMap
-	bo.Answers = []blobs.Answer{blobs.AnswerBlobs, blobs.AnswerMaps, blobs.AnswerNews, blobs.AnswerP2P(ways.AnswerAsked)}
+	bo.Answers = []blobs.Answer{blobs.AnswerBlobs, blobs.AnswerMaps, blobs.AnswerNews(base.report.telemetryNow), blobs.AnswerP2P(ways.AnswerAsked)}
 	dp.P2P = ways
 	dp.Blobs, dp.Worker = blobs.NewOnNet(bo, base.On.BlobNet), true
 	dp.DNS, dp.Upstreams, dp.EgressInterface = first.DNS, first.DNSUpstreams, first.EgressInterface

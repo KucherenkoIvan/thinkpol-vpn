@@ -106,6 +106,8 @@ func (sn *session) serve() error {
 			if sn.control.TrySend(ipc.Message{Kind: ipc.KindReport}) != nil {
 				sn.w.reported(nil)
 			}
+		case b := <-sn.w.problems:
+			_ = sn.control.TrySend(ipc.Message{Kind: ipc.KindProblems, Payload: b}) // told again soon
 		case err := <-sn.gone:
 			if errors.Is(err, io.EOF) {
 				// The worker has exited or is exiting: its own exit is the

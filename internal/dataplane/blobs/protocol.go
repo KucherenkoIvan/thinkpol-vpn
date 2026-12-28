@@ -72,20 +72,32 @@ func (r mapRequest) encode() [requestSize]byte {
 
 var watchMagic = [3]byte{'T', 'P', 'W'}
 
-// watchRequest is a request's size too. have is the SHA-256 of the news the asker
-// has, zeros for none.
-type watchRequest struct{ have [32]byte }
+// watchRequest is a request's size too.
+type watchRequest struct {
+	// have is what the asker has already: zero for nothing.
+	have newsHeld
+	// now: answer at once, with a record made for this.
+	now bool
+}
+
+// newsHeld is what the asker has of a server's news: the sum of its state, and which
+// record is the newest.
+type newsHeld struct{ state, record [16]byte }
 
 func (r watchRequest) encode() [requestSize]byte {
 	var b [requestSize]byte
 	copy(b[:3], watchMagic[:])
 	b[3] = protocolVersion
-	copy(b[4:36], r.have[:])
+	copy(b[4:20], r.have.state[:])
+	copy(b[20:36], r.have.record[:])
+	if r.now {
+		b[36] = 1
+	}
 	return b
 }
 
 func decodeWatchRequest(b [requestSize]byte) watchRequest {
-	return watchRequest{have: [32]byte(b[4:36])}
+	return watchRequest{have: newsHeld{state: [16]byte(b[4:20]), record: [16]byte(b[20:36])}, now: b[36] == 1}
 }
 
 func decodeMapRequest(b [requestSize]byte) mapRequest {

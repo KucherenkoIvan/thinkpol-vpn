@@ -1,0 +1,49 @@
+syntax = "proto3";
+
+// What a node with ingress, relay or egress on tells the admin app
+// (docs/design/security.md "Node safety"). Only the telemetry package reads or writes
+// it (depguard enforces this).
+package thinkpol.telemetry.v1;
+
+// Record is how a node's links and the node itself were at one moment, padded and
+// sealed to the admin app. It names nodes by id and holds no address, name or
+// destination.
+message Record {
+  // Who says it.
+  bytes node = 1;
+  // Unix milliseconds, by the node's clock, as every time here.
+  int64 at = 2;
+  repeated Link links = 3;
+  // What is wrong with the node, codes as in the local API's Health.problems.
+  repeated string problems = 4;
+}
+
+// Link is the node's with one neighbor.
+message Link {
+  bytes neighbor = 1;
+  LinkState state = 2;
+  // Since when it is up, or down; 0 where the node doesn't know.
+  int64 since = 3;
+  // Of the link in use; empty without one.
+  string transport = 4;
+  // Why the latest one failed, a code as in the local API's Neighbor.last_failure.
+  string last_failure = 5;
+  // Only in a record made for somebody who is looking.
+  Figures figures = 6;
+}
+
+enum LinkState {
+  LINK_STATE_UNSPECIFIED = 0;
+  LINK_STATE_UP = 1;
+  LINK_STATE_DOWN = 2;
+  // Closed because nobody has anything to say; nothing is wrong.
+  LINK_STATE_SUSPENDED = 3;
+}
+
+message Figures {
+  // Microseconds; 0 before the first measurement.
+  uint64 round_trip = 1;
+  // Since the link in use opened: two records give the speed.
+  uint64 bytes_in = 2;
+  uint64 bytes_out = 3;
+}

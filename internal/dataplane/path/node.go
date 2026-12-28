@@ -677,6 +677,7 @@ func (l *link) farEndCloses(goodbye bool) {
 		why = "the far end suspended it"
 		l.leaving.Store(true)
 	}
+	l.nb.fails(l, FailureClosed)
 	l.close(why, nil)
 }
 
@@ -804,13 +805,29 @@ type NeighborStatus struct {
 	// subtracting UpFor from a later clock reading, which moves it by the time
 	// between the two.
 	UpSince time.Time
-	RTT     time.Duration
-	Dialed  bool
+	// DownSince is when its latest link that was up closed; zero while up or suspended,
+	// and before there was one.
+	DownSince time.Time
+	// LastFailure is why a link, or a dial, last failed; it stays once another is up.
+	LastFailure Failure
+	RTT         time.Duration
+	Dialed      bool
 	// Redials counts the fresh connections this node dialed because the link was
 	// degraded.
 	Redials uint64
 	Links   []LinkStatus
 }
+
+// Failure is a code. A link that was suspended, or that the map no longer has, didn't fail.
+type Failure string
+
+const (
+	FailureNoAnswer    Failure = "no_answer"
+	FailureClosed      Failure = "closed"      // by the far end, or by what lies between
+	FailureRefused     Failure = "refused"     // the far end doesn't know the link's secret
+	FailureBad         Failure = "degraded"    // its transport gave it up
+	FailureUnreachable Failure = "unreachable" // a dial failed at once
+)
 
 type LinkStatus struct {
 	Dialed    bool
@@ -872,6 +889,7 @@ func (n *Node) Neighbors() []NeighborStatus {
 		if c.Up {
 			st.UpSince = n.wall(now - int64(c.UpFor))
 		}
+		st.LastFailure, st.DownSince = nb.lastFailure(st.Up || st.Suspended)
 		out = append(out, st)
 		delete(dialing, nb.id)
 	}
@@ -881,7 +899,11 @@ func (n *Node) Neighbors() []NeighborStatus {
 		if d.suspended.Load() && !d.down.Load() {
 			out = append(out, NeighborStatus{Node: id, Dialed: true, Suspended: true})
 		} else if d.failed.Load() || now-d.started >= int64(n.dialTimeout(d.endpoints[0].Transport)) {
-			out = append(out, NeighborStatus{Node: id, Dialed: true, Redials: d.redials.Load()})
+			st := NeighborStatus{Node: id, Dialed: true, Redials: d.redials.Load()}
+			if f := d.failure.Load(); f != nil {
+				st.LastFailure = *f
+			}
+			out = append(out, st)
 		}
 	}
 	slices.SortFunc(out, func(a, b NeighborStatus) int { return bytes.Compare(a.Node[:], b.Node[:]) })

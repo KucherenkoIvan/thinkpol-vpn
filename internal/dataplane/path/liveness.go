@@ -105,6 +105,7 @@ func (l *link) act(a decide.Actions, now int64) {
 		l.close(a.Close, nil)
 		return
 	case a.Notice:
+		l.nb.fails(l, FailureNoAnswer)
 		l.sendNotice()
 	}
 	if a.Probe {

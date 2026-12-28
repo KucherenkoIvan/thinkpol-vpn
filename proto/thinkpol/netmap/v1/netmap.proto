@@ -125,6 +125,9 @@ message Section {
   // STUN servers' ip:port, canonical text form.
   repeated string stun_servers = 17;
   repeated NostrRelay nostr_relays = 18;
+  // The admin app's X25519 key, only on a node with ingress, relay or egress on: it
+  // seals its telemetry to it. Empty: the node keeps and tells none.
+  bytes telemetry_public_key = 19;
 
   // Was the node's space name, before Section.dns.
   reserved 14;

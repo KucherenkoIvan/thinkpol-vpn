@@ -593,10 +593,13 @@ type Section struct {
 	// Who outside the space helps its nodes find each other when they reach none of
 	// its entry nodes. Empty, as on a node without a p2p link: nobody hears of the node.
 	// STUN servers' ip:port, canonical text form.
-	StunServers   []string      `protobuf:"bytes,17,rep,name=stun_servers,json=stunServers,proto3" json:"stun_servers,omitempty"`
-	NostrRelays   []*NostrRelay `protobuf:"bytes,18,rep,name=nostr_relays,json=nostrRelays,proto3" json:"nostr_relays,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	StunServers []string      `protobuf:"bytes,17,rep,name=stun_servers,json=stunServers,proto3" json:"stun_servers,omitempty"`
+	NostrRelays []*NostrRelay `protobuf:"bytes,18,rep,name=nostr_relays,json=nostrRelays,proto3" json:"nostr_relays,omitempty"`
+	// The admin app's X25519 key, only on a node with ingress, relay or egress on: it
+	// seals its telemetry to it. Empty: the node keeps and tells none.
+	TelemetryPublicKey []byte `protobuf:"bytes,19,opt,name=telemetry_public_key,json=telemetryPublicKey,proto3" json:"telemetry_public_key,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
 }
 
 func (x *Section) Reset() {
@@ -744,6 +747,13 @@ func (x *Section) GetStunServers() []string {
 func (x *Section) GetNostrRelays() []*NostrRelay {
 	if x != nil {
 		return x.NostrRelays
+	}
+	return nil
+}
+
+func (x *Section) GetTelemetryPublicKey() []byte {
+	if x != nil {
+		return x.TelemetryPublicKey
 	}
 	return nil
 }
@@ -2663,7 +2673,7 @@ const file_thinkpol_netmap_v1_netmap_proto_rawDesc = "" +
 	"\x04size\x18\x03 \x01(\x04R\x04size\x12\x12\n" +
 	"\x04name\x18\x04 \x01(\tR\x04name\"'\n" +
 	"\rSealedSection\x12\x16\n" +
-	"\x06sealed\x18\x01 \x01(\fR\x06sealed\"\xcb\x06\n" +
+	"\x06sealed\x18\x01 \x01(\fR\x06sealed\"\xfd\x06\n" +
 	"\aSection\x12\x1d\n" +
 	"\n" +
 	"min_reader\x18\x01 \x01(\rR\tminReader\x12\x19\n" +
@@ -2684,7 +2694,8 @@ const file_thinkpol_netmap_v1_netmap_proto_rawDesc = "" +
 	"\x03dns\x18\x0f \x01(\v2\x17.thinkpol.netmap.v1.DNSR\x03dns\x121\n" +
 	"\x06places\x18\x10 \x03(\v2\x19.thinkpol.netmap.v1.PlaceR\x06places\x12!\n" +
 	"\fstun_servers\x18\x11 \x03(\tR\vstunServers\x12A\n" +
-	"\fnostr_relays\x18\x12 \x03(\v2\x1e.thinkpol.netmap.v1.NostrRelayR\vnostrRelaysJ\x04\b\x0e\x10\x0f\"8\n" +
+	"\fnostr_relays\x18\x12 \x03(\v2\x1e.thinkpol.netmap.v1.NostrRelayR\vnostrRelays\x120\n" +
+	"\x14telemetry_public_key\x18\x13 \x01(\fR\x12telemetryPublicKeyJ\x04\b\x0e\x10\x0f\"8\n" +
 	"\n" +
 	"NostrRelay\x12\x10\n" +
 	"\x03url\x18\x01 \x01(\tR\x03url\x12\x18\n" +

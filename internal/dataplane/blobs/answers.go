@@ -18,8 +18,13 @@ type Answer struct {
 var (
 	AnswerBlobs = Answer{requestMagic, (*Service).serveBlob}
 	AnswerMaps  = Answer{mapMagic, (*Service).serveMap}
-	AnswerNews  = Answer{watchMagic, (*Service).serveWatch}
 )
+
+// AnswerNews answers the admin app's question. now makes a record of how things are at this
+// moment, or gives nil: this node keeps no telemetry.
+func AnswerNews(now func() []byte) Answer {
+	return Answer{watchMagic, func(s *Service, ctx context.Context, q *question) { s.serveWatch(ctx, q, now) }}
+}
 
 // AnswerP2P answers a peer that asks for a p2p link.
 func AnswerP2P(answer func(ctx context.Context, from netmap.NodeID, r P2PRequest) ([]netip.AddrPort, error)) Answer {

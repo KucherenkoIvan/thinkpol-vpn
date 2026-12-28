@@ -196,6 +196,8 @@ message HandInMapResponse {
 message WatchServersRequest {
   // Node ids; at least one.
   repeated string servers = 1;
+  // Somebody is looking: each also says every 10 s how it is now.
+  bool now = 2;
 }
 
 // One server's answer, which replaces its earlier one.
@@ -207,6 +209,12 @@ message WatchServersResponse {
   // whose place has ended, is gone from here; after the server restarts so is
   // everyone, until each has asked again.
   repeated WaitingJoinRequest waiting = 3;
+  // What it recorded of itself since its earlier answer, oldest first: the newest is how
+  // it is, those before it what happened, back to some 15 minutes ago. Only the admin
+  // app's key opens them (telemetry.Open, with this server's id). Empty: nothing new.
+  repeated bytes records = 4;
+  // One made for this answer, with figures; only if asked for, and it isn't in records later.
+  bytes now = 5;
 }
 
 message WaitingJoinRequest {
@@ -1092,6 +1100,11 @@ message Neighbor {
   reserved "redials_moved", "redials_kept";
   // Not up, and nothing is wrong: neither end has anything to say.
   bool suspended = 11;
+  // When its latest link that was up closed; unset while up or suspended.
+  google.protobuf.Timestamp down_since = 12;
+  // Why a link to it, or a dial, last failed; it stays once another is up: "no_answer",
+  // "closed", "refused", "degraded" or "unreachable". Empty: none did.
+  string last_failure = 13;
 }
 
 message Link {

@@ -210,6 +210,7 @@ type Service struct {
 	questions   questions
 	// askAgain is closed, and replaced, at each Update and by AskAgain.
 	askAgain chan struct{}
+	records  records
 
 	wakeFetch, wakeListen, wakeMaps chan struct{}
 }
@@ -240,6 +241,7 @@ func NewOnNet(o Options, n Net) *Service {
 		conns:      map[string]int{},
 		questions:  questions{},
 		askAgain:   make(chan struct{}),
+		records:    records{changed: make(chan struct{})},
 		wakeFetch:  make(chan struct{}, 1),
 		wakeListen: make(chan struct{}, 1),
 		wakeMaps:   make(chan struct{}, 1),

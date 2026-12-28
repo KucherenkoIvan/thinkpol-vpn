@@ -33,6 +33,7 @@ type worker struct {
 	egressChanged    chan struct{}
 	programsChanged  chan struct{}
 	reportWanted     chan struct{}
+	problems         chan []byte // latest-wins
 
 	mu             sync.Mutex
 	config         []byte
@@ -75,6 +76,7 @@ func (s *Supervisor) newWorker(sp Space, slot int) *worker {
 		egressChanged:    make(chan struct{}, 1),
 		programsChanged:  make(chan struct{}, 1),
 		reportWanted:     make(chan struct{}, 1),
+		problems:         make(chan []byte, 1),
 	}
 	s.iso.place(w)
 	return w

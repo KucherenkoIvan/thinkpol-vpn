@@ -1,6 +1,8 @@
 package path
 
 import (
+	"context"
+	"errors"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -91,11 +93,21 @@ func (d *dialLoop) wanted() bool {
 	return d.ctx.Err() == nil
 }
 
-func (d *dialLoop) dialFailed() {
+func (d *dialLoop) dialFailed(err error) {
+	why := FailureUnreachable
+	switch {
+	case errors.Is(err, transport.ErrRefused):
+		why = FailureRefused
+	case errors.Is(err, errNotAnswered) || errors.Is(err, context.DeadlineExceeded):
+		why = FailureNoAnswer
+	}
+	d.failure.Store(&why)
 	d.down.Store(true)
 	if nb := d.node.lookupNeighbor(d.id); nb != nil {
 		nb.setSuspended(false)
+		nb.setFailure(why)
 	}
+	d.node.linksChanged()
 }
 
 // suspend says goodbye on l and returns once it is closed, or there is traffic for a new
