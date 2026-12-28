@@ -85,6 +85,14 @@ func (c Config) loadSpace(f folder.Folder) (State, error) {
 	}
 }
 
+func (c Config) loadOther(id netmap.SpaceID) (State, error) {
+	st, err := c.loadSpace(c.folder().Other(id))
+	if err == nil && st.Trust.SpaceID != id {
+		err = errors.New("the files are another space's")
+	}
+	return st, err
+}
+
 // otherSpaces are those that aren't active. One that a start would refuse is unreadable, and
 // stops nothing.
 func (c Config) otherSpaces(log *slog.Logger) (others domain.Spaces) {
@@ -93,10 +101,7 @@ func (c Config) otherSpaces(log *slog.Logger) (others domain.Spaces) {
 		log.Warn("this machine's other spaces can't be read", "err", err)
 	}
 	for _, id := range ids {
-		st, err := c.loadSpace(c.folder().Other(id))
-		if err == nil && st.Trust.SpaceID != id {
-			err = errors.New("the files are another space's")
-		}
+		st, err := c.loadOther(id)
 		if err != nil {
 			log.Warn("a space of this machine can't be read: it can only be left", "space", id, "err", err)
 			others = append(others, domain.Space{ID: id, Unreadable: true})

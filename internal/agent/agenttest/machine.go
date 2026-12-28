@@ -30,6 +30,10 @@ import (
 const JoinCode = "417 702"
 
 type Machine struct {
+	// Space and Switches are its FirstMap's, the same for every machine unless set.
+	Space    netmap.SpaceID
+	Switches netmap.Switches
+
 	Device *usecases.DeviceCommands
 	Join   *usecases.JoinCommands
 	Spaces *usecases.SpaceCommands
@@ -64,7 +68,7 @@ func New(t *testing.T, st agent.Status) *Machine {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := &Machine{Shown: st, Server: make(chan join.Outcome, 4), signing: signing}
+	m := &Machine{Shown: st, Space: netmap.SpaceID{0xab, 1}, Switches: netmap.Switches{LAN: true}, Server: make(chan join.Outcome, 4), signing: signing}
 	if m.choices, err = folder.In(trusteddirtest.TempDir(t)).Choices(); err != nil {
 		t.Fatal(err)
 	}
@@ -128,9 +132,9 @@ func (m *Machine) others() domain.Spaces {
 // FirstMap is one that has a place for keys' node.
 func (m *Machine) FirstMap(t *testing.T, keys keyfile.NodeKeys) (netmap.Trust, []byte) {
 	t.Helper()
-	trust := netmap.Trust{SpaceID: netmap.SpaceID{0xab, 1}, SigningKey: m.signing.Public().(ed25519.PublicKey), RecoveryKey: make([]byte, ed25519.PublicKeySize)}
+	trust := netmap.Trust{SpaceID: m.Space, SigningKey: m.signing.Public().(ed25519.PublicKey), RecoveryKey: make([]byte, ed25519.PublicKeySize)}
 	envelope, err := netmap.Build(m.signing, netmap.Contents{SpaceID: trust.SpaceID, Version: 7, RecoveryKey: trust.RecoveryKey,
-		Recipients: []netmap.Recipient{{Key: keys.Map.Public(), Section: netmap.Section{Node: netmap.NodeSettings{ID: keys.ID, Switches: netmap.Switches{LAN: true},
+		Recipients: []netmap.Recipient{{Key: keys.Map.Public(), Section: netmap.Section{Node: netmap.NodeSettings{ID: keys.ID, Switches: m.Switches,
 			IPv4: netip.MustParseAddr("100.64.0.1"), IPv4Network: netip.MustParsePrefix("100.64.0.0/10"),
 			IPv6: netip.MustParseAddr("fd00:1:2::1"), IPv6Network: netip.MustParsePrefix("fd00:1:2::/48")}}}}})
 	if err != nil {
