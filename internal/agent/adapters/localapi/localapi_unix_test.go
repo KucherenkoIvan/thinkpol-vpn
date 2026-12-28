@@ -3,6 +3,7 @@
 package localapi
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -216,6 +217,9 @@ func TestTheCLIControlsTheNode(t *testing.T) {
 	for name, bad := range map[string][]*localapiv1.AddressRule{
 		"no prefix":    {{Action: localapiv1.AddressAction_ADDRESS_ACTION_BLOCK}},
 		"not a prefix": {own[0], {Prefix: "example.net", Action: localapiv1.AddressAction_ADDRESS_ACTION_BLOCK}},
+		"both":         {{Prefix: "192.0.2.0/24", Name: "example.net", Action: localapiv1.AddressAction_ADDRESS_ACTION_BLOCK}},
+		"no site":      {{Name: "exa mple.net", Action: localapiv1.AddressAction_ADDRESS_ACTION_BLOCK}},
+		"every .net":   {{Name: "net", Action: localapiv1.AddressAction_ADDRESS_ACTION_BLOCK}},
 		"no action":    {{Prefix: "192.0.2.0/24"}},
 		"a newer one":  {{Prefix: "192.0.2.0/24", Action: 99}},
 		"a zone":       {{Prefix: "fe80::1%en0", Action: localapiv1.AddressAction_ADDRESS_ACTION_BLOCK}},
@@ -355,7 +359,7 @@ func TestANodeJoinsNothing(t *testing.T) {
 
 func ruleTexts(own []*localapiv1.AddressRule) (out []string) {
 	for _, r := range own {
-		out = append(out, r.GetPrefix()+" "+strings.TrimPrefix(r.GetAction().String(), "ADDRESS_ACTION_"))
+		out = append(out, cmp.Or(r.GetName(), r.GetPrefix())+" "+strings.TrimPrefix(r.GetAction().String(), "ADDRESS_ACTION_"))
 	}
 	return out
 }
@@ -378,6 +382,9 @@ func TestAChangedAddressRuleDecides(t *testing.T) {
 		{"2001:db8::/32", block, []string{"192.0.2.7/32 BLOCK", "192.0.2.0/24 TUNNEL", "0.0.0.0/0 TUNNEL", "2001:db8::/32 BLOCK"}},
 		{"192.0.2.7/32", remove, []string{"192.0.2.0/24 TUNNEL", "0.0.0.0/0 TUNNEL", "2001:db8::/32 BLOCK"}},
 		{"198.51.100.1", remove, []string{"192.0.2.0/24 TUNNEL", "0.0.0.0/0 TUNNEL", "2001:db8::/32 BLOCK"}},
+		{"Bücher.Example.", block, []string{"192.0.2.0/24 TUNNEL", "0.0.0.0/0 TUNNEL", "2001:db8::/32 BLOCK", "bücher.example BLOCK"}},
+		{"xn--bcher-kva.example", direct, []string{"192.0.2.0/24 TUNNEL", "0.0.0.0/0 TUNNEL", "2001:db8::/32 BLOCK", "bücher.example DIRECT"}},
+		{"bücher.example", remove, []string{"192.0.2.0/24 TUNNEL", "0.0.0.0/0 TUNNEL", "2001:db8::/32 BLOCK"}},
 	} {
 		var err error
 		if own, err = ChangeAddressRule(own, step.prefix, step.a); err != nil || !slices.Equal(ruleTexts(own), step.want) {
@@ -386,6 +393,29 @@ func TestAChangedAddressRuleDecides(t *testing.T) {
 	}
 	if _, err := ChangeAddressRule(own, "192.0.2.300", block); RefusalIn(err).Code != BadAddressRule {
 		t.Errorf("got %v, want bad_address_rule", err)
+	}
+}
+
+// Sites are ahead of addresses, the narrower one first, and the rest is in the member's order.
+func TestSitesGoAheadOfAddresses(t *testing.T) {
+	var in []*localapiv1.AddressRule
+	for _, what := range []string{"0.0.0.0/0", "example.net", "192.0.2.0/24", "a.b.example.net", "пример.example", "b.example.net"} {
+		r := &localapiv1.AddressRule{Name: what, Action: localapiv1.AddressAction_ADDRESS_ACTION_DIRECT}
+		if _, err := parsePrefix(what); err == nil {
+			r.Prefix, r.Name = what, ""
+		}
+		in = append(in, r)
+	}
+	out, err := addressRules(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, r := range out {
+		got = append(got, r.Match.String())
+	}
+	if want := []string{"domain-suffix:a.b.example.net", "domain-suffix:b.example.net", "domain-suffix:example.net", "domain-suffix:xn--e1afmkfd.example", "cidr:0.0.0.0/0", "cidr:192.0.2.0/24"}; !slices.Equal(got, want) {
+		t.Errorf("got %v, want %v", got, want)
 	}
 }
 

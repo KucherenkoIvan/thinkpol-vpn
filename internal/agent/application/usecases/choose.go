@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/application/ports"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
@@ -24,10 +25,15 @@ func (c *DeviceCommands) SetExit(ctx context.Context, exit string) error {
 	return c.choose(ctx, func() (domain.Choices, error) { return domain.PickExit(c.Member.InUse(), exit) }, c.layOut, "exit", exit)
 }
 
-// SetAddressRules replaces the member's own rules: for prefixes, to netmap.Direct,
-// netmap.Block or rules.ToExit.
+// SetAddressRules replaces the member's own rules: for prefixes, and for sites by name where
+// the node can, to netmap.Direct, netmap.Block or rules.ToExit.
 func (c *DeviceCommands) SetAddressRules(ctx context.Context, own []netmap.Rule) error {
-	return ignoreUnavailable(c.choose(ctx, func() (domain.Choices, error) { return domain.Choices{AddressRules: &own}, nil }, c.layOut, "rules", len(own)))
+	return ignoreUnavailable(c.choose(ctx, func() (domain.Choices, error) {
+		if !c.RoutesSites && slices.ContainsFunc(own, func(r netmap.Rule) bool { return r.Match.Kind.ByName() }) {
+			return domain.Choices{}, domain.ErrNamesUnsupported
+		}
+		return domain.Choices{AddressRules: &own}, nil
+	}, c.layOut, "rules", len(own)))
 }
 
 // SetApps sets which apps use the tunnel, by package name; none is every app.

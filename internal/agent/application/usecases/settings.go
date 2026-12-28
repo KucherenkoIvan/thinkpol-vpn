@@ -17,6 +17,8 @@ type SettingsQuery struct {
 	SuspendIdleLinks bool
 	// PicksApps: some of the machine's apps can stay outside the tunnel.
 	PicksApps bool
+	// RoutesSites: a connection goes by the site's name, where a rule has it.
+	RoutesSites bool
 
 	space atomic.Pointer[domain.Choices] // TakeDefaults's
 }

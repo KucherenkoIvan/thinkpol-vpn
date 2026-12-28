@@ -22,8 +22,8 @@
 //   - geoip:<list>: a GeoIP list, a blob the node's section names
 //     (package lists, fetched by dataplane/blobs);
 //   - domain:, domain-suffix: and geosite: match names. They are kept in
-//     the map and enforced by DNS and, later, by userspace mode, never by
-//     the route table.
+//     the map and enforced by DNS, never by the route table, and on a
+//     phone for each connection to a site ([Table.Way]).
 //
 // # Where a device's rules come from
 //
@@ -77,8 +77,9 @@
 // and reported ([Skip], with a [Reason]), never silently dropped, and
 // nothing a node can't resolve ever widens what goes direct:
 //
-//   - domain, domain-suffix and geosite rules match no address (DNS and,
-//     later, userspace mode enforce them); one that doesn't go direct and
+//   - domain, domain-suffix and geosite rules match no address (DNS
+//     enforces them, and with [Options.Sites] the first two decide their
+//     sites' connections as well); one that doesn't go direct and
 //     is followed by a direct rule is reported as undercut, since that
 //     rule may send its names' addresses around the tunnel;
 //   - a rule whose addresses aren't known (a GeoIP list the node doesn't
@@ -90,7 +91,7 @@
 //   - a destination no rule matches is blocked; with no rules at all,
 //     nothing goes through the tunnel (everything is direct).
 //
-// The exit node of each chain some rule sends traffic to ([Table.Chains]) gets
+// The exit node of each chain some rule sends traffic, or a site, to ([Table.Chains]) gets
 // a WireGuard device of its own (package dataplane's layout, package wg),
 // whose allowed IPs are the internet and, of the overlay, only the exit node's
 // own addresses, so an exit node can't pass its packets off as another peer's.
@@ -98,7 +99,8 @@
 // # Names
 //
 // [CompileNames] reads the same list by name, for the DNS resolver: which
-// upstream answers a name ([Names]).
+// upstream answers a name ([Names]). [Table.Way] reads both for a connection
+// to a site.
 //
 //archcheck:domain-may-import what a member chooses is said in its words: split tunnels, exits and rules for addresses
 package rules

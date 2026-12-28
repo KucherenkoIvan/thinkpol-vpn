@@ -95,13 +95,13 @@ type fakeHolder struct {
 	tuns []*fakeTUN
 	down int
 	err  error
-	// asked is told the phone's ends of the flows it is asked about; covered are the VPN's.
-	asked   func(from netip.AddrPort)
+	// asked is told the flows it is asked about; covered are the VPN's, by the phone's port.
+	asked   func(from, to netip.AddrPort)
 	covered map[uint16]bool
 }
 
-func (h *fakeHolder) Covers(_ byte, from, _ netip.AddrPort) bool {
-	h.asked(from)
+func (h *fakeHolder) Covers(_ byte, from, to netip.AddrPort) bool {
+	h.asked(from, to)
 	return h.covered[from.Port()]
 }
 
@@ -140,7 +140,7 @@ func openTUN(t *testing.T, p *Phone) *tun {
 
 func madeOf(t *testing.T, d *fakeTUN, direct ...string) *vpnTUN {
 	t.Helper()
-	o, err := newDirect(set(t, direct...), func(p []byte) { _, _ = d.f.Write(p) })
+	o, err := newDirect(ways{set: set(t, direct...)}, &dns.Sites{}, func(p []byte) { _, _ = d.f.Write(p) })
 	if err != nil {
 		t.Fatal(err)
 	}
