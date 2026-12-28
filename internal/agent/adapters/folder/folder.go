@@ -11,7 +11,8 @@
 //	  p2p.json        how p2p links were last reached, used for a day ([LinkMemory])
 //	  seeds/          a server's lists as provisioned, named as the cache's
 //	<data>/preferences.pb  the member's choices on a device ([Choices])
-//	<data>/join.json       a link this machine joins its space by, until it has
+//	<data>/join.json       a link this machine joins its space by, or the keys it was
+//	                       given to begin one, until it is in
 //	<cache>/blobs/  a device's lists, each in a file named by its SHA-256 (hex) ([Cache])
 //
 // The node owner's config.json is elsewhere, and the data directory has two more that

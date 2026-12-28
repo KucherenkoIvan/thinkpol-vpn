@@ -65,6 +65,7 @@ type fakeNode struct {
 	joinsChanged chan struct{}
 	// handedIn is the last map; handInErr refuses it.
 	handedIn  []byte
+	trustFile []byte // came with the first map
 	handInErr error
 	news      chan blobs.ServerNews
 }
@@ -86,6 +87,18 @@ func (n *fakeNode) JoinProgress() (agent.JoinProgress, <-chan struct{}, error) {
 }
 
 func (n *fakeNode) StopJoin() error { return n.joinErr }
+
+func (n *fakeNode) MakeKeys() ([]byte, error) { return []byte("its public file"), n.joinErr }
+
+func (n *fakeNode) HandInFirstMap(trustFile, envelope []byte) (uint64, error) {
+	if n.joinErr != nil {
+		return 0, n.joinErr
+	}
+	n.mu.Lock()
+	n.trustFile = trustFile
+	n.mu.Unlock()
+	return n.HandInMap(envelope)
+}
 
 // joins moves the joining on.
 func (n *fakeNode) joins(p agent.JoinProgress) {

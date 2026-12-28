@@ -26,7 +26,7 @@ The admin can say "the kill switch is on unless somebody turns it off" once, for
 - The defaults of the last section a node could run hold while it runs, also when a map leaves the node out or asks for what it doesn't do: the kill switch never opens on the way back.
 - `idle_check` is one option: with either end of it in `config.json`, the file's holds.
 - `dns.upstream` takes effect at the next connect, a link's timings from its next answer on, `link_redial_interval_ms` from an endpoint's next dial.
-- A device that joined for the tunnel has its kill switch as a stored choice (the design), so such a machine follows the space in its other options.
+- A device that joined for the tunnel has its kill switch as a stored choice (the design), so such a machine follows the space in its other options. So has the computer that a space begins on (TP-408): nobody asks there, and on with the tunnel is the safe way.
 - After `thinkpol quit` the kill switch is off by the member's own choice, and the space doesn't turn it on again.
 - A value the node can't use (an `idle_check` out of bounds, a transport it doesn't have) isn't taken and is reported like the other rejected parts of a map. The rest of the map is.
 

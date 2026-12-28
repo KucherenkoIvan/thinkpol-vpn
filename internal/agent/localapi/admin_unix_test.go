@@ -79,3 +79,32 @@ func TestTheAdminAppWatchesServers(t *testing.T) {
 		t.Errorf("the service stopped: %v, want the stream's end", err)
 	}
 }
+
+func TestTheAdminAppBeginsASpaceHere(t *testing.T) {
+	s := serve(t, me())
+	c := dial(t, s.socket)
+	ctx := context.Background()
+
+	keys, err := c.api.MakeKeys(ctx, &localapiv1.MakeKeysRequest{})
+	if err != nil || string(keys.GetNodePublic()) != "its public file" {
+		t.Errorf("%v, %v", keys, err)
+	}
+	first := &localapiv1.HandInFirstMapRequest{SpacePublic: []byte("the space"), Map: bytes.Repeat([]byte{7}, netmap.MaxEnvelopeSize)}
+	resp, err := c.api.HandInFirstMap(ctx, first)
+	if err != nil || resp.GetVersion() != 8 {
+		t.Errorf("%v, %v", resp, err)
+	}
+	s.node.mu.Lock()
+	defer s.node.mu.Unlock()
+	if !bytes.Equal(s.node.trustFile, first.GetSpacePublic()) || !bytes.Equal(s.node.handedIn, first.GetMap()) {
+		t.Errorf("the node got %q and a map of %d bytes", s.node.trustFile, len(s.node.handedIn))
+	}
+	s.node.joinErr = agent.ErrAlreadyInSpace
+	s.node.mu.Unlock()
+	_, errKeys := c.api.MakeKeys(ctx, &localapiv1.MakeKeysRequest{})
+	_, errMap := c.api.HandInFirstMap(ctx, first)
+	s.node.mu.Lock()
+	if !errors.Is(c.explain(errKeys), ErrAlreadyInSpace) || !errors.Is(c.explain(errMap), ErrAlreadyInSpace) {
+		t.Errorf("in a space: %v, %v", errKeys, errMap)
+	}
+}

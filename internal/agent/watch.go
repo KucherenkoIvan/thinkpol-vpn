@@ -33,8 +33,7 @@ type mapWatcher struct {
 }
 
 var (
-	// ErrMapRefused is a map the node can't use, whoever handed it over.
-	ErrMapRefused = errors.New("agent: map refused")
+	ErrMapRefused = domain.ErrMapRefused
 	// errForeignMap is a map the space didn't sign, or no map.
 	errForeignMap = fmt.Errorf("%w: not a map of this space", ErrMapRefused)
 )

@@ -22,7 +22,7 @@ func (f Folder) AwaitsMap() bool {
 // map, and returns its public file. Keys that are there stay; a node of another space is
 // refused.
 func (f Folder) MakeKeys(trustFile []byte) ([]byte, error) {
-	trust, err := parseTrust("the space's public file", trustFile)
+	trust, err := ParseTrustFile(trustFile)
 	if err != nil {
 		return nil, err
 	}
@@ -58,9 +58,19 @@ func (f Folder) MakeKeys(trustFile []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	return PublicFile(keys), nil
+}
+
+// PublicFile is what the admin's folder has of a node.
+func PublicFile(keys keyfile.NodeKeys) []byte {
 	return keyfile.NodePublic().Text("Id and public keys of a node, for the map builder", map[keyfile.Field]string{
 		keyfile.NodeID(): keys.ID.String(), keyfile.MapPublicKey(): keys.Map.Public().String(), keyfile.WireGuardPublicKey(): keys.WireGuard.Public().String(),
-	}), nil
+	})
+}
+
+// ParseTrustFile takes the text of a space's TrustFile that somebody hands over.
+func ParseTrustFile(text []byte) (netmap.Trust, error) {
+	return parseTrust("the space's public file", text)
 }
 
 func sameTrust(a, b netmap.Trust) bool {

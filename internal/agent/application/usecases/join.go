@@ -23,6 +23,8 @@ type JoinCommands struct {
 
 	mu      sync.Mutex
 	joining *domain.Joining // nil: no link
+	// first is the way into the space that begins here, nil without one.
+	first *domain.Joining
 	// cancel stops the work on joining.
 	cancel  context.CancelFunc
 	changed chan struct{} // closed at the next change of joining, or at a Quit
@@ -33,7 +35,11 @@ type JoinCommands struct {
 // Resume goes on from what an earlier run recorded, nil for nothing.
 func (c *JoinCommands) Resume(r *domain.JoinRecord) (err error) {
 	c.cancel, c.changed, c.stopped = func() {}, make(chan struct{}), make(chan struct{})
-	if r != nil {
+	switch {
+	case r == nil:
+	case r.Link == "":
+		c.first = domain.BeginSpace(*r)
+	default:
 		c.joining, err = domain.ResumeJoining(*r)
 	}
 	return err
@@ -58,9 +64,10 @@ func (c *JoinCommands) Join(r domain.JoinRequest) (domain.JoinProgress, error) {
 	return j.Progress(), nil
 }
 
+// replaceLocked is for when the join record is another.
 func (c *JoinCommands) replaceLocked(j *domain.Joining) {
 	c.cancel()
-	c.joining = j
+	c.joining, c.first = j, nil
 	c.changedLocked()
 }
 
@@ -82,7 +89,10 @@ func (c *JoinCommands) JoinProgress() (domain.JoinProgress, <-chan struct{}, err
 func (c *JoinCommands) StopJoin() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.joinedLocked() {
+	switch {
+	case c.joining == nil:
+		return nil
+	case c.joinedLocked():
 		return domain.ErrAlreadyInSpace
 	}
 	if err := c.Joins.StopJoin(); err != nil {

@@ -2,12 +2,12 @@ syntax = "proto3";
 
 // The local service API: how the CLI and the tray app control the node
 // agent on the same machine, over a Unix socket in a directory of its own
-// (docs/design/desktop-client.md "Desktop client"). Nothing in it is a public address, a key
+// (docs/design/desktop-client.md "Desktop client"). Nothing in it is a public address, a private key
 // or a secret (PRD S1, S4): nodes and spaces are opaque ids (hex),
 // addresses are the overlay's, and what failed is named from fixed
 // vocabularies. The exceptions: Diagnose's host parts, root's only, and
 // what a caller hands in or passes on to the admin app, sealed or not:
-// Join's link, HandInMap's map, a WaitingJoinRequest, the member's own
+// Join's link, HandInMap's and HandInFirstMap's map, a WaitingJoinRequest, the member's own
 // AddressRules.
 //
 // Who may call what is the service's: the socket's directory admits root
@@ -146,6 +146,37 @@ service LocalService {
   // StopJoin gives the joining up and forgets the link. The join request stays
   // on the server until the link ends. Without a Join it does nothing.
   rpc StopJoin(StopJoinRequest) returns (StopJoinResponse);
+
+  // MakeKeys makes the keys of the computer that a space begins on
+  // (docs/design/control-plane.md "A new space") and returns the public ones; asked
+  // again, the same ones. The private ones stay with the service. It ends a
+  // joining by a link. FAILED_PRECONDITION "already_in_space", "closed_off".
+  rpc MakeKeys(MakeKeysRequest) returns (MakeKeysResponse);
+  // HandInFirstMap makes the machine a node of a space, with MakeKeys' keys:
+  // connected, in the mode that its switches in the map say, with the kill
+  // switch on in mode tunnel. The service goes on as that node, so the
+  // API is gone for a moment. FAILED_PRECONDITION "map_refused" for a map that is
+  // damaged, not that space's or not for those keys, "config_differs" (the machine's
+  // config.json has no transport of its links), "already_in_space", "closed_off".
+  rpc HandInFirstMap(HandInFirstMapRequest) returns (HandInFirstMapResponse);
+}
+
+message MakeKeysRequest {}
+
+message MakeKeysResponse {
+  // The node's id and public keys, as the text of its .pub file.
+  bytes node_public = 1;
+}
+
+message HandInFirstMapRequest {
+  // The text of the space's space.pub.
+  bytes space_public = 1;
+  // The whole signed envelope.
+  bytes map = 2;
+}
+
+message HandInFirstMapResponse {
+  uint64 version = 1;
 }
 
 message HandInMapRequest {

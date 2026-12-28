@@ -10,6 +10,7 @@ A new business word enters this page in the commit that brings it into the code.
 |---|---|---|
 | **Space** | an isolated network with its own admin, members, nodes, rules, addresses and signing key | mesh, organization |
 | **Machine** | any computer, phone or rented server, in a space or not | |
+| **This computer** | in the admin app: the machine that the app runs on, whose thinkpol gives it the space's state and takes its maps | this machine |
 | **Bare** | of a machine: on the admin app's canvas, to be set up over SSH, and no node yet | |
 | **Node** | a machine that is part of a space, whatever its switches | |
 | **Switch** | one of the five things the map turns on for a node: [ingress, relay, egress, LAN, tunnel](nodes.md). It lets nodes in, passes on their traffic, lets it out to the internet, reaches the space's nodes and they reach it, sends its own internet traffic through the space | role, kind |
@@ -82,6 +83,8 @@ A new business word enters this page in the commit that brings it into the code.
 | **Rejected** | parts of a map a node doesn't run, because its own `config.json` doesn't allow them or it can't use them | left out, declined |
 | **Removed** | the newest map has no section for this node | |
 | **Place** | the seat an invite keeps in the map until a machine takes it | a position on the canvas |
+| **Recovery key** | the space's second key, which its admin saves or prints once and the admin app doesn't keep. It is for the day the signing key is lost or stolen | |
+| **First map** | the one that makes a machine a node, when no peer can hand it over yet | |
 | **Draft** | the admin's changes that aren't published yet | |
 | **Publish** | sign a new map and send it to the space | deploy, push |
 | **Cut off** | a node that a new map would leave without a way to get the next one | |
@@ -98,7 +101,7 @@ A new business word enters this page in the commit that brings it into the code.
 | **Choice**, **settings** | *choice*: what a member picked for one thing their node does (its mode, the kill switch), or its owner in `config.json` or the space's admin in the map did for them; *settings*: what the node runs with, each the choice that stands |
 | **Source** | whose word a setting is: the member's, `config.json`'s, the space's or the build's |
 | **Folder** | the files that make a machine a node of its space, with its member's choices and what it joins by |
-| **Joining**, **join record** | *joining*: a machine's way into a space by one join link, until it is in or it is over; *join record*: what it goes on from after a restart |
+| **Joining**, **join record** | *joining*: a machine's way into a space, by one join link or as the computer it begins on, until it is in or it is over; *join record*: what it goes on from after a restart |
 | **Refused dial** | the far end answered, and doesn't know the link's secret. Not a link that doesn't come up |
 | **Meant up** | the connection is up, or comes up by itself as soon as it can |
 | **Crash posture** | with the kill switch off, nothing leaves after a crash of a node that was meant up, unless its split tunnel is the space's |
