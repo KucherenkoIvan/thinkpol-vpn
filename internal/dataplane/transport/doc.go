@@ -28,7 +28,7 @@
 // Many links the path layer closes though they work, once nobody has anything to say: at
 // either end that is no failure. The next packet dials anew and waits for that dial, so a
 // dial is an everyday thing that a user waits for (package path, "The state of a neighbor"
-// and "Suspended links").
+// and "Suspended links"). A link that is a [Suspender] can refuse, and is told.
 //
 // A link judges itself too: Health is its transport's verdict ([Health]:
 // healthy, degraded or down, with a short reason such as "loss"), which

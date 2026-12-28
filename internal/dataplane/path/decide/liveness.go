@@ -1,5 +1,5 @@
-// Package decide holds the path layer's decisions: when a link is dead, which
-// endpoint is dialed next and which hop a packet takes. It runs, dials, logs and
+// Package decide holds the path layer's decisions: when a link is dead or quiet,
+// which endpoint is dialed next and which hop a packet takes. It runs, dials, logs and
 // locks nothing (a lint rule holds it to its imports): the caller says what the time
 // is and what was seen, brings the random numbers, holds its own lock and does what
 // comes back.
