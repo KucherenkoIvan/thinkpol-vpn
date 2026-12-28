@@ -46,3 +46,4 @@ On an emulator, against containers: the app joins by a link and is approved, ope
 - 2026-12-28 created in backlog, at the owner's go
 - 2026-12-28 backlog → in-progress — owner: agent-android, branch: feat/tp-414-agent-on-android
 - 2026-12-28 seen on an emulator (Android 16) against containers: everything under "Done when". Wi-Fi to mobile data costs 0.25 s and back less than 0.2 s; at rest the links are suspended after some 10 s, and the next packet takes 0.14 s. Not seen: a real phone, a real change of networks, IPv6, days on a battery.
+- 2026-12-28 in-progress → review — lint, Linux tests and the race runs of `path` and `mobile` pass. One full lab had two failures, both of `reality`'s gate: `TestAQuietDeviceHasNoLink/reality`, where the gate got no new threads from the OS, and `TestOnlyWhatGoesThroughTheGateSuffersWithIt/supervisor`, whose cause wasn't seen. Alone they passed 3 of 3 and 5 of 5 times.
