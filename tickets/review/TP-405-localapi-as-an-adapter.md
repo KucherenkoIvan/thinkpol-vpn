@@ -24,6 +24,8 @@ The socket that the app and the command talk to is one way into the agent's use 
 
 ## Won't handle
 - An older app with a newer service, or the other way round: they are updated together.
+- A malformed call that no client of ours makes: an unknown mode, or servers to watch that aren't named, asked of a node that runs closed off or a machine in no space. It hears `closed_off` or `no_space`; before, it heard `unknown_mode` or `unknown_node`.
+- What the OS calls its resolvers goes out in `dns_not_protected`'s `causes` as it is, but for invalid UTF-8: each client cleans what it shows, as for any string from the service.
 
 ## Done when
 Every refusal a member can meet reads as before in the command and in the app. The app's tests run against the new codes. `localapi` has no `ports-only` exception.
@@ -38,3 +40,4 @@ Every refusal a member can meet reads as before in the command and in the app. T
 ## Log
 - 2026-12-27 created in backlog
 - 2026-12-28 backlog → in-progress — owner: agent-localapi, branch: tp-405-localapi-adapter
+- 2026-12-28 in-progress → review: reviewed by two, their findings answered. Not tried: the app's window and the command on a real Mac or Windows machine; the app's side is its tests, against a stand-in service.
