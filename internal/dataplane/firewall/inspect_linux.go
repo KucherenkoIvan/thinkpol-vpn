@@ -73,7 +73,7 @@ func InspectKillSwitchInNamespace(path string) KillSwitchReport {
 
 func (k *KillSwitch) inspect() KillSwitchReport {
 	r := KillSwitchReport{Where: "nftables table inet " + KillSwitchTable}
-	c, err := nftConn(k.netns)
+	c, err := NFTConn(k.netns)
 	if err != nil {
 		r.Unreadable = err.Error()
 		return r
@@ -136,7 +136,7 @@ func readTable(c *nftables.Conn, name string) (tableReading, error) {
 		return tableReading{}, nil
 	}
 	table := tables[i]
-	r := tableReading{table: table, nft: &routetable.NFTablesReport{Dormant: tableFlags(table)&unix.NFT_TABLE_F_DORMANT != 0}}
+	r := tableReading{table: table, nft: &routetable.NFTablesReport{Dormant: table.Flags&nftables.TableFlagDormant != 0}}
 	chains, err := tableChains(c, name)
 	if err != nil {
 		r.nft.ChainsUnreadable = "nftables chains: " + err.Error()
@@ -157,12 +157,6 @@ func readTable(c *nftables.Conn, name string) (tableReading, error) {
 		}
 	}
 	return r, nil
-}
-
-// tableFlags swaps the bytes: the kernel sends the flags big-endian, and
-// nftables decodes them in the host's order.
-func tableFlags(t *nftables.Table) uint32 {
-	return binary.BigEndian.Uint32(binary.NativeEndian.AppendUint32(nil, t.Flags))
 }
 
 func chainReport(ch *nftables.Chain) routetable.NFTChainReport {

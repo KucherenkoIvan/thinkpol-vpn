@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 
 	"github.com/google/nftables"
@@ -47,7 +46,7 @@ func PassUsers(users []uint32, confined *Confined) error {
 			return err
 		}
 	}
-	c, err := nftConn(-1)
+	c, err := NFTConn(-1)
 	if err != nil {
 		return err
 	}
@@ -81,20 +80,8 @@ func PassUsers(users []uint32, confined *Confined) error {
 			addConfined(c, table, chain, confined)
 		}
 	}
-	if err := c.Flush(); err != nil {
+	if err := flush(c); err != nil {
 		return fmt.Errorf("firewall: let the programs' users out: %w", err)
-	}
-	if confined == nil {
-		return nil
-	}
-	// Flush doesn't tell of what the kernel has no module for: it takes one acknowledgement
-	// for each message, and a kernel that looked for a module sends more, the error last.
-	chains, err := c.ListChainsOfTableFamily(nftables.TableFamilyINet)
-	if err != nil {
-		return fmt.Errorf("firewall: read the programs' users back: %w", err)
-	}
-	if !slices.ContainsFunc(chains, func(ch *nftables.Chain) bool { return ch.Table.Name == usersTable && ch.Name == confinedChain }) {
-		return errors.New("firewall: the kernel refused the rules for who listens: it may lack nft_ct")
 	}
 	return nil
 }
