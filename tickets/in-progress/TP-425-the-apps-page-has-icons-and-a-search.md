@@ -8,8 +8,8 @@ repo: thinkpol-vpn
 size: S
 depends_on: [TP-420]
 refs: [R10]
-owner: ""
-branch: ""
+owner: agent-clients
+branch: tp-425-app-icons
 ---
 
 ## Goal
@@ -29,3 +29,4 @@ In the emulator with a hundred apps or more: the page opens without a wait that 
 
 ## Log
 - 2026-12-28 created in backlog
+- 2026-12-28 backlog → in-progress — owner: agent-clients, branch: tp-425-app-icons
