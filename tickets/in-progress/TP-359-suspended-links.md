@@ -8,8 +8,8 @@ repo: thinkpol-vpn
 size: L
 depends_on: [TP-396]
 refs: [N2, RR65, RR95, docs/design/path-liveness.md#idle-and-double-failure, docs/design/overlay.md#p2p-links-hole-punching]
-owner: ""
-branch: ""
+owner: agent-suspended
+branch: tp-359-suspended-links
 ---
 
 ## Goal
@@ -20,16 +20,17 @@ After this, such a link is **suspended**: it says goodbye and closes, nobody loo
 ## Decisions
 - The owner, 2026-12-24 (the request) and 2026-12-28 ("build it").
 - **It grows out of "Links on demand"** ([`path`](../../internal/dataplane/path/doc.go)), which direct links between two machines without ingress are already. Here the dialing end decides for itself, for all its links, whoever the far end is.
-- **Quiet for 75 s suspends a link** (nginx's keep-alive), **10 s while the machine rests** (a phone with its screen off: whoever runs the agent says so). Traffic is a WireGuard message with a packet in it, for any peer behind the neighbor.
-- **The first packet dials all first hops of its peer at once and waits**, in a short queue, until one is up or the dials have failed. WireGuard's own retries are 5 s apart, too long for a page.
+- **Quiet for 3 minutes suspends a link**, the time links on demand have already, **16 s while the machine rests** (a phone with its screen off: whoever runs the agent says so); WireGuard's own timers fire up to 15.3 s after the last packet and would wake it again. At rest, a link woken sooner after its suspension than it had been kept gets twice the time, up to 3 minutes, so that a machine that sends often doesn't dial each time. Traffic is a WireGuard message with a packet in it, for any peer behind the neighbor.
+- **The first packet dials all first hops of its peer at once and waits**, in a short queue, until one is up or the dials have failed. WireGuard's own retries are 5 s apart, too long for a page. The peer's WireGuard session ends with its links, so the packets themselves wait in WireGuard for the new handshake and none is sealed for a session that the far end has forgotten. That costs a round trip.
 - **The accepting end closes the connection** when it gets the notice, as a site does; the dialing end waits for that a moment.
 - **Suspended isn't dead:** no failover, no redial, no health problem at either end. The status says `suspended`.
-- **Nothing runs while all links are suspended:** no ticker of `path`, no check, no dial. The monotonic clock stands still while a phone sleeps, so a link or a session may be older than it looks: on waking, what is too old is dropped.
-- **Links between nodes that run closed off never suspend.**
-- For computers a setting in `config.json`, off by default, which the space's defaults can preset. The owner is asked whether it starts off.
+- **Nothing runs while all links are suspended:** no ticker of `path`, no check, no dial. The monotonic clock stands still while a phone sleeps, so a link or a session may be older than it looks: on waking, what is too old is dropped. A machine that slept with a link open dials anew at once, without waiting for a failure.
+- **A node that runs closed off, lets others in or relays never suspends its links.**
+- `suspend_idle_links` in `config.json`, which the space's defaults can preset: off by default on computers, on in Android's composition. The owner is asked whether it starts off.
 
 ## Won't handle
 - **A machine whose links are suspended can't be reached** until it sends something. It learns of a new map then, too.
+- **An answer that comes after more than 3 minutes of silence** (a slow report, a long poll, a message pushed over a connection of the app's own) waits until the machine sends something; an app that only listens doesn't get it before.
 - Test dials while suspended: each is one more handshake for a censor to count, and its answer is old by the time it is needed.
 - Replacing a busy link after a maximum age. Cover records: TP-237.
 
@@ -45,3 +46,4 @@ After this, such a link is **suspended**: it says goodbye and closes, nobody loo
 ## Log
 - 2026-12-24 created in later, at the owner's request
 - 2026-12-28 later → backlog: the owner's go, with the Android client; rewritten
+- 2026-12-28 backlog → in-progress — owner: agent-suspended, branch: tp-359-suspended-links; the orchestrator's numbers: 3 minutes awake and 16 s at rest instead of 75 s and 10 s
