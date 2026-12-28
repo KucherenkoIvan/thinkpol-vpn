@@ -47,3 +47,6 @@ In the emulator: a site named by a rule sees the phone's own address though no l
 - 2026-12-28 `thinkpol-android`, branch `tp-424-names`: the page "Addresses and sites" takes a site beside the addresses
 - 2026-12-28 review by go-paranoid and Grok, one leak found by both: an answer with a public address beside a local one left the public one as it was, and the address rules decided. Now a site address stands for it. Also fixed: a lookup under way as a rule by name comes is answered by the new rules; an old entry no longer takes a port's new connection into the tunnel; an IPv6 datagram's checksum never says "none". Cut: a site's further real addresses, and forgetting all sites when the last rule by name goes
 - 2026-12-28 the emulator again with the review's fixes: the same results, and `test/leaks.sh site` 0 in the clear three times
+- 2026-12-28 `TestTheNumberOfDirectConnections` failed once for another branch: an answer counts as use, and under load the first socket's was taken in after the second one's. The test's far end is silent now
+- 2026-12-28 full lab and race runs on ca830f87 pass, but for a race in `TestDiagWithoutAnAgentExitsBySysexits` between its own cleanup and gRPC's logger, in files this branch doesn't touch. Not verified: a real phone, and Android before 16
+- 2026-12-28 in-progress → review
