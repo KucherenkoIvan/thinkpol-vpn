@@ -103,7 +103,8 @@ func test(ctx context.Context, args []string) (code int, err error) {
 		fmt.Printf("lab: %s\n", time.Since(start).Round(time.Second))
 	}()
 
-	flags := []string{"test", "-tags=lab", "-vet=off", fmt.Sprint("-count=", *count), fmt.Sprint("-timeout=", *timeout), "-skip=" + *skip, fmt.Sprint("-v=", *verbose)}
+	// -w: some thirty test binaries link faster without debuggers' data.
+	flags := []string{"test", "-tags=lab", "-vet=off", "-ldflags=-w", fmt.Sprint("-count=", *count), fmt.Sprint("-timeout=", *timeout), "-skip=" + *skip, fmt.Sprint("-v=", *verbose)}
 	inHub := command(ctx, root, append(append(flags, "-run="+*match, "-p=8", "-parallel=12", "-exec="+self+" exec "+hub.Name), pkgs...)...)
 	inHub.Env = append(os.Environ(), "GOOS=linux", "GOARCH="+hub.Arch, "CGO_ENABLED=0", "GOTMPDIR="+hub.WorkDir())
 	var said bytes.Buffer
@@ -222,6 +223,8 @@ func execInHub(ctx context.Context, hub string, args []string) (int, error) {
 	docker = append(docker, hub)
 	if dir != filepath.Join(root, "lab") {
 		docker = append(docker, "labctl", "node", dir)
+	} else { // its labs start by turns (lab.Start)
+		args = append(args, "-test.parallel=200")
 	}
 	cmd := exec.CommandContext(ctx, "docker", append(docker, args...)...)
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr

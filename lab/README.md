@@ -28,6 +28,7 @@ The tools and Chrome are pinned in `lab/Dockerfile`, run as separate programs in
 - [`hub.go`](hub.go) builds the image (`lab/Dockerfile`, tagged with its hash, so checkouts share it; the first build takes minutes) and the run's binaries, and starts the hub. The binaries (`thinkpol`, `labctl`, `labdns`, `labmeet`, and `tpol-admin`, which makes the maps, at the commit [`tools/go.mod`](tools/go.mod) pins: `go -C lab/tools get github.com/KucherenkoIvan/thinkpol-admin/cmd/tpol-admin@<commit>` moves it) are cross-compiled outside, under the run's own `lab/.run/<hub>`, and mounted read-only at `/opt/thinkpol/bin`, on every node's `PATH`; the checkout is at `/src`.
 - [`lab.go`](lab.go) starts a lab: a network namespace with a bridge for each lab network (the switch), the nodes ([`node.sh`](node.sh)), a cable from each node to its networks, addresses, routes. Nodes find each other through `/etc/hosts`; there is no resolver and no way out.
 - [`labctl`](labctl/main.go) runs `go test` with `-exec`: `lab/`'s test binary runs in the hub and starts labs there, any other package's in a node of its own.
+- [`turn`](turn.go) starts the labs of `lab/`'s tests one after another, those of the longest tests first (`ranks` in `lab.go`), each when a seventh of the machine's CPU is idle, or after 4 s. Tests fail for the load where all start at once, and a long one that begins last has the whole run wait for it. What a test waits here counts in its time: alone it is faster than `V=1` says of it. The count is per run: two full runs on one machine are too many for it.
 - **Confined nodes** (`NodeSpec.Confined`, a server in container mode) get a read-only `/proc/sys/net`, as in a container. The tests named `TestContainer…` run on the host, and there such a node is a real container, started with the run line of [the runbook](../docs/runbook-by-hand.md).
 - **systemd nodes** (`NodeSpec.Systemd`) run systemd as PID 1, with systemd-resolved, systemd-networkd and nginx masked; `Restart` reboots one.
 
@@ -47,7 +48,7 @@ device-a, device-b ── [devices] ── router ── [servers] ── server
 
 ## Writing a lab test
 
-Put a test that drives nodes in `lab/`, behind the `lab` build tag, and have it start with `t.Parallel()`. It declares only the nodes it drives. A long sequence splits into parallel subtests, each with a lab of its own: a lab costs next to nothing.
+Put a test that drives nodes in `lab/`, behind the `lab` build tag, and have it start with `t.Parallel()`. It declares only the nodes it drives. A long sequence splits into parallel subtests, each with a lab of its own.
 
 ```go
 //go:build lab
@@ -111,7 +112,9 @@ The build fails if `device/constants.go`'s constants change (one missing, rename
 
 Every lab test runs with these timers, and so does product code that derives from them: at the default factor the exit handshake deadline (`dataplane.ExitHandshakeDeadline`, 3 × REKEY_TIMEOUT) is 1.5 s, WireGuard gives up a handshake after 9 s (REKEY_ATTEMPT_TIME) and drops a session after 18 s (REJECT_AFTER_TIME). The real values are proven only by a full lab at real time, `THINKPOL_LAB_WG_TIMER_SCALE=1 make lab-test`, run at milestone gates. `TestLinksStayUpAtProductionTimings` runs a second build, unscaled, in every run.
 
-At the default factor a tunnel rekeys every 12 s. Everything else keeps real time (reality's own timing, TCP, thinkpol's path probes).
+At the default factor a tunnel rekeys every 12 s.
+
+The same factor divides one timer of thinkpol's own: how long a link without traffic is kept before it is suspended (`keptAwake` in [`path`](../internal/dataplane/path/suspend.go)), 18 s in the lab instead of 3 minutes. The build does it with `go build -overlay`, and fails if that constant isn't found. It can't be much shorter: a machine at rest suspends after 16 s, in real time, and that has to stay the sooner of the two. Everything else keeps real time (reality's own timing, TCP, thinkpol's path probes).
 
 ## Tests that judge speed
 
@@ -136,7 +139,7 @@ A real node can't be changed by any of these: `thinkpol` reads one only with `TH
 | `THINKPOL_LAB_PERF` | set to 1 by `make lab-perf`; tests check their speed targets only then |
 | `THINKPOL_LAB_MAP_POLL` | read by `thinkpol` in a lab node (with `THINKPOL_LAB=1`) only: how often it checks its map file, 100 ms to 1 h; another value stops `up`, unset is the agent's 5 s. SIGHUP reads the file at once whatever it is, and what a map is checked for never changes. `startUp` sets 1 s; a test of SIGHUP itself sets 1 h |
 | `THINKPOL_LAB_KILL_SWITCH_REAPPLY` | read by `thinkpol` in a lab node (with `THINKPOL_LAB=1`) only: its kill switch's re-apply period, 1 s to under 10 s, its direct destinations expiring after three of them; anything else is the defaults (10 s, 30 s). The kill-switch test sets 2 s through a systemd drop-in |
-| `THINKPOL_LAB_WG_TIMER_SCALE` | the factor the lab's `thinkpol` divides WireGuard's timers by, 1 to 10 (default 10; 1 runs them at real time); read by the build and by tests that wait on those timers, so set it for the whole run. See [WireGuard's timers](#wireguards-timers) |
+| `THINKPOL_LAB_WG_TIMER_SCALE` | the factor the lab's `thinkpol` divides WireGuard's timers and a link's quiet time by, 1 to 10 (default 10; 1 runs them at real time); read by the build and by tests that wait on those timers, so set it for the whole run. See [WireGuard's timers](#wireguards-timers) |
 | `THINKPOL_LAB_COALESCE` | set to 1, the tests of `reality`'s coalescing that judge rates and round trips run (`TestCoalescingThroughputFloor`, `TestCoalescingKeepsLightLoadLatency`, `TestCoalescingOnASlowLink`; 5 to 30 minutes each), alone on the machine; unset, they skip, and `TestCoalescingReachesEveryWriter`, which counts records, still runs |
 | `THINKPOL_LAB_COALESCE_RUNS` | their runs per arm (default 3) |
 

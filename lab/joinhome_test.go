@@ -59,7 +59,7 @@ func TestAMachineJoinsAtAHomeComputer(t *testing.T) {
 				configure(t, n, `{"mode": "lan", "ingress": {}}`)
 				startUp(t, n)
 			}
-			reaches(t, member, home4, 2*time.Minute)
+			reaches(t, member, home4, homesMeet)
 			for _, n := range []*lab.Node{machine, copier} {
 				startUp(t, n)
 				waitStatus(t, n, problem("no_space"))
@@ -76,7 +76,7 @@ func TestAMachineJoinsAtAHomeComputer(t *testing.T) {
 			began = time.Now()
 			space.mustTpolAdmin(t, append([]string{"link", "approve", "ann", "-name", "anns-laptop"}, strings.Fields(code)...)...)
 			ends(t, window, true, "Joined.")
-			reaches(t, machine, home4, 3*time.Minute)
+			reaches(t, machine, home4, homesMeet)
 			t.Logf("in %v after the approval", time.Since(began))
 			reaches(t, home, own4, time.Minute)
 			reaches(t, member, home4, time.Minute)

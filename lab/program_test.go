@@ -237,7 +237,8 @@ func TestBadTransportProgramsHurtOnlyThemselves(t *testing.T) {
 	space.install(t, dev, "device-a", envelope)
 	configure(t, dev, addPrograms(t, dev, "bad", bad...))
 	startUp(t, server)
-	up := startUp(t, dev)
+	// On one CPU, for the one that spins to fight over with thinkpol, not with other labs.
+	up := dev.Start(t, append([]string{"taskset", "-c", "0"}, upCommand(nil)...)...)
 	link := func(st nodeStatus) *neighborStatus {
 		for i, n := range st.DataPlane.Neighbors {
 			if n.NodeID == good.String() {
