@@ -69,7 +69,7 @@ func killSwitchDown(k *killSwitchLab) {
 	if got := k.thinkpol("kill-switch", "on"); !regexp.MustCompile(`kill switch: +on, local network off \(in place\)\n`).MatchString(got) {
 		t.Fatalf("kill-switch on:\n%s", got)
 	}
-	if got := k.thinkpol("kill-switch"); got != "kill-switch: on, local network off (in place)\n" {
+	if got := k.thinkpol("kill-switch"); got != "kill-switch: on, local network off (in place); chosen here\n" {
 		t.Fatalf("kill-switch: %q", got)
 	}
 	k.wantTable("on, disconnected", true, false)

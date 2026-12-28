@@ -16,7 +16,7 @@ import (
 func (c *DeviceCommands) Restore(byHand bool) (first bool) {
 	connect := byHand
 	if c.Record != nil {
-		onBoot := c.settings().ConnectOnBoot
+		onBoot := c.Settings().ConnectOnBoot
 		last, recorded, err := c.Record.Load()
 		switch {
 		case err != nil:

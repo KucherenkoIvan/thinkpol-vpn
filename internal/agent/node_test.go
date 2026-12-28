@@ -16,7 +16,6 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/supervisor"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
@@ -25,10 +24,7 @@ func testConfig(dir string) Config {
 	c.LogLevel, c.Interface = "info", "thinkpol0"
 	c.Connect, c.APISocket = true, "/run/thinkpol-api/api.sock"
 	redial := path.LossRedial{MinWait: 2 * time.Minute, MaxPerHour: 4}
-	c.LinkOptions = map[string]path.LinkOptions{
-		"reality": {Timing: transport.Timing{IdleCheckMin: 8 * time.Second, IdleCheckMax: 24 * time.Second}, LossRedial: redial},
-		"udp":     {Timing: transport.Timing{IdleCheckMin: 5 * time.Second, IdleCheckMax: 14 * time.Second}, LossRedial: redial},
-	}
+	c.LossRedial = map[string]path.LossRedial{"reality": redial, "udp": redial}
 	c.Allowed = everything
 	return c
 }

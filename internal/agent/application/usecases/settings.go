@@ -1,0 +1,30 @@
+package usecases
+
+import (
+	"sync/atomic"
+
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/application/ports"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
+)
+
+// SettingsQuery is what the node runs with. Any goroutine may ask.
+type SettingsQuery struct {
+	Choices  ports.Choices                  // nil in a server's worker
+	Defaults domain.Choices                 // config.json's
+	space    atomic.Pointer[domain.Choices] // TakeDefaults's
+}
+
+func (q *SettingsQuery) member() domain.Choices {
+	if q.Choices == nil {
+		return domain.Choices{}
+	}
+	return q.Choices.Get()
+}
+
+func (q *SettingsQuery) Settings() domain.Settings {
+	var space domain.Choices
+	if s := q.space.Load(); s != nil {
+		space = *s
+	}
+	return domain.Settle(q.member(), q.Defaults, space)
+}

@@ -2,7 +2,8 @@ package main
 
 import (
 	"context"
-	"fmt"
+
+	localapiv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/localapi/v1"
 )
 
 func init() {
@@ -22,12 +23,7 @@ func runConnectOnBoot(ctx context.Context, e env, args []string) error {
 	}
 	defer func() { _ = c.Close() }()
 	if cmd.NArg() == 0 {
-		on, err := c.ConnectOnBoot(ctx)
-		if err != nil {
-			return err
-		}
-		_, err = fmt.Fprintf(e.stdout, "connect-on-boot: %s\n", onOff(on))
-		return err
+		return printOption(ctx, e, c, "connect-on-boot", "connect_on_boot", func(st *localapiv1.Status) string { return onOff(st.GetConnectOnBoot()) })
 	}
 	st, err := c.SetConnectOnBoot(ctx, cmd.Arg(0) == "on")
 	return printOutcome(ctx, e, c, st, err)

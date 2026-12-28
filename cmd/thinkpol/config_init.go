@@ -13,7 +13,7 @@ func init() {
 	register(command{
 		path:    "config init",
 		args:    "[-config file] -mode tunnel|lan|-isolation supervisor|container [-allow list] [-transports list]",
-		summary: "write this node's config.json, with every key that has a default, where there is none; as root or an administrator",
+		summary: "write this node's config.json, with every key that has a default but those the space may set, where there is none; as root or an administrator",
 		run:     runConfigInit,
 	})
 }

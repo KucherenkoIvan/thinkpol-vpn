@@ -2,6 +2,7 @@ package domain
 
 import (
 	"cmp"
+	"maps"
 	"slices"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
@@ -67,5 +68,16 @@ func (a Allowed) Narrow(s netmap.Section, selfListening func(transport string) b
 		leave(TransportNotAllowed, l.Transport+" listener")
 		return true
 	})
+	var unusable []string
+	s.Node.Defaults, unusable = s.Node.Defaults.Usable()
+	for _, key := range unusable {
+		leave(DefaultNotUsable, key)
+	}
+	for _, name := range slices.Sorted(maps.Keys(s.Node.Defaults.Links)) {
+		if !slices.Contains(a.Transports, name) {
+			delete(s.Node.Defaults.Links, name) // Usable's own
+			leave(TransportNotAllowed, "transports."+name)
+		}
+	}
 	return s, out
 }

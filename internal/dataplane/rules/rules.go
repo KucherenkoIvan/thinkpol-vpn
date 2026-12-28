@@ -23,7 +23,7 @@ const (
 	SplitTunnelDomesticDirect
 )
 
-var splitTunnelNames = [...]string{SplitTunnelSpace: "space", SplitTunnelOff: "off", SplitTunnelDomesticDirect: "domestic-direct"}
+var splitTunnelNames = [...]string{SplitTunnelSpace: netmap.SplitTunnelSpace, SplitTunnelOff: netmap.SplitTunnelOff, SplitTunnelDomesticDirect: netmap.SplitTunnelDomesticDirect}
 
 func (p SplitTunnel) String() string {
 	if int(p) < len(splitTunnelNames) {

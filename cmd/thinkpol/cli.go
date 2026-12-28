@@ -118,6 +118,20 @@ func printOutcome(ctx context.Context, e env, c *localapi.Client, st *localapiv1
 	return errors.Join(err, localapi.WriteStatus(e.stdout, now, time.Now()))
 }
 
+// printOption shows one setting of a device, and whose word it is.
+func printOption(ctx context.Context, e env, c *localapi.Client, name, key string, value func(*localapiv1.Status) string) error {
+	st, err := c.DeviceStatus(ctx)
+	if err != nil {
+		return err
+	}
+	line := name + ": " + value(st)
+	if from := localapi.SourceText(st, key); from != "" {
+		line += "; " + from
+	}
+	_, err = fmt.Fprintln(e.stdout, line)
+	return err
+}
+
 const statusAfterFailure = 5 * time.Second
 
 func noArgs(fs *flag.FlagSet) bool { return fs.NArg() == 0 }

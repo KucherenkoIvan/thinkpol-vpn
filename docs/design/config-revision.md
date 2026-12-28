@@ -17,6 +17,8 @@ A node applies the intersection of its map and its `config.json`, at start and w
 | `egress` | doesn't list it | not taken: the node is no exit node |
 | relay, egress or a listener | has no `isolation` | `isolation_mismatch`: the node runs nothing of the map; `isolation` never comes from the map |
 | LAN or tunnel | has `isolation` | the same |
+| a [default](configuration.md#defaults-from-the-space) for the timings of a transport | doesn't list it | not taken (`transport_not_allowed`) |
+| a default for an option of a member's | has `isolation` | not taken (`default_not_usable`), as with a value out of bounds |
 
 The rest of the map (peers, keys, revocations, chains) is taken as usual. The status names each rejected thing beside its code: `switch_not_allowed (relay)`, `transport_not_allowed (link to server-1 over udp; reality listener)`.
 

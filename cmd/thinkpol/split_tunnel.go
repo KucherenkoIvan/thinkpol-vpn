@@ -3,7 +3,8 @@ package main
 import (
 	"context"
 	"flag"
-	"fmt"
+
+	localapiv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/localapi/v1"
 )
 
 func init() {
@@ -24,12 +25,7 @@ func runSplitTunnel(ctx context.Context, e env, args []string) error {
 	}
 	defer func() { _ = c.Close() }()
 	if cmd.NArg() == 0 {
-		v, err := c.SplitTunnel(ctx)
-		if err != nil {
-			return err
-		}
-		_, err = fmt.Fprintf(e.stdout, "split-tunnel: %s\n", v)
-		return err
+		return printOption(ctx, e, c, "split-tunnel", "split_tunnel", (*localapiv1.Status).GetSplitTunnel)
 	}
 	st, err := c.SetSplitTunnel(ctx, cmd.Arg(0))
 	return printOutcome(ctx, e, c, st, err)

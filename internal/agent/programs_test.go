@@ -14,6 +14,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/program"
+	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
 const programSample = `{"mode": "tunnel", "transports": {"udp": {}, "pigeon": {
@@ -49,7 +50,7 @@ func TestATransportsProgramIsConfigured(t *testing.T) {
 		t.Errorf("%+v", cfg)
 	}
 	// What the file leaves to the program is asked of it later.
-	if got := cfg.LinkOptions["pigeon"].Timing; got.WakeupLimit >= 0 || got.IdleCheckMin != 20*time.Second || got.IdleCheckMax != 0 {
+	if got := cfg.Defaults.Links["pigeon"]; got.WakeupLimit != nil || got.IdleCheck == nil || *got.IdleCheck != (netmap.IdleCheck{Min: 20 * time.Second}) {
 		t.Errorf("timing %+v", got)
 	}
 	reg, err := Transports(TransportOptions{Options: cfg.TransportOptions})

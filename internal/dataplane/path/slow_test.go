@@ -8,7 +8,6 @@ import (
 	"golang.zx2c4.com/wireguard/conn"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/memory"
 )
 
@@ -27,9 +26,7 @@ func slowly(t *testing.T, test func(t *testing.T, f *fabric)) {
 			return 400 * time.Millisecond
 		}))
 		f.opts.Idle = path.Range{}
-		f.opts.Links = map[string]path.LinkOptions{slow: {Timing: transport.Timing{
-			WakeupLimit: 8 * time.Second, IdleCheckMin: 5 * time.Second, IdleCheckMax: 14 * time.Second,
-		}}}
+		f.opts.Links = map[string]path.LinkOptions{slow: {WakeupLimit: new(8 * time.Second), IdleCheck: &path.Range{Min: 5 * time.Second, Max: 14 * time.Second}}}
 		f.add("A", "B")
 		test(t, f)
 	})
@@ -151,7 +148,7 @@ func TestASlowLinkThatDiesAtOnceGivesTheTrafficBack(t *testing.T) {
 func TestAWakeupLimitDoesntHurryProbes(t *testing.T) {
 	probes := func(limit time.Duration) (n uint64) {
 		inBubble(t, memory.Datagram, func(t *testing.T, f *fabric) {
-			f.opts.Links = map[string]path.LinkOptions{"fast": {Timing: transport.Timing{WakeupLimit: limit}}}
+			f.opts.Links = map[string]path.LinkOptions{"fast": {WakeupLimit: &limit}}
 			f.add("A", "B")
 			f.dialEndpoints("A", "B", "fast")
 			a := f.bind("A", peer("B", "B"))
@@ -229,4 +226,39 @@ func (k *counted) lost() int {
 		}
 	}
 	return lost
+}
+
+// A link that is up goes by the timing its node was given meanwhile, and so does one
+// opened later.
+func TestAQuietLinkFollowsANewIdleCheck(t *testing.T) {
+	inBubble(t, memory.Datagram, func(t *testing.T, f *fabric) {
+		f.opts.Idle = path.Range{}
+		every := func(d time.Duration) map[string]path.LinkOptions {
+			return map[string]path.LinkOptions{"fast": {IdleCheck: &path.Range{Min: d, Max: d}}}
+		}
+		f.opts.Links = every(5 * time.Minute)
+		f.add("A", "B")
+		f.dialEndpoints("A", "B", "fast")
+		_ = f.bind("A", peer("B", "B")).endpoint(t, "B")
+		checks := func() uint64 {
+			before := f.node("A").Counters().ControlSent
+			pass(time.Hour)
+			return f.node("A").Counters().ControlSent - before
+		}
+		seldom := checks()
+		for _, n := range []string{"A", "B"} {
+			f.node(n).SetLinks(every(10*time.Second), 0)
+		}
+		if often := checks(); seldom == 0 || often < 10*seldom {
+			t.Errorf("%d checks in an hour before, %d with a thirtieth of the wait", seldom, often)
+		}
+		for _, n := range []string{"A", "B"} {
+			f.node(n).SetLinks(nil, 0)
+			f.node(n).SetLinks(every(5*time.Minute), 0)
+		}
+		checks()
+		if again := checks(); again > 2*seldom {
+			t.Errorf("%d checks in an hour once it was taken back, %d before", again, seldom)
+		}
+	})
 }

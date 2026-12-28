@@ -75,7 +75,7 @@ func PrepareNewcomer(cfg Config, logs Logs, plat Platform, version string) (*New
 	if logs.Logger == nil {
 		logs.Logger = slog.New(slog.DiscardHandler)
 	}
-	none := &Node{cfg: cfg, logs: logs, plat: plat, report: report{isolation: cfg.Isolation, mode: routetable.Mode(domain.Settle(domain.Choices{}, cfg.Defaults).Mode)}}
+	none := &Node{cfg: cfg, logs: logs, plat: plat, report: report{isolation: cfg.Isolation, mode: routetable.Mode(domain.Settle(domain.Choices{}, cfg.Defaults, domain.Choices{}).Mode)}}
 	server := &joinServer{none: none, version: version, code: join.Code}
 	n := &Newcomer{none: none, server: server, JoinCommands: &usecases.JoinCommands{Joins: joinFiles{cfg.folder(), none}, Server: server, Log: logs.Logger}}
 	n.none.report.killSwitch = KillSwitchStatus{Error: KillSwitchNotApplied}
@@ -177,7 +177,7 @@ func (s *joinServer) ask(ctx context.Context, link join.Link, r domain.JoinRecor
 	}
 	defer forget() // FirstMap has a route table of its own
 	opts := s.none.tuning.path
-	opts.Log, opts.Links = s.none.logs.Logger, s.none.cfg.LinkOptions
+	opts.Log, opts.Links = s.none.logs.Logger, linkOptions(s.none.cfg.LossRedial, s.none.cfg.Defaults.Links)
 	return dataplane.AskToJoin(ctx, reg, link, ask, opts, func(a join.Answer) {
 		select {
 		case news <- ports.JoinNews{Answer: &a}:
@@ -246,10 +246,10 @@ func (s *joinServer) firstMap(ctx context.Context, l join.Link, keys NodeKeys, a
 	defer cancel()
 	none := s.none
 	r := &runner{dp: DataPlane{
-		Keys: keys, Registry: reg, Interface: none.cfg.Interface, LinkOptions: none.cfg.LinkOptions, Log: none.logs.Logger,
-		RouteTable: true, Mode: routetable.ModeLAN, Namespace: none.plat.WorkerHost, Device: &none.plat.DeviceHost,
+		Keys: keys, Registry: reg, Interface: none.cfg.Interface, LossRedial: none.cfg.LossRedial, Log: none.logs.Logger,
+		RouteTable: true, Namespace: none.plat.WorkerHost, Device: &none.plat.DeviceHost,
 		tuning: none.tuning,
-	}}
+	}, settings: domain.Settings{Mode: domain.ModeLAN, Links: none.cfg.Defaults.Links}}
 	if r.dp.Interface == "" {
 		r.dp.Interface = tun.DefaultName
 	}

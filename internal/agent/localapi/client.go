@@ -175,18 +175,6 @@ func (c *Client) SetTransports(ctx context.Context, nodeID string, choice *local
 	return sanitized(resp).GetStatus(), nil
 }
 
-// ConnectOnBoot fails with ErrClosedOff on a node that runs closed off.
-func (c *Client) ConnectOnBoot(ctx context.Context) (bool, error) {
-	st, err := c.DeviceStatus(ctx)
-	return st.GetConnectOnBoot(), err
-}
-
-// SplitTunnel fails with ErrClosedOff on a node that runs closed off.
-func (c *Client) SplitTunnel(ctx context.Context) (string, error) {
-	st, err := c.DeviceStatus(ctx)
-	return st.GetSplitTunnel(), err
-}
-
 // DeviceStatus fails with ErrClosedOff on a node that runs closed off.
 func (c *Client) DeviceStatus(ctx context.Context) (*localapiv1.Status, error) {
 	st, err := c.Status(ctx)
@@ -207,12 +195,6 @@ func (c *Client) SetConnectOnBoot(ctx context.Context, on bool) (*localapiv1.Sta
 	return sanitized(resp).GetStatus(), nil
 }
 
-// KillSwitch fails with ErrClosedOff on a node that runs closed off.
-func (c *Client) KillSwitch(ctx context.Context) (*localapiv1.KillSwitch, error) {
-	st, err := c.DeviceStatus(ctx)
-	return st.GetKillSwitch(), err
-}
-
 func (c *Client) SetKillSwitch(ctx context.Context, on bool) (*localapiv1.Status, error) {
 	resp, err := c.api.SetKillSwitch(ctx, &localapiv1.SetKillSwitchRequest{On: on})
 	if err != nil {
@@ -227,12 +209,6 @@ func (c *Client) SetAllowLocalNetwork(ctx context.Context, on bool) (*localapiv1
 		return nil, c.explain(err)
 	}
 	return sanitized(resp).GetStatus(), nil
-}
-
-// Mode fails with ErrClosedOff on a node that runs closed off.
-func (c *Client) Mode(ctx context.Context) (localapiv1.Mode, error) {
-	st, err := c.DeviceStatus(ctx)
-	return st.GetMode(), err
 }
 
 func (c *Client) SetMode(ctx context.Context, mode localapiv1.Mode) (*localapiv1.Status, error) {

@@ -30,7 +30,6 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/blobs"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/netcfg"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/p2p"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
@@ -101,21 +100,20 @@ func Prepare(cfg Config, logs Logs, plat Platform) (*Node, error) {
 		ks: killSwitchKeeper{newKS: plat.NewKillSwitch, every: plat.reapplyEvery(), log: logs.Logger},
 	}
 	n.DeviceCommands = &usecases.DeviceCommands{
-		MapCommands: usecases.MapCommands{Member: member, Conn: domain.NewConnection(cfg.ClosedOff(), member.Out()), Report: &n.report, Log: n.spaceLog()},
-		Turns:       n.turns, Choices: st.choices, Defaults: cfg.Defaults,
-		Plane: n.runner, KillSwitch: n.runner, Host: n, View: n.runner,
+		MapCommands: usecases.MapCommands{Member: member, Conn: domain.NewConnection(cfg.ClosedOff(), member.Out()),
+			SettingsQuery: usecases.SettingsQuery{Choices: st.choices, Defaults: cfg.Defaults}, Report: &n.report, Log: n.spaceLog()},
+		Turns: n.turns, Plane: n.runner, KillSwitch: n.runner, Host: n, View: n.runner,
 	}
 	n.runner.commands = n.DeviceCommands
 	if keepsConnect(cfg) {
 		n.Record = plat.ConnectRecord
 	}
-	chosen := n.settings()
 	n.report = report{isolation: cfg.Isolation, space: st.Trust.SpaceID}
+	n.TakeDefaults()
 	n.report.show(n.Member, n.Conn)
 	n.report.conn = ConnectionStopped // nothing runs yet
-	n.report.Took(chosen)
+	n.report.Took(n.Settings())
 	if !cfg.ClosedOff() {
-		n.report.Chose(st.choices.Get(), chosen)
 		n.report.killSwitch = n.killSwitchNotApplied()
 	}
 	return n, nil
@@ -190,9 +188,6 @@ var (
 	ErrSplitTunnelIncomplete = errors.New("agent: split tunnel enforced, but laying out the rest of it failed")
 )
 
-// settings are what the device runs with.
-func (n *Node) settings() domain.Settings { return domain.Settle(n.Choices.Get(), n.Defaults) }
-
 func (n *Node) closedOff() bool { return n.cfg.ClosedOff() }
 
 // KeepLastRun keeps and logs what TakeCrashTrace found. Call it before the node
@@ -216,7 +211,7 @@ func (n *Node) KeepLastRun(ct *CrashTrace) error {
 
 // routesAll is whether the TUN takes everything, and not the other nodes' addresses alone.
 func (n *Node) routesAll() bool {
-	return n.closedOff() || n.settings().Mode != domain.ModeLAN
+	return n.closedOff() || n.Settings().Mode != domain.ModeLAN
 }
 
 func (n *Node) State() State { return n.state }
@@ -326,26 +321,19 @@ func (n *Node) run(ctx context.Context, reg *transport.Registry, maps chan []byt
 }
 
 func (n *Node) dataPlane(reg *transport.Registry, maps <-chan []byte) DataPlane {
-	chosen := n.settings()
 	return DataPlane{
-		Keys:           n.state.Keys,
-		Maps:           maps,
-		Registry:       reg,
-		Inbound:        DirectInbound(reg),
-		Interface:      n.cfg.Interface,
-		LinkOptions:    n.cfg.LinkOptions,
-		RedialInterval: n.cfg.RedialInterval,
-		Log:            n.spaceLog(),
-		Blobs:          n.blobs,
-		DNS:            n.cfg.DNS,
-		DNSUpstreams:   n.cfg.DNSUpstreams,
-		RouteTable:     true,
-		Namespace:      n.plat.WorkerHost,
-		Device:         &n.plat.DeviceHost,
-
-		Rules:      chosen.Rules,
-		Transports: chosen.Transports,
-		Mode:       routetable.Mode(chosen.Mode),
+		Keys:       n.state.Keys,
+		Maps:       maps,
+		Registry:   reg,
+		Inbound:    DirectInbound(reg),
+		Interface:  n.cfg.Interface,
+		LossRedial: n.cfg.LossRedial,
+		Log:        n.spaceLog(),
+		Blobs:      n.blobs,
+		DNS:        n.cfg.DNS,
+		RouteTable: true,
+		Namespace:  n.plat.WorkerHost,
+		Device:     &n.plat.DeviceHost,
 
 		report:         &n.report,
 		membership:     n.Member,
@@ -462,13 +450,13 @@ func (n *Node) takeWorkersMap(space netmap.SpaceID, envelope []byte) error {
 func (n *Node) serverSpaces(sup spaceServer, reg *transport.Registry) *serverSpaces {
 	return &serverSpaces{
 		sup: sup, reg: reg, trust: n.state.Trust,
-		iface: n.cfg.Interface, linkOptions: n.cfg.LinkOptions, redialInterval: n.cfg.RedialInterval,
+		iface: n.cfg.Interface, lossRedial: n.cfg.LossRedial,
 		transportOptions: n.cfg.TransportOptions,
 		dns:              n.cfg.DNS, dnsUpstreams: n.cfg.DNSUpstreams, egressAllowed: n.cfg.EgressAllowed,
 		egressInterface: n.cfg.EgressInterface != "",
 		retryAfter:      RetryAfter, report: &n.report,
 		seeds: n.cfg.folder().ReadSeeds, log: n.logs.Logger,
-		keys: n.state.Keys, allowed: n.cfg.Allowed, maps: n.MapCommands,
+		keys: n.state.Keys, allowed: n.cfg.Allowed, maps: &n.MapCommands,
 	}
 }
 
@@ -494,8 +482,7 @@ type serverSpaces struct {
 	reg              *transport.Registry
 	trust            netmap.Trust
 	iface            string
-	linkOptions      map[string]path.LinkOptions
-	redialInterval   time.Duration
+	lossRedial       map[string]path.LossRedial
 	transportOptions map[string]json.RawMessage
 	retryAfter       time.Duration
 	// after nil is time.After; tests move a fake clock with it.
@@ -516,7 +503,7 @@ type serverSpaces struct {
 
 	keys    NodeKeys
 	allowed Allowed
-	maps    usecases.MapCommands
+	maps    *usecases.MapCommands
 	report  *report
 }
 
@@ -542,7 +529,7 @@ func (s *serverSpaces) apply() error {
 	e := s.sup.Egress()
 	config, err := WorkerConfig{
 		Keys: s.keys, Trust: s.trust, Map: s.maps.Member.Map().Bytes(), Allowed: s.allowed, Interface: s.iface,
-		LinkOptions: s.linkOptions, RedialInterval: s.redialInterval, TransportOptions: s.transportOptions,
+		LossRedial: s.lossRedial, Defaults: s.maps.Defaults, TransportOptions: s.transportOptions,
 		DNS: s.dns, DNSUpstreams: s.workerUpstreams(e), EgressInterface: s.egressInterface,
 	}.Encode()
 	if err != nil {

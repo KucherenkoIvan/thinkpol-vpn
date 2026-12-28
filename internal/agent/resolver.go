@@ -20,13 +20,17 @@ import (
 // Only a worker's data plane has no Device.
 func (dp *DataPlane) inWorker() bool { return dp.Device == nil }
 
-// newResolver reads the OS's resolvers when a device has no upstreams configured,
+// newResolver reads the OS's resolvers when nobody set a device's upstreams,
 // so it must run before the OS is pointed at the resolver; own keeps out what the
 // node itself wrote there. A worker never falls back to those
 // (docs/design/routing.md "Upstreams").
 func (r *runner) newResolver() *dns.Server {
 	upstreams := r.dp.DNSUpstreams
-	if len(upstreams) == 0 && r.dp.Device != nil {
+	if !r.dp.inWorker() {
+		upstreams = r.settings.DNSUpstreams
+	}
+	r.asksOSResolvers = len(upstreams) == 0 && !r.dp.inWorker()
+	if r.asksOSResolvers {
 		own := []netip.Addr{r.membership.Section().Node.IPv4, r.membership.Section().Node.IPv6}
 		host, err := r.dp.Device.SystemUpstreams(own)
 		r.upstreamsUnknown.Store(err != nil)
@@ -57,7 +61,7 @@ func (r *runner) newResolver() *dns.Server {
 		// Queries to exit nodes leave through the TUN only, never around it.
 		o.TunnelControl = dns.BindToInterface(r.tun)
 	}
-	o.Control = r.dp.upstreamControl()
+	o.Control = r.upstreamControl()
 	return dns.New(o)
 }
 
@@ -67,8 +71,8 @@ func (r *runner) newResolver() *dns.Server {
 // route on it reaches: routeTable.SetDirectUpstreams gives each upstream one, and exempts them
 // from the leak guard. Mode lan leaves them to the OS's routing: bound,
 // they would reach nothing another VPN's routes cover.
-func (dp *DataPlane) upstreamControl() func(network, address string, c syscall.RawConn) error {
-	if !dp.egressInterface && (!dp.RouteTable || dp.Mode == routetable.ModeLAN) {
+func (r *runner) upstreamControl() func(network, address string, c syscall.RawConn) error {
+	if !r.dp.egressInterface && (!r.dp.RouteTable || r.mode() == routetable.ModeLAN) {
 		return nil
 	}
 	return routetable.SocketControl()
@@ -155,8 +159,8 @@ func (g *dnsGuard) problem() error {
 	return nil
 }
 
-// systemConfig is how a device's OS should resolve now. Unless upstreams are
-// configured, the resolver follows the OS's own resolvers when another program
+// systemConfig is how a device's OS should resolve now. Unless somebody set
+// its upstreams, the resolver follows the OS's own resolvers when another program
 // changes them. A worker (no Device) leaves the OS alone.
 func (r *runner) systemConfig() (dns.SystemConfig, bool) {
 	if r.dp.Device == nil || r.resolver == nil {
@@ -177,7 +181,7 @@ func (r *runner) systemConfig() (dns.SystemConfig, bool) {
 	} else if len(c.Search) > 0 {
 		c.Search, c.Routed = c.Search[:1], c.Search[1:]
 	}
-	if len(r.dp.DNSUpstreams) == 0 {
+	if r.asksOSResolvers {
 		srv, own, log := r.resolver, []netip.Addr{r.membership.Section().Node.IPv4, r.membership.Section().Node.IPv6}, r.dp.Log
 		routes, unknown := r.routes, &r.upstreamsUnknown
 		c.UpstreamsUnknown = unknown.Load()

@@ -52,7 +52,7 @@ This is everything a person or a script sees of thinkpol today: the CLI, the loc
 
 ### Node keys
 
-Every setting is a key of `config.json` and has a flag named after its path, which wins over the file; without either, the built-in default holds. Without the file `up` exits 78, unless `-no-config` is given ([configuration](configuration.md#sources-and-precedence)). [Configuration](configuration.md#configjson) lists the keys; `thinkpol up -help` every flag with its default. What says where the files are or how the node is run is a flag only:
+Every setting is a key of `config.json` and has a flag named after its path, which wins over the file; without either, the space's default holds for some, else the built-in one. Without the file `up` exits 78, unless `-no-config` is given ([configuration](configuration.md#sources-and-precedence)). [Configuration](configuration.md#configjson) lists the keys; `thinkpol up -help` every flag with its default. What says where the files are or how the node is run is a flag only:
 
 | Flag | Default | Meaning |
 |---|---|---|
@@ -199,9 +199,9 @@ Connect-on-boot is the member's toggle (`thinkpol connect-on-boot on|off`, local
 
 | Surface | Behaviour |
 |---|---|
-| `thinkpol kill-switch [on\|off]`, local API `SetKillSwitch` | no value shows it (`kill-switch: on, local network off (in place)`); a value sets it, stored in `preferences.pb` (`kill_switch`), in effect before the call returns; the status follows. The access group may call it; a server refuses it (`closed_off`) |
+| `thinkpol kill-switch [on\|off]`, local API `SetKillSwitch` | no value shows it (`kill-switch: on, local network off (in place); chosen here`, the last part being whose word it is); a value sets it, stored in `preferences.pb` (`kill_switch`), in effect before the call returns; the status follows. The access group may call it; a server refuses it (`closed_off`) |
 | `thinkpol local-network [on\|off]`, local API `SetAllowLocalNetwork` | the same shape for the local network (`allow_local_network`): the private subnets the device is on go direct, and pass the kill switch with link-local unicast, broadcast, and link-local and site-local multicast of both families; while the tunnel is down DNS to them doesn't (RR62) |
-| `config.json` `defaults.kill_switch`, `.allow_local_network`, `fail_closed_after_crash`, and their flags | the node's defaults until a member sets a toggle; `fail_closed_after_crash` (default true) is the crash posture's opt-out |
+| `config.json` `defaults.kill_switch`, `.allow_local_network`, `fail_closed_after_crash`, and their flags | the node's until a member sets a toggle, ahead of [the space's](configuration.md#defaults-from-the-space); `fail_closed_after_crash` (default true) is the crash posture's opt-out |
 | `status`, `Status.kill_switch` | `kill switch: on, local network off (in place)`, or `(held by the crash posture while the connection is meant up)`, or `(not enforced: apply_failed, retrying)` (the codes: `apply_failed`, `remove_failed`, `unsupported`), or `(not applied yet)` before the agent's first apply (`not_applied`, which the health leaves to the start); with local network on, `local network on for 192.168.1.0/24`, the subnets it sends direct now; JSON `on`, `allow_local_network`, `active`, `enforced`, `error`, `local_network_subnets` |
 | health | `kill_switch_not_enforced` (degraded): putting it in place or removing it failed, or it is in place but not whole (on macOS pf skips an interface, which the agent's log names), retried at the node's next event or tick (a pf skip at the first one at least 5 s, half the 10 s re-apply period, after the attempt: at worst about 15 s later; a toggle at once); `kill_switch_unsupported` (degraded): the OS can't hold it while it should be in |
 

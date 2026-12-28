@@ -1,0 +1,170 @@
+package agent
+
+import (
+	"maps"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/memory"
+	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
+)
+
+// buildDefaults signs a map at version that has defaults for b.
+func (s *testSpace) buildDefaults(t *testing.T, version uint64, d netmap.Defaults) []byte {
+	t.Helper()
+	return s.buildEditing(t, version, s.b, func(b *netmap.Section) { b.Node.Defaults = d })
+}
+
+func startsOn(t *testing.T, envelope []byte) deviceOpt {
+	return deviceOpt{prepare: func(c *Config, _ *Platform) { writeFile(t, c.MapPath(), envelope, 0o600) }}
+}
+
+func (d *deviceNode) onMap(t *testing.T, version uint64) Status {
+	t.Helper()
+	var st Status
+	soon(t, func() bool { st = d.node.Status(); return st.MapVersion == version })
+	return st
+}
+
+// The space's kill switch is in place from the map that turns it on to the one that takes
+// it back, whatever comes in between, and is nobody's stored choice.
+func TestTheSpacesKillSwitchHoldsUntilAMapTakesItBack(t *testing.T) {
+	on := netmap.Defaults{KillSwitch: new(true)}
+	for _, connect := range []bool{false, true} {
+		t.Run("connected "+onOff(connect), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				s := newTestSpace(t)
+				s.withExit()
+				_, reg := memoryRegistry(t)
+				startNode(t, reg, s.a, s.verified(t, 1))
+				host, shape := &memKillSwitches{}, "down"
+				b := startDevice(t, s, reg, connect, withKillSwitch(host, func(c *Config) { c.FailClosedAfterCrash = false }))
+				if connect {
+					shape = "connected"
+					b.tunnel(t, ConnectionRunning)
+				}
+				if host.rules() != nil {
+					t.Fatal("in place with nobody's word for it")
+				}
+
+				b.maps <- s.buildDefaults(t, 2, on)
+				inPlace(t, host, shape)
+				if st := b.node.Status(); !st.KillSwitch.On || !st.KillSwitch.Enforced || st.Sources["kill_switch"] != domain.FromSpace {
+					t.Errorf("status %+v, from %s", st.KillSwitch, st.Sources["kill_switch"])
+				}
+				if err := b.node.SetMode(t.Context(), domain.ModeLAN); err != nil {
+					t.Fatal(err)
+				}
+				inPlace(t, host, "none")
+				if err := b.node.SetMode(t.Context(), domain.ModeTunnel); err != nil {
+					t.Fatal(err)
+				}
+				inPlace(t, host, shape)
+
+				removed := host.removed()
+				b.maps <- s.buildDefaults(t, 3, on)
+				b.onMap(t, 3)
+				b.maps <- s.buildWithout(t, 4, s.b)
+				b.onMap(t, 4)
+				inPlace(t, host, "down")
+				b.maps <- s.buildDefaults(t, 5, on)
+				b.onMap(t, 5)
+				inPlace(t, host, shape)
+				b.maps <- s.buildEditing(t, 6, s.b, func(b *netmap.Section) { // what a device doesn't do, so without a member's defaults
+					bRelays(nil, b)
+					b.Rules, b.Chains, b.Presets = nil, nil, netmap.RulePresets{}
+				})
+				b.onMap(t, 6)
+				inPlace(t, host, "down")
+				b.maps <- s.buildDefaults(t, 7, on)
+				b.onMap(t, 7)
+				inPlace(t, host, shape)
+				if n := host.removed() - removed; n != 0 {
+					t.Errorf("it was taken away %d times on the way", n)
+				}
+				if stored := storedChoices(t, b.node.cfg).KillSwitch; stored != nil {
+					t.Errorf("stored as the member's own: %v", *stored)
+				}
+
+				b.maps <- s.build(t, 8)
+				inPlace(t, host, "none")
+				if st := b.node.Status(); st.KillSwitch.On || st.Sources["kill_switch"] != domain.BuiltIn {
+					t.Errorf("taken back: status %+v, from %s", st.KillSwitch, st.Sources["kill_switch"])
+				}
+			})
+		})
+	}
+}
+
+// The "off" of the member, or of config.json, stands against the space's "on", over a start
+// too, and the space's stands from the start where nobody has said.
+func TestTheSpacesKillSwitchGoesOverNobodysWord(t *testing.T) {
+	const down = "down"
+	for name, tc := range map[string]struct {
+		member, config *bool
+		want           string
+		from           domain.Source
+	}{
+		"nobody":                 {nil, nil, down, domain.FromSpace},
+		"the member":             {new(false), nil, "none", domain.FromMember},
+		"config.json":            {nil, new(false), "none", domain.FromConfig},
+		"the member over a file": {new(true), new(false), down, domain.FromMember},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				s := newTestSpace(t)
+				_, reg := memoryRegistry(t)
+				host := &memKillSwitches{}
+				b := startDevice(t, s, reg, false, startsOn(t, s.buildDefaults(t, 1, netmap.Defaults{KillSwitch: new(true)})),
+					withKillSwitch(host, func(c *Config) {
+						c.Defaults.KillSwitch = tc.config
+						if tc.member != nil {
+							choose(t, *c, domain.Choices{KillSwitch: tc.member})
+						}
+					}))
+				for version := uint64(1); version <= 2; version++ {
+					soon(t, func() bool { return b.node.Status().KillSwitch.Enforced })
+					inPlace(t, host, tc.want)
+					if st := b.onMap(t, version); st.Sources["kill_switch"] != tc.from {
+						t.Errorf("map %d: from %s, want %s", version, st.Sources["kill_switch"], tc.from)
+					}
+					if version == 1 {
+						b.maps <- s.buildDefaults(t, 2, netmap.Defaults{KillSwitch: new(true)})
+					}
+				}
+			})
+		})
+	}
+}
+
+// Every other default a map brings or takes back is what the device runs with from then on,
+// and at its next start.
+func TestADeviceFollowsTheSpacesDefaults(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := newTestSpace(t)
+		_, reg := memoryRegistry(t)
+		startNode(t, reg, s.a, s.verified(t, 1))
+		b := startDevice(t, s, reg, true)
+		b.tunnel(t, ConnectionRunning)
+		timing := map[string]netmap.LinkTiming{memory.Name: {WakeupLimit: new(8 * time.Second), IdleCheck: &netmap.IdleCheck{Min: time.Minute, Max: time.Minute}}}
+		d := netmap.Defaults{AllowLocalNetwork: new(true), ConnectOnBoot: new(true), SplitTunnel: netmap.SplitTunnelOff, RedialInterval: new(time.Second), Links: timing}
+		b.maps <- s.buildDefaults(t, 2, d)
+		soon(t, func() bool { st := b.node.Status(); return st.SplitTunnel == "off" && st.RulesEnforced })
+		st := b.onMap(t, 2)
+		if !st.ConnectOnBoot || !st.KillSwitch.AllowLocalNetwork {
+			t.Errorf("status %+v", st)
+		}
+		for _, key := range []string{"connect_on_boot", "allow_local_network", "split_tunnel", "link_redial_interval_ms", "transports.memory.wakeup_limit_seconds", "transports.memory.idle_check"} {
+			if st.Sources[key] != domain.FromSpace {
+				t.Errorf("%s is from %q", key, st.Sources[key])
+			}
+		}
+		b.maps <- s.build(t, 3)
+		soon(t, func() bool { st := b.node.Status(); return st.SplitTunnel == "space" && st.RulesEnforced })
+		if st := b.onMap(t, 3); st.ConnectOnBoot || st.KillSwitch.AllowLocalNetwork || !maps.Equal(st.Sources, domain.Settle(domain.Choices{}, domain.Choices{}, domain.Choices{}).Sources) {
+			t.Errorf("taken back: status %+v", st)
+		}
+	})
+}

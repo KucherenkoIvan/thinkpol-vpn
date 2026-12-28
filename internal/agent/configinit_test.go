@@ -31,8 +31,8 @@ func initFlags(t *testing.T, confined error, args ...string) *ConfigInit {
 
 // In each mode init writes a file up takes, 0600, that changes nothing: up
 // reads the same settings from it as from the built-in defaults under the
-// same flags. It holds every key that has a default, but
-// for a node that runs closed off a member's.
+// same flags. It holds every key that has a default, but those the space may set for the
+// node, and for a node that runs closed off a member's.
 func TestInitWritesTheDefaults(t *testing.T) {
 	for name, tc := range map[string]struct{ init, up []string }{
 		"tunnel":                      {[]string{"-mode", "tunnel"}, []string{"-mode", "tunnel"}},
@@ -56,11 +56,13 @@ func TestInitWritesTheDefaults(t *testing.T) {
 				t.Fatal(err)
 			}
 			want.ConfigPath, want.NoConfig = path, false
-			for _, c := range []*Config{&got, &want} {
-				s := domain.Settle(domain.Choices{}, c.Defaults)
-				c.Defaults = domain.Choices{ConnectOnBoot: &s.ConnectOnBoot, Mode: &s.Mode, SplitTunnel: &s.Rules.SplitTunnel, KillSwitch: &s.KillSwitch, AllowLocalNetwork: &s.AllowLocalNetwork}
+			settled := [2]domain.Settings{}
+			for i, c := range []*Config{&got, &want} {
+				s := domain.Settle(domain.Choices{}, c.Defaults, domain.Choices{})
+				s.Sources = nil
+				settled[i], c.Defaults = s, domain.Choices{}
 			}
-			if !reflect.DeepEqual(got, want) {
+			if !reflect.DeepEqual(got, want) || !reflect.DeepEqual(settled[0], settled[1]) {
 				t.Errorf("up reads %+v, want %+v", got, want)
 			}
 
@@ -76,8 +78,12 @@ func TestInitWritesTheDefaults(t *testing.T) {
 				t.Errorf("the file reads %+v, want %+v, %v", file, r.FileConfig, err)
 			}
 			for _, k := range configKeys() {
-				members := strings.HasPrefix(k.path, "defaults.") || k.path == "fail_closed_after_crash"
-				optional := k.field.Tag.Get("default") == "" || members && file.Isolation != "" || k.entry != "" && !inFile[k.entry]
+				spaces := strings.HasPrefix(k.path, "defaults.") || k.path == "link_redial_interval_ms" ||
+					strings.HasSuffix(k.path, ".wakeup_limit_seconds") || strings.Contains(k.path, ".idle_check.")
+				if spaces && inFile[k.path] {
+					t.Errorf("%s, which nobody asked for, in\n%s", k.path, data)
+				}
+				optional := spaces || k.field.Tag.Get("default") == "" || k.path == "fail_closed_after_crash" && file.Isolation != "" || k.entry != "" && !inFile[k.entry]
 				if !optional && !inFile[k.path] {
 					t.Errorf("no %s in\n%s", k.path, data)
 				}

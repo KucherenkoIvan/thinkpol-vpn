@@ -78,7 +78,7 @@ func TestTheModeAndAddressesChangeByACallAlone(t *testing.T) {
 	}
 	mode := func(when, name string) {
 		t.Helper()
-		if got := thinkpol("mode"); got != "mode: "+name+"\n" {
+		if got := thinkpol("mode"); !strings.HasPrefix(got, "mode: "+name+"; ") {
 			t.Errorf("%s: %q, want mode %s", when, got, name)
 		}
 		if on, active := strings.Contains(thinkpol("kill-switch"), "on, "), strings.Contains(thinkpol("kill-switch"), "(in place)"); !on || active != (name == "tunnel") {

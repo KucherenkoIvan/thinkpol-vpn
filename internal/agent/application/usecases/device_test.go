@@ -52,6 +52,8 @@ type device struct {
 	// mapFor is a newer map of the space, to is whom it has a section for.
 	mapFor func(version uint64, to netmap.NodePrivateKey, egress bool) []byte
 	key    netmap.NodePrivateKey
+	// defaults are the space's in the next mapFor.
+	defaults netmap.Defaults
 }
 
 func newDevice(t *testing.T, connect bool) *device {
@@ -67,7 +69,9 @@ func newDeviceOn(t *testing.T, connect, egress bool) *device {
 	settings := netmap.NodeSettings{ID: node,
 		IPv4: netip.MustParseAddr("100.64.0.1"), IPv4Network: netip.MustParsePrefix("100.64.0.0/10"),
 		IPv6: netip.MustParseAddr("fd00:1:2::1"), IPv6Network: netip.MustParsePrefix("fd00:1:2::/48")}
+	d := &device{t: t, turn: make(chan struct{}, 1), key: key}
 	mapFor := func(version uint64, to netmap.NodePrivateKey, egress bool) []byte {
+		settings.Defaults = d.defaults
 		settings.Switches = netmap.Switches{LAN: !egress, Tunnel: !egress, Egress: egress}
 		b, err := netmap.Build(signing, netmap.Contents{SpaceID: id, Version: version, RecoveryKey: make([]byte, ed25519.PublicKeySize),
 			Recipients: []netmap.Recipient{{Key: to.Public(), Section: netmap.Section{Node: settings}}}})
@@ -88,10 +92,10 @@ func newDeviceOn(t *testing.T, connect, egress bool) *device {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d := &device{t: t, turn: make(chan struct{}, 1), mapFor: mapFor, key: key}
+	d.mapFor = mapFor
 	d.DeviceCommands = &usecases.DeviceCommands{
-		MapCommands: usecases.MapCommands{Member: member, Report: d, Log: slog.New(slog.DiscardHandler)},
-		Turns:       turns{d}, Choices: store{d}, Record: record{d}, Plane: plane{d}, KillSwitch: killSwitch{d}, Host: d, View: d,
+		MapCommands: usecases.MapCommands{Member: member, SettingsQuery: usecases.SettingsQuery{Choices: store{d}}, Report: d, Log: slog.New(slog.DiscardHandler)},
+		Turns:       turns{d}, Record: record{d}, Plane: plane{d}, KillSwitch: killSwitch{d}, Host: d, View: d,
 	}
 	d.Restore(false)
 	if connect {
@@ -101,8 +105,6 @@ func newDeviceOn(t *testing.T, connect, egress bool) *device {
 	}
 	return d
 }
-
-func (d *device) settings() domain.Settings { return domain.Settle(d.choices, domain.Choices{}) }
 
 type turns struct{ *device }
 
@@ -177,9 +179,14 @@ func (d plane) Start(_ context.Context, up func()) error {
 	return nil
 }
 
-func (plane) Apply(context.Context, netmap.NodeID) {}
-func (plane) LayOut() error                        { return nil }
-func (plane) Unprotected() error                   { return nil }
+func (d plane) Apply(context.Context, netmap.NodeID) {
+	if d.Settings().KillSwitch && !d.heldOn {
+		d.t.Error("a map that turns the kill switch on reaches the tunnel first")
+	}
+}
+
+func (plane) LayOut() error      { return nil }
+func (plane) Unprotected() error { return nil }
 
 func (d plane) Stop() {
 	if d.up && d.Conn.State() == domain.ConnectionStarting && (d.held != domain.ConnectionStarting || !d.heldOn) {
@@ -197,7 +204,7 @@ func (d killSwitch) Follow(ctx context.Context, _ bool) error {
 	if d.follows++; ctx.Err() != nil || d.followErr != nil {
 		return errors.Join(ctx.Err(), d.followErr)
 	}
-	d.held, d.heldOn = d.Conn.State(), d.Conn.Holds(domain.KillSwitchSettings{On: d.settings().KillSwitch})
+	d.held, d.heldOn = d.Conn.State(), d.Conn.Holds(domain.KillSwitchSettings{On: d.Settings().KillSwitch})
 	return nil
 }
 
@@ -290,7 +297,7 @@ func TestAChoiceIsTakenWholeOrNotAtAll(t *testing.T) {
 			d.storeErr = nil
 			leaving, leave := context.WithCancel(t.Context())
 			d.onStore = leave
-			if err := choose(d, leaving); err != nil || !chosen() || d.shownChoice.Rules.SplitTunnel != d.settings().Rules.SplitTunnel {
+			if err := choose(d, leaving); err != nil || !chosen() || d.shownChoice.Rules.SplitTunnel != d.Settings().Rules.SplitTunnel {
 				t.Errorf("taken: %v, chosen %v, shown %+v", err, chosen(), d.shownChoice)
 			}
 		})
@@ -314,7 +321,7 @@ func TestTwoEntryNodesTurnedOffAtOnceDisconnect(t *testing.T) {
 		synctest.Wait()
 		<-d.turn
 		both.Wait()
-		if off := d.settings().Transports; off[first].Off == off[second].Off || d.shown != domain.ConnectionStopped {
+		if off := d.Settings().Transports; off[first].Off == off[second].Off || d.shown != domain.ConnectionStopped {
 			t.Errorf("chosen %+v, connection %s", off, d.shown)
 		}
 	})
@@ -357,6 +364,26 @@ func TestAMachineIsEnteredOnce(t *testing.T) {
 	d.TakeMap(t.Context(), d.mapFor(4, d.key, false))
 	if d.entered != 1 || d.programs != 1 {
 		t.Errorf("back, entered %d times, programs started %d times", d.entered, d.programs)
+	}
+}
+
+// A map's defaults are settled before anything of the map is in force, the kill switch it
+// turns on first, and go with the next map that has none. A member's choice stays.
+func TestAMapsDefaultsAreTakenAsAChoiceIs(t *testing.T) {
+	d := newDevice(t, true)
+	d.TakeMap(t.Context(), d.mapFor(2, d.key, false)) // the machine is entered
+	d.defaults = netmap.Defaults{KillSwitch: new(true), SplitTunnel: netmap.SplitTunnelOff, ConnectOnBoot: new(true)}
+	d.TakeMap(t.Context(), d.mapFor(3, d.key, false))
+	if !d.heldOn || d.runs.Rules.SplitTunnel != rules.SplitTunnelOff || d.shownChoice.Rules.SplitTunnel != rules.SplitTunnelOff || !d.Settings().ConnectOnBoot {
+		t.Errorf("held %v, runs %+v, shown %+v", d.heldOn, d.runs, d.shownChoice)
+	}
+	if err := d.SetSplitTunnel(t.Context(), "domestic-direct"); err != nil {
+		t.Fatal(err)
+	}
+	d.defaults = netmap.Defaults{}
+	d.TakeMap(t.Context(), d.mapFor(4, d.key, false))
+	if s := d.Settings(); s.KillSwitch || s.ConnectOnBoot || d.runs.Rules.SplitTunnel != rules.SplitTunnelDomesticDirect {
+		t.Errorf("taken back: %+v, runs %+v", s, d.runs)
 	}
 }
 

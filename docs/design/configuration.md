@@ -36,7 +36,7 @@ Each is wiped for its own reason, and wiping one never touches another.
 
 ## Sources and precedence
 
-A setting comes from the first of these that has it: a flag on `up`, `config.json`, the built-in default. Nothing is read from the environment, and a node says nothing about a variable it finds there (owner, 2026-12-13).
+A setting comes from the first of these that has it: a flag on `up`, `config.json`, for some options [the space](#defaults-from-the-space), the built-in default. What a member can choose, their own choice goes ahead of all. Nothing is read from the environment, and a node says nothing about a variable it finds there (owner, 2026-12-13).
 
 - **Every key of `config.json` has a flag** named after its path in kebab-case: `-dns.upstream`, `-transports.reality.redial.min-wait`. Lists are comma-separated. `thinkpol up -h` lists each with its default.
 - **Only a listing grants.** A transport, ingress, relay or egress is allowed by its key in the file, or by `-transports reality,udp` and `-allow relay,egress`, which replace the file's list. A sub-key flag of an entry neither lists exits 78.
@@ -46,7 +46,7 @@ A setting comes from the first of these that has it: a flag on `up`, `config.jso
 
 **No `config.json` exits 78,** unless the machine is in no space yet: then `up` waits for `thinkpol join <join link>`, and joining writes the file, mode `tunnel`, or `lan` when the tunnel wasn't asked for. A file that is there stays as it is: the mode and the kill switch asked for go into the member's [preferences](#preferencespb), and a link whose transport it doesn't list is refused (`config_differs`). `up -no-config` runs without one on purpose: the flags over the defaults, in mode `tunnel` with every transport; with `-isolation` the transports still have to be given. It is refused beside a file.
 
-**`thinkpol config init -mode tunnel|lan`**, or **`-isolation container|supervisor`** for a node that runs closed off, writes a file with every key that has a default, and never over one. It allows ingress, relay and egress only by `-allow`. With `-isolation` it needs `-transports`, and a bare host takes only `supervisor`. `service install` takes the same flags and passes them on when there is no file. **`thinkpol config check`** exits 78 on what `up` would refuse in the file and the flags; it doesn't check the other places or the rest of the host.
+**`thinkpol config init -mode tunnel|lan`**, or **`-isolation container|supervisor`** for a node that runs closed off, writes a file with every key that has a default, but those the space can have one for, which it would go ahead of, and never over a file. Joining writes the same. It allows ingress, relay and egress only by `-allow`. With `-isolation` it needs `-transports`, and a bare host takes only `supervisor`. `service install` takes the same flags and passes them on when there is no file. **`thinkpol config check`** exits 78 on what `up` would refuse in the file and the flags; it doesn't check the other places or the rest of the host.
 
 **`thinkpol config allow <list>|none`** makes `ingress`, `relay` and `egress` what is listed of them and leaves the rest of the file as it is; without a list it prints what is allowed, or the mode of a node that has one. Such a node is refused a list.
 
@@ -135,7 +135,7 @@ Keys are made on the node, never copied off it, and never go in the other files 
 
 ## preferences.pb
 
-What the member chose on this node: binary protobuf, written whole and atomically by the service, and by nothing else. A choice the member hasn't made is `config.json`'s `defaults`, else the built-in default.
+What the member chose on this node: binary protobuf, written whole and atomically by the service, and by nothing else. A choice the member hasn't made is `config.json`'s `defaults`, else [the space's](#defaults-from-the-space), else the built-in default.
 
 | Field | Set by | Built-in default |
 |---|---|---|
@@ -151,7 +151,7 @@ What the member chose on this node: binary protobuf, written whole and atomicall
 - **`split_tunnel`:** `space` is what the space's rules say. `off` sends everything but the local ranges into the tunnel. `domestic-direct` is `off` with the space's domestic list going direct: the home country's, also for a member travelling abroad, which is a known limitation.
 - **`address_rules`** go ahead of the split tunnel, the first that matches decides. Once the member has set one, the list stands in for `config.json`'s `defaults.routing_rules`, empty too. `tunnel` is the exit in use: the chain of the split tunnel's default rule, else the presets'; without one it blocks. In a space without rules what no rule names stays direct.
 - **A newer binary's choices survive an older one:** the service edits the message as it read it, so a field it doesn't know stays in the file. A `split_tunnel` it doesn't know runs as `off`, with nothing around the tunnel; an unknown `mode` is `tunnel`, an unknown address action blocks.
-- **A file that doesn't decode stops the start** (78): read as no choices, it could turn the kill switch off. Removing it puts every choice back to its default.
+- **A file that doesn't decode stops the start** (78): read as no choices, it could turn the kill switch off. Removing it takes every choice back.
 
 ## File formats
 
@@ -170,6 +170,7 @@ What the member chose on this node: binary protobuf, written whole and atomicall
 | `transport` | at once: the link in use carries on until the first of the order answers, or closes if its transport isn't in the order. Turning off the last server that is on disconnects |
 | `connect-on-boot` | at the next boot |
 | `kill-switch`, `local-network` | at once |
+| a default of the space | with the map that changes it, as the member's own change would. `dns.upstream`: the next time the node connects. A link's timings: on an open link from its next answer on, without closing it; `link_redial_interval_ms` from an endpoint's next dial |
 
 **Updating the binary** (`thinkpol service update`) writes none of the four places. Going back to an older one needs any key it doesn't know removed from `config.json`; `preferences.pb` needs nothing.
 
@@ -177,16 +178,22 @@ What the member chose on this node: binary protobuf, written whole and atomicall
 
 ## Defaults from the space
 
-Approved by the owner, 2026-12-27; to be built by TP-409 (nodes) and TP-410 (the admin app).
+Approved by the owner, 2026-12-27. Nodes take them, and `spec.yaml` has them for a node under `defaults:`, with the keys of `config.json` (TP-409); the space's own, and the app's windows, are to be built (TP-410).
 
 **The admin app holds one value per option for the space,** and a node follows it until the admin gives it a value of its own. The app works out each node's values as it builds the map, so a node's section has only the result: a node doesn't learn what the others got, nor that a value is the space's (S1).
 
-**On the node the first that has a value wins:** what the member chose, `config.json`, the map, the built-in default. The file is about this one machine, so it goes ahead of the space. A changed default reaches every node that has nothing of its own, with the next map.
+**On the node the first that has a value wins:** what the member chose, `config.json`, the map, the built-in default. The file is about this one machine, so it goes ahead of the space. A changed default reaches every node that has nothing of its own, with the next map. `thinkpol status -json` (`sources`) and the command that shows an option say whose word it is.
+
+**The defaults of the last section a node could run hold while it runs,** also when a map leaves it out or asks for what it doesn't do, so the kill switch never opens on the way back. After a restart on such a map there are none (RR20).
+
+**A `config.json` written by an older `config init` or joining has every option,** which goes ahead of the space's: delete from it what the space should say.
+
+**What a node can't use isn't taken** and is reported (`default_not_usable`; `transport_not_allowed` for the timings of a transport it doesn't list), and the rest of the map is. A node that runs closed off has no member, so it takes only the timings of links.
 
 | Options | From the space |
 |---|---|
 | `kill_switch`, `split_tunnel`, `allow_local_network`, `connect_on_boot`, `dns.upstream` | as above |
-| `link_redial_interval_ms`, a transport's `idle_check` and `wakeup_limit_seconds` | as above. Both ends of a link need them alike, so the space is the better place anyway |
+| `link_redial_interval_ms`, a transport's `idle_check` and `wakeup_limit_seconds` | as above. Both ends of a link need them alike, so the space is the better place anyway. An `idle_check` is one option: with either end of it in `config.json`, the file's holds |
 | exit, transports of a link, rules | in the map already, in the space's order |
 | [the five switches](nodes.md) | filled in when a node is added, and the node's own from then on: a changed default never turns an old node into an exit node |
 | what a machine allows: ingress, relay, egress, transports, `isolation` | never by the map, as a stolen signing key must not widen it. The admin app writes it when it [sets a machine up over SSH](control-plane.md#a-machine-set-up-over-ssh) |

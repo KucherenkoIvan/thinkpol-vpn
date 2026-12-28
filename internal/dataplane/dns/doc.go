@@ -94,7 +94,7 @@
 //
 // `direct` names go to the domestic upstream, [Options.Upstreams] until
 // [Server.SetUpstreams] replaces them (the OS's resolvers changed, or a
-// worker's later config named others): on a device, config.json's `dns.upstream`, else
+// worker's later config named others): on a device, config.json's `dns.upstream`, else the space's, else
 // the resolvers the OS used before the node took over ([SystemUpstreams],
 // read before the OS is pointed at the node, never the node's own
 // addresses). While the OS's resolvers are followed, a change of them

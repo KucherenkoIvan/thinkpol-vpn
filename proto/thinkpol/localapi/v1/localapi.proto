@@ -814,7 +814,7 @@ message Status {
   // The running agent's version, as `thinkpol version` prints it: after
   // `thinkpol service update`, the installed binary's.
   string agent_version = 20;
-  // The member's choice, else config.json's; unspecified on a node that runs
+  // The member's choice, else a default; unspecified on a node that runs
   // closed off.
   Mode mode = 31;
   // How many entry nodes answer, while the data plane is up.
@@ -837,6 +837,12 @@ message Status {
   // The nodes this one links to itself, but for those that may sleep, whether or
   // not it is connected; how each link does is DataPlane.neighbors', by node_id.
   repeated EntryNode entry_nodes = 32;
+  // Who each setting is from: "member", chosen here; "config_file", this
+  // machine's config.json; "space", its map; "built_in". By its key in
+  // config.json, without `defaults.`: "kill_switch", "dns.upstream"; and "exit". A
+  // transport's timings, "transports.udp.idle_check", are left out while built in,
+  // and a node that runs closed off has only what is about its links.
+  map<string, string> sources = 33;
 
   reserved 1, 21, 29;
 }
@@ -913,7 +919,7 @@ message Reach {
 
 // KillSwitch is a device's kill switch.
 message KillSwitch {
-  // The toggles in effect: the member's, else config.json's defaults.
+  // The toggles in effect: the member's, else a default (Status.sources).
   bool on = 1;
   bool allow_local_network = 2;
   // The rules are meant to be in place now: the toggle is on, or the
@@ -993,8 +999,9 @@ message Health {
   repeated string dns_causes = 3;
   // What the node rejects of the map, because its config.json doesn't list it:
   // a switch ("relay"), a "udp listener", a "link to <node> over
-  // udp". reason is the problem it is under, "switch_not_allowed" or
-  // "transport_not_allowed".
+  // udp", a default ("transports.udp"); or because the node can't use it: a default
+  // ("transports.udp.idle_check"). reason is the problem it is under,
+  // "switch_not_allowed", "transport_not_allowed" or "default_not_usable".
   repeated Skip rejected = 4;
   // The plugins that don't run ("transport_plugin_down"): item is
   // the transport, reason a code: "refused" (others than root could change its

@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"time"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
@@ -24,10 +25,12 @@ type WorkerConfig struct {
 	Map []byte
 	// Allowed is what of Map the worker runs: the supervisor can't cut a
 	// signed map itself.
-	Allowed          Allowed
-	Interface        string
-	LinkOptions      map[string]path.LinkOptions
-	RedialInterval   time.Duration
+	Allowed   Allowed
+	Interface string
+	// LossRedial and Defaults are config.json's: of Defaults only the timings of links
+	// travel, as a node that runs closed off has no others.
+	LossRedial       map[string]path.LossRedial
+	Defaults         domain.Choices
 	TransportOptions map[string]json.RawMessage
 	// The node picks DNSUpstreams (serverSpaces.workerUpstreams); the worker
 	// never falls back to others (docs/design/routing.md "Upstreams").
@@ -39,27 +42,28 @@ type WorkerConfig struct {
 
 // workerConfigVersion changes with the encoding; supervisor and worker are
 // always one build, so a mismatch is a bug, refused.
-const workerConfigVersion = 12
+const workerConfigVersion = 13
 
 // workerConfigJSON is the worker socket's own encoding, not a key file's; it
 // changes with workerConfigVersion only.
 type workerConfigJSON struct {
-	Version         int                         `json:"version"`
-	NodeID          string                      `json:"node-id"`
-	MapKey          string                      `json:"map-key"`
-	WireGuardKey    string                      `json:"wireguard-key"`
-	SpaceID         string                      `json:"space-id"`
-	SigningKey      string                      `json:"signing-key"`
-	RecoveryKey     string                      `json:"recovery-key"`
-	Map             []byte                      `json:"map"`
-	Allowed         Allowed                     `json:"allowed"`
-	Interface       string                      `json:"interface"`
-	LinkOptions     map[string]path.LinkOptions `json:"link-options"`
-	RedialInterval  time.Duration               `json:"redial-interval"`
-	Options         map[string]json.RawMessage  `json:"transport-options"`
-	DNS             bool                        `json:"dns"`
-	DNSUpstreams    []netip.AddrPort            `json:"dns-upstreams"`
-	EgressInterface bool                        `json:"egress-interface"`
+	Version         int                          `json:"version"`
+	NodeID          string                       `json:"node-id"`
+	MapKey          string                       `json:"map-key"`
+	WireGuardKey    string                       `json:"wireguard-key"`
+	SpaceID         string                       `json:"space-id"`
+	SigningKey      string                       `json:"signing-key"`
+	RecoveryKey     string                       `json:"recovery-key"`
+	Map             []byte                       `json:"map"`
+	Allowed         Allowed                      `json:"allowed"`
+	Interface       string                       `json:"interface"`
+	LossRedial      map[string]path.LossRedial   `json:"loss-redial"`
+	RedialInterval  *time.Duration               `json:"redial-interval"`
+	Links           map[string]netmap.LinkTiming `json:"links"`
+	Options         map[string]json.RawMessage   `json:"transport-options"`
+	DNS             bool                         `json:"dns"`
+	DNSUpstreams    []netip.AddrPort             `json:"dns-upstreams"`
+	EgressInterface bool                         `json:"egress-interface"`
 }
 
 // String keeps the keys out of logs.
@@ -79,8 +83,9 @@ func (c WorkerConfig) Encode() ([]byte, error) {
 		Map:             c.Map,
 		Allowed:         c.Allowed,
 		Interface:       c.Interface,
-		LinkOptions:     c.LinkOptions,
-		RedialInterval:  c.RedialInterval,
+		LossRedial:      c.LossRedial,
+		RedialInterval:  c.Defaults.RedialInterval,
+		Links:           c.Defaults.Links,
 		Options:         c.TransportOptions,
 		DNS:             c.DNS,
 		DNSUpstreams:    c.DNSUpstreams,
@@ -128,7 +133,8 @@ func DecodeWorkerConfig(b []byte) (WorkerConfig, error) {
 		return WorkerConfig{}, fmt.Errorf("worker config: bad %w", errors.Join(errs...))
 	}
 	c.Map, c.Allowed, c.Interface = j.Map, j.Allowed, j.Interface
-	c.LinkOptions, c.RedialInterval, c.TransportOptions = j.LinkOptions, j.RedialInterval, j.Options
+	c.LossRedial, c.TransportOptions = j.LossRedial, j.Options
+	c.Defaults = domain.Choices{RedialInterval: j.RedialInterval, Links: j.Links}
 	c.DNS, c.DNSUpstreams, c.EgressInterface = j.DNS, j.DNSUpstreams, j.EgressInterface
 	return c, nil
 }

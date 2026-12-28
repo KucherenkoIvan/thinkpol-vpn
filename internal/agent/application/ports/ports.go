@@ -78,7 +78,7 @@ type Host interface {
 
 // Report is what the status says of the choices and of maps. Any goroutine may call it.
 type Report interface {
-	// Chose shows what is chosen, before the data plane follows; Took once it did.
+	// Chose shows what is chosen, before the data plane is given it; Took once it was.
 	Chose(own domain.Choices, s domain.Settings)
 	Took(s domain.Settings)
 	MapRefused()

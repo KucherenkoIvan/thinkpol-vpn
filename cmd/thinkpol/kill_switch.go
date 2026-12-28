@@ -2,10 +2,10 @@ package main
 
 import (
 	"context"
-	"fmt"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/localapi"
+	localapiv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/localapi/v1"
 )
 
 func init() {
@@ -25,12 +25,7 @@ func runKillSwitch(ctx context.Context, e env, args []string) error {
 	}
 	defer func() { _ = c.Close() }()
 	if cmd.NArg() == 0 {
-		k, err := c.KillSwitch(ctx)
-		if err != nil {
-			return err
-		}
-		_, err = fmt.Fprintf(e.stdout, "kill-switch: %s\n", localapi.KillSwitchText(k))
-		return err
+		return printOption(ctx, e, c, "kill-switch", "kill_switch", func(st *localapiv1.Status) string { return localapi.KillSwitchText(st.GetKillSwitch()) })
 	}
 	st, err := c.SetKillSwitch(ctx, cmd.Arg(0) == "on")
 	return printOutcome(ctx, e, c, st, err)

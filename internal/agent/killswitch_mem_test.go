@@ -24,6 +24,8 @@ type memKillSwitches struct {
 	delay time.Duration
 	// applies counts the Applies.
 	applies int
+	// removals counts the Closes that took rules away.
+	removals int
 }
 
 func (h *memKillSwitches) new() KillSwitch { return memKillSwitch{h} }
@@ -46,6 +48,12 @@ func (h *memKillSwitches) count() int {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.applies
+}
+
+func (h *memKillSwitches) removed() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.removals
 }
 
 func (h *memKillSwitches) failWith(err error) {
@@ -94,6 +102,9 @@ func (k memKillSwitch) Close() error {
 	defer k.h.mu.Unlock()
 	if k.h.failClose != nil {
 		return k.h.failClose
+	}
+	if k.h.in != nil {
+		k.h.removals++
 	}
 	k.h.in = nil
 	return nil

@@ -40,9 +40,10 @@ type DataPlane struct {
 	// Interface empty is tun.DefaultName. On macOS the kernel may pick the
 	// name ("utun" is the next free utunN), so the data plane goes by the
 	// TUN's own name once it exists.
-	Interface      string
-	LinkOptions    map[string]path.LinkOptions
-	RedialInterval time.Duration
+	Interface  string
+	LossRedial map[string]path.LossRedial
+	// Defaults are config.json's, for a data plane with no member.
+	Defaults domain.Choices
 	// Log may get quotes of the map at debug level: keep it local (stderr and
 	// the in-memory ring).
 	Log *slog.Logger
@@ -51,18 +52,14 @@ type DataPlane struct {
 	// RouteTable enforces the rules in the OS routing table (a device). The
 	// transports' sockets must then go around the TUN (TransportOptions.RoutesAll).
 	RouteTable bool
-	// Mode is what the route table takes into the TUN. With
-	// ModeLAN there is no leak guard, every name outside the space
-	// resolves direct, and the direct upstreams' sockets aren't marked or bound.
-	Mode routetable.Mode
 	// Blobs, if set, holds and fetches the lists the map names. ServeBlobs (a
 	// server's worker) also serves them, and holds the header's whole set to
 	// pass on.
 	Blobs      *blobs.Service
 	ServeBlobs bool
-	// DNS runs the node's resolver on its overlay addresses. With no
-	// DNSUpstreams a device asks the resolvers the OS used before; a worker
-	// never falls back to those (docs/design/routing.md "Upstreams").
+	// DNS runs the node's resolver on its overlay addresses. DNSUpstreams are a
+	// worker's: with none it never falls back to the OS's (docs/design/routing.md
+	// "Upstreams").
 	DNS          bool
 	DNSUpstreams []netip.AddrPort
 	// egressInterface: the server has an egress interface. A worker then dials the
@@ -82,10 +79,6 @@ type DataPlane struct {
 	conn       *domain.Connection
 	// turns are the member's requests; nil in a worker.
 	turns <-chan turn
-	// Rules, Transports and Mode are the device's choice (domain.Settings), until a turn
-	// brings another.
-	Rules      rules.Local
-	Transports domain.TransportChoices
 	// dnsUpstreams delivers a later config's changed list, latest-wins (a
 	// worker's; nil without one).
 	dnsUpstreams <-chan []netip.AddrPort
@@ -165,10 +158,12 @@ func (r *runner) init(dp DataPlane) error {
 	}
 	if r.commands == nil {
 		r.commands = &usecases.DeviceCommands{
-			MapCommands: usecases.MapCommands{Member: dp.membership, Conn: dp.conn, Report: dp.report, Log: dp.Log},
+			MapCommands: usecases.MapCommands{Member: dp.membership, Conn: dp.conn, SettingsQuery: usecases.SettingsQuery{Defaults: dp.Defaults}, Report: dp.report, Log: dp.Log},
 			Plane:       r, KillSwitch: r, View: r,
 		}
+		r.commands.TakeDefaults()
 	}
+	r.Use(r.commands.Settings())
 	return nil
 }
 
@@ -192,8 +187,10 @@ func (r *runner) run(ctx context.Context) error {
 
 // runner is the use cases' data plane, kill switch and view.
 type runner struct {
-	commands   *usecases.DeviceCommands
-	dp         DataPlane
+	commands *usecases.DeviceCommands
+	dp       DataPlane
+	// settings are what Use was last given, but localNetwork, which is Follow's.
+	settings   domain.Settings
 	maps       <-chan []byte
 	membership *domain.Membership
 	// conn is running while engine is set.
@@ -205,7 +202,9 @@ type runner struct {
 	resolver  *dns.Server
 	routes    *routeTable
 	upstreams []netip.AddrPort
-	learned   []firewall.LearnedWay // openP2PLinks
+	// asksOSResolvers: the resolver's upstreams are the OS's own resolvers.
+	asksOSResolvers bool
+	learned         []firewall.LearnedWay // openP2PLinks
 	// upstreamsUnknown is set while the OS's own resolvers couldn't be read
 	// yet: the OS configuration tells them at its first good read, from its
 	// own goroutine.
@@ -220,7 +219,7 @@ type runner struct {
 	blobsChanged <-chan struct{}
 	// retryAt is when to retry a failed Apply or start; zero is never.
 	retryAt time.Time
-	// rulesPending: laying out dp.Rules failed; the engine holds them, and
+	// rulesPending: laying out the rules failed; the engine holds them, and
 	// the retry's Apply lays them out.
 	rulesPending bool
 	// applyFailed is the last Apply's failure, so one repeating is warned of
@@ -248,7 +247,7 @@ func (r *runner) Start(ctx context.Context, up func()) error {
 }
 
 func (r *runner) start(ctx context.Context, up func()) error {
-	r.guard.setMode(r.dp.Mode)
+	r.guard.setMode(r.mode())
 	r.followLocalNetwork()
 	var undo undoStack
 	ports, err := r.openPorts(&undo)
@@ -341,7 +340,7 @@ func (r *runner) openPorts(undo *undoStack) (startPorts, error) {
 		// None for the node addresses alone, whose device's IPv6 goes around
 		// the tunnel.
 		guard, stale := r.dp.Device.NewGuard(), routetable.Guard(nil)
-		if r.dp.Mode == routetable.ModeLAN {
+		if r.mode() == routetable.ModeLAN {
 			guard, stale = nil, guard
 		}
 		rt, err := r.dp.Device.NewRouteTable(r.dp.Log, guard)
@@ -356,7 +355,7 @@ func (r *runner) openPorts(undo *undoStack) (startPorts, error) {
 				r.dp.Log.Warn("removing a previous run's IPv6 leak guard failed", "err", err)
 			}
 		}
-		routes := newRouteTable(rt, r.dp.Mode)
+		routes := newRouteTable(rt, r.mode())
 		r.dp.programUsers.follow(routes, r.dp.Log)
 		p.routes = routes
 		undo.push(func() { _ = routes.Close() })
@@ -374,20 +373,20 @@ func (r *runner) engineConfig(p startPorts, resolver *dns.Server) dataplane.Engi
 		TUN:          p.tun,
 		Path:         r.dp.tuning.path,
 		Log:          r.dp.Log,
-		Rules:        r.dp.Rules,
+		Rules:        r.settings.Rules,
 		TableFault:   r.dp.tuning.tableFault,
 
 		EgressInterface: r.dp.egressInterface,
 	}
-	cfg.Path.Links, cfg.Path.RedialInterval = r.dp.LinkOptions, r.dp.RedialInterval
+	cfg.Path.Links, cfg.Path.RedialInterval = linkOptions(r.dp.LossRedial, r.settings.Links), r.settings.RedialInterval
 	if p.ifc != nil {
-		cfg.Interface = overlayInterface{c: p.ifc, mode: r.dp.Mode}
+		cfg.Interface = overlayInterface{c: p.ifc, mode: r.mode()}
 	}
 	if p.routes != nil {
 		cfg.RouteTable = p.routes
 	}
 	if resolver != nil {
-		cfg.DNS = dnsResolver{s: resolver, listen: r.dp.tuning.dnsListen, mode: r.dp.Mode}
+		cfg.DNS = dnsResolver{s: resolver, listen: r.dp.tuning.dnsListen, mode: r.mode()}
 	}
 	if b := r.dp.Blobs; b != nil {
 		cfg.Path.OnUp = b.AskAgain
@@ -441,7 +440,7 @@ func (r *runner) Follow(ctx context.Context, due bool) error {
 	}
 	r.followLocalNetwork()
 	v := killSwitchView{tun: r.tun, endpoints: dataplane.DialedEndpoints(r.membership.InUse(), r.dp.Registry, false),
-		learned: r.learned, localNetwork: r.dp.Rules.LocalNetwork, due: due}
+		learned: r.learned, localNetwork: r.settings.Rules.LocalNetwork, due: due}
 	if r.routes != nil {
 		if e, ok := r.routes.exempt(); ok {
 			v.connected = &e
@@ -457,16 +456,16 @@ func (r *runner) followLocalNetwork() {
 		return
 	}
 	lan := r.dp.localNetwork(r.membership.Section())
-	if slices.Equal(lan, r.dp.Rules.LocalNetwork) {
+	if slices.Equal(lan, r.settings.Rules.LocalNetwork) {
 		return
 	}
-	r.dp.Rules.LocalNetwork = lan
+	r.settings.Rules.LocalNetwork = lan
 	if r.conn.State() == ConnectionRunning {
 		_ = r.layOutRules() // logged, retried and in the status
 	}
 }
 
-func (r *runner) dialed() netmap.Section { return r.dp.Transports.Dialed(r.membership.Section()) }
+func (r *runner) dialed() netmap.Section { return r.settings.Transports.Dialed(r.membership.Section()) }
 
 func (r *runner) followP2P(engine *dataplane.Engine) {
 	r.dp.p2p.follow(r.membership.Map().Header().SpaceID, r.dialed(), r.dp.Registry, engine, r.dp.Blobs)
@@ -559,15 +558,34 @@ func (r *runner) loop(ctx context.Context) error {
 }
 
 func (r *runner) Use(s domain.Settings) {
-	s.Rules.LocalNetwork = r.dp.Rules.LocalNetwork
-	r.dp.Rules, r.dp.Transports, r.dp.Mode = s.Rules, s.Transports, routetable.Mode(s.Mode)
+	s.Rules.LocalNetwork = r.settings.Rules.LocalNetwork
+	r.settings = s
+}
+
+func (r *runner) mode() routetable.Mode { return routetable.Mode(r.settings.Mode) }
+
+// linkOptions gives each transport what somebody set of its links.
+func linkOptions(redial map[string]path.LossRedial, timings map[string]netmap.LinkTiming) map[string]path.LinkOptions {
+	out := map[string]path.LinkOptions{}
+	for name, r := range redial {
+		out[name] = path.LinkOptions{LossRedial: r}
+	}
+	for name, t := range timings {
+		o := out[name]
+		o.WakeupLimit = t.WakeupLimit
+		if i := t.IdleCheck; i != nil {
+			o.IdleCheck = &path.Range{Min: i.Min, Max: i.Max}
+		}
+		out[name] = o
+	}
+	return out
 }
 
 func (r *runner) LayOut() error {
 	if r.engine == nil {
 		return nil
 	}
-	chosen := choiceOf(r.dp.Rules)
+	chosen := choiceOf(r.settings.Rules)
 	r.dp.report.set(func(p *report) { p.switching = chosen })
 	err := r.layOutRules()
 	// layoutFailed goes with the choice: Show would leave a moment
@@ -587,7 +605,7 @@ func (r *runner) Unprotected() error {
 // engine kept. An unavailable split tunnel is no failure here: it is enforced failing
 // closed.
 func (r *runner) layOutRules() error {
-	err := r.engine.SetRules(r.dp.Rules)
+	err := r.engine.SetRules(r.settings.Rules)
 	st := r.engine.Status()
 	if err == nil || errors.Is(err, rules.ErrSplitTunnelUnavailable) {
 		switch {
@@ -604,8 +622,8 @@ func (r *runner) layOutRules() error {
 	}
 	r.rulesPending = true
 	r.retryAt = time.Now().Add(r.dp.tuning.retryAfter)
-	r.dp.Log.Warn("laying out the rules failed, retrying", "split_tunnel", r.dp.Rules.SplitTunnel, "in", r.dp.tuning.retryAfter, "err", path.RedactError(err))
-	if routedChoice(st.Rules) == choiceOf(r.dp.Rules) {
+	r.dp.Log.Warn("laying out the rules failed, retrying", "split_tunnel", r.settings.Rules.SplitTunnel, "in", r.dp.tuning.retryAfter, "err", path.RedactError(err))
+	if routedChoice(st.Rules) == choiceOf(r.settings.Rules) {
 		return fmt.Errorf("%w: %w", ErrSplitTunnelIncomplete, err)
 	}
 	return fmt.Errorf("%w: %w", ErrSplitTunnelNotEnforced, err)
@@ -664,7 +682,8 @@ func (r *runner) Apply(ctx context.Context, picked netmap.NodeID) {
 		return
 	}
 	r.followP2P(r.engine)
-	if err := r.engine.ApplyPicked(ctx, r.dialed(), picked); err != nil {
+	if err := r.engine.ApplyOwn(ctx, r.dialed(), dataplane.OwnSettings{Rules: r.settings.Rules,
+		Links: linkOptions(r.dp.LossRedial, r.settings.Links), RedialInterval: r.settings.RedialInterval, Picked: picked}); err != nil {
 		r.retryAt = time.Now().Add(r.dp.tuning.retryAfter)
 		failed := failedApply{version: r.membership.Map().Header().Version, step: r.engine.Status().LastApplyError}
 		level := slog.LevelWarn
@@ -679,7 +698,7 @@ func (r *runner) Apply(ctx context.Context, picked netmap.NodeID) {
 	r.applyFailed = failedApply{}
 	if r.rulesPending {
 		r.rulesPending = false
-		r.dp.Log.Info("rules laid out", "split_tunnel", r.dp.Rules.SplitTunnel)
+		r.dp.Log.Info("rules laid out", "split_tunnel", r.settings.Rules.SplitTunnel)
 	}
 	r.retryAt = time.Time{}
 	r.openP2PLinks(ctx)

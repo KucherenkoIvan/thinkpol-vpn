@@ -61,15 +61,13 @@ func TestFailedDialsGoAround(t *testing.T) {
 }
 
 func TestAnEndpointIsntDialedWithinItsInterval(t *testing.T) {
-	r := redial
-	r.Interval = time.Minute
 	for name, draw := range map[time.Duration]Rand{0: least, 15 * time.Second: most} {
-		e := NewEndpoints([]string{"one", "other"}, r, draw)
-		e.Dialed(0, now)
+		e := NewEndpoints([]string{"one", "other"}, redial, draw)
+		e.Dialed(0, now, time.Minute)
 		if next, wait := e.LinkEnded(1, now); next != 1 || wait > time.Second {
 			t.Errorf("endpoint %d in %v, want the one that wasn't dialed", next, wait)
 		}
-		e.Dialed(1, after(time.Second))
+		e.Dialed(1, after(time.Second), time.Minute)
 		if next, wait := e.DialFailed(0, after(2*time.Second)); next != 0 || wait != 58*time.Second+name {
 			t.Errorf("endpoint %d in %v, want the first to be ready, a minute and %v after its dial", next, wait, name)
 		}
@@ -109,19 +107,17 @@ func TestAFailedPreferredEndpointCoolsDown(t *testing.T) {
 }
 
 func TestOnlyAnEarlierEndpointOfAnotherTransportIsPreferred(t *testing.T) {
-	r := redial
-	r.Interval = time.Minute
-	e := NewEndpoints([]string{"one", "other", "one", "last"}, r, least)
+	e := NewEndpoints([]string{"one", "other", "one", "last"}, redial, least)
 	for at, want := range []int{-1, 0, 1, 0} {
 		if i, ok := e.Preferred(at, now); ok != (want >= 0) || ok && i != want {
 			t.Errorf("from %d: %d, %v, want %d", at, i, ok, want)
 		}
 	}
-	e.Dialed(0, now)
+	e.Dialed(0, now, time.Minute)
 	if i, ok := e.Preferred(3, after(time.Second)); !ok || i != 1 {
 		t.Errorf("%d, %v, want the one that may be dialed", i, ok)
 	}
-	e.Dialed(3, now)
+	e.Dialed(3, now, time.Minute)
 	if i, ok := e.Preferred(3, after(time.Minute-1)); ok {
 		t.Errorf("to %d, though the one in use, the way out, may not be dialed", i)
 	}

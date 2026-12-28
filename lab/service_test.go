@@ -180,7 +180,7 @@ func TestServiceUnderSystemd(t *testing.T) {
 		}
 		return res.Stdout
 	}
-	if got := onBoot(); got != "connect-on-boot: off\n" {
+	if got := onBoot(); got != "connect-on-boot: off; built in\n" {
 		t.Fatalf("connect-on-boot: %q", got)
 	}
 	if res, err := execResult(dev, execTimeout, asAlice("connect")...); err != nil {
@@ -354,7 +354,7 @@ esac
 	if out := onBoot("on"); !regexp.MustCompile(`connect-on-boot: +on\n`).MatchString(out) {
 		t.Fatalf("connect-on-boot on:\n%s", out)
 	}
-	if got := onBoot(); got != "connect-on-boot: on\n" {
+	if got := onBoot(); got != "connect-on-boot: on; chosen here\n" {
 		t.Fatalf("connect-on-boot: %q", got)
 	}
 	if got := dev.MustExec(t, "stat", "-c", "%a %U", dataDir+"/preferences.pb"); got != "600 root\n" {
@@ -372,7 +372,7 @@ esac
 	reboot()
 	state(tunnelRunning)
 	ping(t, dev, s4)
-	if got := allowLocalNetwork(); got != "local-network: on\n" {
+	if got := allowLocalNetwork(); got != "local-network: on; chosen here\n" {
 		t.Errorf("local-network after the reboot: %q", got)
 	}
 	// Off again: the next boot stays down.
@@ -381,7 +381,7 @@ esac
 	reboot()
 	state(tunnelStopped)
 	noPing(t, dev, "-c", "2", "-W", "1", s4.String())
-	if got := onBoot(); got != "connect-on-boot: off\n" {
+	if got := onBoot(); got != "connect-on-boot: off; chosen here\n" {
 		t.Fatalf("connect-on-boot after the reboot: %q", got)
 	}
 

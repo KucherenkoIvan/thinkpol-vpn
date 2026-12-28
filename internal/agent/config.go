@@ -7,7 +7,6 @@ import (
 	"net/netip"
 	"path/filepath"
 	"runtime"
-	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/folder"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
@@ -54,8 +53,8 @@ type Config struct {
 	// a device's OS resolves through it while connected; an exit node's is what
 	// devices ask through the tunnel.
 	DNS bool
-	// DNSUpstreams empty: a device asks what the OS used, an exit node the public
-	// resolvers (Quad9, then Cloudflare).
+	// DNSUpstreams are an exit node's; empty is the public resolvers (Quad9, then
+	// Cloudflare).
 	DNSUpstreams []netip.AddrPort
 	// EgressAllowed are prefixes an exit node's spaces may reach although egress
 	// otherwise refuses them as private or provider networks: a network that
@@ -64,18 +63,16 @@ type Config struct {
 	// EgressInterface is what an exit node's members leave by; empty is the default
 	// route's (supervisor.Options.EgressInterface).
 	EgressInterface string
-	// Defaults are what config.json or a flag chooses for a device, until a member makes
-	// their own choice through the local API.
+	// Defaults are what config.json or a flag chooses, until a member makes their own
+	// choice through the local API.
 	Defaults domain.Choices
 	// FailClosedAfterCrash keeps the kill switch's rules in place after a
 	// crash with split tunnel "off" or "domestic-direct" even with
 	// the toggle off (PRD D4, "Crash posture").
 	FailClosedAfterCrash bool
-	// LinkOptions are each transport's transports.<name>.redial, wakeup_limit_seconds and
-	// idle_check (docs/design/link-health.md "Configuration").
-	LinkOptions map[string]path.LinkOptions
-	// RedialInterval is link_redial_interval_ms.
-	RedialInterval time.Duration
+	// LossRedial is each transport's transports.<name>.redial
+	// (docs/design/link-health.md "Configuration").
+	LossRedial map[string]path.LossRedial
 	// TransportOptions are each transport's options, passed unread to its
 	// Configure; ApplySettings checked them.
 	TransportOptions map[string]json.RawMessage

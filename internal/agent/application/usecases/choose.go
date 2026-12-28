@@ -42,7 +42,7 @@ func (c *DeviceCommands) SetMode(ctx context.Context, mode domain.Mode) error {
 // Disconnect, and stores nothing.
 func (c *DeviceCommands) SetTransports(ctx context.Context, entry netmap.NodeID, choice domain.TransportChoice) error {
 	err := c.choose(ctx, func() (domain.Choices, error) {
-		picked, last, err := c.settings().Transports.PickTransports(c.Member.InUse(), entry, choice)
+		picked, last, err := c.Settings().Transports.PickTransports(c.Member.InUse(), entry, choice)
 		if err == nil && last {
 			err = errLastEntry
 		}
@@ -102,7 +102,7 @@ func (c *DeviceCommands) choose(ctx context.Context, pick func() (domain.Choices
 		return err
 	}
 	done, err := c.Turns.Take(ctx, func(ctx context.Context) error {
-		before := c.settings()
+		before := c.Settings()
 		after, err := c.store(pick, said...)
 		if err != nil {
 			return err
@@ -128,7 +128,7 @@ func (c *DeviceCommands) choose(ctx context.Context, pick func() (domain.Choices
 	}
 	c.choosing.Lock()
 	defer c.choosing.Unlock()
-	c.Report.Took(c.settings())
+	c.Report.Took(c.Settings())
 	return fmt.Errorf("%w: the choice is stored for its next start", err)
 }
 
@@ -146,9 +146,7 @@ func (c *DeviceCommands) store(pick func() (domain.Choices, error), said ...any)
 	if len(said) > 0 {
 		c.Log.Info("the device's choice set", said...)
 	}
-	s := c.settings()
-	c.Report.Chose(c.Choices.Get(), s)
-	return s, nil
+	return c.showChosen(), nil
 }
 
 func (c *DeviceCommands) layOut(_ context.Context, _, after domain.Settings) error {

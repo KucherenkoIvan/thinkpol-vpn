@@ -616,7 +616,6 @@ func TestRedialsKeepTheInterval(t *testing.T) {
 	const interval = 10 * time.Minute
 	run := func(t *testing.T, silent, dies func(addr string) bool) (first, second []dialedLink) {
 		inBubble(t, memory.Stream, func(t *testing.T, f *fabric) {
-			f.opts.RedialInterval = interval
 			f.verdict = func(_, addr string, _ int) transport.Report {
 				if dies(addr) {
 					return transport.Report{Health: transport.Down}
@@ -624,6 +623,7 @@ func TestRedialsKeepTheInterval(t *testing.T) {
 				return transport.Report{}
 			}
 			f.add("A", "B")
+			f.node("A").SetLinks(f.opts.Links, interval)
 			f.dialEndpoints("A", "B", "one", "other")
 			for _, addr := range []string{"B/0", "B/1"} {
 				f.silence("A", addr, silent(addr))

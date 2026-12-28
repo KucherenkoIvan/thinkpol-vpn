@@ -66,8 +66,12 @@ func TestASpaceBeginsOnAMachine(t *testing.T) {
 			t.Fatalf("version %d, %v", v, err)
 		}
 		n := m.joined(s)
-		if got := n.settings(); got.Mode != domain.ModeTunnel || !got.KillSwitch || m.hasJoinFile() {
+		if got := n.Settings(); got.Mode != domain.ModeTunnel || !got.KillSwitch || m.hasJoinFile() {
 			t.Errorf("runs with %+v, its join record still there: %v", got, m.hasJoinFile())
+		}
+		// Nobody asked for more, so the rest is for the space to say.
+		if from := n.Settings().Sources; from["kill_switch"] != domain.FromMember || from["allow_local_network"] != domain.BuiltIn || from["split_tunnel"] != domain.BuiltIn {
+			t.Errorf("whose word it is: %v", from)
 		}
 		if connect, ok, _ := m.record.Load(); !ok || !connect {
 			t.Error("it starts disconnected")

@@ -105,7 +105,11 @@ func logRecorded(m *domain.Membership, c *domain.Connection, log *slog.Logger) {
 			log.Info("the map fits how this node runs again")
 		case domain.PartsRejected:
 			for _, l := range m.Rejected() {
-				log.Warn("rejected from the map: config.json doesn't allow it", "what", l.What, "problem", l.Why)
+				why := "config.json doesn't allow it"
+				if l.Why == domain.DefaultNotUsable {
+					why = "a default that this node can't use"
+				}
+				log.Warn("rejected from the map: "+why, "what", l.What, "problem", l.Why)
 			}
 		case domain.Connected:
 			log.Info("tunnel running")

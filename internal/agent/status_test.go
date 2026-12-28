@@ -1265,7 +1265,7 @@ func wantSplitTunnel(t *testing.T, n *Node, want string) {
 	if st.DataPlane != nil && st.DataPlane.Rules.SplitTunnel.String() != want {
 		t.Errorf("the data plane enforces %q, want %q", st.DataPlane.Rules.SplitTunnel, want)
 	}
-	if stored := domain.Settle(storedChoices(t, n.cfg), domain.Choices{}).Rules.SplitTunnel.String(); stored != want {
+	if stored := domain.Settle(storedChoices(t, n.cfg), domain.Choices{}, domain.Choices{}).Rules.SplitTunnel.String(); stored != want {
 		t.Errorf("preferences.pb holds %q, want %q", stored, want)
 	}
 }

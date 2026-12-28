@@ -1,7 +1,9 @@
 package domain
 
 import (
+	"net/netip"
 	"slices"
+	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/rules"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
@@ -19,8 +21,9 @@ const (
 	ModeLAN Mode = "lan"
 )
 
-// Choices are what somebody chose for a device, a member or its owner in config.json; nil
-// is no choice. One to make or change is Choices with that one alone.
+// Choices are what somebody chose for a node: its member, its owner in config.json, or the
+// space's admin in the map; nil is no choice. One to make or change is Choices with that
+// one alone.
 type Choices struct {
 	// ConnectOnBoot is PRD D5.
 	ConnectOnBoot *bool
@@ -33,9 +36,38 @@ type Choices struct {
 	Transports TransportChoices
 	// KillSwitch and AllowLocalNetwork are docs/design/security.md "Kill switch".
 	KillSwitch, AllowLocalNetwork *bool
+
+	// The rest a member has no say in.
+	DNSUpstreams   *[]netip.AddrPort
+	RedialInterval *time.Duration
+	// Links are by transport. An end of an IdleCheck that is zero is the transport's.
+	Links map[string]netmap.LinkTiming
 }
 
-// Settings are what a device runs with.
+// SpaceChoices are those that the node's section has.
+func SpaceChoices(s netmap.Section) Choices {
+	d := s.Node.Defaults
+	c := Choices{KillSwitch: d.KillSwitch, AllowLocalNetwork: d.AllowLocalNetwork, ConnectOnBoot: d.ConnectOnBoot, RedialInterval: d.RedialInterval, Links: d.Links}
+	if v, err := rules.ParseSplitTunnel(d.SplitTunnel); err == nil {
+		c.SplitTunnel = &v
+	}
+	if len(d.DNSUpstreams) > 0 {
+		c.DNSUpstreams = &d.DNSUpstreams
+	}
+	return c
+}
+
+// Source is whose choice stands.
+type Source string
+
+const (
+	FromMember Source = "member"
+	FromConfig Source = "config_file"
+	FromSpace  Source = "space"
+	BuiltIn    Source = "built_in"
+)
+
+// Settings are what a node runs with.
 type Settings struct {
 	ConnectOnBoot bool
 	Mode          Mode
@@ -43,31 +75,60 @@ type Settings struct {
 	Rules                         rules.Local
 	Transports                    TransportChoices
 	KillSwitch, AllowLocalNetwork bool
+	// DNSUpstreams empty are what the OS used.
+	DNSUpstreams   []netip.AddrPort
+	RedialInterval time.Duration
+	// Links leave out what is the transport's own.
+	Links map[string]netmap.LinkTiming
+	// Sources are by the setting's key in config.json, without "defaults.". A
+	// transport's timings that are its own are left out.
+	Sources map[string]Source
+}
+
+var builtIn = Choices{
+	ConnectOnBoot: new(false), Mode: new(ModeTunnel), SplitTunnel: new(rules.SplitTunnelSpace), Exit: new(""), AddressRules: new([]netmap.Rule),
+	KillSwitch: new(false), AllowLocalNetwork: new(false), DNSUpstreams: new([]netip.AddrPort), RedialInterval: new(time.Duration),
 }
 
 // Settle is the one place that says whose choice stands: the member's, else the owner's in
-// config.json, else the built-in one.
-func Settle(member, owner Choices) Settings {
-	return Settings{Mode: ModeTunnel}.with(owner).with(member)
-}
-
-func (s Settings) with(c Choices) Settings {
-	take(&s.ConnectOnBoot, c.ConnectOnBoot)
-	take(&s.Mode, c.Mode)
-	take(&s.Rules.SplitTunnel, c.SplitTunnel)
-	take(&s.Rules.Exit, c.Exit)
-	take(&s.Rules.Rules, c.AddressRules)
-	take(&s.KillSwitch, c.KillSwitch)
-	take(&s.AllowLocalNetwork, c.AllowLocalNetwork)
-	if len(c.Transports) > 0 {
-		s.Transports = c.Transports
-	}
+// config.json, else the space's, else the built-in one.
+func Settle(member, owner, space Choices) Settings {
+	s := Settings{Links: map[string]netmap.LinkTiming{}, Sources: map[string]Source{}}
+	s.take(builtIn, BuiltIn)
+	s.take(space, FromSpace)
+	s.take(owner, FromConfig)
+	s.take(member, FromMember)
 	return s
 }
 
-func take[T any](to *T, chosen *T) {
+func (s *Settings) take(c Choices, from Source) {
+	take(s, &s.ConnectOnBoot, c.ConnectOnBoot, "connect_on_boot", from)
+	take(s, &s.Mode, c.Mode, "mode", from)
+	take(s, &s.Rules.SplitTunnel, c.SplitTunnel, "split_tunnel", from)
+	take(s, &s.Rules.Exit, c.Exit, "exit", from)
+	take(s, &s.Rules.Rules, c.AddressRules, "routing_rules", from)
+	take(s, &s.KillSwitch, c.KillSwitch, "kill_switch", from)
+	take(s, &s.AllowLocalNetwork, c.AllowLocalNetwork, "allow_local_network", from)
+	take(s, &s.DNSUpstreams, c.DNSUpstreams, "dns.upstream", from)
+	take(s, &s.RedialInterval, c.RedialInterval, "link_redial_interval_ms", from)
+	if len(c.Transports) > 0 {
+		s.Transports = c.Transports
+	}
+	for name, l := range c.Links {
+		now := s.Links[name]
+		if l.WakeupLimit != nil {
+			now.WakeupLimit, s.Sources["transports."+name+".wakeup_limit_seconds"] = l.WakeupLimit, from
+		}
+		if l.IdleCheck != nil {
+			now.IdleCheck, s.Sources["transports."+name+".idle_check"] = l.IdleCheck, from
+		}
+		s.Links[name] = now
+	}
+}
+
+func take[T any](s *Settings, to *T, chosen *T, key string, from Source) {
 	if chosen != nil {
-		*to = *chosen
+		*to, s.Sources[key] = *chosen, from
 	}
 }
 

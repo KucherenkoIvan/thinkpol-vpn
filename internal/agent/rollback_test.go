@@ -16,6 +16,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/rules"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
+	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
 // errNoServerHere is the supervisor's configurator in these tests: on
@@ -409,6 +410,11 @@ func TestRollbackReadsTheNextStartFromTheNode(t *testing.T) {
 	choose(t, located(network), domain.Choices{KillSwitch: new(true), Mode: new(domain.ModeTunnel)})
 	if got := readNextStart(located(network)); got != (nextStart{killSwitch: true}) {
 		t.Errorf("the member's mode tunnel over config.json's network: %+v", got)
+	}
+	spaces := located(withConfig(t, s.nodeDir(t, s.b, 1), `{"mode": "tunnel", "transports": {"udp": {}}}`))
+	writeFile(t, spaces.MapPath(), s.buildDefaults(t, 1, netmap.Defaults{KillSwitch: new(true)}), 0o600)
+	if got := readNextStart(spaces); got != (nextStart{killSwitch: true}) {
+		t.Errorf("the space's kill switch on: %+v", got)
 	}
 	if got := readNextStart(located(withConfig(t, s.nodeDir(t, s.a, 1), killSwitchOn))); got != (nextStart{idle: true}) {
 		t.Errorf("a server's map, config.json tunnel with the kill switch on: %+v", got)

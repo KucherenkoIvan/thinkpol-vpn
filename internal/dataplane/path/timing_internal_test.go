@@ -13,15 +13,21 @@ func TestTimingsNotSetAreTheTransportsOwn(t *testing.T) {
 	timing := func(wakeup, lo, hi time.Duration) transport.Timing {
 		return transport.Timing{WakeupLimit: wakeup * time.Second, IdleCheckMin: lo * time.Second, IdleCheckMax: hi * time.Second}
 	}
+	idle := func(lo, hi time.Duration) *Range { return &Range{lo * time.Second, hi * time.Second} }
 	var own transport.Timing
-	for name, tc := range map[string]struct{ set, own, want transport.Timing }{
-		"none set":            {timing(-1, 0, 0), timing(8, 20, 40), timing(8, 20, 40)},
-		"no wakeup limit":     {timing(0, 0, 0), timing(8, 20, 40), timing(8, 20, 40)}, // no config at all
-		"a limit of zero set": {timing(0, 5, 14), timing(8, 20, 40), timing(0, 5, 14)},
-		"a min above its max": {timing(-1, 60, 0), timing(8, 20, 40), timing(8, 60, 60)},
-		"a max below its min": {timing(3, 0, 10), timing(8, 20, 40), timing(3, 10, 10)},
+	for name, tc := range map[string]struct {
+		set       LinkOptions
+		own, want transport.Timing
+	}{
+		"none set":            {LinkOptions{}, timing(8, 20, 40), timing(8, 20, 40)},
+		"a limit alone":       {LinkOptions{WakeupLimit: new(3 * time.Second)}, timing(8, 20, 40), timing(3, 20, 40)},
+		"a limit of zero":     {LinkOptions{WakeupLimit: new(time.Duration(0))}, timing(8, 20, 40), timing(0, 20, 40)},
+		"an idle check alone": {LinkOptions{IdleCheck: idle(5, 14)}, timing(8, 20, 40), timing(8, 5, 14)},
+		"a min above its max": {LinkOptions{IdleCheck: idle(60, 0)}, timing(8, 20, 40), timing(8, 60, 60)},
+		"a max below its min": {LinkOptions{IdleCheck: idle(0, 10)}, timing(8, 20, 40), timing(8, 10, 10)},
 	} {
-		o := LinkOptions{Timing: tc.set, DefaultTiming: func() transport.Timing { return own }}
+		o := tc.set
+		o.DefaultTiming = func() transport.Timing { return own }
 		own = tc.own
 		if got := o.timing(); got != tc.want {
 			t.Errorf("%s: %+v, want %+v", name, got, tc.want)

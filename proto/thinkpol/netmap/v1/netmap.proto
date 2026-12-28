@@ -225,6 +225,7 @@ message NodeSettings {
   Tunnel tunnel = 19;
   // Transports this node listens on.
   repeated Listener listeners = 20;
+  Defaults defaults = 21;
 
   // Were kind, ipv4, ipv6, ipv4_network, ipv6_network, listeners,
   // allow_ingress, allow_egress and name, and later the settings of a kind.
@@ -246,6 +247,36 @@ message LAN {}
 
 // Its own internet traffic goes through the space.
 message Tunnel {}
+
+// Defaults are what the node runs with where neither its member nor its config.json
+// says (docs/design/configuration.md "Defaults from the space"): the admin's, for the
+// space or for this node, which it doesn't say. Each is there or not. The node drops
+// one it can't use and takes the rest.
+message Defaults {
+  // The first five are for a node with a member; one that runs closed off has none.
+  optional bool kill_switch = 1;
+  // As the local API names it; empty: none.
+  string split_tunnel = 2;
+  optional bool allow_local_network = 3;
+  optional bool connect_on_boot = 4;
+  // ip:port, canonical text form.
+  repeated string dns_upstreams = 5;
+  optional uint32 link_redial_interval_ms = 6;
+  // By the transport's name.
+  map<string, LinkTiming> links = 7;
+}
+
+// LinkTiming is one transport's; both ends of a link need the same.
+message LinkTiming {
+  optional uint32 wakeup_limit_seconds = 1;
+  IdleCheck idle_check = 2;
+}
+
+// IdleCheck: a quiet link is checked after a wait drawn from this range.
+message IdleCheck {
+  uint32 min_seconds = 1;
+  uint32 max_seconds = 2;
+}
 
 message Listener {
   string transport = 1;

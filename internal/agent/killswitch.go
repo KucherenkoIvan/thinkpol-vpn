@@ -25,8 +25,7 @@ type KillSwitch interface {
 }
 
 type KillSwitchStatus struct {
-	// On and AllowLocalNetwork are the member's choices, else config.json's
-	// defaults.
+	// On and AllowLocalNetwork are what stands (domain.Settings).
 	On, AllowLocalNetwork bool
 	// LocalNetwork are the subnets allow_local_network sends direct and lets out now.
 	LocalNetwork []netip.Prefix
@@ -242,7 +241,7 @@ func (k *killSwitchKeeper) status(s domain.KillSwitchSettings, active bool) Kill
 }
 
 func (n *Node) killSwitchSettings() domain.KillSwitchSettings {
-	d := n.settings()
+	d := n.Settings()
 	return domain.KillSwitchSettings{On: d.KillSwitch, AllowLocalNetwork: d.AllowLocalNetwork, FailClosed: n.cfg.FailClosedAfterCrash,
 		SpaceSplitTunnel: d.Rules.SplitTunnel == rules.SplitTunnelSpace, LinksMarked: linksMarked, ModeLAN: d.Mode == domain.ModeLAN}
 }

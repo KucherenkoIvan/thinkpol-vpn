@@ -19,8 +19,8 @@ import (
 // each direction of the pipe can lose, hold back, refuse or answer frames.
 
 var builtIn = map[string]LinkOptions{
-	udp.Name:     {Timing: udp.New(udp.Options{}).DefaultTiming()},
-	reality.Name: {Timing: reality.New(reality.Options{}).DefaultTiming()},
+	udp.Name:     {DefaultTiming: udp.New(udp.Options{}).DefaultTiming},
+	reality.Name: {DefaultTiming: reality.New(reality.Options{}).DefaultTiming},
 }
 
 // bubble runs f, a liveness test's body, in a synctest bubble.
