@@ -8,8 +8,8 @@ repo: thinkpol-vpn
 size: L
 depends_on: [TP-404]
 refs: [docs/design/control-plane.md#kernel-usage]
-owner: ""
-branch: ""
+owner: agent-tp-386
+branch: tp-386-agent-ports
 ---
 
 ## Goal
@@ -39,3 +39,4 @@ The agent's `logic-imports-adapter`, `port-bound-outside-root` and `logic-reache
 - 2026-12-27 created in backlog
 - 2026-12-27 plugins, the crash trace and the two ports with the supervisor's types added, the owner's yes
 - 2026-12-27 rewritten to the plan the owner approved (go-kernel's layout for the agent, step by step)
+- 2026-12-28 backlog → in-progress — owner: agent-tp-386, branch: tp-386-agent-ports
