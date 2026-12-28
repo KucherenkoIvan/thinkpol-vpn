@@ -111,10 +111,17 @@ func (m *memory) dialed(peer netip.Addr) (remembered, bool) { return m.get(&m.Di
 
 func (m *memory) setDialed(peer netip.Addr, r remembered) { m.set(&m.Dialed, peer.String(), r) }
 
+// A place's link is good for one connection: its machine comes in under the same id.
 func (m *memory) taken(from transport.Identity) (remembered, bool) {
+	if from.Place {
+		return remembered{}, false
+	}
 	return m.get(&m.Taken, from.Node.String())
 }
 
 func (m *memory) setTaken(from transport.Identity, r remembered) {
+	if from.Place {
+		return
+	}
 	m.set(&m.Taken, from.Node.String(), r)
 }

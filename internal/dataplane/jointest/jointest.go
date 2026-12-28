@@ -156,21 +156,20 @@ func (s *Space) Request() join.Request {
 	}
 }
 
-// Approve gives the server the map in which the place has become the machine.
+// Approve gives the server the map in which the machine is a node, beside its place.
 func (s *Space) Approve(r join.Request) {
 	s.t.Helper()
 	p := s.section.Places[0]
-	s.section.Places = nil
-	s.section.Inbound = []netmap.InboundLink{{
-		Peer: p.Node, Transport: p.Transport, Credential: random(linksettings.MinSecretSize),
-		Previous: &netmap.PreviousCredential{Credential: p.Credential, Until: time.Now().Add(7 * 24 * time.Hour)},
-	}}
+	s.section.Inbound = []netmap.InboundLink{{Peer: p.Node, Transport: p.Transport, Credential: random(linksettings.MinSecretSize)}}
 	s.section.Peers = []netmap.Peer{{
 		ID: p.Node, WireGuardKey: r.WireGuardKey, Paths: []netmap.Path{{FirstHop: p.Node}},
 		Addresses: []netip.Addr{s.section.Node.IPv4.Next(), s.section.Node.IPv6.Next()},
 	}}
 	s.apply()
 }
+
+// Reapply gives the server its map again, as any change elsewhere in the space does.
+func (s *Space) Reapply() { s.t.Helper(); s.apply() }
 
 func (s *Space) Decline() {
 	s.t.Helper()

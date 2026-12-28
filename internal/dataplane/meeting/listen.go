@@ -28,7 +28,9 @@ type Plan struct {
 }
 
 type Peer struct {
-	ID        netmap.NodeID
+	ID netmap.NodeID
+	// Place is whether it is a machine that asks to join at a place of that id.
+	Place     bool
 	Key       netmap.WireGuardKey
 	Addresses []netip.Addr
 }
@@ -45,7 +47,7 @@ func (p Plan) at(a netip.Addr) (Peer, bool) {
 type Meeting struct {
 	own    netmap.WireGuardPrivateKey
 	plan   func() Plan
-	answer func(ctx context.Context, from netmap.NodeID, r p2p.Request) (p2p.Answer, error)
+	answer func(ctx context.Context, from Peer, r p2p.Request) (p2p.Answer, error)
 	log    *slog.Logger
 
 	start  transport.StartRule
@@ -54,7 +56,7 @@ type Meeting struct {
 }
 
 // New's plan is for Ask, and answer for Listen.
-func New(own netmap.WireGuardPrivateKey, plan func() Plan, answer func(ctx context.Context, from netmap.NodeID, r p2p.Request) (p2p.Answer, error), log *slog.Logger) *Meeting {
+func New(own netmap.WireGuardPrivateKey, plan func() Plan, answer func(ctx context.Context, from Peer, r p2p.Request) (p2p.Answer, error), log *slog.Logger) *Meeting {
 	return &Meeting{own: own, plan: plan, answer: answer, log: log, latest: map[netmap.WireGuardKey]time.Time{},
 		start: transport.StartedAt(time.Now(), func(start, now time.Time) time.Duration { return now.Sub(start) }),
 	}
@@ -186,7 +188,7 @@ func (l *listening) heard(sealed []byte) {
 		go func() {
 			ctx, cancel := context.WithTimeout(l.ctx, answerIn)
 			defer cancel()
-			a, err := l.answer(ctx, p.ID, p2p.Request{Secret: n.secret, Addrs: n.addrs})
+			a, err := l.answer(ctx, p.Peer, p2p.Request{Secret: n.secret, Addrs: n.addrs})
 			if err != nil {
 				l.log.Debug("no p2p link for a peer that asked at a board", "peer", p.ID, "err", err)
 				return

@@ -95,6 +95,29 @@ func TestAnAdminsDevice(t *testing.T) {
 			t.Error("a server that came back wasn't asked")
 		}
 
+		var own []uint64
+		self, stop := context.WithCancel(context.Background())
+		watched := make(chan error, 1)
+		go func() {
+			watched <- b.node.WatchServers(self, []netmap.NodeID{s.b.ID}, func(_ netmap.NodeID, news blobs.ServerNews) error {
+				own = append(own, news.MapVersion)
+				return nil
+			})
+		}()
+		bubble.Pass(time.Minute)
+		if len(own) != 1 || own[0] != 2 {
+			t.Errorf("of itself it hears versions %v, want 2 once", own)
+		}
+		if _, err := b.node.HandInMap(s.build(t, 3)); err != nil {
+			t.Fatal(err)
+		}
+		bubble.Pass(time.Minute)
+		if len(own) != 2 || own[1] != 3 {
+			t.Errorf("of itself it hears versions %v, want 3 once it runs that", own)
+		}
+		stop()
+		<-watched
+
 		cancel()
 		if err := <-ended; !errors.Is(err, context.Canceled) {
 			t.Errorf("the watch ended with %v", err)

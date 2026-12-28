@@ -131,6 +131,7 @@ func TestAStopWhileLeavingStops(t *testing.T) {
 		if err := b.node.SetKillSwitch(t.Context(), true); err != nil {
 			t.Fatal(err)
 		}
+		synctest.Wait() // or the node may still be at the switch, and stops before it takes the leaving
 		host.slowBy(time.Second)
 		time.AfterFunc(time.Second/2, b.stop)
 		if err := b.node.Leave(t.Context()); err != nil {

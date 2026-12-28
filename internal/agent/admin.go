@@ -22,7 +22,7 @@ func (n *Node) HandInMap(envelope []byte) (uint64, error) {
 
 // WatchServers calls got, one call at a time, with each server's news when it first
 // comes and each time it changes, until ctx ends or got fails. A server that
-// doesn't answer is asked on.
+// doesn't answer is asked on. This node may be among them.
 func (n *Node) WatchServers(ctx context.Context, servers []netmap.NodeID, got func(netmap.NodeID, blobs.ServerNews) error) error {
 	if n.closedOff() {
 		return domain.ErrClosedOff
@@ -30,7 +30,7 @@ func (n *Node) WatchServers(ctx context.Context, servers []netmap.NodeID, got fu
 	if len(servers) == 0 {
 		return domain.ErrUnknownNode
 	}
-	known := map[netmap.NodeID]bool{}
+	known := map[netmap.NodeID]bool{n.state.Keys.ID: true}
 	if section, err := domain.OpenSection(n.watcher.current(), n.state.Keys.Map, n.state.Keys.ID); err == nil {
 		for _, p := range section.Peers {
 			known[p.ID] = true
@@ -51,7 +51,11 @@ func (n *Node) WatchServers(ctx context.Context, servers []netmap.NodeID, got fu
 		}
 		known[id] = false
 		watches.Go(func() {
-			n.blobs.WatchServer(ctx, id, func(news blobs.ServerNews) {
+			watch := func(got func(blobs.ServerNews)) { n.blobs.WatchServer(ctx, id, got) }
+			if id == n.state.Keys.ID {
+				watch = func(got func(blobs.ServerNews)) { n.blobs.WatchOwn(ctx, got) }
+			}
+			watch(func(news blobs.ServerNews) {
 				one.Lock()
 				defer one.Unlock()
 				if ctx.Err() != nil {

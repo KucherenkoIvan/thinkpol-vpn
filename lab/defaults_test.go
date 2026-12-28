@@ -41,7 +41,7 @@ func TestDevicesFollowTheSpacesDefaults(t *testing.T) {
 	chose.MustExec(t, "thinkpol", "kill-switch", "off")
 
 	waitStatus(t, joined, problem("no_space"))
-	window := joined.Start(t, "thinkpol", "join", space.newLink(t, "ann"), "-name", "anns-laptop")
+	window := joined.Start(t, "thinkpol", "join", space.newLink(t, "ann", lab.Server1), "-name", "anns-laptop")
 	code := shownCode(t, window)
 	space.asks(t, code)
 	space.mustTpolAdmin(t, append([]string{"link", "approve", "ann", "-name", "anns-laptop"}, strings.Fields(code)...)...)
