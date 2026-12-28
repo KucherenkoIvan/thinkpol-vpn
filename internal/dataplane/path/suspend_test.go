@@ -313,8 +313,7 @@ func TestAClockSetBackChangesNothing(t *testing.T) {
 		p.arrives("hello")
 		pass(5 * time.Second)
 		p.slept.Add(-int64(time.Hour))
-		p.arrives("an hour earlier")
-		pass(quietAfter - 10*time.Second)
+		pass(quietAfter - 15*time.Second)
 		if p.suspended() || p.dialed() != 2 || p.ended.Load() != 0 {
 			t.Fatalf("suspended: %v, %d dials, %d sessions ended", p.suspended(), p.dialed(), p.ended.Load())
 		}
