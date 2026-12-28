@@ -237,10 +237,9 @@ func (s SCM) EnsureGroup(ctx context.Context, run Runner, group string) (string,
 	return s.GroupSID(group)
 }
 
-// AddToGroup takes a name or, from the app, a SID: net.exe doesn't take every name. It
-// looks for the name on a line of its own, which no language changes.
+// AddToGroup looks for the name on a line of its own, which no language changes.
 func (s SCM) AddToGroup(ctx context.Context, run Runner, user, group string) error {
-	if strings.HasPrefix(user, "S-1-") {
+	if strings.HasPrefix(user, "S-1-") { // from the app: net.exe doesn't take every name
 		return s.AddMember(group, user)
 	}
 	_, err := run(ctx, "net.exe", "localgroup", group, user, "/add")
