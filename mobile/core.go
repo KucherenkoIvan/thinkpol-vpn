@@ -81,7 +81,7 @@ var processLogs = sync.OnceValues(func() (agent.Logs, error) {
 func (c *Core) socket() string { return filepath.Join(c.dir, "api", "api.sock") }
 
 // Run runs the node, first joining a space if there is none yet, until Stop (nil), a member's
-// Quit (nil) or a failure. The process then ends: the holder starts another.
+// Quit (nil) or a failure. The process then ends, and a holder that is there starts another.
 func (c *Core) Run() error {
 	defer func() { _ = c.api.Close() }()
 	if err := c.run(); err != nil && !errors.Is(err, agent.ErrQuit) {

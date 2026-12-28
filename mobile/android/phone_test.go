@@ -324,9 +324,16 @@ func TestThePhonesNames(t *testing.T) {
 			t.Error("a query left for the overlay")
 		}
 	}()
-	for name, want := range map[string]string{"box." + netmap.Zones("home")[0] + ".": peer.String(), "example.net.": "192.0.2.80"} {
+	for _, c := range []struct {
+		name, want string
+		port       uint16
+	}{
+		{"box." + netmap.Zones("home")[0] + ".", peer.String(), 40000},
+		{"example.net.", "192.0.2.80", 20000}, // Android's own resolver asks from any port, the stack's too
+	} {
+		name, want := c.name, c.want
 		q, _ := new(mdns.Msg).SetQuestion(name, mdns.TypeA).Pack()
-		if _, err := h.tuns[0].phone.Write(packettest.UDPDatagram(netip.AddrPortFrom(own4, 40000), netip.AddrPortFrom(Resolver, 53), q)); err != nil {
+		if _, err := h.tuns[0].phone.Write(packettest.UDPDatagram(netip.AddrPortFrom(own4, c.port), netip.AddrPortFrom(Resolver, 53), q)); err != nil {
 			t.Fatal(err)
 		}
 		got := h.tuns[0].gets(t)
@@ -346,15 +353,13 @@ func TestTheNetworkComesLate(t *testing.T) {
 		t.Error("no network, and its resolvers are known")
 	}
 	var told [][]netip.Addr
-	config := dns.SystemConfig{UpstreamsUnknown: true, Upstreams: func(a []netip.Addr) { told = append(told, a) }}
+	config := dns.SystemConfig{Upstreams: func(a []netip.Addr) { told = append(told, a) }}
 	resolver := netip.MustParseAddr("192.0.2.53")
 	p.SetNetwork(Network{Resolvers: []netip.Addr{resolver}})
 	sys, err := dev.SetSystemDNS(config)
 	if err != nil || len(told) != 1 || !slices.Equal(told[0], []netip.Addr{resolver}) {
 		t.Fatalf("told %v, %v", told, err)
 	}
-	config.UpstreamsUnknown = false
-	_ = sys.Update(config)
 	p.SetNetwork(Network{})
 	if len(told) != 2 || len(told[1]) != 0 {
 		t.Errorf("without a network: told %v", told)
@@ -392,15 +397,13 @@ func TestWhenTheVPNIsMadeAnew(t *testing.T) {
 	enforce("a newer list", 2)
 	want.ListArrived = false
 	enforce("the same with a new map", 2)
-	want.Direct = lists.Local()
-	enforce("another split tunnel", 3)
 	h.err = errors.New("no consent")
-	want.Direct = set(t, "10.0.0.0/8")
+	want.Direct = lists.Local() // another split tunnel
 	if err := rt.Enforce(t.Context(), want); err == nil || rt.Status().Enforced {
 		t.Errorf("Android refused: %v, %+v", err, rt.Status())
 	}
-	h.err = nil
-	enforce("again", 4)
+	h.err, want.ListArrived = nil, true
+	enforce("again, as a list arrives", 3)
 	if err := rt.Close(); err != nil || h.down != 1 {
 		t.Errorf("closed: %v, taken down %d times", err, h.down)
 	}

@@ -19,8 +19,8 @@ import (
 	"gvisor.dev/gvisor/pkg/tcpip/transport/udp"
 )
 
-// The ports the stack asks from, which the phone gives no app by itself: Linux's begin at
-// 32768.
+// The ports the stack asks from, which Linux gives no app by itself: its own begin at 32768.
+// Android's resolver picks any.
 const firstPort, lastPort = 16000, 32767
 
 const nic = 1

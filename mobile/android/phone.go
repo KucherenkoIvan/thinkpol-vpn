@@ -146,7 +146,7 @@ func (p *Phone) Device() host.Device {
 		Subnets:       func() []netip.Prefix { return nil },
 		NewKillSwitch: func() host.Firewall { return nil }, // Android has one of its own
 		PassUsers:     func([]uint32) error { return nil },
-		Overlay: &host.Overlay{
+		Stack: &host.Stack{
 			Net:      dns.Net{ListenPacket: p.stack.listenPacket, Listen: p.stack.listen, Dial: p.dial},
 			Resolver: Resolver,
 			Search: func(zones []string) {
@@ -232,7 +232,8 @@ func (s system) Update(c dns.SystemConfig) error {
 	s.p.resolversChanged = c.Upstreams
 	resolvers := s.p.network.Resolvers
 	s.p.mu.Unlock()
-	if c.UpstreamsUnknown && c.Upstreams != nil && len(resolvers) > 0 {
+	// What the node has read may be from before the last change: none is told while it stands still.
+	if c.Upstreams != nil && len(resolvers) > 0 {
 		c.Upstreams(resolvers)
 	}
 	return nil

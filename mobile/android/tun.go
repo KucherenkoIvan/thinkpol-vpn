@@ -163,10 +163,11 @@ func (t *tun) Write(bufs [][]byte, offset int) (int, error) {
 }
 
 // forStack is whether the packet from the overlay is for the node and not for an app: an
-// answer to what the node asks peers, or somebody asking the node for a list.
+// answer to what the node asks peers, or somebody asking the node for a list. The resolver's
+// answers are the phone's, whose ports may be the stack's too.
 func (t *tun) forStack(p []byte) bool {
-	_, dst, ok := addresses(p)
-	if !ok {
+	src, dst, ok := addresses(p)
+	if !ok || src == Resolver {
 		return false
 	}
 	head, proto := 40, p[6]

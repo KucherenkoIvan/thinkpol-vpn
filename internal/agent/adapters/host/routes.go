@@ -164,7 +164,7 @@ func (t *routeTable) Close() error {
 // they send to an exit node or block would only fail.
 type dnsResolver struct {
 	s      *dns.Server
-	at     netip.Addr // Overlay.Resolver
+	at     netip.Addr // Stack.Resolver
 	listen netip.Addr
 	mode   domain.Mode
 }

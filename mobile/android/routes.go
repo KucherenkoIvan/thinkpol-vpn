@@ -40,7 +40,7 @@ func (r *routes) Enforce(_ context.Context, w routetable.Want) error {
 	if reflect.DeepEqual(v, r.asked) {
 		return nil
 	}
-	if w.ListArrived && slices.ContainsFunc(r.made.Excluded, func(p netip.Prefix) bool { return !lists.Local().Contains(p.Addr()) }) {
+	if w.ListArrived && r.status.Enforced && slices.ContainsFunc(r.made.Excluded, func(p netip.Prefix) bool { return !lists.Local().Contains(p.Addr()) }) {
 		r.asked = v
 		r.log.Info("a list changed what goes direct: what is new of it goes through the exit node until the next connect")
 		return nil

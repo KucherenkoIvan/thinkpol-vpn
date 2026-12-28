@@ -56,13 +56,13 @@ type Device struct {
 	// (Linux). LinksNeedRoutes: each address a link dials needs a route, and a p2p link's a
 	// rule in the kill switch too (macOS).
 	LinksMarked, LinksNeedRoutes bool
-	// Overlay, if set, is how this process gets to the overlay, where the OS keeps it out of
+	// Stack, if set, is how this process gets to the overlay, where the OS keeps it out of
 	// its own TUN (Android). Its other sockets are then outside with nothing done to them.
-	Overlay *Overlay
+	Stack *Stack
 }
 
-// Overlay is a TCP/IP stack of the node's own.
-type Overlay struct {
+// Stack is a TCP/IP stack of the node's own.
+type Stack struct {
 	dns.Net
 	// Resolver is where the OS asks for names, in place of the node's own addresses.
 	Resolver netip.Addr

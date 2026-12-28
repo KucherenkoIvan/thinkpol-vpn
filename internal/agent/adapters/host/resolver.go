@@ -53,7 +53,7 @@ func (n *Network) OpenResolver(s netmap.Section, upstreams []netip.AddrPort) dat
 	n.upstreams = slices.Clone(upstreams)
 	o := dns.Options{Upstreams: upstreams, Port: n.o.DNSPort, Log: n.o.Log}
 	r := dnsResolver{listen: n.o.DNSListen, mode: n.mode}
-	switch over := n.overlay(); {
+	switch over := n.stack(); {
 	case over != nil:
 		o.Net, r.at = over.Net, over.Resolver
 		over.Search(zonesOf(s))
@@ -74,7 +74,7 @@ func (n *Network) OpenResolver(s netmap.Section, upstreams []netip.AddrPort) dat
 // from the leak guard. Mode lan leaves them to the OS's routing: bound,
 // they would reach nothing another VPN's routes cover.
 func (n *Network) upstreamControl() func(network, address string, c syscall.RawConn) error {
-	if !n.o.EgressInterface && (n.inWorker() || n.mode == domain.ModeLAN || n.overlay() != nil) {
+	if !n.o.EgressInterface && (n.inWorker() || n.mode == domain.ModeLAN || n.stack() != nil) {
 		return nil
 	}
 	return routetable.SocketControl()

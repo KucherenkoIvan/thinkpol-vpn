@@ -71,15 +71,15 @@ func NewNetwork(o NetworkOptions) *Network { return &Network{o: o, guard: &dnsGu
 
 func (n *Network) inWorker() bool { return n.o.Device == nil }
 
-func (n *Network) overlay() *Overlay {
+func (n *Network) stack() *Stack {
 	if n.inWorker() {
 		return nil
 	}
-	return n.o.Device.Overlay
+	return n.o.Device.Stack
 }
 
 // CarriesDirect is whether the OS leaves direct destinations in the TUN.
-func (n *Network) CarriesDirect() bool { return n.overlay() != nil }
+func (n *Network) CarriesDirect() bool { return n.stack() != nil }
 
 func (n *Network) Begin(m domain.Mode) {
 	n.mode = m
