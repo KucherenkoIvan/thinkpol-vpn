@@ -8,8 +8,8 @@ repo: thinkpol-vpn
 size: L
 depends_on: [TP-423]
 refs: [R2, R4, docs/design/routing.md#routing-rules-and-dns]
-owner: ""
-branch: ""
+owner: "agent-names"
+branch: "tp-424-names"
 ---
 
 ## Goal
@@ -30,3 +30,4 @@ In the emulator: a site named by a rule sees the phone's own address though no l
 
 ## Log
 - 2026-12-28 created in backlog
+- 2026-12-28 backlog → in-progress — owner: agent-names, branch: tp-424-names. The resolver answers a name that a rule by name decides with an address of the phone's own, and the way is chosen as the connection opens
