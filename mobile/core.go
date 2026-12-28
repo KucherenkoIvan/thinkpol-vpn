@@ -90,6 +90,9 @@ func (c *Core) run(logs agent.Logs) error {
 	run := localapi.Run{Config: cfg, Logs: logs, Trace: &agent.CrashTrace{}, Version: c.version}
 	if agent.OutsideSpace(cfg) {
 		c.joining.Store(true)
+		if err := c.holder.TakeDown(); err != nil {
+			return err
+		}
 		if err := run.Newcomer(c.ctx, c.platform()); !errors.Is(err, agent.ErrJoined) {
 			return agent.CleanStop(err)
 		}

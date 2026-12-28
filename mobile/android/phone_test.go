@@ -20,6 +20,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/blobs"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/netcfg"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/packettest"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
@@ -333,6 +334,35 @@ func TestThePhonesNames(t *testing.T) {
 		if err := a.Unpack(got[28:]); err != nil || len(a.Answer) != 1 || a.Answer[0].(*mdns.A).A.String() != want {
 			t.Errorf("%s: %v (%v), want %s", name, a.Answer, err, want)
 		}
+	}
+}
+
+// A node that starts before the phone's network is known learns it later, whatever it has
+// got to by then.
+func TestTheNetworkComesLate(t *testing.T) {
+	p, _ := newPhone(t)
+	dev := p.Device()
+	if _, err := dev.SystemUpstreams(nil); err == nil {
+		t.Error("no network, and its resolvers are known")
+	}
+	var told [][]netip.Addr
+	config := dns.SystemConfig{UpstreamsUnknown: true, Upstreams: func(a []netip.Addr) { told = append(told, a) }}
+	resolver := netip.MustParseAddr("192.0.2.53")
+	p.SetNetwork(Network{Resolvers: []netip.Addr{resolver}})
+	sys, err := dev.SetSystemDNS(config)
+	if err != nil || len(told) != 1 || !slices.Equal(told[0], []netip.Addr{resolver}) {
+		t.Fatalf("told %v, %v", told, err)
+	}
+	config.UpstreamsUnknown = false
+	_ = sys.Update(config)
+	p.SetNetwork(Network{})
+	if len(told) != 2 || len(told[1]) != 0 {
+		t.Errorf("without a network: told %v", told)
+	}
+	_ = sys.Restore()
+	p.SetNetwork(Network{Resolvers: []netip.Addr{resolver}})
+	if len(told) != 2 {
+		t.Error("told after its end")
 	}
 }
 

@@ -60,6 +60,9 @@ type Network struct {
 	Resolvers []netip.Addr
 }
 
+// errNoNetwork is also what the node hears until the holder has told the first.
+var errNoNetwork = errors.New("the phone has no network")
+
 type Phone struct {
 	holder Holder
 	stack  *ipStack
@@ -120,7 +123,6 @@ func (p *Phone) Namespace() host.Namespace {
 	}
 }
 
-// Device has no kill switch: Android has one of its own.
 func (p *Phone) Device() host.Device {
 	return host.Device{
 		NewGuard: func() routetable.Guard { return nil },
@@ -133,10 +135,17 @@ func (p *Phone) Device() host.Device {
 			s := system{p}
 			return s, s.Update(c)
 		},
-		RestoreDNS:      func() error { return nil },
-		SystemUpstreams: func([]netip.Addr) ([]netip.Addr, error) { return p.now().Resolvers, nil },
-		Subnets:         func() []netip.Prefix { return nil },
-		PassUsers:       func([]uint32) error { return nil },
+		RestoreDNS: func() error { return nil },
+		SystemUpstreams: func([]netip.Addr) ([]netip.Addr, error) {
+			n := p.now()
+			if len(n.Resolvers) == 0 {
+				return nil, errNoNetwork
+			}
+			return n.Resolvers, nil
+		},
+		Subnets:       func() []netip.Prefix { return nil },
+		NewKillSwitch: func() host.Firewall { return nil }, // Android has one of its own
+		PassUsers:     func([]uint32) error { return nil },
 		Overlay: &host.Overlay{
 			Net:      dns.Net{ListenPacket: p.stack.listenPacket, Listen: p.stack.listen, Dial: p.dial},
 			Resolver: Resolver,
@@ -162,7 +171,7 @@ func (p *Phone) Ways() engine.DeviceWays {
 			if n := p.now(); n.Address.IsValid() {
 				return []netip.Prefix{n.Address}, nil
 			}
-			return nil, errors.New("the phone has no network")
+			return nil, errNoNetwork
 		},
 	}
 }
@@ -220,8 +229,12 @@ type system struct{ p *Phone }
 
 func (s system) Update(c dns.SystemConfig) error {
 	s.p.mu.Lock()
-	defer s.p.mu.Unlock()
 	s.p.resolversChanged = c.Upstreams
+	resolvers := s.p.network.Resolvers
+	s.p.mu.Unlock()
+	if c.UpstreamsUnknown && c.Upstreams != nil && len(resolvers) > 0 {
+		c.Upstreams(resolvers)
+	}
 	return nil
 }
 
