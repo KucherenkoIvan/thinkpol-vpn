@@ -81,9 +81,6 @@ func (n *Names) Lookup(name string) (action netmap.Action, byName bool) {
 	return r.action, r.index != n.rest.index
 }
 
-// Any is whether some rule is by name.
-func (n *Names) Any() bool { return len(n.exact)+len(n.suffix) > 0 }
-
 func (n *Names) first(name string) nameRule {
 	best := n.rest
 	if r, ok := n.exact[name]; ok && r.index < best.index {

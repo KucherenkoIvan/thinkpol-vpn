@@ -30,7 +30,6 @@ func (r rules) way(name string, _ netip.Addr) netmap.Action {
 }
 
 func (a *app) rules(r rules, prefixes ...string) {
-	a.d.sites.Remember(r != nil)
 	w := ways{set: set(a.t, prefixes...)}
 	if r != nil {
 		w.site = r.way
@@ -68,17 +67,8 @@ func (o *direct) count(connections bool) int {
 }
 
 // site is the address that an app gets for a name.
-func (a *app) site(t *testing.T, name string, real ...string) netip.Addr {
-	t.Helper()
-	var at []netip.Addr
-	for _, r := range real {
-		at = append(at, netip.MustParseAddr(r))
-	}
-	got, ok := a.d.sites.Address(name, at)
-	if !ok {
-		t.Fatalf("no address for %s", name)
-	}
-	return got
+func (a *app) site(name, real string) netip.Addr {
+	return a.d.sites.Address(name, netip.MustParseAddr(real))
 }
 
 func TestTwoSitesAtOneAddress(t *testing.T) {
@@ -87,8 +77,8 @@ func TestTwoSitesAtOneAddress(t *testing.T) {
 	for _, at := range []string{"127.0.0.1", "::1"} {
 		to, got := farEnd(t, netip.AddrPortFrom(netip.MustParseAddr(at), 0).String())
 		udp, _ := echo(t, to.String(), nil)
-		one := netip.AddrPortFrom(a.site(t, "direct.example", at), to.Port())
-		two := netip.AddrPortFrom(a.site(t, "other.example", at), to.Port())
+		one := netip.AddrPortFrom(a.site("direct.example", at), to.Port())
+		two := netip.AddrPortFrom(a.site("other.example", at), to.Port())
 
 		near, err := a.connect(t, one)
 		if err != nil {
@@ -134,32 +124,10 @@ func TestOnePortAsksTwoSites(t *testing.T) {
 	to, seen := echo(t, "127.0.0.1:0", nil)
 	c := a.port(t, netip.AddrPortFrom(own4, 40000))
 	for _, name := range []string{"a.example", "b.example", "a.example"} {
-		ask(t, c, netip.AddrPortFrom(a.site(t, name, "127.0.0.1"), to.Port()))
+		ask(t, c, netip.AddrPortFrom(a.site(name, "127.0.0.1"), to.Port()))
 	}
 	if x, y, z := <-seen, <-seen, <-seen; x == y || x != z {
 		t.Errorf("sent from %v, %v and %v", x, y, z)
-	}
-}
-
-func TestASitesOtherAddresses(t *testing.T) {
-	a := newApp(t)
-	way := func(_ string, at netip.Addr) netmap.Action {
-		if at == netip.MustParseAddr("127.0.0.1") {
-			return netmap.Direct
-		}
-		return netmap.Block
-	}
-	a.d.sites.Remember(true)
-	a.d.change(ways{site: way})
-	to, got := farEnd(t, "127.0.0.1:0")
-	if _, err := a.connect(t, netip.AddrPortFrom(a.site(t, "a.example", "::1", "127.0.0.1"), to.Port())); err == nil {
-		t.Error("opened, though its first address is blocked")
-	}
-	a.rules(rules{"a.example": netmap.Direct})
-	if _, err := a.connect(t, netip.AddrPortFrom(a.site(t, "a.example", "::1", "127.0.0.1"), to.Port())); err != nil {
-		t.Errorf("nobody listens at the first address: %v", err)
-	} else {
-		<-got
 	}
 }
 
@@ -169,7 +137,7 @@ func TestAKeptAddressAfterTheRulesChange(t *testing.T) {
 	a.rules(rules{"a.example": netmap.Direct})
 	to, got := farEnd(t, "127.0.0.1:0")
 	udp, _ := echo(t, "127.0.0.1:0", nil)
-	kept := a.site(t, "a.example", "127.0.0.1")
+	kept := a.site("a.example", "127.0.0.1")
 	near, err := a.connect(t, netip.AddrPortFrom(kept, to.Port()))
 	if err != nil {
 		t.Fatal(err)
@@ -196,12 +164,7 @@ func TestAKeptAddressAfterTheRulesChange(t *testing.T) {
 	}
 	refused("blocked")
 	a.rules(nil, "0.0.0.0/0")
-	refused("no rule by name")
-	a.rules(rules{"a.example": netmap.Direct})
-	refused("a rule again, before the app has asked again")
-	if a.site(t, "a.example", "127.0.0.1") == kept {
-		t.Error("a forgotten site has its last address")
-	}
+	refused("not in this mode")
 }
 
 // No app outside the VPN gets out by a site's address either.
@@ -216,7 +179,7 @@ func TestASiteIsForTheVPNsApps(t *testing.T) {
 		t.Fatal(err)
 	}
 	to, seen := echo(t, "127.0.0.1:0", nil)
-	site, _ := p.sites.Address("a.example", []netip.Addr{to.Addr()})
+	site := p.sites.Address("a.example", to.Addr())
 	at := netip.AddrPortFrom(site, to.Port())
 	for _, from := range []string{"100.64.0.7:40000", "100.64.0.7:40001"} {
 		if _, err := h.tuns[0].phone.Write(datagram(from, at.String())); err != nil {
@@ -233,12 +196,6 @@ func TestASiteIsForTheVPNsApps(t *testing.T) {
 	case <-got:
 		t.Error("the engine got one")
 	default:
-	}
-	if err := rt.Enforce(t.Context(), routetable.Want{Direct: &lists.Set{}, Apps: []string{"org.example.a"}}); err != nil {
-		t.Fatal(err)
-	}
-	if name, _ := p.sites.At(site); name != "" {
-		t.Error("no rule is by name, and a name is remembered")
 	}
 }
 
@@ -274,7 +231,7 @@ func TestASiteIntoTheTunnel(t *testing.T) {
 	for _, at := range []string{"127.0.0.1", "::1"} {
 		to, got := farEnd(t, netip.AddrPortFrom(netip.MustParseAddr(at), 0).String())
 		udp, _ := echo(t, netip.AddrPortFrom(to.Addr(), 0).String(), nil)
-		in := a.site(t, "tunnel.example", at)
+		in := a.site("tunnel.example", at)
 		sent := bytes.Repeat([]byte("0123456789abcdef"), 1<<14)
 		near, err := a.connect(t, netip.AddrPortFrom(in, to.Port()))
 		if err != nil {
@@ -297,7 +254,7 @@ func TestASiteIntoTheTunnel(t *testing.T) {
 		if a.d.count(true) != 0 || a.d.count(false) != 0 || exit.count(false) != 1 {
 			t.Errorf("%s: %d connections and %d sockets are the phone's own", at, a.d.count(true), a.d.count(false))
 		}
-		if _, err := a.connect(t, netip.AddrPortFrom(a.site(t, "direct.example", at), to.Port())); err != nil {
+		if _, err := a.connect(t, netip.AddrPortFrom(a.site("direct.example", at), to.Port())); err != nil {
 			t.Fatal(err)
 		}
 		<-got
@@ -309,7 +266,7 @@ func TestASiteIntoTheTunnel(t *testing.T) {
 	}
 
 	for own, real := range map[netip.Addr]string{own4: "192.0.2.1", own6: "2001:db8::1"} {
-		site := a.site(t, "tunnel.example", real)
+		site := a.site("tunnel.example", real)
 		ping, sent := packettest.Echo(own, site, 7, 1, nil), packettest.Echo(own, netip.MustParseAddr(real), 7, 1, nil)
 		want, _ := packettest.Reply(ping)
 		got, _ := packettest.Reply(sent)
@@ -327,8 +284,8 @@ func TestASiteIntoTheTunnel(t *testing.T) {
 func TestTwoSitesByOnePort(t *testing.T) {
 	a := newApp(t)
 	a.rules(rules{"a.example": nl, "b.example": nl})
-	one := netip.AddrPortFrom(a.site(t, "a.example", "192.0.2.1"), 443).String()
-	two := netip.AddrPortFrom(a.site(t, "b.example", "192.0.2.1"), 443).String()
+	one := netip.AddrPortFrom(a.site("a.example", "192.0.2.1"), 443).String()
+	two := netip.AddrPortFrom(a.site("b.example", "192.0.2.1"), 443).String()
 	const from, real = "100.64.0.7:40000", "192.0.2.1:443"
 	answersTo := func(p []byte, want string) {
 		t.Helper()
@@ -364,7 +321,7 @@ func TestASitesConnectionAndAChange(t *testing.T) {
 	exit := a.exit()
 	a.rules(rules{"a.example": nl})
 	to, got := farEnd(t, "127.0.0.1:0")
-	site := netip.AddrPortFrom(a.site(t, "a.example", "127.0.0.1"), to.Port())
+	site := netip.AddrPortFrom(a.site("a.example", "127.0.0.1"), to.Port())
 	says := func(near net.Conn, far *net.TCPConn) error {
 		if _, err := near.Write([]byte("x")); err != nil {
 			return err
@@ -392,7 +349,7 @@ func TestASitesConnectionAndAChange(t *testing.T) {
 	}
 	for what, r := range map[string]rules{"direct": {"a.example": netmap.Direct}, "another chain": {"a.example": netmap.ToChain("de")}, "blocked": {}, "no rules by name": nil} {
 		a.rules(rules{"a.example": nl})
-		site = netip.AddrPortFrom(a.site(t, "a.example", "127.0.0.1"), to.Port())
+		site = netip.AddrPortFrom(a.site("a.example", "127.0.0.1"), to.Port())
 		near, _ := open()
 		before := exit.count(true)
 		a.rules(r, "0.0.0.0/0")
@@ -408,10 +365,43 @@ func TestASitesConnectionAndAChange(t *testing.T) {
 	}
 }
 
+// The site's real address may change to one that goes direct, and a port is used again.
+func TestAPortThatWentIntoTheTunnelGoesDirect(t *testing.T) {
+	a := newApp(t)
+	direct := netip.MustParseAddr("127.0.0.1")
+	a.d.change(ways{site: func(_ string, at netip.Addr) netmap.Action {
+		if at == direct {
+			return netmap.Direct
+		}
+		return nl
+	}})
+	site := netip.AddrPortFrom(a.site("a.example", "192.0.2.1"), 443).String()
+	const from = "100.64.0.7:40000"
+	if !a.send(segment(from, site, syn)) || !a.send(segment(from, site, ack)) {
+		t.Fatal("the first connection doesn't go into the tunnel")
+	}
+	a.site("a.example", direct.String())
+	if a.send(segment(from, site, syn)) || a.send(segment(from, site, ack)) {
+		t.Error("the second one goes into the tunnel")
+	}
+}
+
+// IPv6 drops a datagram whose checksum says that there is none.
+func TestAChecksumIsNeverNone(t *testing.T) {
+	real := netip.MustParseAddr("2001:db8::1")
+	for port := range uint16(1<<16 - 1) {
+		p := datagram(netip.AddrPortFrom(own6, port+1).String(), "[2001:2::1]:443")
+		readdress(p, udpProtocol, real, false)
+		if p[ipHead(p)+6] == 0 && p[ipHead(p)+7] == 0 {
+			t.Fatalf("from port %d", port+1)
+		}
+	}
+}
+
 func TestWhatOfASiteIsDropped(t *testing.T) {
 	a := newApp(t)
 	a.rules(rules{"a.example": nl}, "0.0.0.0/0")
-	site := a.site(t, "a.example", "192.0.2.1")
+	site := a.site("a.example", "192.0.2.1")
 	to := netip.AddrPortFrom(site, 443).String()
 	fragment := datagram("100.64.0.7:40000", to)
 	fragment[6] = 0x20

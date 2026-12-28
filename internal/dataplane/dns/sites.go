@@ -24,10 +24,9 @@ const (
 )
 
 // Sites gives a site an address of the node's own, by which a connection says which site it is
-// for, though several are at one real address. Its zero value remembers none.
+// for, though several are at one real address.
 type Sites struct {
 	mu       sync.Mutex
-	on       bool
 	last     int64
 	byName   map[string]*site
 	byNumber map[uint32]*site
@@ -36,7 +35,7 @@ type Sites struct {
 type site struct {
 	name         string
 	number       uint32
-	real4, real6 []netip.Addr
+	real4, real6 netip.Addr
 	used         time.Time
 }
 
@@ -45,25 +44,16 @@ func SiteRanges() []netip.Prefix { return []netip.Prefix{siteRange4, siteRange6}
 
 func IsSite(a netip.Addr) bool { return siteRange4.Contains(a) || siteRange6.Contains(a) }
 
-// Remember is off while no rule is by name: every site is forgotten.
-func (s *Sites) Remember(on bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.on = on; !on {
-		s.byName, s.byNumber = nil, nil
-	}
-}
-
-// At is the site at an address of the node's own, and its real ones of the same family; none
+// At is the site at an address of the node's own, and its real one of the same family; none
 // for one that isn't remembered.
-func (s *Sites) At(a netip.Addr) (name string, real []netip.Addr) {
+func (s *Sites) At(a netip.Addr) (name string, real netip.Addr) {
 	b := a.AsSlice()
 	number := binary.BigEndian.Uint32(b[len(b)-4:]) % siteNumbers
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	st := s.byNumber[number]
 	if st == nil {
-		return "", nil
+		return "", netip.Addr{}
 	}
 	st.used = time.Now()
 	if a.Is4() {
@@ -72,28 +62,25 @@ func (s *Sites) At(a netip.Addr) (name string, real []netip.Addr) {
 	return st.name, st.real6
 }
 
-// Address is false while none is remembered. The real addresses are of one family.
-func (s *Sites) Address(name string, real []netip.Addr) (netip.Addr, bool) {
+// Address is of real's family.
+func (s *Sites) Address(name string, real netip.Addr) netip.Addr {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !s.on {
-		return netip.Addr{}, false
-	}
 	st := s.byName[name]
 	if st == nil {
 		st = s.add(name)
 	}
 	st.used = time.Now()
-	if real[0].Is4() {
+	if real.Is4() {
 		st.real4 = real
 		b := siteRange4.Addr().As4()
 		binary.BigEndian.PutUint32(b[:], binary.BigEndian.Uint32(b[:])|st.number)
-		return netip.AddrFrom4(b), true
+		return netip.AddrFrom4(b)
 	}
 	st.real6 = real
 	b := siteRange6.Addr().As16()
 	binary.BigEndian.PutUint32(b[12:], st.number)
-	return netip.AddrFrom16(b), true
+	return netip.AddrFrom16(b)
 }
 
 // add holds mu.
@@ -125,8 +112,8 @@ func (s *Sites) add(name string) *site {
 // siteAnswer has the site's address in place of the real ones in m. What names addresses
 // otherwise, HTTPS records with their hints, says that there is nothing.
 //
-// An answer with an address that the overlay's peers or the rules for local networks decide
-// stays as it is: a rule for a name opens neither.
+// An answer of nothing but addresses that the overlay's peers or the rules for local networks
+// decide stays as it is: a rule for a name opens neither. Beside another they are left out.
 func (s *Server) siteAnswer(cfg *Config, req, m *dns.Msg, name string) *dns.Msg {
 	q := req.Question[0]
 	switch q.Qtype {
@@ -139,7 +126,7 @@ func (s *Server) siteAnswer(cfg *Config, req, m *dns.Msg, name string) *dns.Msg 
 	default:
 		return m
 	}
-	var real []netip.Addr
+	var real netip.Addr
 	for _, rr := range m.Answer {
 		var a netip.Addr
 		switch rr := rr.(type) {
@@ -151,22 +138,19 @@ func (s *Server) siteAnswer(cfg *Config, req, m *dns.Msg, name string) *dns.Msg 
 		default:
 			continue
 		}
-		if IsSite(a) {
+		if IsSite(a) || a.Is4In6() {
 			return reply(req, dns.RcodeServerFailure)
 		}
-		if !a.IsGlobalUnicast() || a.Is4In6() || a.Is4() != (q.Qtype == dns.TypeA) || lists.Local().Contains(a) ||
+		if real.IsValid() || !a.IsGlobalUnicast() || a.Is4() != (q.Qtype == dns.TypeA) || lists.Local().Contains(a) ||
 			slices.ContainsFunc(cfg.Overlay, func(p netip.Prefix) bool { return p.Contains(a) }) {
-			return m
+			continue
 		}
-		real = append(real, a)
+		real = a
 	}
-	if len(real) == 0 {
+	if !real.IsValid() {
 		return m
 	}
-	a, ok := s.opts.Sites.Address(name, real)
-	if !ok { // the rules are just changing: a real address could go the wrong way
-		return reply(req, dns.RcodeServerFailure)
-	}
+	a := s.opts.Sites.Address(name, real)
 	out := reply(req, dns.RcodeSuccess)
 	hdr := dns.RR_Header{Name: q.Name, Rrtype: q.Qtype, Class: dns.ClassINET}
 	if a.Is4() {

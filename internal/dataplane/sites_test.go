@@ -28,7 +28,7 @@ func (t siteTUN) Way() (netmap.Action, bool) {
 
 // A phone's route table hears where each site goes, by the first rule that decides its name
 // or its address, and of a change before the router: a site that goes direct no more ends
-// there first. Any other device's isn't told, nor is a phone's without a rule by name.
+// there first. Any other device's isn't told.
 func TestTheRouteTableHearsWhereSitesGo(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		net := memory.NewNetwork(memory.Datagram)
@@ -78,8 +78,8 @@ func TestTheRouteTableHearsWhereSitesGo(t *testing.T) {
 		}
 		calls, _ = rt.since(n2)
 		for i, w := range calls {
-			if w.Sites != nil {
-				t.Errorf("Enforce %d of %d: no rule is by name, and the route table has sites", i+1, len(calls))
+			if got := w.Sites("b.example", at).Kind; got != netmap.ActionChain {
+				t.Errorf("Enforce %d of %d: no rule is by name, and b.example goes %v", i+1, len(calls), got)
 			}
 		}
 	})

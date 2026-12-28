@@ -51,7 +51,7 @@ type direct struct {
 }
 
 // ways are the rules: set is what goes direct by its address, and site where a connection to a
-// site goes, nil while no rule is by name.
+// site goes, nil where the rules don't count, as in mode lan.
 type ways struct {
 	set  *lists.Set
 	site func(name string, at netip.Addr) netmap.Action
@@ -95,17 +95,13 @@ func (o *direct) goes(t target) bool {
 	return o.set.Contains(t.at)
 }
 
-// targets are none for a site that isn't remembered.
-func (o *direct) targets(to netip.Addr) []target {
+// targetOf has no address for a site that isn't remembered.
+func (o *direct) targetOf(to netip.Addr) target {
 	if !dns.IsSite(to) {
-		return []target{{at: to}}
+		return target{at: to}
 	}
 	name, real := o.sites.At(to)
-	out := make([]target, len(real))
-	for i, a := range real {
-		out[i] = target{name, a}
-	}
-	return out
+	return target{name, real}
 }
 
 // change ends the connections that go direct no more. A socket's packets are asked for one by
@@ -175,48 +171,41 @@ func (o *direct) refuse(f flow, packet []byte) {
 	}
 }
 
-// wayTo is where a new connection to a site goes, by the first of its real addresses.
+// wayTo is where a new connection to a site goes.
 func (o *direct) wayTo(site netip.Addr) (target, netmap.Action) {
-	all := o.targets(site)
+	t := o.targetOf(site)
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	if o.closed || o.site == nil || len(all) == 0 {
-		return target{}, netmap.Block
+	if o.closed || o.site == nil || !t.at.IsValid() {
+		return t, netmap.Block
 	}
-	return all[0], o.site(all[0].name, all[0].at)
+	return t, o.site(t.name, t.at)
 }
 
 func (o *direct) connect(r *tcp.ForwarderRequest) {
 	id := r.ID()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	c := &connection{end: cancel}
+	to := addrPort(id.LocalAddress, id.LocalPort)
+	c := &connection{target: o.targetOf(to.Addr()), end: cancel}
+	o.mu.Lock()
+	ok := o.goes(c.target) && len(o.open) < maxConnections
+	if ok {
+		o.open[c] = struct{}{}
+	}
+	o.mu.Unlock()
+	if !ok {
+		r.Complete(true)
+		return
+	}
 	defer func() {
 		o.mu.Lock()
 		defer o.mu.Unlock()
 		delete(o.open, c)
 	}()
-	var conn net.Conn
-	var err error
-	to := addrPort(id.LocalAddress, id.LocalPort)
-	for i, t := range o.targets(to.Addr()) {
-		o.mu.Lock()
-		ok := o.goes(t) && (i > 0 || len(o.open) < maxConnections)
-		if ok {
-			c.target = t
-			o.open[c] = struct{}{}
-		}
-		o.mu.Unlock()
-		if !ok {
-			break
-		}
-		// Without keepalives: they are for an app to ask for, and wake the phone.
-		conn, err = (&net.Dialer{KeepAlive: -1}).DialContext(ctx, "tcp", netip.AddrPortFrom(t.at, to.Port()).String())
-		if err == nil || ctx.Err() != nil {
-			break
-		}
-	}
-	if conn == nil {
+	// Without keepalives: they are for an app to ask for, and wake the phone.
+	conn, err := (&net.Dialer{KeepAlive: -1}).DialContext(ctx, "tcp", netip.AddrPortFrom(c.at, to.Port()).String())
+	if err != nil {
 		r.Complete(!errors.Is(err, unix.ETIMEDOUT)) // after so long the app has given up as well
 		return
 	}

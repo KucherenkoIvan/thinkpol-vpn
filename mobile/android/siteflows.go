@@ -46,7 +46,10 @@ func (s *siteFlows) route(o *direct, p []byte) (way netmap.Action, site, ok bool
 		if dst.IsGlobalUnicast() && o.take(p) {
 			return way, false, false
 		}
-		if known && s.taken(f, flow{}) {
+		s.mu.Lock()
+		taken := known && s.taken(f)
+		s.mu.Unlock()
+		if taken {
 			o.refuse(f, p)
 			return way, false, false
 		}
@@ -77,18 +80,28 @@ func (s *siteFlows) open(o *direct, f flow, flags byte, p []byte) *siteFlow {
 	if f.protocol != tcpProtocol && o.send(f, p) {
 		return nil
 	}
-	e := &siteFlow{in: f}
-	if f.protocol != tcpProtocol || flags == syn {
-		e.target, e.way = o.wayTo(f.to.Addr())
-	}
-	e.out = flow{f.protocol, f.from, netip.AddrPortFrom(e.at, f.to.Port())}
-	if e.way.Kind != netmap.ActionChain || s.taken(e.out, f) {
+	e := s.add(o, f, flags)
+	if e == nil {
 		o.refuse(f, p)
-		return nil
 	}
+	return e
+}
+
+// add holds mu while it asks for the way, so that change finds each that went by the rules of
+// before.
+func (s *siteFlows) add(o *direct, f flow, flags byte) *siteFlow {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.forget(s.known[e.in])
+	s.forget(s.known[f])
+	if f.protocol == tcpProtocol && flags != syn {
+		return nil
+	}
+	e := &siteFlow{in: f, used: time.Now()}
+	e.target, e.way = o.wayTo(f.to.Addr())
+	e.out = flow{f.protocol, f.from, netip.AddrPortFrom(e.at, f.to.Port())}
+	if e.way.Kind != netmap.ActionChain || s.taken(e.out) {
+		return nil
+	}
 	s.forget(s.known[e.out])
 	if len(s.known) >= 2*maxSiteFlows {
 		var last *siteFlow
@@ -106,13 +119,11 @@ func (s *siteFlows) open(o *direct, f flow, flags byte, p []byte) *siteFlow {
 	return e
 }
 
-// taken is whether out is the way of another connection than in's: one port of the phone, to
-// two sites at one real address, whose answers couldn't be told apart.
-func (s *siteFlows) taken(out, in flow) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+// taken is whether out is the way of a connection to a site already: one port of the phone,
+// to two sites at one real address, whose answers couldn't be told apart. It holds mu.
+func (s *siteFlows) taken(out flow) bool {
 	e := s.known[out]
-	return e != nil && e.in != in && time.Since(e.used) < unusedFor
+	return e != nil && time.Since(e.used) < unusedFor
 }
 
 // forget holds mu.
@@ -163,7 +174,11 @@ func readdress(p []byte, protocol byte, to netip.Addr, source bool) {
 	case protocol == tcpProtocol && len(ip) >= header.TCPMinimumSize:
 		header.TCP(ip).UpdateChecksumPseudoHeaderAddress(was, is, true)
 	case protocol == udpProtocol && len(ip) >= header.UDPMinimumSize && header.UDP(ip).Checksum() != 0:
-		header.UDP(ip).UpdateChecksumPseudoHeaderAddress(was, is, true)
+		udp := header.UDP(ip)
+		udp.UpdateChecksumPseudoHeaderAddress(was, is, true)
+		if udp.Checksum() == 0 { // which says that there is none
+			udp.SetChecksum(0xffff)
+		}
 	case protocol == icmp6:
 		header.ICMPv6(ip).UpdateChecksumPseudoHeaderAddress(was, is)
 	}

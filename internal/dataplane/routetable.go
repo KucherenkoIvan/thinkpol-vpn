@@ -45,8 +45,7 @@ type RouteTableWant struct {
 	Interim bool
 	// Apps are rules.Local's.
 	Apps []string
-	// Sites is where a connection to a site at an address goes, which a phone alone asks.
-	// Nil: no rule is by name, and Direct says it all.
+	// Sites is where a connection to a site at an address goes: for a [SiteTUN] alone.
 	Sites func(name string, at netip.Addr) netmap.Action
 }
 
@@ -228,7 +227,7 @@ func (e *Engine) routeTableWant() RouteTableWant {
 		Nodes:   e.nodes,
 		Apps:    e.ownRules.Apps,
 	}
-	if table, names := e.ruleTable, e.nameRules; e.sites != nil && names.Any() {
+	if table, names := e.ruleTable, e.nameRules; e.sites != nil {
 		w.Sites = func(name string, at netip.Addr) netmap.Action { return table.Way(names, name, at) }
 	}
 	return w

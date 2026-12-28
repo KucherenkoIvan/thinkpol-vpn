@@ -53,11 +53,9 @@ func (o *direct) send(f flow, packet []byte) bool {
 		at.site = f.to.Addr()
 	}
 	s := o.sockets[at]
-	var to target
+	to := o.targetOf(f.to.Addr())
 	if s != nil && at.site.IsValid() {
 		to = s.target
-	} else if all := o.targets(f.to.Addr()); len(all) > 0 {
-		to = all[0]
 	}
 	if !o.goes(to) {
 		return false

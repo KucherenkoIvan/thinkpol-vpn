@@ -2,6 +2,7 @@ package dns
 
 import (
 	"fmt"
+	"net"
 	"net/netip"
 	"testing"
 	"testing/synctest"
@@ -32,13 +33,14 @@ func TestWhatASiteIsAnswered(t *testing.T) {
 		"everything":                  {dns.TypeANY, 0, []string{"a. 300 IN A 192.0.2.1"}, true, answer{}},
 		"no such name":                {dns.TypeA, dns.RcodeNameError, nil, true, answer{dns.RcodeNameError, nil}},
 		"no address":                  {dns.TypeAAAA, 0, nil, true, answer{}},
-		"one of the local network":    {dns.TypeA, 0, []string{"a. 300 IN A 192.0.2.1", "a. 300 IN A 192.168.1.9"}, true, answer{0, []string{"192.0.2.1", "192.168.1.9"}}},
+		"one of the local network":    {dns.TypeA, 0, []string{"a. 300 IN A 192.168.1.9", "a. 300 IN A 192.168.1.8"}, true, answer{0, []string{"192.168.1.9", "192.168.1.8"}}},
+		"a public one among others":   {dns.TypeA, 0, []string{"a. 300 IN A 192.168.1.9", "a. 300 IN A 192.0.2.1", "a. 300 IN A 100.64.0.9"}, true, answer{0, []string{"site"}}},
+		"IPv4 as IPv6":                {dns.TypeAAAA, 0, []string{"a. 300 IN AAAA ::ffff:192.0.2.1"}, true, answer{dns.RcodeServerFailure, nil}},
 		"one of the overlay":          {dns.TypeA, 0, []string{"a. 300 IN A 100.64.0.9"}, true, answer{0, []string{"100.64.0.9"}}},
 		"the phone itself":            {dns.TypeA, 0, []string{"a. 300 IN A 127.0.0.1"}, true, answer{0, []string{"127.0.0.1"}}},
 		"one of the node's for sites": {dns.TypeA, 0, []string{"a. 300 IN A 240.0.0.1"}, true, answer{dns.RcodeServerFailure, nil}},
 	} {
 		sites := &Sites{}
-		sites.Remember(true)
 		s := New(Options{Upstreams: []netip.AddrPort{netip.MustParseAddrPort("192.0.2.53:53")}, Sites: sites})
 		s.exchange = func(q *dns.Msg, _ netip.AddrPort, _ dialFunc, _ time.Duration) (*dns.Msg, error) {
 			m := reply(q, tc.rcode)
@@ -72,7 +74,7 @@ func TestWhatASiteIsAnswered(t *testing.T) {
 				text := a.String()
 				if IsSite(a) {
 					text = "site"
-					if of, real := sites.At(a); of != "a" || len(real) == 0 || real[0].Is4() != a.Is4() {
+					if of, real := sites.At(a); of != "a" || !real.IsGlobalUnicast() || real.IsPrivate() || real.Is4() != a.Is4() {
 						t.Errorf("%s: %v is %q at %v", name, a, of, real)
 					}
 				}
@@ -87,12 +89,12 @@ func TestWhatASiteIsAnswered(t *testing.T) {
 
 func TestAnAddressStandsForOneSite(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		real := []netip.Addr{netip.MustParseAddr("192.0.2.1")}
+		real := netip.MustParseAddr("192.0.2.1")
 		given := map[netip.Addr]string{}
 		give := func(s *Sites, name string) netip.Addr {
 			t.Helper()
-			a, ok := s.Address(name, real)
-			if other, taken := given[a]; !ok || !IsSite(a) || taken && other != name {
+			a := s.Address(name, real)
+			if other, taken := given[a]; !IsSite(a) || taken && other != name {
 				t.Fatalf("%s has %v, which was %q's", name, a, other)
 			}
 			given[a] = name
@@ -100,10 +102,6 @@ func TestAnAddressStandsForOneSite(t *testing.T) {
 		}
 		for run := range 3 { // a node that starts again
 			s := &Sites{}
-			if _, ok := s.Address("a.example", real); ok {
-				t.Error("remembered without a rule by name")
-			}
-			s.Remember(true)
 			first, second := give(s, fmt.Sprint(run, ".first")), give(s, fmt.Sprint(run, ".second"))
 			bubble.Pass(time.Second)
 			for i := range maxSites - 1 { // 40 names within the clock's step, as a page has them
@@ -116,7 +114,7 @@ func TestAnAddressStandsForOneSite(t *testing.T) {
 			if name, _ := s.At(first); name != fmt.Sprint(run, ".first") {
 				t.Errorf("one in use is %q's now", name)
 			}
-			if name, got := s.At(second); name != "" || got != nil {
+			if name, got := s.At(second); name != "" || got.IsValid() {
 				t.Errorf("the longest unused is still %q", name)
 			}
 			if len(s.byName) != maxSites || len(s.byNumber) != maxSites {
@@ -125,11 +123,44 @@ func TestAnAddressStandsForOneSite(t *testing.T) {
 			if give(s, fmt.Sprint(run, ".first")) != first {
 				t.Error("a site's address has changed")
 			}
-			s.Remember(false)
-			if name, _ := s.At(first); name != "" || len(s.byName) != 0 {
-				t.Error("remembered with no rule by name left")
-			}
 			bubble.Pass(time.Second)
 		}
 	})
+}
+
+// client is laptop4's.
+type client struct {
+	dns.ResponseWriter
+	got *dns.Msg
+}
+
+func (c *client) RemoteAddr() net.Addr { return &net.UDPAddr{IP: laptop4.AsSlice()} }
+func (c *client) LocalAddr() net.Addr  { return &net.UDPAddr{} }
+func (c *client) WriteMsg(m *dns.Msg) error {
+	c.got = m
+	return nil
+}
+
+// A lookup that is under way as a rule by name comes gives no real address away.
+func TestARuleThatComesDuringALookup(t *testing.T) {
+	config := func(byName bool) *Config {
+		return &Config{Clients: []netip.Prefix{netip.PrefixFrom(laptop4, 32)}, Route: func(string) Route { return Route{Kind: RouteDirect, ByName: byName} }}
+	}
+	s := New(Options{Upstreams: []netip.AddrPort{netip.MustParseAddrPort("192.0.2.53:53")}, Sites: &Sites{}})
+	s.cfg.Store(config(false))
+	s.exchange = func(q *dns.Msg, _ netip.AddrPort, _ dialFunc, _ time.Duration) (*dns.Msg, error) {
+		s.cfg.Store(config(true))
+		m := reply(q, dns.RcodeSuccess)
+		rr, err := dns.NewRR("a. 300 IN A 192.0.2.1")
+		m.Answer = []dns.RR{rr}
+		return m, err
+	}
+	w := &client{}
+	s.serveDNS(w, new(dns.Msg).SetQuestion("a.", dns.TypeA))
+	if w.got == nil || len(w.got.Answer) != 1 {
+		t.Fatalf("answered %v", w.got)
+	}
+	if a, _ := netip.AddrFromSlice(w.got.Answer[0].(*dns.A).A.To4()); !IsSite(a) {
+		t.Errorf("a real address: %v", a)
+	}
 }

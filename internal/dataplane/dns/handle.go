@@ -20,7 +20,13 @@ const upstreamUDPSize = 1232
 func (s *Server) serveDNS(w dns.ResponseWriter, req *dns.Msg) {
 	s.n.queries.Add(1)
 	src := addrOf(w.RemoteAddr())
-	resp := s.answer(s.cfg.Load(), src, req)
+	cfg := s.cfg.Load()
+	resp := s.answer(cfg, src, req)
+	// A rule by name that has come meanwhile, or the real address could go another way.
+	for s.opts.Sites != nil && s.cfg.Load() != cfg {
+		cfg = s.cfg.Load()
+		resp = s.answer(cfg, src, req)
+	}
 	_, udp := w.LocalAddr().(*net.UDPAddr)
 	fit(resp, req, udp)
 	_ = w.WriteMsg(resp)

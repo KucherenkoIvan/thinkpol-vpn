@@ -98,7 +98,7 @@ type Want struct {
 	// Android alone has them.
 	Apps []string
 	// Sites is where a connection to a site at an address goes, by the rules for names and
-	// addresses together; nil without rules for names. Android alone asks it.
+	// addresses together. Android alone asks it, and has none in ModeLAN.
 	Sites func(name string, at netip.Addr) netmap.Action
 }
 

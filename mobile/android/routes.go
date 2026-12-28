@@ -43,7 +43,6 @@ type routes struct {
 func (r *routes) Enforce(_ context.Context, w routetable.Want) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.p.sites.Remember(w.Sites != nil)
 	r.p.setWays(ways{w.Direct, w.Sites})
 	if w.Interim {
 		return nil
