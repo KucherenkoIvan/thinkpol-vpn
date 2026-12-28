@@ -131,9 +131,10 @@ type Plan struct {
 	Local []netip.Addr
 	// Listen is empty on a node nobody asks anything: most devices.
 	Listen []netip.Addr
-	// KeepsMap: a question for the map is refused, as of a kind the node doesn't answer.
+	// KeepsMap: a question for the map or for news is refused, as of a kind the node
+	// doesn't answer.
 	KeepsMap bool
-	// Waiting, on a server with places, is who waits there (ServerNews); its
+	// Waiting, on a node with places, is who waits there (ServerNews); its
 	// channel is closed once that changes.
 	Waiting func() (map[netmap.NodeID]SealedRequest, <-chan struct{})
 	// Linked, unless nil, is whether any peer can be reached now. Until one can, nothing is

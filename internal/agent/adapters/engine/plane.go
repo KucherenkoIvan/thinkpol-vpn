@@ -430,10 +430,10 @@ func (r *Plane) openP2PLinks(ctx context.Context) {
 	if r.dp.P2P.changed() == nil {
 		return
 	}
-	ways, placed := r.dp.P2P.opened.now()
-	defer placed()
-	r.dp.Network.Learn(ctx, append(r.dp.P2P.outsideWays(), ways...))
-	r.commands.FollowKillSwitch(ctx)
+	r.dp.P2P.placeWays(func(ways []learned.Way) {
+		r.dp.Network.Learn(ctx, ways)
+		r.commands.FollowKillSwitch(ctx)
+	})
 }
 
 func (r *Plane) loop(ctx context.Context) error {
@@ -679,10 +679,8 @@ func (r *Plane) runBlobs(engine *dataplane.Engine) {
 		return
 	}
 	p := blobs.PlanFrom(r.dp.Member.Map().Header().Blobs, r.dialed(), engine.Status().IPv6, engine.TUNName(), r.dp.Worker)
-	p.Map, p.Linked = r.dp.Member.Map(), engine.Linked
-	if r.dp.Worker {
-		p.Waiting = engine.Waiting
-	} else if s := r.dp.Member.Section(); domain.AnswersP2P(s) {
+	p.Map, p.Linked, p.Waiting = r.dp.Member.Map(), engine.Linked, engine.Waiting
+	if s := r.dp.Member.Section(); !r.dp.Worker && domain.AnswersP2P(s) {
 		p.Listen, p.KeepsMap = p.Local, !s.Node.Ingress
 	}
 	r.dp.Blobs.Update(p)

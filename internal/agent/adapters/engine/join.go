@@ -13,21 +13,25 @@ import (
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/application/ports"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/learned"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/blobs"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/redact"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/p2p"
 	"github.com/KucherenkoIvan/thinkpol-vpn/join"
 	"github.com/KucherenkoIvan/thinkpol-vpn/keyfile"
+	"github.com/KucherenkoIvan/thinkpol-vpn/linksettings"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
 // JoinServer reaches the server from a machine that has no map.
 type JoinServer struct {
-	Transports func() (*transport.Registry, error)
-	Network    JoinNetwork
-	BlobNet    blobs.Net // zero: the machine's own sockets
+	// Open makes the links of a machine with this WireGuard key.
+	Open    func(own netmap.WireGuardPrivateKey) (*P2P, *transport.Registry, error)
+	Network JoinNetwork
+	BlobNet blobs.Net // zero: the machine's own sockets
 	// Interface empty is tun.DefaultName.
 	Interface  string
 	LossRedial map[string]path.LossRedial
@@ -41,7 +45,8 @@ type JoinServer struct {
 
 type JoinNetwork interface {
 	Network
-	// RouteTo gives the link to a server the route it needs, until forget.
+	// RouteTo gives the link to a server the route it needs, until forget, and Learn may
+	// add others. Over p2p the server has no address yet.
 	RouteTo(ctx context.Context, server netip.Addr) (forget func(), err error)
 }
 
@@ -65,7 +70,16 @@ func (s *JoinServer) ask(ctx context.Context, link join.Link, r domain.JoinRecor
 	if err != nil {
 		return err
 	}
-	reg, err := s.Transports()
+	own, section := r.WireGuard, sectionOf(link, link.Server)
+	if link.Server.Transport == p2p.Name {
+		at, err := linksettings.ParseP2PDial("", link.Server.Credential, link.Server.Settings)
+		if err != nil {
+			return err
+		}
+		own = netmap.WireGuardPrivateKey(link.Server.Credential)
+		section.Peers = []netmap.Peer{{ID: section.Links[0].Peer, WireGuardKey: link.ServerKey, Addresses: []netip.Addr{at}}}
+	}
+	ways, reg, err := s.Open(own)
 	if err != nil {
 		return err
 	}
@@ -81,6 +95,7 @@ func (s *JoinServer) ask(ctx context.Context, link join.Link, r domain.JoinRecor
 		return err
 	}
 	defer forget() // FirstMap has a route table of its own
+	defer s.keepWays(ctx, ways, link, section)()
 	opts := path.Options{Log: s.Log, Links: linkOptions(s.LossRedial, s.Links)}
 	return dataplane.AskToJoin(ctx, reg, link, ask, opts, func(a join.Answer) {
 		select {
@@ -114,7 +129,16 @@ type watchedTransport struct {
 }
 
 func (t watchedTransport) Dialer() transport.Dialer {
-	return watchedDialer{t.Transport.Dialer(), t.news}
+	d := watchedDialer{t.Transport.Dialer(), t.news}
+	if slow, ok := d.Dialer.(transport.SlowDialer); ok {
+		return watchedSlowDialer{d, slow}
+	}
+	return d
+}
+
+type watchedSlowDialer struct {
+	watchedDialer
+	transport.SlowDialer
 }
 
 type watchedDialer struct {
@@ -139,10 +163,40 @@ func (s *JoinServer) FirstMap(ctx context.Context, l join.Link, r domain.JoinRec
 	return m, nil
 }
 
+// sectionOf is a section with nothing but the link to l's server, at the end e.
+func sectionOf(l join.Link, e netmap.Endpoint) netmap.Section {
+	return netmap.Section{Links: []netmap.Link{{Peer: netmap.NodeID{1}, Endpoints: []netmap.Endpoint{e}}}, Outside: l.Outside}
+}
+
+// keepWays has s's link over p2p, if it is one, open what it needs until stop: what a
+// [Plane]'s loop does on a node.
+func (s *JoinServer) keepWays(ctx context.Context, ways *P2P, l join.Link, section netmap.Section) (stop func()) {
+	ways.followOnly(l.Space, section)
+	if l.Server.Transport != p2p.Name || ways.changed() == nil {
+		return func() {}
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	place := func() { ways.placeWays(func(to []learned.Way) { s.Network.Learn(ctx, to) }) }
+	place()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ways.changed():
+				place()
+			}
+		}
+	}()
+	return func() { cancel(); <-done }
+}
+
 // firstMap opens a tunnel to the link's server and to nothing else, and fetches
 // the map through it: the link's key signed the map, or it isn't taken.
 func (s *JoinServer) firstMap(ctx context.Context, l join.Link, keys keyfile.NodeKeys, a join.Approval) (*netmap.Map, error) {
-	reg, err := s.Transports()
+	ways, reg, err := s.Open(keys.WireGuard)
 	if err != nil {
 		return nil, err
 	}
@@ -169,12 +223,12 @@ func (s *JoinServer) firstMap(ctx context.Context, l join.Link, keys keyfile.Nod
 	if server.Credential, err = a.Credential(keys.WireGuard); err != nil {
 		return nil, err
 	}
-	section := netmap.Section{
-		Node: netmap.NodeSettings{ID: a.Node, Switches: netmap.Switches{LAN: true, Tunnel: true}, IPv4: a.IPv4.Addr(), IPv6: a.IPv6.Addr(),
-			IPv4Network: a.IPv4.Masked(), IPv6Network: a.IPv6.Masked()},
-		Links: []netmap.Link{{Peer: a.Server, Endpoints: []netmap.Endpoint{server}}},
-		Peers: []netmap.Peer{{ID: a.Server, WireGuardKey: a.ServerKey, Addresses: a.ServerAddresses, Paths: []netmap.Path{{FirstHop: a.Server}}}},
-	}
+	section := sectionOf(l, server)
+	section.Links[0].Peer = a.Server
+	section.Node = netmap.NodeSettings{ID: a.Node, Switches: netmap.Switches{LAN: true, Tunnel: true}, IPv4: a.IPv4.Addr(), IPv6: a.IPv6.Addr(),
+		IPv4Network: a.IPv4.Masked(), IPv6Network: a.IPv6.Masked()}
+	section.Peers = []netmap.Peer{{ID: a.Server, WireGuardKey: a.ServerKey, Addresses: a.ServerAddresses, Paths: []netmap.Path{{FirstHop: a.Server}}}}
+	defer s.keepWays(ctx, ways, l, section)()
 	if err := engine.Apply(ctx, section); err != nil {
 		return nil, err
 	}

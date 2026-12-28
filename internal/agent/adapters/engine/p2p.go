@@ -56,6 +56,8 @@ type p2pPlan struct {
 	tunnel  tunnel.Paths
 	// handshakes are the peers' last.
 	handshakes func() map[netmap.NodeID]time.Time
+	// places are the open ones.
+	places func() []netmap.Place
 	// awaits: others have to find this node at any time.
 	awaits bool
 }
@@ -192,6 +194,7 @@ func (d *P2P) follow(space netmap.SpaceID, s netmap.Section, reg *transport.Regi
 				}
 				return last
 			},
+			places: engine.OpenPlaces,
 			awaits: d.opened == nil || s.Node.Ingress, // else it may be a phone
 		}
 	}
@@ -207,6 +210,13 @@ func (d *P2P) follow(space netmap.SpaceID, s netmap.Section, reg *transport.Regi
 		d.deaf()
 		d.deaf = nil
 	}
+}
+
+// followOnly has the ways open only what s has, on a machine without a map.
+func (d *P2P) followOnly(space netmap.SpaceID, s netmap.Section) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.cur = &p2pPlan{space: transport.SpaceID(space), section: s, outside: domain.OutsideOf(s)}
 }
 
 // serversOf are the endpoints this node dials, without those by the egress interface:
@@ -305,9 +315,19 @@ func (p *p2pPlan) links(x netmap.Peer) bool {
 	return slices.ContainsFunc(p.section.Inbound, func(in netmap.InboundLink) bool { return in.Peer == x.ID && domain.ByP2P(in) })
 }
 
+// askers are the machines that may ask at the open places. Their key is the link's.
+func (p *p2pPlan) askers() (out []meeting.Peer) {
+	for _, pl := range p.places() {
+		if pl.Transport == p2p.Name && len(pl.Credential) == len(netmap.WireGuardPrivateKey{}) {
+			out = append(out, meeting.Peer{ID: pl.Node, Place: true, Key: netmap.WireGuardPrivateKey(pl.Credential).Public()})
+		}
+	}
+	return out
+}
+
 // listenWhileMissing listens at the meeting place, until ctx ends, while a node with
-// a p2p link to this one is missing: for all of them, so that who reads along doesn't
-// learn which.
+// a p2p link to this one is missing or a place is open: for all of them, so that who
+// reads along doesn't learn which.
 func (d *P2P) listenWhileMissing(ctx context.Context) {
 	type place struct {
 		relays []netmap.NostrRelay
@@ -327,11 +347,12 @@ func (d *P2P) listenWhileMissing(ctx context.Context) {
 		}
 		var want place
 		if p := d.plan(); p != nil && len(p.outside.NostrRelays) > 0 {
-			if p.missing(now) {
+			askers := p.askers()
+			if len(askers) > 0 || p.missing(now) {
 				missed = now
 			}
 			if !missed.IsZero() && now.Sub(missed) < missingFor {
-				want = place{p.outside.NostrRelays, p.peers(p.links)}
+				want = place{p.outside.NostrRelays, append(p.peers(p.links), askers...)}
 			}
 		}
 		if reflect.DeepEqual(want, at) {
@@ -353,6 +374,14 @@ func (d *P2P) changed() <-chan struct{} {
 		return nil
 	}
 	return d.opened.changed
+}
+
+// placeWays has place put in place all that this node may send to outside the space, which
+// Allow waits for.
+func (d *P2P) placeWays(place func([]learned.Way)) {
+	ways, placed := d.opened.now()
+	defer placed()
+	place(append(d.outsideWays(), ways...))
 }
 
 // outsideWays are to those outside the space.
@@ -441,7 +470,7 @@ func (d *P2P) usableOnly(ready func(netip.Addr) bool, ask func(context.Context, 
 }
 
 // answer is the tunnel's answer.
-func (d *P2P) answer(ctx context.Context, from netmap.NodeID, r p2p.Request) (p2p.Answer, error) {
+func (d *P2P) answer(ctx context.Context, from meeting.Peer, r p2p.Request) (p2p.Answer, error) {
 	p := d.plan()
 	if p == nil {
 		return p2p.Answer{}, errNoP2P
@@ -450,22 +479,22 @@ func (d *P2P) answer(ctx context.Context, from netmap.NodeID, r p2p.Request) (p2
 	if r.Addrs, err = d.usable(r.Addrs); err != nil {
 		return p2p.Answer{}, err
 	}
-	return d.transport.Answer(ctx, transport.Identity{Space: p.space, Node: transport.NodeID(from)}, r)
+	return d.transport.Answer(ctx, transport.Identity{Space: p.space, Node: transport.NodeID(from.ID), Place: from.Place}, r)
 }
 
 // AnswerAsked is for blobs.AnswerP2P.
 func (d *P2P) AnswerAsked(ctx context.Context, from netmap.NodeID, r blobs.P2PRequest) ([]netip.AddrPort, error) {
-	a, err := d.answer(ctx, from, p2p.Request(r))
+	a, err := d.answer(ctx, meeting.Peer{ID: from}, p2p.Request(r))
 	return a.Addrs, err
 }
 
 // answerNote is the meeting place's answer. A note may come minutes late, and must not
-// close the link that opened meanwhile.
+// close the link that opened meanwhile. A machine that asks at a place has another key.
 func (d *P2P) answerNote(ctx context.Context, from meeting.Peer, r p2p.Request) (p2p.Answer, error) {
-	if p := d.plan(); p != nil && p.tunnel.LinkUp(from.ID) {
+	if p := d.plan(); p != nil && !from.Place && p.tunnel.LinkUp(from.ID) {
 		return p2p.Answer{}, errLinked
 	}
-	return d.answer(ctx, from.ID, r)
+	return d.answer(ctx, from, r)
 }
 
 // listener is the one that takes the peers' p2p links, if the map has any. Nothing

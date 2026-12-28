@@ -190,7 +190,7 @@ func (n *Node) openLinks() {
 	log := n.spaceLog()
 	n.p2p = engine.NewDeviceP2P(n.state.Keys.WireGuard, log, nostrBoard, n.plat.Ways, n.AsksRouter, n.p2pMemory())
 	n.blobs = blobs.NewOnNet(blobs.Options{Store: folder.Cache{Dir: n.cfg.blobDir(), Log: log}, Log: log, TakeMap: n.watcher.save,
-		Answers: []blobs.Answer{blobs.AnswerMaps, blobs.AnswerP2P(n.p2p.AnswerAsked)}}, n.plat.BlobNet)
+		Answers: []blobs.Answer{blobs.AnswerMaps, blobs.AnswerNews, blobs.AnswerP2P(n.p2p.AnswerAsked)}}, n.plat.BlobNet)
 }
 
 func nostrBoard(r netmap.NostrRelay, dial func(ctx context.Context, network, address string) (net.Conn, error)) meeting.Board {
@@ -199,8 +199,10 @@ func nostrBoard(r netmap.NostrRelay, dial func(ctx context.Context, network, add
 
 func joinServer(cfg Config, log *slog.Logger, plat *Platform, version string) *engine.JoinServer {
 	return &engine.JoinServer{
-		Transports: func() (*transport.Registry, error) {
-			return plat.Transports(TransportOptions{RoutesAll: func() bool { return false }, Options: cfg.TransportOptions, Log: log})
+		Open: func(own netmap.WireGuardPrivateKey) (*engine.P2P, *transport.Registry, error) {
+			ways := engine.NewDeviceP2P(own, log, nostrBoard, plat.Ways, func() bool { return true }, nil)
+			reg, err := plat.Transports(TransportOptions{RoutesAll: func() bool { return false }, Options: cfg.TransportOptions, P2P: ways.Transport(), Log: log})
+			return ways, reg, err
 		},
 		Network:   host.NewNetwork(host.NetworkOptions{Namespace: plat.Namespace, Device: &plat.Device, Log: log}),
 		BlobNet:   plat.BlobNet,

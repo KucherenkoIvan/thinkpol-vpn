@@ -157,6 +157,9 @@ func TestAPlaceEndsWhenItsMachineHasComeIn(t *testing.T) {
 		first.comesIn(t, s, a, 0) // for its first map
 		bubble.Pass(time.Minute)
 		s.Server.DropExpired()
+		if open := s.Server.OpenPlaces(); len(open) != 1 {
+			t.Errorf("%d open places before the machine has its map, want 1", len(open))
+		}
 		second := askToJoin(t, s, "another with the link")
 		second.hears(t, join.Used)
 		second.stop()
@@ -165,6 +168,9 @@ func TestAPlaceEndsWhenItsMachineHasComeIn(t *testing.T) {
 		first.comesIn(t, s, a, 1)
 		bubble.Pass(time.Minute)
 		before := s.Server.Inbound(linksettings.UDP)
+		if open := s.Server.OpenPlaces(); len(open) != 0 {
+			t.Errorf("open for a machine that is in: %v", open)
+		}
 		if links, _ := before.Snapshot(); len(links) != 2 {
 			t.Errorf("%d secrets count, want the machine's and the place's", len(links))
 		}

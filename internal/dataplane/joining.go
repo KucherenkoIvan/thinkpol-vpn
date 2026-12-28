@@ -184,6 +184,17 @@ func (e *Engine) Waiting() (map[netmap.NodeID][join.SealedSize]byte, <-chan stru
 	return out, w.changed
 }
 
+// OpenPlaces are those where a machine may still ask, or hear what the admin said.
+func (e *Engine) OpenPlaces() []netmap.Place {
+	w := e.waiting
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if !w.section.Node.Ingress {
+		return nil
+	}
+	return slices.DeleteFunc(slices.Clone(w.section.Places), func(p netmap.Place) bool { return w.over[p.Node] || !time.Now().Before(p.Until) })
+}
+
 // AskToJoin takes ask to the link's server and stays connected until ctx ends.
 // onAnswer gets the answer on each new connection, on a goroutine that must not
 // be blocked: the server closes a connection whose answer has changed. After an

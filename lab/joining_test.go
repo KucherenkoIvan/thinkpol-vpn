@@ -69,9 +69,9 @@ func (s *m0Space) mustTpolAdmin(t *testing.T, args ...string) lab.Result {
 }
 
 // newLink is what the admin sends to one machine's owner.
-func (s *m0Space) newLink(t *testing.T, name string) string {
+func (s *m0Space) newLink(t *testing.T, name, via string) string {
 	t.Helper()
-	return strings.TrimSpace(s.mustTpolAdmin(t, "link", "new", name, "-via", lab.Server1).Stdout)
+	return strings.TrimSpace(s.mustTpolAdmin(t, "link", "new", name, "-via", via).Stdout)
 }
 
 // asks waits until the admin sees a machine that shows code.
@@ -90,11 +90,11 @@ func (s *m0Space) asks(t *testing.T, code string) string {
 
 var joinCode = regexp.MustCompile(`\b\d{3} \d{3}\b`)
 
-// shownCode is what the person at the machine reads out.
+// shownCode is what the person at the machine reads out. Two homes take a while to meet.
 func shownCode(t *testing.T, p *lab.Process) string {
 	t.Helper()
 	var code string
-	lab.Eventually(t, time.Minute, func() error {
+	lab.Eventually(t, 3*time.Minute, func() error {
 		if code = joinCode.FindString(p.Output()); code == "" {
 			return fmt.Errorf("no join code in %q", p.Output())
 		}
@@ -141,7 +141,7 @@ func TestAMachineJoinsByALink(t *testing.T) {
 			service := startUp(t, machine)
 			waitStatus(t, machine, problem("no_space"))
 
-			link := space.newLink(t, "ann")
+			link := space.newLink(t, "ann", lab.Server1)
 			window := machine.Start(t, "thinkpol", "join", link, "-name", "anns-laptop")
 			code := shownCode(t, window)
 			if list, host := space.asks(t, code), strings.TrimSpace(machine.MustExec(t, "hostname")); !strings.Contains(list, host+", linux/") || !strings.Contains(list, `"anns-laptop"`) {
@@ -199,7 +199,7 @@ func TestAMachineJoinsByALink(t *testing.T) {
 			ping(t, friend, own)
 			startUp(t, next)
 			waitStatus(t, next, problem("no_space"))
-			window = next.Start(t, "thinkpol", "join", space.newLink(t, "bob"))
+			window = next.Start(t, "thinkpol", "join", space.newLink(t, "bob", lab.Server1))
 			space.asks(t, shownCode(t, window))
 			space.mustTpolAdmin(t, "link", "decline", "bob")
 			ends(t, window, false, "Declined.")
@@ -277,7 +277,7 @@ func TestAMachineLeavesItsSpace(t *testing.T) {
 		serving = startUp(t, server)
 		startUp(t, admin)
 		waitStatusFor(t, admin, 90*time.Second, nil, tunnelRunning, linkUp)
-		window := machine.Start(t, "thinkpol", "join", space.newLink(t, "ann"))
+		window := machine.Start(t, "thinkpol", "join", space.newLink(t, "ann", lab.Server1))
 		code := shownCode(t, window)
 		space.asks(t, code)
 		space.mustTpolAdmin(t, append([]string{"link", "approve", "ann", "-name", "anns-laptop"}, strings.Fields(code)...)...)

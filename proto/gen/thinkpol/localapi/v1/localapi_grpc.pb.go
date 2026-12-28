@@ -179,8 +179,8 @@ type LocalServiceClient interface {
 	// "map_refused" for one that isn't the space's or is damaged,
 	// "map_not_newer" for an older one, or another of the same version.
 	HandInMap(ctx context.Context, in *HandInMapRequest, opts ...grpc.CallOption) (*HandInMapResponse, error)
-	// WatchServers asks servers, through the tunnel, which map they run and
-	// who waits to join there, and sends each server's answer when it first
+	// WatchServers asks servers, through the tunnel, or this node itself, which map
+	// they run and who waits to join there, and sends each server's answer when it first
 	// comes and whenever it changes, until the client goes away or the
 	// service stops. A server that doesn't answer sends nothing. For the
 	// admin app, on a device. FAILED_PRECONDITION "closed_off" on a node that runs closed off,
@@ -616,8 +616,8 @@ type LocalServiceServer interface {
 	// "map_refused" for one that isn't the space's or is damaged,
 	// "map_not_newer" for an older one, or another of the same version.
 	HandInMap(context.Context, *HandInMapRequest) (*HandInMapResponse, error)
-	// WatchServers asks servers, through the tunnel, which map they run and
-	// who waits to join there, and sends each server's answer when it first
+	// WatchServers asks servers, through the tunnel, or this node itself, which map
+	// they run and who waits to join there, and sends each server's answer when it first
 	// comes and whenever it changes, until the client goes away or the
 	// service stops. A server that doesn't answer sends nothing. For the
 	// admin app, on a device. FAILED_PRECONDITION "closed_off" on a node that runs closed off,

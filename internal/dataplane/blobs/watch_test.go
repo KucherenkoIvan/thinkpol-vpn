@@ -254,3 +254,41 @@ func TestAServerThatAnswersWronglyIsNotAskedOften(t *testing.T) {
 		})
 	}
 }
+
+// A node with a place hears who waits there of itself, and tells its peers, unless it lets
+// nobody in.
+func TestANodesOwnNews(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		tn, who := blobstest.New(), newWaiting()
+		m := newMapSpace(t).build(t, 5)
+		s := NewOnNet(Options{Limits: fast, Answers: []Answer{AnswerNews}}, Net{Listen: tn.Listen, Dial: tn.Dial})
+		plan := Plan{Map: m, Local: []netip.Addr{overlay(1)}, Listen: []netip.Addr{overlay(1)}, Waiting: who.list,
+			Peers: []Peer{{ID: netmap.NodeID{2}, Addrs: []netip.Addr{overlay(2)}}}}
+		ctx, cancel := context.WithCancel(context.Background())
+		var own []ServerNews
+		done := make(chan struct{}, 2)
+		go func() { s.WatchOwn(ctx, func(n ServerNews) { own = append(own, n) }); done <- struct{}{} }()
+		go func() { s.Run(ctx); done <- struct{}{} }()
+		defer func() { cancel(); <-done; <-done }()
+		bubble.Pass(time.Minute)
+		if len(own) > 0 {
+			t.Errorf("without a map it tells %+v", own)
+		}
+		plan.KeepsMap = true
+		s.Update(plan)
+		peer := watchServer(t, tn, 2)
+		bubble.Pass(time.Minute)
+		if len(peer.news) > 0 {
+			t.Errorf("a node that lets nobody in tells %+v", peer.news)
+		}
+		plan.KeepsMap = false
+		s.Update(plan)
+		bubble.Pass(watchWaitMax)
+		who.set(map[netmap.NodeID]SealedRequest{{7}: {1}})
+		bubble.Pass(watchWaitMax)
+		if want := (ServerNews{MapVersion: 5, Waiting: map[netmap.NodeID]SealedRequest{{7}: {1}}}); len(own) != 2 || !reflect.DeepEqual(own[1], want) ||
+			len(peer.news) == 0 || !reflect.DeepEqual(peer.news[len(peer.news)-1], want) {
+			t.Errorf("it hears %+v and a peer %+v, want at last %+v", own, peer.news, want)
+		}
+	})
+}
