@@ -430,7 +430,7 @@ func (r *Plane) openP2PLinks(ctx context.Context) {
 	if r.dp.P2P.changed() == nil {
 		return
 	}
-	r.dp.P2P.placeWays(func(ways []learned.Way) {
+	r.dp.P2P.layWays(func(ways []learned.Way) {
 		r.dp.Network.Learn(ctx, ways)
 		r.commands.FollowKillSwitch(ctx)
 	})

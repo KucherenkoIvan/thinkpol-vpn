@@ -149,6 +149,7 @@ func TestLinkNeedsEveryPart(t *testing.T) {
 		"no relay":            func(l *Link) { l.Outside.NostrRelays = nil },
 		"a relay without TLS": func(l *Link) { l.Outside.NostrRelays[0].URL = "ws://relay.example.net" },
 		"no secret":           func(l *Link) { l.Server.Credential = nil },
+		"a longer secret":     func(l *Link) { l.Server.Credential = make([]byte, 33) },
 		"over reality":        func(l *Link) { l.Server = realityLink(t).Server },
 	} {
 		l := p2pLink(t)

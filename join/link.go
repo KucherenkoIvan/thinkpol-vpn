@@ -25,7 +25,7 @@ const maxLink = 2048
 
 var ErrLink = errors.New("join: not a whole join link")
 
-// Link reserves a place in a space for one machine, on one server.
+// Link reserves a place in a space for one machine, on one server or home computer; Server is either.
 type Link struct {
 	// Server is how to reach the server. Its LinkMTU and Previous aren't in the
 	// text. Over p2p the credential is a WireGuard private key made for this place.
@@ -75,6 +75,9 @@ func checkDial(e netmap.Endpoint) error {
 		_, err := linksettings.ParseRealityDial(e.Address.String(), e.Credential, e.Settings)
 		return err
 	case linksettings.P2P:
+		if len(e.Credential) != len(netmap.WireGuardPrivateKey{}) {
+			return fmt.Errorf("a secret of %d bytes, not a WireGuard key", len(e.Credential))
+		}
 		_, err := linksettings.ParseP2PDial("", e.Credential, e.Settings)
 		return err
 	}

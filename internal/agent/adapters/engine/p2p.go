@@ -376,12 +376,12 @@ func (d *P2P) changed() <-chan struct{} {
 	return d.opened.changed
 }
 
-// placeWays has place put in place all that this node may send to outside the space, which
-// Allow waits for.
-func (d *P2P) placeWays(place func([]learned.Way)) {
+// layWays has lay prepare the ways to all that this node may send to outside the space,
+// which Allow waits for.
+func (d *P2P) layWays(lay func([]learned.Way)) {
 	ways, placed := d.opened.now()
 	defer placed()
-	place(append(d.outsideWays(), ways...))
+	lay(append(d.outsideWays(), ways...))
 }
 
 // outsideWays are to those outside the space.

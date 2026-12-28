@@ -25,6 +25,10 @@ A machine joins a space of home computers by a join link, exactly as it joins on
 - A space with STUN or Nostr off and no server: the admin app makes no link there and says which is missing.
 - Two networks that no `p2p` way opens between.
 - Telling somebody who opens the link after that why nobody answers.
+- A server's gate learning that a place is over: it knows the used link's secret until the place's end date, and the worker drops what comes by it (RR101).
+- A machine approved but not in yet whose link the admin moves to another node: it hears nothing more, and needs a new join link.
+- More than 32 places at one node, those of machines approved in the last 7 days among them: making the next link fails and says so.
+- Making a link or approving while a STUN server or Nostr relay has no address: the map goes out without it and doesn't say so; the next Publish has it again.
 
 ## Done when
 In the lab, two home computers behind different routers and no server get a third one by a link. A copy opened before Approve hears that the link was used; one opened after the machine is in gets no answer and doesn't disturb it, at a server too.
@@ -35,3 +39,4 @@ In the lab, two home computers behind different routers and no server get a thir
 - 2026-12-28 later → backlog: the owner decided for the one-time map and the join code, without waiting for TP-421
 - 2026-12-28 the file is out, the owner decided for the join link alone
 - 2026-12-28 backlog → in-progress — owner: claude, branch: tp-419-join-file
+- 2026-12-28 in-progress → review — reviewed by two, their findings answered. A copy of a used link gets no answer in the lab at home computers and at a server. Couldn't be checked: a phone and a real Mac (unit tests only), public STUN servers and Nostr relays

@@ -176,8 +176,8 @@ func (s *JoinServer) keepWays(ctx context.Context, ways *P2P, l join.Link, secti
 		return func() {}
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	place := func() { ways.placeWays(func(to []learned.Way) { s.Network.Learn(ctx, to) }) }
-	place()
+	lay := func() { ways.layWays(func(to []learned.Way) { s.Network.Learn(ctx, to) }) }
+	lay()
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -186,7 +186,7 @@ func (s *JoinServer) keepWays(ctx context.Context, ways *P2P, l join.Link, secti
 			case <-ctx.Done():
 				return
 			case <-ways.changed():
-				place()
+				lay()
 			}
 		}
 	}()
