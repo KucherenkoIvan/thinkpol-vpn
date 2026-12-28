@@ -618,7 +618,7 @@ func TestAWorkerGoneWithABatchInFlight(t *testing.T) {
 	detach := s.attach(space, w.sockets())
 	var out outgoing
 	for range 3 {
-		s.forward(&out, (*s.routes.Load())[space], 1, transport.NodeID{}, netip.MustParseAddrPort("192.0.2.1:1"), []byte("in flight"))
+		s.forward(&out, (*s.routes.Load())[space], 1, transport.Identity{}, netip.MustParseAddrPort("192.0.2.1:1"), []byte("in flight"))
 	}
 	detach()
 	s.flush(&out)
@@ -904,7 +904,8 @@ func TestReplyPeersPerLink(t *testing.T) {
 	addr := func(i int) netip.AddrPort {
 		return netip.AddrPortFrom(netip.AddrFrom4([4]byte{192, 0, 2, byte(i)}), uint16(1000+i))
 	}
-	quietLink, busyLink := transport.NodeID{1}, transport.NodeID{2}
+	// The busy one is the place that the quiet one's node came by.
+	quietLink, busyLink := transport.Identity{Node: transport.NodeID{1}}, transport.Identity{Node: transport.NodeID{1}, Place: true}
 	r.peers.remember(quietLink, keyOf(1, addr(0)), addr(0), at)
 	evicted := 0
 	for i := 1; i <= 100; i++ {

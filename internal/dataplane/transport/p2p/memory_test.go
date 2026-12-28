@@ -62,6 +62,32 @@ func apart(t *testing.T) (w *world, a, b *end, l transport.Listener, da, db *dis
 	return w, a, b, l, da, db
 }
 
+// Whoever has a join link shares its place's id with the machine that comes in there.
+func TestAPlaceIsNotRemembered(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		_, a, b, l := home(t)
+		_ = l.Close()
+		db := &disk{}
+		b.restart(db)
+		a.id.Place = true
+		l = pair(t, a, b)
+		la, err := a.dial(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		lb := carries(t, la, l, a.id)
+		_, _ = la.Close(), lb.Close()
+		synctest.Wait()
+		if bytes.Contains(db.Load(), []byte(a.id.Node.String())) {
+			t.Errorf("remembered: %s", db.Load())
+		}
+		if err := l.Close(); err != nil {
+			t.Error(err)
+		}
+		synctest.Wait()
+	})
+}
+
 func (e *end) listen(t *testing.T) transport.Listener {
 	t.Helper()
 	l, err := e.Listen(context.Background(), transport.ListenConfig{}, transport.Admission{Peers: e.peers})

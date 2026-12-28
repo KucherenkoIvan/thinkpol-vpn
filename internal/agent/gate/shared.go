@@ -364,13 +364,13 @@ func (s *shared) routeDatagram(pl *publicListener, d transport.Datagram, out *ou
 		r.counters.replayed.Add(1)
 	case verdict == transport.Routed:
 		pl.routed.Add(1)
-		s.forward(out, r, pl.ID, peer.Node, d.From.(*net.UDPAddr).AddrPort(), d.B)
+		s.forward(out, r, pl.ID, peer, d.From.(*net.UDPAddr).AddrPort(), d.B)
 		return true
 	}
 	return false
 }
 
-func (s *shared) forward(out *outgoing, r *route, listener uint32, node transport.NodeID, from netip.AddrPort, d []byte) {
+func (s *shared) forward(out *outgoing, r *route, listener uint32, peer transport.Identity, from netip.AddrPort, d []byte) {
 	if r.end.Load() == nil {
 		r.counters.noWorker.Add(1)
 		return
@@ -380,7 +380,7 @@ func (s *shared) forward(out *outgoing, r *route, listener uint32, node transpor
 	// process and may answer before flush returns. A failed hand-off still
 	// counts: the datagram was authenticated, fresh and not replayed, which is
 	// all the reply rule asks.
-	if r.peers.remember(node, key, from, s.now()) {
+	if r.peers.remember(peer, key, from, s.now()) {
 		r.counters.replyPeersEvicted.Add(1)
 	}
 	h := ipc.DatagramHeader{Listener: listener, Remote: key.addr}

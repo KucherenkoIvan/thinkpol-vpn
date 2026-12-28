@@ -727,9 +727,8 @@ type WatchServersResponse struct {
 	// whose place has ended, is gone from here; after the server restarts so is
 	// everyone, until each has asked again.
 	Waiting []*WaitingJoinRequest `protobuf:"bytes,3,rep,name=waiting,proto3" json:"waiting,omitempty"`
-	// What it recorded of itself since its earlier answer, oldest first: the newest is how
-	// it is, those before it what happened, back to some 15 minutes ago. Only the admin
-	// app's key opens them (telemetry.Open, with this server's id). Empty: nothing new.
+	// What it recorded of itself since its earlier answer, oldest first, at most some 15
+	// minutes back. Only the admin app's key opens them (telemetry.Open).
 	Records [][]byte `protobuf:"bytes,4,rep,name=records,proto3" json:"records,omitempty"`
 	// One made for this answer, with figures; only if asked for, and it isn't in records later.
 	Now           []byte `protobuf:"bytes,5,opt,name=now,proto3" json:"now,omitempty"`
@@ -6343,7 +6342,7 @@ type Neighbor struct {
 	Redials uint64 `protobuf:"varint,8,opt,name=redials,proto3" json:"redials,omitempty"`
 	// Not up, and nothing is wrong: neither end has anything to say.
 	Suspended bool `protobuf:"varint,11,opt,name=suspended,proto3" json:"suspended,omitempty"`
-	// When its latest link that was up closed; unset while up or suspended.
+	// Unset while up or suspended.
 	DownSince *timestamppb.Timestamp `protobuf:"bytes,12,opt,name=down_since,json=downSince,proto3" json:"down_since,omitempty"`
 	// Why a link to it, or a dial, last failed; it stays once another is up: "no_answer",
 	// "closed", "refused", "given_up" or "unreachable". Empty: none did.

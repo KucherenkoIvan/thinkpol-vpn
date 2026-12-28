@@ -32,8 +32,11 @@ func onlyP2P(l netmap.Link) bool {
 
 func ByP2P(in netmap.InboundLink) bool { return in.Transport == linksettings.P2P }
 
-// AnswersP2P: a neighbor dials this node over p2p.
-func AnswersP2P(s netmap.Section) bool { return slices.ContainsFunc(s.Inbound, ByP2P) }
+// AnswersP2P: a neighbor dials this node over p2p, or a machine that asks to join.
+func AnswersP2P(s netmap.Section) bool {
+	return slices.ContainsFunc(s.Inbound, ByP2P) ||
+		s.Node.Ingress && slices.ContainsFunc(s.Places, func(p netmap.Place) bool { return p.Transport == linksettings.P2P })
+}
 
 // OutsideOf is who outside the space this node may turn to: nobody without a p2p
 // link, and nobody at an address that a link dials by the egress interface, where all

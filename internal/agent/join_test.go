@@ -91,8 +91,7 @@ func (s *joinSpace) text() string {
 	return text
 }
 
-// publish signs the next map, with r's machine at the place, or without r the place
-// itself, and gives it to the server if it runs.
+// publish signs the next map, with the place, and beside it r's machine if r is set, and gives it to the server if it runs.
 func (s *joinSpace) publish(r *join.Request) {
 	s.t.Helper()
 	s.version++
@@ -105,7 +104,9 @@ func (s *joinSpace) publish(r *join.Request) {
 		fresh := []byte("the link secret of its very own!")
 		a.Peers[0].WireGuardKey = r.WireGuardKey
 		a.Inbound[0].Transport, a.Inbound[0].Credential = linksettings.UDP, fresh
-		a.Inbound[0].Previous = &netmap.PreviousCredential{Credential: s.secret, Until: time.Now().Add(7 * 24 * time.Hour).Truncate(time.Second)}
+		place := s.place
+		place.Until = time.Now().Add(7 * 24 * time.Hour).Truncate(time.Second)
+		a.Places = []netmap.Place{place}
 		b.Links[0].Endpoints[0].Transport, b.Links[0].Endpoints[0].Credential = linksettings.UDP, fresh
 		to = append(to, netmap.Recipient{Key: r.MapKey, Section: b})
 	}

@@ -101,11 +101,16 @@ func TestADeviceListensOnlyForP2PLinks(t *testing.T) {
 		b.run(t, dp)
 		b.applied(t, 1)
 		b4, b6 := overlay(2)
-		for version, want := range [][]netip.AddrPort{1: {}, 2: {netip.AddrPortFrom(b4, blobs.Port), netip.AddrPortFrom(b6, blobs.Port)}, 3: {}} {
+		on := []netip.AddrPort{netip.AddrPortFrom(b4, blobs.Port), netip.AddrPortFrom(b6, blobs.Port)}
+		for version, want := range [][]netip.AddrPort{1: {}, 2: on, 3: {}, 4: on} {
 			if version > 1 {
 				b.maps <- s.buildEditing(t, uint64(version), s.b, func(sec *netmap.Section) {
-					if version == 2 {
+					switch version {
+					case 2:
 						sec.Inbound = []netmap.InboundLink{{Peer: s.a.ID, WithoutIngress: true, Transport: p2p.Name, Credential: s.secret}}
+					case 4:
+						sec.Node.Ingress = true
+						sec.Places = []netmap.Place{{Node: netmap.NodeID{9}, Transport: p2p.Name, Credential: s.secret, Until: time.Now().Add(time.Hour)}}
 					}
 				})
 			}

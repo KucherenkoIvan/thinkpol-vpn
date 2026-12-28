@@ -27,7 +27,7 @@ type NostrRelay struct {
 // maxOutside is of each.
 const maxOutside = 16
 
-func (o Outside) validate() error {
+func (o Outside) Validate() error {
 	if len(o.STUN) > maxOutside || len(o.NostrRelays) > maxOutside {
 		return fmt.Errorf("%d STUN servers and %d Nostr relays, at most %d of each", len(o.STUN), len(o.NostrRelays), maxOutside)
 	}

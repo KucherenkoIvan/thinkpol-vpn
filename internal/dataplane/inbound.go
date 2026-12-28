@@ -95,7 +95,8 @@ func peerLink(in netmap.InboundLink, reg *transport.Registry, space transport.Sp
 
 // AcceptedInbound is the one source of every inbound table: the engine serves
 // it, and a server's gate authenticates against
-// each space's, so the two can't disagree.
+// each space's, so the two can't disagree, but on a place that is over: what comes by its
+// secret still passes the gate, and the engine drops it.
 func AcceptedInbound(s netmap.Section, reg *transport.Registry, space transport.SpaceID) (InboundConfig, LinkBudgets) {
 	in := InboundFrom(s, reg, space)
 	b := newLinkBudgets(reg)

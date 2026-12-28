@@ -114,6 +114,12 @@ func (s *Service) news(have newsHeld) (news ServerNews, planned, waiting, record
 	return n, s.askAgain, waiting, s.records.changed
 }
 
+func (s *Service) keepsNews() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.plan.KeepsNews
+}
+
 // questions are the open ones' connections, by peer, oldest first.
 type questions map[string][]net.Conn
 
@@ -142,6 +148,10 @@ func (s *Service) closeQuestion(key string, c net.Conn) {
 // for now is answered at once.
 func (s *Service) serveWatch(ctx context.Context, asked *question, now func() []byte) {
 	asked.release() // it may stay open for days
+	if s.keepsNews() {
+		_, _ = asked.conn.Write([]byte{byte(statusBadRequest)})
+		return
+	}
 	c, remote, key, q := asked.conn, asked.remote, asked.peer, decodeWatchRequest(asked.head)
 	s.openQuestion(key, c)
 	defer s.closeQuestion(key, c)
@@ -171,6 +181,25 @@ func (s *Service) serveWatch(ctx context.Context, asked *question, now func() []
 		select {
 		case <-ctx.Done():
 			return
+		case <-planned:
+		case <-waiting:
+		case <-records:
+		}
+	}
+}
+
+// WatchOwn calls got with this node's own news as WatchServer does with a server's,
+// while it runs a map.
+func (s *Service) WatchOwn(ctx context.Context, got func(ServerNews)) {
+	var have newsHeld
+	for ctx.Err() == nil {
+		news, planned, waiting, records := s.news(have)
+		if held := news.held(have); news.MapVersion > 0 && held != have {
+			have = held
+			got(news)
+		}
+		select {
+		case <-ctx.Done():
 		case <-planned:
 		case <-waiting:
 		case <-records:

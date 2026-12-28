@@ -140,8 +140,8 @@ service LocalService {
   // "map_refused" for one that isn't the space's or is damaged,
   // "map_not_newer" for an older one, or another of the same version.
   rpc HandInMap(HandInMapRequest) returns (HandInMapResponse);
-  // WatchServers asks servers, through the tunnel, which map they run and
-  // who waits to join there, and sends each server's answer when it first
+  // WatchServers asks servers, through the tunnel, or this node itself, which map
+  // they run and who waits to join there, and sends each server's answer when it first
   // comes and whenever it changes, until the client goes away or the
   // service stops. A server that doesn't answer sends nothing. For the
   // admin app, on a device. FAILED_PRECONDITION "closed_off" on a node that runs closed off,
@@ -222,9 +222,8 @@ message WatchServersResponse {
   // whose place has ended, is gone from here; after the server restarts so is
   // everyone, until each has asked again.
   repeated WaitingJoinRequest waiting = 3;
-  // What it recorded of itself since its earlier answer, oldest first: the newest is how
-  // it is, those before it what happened, back to some 15 minutes ago. Only the admin
-  // app's key opens them (telemetry.Open, with this server's id). Empty: nothing new.
+  // What it recorded of itself since its earlier answer, oldest first, at most some 15
+  // minutes back. Only the admin app's key opens them (telemetry.Open).
   repeated bytes records = 4;
   // One made for this answer, with figures; only if asked for, and it isn't in records later.
   bytes now = 5;
@@ -1129,7 +1128,7 @@ message Neighbor {
   reserved "redials_moved", "redials_kept";
   // Not up, and nothing is wrong: neither end has anything to say.
   bool suspended = 11;
-  // When its latest link that was up closed; unset while up or suspended.
+  // Unset while up or suspended.
   google.protobuf.Timestamp down_since = 12;
   // Why a link to it, or a dial, last failed; it stays once another is up: "no_answer",
   // "closed", "refused", "given_up" or "unreachable". Empty: none did.

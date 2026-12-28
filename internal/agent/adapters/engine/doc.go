@@ -31,6 +31,12 @@
 // place: none listens there. A server, and a device with ingress on, listens there while a
 // peer that may open a p2p link to it is missing (p2pPlan.missing), and a minute longer.
 //
+// A place in the map of a node with ingress on is a peer to p2p as well, while the engine
+// has it open ([dataplane.Engine.OpenPlaces]): both ends know it by the join link's
+// secret, whose WireGuard key names and seals its notes, and the link opens with that
+// secret, so all it leads to is the place. [JoinServer] is the asking end. For the first
+// map it asks again, with the machine's own keys.
+//
 // A p2p link's socket may send to the addresses of the device's own networks too, since two in
 // one house meet there, but not to the device itself or a broadcast address
 // (RESIDUAL-RISKS.md RR105). A server refuses its own networks' addresses.

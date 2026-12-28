@@ -87,10 +87,11 @@ func (Outcome) EnumDescriptor() ([]byte, []int) {
 }
 
 // Link is what thinkpol://join/ carries, in base64url without padding. Every
-// field but shaping is required.
+// field but shaping is required, the address or what stands in for it.
 type Link struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The server's address and port, as netip.AddrPort marshals them.
+	// The server's address and port, as netip.AddrPort marshals them. Empty over p2p:
+	// the two ends find each other by the last three fields.
 	Address []byte `protobuf:"bytes,1,opt,name=address,proto3" json:"address,omitempty"`
 	// How to dial it, as an Endpoint of the map has it.
 	Transport string `protobuf:"bytes,2,opt,name=transport,proto3" json:"transport,omitempty"`
@@ -104,7 +105,13 @@ type Link struct {
 	// The admin app's X25519 key, which the join request is sealed to.
 	AdminPublicKey []byte `protobuf:"bytes,8,opt,name=admin_public_key,json=adminPublicKey,proto3" json:"admin_public_key,omitempty"`
 	// Unix seconds.
-	Until         int64 `protobuf:"varint,9,opt,name=until,proto3" json:"until,omitempty"`
+	Until int64 `protobuf:"varint,9,opt,name=until,proto3" json:"until,omitempty"`
+	// The server's WireGuard key. With the credential, a WireGuard private key then, it
+	// makes the keys of the notes the two leave for each other.
+	ServerWireguardPublicKey []byte `protobuf:"bytes,10,opt,name=server_wireguard_public_key,json=serverWireguardPublicKey,proto3" json:"server_wireguard_public_key,omitempty"`
+	// As the space's map has them; addresses as netip.AddrPort marshals them.
+	StunServers   [][]byte      `protobuf:"bytes,11,rep,name=stun_servers,json=stunServers,proto3" json:"stun_servers,omitempty"`
+	NostrRelays   []*NostrRelay `protobuf:"bytes,12,rep,name=nostr_relays,json=nostrRelays,proto3" json:"nostr_relays,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -202,6 +209,79 @@ func (x *Link) GetUntil() int64 {
 	return 0
 }
 
+func (x *Link) GetServerWireguardPublicKey() []byte {
+	if x != nil {
+		return x.ServerWireguardPublicKey
+	}
+	return nil
+}
+
+func (x *Link) GetStunServers() [][]byte {
+	if x != nil {
+		return x.StunServers
+	}
+	return nil
+}
+
+func (x *Link) GetNostrRelays() []*NostrRelay {
+	if x != nil {
+		return x.NostrRelays
+	}
+	return nil
+}
+
+type NostrRelay struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Url           string                 `protobuf:"bytes,1,opt,name=url,proto3" json:"url,omitempty"`
+	Address       []byte                 `protobuf:"bytes,2,opt,name=address,proto3" json:"address,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *NostrRelay) Reset() {
+	*x = NostrRelay{}
+	mi := &file_thinkpol_join_v1_join_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *NostrRelay) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*NostrRelay) ProtoMessage() {}
+
+func (x *NostrRelay) ProtoReflect() protoreflect.Message {
+	mi := &file_thinkpol_join_v1_join_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use NostrRelay.ProtoReflect.Descriptor instead.
+func (*NostrRelay) Descriptor() ([]byte, []int) {
+	return file_thinkpol_join_v1_join_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *NostrRelay) GetUrl() string {
+	if x != nil {
+		return x.Url
+	}
+	return ""
+}
+
+func (x *NostrRelay) GetAddress() []byte {
+	if x != nil {
+		return x.Address
+	}
+	return nil
+}
+
 // Request is a join request, padded and sealed to the admin app (an anonymous NaCl box). The
 // strings are the machine's own words.
 type Request struct {
@@ -225,7 +305,7 @@ type Request struct {
 
 func (x *Request) Reset() {
 	*x = Request{}
-	mi := &file_thinkpol_join_v1_join_proto_msgTypes[1]
+	mi := &file_thinkpol_join_v1_join_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -237,7 +317,7 @@ func (x *Request) String() string {
 func (*Request) ProtoMessage() {}
 
 func (x *Request) ProtoReflect() protoreflect.Message {
-	mi := &file_thinkpol_join_v1_join_proto_msgTypes[1]
+	mi := &file_thinkpol_join_v1_join_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -250,7 +330,7 @@ func (x *Request) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Request.ProtoReflect.Descriptor instead.
 func (*Request) Descriptor() ([]byte, []int) {
-	return file_thinkpol_join_v1_join_proto_rawDescGZIP(), []int{1}
+	return file_thinkpol_join_v1_join_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *Request) GetWireguardPublicKey() []byte {
@@ -321,7 +401,7 @@ type Answer struct {
 
 func (x *Answer) Reset() {
 	*x = Answer{}
-	mi := &file_thinkpol_join_v1_join_proto_msgTypes[2]
+	mi := &file_thinkpol_join_v1_join_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -333,7 +413,7 @@ func (x *Answer) String() string {
 func (*Answer) ProtoMessage() {}
 
 func (x *Answer) ProtoReflect() protoreflect.Message {
-	mi := &file_thinkpol_join_v1_join_proto_msgTypes[2]
+	mi := &file_thinkpol_join_v1_join_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -346,7 +426,7 @@ func (x *Answer) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Answer.ProtoReflect.Descriptor instead.
 func (*Answer) Descriptor() ([]byte, []int) {
-	return file_thinkpol_join_v1_join_proto_rawDescGZIP(), []int{2}
+	return file_thinkpol_join_v1_join_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *Answer) GetOutcome() Outcome {
@@ -364,7 +444,7 @@ func (x *Answer) GetApproval() *Approval {
 }
 
 // Approval is what the machine needs to open the tunnel to the server, through
-// which it fetches its first map. The link's secret still connects it.
+// which it fetches its first map.
 type Approval struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The machine's own id, and its overlay addresses with their networks'
@@ -377,13 +457,16 @@ type Approval struct {
 	Server                   []byte   `protobuf:"bytes,4,opt,name=server,proto3" json:"server,omitempty"`
 	ServerWireguardPublicKey []byte   `protobuf:"bytes,5,opt,name=server_wireguard_public_key,json=serverWireguardPublicKey,proto3" json:"server_wireguard_public_key,omitempty"`
 	ServerAddresses          [][]byte `protobuf:"bytes,6,rep,name=server_addresses,json=serverAddresses,proto3" json:"server_addresses,omitempty"`
-	unknownFields            protoimpl.UnknownFields
-	sizeCache                protoimpl.SizeCache
+	// The secret that connects the machine from now on, over the link's transport,
+	// sealed to its WireGuard key (an anonymous NaCl box).
+	SealedCredential []byte `protobuf:"bytes,7,opt,name=sealed_credential,json=sealedCredential,proto3" json:"sealed_credential,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *Approval) Reset() {
 	*x = Approval{}
-	mi := &file_thinkpol_join_v1_join_proto_msgTypes[3]
+	mi := &file_thinkpol_join_v1_join_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -395,7 +478,7 @@ func (x *Approval) String() string {
 func (*Approval) ProtoMessage() {}
 
 func (x *Approval) ProtoReflect() protoreflect.Message {
-	mi := &file_thinkpol_join_v1_join_proto_msgTypes[3]
+	mi := &file_thinkpol_join_v1_join_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -408,7 +491,7 @@ func (x *Approval) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Approval.ProtoReflect.Descriptor instead.
 func (*Approval) Descriptor() ([]byte, []int) {
-	return file_thinkpol_join_v1_join_proto_rawDescGZIP(), []int{3}
+	return file_thinkpol_join_v1_join_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *Approval) GetNode() []byte {
@@ -453,11 +536,18 @@ func (x *Approval) GetServerAddresses() [][]byte {
 	return nil
 }
 
+func (x *Approval) GetSealedCredential() []byte {
+	if x != nil {
+		return x.SealedCredential
+	}
+	return nil
+}
+
 var File_thinkpol_join_v1_join_proto protoreflect.FileDescriptor
 
 const file_thinkpol_join_v1_join_proto_rawDesc = "" +
 	"\n" +
-	"\x1bthinkpol/join/v1/join.proto\x12\x10thinkpol.join.v1\"\x9d\x02\n" +
+	"\x1bthinkpol/join/v1/join.proto\x12\x10thinkpol.join.v1\"\xc0\x03\n" +
 	"\x04Link\x12\x18\n" +
 	"\aaddress\x18\x01 \x01(\fR\aaddress\x12\x1c\n" +
 	"\ttransport\x18\x02 \x01(\tR\ttransport\x12\x1e\n" +
@@ -469,7 +559,15 @@ const file_thinkpol_join_v1_join_proto_rawDesc = "" +
 	"\bspace_id\x18\x06 \x01(\fR\aspaceId\x12,\n" +
 	"\x12signing_public_key\x18\a \x01(\fR\x10signingPublicKey\x12(\n" +
 	"\x10admin_public_key\x18\b \x01(\fR\x0eadminPublicKey\x12\x14\n" +
-	"\x05until\x18\t \x01(\x03R\x05until\"\xe5\x01\n" +
+	"\x05until\x18\t \x01(\x03R\x05until\x12=\n" +
+	"\x1bserver_wireguard_public_key\x18\n" +
+	" \x01(\fR\x18serverWireguardPublicKey\x12!\n" +
+	"\fstun_servers\x18\v \x03(\fR\vstunServers\x12?\n" +
+	"\fnostr_relays\x18\f \x03(\v2\x1c.thinkpol.join.v1.NostrRelayR\vnostrRelays\"8\n" +
+	"\n" +
+	"NostrRelay\x12\x10\n" +
+	"\x03url\x18\x01 \x01(\tR\x03url\x12\x18\n" +
+	"\aaddress\x18\x02 \x01(\fR\aaddress\"\xe5\x01\n" +
 	"\aRequest\x120\n" +
 	"\x14wireguard_public_key\x18\x01 \x01(\fR\x12wireguardPublicKey\x12$\n" +
 	"\x0emap_public_key\x18\x02 \x01(\fR\fmapPublicKey\x12\x12\n" +
@@ -481,7 +579,7 @@ const file_thinkpol_join_v1_join_proto_rawDesc = "" +
 	"\x06tunnel\x18\b \x01(\bR\x06tunnel\"u\n" +
 	"\x06Answer\x123\n" +
 	"\aoutcome\x18\x01 \x01(\x0e2\x19.thinkpol.join.v1.OutcomeR\aoutcome\x126\n" +
-	"\bapproval\x18\x02 \x01(\v2\x1a.thinkpol.join.v1.ApprovalR\bapproval\"\xde\x01\n" +
+	"\bapproval\x18\x02 \x01(\v2\x1a.thinkpol.join.v1.ApprovalR\bapproval\"\x8b\x02\n" +
 	"\bApproval\x12\x12\n" +
 	"\x04node\x18\x01 \x01(\fR\x04node\x12\x1d\n" +
 	"\n" +
@@ -490,7 +588,8 @@ const file_thinkpol_join_v1_join_proto_rawDesc = "" +
 	"address_v6\x18\x03 \x01(\fR\taddressV6\x12\x16\n" +
 	"\x06server\x18\x04 \x01(\fR\x06server\x12=\n" +
 	"\x1bserver_wireguard_public_key\x18\x05 \x01(\fR\x18serverWireguardPublicKey\x12)\n" +
-	"\x10server_addresses\x18\x06 \x03(\fR\x0fserverAddresses*\x85\x01\n" +
+	"\x10server_addresses\x18\x06 \x03(\fR\x0fserverAddresses\x12+\n" +
+	"\x11sealed_credential\x18\a \x01(\fR\x10sealedCredential*\x85\x01\n" +
 	"\aOutcome\x12\x17\n" +
 	"\x13OUTCOME_UNSPECIFIED\x10\x00\x12\x10\n" +
 	"\fOUTCOME_KEPT\x10\x01\x12\x10\n" +
@@ -513,22 +612,24 @@ func file_thinkpol_join_v1_join_proto_rawDescGZIP() []byte {
 }
 
 var file_thinkpol_join_v1_join_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_thinkpol_join_v1_join_proto_msgTypes = make([]protoimpl.MessageInfo, 4)
+var file_thinkpol_join_v1_join_proto_msgTypes = make([]protoimpl.MessageInfo, 5)
 var file_thinkpol_join_v1_join_proto_goTypes = []any{
-	(Outcome)(0),     // 0: thinkpol.join.v1.Outcome
-	(*Link)(nil),     // 1: thinkpol.join.v1.Link
-	(*Request)(nil),  // 2: thinkpol.join.v1.Request
-	(*Answer)(nil),   // 3: thinkpol.join.v1.Answer
-	(*Approval)(nil), // 4: thinkpol.join.v1.Approval
+	(Outcome)(0),       // 0: thinkpol.join.v1.Outcome
+	(*Link)(nil),       // 1: thinkpol.join.v1.Link
+	(*NostrRelay)(nil), // 2: thinkpol.join.v1.NostrRelay
+	(*Request)(nil),    // 3: thinkpol.join.v1.Request
+	(*Answer)(nil),     // 4: thinkpol.join.v1.Answer
+	(*Approval)(nil),   // 5: thinkpol.join.v1.Approval
 }
 var file_thinkpol_join_v1_join_proto_depIdxs = []int32{
-	0, // 0: thinkpol.join.v1.Answer.outcome:type_name -> thinkpol.join.v1.Outcome
-	4, // 1: thinkpol.join.v1.Answer.approval:type_name -> thinkpol.join.v1.Approval
-	2, // [2:2] is the sub-list for method output_type
-	2, // [2:2] is the sub-list for method input_type
-	2, // [2:2] is the sub-list for extension type_name
-	2, // [2:2] is the sub-list for extension extendee
-	0, // [0:2] is the sub-list for field type_name
+	2, // 0: thinkpol.join.v1.Link.nostr_relays:type_name -> thinkpol.join.v1.NostrRelay
+	0, // 1: thinkpol.join.v1.Answer.outcome:type_name -> thinkpol.join.v1.Outcome
+	5, // 2: thinkpol.join.v1.Answer.approval:type_name -> thinkpol.join.v1.Approval
+	3, // [3:3] is the sub-list for method output_type
+	3, // [3:3] is the sub-list for method input_type
+	3, // [3:3] is the sub-list for extension type_name
+	3, // [3:3] is the sub-list for extension extendee
+	0, // [0:3] is the sub-list for field type_name
 }
 
 func init() { file_thinkpol_join_v1_join_proto_init() }
@@ -542,7 +643,7 @@ func file_thinkpol_join_v1_join_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_thinkpol_join_v1_join_proto_rawDesc), len(file_thinkpol_join_v1_join_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   4,
+			NumMessages:   5,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

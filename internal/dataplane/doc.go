@@ -42,10 +42,15 @@
 // takes nothing but a join request from it (package path, "Machines that ask to join");
 // the engine keeps the first request at each place in memory ([Engine.Waiting]) and
 // answers from the section alone: by the place, or, when a map has made the place's
-// id a peer, by whether the peer has the asking machine's key. A map that changes a
-// place's answer makes the engine close the machine's connection, and the machine
-// asks again. This does it even when the map takes the old secret away too: the
-// machine then hears nothing any more, as the holder of any removed secret.
+// id a peer too, by whether the peer has the asking machine's key. That answer has
+// the peer's own secret for the same transport, sealed to its key: who has the
+// link can read what passes at the place. A map that changes a place's answer
+// makes the engine close the machine's connection, and the machine asks again.
+//
+// The place is over once the peer tells the version of a map it runs, which the
+// engine that only fetches the first map doesn't. The engine then answers nobody there and
+// drops the place's secret ([Engine.DropExpired]). It remembers so in memory: after a
+// restart the place counts until the peer's next probe.
 //
 // [AskToJoin] is the machine's end; package jointest has a server for its tests.
 //

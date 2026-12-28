@@ -14,9 +14,9 @@ const (
 	// somebody else before the link counts as dead.
 	refusedInARow = 3
 	// afterEnd is how long past the link's end a machine that was off may still
-	// find that it was approved: the link's secret works for this long after an
-	// approval. One that was waiting all along would have heard of it, but for
-	// a connection lost just then (waitingAfterEnd).
+	// find that it was approved: its place stays for this long after an
+	// approval. One that was waiting all along would have heard of it, but for a
+	// connection lost just then (waitingAfterEnd).
 	afterEnd        = 7 * 24 * time.Hour
 	waitingAfterEnd = 10 * time.Minute
 

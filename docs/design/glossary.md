@@ -88,7 +88,7 @@ A new business word enters this page in the commit that brings it into the code.
 | **Rejected** | parts of a map a node doesn't run, because its own `config.json` doesn't allow them or it can't use them | left out, declined |
 | **Removed** | the newest map has no section for this node | left |
 | **Leave** | take this machine out of its space, by its member: its keys, the map and their choices are removed | quit, disconnect, removed |
-| **Place** | the seat an invite keeps in the map until a machine takes it | a position on the canvas |
+| **Place** | the seat an invite keeps in the map until its machine has come in, or its end date | a position on the canvas |
 | **Recovery key** | the space's second key, which its admin saves or prints once and the admin app doesn't keep. It is for the day the signing key is lost or stolen | |
 | **Recovery record** | what the recovery key signs: from this key epoch on, the signing key is that one | |
 | **Key epoch** | which signing key of the space, 0 for the first | |

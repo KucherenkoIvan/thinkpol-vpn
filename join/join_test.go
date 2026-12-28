@@ -55,8 +55,27 @@ func udpLink() Link {
 	return l
 }
 
+// p2pLink leads to a home computer, by three STUN servers and five relays.
+func p2pLink(t testing.TB) Link {
+	l := udpLink()
+	l.Server = netmap.Endpoint{
+		Transport: linksettings.P2P, Credential: testKey,
+		Settings: linksettings.P2PSettings(netip.MustParseAddr("100.100.0.1")),
+	}
+	l.ServerKey = netmap.WireGuardKey(testKey)
+	for i := range byte(3) {
+		l.Outside.STUN = append(l.Outside.STUN, netip.AddrPortFrom(netip.AddrFrom4([4]byte{192, 0, 2, i}), 3478))
+	}
+	for i := range byte(5) {
+		l.Outside.NostrRelays = append(l.Outside.NostrRelays, netmap.NostrRelay{
+			URL: "wss://relay" + string('a'+rune(i)) + ".example.net", Address: netip.AddrPortFrom(netip.AddrFrom4([4]byte{198, 51, 100, i}), 443),
+		})
+	}
+	return l
+}
+
 func TestLinkRoundTrip(t *testing.T) {
-	for _, want := range []Link{realityLink(t), udpLink()} {
+	for _, want := range []Link{realityLink(t), udpLink(), p2pLink(t)} {
 		text, err := want.Encode()
 		if err != nil {
 			t.Fatal(err)
@@ -68,7 +87,8 @@ func TestLinkRoundTrip(t *testing.T) {
 			if err != nil {
 				t.Fatalf("%q: %v", in, err)
 			}
-			if again, err := got.Encode(); err != nil || again != text || !got.Until.Equal(want.Until) || got.Server.Address != want.Server.Address {
+			if again, err := got.Encode(); err != nil || again != text || !got.Until.Equal(want.Until) || got.Server.Address != want.Server.Address ||
+				got.ServerKey != want.ServerKey || !reflect.DeepEqual(got.Outside, want.Outside) {
 				t.Errorf("got %+v (%v), want %+v", got, err, want)
 			}
 		}
@@ -76,6 +96,9 @@ func TestLinkRoundTrip(t *testing.T) {
 	// what the design promises: fits a message, and a QR code
 	if text, _ := realityLink(t).Encode(); len(text) > 300 {
 		t.Errorf("a reality link has %d characters", len(text))
+	}
+	if text, _ := p2pLink(t).Encode(); len(text) > 600 {
+		t.Errorf("a link to a home computer has %d characters", len(text))
 	}
 }
 
@@ -117,6 +140,22 @@ func TestLinkNeedsEveryPart(t *testing.T) {
 		change(&l)
 		if _, err := l.Encode(); !errors.Is(err, ErrLink) {
 			t.Errorf("%s: %v", name, err)
+		}
+	}
+	for name, change := range map[string]func(*Link){
+		"an address":          func(l *Link) { l.Server.Address = netip.MustParseAddrPort("192.0.2.1:443") },
+		"no server key":       func(l *Link) { l.ServerKey = netmap.WireGuardKey{} },
+		"no STUN server":      func(l *Link) { l.Outside.STUN = nil },
+		"no relay":            func(l *Link) { l.Outside.NostrRelays = nil },
+		"a relay without TLS": func(l *Link) { l.Outside.NostrRelays[0].URL = "ws://relay.example.net" },
+		"no secret":           func(l *Link) { l.Server.Credential = nil },
+		"a longer secret":     func(l *Link) { l.Server.Credential = make([]byte, 33) },
+		"over reality":        func(l *Link) { l.Server = realityLink(t).Server },
+	} {
+		l := p2pLink(t)
+		change(&l)
+		if _, err := l.Encode(); !errors.Is(err, ErrLink) {
+			t.Errorf("to a home computer, %s: %v", name, err)
 		}
 	}
 	// a reader checks for itself
@@ -323,6 +362,30 @@ func TestAskAndAnswerRoundTrip(t *testing.T) {
 	}
 }
 
+func TestApprovalKeepsTheMachinesSecret(t *testing.T) {
+	machine, other := netmap.GenerateWireGuardKey(), netmap.GenerateWireGuardKey()
+	secret := bytes.Repeat([]byte{5}, 32)
+	a := testApproval()
+	var err error
+	if a.SealedCredential, err = SealCredential(machine.Public(), secret); err != nil {
+		t.Fatal(err)
+	}
+	b, err := Answer{Approved, a}.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := DecodeAnswer(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c, err := got.Approval.Credential(machine); err != nil || !bytes.Equal(c, secret) {
+		t.Errorf("the machine reads %x, %v", c, err)
+	}
+	if c, err := got.Approval.Credential(other); err == nil {
+		t.Errorf("another machine reads %x", c)
+	}
+}
+
 func TestAskAndAnswerRefusals(t *testing.T) {
 	for _, n := range []int{0, AskSize - 1, AskSize + 1} {
 		if _, err := DecodeAsk(make([]byte, n)); err == nil {
@@ -365,7 +428,7 @@ func TestAskAndAnswerRefusals(t *testing.T) {
 }
 
 func FuzzParseLink(f *testing.F) {
-	for _, l := range []Link{realityLink(f), udpLink()} {
+	for _, l := range []Link{realityLink(f), udpLink(), p2pLink(f)} {
 		text, err := l.Encode()
 		if err != nil {
 			f.Fatal(err)

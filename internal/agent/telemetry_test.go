@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"net/netip"
 	"slices"
 	"testing"
 	"testing/synctest"
@@ -346,6 +347,48 @@ func TestTheAppHearsOfAServersLinks(t *testing.T) {
 		}
 		if i := slices.Index(states, telemetry.Down); i < 0 || !slices.Contains(states[:i], telemetry.Up) || states[len(states)-1] != telemetry.Up {
 			t.Errorf("the app hears of %v, want up, down and up", states)
+		}
+	})
+}
+
+// A device that lets nobody in keeps the map to itself, but tells the app how it is.
+func TestADeviceWithoutIngressTellsTheApp(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := newTestSpace(t)
+		app := netmap.GenerateNodeKey()
+		_, reg := memoryRegistry(t)
+		tn := blobstest.New()
+		b := startDevice(t, s, reg, true, deviceOpt{prepare: func(_ *Config, plat *Platform) {
+			plat.BlobNet = blobs.Net{Listen: tn.Listen, Dial: tn.Dial}
+		}})
+		b.applied(t, 1)
+		b.maps <- s.buildEditing(t, 2, s.b, func(sec *netmap.Section) {
+			sec.Node.Relay, sec.TelemetryKey = true, app.Public()
+		})
+		b.applied(t, 2)
+
+		inA, inB := s.sections()
+		asker := blobs.NewOnNet(blobs.Options{}, blobs.Net{Listen: tn.Listen, Dial: tn.Dial})
+		asker.Update(blobs.Plan{Local: []netip.Addr{inA.Node.IPv4}, Peers: []blobs.Peer{{ID: s.b.ID, Addrs: []netip.Addr{inB.Node.IPv4}}}})
+		var records int
+		ctx, cancel := context.WithCancel(context.Background())
+		ended := make(chan struct{})
+		go func() {
+			defer close(ended)
+			asker.WatchServer(ctx, s.b.ID, false, func(n blobs.ServerNews) {
+				for _, sealed := range n.Records {
+					if _, err := telemetry.Open(app, s.b.ID, sealed); err != nil {
+						t.Error(err)
+					}
+					records++
+				}
+			})
+		}()
+		bubble.Pass(5 * time.Minute)
+		cancel()
+		<-ended
+		if records == 0 {
+			t.Error("the app hears nothing of it")
 		}
 	})
 }
