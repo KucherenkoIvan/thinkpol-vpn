@@ -9,6 +9,7 @@ import (
 	"maps"
 	"net/netip"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -24,6 +25,16 @@ const KeepEnv = "THINKPOL_LAB_KEEP"
 // router. A packet from one network to another crosses two: 20 ms and 1%
 // of the packets lost in a round trip, 20 Mbit/s.
 const badLink = "delay 5ms loss 0.25% rate 20mbit"
+
+// LongTests are ./lab's that take longest and wait for most of it: over 100 s, or over 60 s
+// in subtests, which go test starts after every other test. In a full run they all begin
+// at once, beside the others.
+const LongTests = "^(TestAChainSwitchesUnderATransfer|TestAHomeComputerRelays|TestAMachineIsSetUpOverSSH|TestAMachineJoinsByALink|" +
+	"TestANewMapSpreadsByItself|TestAP2PLink.*|TestAQuietDeviceHasNoLink|TestASaturatedCleanUplinkDoesNotRedial|" +
+	"TestAServersLinkLeavesByTheEgressInterface|TestASpaceIsRestoredFromABackup|TestIdleLinksProbeWithinTheirRange|TestLinksStayUpAtProductionTimings|" +
+	"TestMembersLeaveByTheEgressInterface|TestTwoHomeRelaysFindAThirdNode)$"
+
+var longTest = regexp.MustCompile(LongTests)
 
 // Lab is one running topology.
 type Lab struct {
@@ -47,7 +58,8 @@ func Start(t testing.TB, topo Topology) *Lab {
 		}
 	})
 	if os.Getenv(mountsEnv) != "" { // in the hub
-		if err := turn(); err != nil {
+		name, _, _ := strings.Cut(t.Name(), "/")
+		if err := turn(longTest.MatchString(name)); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -66,7 +66,10 @@ func (n *Node) startCapture(filter string) (*Capture, error) {
 	if filter != "" {
 		args = append(args, filter)
 	}
-	proc, err := n.spawn(stdoutW, stderrW, args...)
+	// On its lab's share it drops packets once many labs are busy.
+	outside := *n
+	outside.hubsShare = true
+	proc, err := outside.spawn(stdoutW, stderrW, args...)
 	if err != nil {
 		return nil, err
 	}

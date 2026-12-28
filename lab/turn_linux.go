@@ -1,38 +1,53 @@
 package lab
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"syscall"
 	"time"
 )
 
-// turn waits until the machine has CPU to spare, 10 s at most, one lab at a time: a lab's
-// start takes more of it than most of what comes after, and tests fail where all start at once.
-func turn() error {
-	f, err := os.OpenFile("/lab/turn", os.O_CREATE|os.O_RDWR, 0o600)
+// turn waits until the machine has CPU to spare, 4 s at most, one lab at a time and those
+// of a long test (LongTests) first: a lab's start takes more of it than most of what comes
+// after, and tests fail where all start at once.
+func turn(long bool) error {
+	how := syscall.LOCK_EX // no long one waits
+	if long {
+		how = syscall.LOCK_SH
+	}
+	waiting, err := locked("/lab/long", how)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = f.Close() }()
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+	if !long {
+		_ = waiting.Close()
+	}
+	mine, err := locked("/lab/turn", syscall.LOCK_EX)
+	if long {
+		_ = waiting.Close()
+	}
+	if err != nil {
 		return err
 	}
-	for range 10 {
+	defer func() { _ = mine.Close() }()
+	for range 4 {
 		idle, all, err := cpuTime()
-		if err != nil {
-			return err
-		}
 		time.Sleep(time.Second)
-		idleNow, allNow, err := cpuTime()
-		if err != nil {
+		idleNow, allNow, errNow := cpuTime()
+		if err = errors.Join(err, errNow); err != nil || 100*(idleNow-idle) > 15*(allNow-all) {
 			return err
-		}
-		if 100*(idleNow-idle) > 15*(allNow-all) {
-			return nil
 		}
 	}
 	return nil
+}
+
+func locked(path string, how int) (*os.File, error) {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	return f, syscall.Flock(int(f.Fd()), how)
 }
 
 // cpuTime is how long the machine's CPUs have been idle or at what gives way (a program

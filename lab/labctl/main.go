@@ -117,8 +117,8 @@ func test(ctx context.Context, args []string) (code int, err error) {
 	var hostErr, longErr error
 	restSkip := *skip
 	if len(fs.Args()) == 0 && *match == "" {
-		restSkip = strings.Trim(*skip+"|"+longTests, "|")
-		beside.Go(func() { longErr = inHub(&longOut, longTests, *skip, 64, "./lab") })
+		restSkip = strings.Trim(*skip+"|"+lab.LongTests, "|")
+		beside.Go(func() { longErr = inHub(&longOut, lab.LongTests, *skip, 64, "./lab") })
 	}
 	beside.Go(func() { hostErr = testOnHost(ctx, hub, root, pkgs, *match, append(flags, "-skip="+*skip), &hostOut) })
 	err = inHub(io.MultiWriter(os.Stdout, &said), *match, restSkip, 16, pkgs...)
@@ -144,14 +144,6 @@ func testOnHost(ctx context.Context, hub *lab.Hub, root string, pkgs []string, m
 	cmd.Stdout, cmd.Stderr = out, out
 	return cmd.Run()
 }
-
-// longTests are ./lab's that take longest and wait for most of it: over 100 s, or over 60 s
-// in subtests, which go test starts after every other test. In a full run they all begin
-// at once, beside the others.
-const longTests = "^(TestAChainSwitchesUnderATransfer|TestAHomeComputerRelays|TestAMachineIsSetUpOverSSH|TestAMachineJoinsByALink|" +
-	"TestANewMapSpreadsByItself|TestAP2PLink.*|TestAQuietDeviceHasNoLink|TestASaturatedCleanUplinkDoesNotRedial|" +
-	"TestAServersLinkLeavesByTheEgressInterface|TestASpaceIsRestoredFromABackup|TestIdleLinksProbeWithinTheirRange|TestLinksStayUpAtProductionTimings|" +
-	"TestMembersLeaveByTheEgressInterface|TestTwoHomeRelaysFindAThirdNode)$"
 
 // ranATest matches go test's line for a package some of whose tests ran.
 var ranATest = regexp.MustCompile(`(?m)^ok\s.*s$`)
