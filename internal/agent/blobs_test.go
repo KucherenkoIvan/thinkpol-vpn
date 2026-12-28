@@ -158,7 +158,6 @@ func TestServerSeedsItsWorker(t *testing.T) {
 				t.Logf("worker log:\n%s", w.log)
 			}
 		})
-		synctest.Wait() // the worker listens
 
 		synctest.Wait() // the worker listens: device b, which has no link here, asks only once
 		b := newRunningNode()
