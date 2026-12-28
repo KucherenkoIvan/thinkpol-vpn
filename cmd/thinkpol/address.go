@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"flag"
 	"fmt"
@@ -12,9 +13,9 @@ import (
 func init() {
 	register(command{
 		path: "address",
-		args: "[-socket path] [<address or prefix> direct|tunnel|block|remove]",
-		summary: "list this device's own rules for addresses, or change one: around the tunnel (direct), through the exit in use (tunnel), or nowhere (block), " +
-			"whatever the split tunnel says; the first that matches decides, and a new one goes before those that hold it. " +
+		args: "[-socket path] [<address, prefix or site> direct|tunnel|block|remove]",
+		summary: "list this device's own rules for addresses, and on a phone for sites by name, or change one: around the tunnel (direct), through the exit in use (tunnel), or nowhere (block), " +
+			"whatever the split tunnel says; the first that matches decides, and a new one goes before those that hold it, and sites before addresses. " +
 			"Once one is set, they stand in for config.json's defaults.routing_rules",
 		run: runAddress,
 	})
@@ -54,7 +55,7 @@ func runAddress(ctx context.Context, e env, args []string) error {
 	for _, r := range own {
 		for name, a := range addressActions {
 			if a == r.GetAction() {
-				if _, err := fmt.Fprintf(e.stdout, "%s %s\n", r.GetPrefix(), name); err != nil {
+				if _, err := fmt.Fprintf(e.stdout, "%s %s\n", cmp.Or(r.GetName(), r.GetPrefix()), name); err != nil {
 					return err
 				}
 			}
