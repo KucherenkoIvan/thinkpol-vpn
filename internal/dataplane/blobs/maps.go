@@ -57,7 +57,7 @@ func (s *Service) updateMapLocked() {
 	}
 	previous := m.peers
 	m.peers = map[netmap.NodeID]*mapPeer{}
-	if _, asked := s.answer[mapMagic]; asked && !s.asksToo || version == 0 || m.take == nil {
+	if _, server := s.answer[requestMagic]; server || version == 0 || m.take == nil {
 		return
 	}
 	for _, peer := range p.Peers {

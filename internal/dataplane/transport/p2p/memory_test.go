@@ -324,6 +324,46 @@ func TestAnotherCourierIsAskedOnceTheTunnelIsLongGone(t *testing.T) {
 	})
 }
 
+// The link to a relay is up, and the relay has lost the far end: two home relays would
+// each ask through the other for good. A far end that refuses is there, so nobody else is
+// asked.
+func TestAnotherCourierIsAskedWhereTheTunnelBringsNoAnswer(t *testing.T) {
+	for name, tc := range map[string]struct {
+		tunnel func(ctx context.Context) error
+		asked  int
+	}{
+		"no answer": {func(ctx context.Context) error { <-ctx.Done(); return ctx.Err() }, 1},
+		"refused":   {func(context.Context) error { return errNoLink }, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				w, a, b, l := home(t)
+				a.o.Tunnel = courierFunc(func(ctx context.Context, _ Request) (Answer, error) { return Answer{}, tc.tunnel(ctx) })
+				asked := 0
+				a.o.Others = []Courier{courierFunc(func(ctx context.Context, r Request) (Answer, error) {
+					asked++
+					return b.Answer(ctx, a.id, r)
+				})}
+				var la transport.Link
+				for start := time.Now(); la == nil && time.Since(start) < time.Minute; bubble.Pass(5 * time.Second) {
+					ctx, cancel := context.WithTimeout(context.Background(), a.DialTimeout())
+					la, _ = a.Dial(ctx, "", transport.DialConfig{Credential: make([]byte, 32), Settings: peerSettings})
+					cancel()
+				}
+				if asked != tc.asked || (la != nil) != (tc.asked > 0) {
+					t.Fatalf("asked %d times, want %d; link %v", asked, tc.asked, la)
+				}
+				if la != nil {
+					lb := carries(t, la, l, a.id)
+					_, _ = la.Close(), lb.Close()
+				}
+				_ = l.Close()
+				w.nothingLeft(1, a, b)
+			})
+		})
+	}
+}
+
 // What the tunnel couldn't do another courier may, and one that fails for hours costs
 // little.
 func TestEachCouriersFailuresAreItsOwn(t *testing.T) {

@@ -96,7 +96,7 @@ func TestAMembersMachineThatRefusesIngressRelaysNothing(t *testing.T) {
 		"relay alone allowed":               {netmap.Switches{LAN: true, Ingress: true, Relay: true}, domain.Allowed{Relay: true}, false, refused("ingress", "relay")},
 		"ingress alone allowed":             {netmap.Switches{LAN: true, Ingress: true, Relay: true}, domain.Allowed{Ingress: true}, false, refused("relay")},
 		"none":                              {netmap.Switches{Tunnel: true, Ingress: true, Relay: true}, domain.Allowed{}, false, refused("ingress", "relay")},
-		"relay alone allowed and asked for": {netmap.Switches{LAN: true, Relay: true}, domain.Allowed{Relay: true}, true, nil},
+		"relay alone allowed and asked for": {netmap.Switches{LAN: true, Relay: true}, domain.Allowed{Relay: true}, false, refused("relay")},
 	} {
 		s := netmap.Section{Routes: []netmap.Route{{Destination: netmap.NodeID{2}}}}
 		s.Node.Switches = tc.asked

@@ -77,7 +77,8 @@ type Options struct {
 	Observers func() [][]Observer
 	// Tunnel is the courier wherever it is ready. Nil: nowhere.
 	Tunnel Courier
-	// Others are tried in turn once Tunnel hasn't been ready for noTunnelFor.
+	// Others are tried in turn once Tunnel hasn't been ready, or brought no answer, for
+	// noTunnelFor.
 	Others []Courier
 	// Memory nil: a way that closed is forgotten.
 	Memory Memory

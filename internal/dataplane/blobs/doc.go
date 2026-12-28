@@ -94,10 +94,9 @@
 //
 // Nodes tell their neighbors the version of the map they run in every probe
 // (path.Node.SetVersion). A difference makes a device ask: it opens the connection, to
-// the port of a server or of a device with ingress on, which here is a server too, and
-// whichever end has the newer map sends it whole. A server that runs closed off asks
-// nobody; a device with ingress on asks as well ([Options].AsksToo), since a space may have
-// no other kind of server. The request is as long as a blob's:
+// the port of a server or of a device with ingress on, and whichever end has the newer map
+// sends it whole. A server asks nobody. A device that answers asks as well, since a space
+// may have no server. The request is as long as a blob's:
 //
 //	request:  "TPM" | version 1 | newest map taken [8] | version run [8] | its envelope's length [8] | zeros
 //	response: status [1]

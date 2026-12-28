@@ -99,7 +99,7 @@ func startMapNode(t *testing.T, tn *blobstest.Net, n byte, serves bool, m *netma
 }
 
 // homeNode is a member's machine that others are let in on.
-var homeNode = Options{Answers: []Answer{AnswerMaps}, AsksToo: true}
+var homeNode = Options{Answers: []Answer{AnswerMaps}}
 
 func startMapNodeWith(t *testing.T, tn *blobstest.Net, n byte, o Options, m *netmap.Map, peers ...byte) *mapNode {
 	t.Helper()

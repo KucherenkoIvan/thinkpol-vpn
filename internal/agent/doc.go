@@ -349,7 +349,7 @@
 // (RESIDUAL-RISKS.md RR105). A server refuses its own networks' addresses.
 //
 // A neighbour with nothing but a p2p link that is down doesn't count against
-// the node's health: its traffic has another path. One that may sleep is in the status
+// the node's health where its traffic has another path. One that may sleep is in the status
 // only while a link to it is up.
 //
 // # Joining a space

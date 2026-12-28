@@ -469,3 +469,23 @@ func TestADeviceRefusesOnlyItselfInAnAttachedNetwork(t *testing.T) {
 		t.Errorf("uses %v (%v)", got, err)
 	}
 }
+
+// A link by p2p alone that is down is no problem only where the peer has another path.
+func TestALinkThatMayNotOpenIsNoProblemBesideAnotherPath(t *testing.T) {
+	home, relay := netmap.NodeID{1}, netmap.NodeID{2}
+	for name, tc := range map[string]struct {
+		transport string
+		paths     []netmap.Path
+		want      []transport.NodeID
+	}{
+		"through a relay too": {p2p.Name, []netmap.Path{{FirstHop: home}, {FirstHop: relay}}, []transport.NodeID{transport.NodeID(home)}},
+		"the only path":       {p2p.Name, []netmap.Path{{FirstHop: home}}, nil},
+		"over udp":            {"udp", []netmap.Path{{FirstHop: home}, {FirstHop: relay}}, nil},
+	} {
+		got := spareNeighbors(netmap.Section{Peers: []netmap.Peer{{ID: home, Paths: tc.paths}},
+			Links: []netmap.Link{{Peer: home, Endpoints: []netmap.Endpoint{{Transport: tc.transport}}}}})
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("%s: %v, want %v", name, got, tc.want)
+		}
+	}
+}

@@ -107,10 +107,8 @@ type Options struct {
 	// returns. Nil: the service takes no maps.
 	TakeMap func(envelope []byte) error
 	// Answers are the kinds of question this node answers. One that answers for
-	// maps is asked for them and asks nobody, unless AsksToo: a node at home, whose
-	// neighbors may all be such nodes.
+	// blobs, a server, asks nobody for maps.
 	Answers []Answer
-	AsksToo bool
 }
 
 // Peer is a WireGuard peer, reached at its overlay addresses (tried in order).
@@ -178,8 +176,7 @@ type Service struct {
 	net    Net
 	rate   *limiter
 
-	answer  map[[3]byte]Answer // by kind
-	asksToo bool
+	answer map[[3]byte]Answer // by kind
 
 	mu   sync.Mutex
 	plan Plan
@@ -230,8 +227,7 @@ func NewOnNet(o Options, n Net) *Service {
 		log:    o.Log,
 		net:    n,
 
-		answer:  map[[3]byte]Answer{},
-		asksToo: o.AsksToo,
+		answer: map[[3]byte]Answer{},
 
 		want:       map[[32]byte]netmap.BlobRef{},
 		held:       map[[32]byte]netmap.BlobRef{},

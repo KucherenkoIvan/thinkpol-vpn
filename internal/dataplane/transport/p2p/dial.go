@@ -18,7 +18,7 @@ import (
 )
 
 const (
-	// noTunnelFor is how long there must have been no tunnel before the other couriers
+	// noTunnelFor is how long there must have been no tunnel that answers before the others
 	// are asked: most often it is back by then.
 	noTunnelFor = 15 * time.Second
 	// nearly over, a dial waits for it to end: the path layer's next may be 6 s away.
@@ -64,9 +64,9 @@ func (t *Transport) Dial(ctx context.Context, endpoint string, cfg transport.Dia
 		switch {
 		case errors.Is(err, ErrNoTunnel):
 		case w.name == byTunnel && errors.Is(err, errAsking):
-			t.failures.add(at, n, maxUnansweredWait)
+			t.failures.add(at, n, maxUnansweredWait, errors.Is(err, errUnanswered))
 		default:
-			t.failures.add(at, n, maxWait)
+			t.failures.add(at, n, maxWait, false)
 		}
 	}
 	return nil, err
@@ -87,13 +87,17 @@ func (t *Transport) ways(peer netip.Addr, n Network) []way {
 		out = append(out, way{byTunnel, func(ctx context.Context, peer netip.Addr, cfg transport.DialConfig) (transport.Link, error) {
 			ctx, cancel := context.WithTimeout(ctx, tunnelFor)
 			defer cancel()
-			return t.askBy(ctx, t.o.Tunnel, peer, cfg)
+			l, err := t.askBy(ctx, t.o.Tunnel, peer, cfg)
+			if errors.Is(err, errAsking) && ctx.Err() != nil {
+				err = fmt.Errorf("%w: %w", errUnanswered, err)
+			}
+			return l, err
 		}})
 	}
 	if _, ok := t.memory.dialed(peer); ok {
 		out = append(out, way{"the last way", t.again})
 	}
-	if tunnel {
+	if tunnel && !t.failures.unanswered(peer, n) {
 		t.failures.tunnel(peer, n, true)
 		return out
 	}
@@ -109,7 +113,7 @@ func (t *Transport) ways(peer netip.Addr, n Network) []way {
 				case <-ctx.Done():
 					return nil, ctx.Err()
 				}
-				if t.hasTunnel(peer) {
+				if t.hasTunnel(peer) && !t.failures.unanswered(peer, n) {
 					return nil, fmt.Errorf("%w a moment ago, and now there is", ErrNoTunnel)
 				}
 				return t.askBy(ctx, c, peer, cfg)
@@ -123,8 +127,13 @@ func (t *Transport) hasTunnel(peer netip.Addr) bool {
 	return t.o.Tunnel != nil && t.o.Tunnel.Ready(peer)
 }
 
-// errAsking: the far end refused or didn't answer.
-var errAsking = errors.New("asking the far end")
+var (
+	// errAsking: the far end refused or didn't answer.
+	errAsking = errors.New("asking the far end")
+	// errUnanswered: the tunnel's first link is up, but a relay behind it may have lost
+	// the far end.
+	errUnanswered = errors.New("the tunnel brought no answer")
+)
 
 // askBy has the far end asked by c for a new way.
 func (t *Transport) askBy(ctx context.Context, c Courier, peer netip.Addr, cfg transport.DialConfig) (transport.Link, error) {
@@ -293,9 +302,10 @@ type attempt struct {
 }
 
 type failure struct {
-	n     Network
-	wait  time.Duration
-	until time.Time
+	n          Network
+	wait       time.Duration
+	until      time.Time
+	unanswered bool
 }
 
 func (f *failures) wait(at attempt, n Network) time.Duration {
@@ -307,7 +317,15 @@ func (f *failures) wait(at attempt, n Network) time.Duration {
 	return 0
 }
 
-func (f *failures) add(at attempt, n Network, longest time.Duration) {
+// unanswered is whether the latest question by the tunnel was.
+func (f *failures) unanswered(peer netip.Addr, n Network) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	last := f.of[attempt{peer, byTunnel}]
+	return last.unanswered && last.n == n
+}
+
+func (f *failures) add(at attempt, n Network, longest time.Duration, unanswered bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	wait := firstWait
@@ -317,7 +335,7 @@ func (f *failures) add(at attempt, n Network, longest time.Duration) {
 	if f.of == nil {
 		f.of = map[attempt]failure{}
 	}
-	f.of[at] = failure{n, wait, time.Now().Add(wait)}
+	f.of[at] = failure{n, wait, time.Now().Add(wait), unanswered}
 }
 
 func (f *failures) clear(peer netip.Addr) {
@@ -327,8 +345,8 @@ func (f *failures) clear(peer netip.Addr) {
 	delete(f.noTunnel, peer)
 }
 
-// tunnel notes whether there is one, and returns for how long there has been none on
-// this network.
+// tunnel notes whether there is one that answers, and returns for how long there has been
+// none on this network.
 func (f *failures) tunnel(peer netip.Addr, n Network, ready bool) time.Duration {
 	f.mu.Lock()
 	defer f.mu.Unlock()

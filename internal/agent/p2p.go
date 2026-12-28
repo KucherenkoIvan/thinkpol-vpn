@@ -281,7 +281,7 @@ func (p *p2pPlan) peers(which func(netmap.Peer) bool) (out []meeting.Peer) {
 
 const (
 	missingEvery = 5 * time.Second
-	// missingFor is how long a server goes on listening once nobody is missing.
+	// missingFor is how long a node goes on listening once nobody is missing.
 	missingFor = time.Minute
 	// sessionFor is how long WireGuard uses a handshake's keys: a peer that talks has a
 	// later one.
@@ -357,7 +357,7 @@ func isP2P(e netmap.Endpoint) bool { return e.Transport == p2p.Name }
 
 func hasP2P(l netmap.Link) bool { return slices.ContainsFunc(l.Endpoints, isP2P) }
 
-// onlyP2P: the link may well never open, and its traffic has another path.
+// onlyP2P: the link may well never open.
 func onlyP2P(l netmap.Link) bool {
 	return hasP2P(l) && !slices.ContainsFunc(l.Endpoints, func(e netmap.Endpoint) bool { return !isP2P(e) })
 }
@@ -367,9 +367,14 @@ func answersP2P(s netmap.Section) bool {
 	return slices.ContainsFunc(s.Inbound, func(in netmap.InboundLink) bool { return in.Transport == p2p.Name })
 }
 
-func onlyP2PPeers(links []netmap.Link) (out []path.NodeID) {
-	for _, l := range links {
-		if onlyP2P(l) {
+// spareNeighbors are those whose link may well never open while their traffic has another
+// path.
+func spareNeighbors(s netmap.Section) (out []path.NodeID) {
+	for _, l := range s.Links {
+		elsewhere := slices.ContainsFunc(s.Peers, func(p netmap.Peer) bool {
+			return p.ID == l.Peer && slices.ContainsFunc(p.Paths, func(h netmap.Path) bool { return h.FirstHop != l.Peer })
+		})
+		if onlyP2P(l) && elsewhere {
 			out = append(out, path.NodeID(l.Peer))
 		}
 	}

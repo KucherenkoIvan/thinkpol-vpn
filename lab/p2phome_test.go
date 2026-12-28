@@ -39,22 +39,10 @@ func TestAHomeComputerRelays(t *testing.T) {
 }
 
 func homeRelay(t *testing.T, mode string) {
-	l := homes(t, false, lab.NodeSpec{Name: lab.DeviceB, Networks: []string{netHome}, Gateway: homeRouterB},
-		lab.NodeSpec{Name: deviceC, Networks: []string{netHomeC}, Gateway: homeRouterC},
-		lab.NodeSpec{Name: "neighbor", Networks: []string{netHomeC}, Gateway: homeRouterC})
+	l, space := threeHomes(t, "p2phome.yaml")
 	a, b, c, inet := l.Node(lab.DeviceA), l.Node(lab.DeviceB), l.Node(deviceC), l.Node(lab.Internet)
 	c4, a4, b4 := netip.MustParseAddr("100.64.0.1"), netip.MustParseAddr("100.64.0.2"), netip.MustParseAddr("100.64.0.3")
 	site := inet.IPv4(lab.NetServers)
-	// device-a and device-c have one provider, whose NAT turns nothing around between them.
-	openPorts(t, l.Node(homeRouterC), c, netHomeC, providerA)
-	inet.Start(t, "labmeet")
-	waitListeners(t, inet, 443, 1)
-	inet.MustExec(t, "sh", "-c", fmt.Sprintf("echo %v www.example.net >>/etc/hosts", site))
-
-	space := &m0Space{builder: inet, spec: "/src/lab/maps/p2phome.yaml", env: []string{"INTERNET_IPV4=" + site.String()}}
-	inet.MustExec(t, "sh", "-ec", `mkdir -p /tmp/m0 && cd /tmp/m0
-		tpol-admin space keygen -out keys >/dev/null
-		thinkpol keygen -out keys device-a device-b device-c >/dev/null`)
 	envelope, version := space.build(t)
 
 	// Where each may send: the others' machines, home routers and providers, and what
@@ -180,9 +168,57 @@ func homeRelay(t *testing.T, mode string) {
 			t.Errorf("the status doesn't name %s among what config.json rejects: %+v", name, st.Health.Rejected)
 		}
 	}
+	for _, n := range []*lab.Node{a, b} {
+		reaches(t, n, c4, 2*time.Minute) // the links are there: it's device-c that doesn't relay
+	}
 	unreached(t, a, b4)
 	if n := relayedBytes(t, c); n > 0 {
 		t.Errorf("%d bytes relayed without config.json's yes", n)
+	}
+}
+
+// threeHomes are device-a, device-b and device-c, each behind a router of its own, and what
+// they find each other by, with the space of lab/maps/<spec>. "neighbor" is another
+// machine in device-c's home.
+func threeHomes(t *testing.T, spec string) (*lab.Lab, *m0Space) {
+	t.Helper()
+	l := homes(t, false, lab.NodeSpec{Name: lab.DeviceB, Networks: []string{netHome}, Gateway: homeRouterB},
+		lab.NodeSpec{Name: deviceC, Networks: []string{netHomeC}, Gateway: homeRouterC},
+		lab.NodeSpec{Name: "neighbor", Networks: []string{netHomeC}, Gateway: homeRouterC})
+	// device-a and device-c have one provider, whose NAT turns nothing around between them.
+	openPorts(t, l.Node(homeRouterC), l.Node(deviceC), netHomeC, providerA)
+	inet := l.Node(lab.Internet)
+	site := inet.IPv4(lab.NetServers).String()
+	inet.Start(t, "labmeet")
+	waitListeners(t, inet, 443, 1)
+	inet.MustExec(t, "sh", "-c", "echo "+site+" www.example.net >>/etc/hosts")
+	inet.MustExec(t, "sh", "-ec", `mkdir -p /tmp/m0 && cd /tmp/m0
+		tpol-admin space keygen -out keys >/dev/null
+		thinkpol keygen -out keys device-a device-b device-c >/dev/null`)
+	return l, &m0Space{builder: inet, spec: "/src/lab/maps/" + spec, env: []string{"INTERNET_IPV4=" + site}}
+}
+
+// TestTwoHomeRelaysFindAThirdNode: device-b and device-c (lab/maps/p2prelays.yaml) are
+// linked before device-a is switched on. Each has the other as a way to device-a, and
+// neither has a link to it: they look for it at the meeting place all the same.
+func TestTwoHomeRelaysFindAThirdNode(t *testing.T) {
+	t.Parallel()
+	l, space := threeHomes(t, "p2prelays.yaml")
+	a, b, c := l.Node(lab.DeviceA), l.Node(lab.DeviceB), l.Node(deviceC)
+	b4, a4 := netip.MustParseAddr("100.64.0.2"), netip.MustParseAddr("100.64.0.3")
+	envelope, _ := space.build(t)
+	for _, n := range []*lab.Node{c, b, a} {
+		space.install(t, n, n.Name, envelope)
+		configure(t, n, `{"ingress": {}, "relay": {}, "defaults": {"kill_switch": true, "allow_local_network": true}}`)
+	}
+	startUp(t, c)
+	startUp(t, b)
+	reaches(t, c, b4, 2*time.Minute)
+	startUp(t, a)
+	on := time.Now()
+	for _, n := range []*lab.Node{c, b} {
+		reaches(t, n, a4, 5*time.Minute)
+		t.Logf("%s reaches device-a %v after its start", n.Name, time.Since(on))
 	}
 }
 
