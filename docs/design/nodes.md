@@ -49,4 +49,4 @@ A member's machine that isn't Linux leaves out the map's `udp` and `reality` lis
 1. The kinds go: TP-395, built. Nothing new works yet. The map's format changed, so all nodes of a space are updated together.
 2. Any node can be an entry and a relay by `p2p`: TP-396, built. A space whose nodes are all at home needs no way from each to each other: with [STUN and Nostr](overlay.md#when-the-spaces-servers-cant-be-reached) on it needs no server.
 3. The gate, on Linux: on a server TP-063, on a member's computer TP-413, both built.
-4. Any Linux node can be an exit node: when the owner asks for it. Until then egress needs a node that runs closed off.
+4. Any Linux node can be an exit node: TP-434 (owner, 2026-12-28). Until then egress needs a node that runs closed off.
