@@ -64,9 +64,9 @@ func homeRelay(t *testing.T, mode string) {
 	athome := l.Node("neighbor").Capture(t, fmt.Sprintf("ip and dst host %v", l.Node("neighbor").IPv4(netHomeC)))
 
 	const allows = `{"ingress": {}, "relay": {}}`
-	settings := `{"defaults": {"kill_switch": true, "allow_local_network": true}}`
+	settings := `{"log_level": "debug", "defaults": {"kill_switch": true, "allow_local_network": true}}`
 	if mode == "lan" {
-		settings = `{"mode": "lan"}`
+		settings = `{"log_level": "debug", "mode": "lan"}`
 	}
 	var up *lab.Process // device-c's
 	for _, m := range machines {
@@ -77,7 +77,7 @@ func homeRelay(t *testing.T, mode string) {
 			up = startUp(t, c)
 			continue
 		}
-		configure(t, m.Node, `{"defaults": {"kill_switch": true}}`)
+		configure(t, m.Node, `{"log_level": "debug", "defaults": {"kill_switch": true}}`)
 		startUp(t, m.Node)
 	}
 	began := time.Now()
