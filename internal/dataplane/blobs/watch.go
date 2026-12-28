@@ -36,7 +36,7 @@ type SealedRequest = [512]byte
 const (
 	waitingSize  = len(netmap.NodeID{}) + len(SealedRequest{})
 	maxStateSize = 8 + 1 + netmap.MaxPlaces*waitingSize
-	maxNewsSize  = maxStateSize + 4 + telemetry.MaxSealedSize + maxRecords
+	maxNewsSize  = maxStateSize + 4 + telemetry.MaxSealedSize + maxRecordsSize
 
 	// questionsPerPeer bounds the questions kept open for one peer; one more ends
 	// its oldest, which its asker may have lost long ago (a laptop that slept).

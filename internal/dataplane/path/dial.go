@@ -39,12 +39,12 @@ type dialLoop struct {
 	endpoints []Endpoint
 	ctx       context.Context
 	stop      context.CancelFunc
-	started   int64                   // n.now() when the loop started
-	failed    atomic.Bool             // a dial attempt has failed since started
-	failure   atomic.Pointer[Failure] // the latest dial's that failed
-	redials   atomic.Uint64           // fresh connections dialed for a degraded one
-	replaced  atomic.Bool             // by a loop that takes over the link
-	left      chan *link              // to that loop: the link, if one carried; closed as this one ends
+	started   int64         // n.now() when the loop started
+	redials   atomic.Uint64 // fresh connections dialed for a degraded one
+	replaced  atomic.Bool   // by a loop that takes over the link
+	left      chan *link    // to that loop: the link, if one carried; closed as this one ends
+
+	failure atomic.Pointer[Failure] // the latest dial's that failed since started
 
 	suspending
 
@@ -65,7 +65,6 @@ func (n *Node) startDial(to Link, before *dialLoop) *dialLoop {
 	}
 	d.choice = decide.NewEndpoints(transports, decide.Redial{Min: n.opts.RedialMin, Max: n.opts.RedialMax}, rand.Int64N)
 	if before != nil {
-		d.failed.Store(before.failed.Load())
 		d.failure.Store(before.failure.Load())
 		before.replaced.Store(true)
 		before.stop()
@@ -136,7 +135,6 @@ func (d *dialLoop) run(before *dialLoop) {
 		} else if on.Err() != nil {
 			continue
 		} else if next, wait = d.choice.DialFailed(at, d.node.now()); d.ctx.Err() == nil {
-			d.failed.Store(true)
 			d.dialFailed(err)
 			level := slog.LevelDebug
 			if d.choice.Failures == 1 {
@@ -250,7 +248,7 @@ func (d *dialLoop) carry(l *link, first time.Duration) (endpoint int, suspended 
 		d.choice.Carried(at, time.Duration(d.node.now()-l.upSince.Load()))
 		h := l.pullHealth()
 		if h.Health == transport.Down {
-			l.nb.fails(l, FailureBad)
+			l.nb.fails(l, FailureGivenUp)
 			l.close("its transport reports it "+h.String(), nil)
 			continue
 		}

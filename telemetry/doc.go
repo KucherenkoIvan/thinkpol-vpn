@@ -1,8 +1,8 @@
 // Package telemetry is what a node with ingress, relay or egress on tells the admin app: how
 // its links are and what is wrong with it (PRD S3, S4; docs/design/security.md "Node safety").
 //
-// A [Record] is the whole of it at one moment, so the newest says how things are and the
-// ones before it what happened. Each is sealed as it is made, to the key that the map gives
+// A [Record] is the whole of it at one moment, so the newest says how things were at the
+// latest change, and the ones before it at earlier ones. Each is sealed as it is made, to the key that the map gives
 // the node ([netmap.Section].TelemetryKey): neither the node nor whoever passes a record on
 // can open it again. How records travel is package blobs's ("A server's news").
 //

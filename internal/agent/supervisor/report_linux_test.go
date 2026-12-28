@@ -137,8 +137,11 @@ func TestEachWorkerProcessIsToldTheServersProblems(t *testing.T) {
 	if err := syscall.Kill(pid, syscall.SIGKILL); err != nil {
 		t.Fatal(err)
 	}
+	supervisor.Await(t, 25*time.Second, "another process", func() error {
+		if w, _ := info(s, a); !w.Ready || w.PID == pid {
+			return fmt.Errorf("%+v", w)
+		}
+		return nil
+	})
 	hears("two")
-	if w, _ := info(s, a); w.PID == pid {
-		t.Error("it is the same process")
-	}
 }

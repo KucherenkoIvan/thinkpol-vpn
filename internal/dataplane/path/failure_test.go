@@ -60,7 +60,7 @@ func TestADialThatFailsSaysWhy(t *testing.T) {
 	})
 }
 
-func TestALinkThatItsTransportGivesUpIsDegraded(t *testing.T) {
+func TestALinkThatItsTransportGivesUp(t *testing.T) {
 	inBubble(t, memory.Datagram, func(t *testing.T, f *fabric) {
 		var bad bool
 		f.verdict = func(string, string, int) transport.Report {
@@ -72,7 +72,7 @@ func TestALinkThatItsTransportGivesUpIsDegraded(t *testing.T) {
 		f.add("A", "B")
 		f.dial("A", "B")
 		bad = true
-		f.down("A", "B", path.FailureBad)
+		f.down("A", "B", path.FailureGivenUp)
 	})
 }
 
@@ -107,5 +107,21 @@ func TestWhatIsNoFailure(t *testing.T) {
 				}
 			}
 		})
+	})
+}
+
+// It wasn't down while it was suspended: only the dial that wakes it finds that out.
+func TestASuspendedLinkIsDownOnlyOnceADialFails(t *testing.T) {
+	eachPhone(t, func(t *testing.T, p *phone) {
+		p.untilSuspended()
+		pass(time.Hour)
+		woken := time.Now()
+		p.silent(true)
+		p.p.send(t, p.toX, "wake")
+		p.until("a dial fails", func() bool { return !p.suspended() && !p.isUp("P", "S1") && !p.isUp("P", "S2") })
+		p.until("the link reads down", func() bool { n, _ := p.neighbor("P", "S1"); return !n.Suspended })
+		if n, _ := p.neighbor("P", "S1"); n.LastFailure == "" || n.DownSince.Before(woken) {
+			t.Errorf("woken at %v: %+v", woken, n)
+		}
 	})
 }

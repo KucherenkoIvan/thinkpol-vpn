@@ -47,7 +47,7 @@ type Section struct {
 	// Outside is for nodes with a p2p link only.
 	Outside Outside
 	// TelemetryKey is the admin app's, for a node with ingress, relay or egress on to seal
-	// its telemetry to (package telemetry). Zero: it keeps and tells none.
+	// its telemetry to (package telemetry). Zero: it makes none.
 	TelemetryKey NodePublicKey
 }
 

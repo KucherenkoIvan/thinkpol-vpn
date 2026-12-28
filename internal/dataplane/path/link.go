@@ -59,9 +59,12 @@ func (nb *neighbor) fails(l *link, why Failure) {
 	}
 }
 
-func (nb *neighbor) setFailure(why Failure) {
+func (nb *neighbor) dialFailed(why Failure) {
 	nb.mu.Lock()
 	defer nb.mu.Unlock()
+	if nb.suspended { // so far it wasn't down
+		nb.suspended, nb.downSince = false, nb.node.now()
+	}
 	nb.failure = why
 }
 

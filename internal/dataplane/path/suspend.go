@@ -104,8 +104,7 @@ func (d *dialLoop) dialFailed(err error) {
 	d.failure.Store(&why)
 	d.down.Store(true)
 	if nb := d.node.lookupNeighbor(d.id); nb != nil {
-		nb.setSuspended(false)
-		nb.setFailure(why)
+		nb.dialFailed(why)
 	}
 	d.node.linksChanged()
 }

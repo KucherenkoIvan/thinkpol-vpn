@@ -262,7 +262,7 @@ func (n *Node) runServer(ctx context.Context, reg *transport.Registry, maps chan
 	defer n.report.set(func(p *report) { p.workers, p.dnsUpstreamsRefused = nil, 0 })
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	go n.report.tellWorker(ctx, own, sup)
+	go n.report.tellWorker(ctx, own, func(problems []byte) { sup.TellProblems(own, problems) })
 	defer runPrograms(ctx, n.cfg.Programs, n.logs.Logger, &n.report, nil, supervisedPrograms{sup.SetProgram})()
 	return n.serverSpaces(sup, reg).Run(ctx, maps)
 }

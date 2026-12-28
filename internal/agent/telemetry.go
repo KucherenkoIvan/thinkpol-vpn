@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/application/ports"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/supervisor"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/worker"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
@@ -21,7 +20,7 @@ const (
 	// whatever else has changed by then.
 	tellAfter  = 5 * time.Second
 	tellWithin = 25 * time.Second
-	// lookEvery is how often a node looks for a problem that nothing announces.
+	// lookEvery is how often a supervisor looks for a problem that nothing announces.
 	lookEvery = 10 * time.Second
 )
 
@@ -30,35 +29,33 @@ const (
 // may read them.
 func (p *report) keepTelemetry(ctx context.Context, keep func(sealed []byte), log *slog.Logger) {
 	changed := p.changes()
-	var told telemetry.Record
+	var told telemetry.Record // no more than differ needs: a node keeps no readable record
 	var toldTo netmap.NodePublicKey
 	for ctx.Err() == nil {
 		r, app := p.telemetry(false)
-		var look <-chan time.Time
-		if !app.IsZero() {
-			if app != toldTo || differ(told, r) {
-				select {
-				case <-ctx.Done():
-					return
-				case <-time.After(tellAfter + rand.N(tellWithin)):
-				}
-				if r, app = p.telemetry(false); app.IsZero() {
-					continue
-				}
-				if sealed, err := r.Seal(app); err != nil {
-					log.Warn("sealing the node's telemetry", "err", err)
-				} else {
-					keep(sealed)
-				}
-				told, toldTo = r, app
+		if !app.IsZero() && (app != toldTo || differ(told, r)) {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(tellAfter + rand.N(tellWithin)):
+			}
+			if r, app = p.telemetry(false); app.IsZero() {
 				continue
 			}
-			look = time.After(lookEvery)
+			if sealed, err := r.Seal(app); err != nil {
+				log.Warn("sealing the node's telemetry", "err", err)
+			} else {
+				keep(sealed)
+			}
+			told, toldTo = telemetry.Record{Problems: r.Problems}, app
+			for _, l := range r.Links {
+				told.Links = append(told.Links, telemetry.Link{Neighbor: l.Neighbor, State: l.State})
+			}
+			continue
 		}
 		select {
 		case <-ctx.Done():
 		case <-changed:
-		case <-look:
 		}
 	}
 }
@@ -141,13 +138,13 @@ func linkTelemetry(n path.NeighborStatus, figures bool) telemetry.Link {
 
 // tellWorker keeps the worker of the node owner's space told of what only the supervisor
 // knows is wrong with the server. No other space's worker hears of it.
-func (p *report) tellWorker(ctx context.Context, own netmap.SpaceID, sup *supervisor.Supervisor) {
+func (p *report) tellWorker(ctx context.Context, own netmap.SpaceID, tell func(problems []byte)) {
 	changed := p.changes()
 	for ctx.Err() == nil {
 		var look <-chan time.Time
 		if problems, wanted := p.serverHealth(own); wanted {
 			if b, err := json.Marshal(problems); err == nil {
-				sup.TellProblems(own, b)
+				tell(b)
 			}
 			look = time.After(lookEvery)
 		}
@@ -159,7 +156,8 @@ func (p *report) tellWorker(ctx context.Context, own netmap.SpaceID, sup *superv
 	}
 }
 
-// serverHealth's wanted: the map says who may know.
+// serverHealth's wanted: the map says who may know. A worker that isn't ready is left out:
+// the one that is told runs by then.
 func (p *report) serverHealth(own netmap.SpaceID) (problems []Problem, wanted bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -167,7 +165,7 @@ func (p *report) serverHealth(own netmap.SpaceID) (problems []Problem, wanted bo
 		return nil, false
 	}
 	st := p.statusWith(nil)
-	st.Workers = slices.DeleteFunc(slices.Clone(st.Workers), func(w ports.WorkerStatus) bool { return w.Space != own })
+	st.Workers = slices.DeleteFunc(slices.Clone(st.Workers), func(w ports.WorkerStatus) bool { return w.Space != own || !w.Ready })
 	return st.Health().Problems, true
 }
 

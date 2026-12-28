@@ -14,8 +14,8 @@ const (
 	maxKept = 64 << 10
 	keptFor = 15 * time.Minute
 
-	// maxRecords is the most that an answer has of them.
-	maxRecords = 4 + max(maxKept, telemetry.MaxSealedSize)
+	// maxRecordsSize is the most that an answer has of them.
+	maxRecordsSize = 4 + max(maxKept, telemetry.MaxSealedSize)
 )
 
 // records are what a server tells the admin app of itself, sealed (package telemetry),

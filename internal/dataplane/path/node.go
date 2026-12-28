@@ -65,8 +65,8 @@ type Options struct {
 	// the first failed or its link died later (default 0). A quarter at random is
 	// added. Replacing a degraded link has [LossRedial]'s limits instead.
 	RedialInterval time.Duration
-	// OnLinks is called each time a link comes up or closes, or a neighbor's
-	// traffic moves to another link, on the goroutine that saw it: it must
+	// OnLinks is called each time a link comes up or closes, a dial fails, or a
+	// neighbor's traffic moves to another link, on the goroutine that saw it: it must
 	// neither block nor call into the node.
 	OnLinks func()
 	// OnUp is called, as OnLinks is, when a neighbor's link comes up, and when a
@@ -807,8 +807,7 @@ type NeighborStatus struct {
 	// subtracting UpFor from a later clock reading, which moves it by the time
 	// between the two.
 	UpSince time.Time
-	// DownSince is when its latest link that was up closed; zero while up or suspended,
-	// and before there was one.
+	// DownSince is zero while up or suspended, and before a link was up.
 	DownSince time.Time
 	// LastFailure is why a link, or a dial, last failed; it stays once another is up.
 	LastFailure Failure
@@ -827,7 +826,7 @@ const (
 	FailureNoAnswer    Failure = "no_answer"
 	FailureClosed      Failure = "closed"      // by the far end, or by what lies between
 	FailureRefused     Failure = "refused"     // the far end doesn't know the link's secret
-	FailureBad         Failure = "degraded"    // its transport gave it up
+	FailureGivenUp     Failure = "given_up"    // by its transport
 	FailureUnreachable Failure = "unreachable" // a dial failed at once
 )
 
@@ -900,9 +899,9 @@ func (n *Node) Neighbors() []NeighborStatus {
 	for id, d := range dialing {
 		if d.suspended.Load() && !d.down.Load() {
 			out = append(out, NeighborStatus{Node: id, Dialed: true, Suspended: true})
-		} else if d.failed.Load() || now-d.started >= int64(n.dialTimeout(d.endpoints[0].Transport)) {
+		} else if f := d.failure.Load(); f != nil || now-d.started >= int64(n.dialTimeout(d.endpoints[0].Transport)) {
 			st := NeighborStatus{Node: id, Dialed: true, Redials: d.redials.Load()}
-			if f := d.failure.Load(); f != nil {
+			if f != nil {
 				st.LastFailure = *f
 			}
 			out = append(out, st)

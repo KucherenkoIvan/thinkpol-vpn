@@ -6247,7 +6247,7 @@ type Neighbor struct {
 	// When its latest link that was up closed; unset while up or suspended.
 	DownSince *timestamppb.Timestamp `protobuf:"bytes,12,opt,name=down_since,json=downSince,proto3" json:"down_since,omitempty"`
 	// Why a link to it, or a dial, last failed; it stays once another is up: "no_answer",
-	// "closed", "refused", "degraded" or "unreachable". Empty: none did.
+	// "closed", "refused", "given_up" or "unreachable". Empty: none did.
 	LastFailure   string `protobuf:"bytes,13,opt,name=last_failure,json=lastFailure,proto3" json:"last_failure,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

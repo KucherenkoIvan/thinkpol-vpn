@@ -159,8 +159,8 @@
 //	          | the record made for now: length [4] (0: none), sealed | for each record: length [4], sealed
 //
 // A record is all there is to say of the server at one moment, sealed to the app's key
-// before this package gets it ([Service.KeepRecord]): the newest is how things are, those
-// before it what happened. The answer has those newer than the asker's newest, or all if
+// before this package gets it ([Service.KeepRecord]): the newest is from the latest
+// change of a link or a problem, those before it from earlier ones. The answer has those newer than the asker's newest, or all if
 // that one isn't here: the asker was away for long, or the server restarted. A record is
 // known by its first 16 bytes, of a key drawn for it alone.
 //

@@ -1116,7 +1116,7 @@ message Neighbor {
   // When its latest link that was up closed; unset while up or suspended.
   google.protobuf.Timestamp down_since = 12;
   // Why a link to it, or a dial, last failed; it stays once another is up: "no_answer",
-  // "closed", "refused", "degraded" or "unreachable". Empty: none did.
+  // "closed", "refused", "given_up" or "unreachable". Empty: none did.
   string last_failure = 13;
 }
 

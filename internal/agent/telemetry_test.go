@@ -219,8 +219,8 @@ func TestTheServersProblemsNameNoOtherSpace(t *testing.T) {
 	if got, wanted := problems(key, true, false); !wanted || len(got) != 0 {
 		t.Errorf("another space's worker is down: %v, %v", got, wanted)
 	}
-	if got, _ := problems(key, false, true); !slices.Equal(got, []Problem{ProblemWorkerDown}) {
-		t.Errorf("its own is: %v", got)
+	if got, _ := problems(key, false, true); len(got) != 0 {
+		t.Errorf("a worker would say of itself, once it runs: %v", got)
 	}
 	if _, wanted := problems(netmap.NodePublicKey{}, true, true); wanted {
 		t.Error("told though the map has nobody to tell")
