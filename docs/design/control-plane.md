@@ -27,7 +27,7 @@ Everything is space-scoped: every aggregate carries its space id.
 | `invites` | **Invite**: single-use, expiring join token carrying the space public key and the first node to contact; rendered as link and QR code. Redeeming one creates a **pending device**, not an active one (see Joining) |
 | `provisioning` | Turning a fresh Linux box into a node over SSH, hardening included (volatile journald, no on-disk logs) |
 | `publishing` | A projector: on any change, rebuild the space's map, bump its version, seal each node's part, sign, push out |
-| `telemetry` | Ingests sealed node reports; 24 h rolling retention; node owners see per-space volume on their nodes, guests see only their own slice |
+| `telemetry` | Opens the nodes' sealed telemetry records; 24 h rolling retention; node owners see per-space volume on their nodes, guests see only their own slice |
 
 Events (`NodeJoined`, `NodeRemoved`, `MemberRemoved`, `GrantAccepted`, `GrantRevoked`, `ChainChanged`, `PolicyChanged`, `MapPublished`, `PathDegraded`, `TransportBlocked`) drive publishing and the dashboards.
 

@@ -28,6 +28,9 @@ With nothing but a Windows PC the owner starts a space in the admin app, makes a
 - Two networks that no way opens between: the machine doesn't get in, and its member sees that nobody answers.
 - The first map takes the computer out of the space it runs, at once. The app's README says so, its page doesn't.
 - `recovery.key` that `space keygen` writes into another folder has that folder's rights: a stick may have none.
+- Two home computers that both have ingress, which only a spec written by hand gives: a map that takes their link away doesn't say that it cuts one off.
+- A second join link right after the first is refused for the seconds until this computer has the first one's map.
+- A restored space without a server: its other devices have to join again, and the app says which to remove.
 
 ## Done when
 On a Windows PC with thinkpol installed and an empty folder: a new space with this computer in it, the two switches on, a join link, and a second computer behind another router that asks, is approved and answers a ping, with no line written into a file by hand.
@@ -38,3 +41,4 @@ On a Windows PC with thinkpol installed and an empty folder: a new space with th
 - 2026-12-28 walked from an empty folder first: what stopped it was the pipe, the browser, rights and locks on Windows, a first map refused without a server, no switches for ingress, STUN and Nostr, a link handed out that nobody could join by, and a second computer whose tunnel had no way out.
 - 2026-12-28 `apisocket` is the local API's client part, for the admin app too. `config allow +ingress` adds to the list, as config.json is the machine's and other spaces may need the rest.
 - 2026-12-28 in the lab two home computers begin a space, join and ping both ways (`TestASpaceOfTwoHomes`). Under Wine: folders, locks, keys, the commands. Not seen on a real PC yet: who can read the folder, the refusal of a shared folder by `space keygen` (its test skips under Wine), calls over the pipe, the browser opening.
+- 2026-12-28 reviewed twice. Fixed: a restored space without a server took no computer; a join link was made before config.json's refusal was known; an earlier map put back ended an open join link silently; rights of a folder in use or of somebody else's were changed.

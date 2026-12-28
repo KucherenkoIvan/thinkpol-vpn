@@ -36,6 +36,8 @@ type Session struct {
 	// plane does; Report answers.
 	ReportAsked <-chan struct{}
 	Report      func(b []byte) error
+	// Problems delivers what the supervisor says is wrong with the server, latest-wins.
+	Problems <-chan []byte
 	// HandMap gives the supervisor a newer map a peer handed over; the
 	// supervisor checks it itself.
 	HandMap func(envelope []byte) error
