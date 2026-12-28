@@ -17,10 +17,42 @@ func (c *DeviceCommands) Quit(ctx context.Context) error {
 	if err := c.Member.Asked(); err != nil {
 		return err
 	}
+	return c.end(ctx, func() error {
+		err := c.Conn.Quit()
+		c.refused(err)
+		return err
+	})
+}
+
+// Leave is a Quit that takes the machine out of its space before the node ends.
+func (c *DeviceCommands) Leave(ctx context.Context) error {
+	if err := c.Member.Asked(); err != nil {
+		return err
+	}
+	if c.Space == nil {
+		return domain.ErrFilesElsewhere
+	}
+	return c.end(ctx, func() error {
+		if err := c.Space.Leave(); err != nil {
+			return err
+		}
+		err := c.Conn.Leave()
+		c.refused(err)
+		return err
+	})
+}
+
+// end has last come once nothing of the node is on the host.
+func (c *DeviceCommands) end(ctx context.Context, last func() error) error {
 	if _, err := c.store(func() (domain.Choices, error) { return domain.Choices{KillSwitch: new(false)}, nil }); err != nil {
 		return err
 	}
-	done, err := c.takeDown(context.WithoutCancel(ctx), c.quit)
+	done, err := c.takeDown(context.WithoutCancel(ctx), func(ctx context.Context) error {
+		if err := c.vacate(ctx); err != nil {
+			return err
+		}
+		return last()
+	})
 	if err != nil {
 		return err
 	}
@@ -32,7 +64,7 @@ func (c *DeviceCommands) Quit(ctx context.Context) error {
 	return nil
 }
 
-func (c *DeviceCommands) quit(ctx context.Context) error {
+func (c *DeviceCommands) vacate(ctx context.Context) error {
 	err := c.KillSwitch.Remove()
 	if err != nil {
 		err = &domain.KillSwitchNotEnforcedError{Reason: domain.KillSwitchRemoveFailed}
@@ -43,10 +75,8 @@ func (c *DeviceCommands) quit(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if left := c.Host.Leave(); len(left) > 0 {
+	if left := c.Host.Clean(); len(left) > 0 {
 		return &domain.HostNotRestoredError{Left: left}
 	}
-	err = c.Conn.Quit()
-	c.refused(err)
-	return err
+	return nil
 }

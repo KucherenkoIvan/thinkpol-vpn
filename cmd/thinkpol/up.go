@@ -16,6 +16,7 @@ import (
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/localapi"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 )
 
 func init() {
@@ -56,33 +57,45 @@ func runUp(ctx context.Context, e env, args []string) error {
 		return err
 	}
 	run := localapi.Run{Config: cfg, Logs: logs, Trace: trace, Version: resolveVersion()}
-	if agent.OutsideSpace(cfg) {
-		if err := run.Newcomer(ctx, plat); !errors.Is(err, agent.ErrJoined) {
-			return upEnded(cfg, err)
+	for {
+		if agent.OutsideSpace(run.Config) {
+			err = run.Newcomer(ctx, plat)
+		} else {
+			err = runNode(ctx, run, plat)
 		}
-		// A start from the files, as any other: joining wrote them.
-		if cfg, err = configOfStart(e, args, trace); err != nil {
+		switch {
+		case errors.Is(err, agent.ErrLeft):
+			trace.LastRun = domain.LastRun{} // it was in that space
+		case !errors.Is(err, agent.ErrJoined):
+			return upEnded(run.Config, err)
+		}
+		// A start from the files, as any other: joining wrote them, leaving removed them.
+		if run.Config, err = configOfStart(e, args, trace); err != nil {
 			return err
 		}
-		run.Config = cfg
 	}
+}
+
+// runNode ends with agent.ErrLeft once the machine is in no space.
+func runNode(ctx context.Context, run localapi.Run, plat agent.Platform) error {
+	cfg := run.Config
 	reload := make(chan os.Signal, 1)
 	signal.Notify(reload, syscall.SIGHUP)
 	defer signal.Stop(reload)
 	// By hand it is an error to see at once.
 	for cfg.Service && agent.AwaitsMap(cfg) {
-		logs.Info("no map yet: waiting for the first one, then a reload")
+		run.Logs.Info("no map yet: waiting for the first one, then a reload")
 		select {
 		case <-reload:
 		case <-ctx.Done():
-			return upEnded(cfg, ctx.Err())
+			return ctx.Err()
 		}
 	}
-	node, err := agent.Prepare(cfg, logs, plat)
+	node, err := agent.Prepare(cfg, run.Logs, plat)
 	if err != nil {
 		return inputAt(err, []string{cfg.MapPath()}, []string{cfg.DataDir, filepath.Join(cfg.DataDir, agent.SpaceDir), cfg.CacheDir})
 	}
-	return upEnded(cfg, run.Node(ctx, node, reload))
+	return run.Node(ctx, node, reload)
 }
 
 // configOfStart also drops the trace, before anything else can fail or panic, of a node that

@@ -33,7 +33,7 @@ type Machine struct {
 	Join   *usecases.JoinCommands
 	// Server is what it answers a machine that joins.
 	Server chan join.Outcome
-	// WhenEnded may be nil. It is called as the node has quit.
+	// WhenEnded may be nil. It is called as the node has quit or left.
 	WhenEnded func()
 
 	sync.Mutex // over the rest
@@ -100,7 +100,7 @@ func New(t *testing.T, st agent.Status) *Machine {
 	m.Device = &usecases.DeviceCommands{
 		MapCommands: usecases.MapCommands{Member: member, Conn: domain.NewConnection(st.Connection == domain.ConnectionRunning, false),
 			SettingsQuery: usecases.SettingsQuery{Choices: on{m}}, Report: on{m}, Log: log},
-		Turns: on{m}, Plane: on{m}, KillSwitch: on{m}, Host: on{m}, View: on{m},
+		Space: on{m}, Turns: on{m}, Plane: on{m}, KillSwitch: on{m}, Host: on{m}, View: on{m},
 	}
 	if st.Connection == domain.ConnectionRunning {
 		_ = m.Device.Conn.Started()
@@ -242,7 +242,8 @@ func (on) Remove() error                                              { return n
 func (on) Enter(bool)                                                 {}
 func (on) RunPrograms(context.Context)                                {}
 func (on) Subnets() []netip.Prefix                                    { return nil }
-func (on) Leave() []string                                            { return nil }
+func (on) Clean() []string                                            { return nil }
+func (on) Leave() error                                               { return nil }
 func (on) OutsideSpace() bool                                         { return true }
 func (on) Transports() []string                                       { return nil }
 func (on) Code(join.Link, domain.JoinRecord) string                   { return JoinCode }

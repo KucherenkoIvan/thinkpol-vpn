@@ -133,3 +133,12 @@ func (d *Dir) writeAside(tmp string, data []byte) (string, error) {
 func (d *Dir) Remove(name string) error {
 	return trusteddir.RemoveEntry(d.f, name)
 }
+
+// rename fails only if nothing is renamed. Without the sync a power cut may undo it.
+func (d *Dir) rename(from, to string) error {
+	if err := trusteddir.Rename(d.f, from, to); err != nil {
+		return err
+	}
+	_ = d.f.Sync()
+	return nil
+}
