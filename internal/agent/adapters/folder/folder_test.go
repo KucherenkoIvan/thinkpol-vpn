@@ -111,6 +111,7 @@ func TestChoicesAreKept(t *testing.T) {
 	for prefix, action := range map[string]netmap.Action{"192.0.2.0/25": netmap.Direct, "192.0.2.128/25": rules.ToExit, "2001:db8::/32": netmap.Block} {
 		list = append(list, netmap.Rule{Match: netmap.Match{Kind: netmap.MatchCIDR, Prefix: netip.MustParsePrefix(prefix)}, Action: action})
 	}
+	list = append(list, netmap.Rule{Match: netmap.Match{Kind: netmap.MatchDomainSuffix, Value: "a.example"}, Action: netmap.Direct})
 	want := domain.Choices{}
 	for i, change := range []func(*domain.Choices){
 		func(c *domain.Choices) { c.ConnectOnBoot = new(true) },

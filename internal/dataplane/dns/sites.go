@@ -1,0 +1,162 @@
+package dns
+
+import (
+	"encoding/binary"
+	"net/netip"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/miekg/dns"
+
+	"github.com/KucherenkoIvan/thinkpol-vpn/lists"
+)
+
+// Reserved ranges that no network routes and nothing else here uses.
+var siteRange4, siteRange6 = netip.MustParsePrefix("240.0.0.0/5"), netip.MustParsePrefix("2001:2::/48")
+
+const (
+	maxSites = 4096 // about 1 MB
+	// Numbers follow the clock, one in 10 ms, so that a node that starts again gives none
+	// that an app still has for another site. They repeat after 15 days.
+	siteTick    = 10 * time.Millisecond
+	siteNumbers = 1 << 27
+)
+
+// Sites gives a site an address of the node's own, by which a connection says which site it is
+// for, though several are at one real address.
+type Sites struct {
+	mu       sync.Mutex
+	last     int64
+	byName   map[string]*site
+	byNumber map[uint32]*site
+}
+
+type site struct {
+	name         string
+	number       uint32
+	real4, real6 netip.Addr
+	used         time.Time
+}
+
+// SiteRanges are where the addresses are from.
+func SiteRanges() []netip.Prefix { return []netip.Prefix{siteRange4, siteRange6} }
+
+func IsSite(a netip.Addr) bool { return siteRange4.Contains(a) || siteRange6.Contains(a) }
+
+// At is the site at an address of the node's own, and its real one of the same family; none
+// for one that isn't remembered.
+func (s *Sites) At(a netip.Addr) (name string, real netip.Addr) {
+	b := a.AsSlice()
+	number := binary.BigEndian.Uint32(b[len(b)-4:]) % siteNumbers
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st := s.byNumber[number]
+	if st == nil {
+		return "", netip.Addr{}
+	}
+	st.used = time.Now()
+	if a.Is4() {
+		return st.name, st.real4
+	}
+	return st.name, st.real6
+}
+
+// Address is of real's family.
+func (s *Sites) Address(name string, real netip.Addr) netip.Addr {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st := s.byName[name]
+	if st == nil {
+		st = s.add(name)
+	}
+	st.used = time.Now()
+	if real.Is4() {
+		st.real4 = real
+		b := siteRange4.Addr().As4()
+		binary.BigEndian.PutUint32(b[:], binary.BigEndian.Uint32(b[:])|st.number)
+		return netip.AddrFrom4(b)
+	}
+	st.real6 = real
+	b := siteRange6.Addr().As16()
+	binary.BigEndian.PutUint32(b[12:], st.number)
+	return netip.AddrFrom16(b)
+}
+
+// add holds mu.
+func (s *Sites) add(name string) *site {
+	if s.byName == nil {
+		s.byName, s.byNumber = map[string]*site{}, map[uint32]*site{}
+	}
+	if len(s.byName) >= maxSites {
+		var oldest *site
+		for _, st := range s.byName {
+			if oldest == nil || st.used.Before(oldest.used) {
+				oldest = st
+			}
+		}
+		delete(s.byName, oldest.name)
+		delete(s.byNumber, oldest.number)
+	}
+	st := &site{name: name}
+	for s.last = max(s.last+1, time.Now().UnixNano()/int64(siteTick)); ; s.last++ {
+		st.number = uint32(s.last % siteNumbers)
+		if s.byNumber[st.number] == nil {
+			break
+		}
+	}
+	s.byName[name], s.byNumber[st.number] = st, st
+	return st
+}
+
+// siteAnswer has the site's address in place of the real ones in m. What names addresses
+// otherwise, HTTPS records with their hints, says that there is nothing.
+//
+// An answer of nothing but addresses that the overlay's peers or the rules for local networks
+// decide stays as it is: a rule for a name opens neither. Beside another they are left out.
+func (s *Server) siteAnswer(cfg *Config, req, m *dns.Msg, name string) *dns.Msg {
+	q := req.Question[0]
+	switch q.Qtype {
+	case dns.TypeHTTPS, dns.TypeSVCB, dns.TypeANY:
+		if m.Rcode == dns.RcodeSuccess {
+			return reply(req, dns.RcodeSuccess)
+		}
+		return m
+	case dns.TypeA, dns.TypeAAAA:
+	default:
+		return m
+	}
+	var real netip.Addr
+	for _, rr := range m.Answer {
+		var a netip.Addr
+		switch rr := rr.(type) {
+		case *dns.A:
+			a, _ = netip.AddrFromSlice(rr.A)
+			a = a.Unmap()
+		case *dns.AAAA:
+			a, _ = netip.AddrFromSlice(rr.AAAA)
+		default:
+			continue
+		}
+		if IsSite(a) || a.Is4In6() {
+			return reply(req, dns.RcodeServerFailure)
+		}
+		if real.IsValid() || !a.IsGlobalUnicast() || a.Is4() != (q.Qtype == dns.TypeA) || lists.Local().Contains(a) ||
+			slices.ContainsFunc(cfg.Overlay, func(p netip.Prefix) bool { return p.Contains(a) }) {
+			continue
+		}
+		real = a
+	}
+	if !real.IsValid() {
+		return m
+	}
+	a := s.opts.Sites.Address(name, real)
+	out := reply(req, dns.RcodeSuccess)
+	hdr := dns.RR_Header{Name: q.Name, Rrtype: q.Qtype, Class: dns.ClassINET}
+	if a.Is4() {
+		out.Answer = []dns.RR{&dns.A{Hdr: hdr, A: a.AsSlice()}}
+	} else {
+		out.Answer = []dns.RR{&dns.AAAA{Hdr: hdr, AAAA: a.AsSlice()}}
+	}
+	return out
+}

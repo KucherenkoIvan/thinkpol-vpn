@@ -71,6 +71,7 @@ var errNoNetwork = errors.New("the phone has no network")
 type Phone struct {
 	holder Holder
 	stack  *ipStack
+	sites  *dns.Sites
 
 	mu      sync.Mutex
 	network Network
@@ -82,7 +83,7 @@ type Phone struct {
 }
 
 func New(h Holder) (*Phone, error) {
-	p := &Phone{holder: h}
+	p := &Phone{holder: h, sites: &dns.Sites{}}
 	var err error
 	p.stack, err = newStack(p.send)
 	return p, err
@@ -160,6 +161,7 @@ func (p *Phone) Device() host.Device {
 		PassUsers:     func([]uint32) error { return nil },
 		Stack: &host.Stack{
 			Net:      dns.Net{ListenPacket: p.stack.listenPacket, Listen: p.stack.listen, Dial: p.dial},
+			Sites:    p.sites,
 			Resolver: Resolver,
 			Search: func(zones []string) {
 				p.mu.Lock()

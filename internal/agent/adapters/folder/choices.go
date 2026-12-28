@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"net/netip"
 	"path/filepath"
 	"sync"
 
@@ -122,7 +121,13 @@ func edit(p *preferencesv1.Preferences, c domain.Choices) {
 	if c.AddressRules != nil {
 		p.AddressRules = &preferencesv1.AddressRules{}
 		for _, r := range *c.AddressRules {
-			p.AddressRules.Rules = append(p.AddressRules.Rules, &preferencesv1.AddressRule{Prefix: r.Match.Prefix.String(), Action: addressActions[r.Action]})
+			stored := &preferencesv1.AddressRule{Action: addressActions[r.Action]}
+			if r.Match.Kind == netmap.MatchDomainSuffix {
+				stored.Name = r.Match.Value
+			} else {
+				stored.Prefix = r.Match.Prefix.String()
+			}
+			p.AddressRules.Rules = append(p.AddressRules.Rules, stored)
 		}
 	}
 	if c.Apps != nil {
@@ -159,8 +164,12 @@ func (c *Choices) Get() domain.Choices {
 	if p.AddressRules != nil {
 		var own []netmap.Rule
 		for _, r := range p.GetAddressRules().GetRules() {
-			if prefix, err := netip.ParsePrefix(r.GetPrefix()); err == nil {
-				own = append(own, netmap.Rule{Match: netmap.Match{Kind: netmap.MatchCIDR, Prefix: prefix}, Action: known(addressActions, r.GetAction(), netmap.Block)})
+			match, err := netmap.ParseMatch("cidr:" + r.GetPrefix())
+			if r.GetName() != "" {
+				match, err = netmap.ParseMatch("domain-suffix:" + r.GetName())
+			}
+			if err == nil {
+				own = append(own, netmap.Rule{Match: match, Action: known(addressActions, r.GetAction(), netmap.Block)})
 			}
 		}
 		out.AddressRules = &own
