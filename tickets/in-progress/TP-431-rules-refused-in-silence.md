@@ -8,8 +8,8 @@ repo: thinkpol-vpn
 size: S
 depends_on: [TP-413, TP-426]
 refs: []
-owner: ""
-branch: ""
+owner: agent-firewall
+branch: tp-431-refused-rules
 ---
 
 ## Goal
@@ -28,3 +28,4 @@ With a rule the kernel refuses in silence, turning the kill switch on ends in an
 
 ## Log
 - 2026-12-28 created in backlog
+- 2026-12-28 backlog → in-progress — owner: agent-firewall, branch: tp-431-refused-rules
