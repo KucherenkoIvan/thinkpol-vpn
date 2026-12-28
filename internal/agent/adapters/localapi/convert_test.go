@@ -288,6 +288,22 @@ func TestNeighborUpSinceReachesTheStatus(t *testing.T) {
 	}
 }
 
+func TestASuspendedLinkIsNotShownAsDown(t *testing.T) {
+	out := statusProto(agent.Status{Connection: domain.ConnectionRunning, DataPlane: &dataplane.Status{
+		Neighbors: []path.NeighborStatus{{Node: path.NodeID{1}, Suspended: true}, {Node: path.NodeID{2}}},
+	}}, "")
+	if ns := out.GetDataPlane().GetNeighbors(); !ns[0].GetSuspended() || ns[1].GetSuspended() {
+		t.Errorf("neighbors %v", ns)
+	}
+	var b strings.Builder
+	if err := WriteStatus(&b, out, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if got := b.String(); strings.Count(got, " suspended ") != 1 || strings.Count(got, " down ") != 1 {
+		t.Errorf("want one suspended and one down:\n%s", got)
+	}
+}
+
 // A link's own drops, by lane, reach its Link, a device's and a server's: the
 // node's totals alone don't say which link a congested path is. A refused unsent
 // bound is a node counter, and nothing dropped.

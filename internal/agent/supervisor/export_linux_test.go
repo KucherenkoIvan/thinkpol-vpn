@@ -2,14 +2,6 @@
 
 package supervisor
 
-import (
-	"testing"
-	"time"
-
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
-	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
-)
-
 var SetNetSysctls = setNetSysctls
 
 // WithUnboundAccepts turns on the negative control of the forged-ICMP tests
@@ -28,28 +20,14 @@ func WithArpOnOutput(opts Options) Options {
 	return opts
 }
 
-// AwaitListenersAnswered waits until the space's worker is attached and has
-// answered every Listeners message it was sent.
-func AwaitListenersAnswered(t *testing.T, s *Supervisor, space netmap.SpaceID) {
-	t.Helper()
-	expired := time.After(10 * time.Second)
-	for {
-		changed := s.shared.changes()
-		var sent, answered int64
-		if r := (*s.shared.routes.Load())[transport.SpaceID(space)]; r != nil {
-			if ws := r.end.Load(); ws != nil {
-				answered, sent = ws.listenersAnswered.Load(), ws.listenersSent.Load()
-			}
-		}
-		if sent > 0 && answered == sent {
-			return
-		}
-		select {
-		case <-changed:
-		case <-expired:
-			t.Fatalf("%d Listeners messages sent, %d answered", sent, answered)
-		}
+// GatePID is the running gate's, 0 for none.
+func (s *Supervisor) GatePID() int {
+	s.gate.mu.Lock()
+	defer s.gate.mu.Unlock()
+	if s.gate.conn == nil {
+		return 0
 	}
+	return s.gate.proc.pid
 }
 
 // ContainerSysctls are a test's container sysctls (WithContainerSysctls).

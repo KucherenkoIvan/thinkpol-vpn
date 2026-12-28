@@ -15,6 +15,7 @@ A new business word enters this page in the commit that brings it into the code.
 | **Node** | a machine that is part of a space, whatever its switches | |
 | **Switch** | one of the five things the map turns on for a node: [ingress, relay, egress, LAN, tunnel](nodes.md). It lets nodes in, passes on their traffic, lets it out to the internet, reaches the space's nodes and they reach it, sends its own internet traffic through the space | role, kind |
 | **Closed off** | how a node runs that only serves: apart from the rest of its machine, in a container or with a worker for each space. Its `config.json` says so (`isolation`). In the docs and the admin app such a node is a *server*, one that a member uses a *device*; both are only words, and neither the map nor `config.json` has them | server mode |
+| **Gate** | on a node that runs closed off, the process that reads what strangers send to its public ports, with no rights on the machine | gatekeeper |
 | **Admin** | runs a space and holds its signing key | operator, administrator |
 | **Member** | uses a space from their nodes | user |
 | **Node's owner** | whose machine it is; may lend it to a space | operator |
@@ -45,6 +46,8 @@ A new business word enters this page in the commit that brings it into the code.
 |---|---|---|
 | **Link** | the connection between two neighbors | a join link |
 | **Link on demand** | a link that is open only while there is traffic for it, as every link by `p2p` to a device with ingress off is | sleeping link |
+| **Suspended** | what a link is that was closed because nobody had anything to say, until the next packet opens it again: a link on demand, any link of a device with `suspend_idle_links` on, or one that the map says it of | down, idle |
+| **Rest** | what a machine does while nobody uses it, as a phone with its screen off: its idle links are suspended sooner | sleep, which stops the machine |
 | **Neighbor** | a node there is a link to | peer |
 | **Peer** | a node encrypted traffic is exchanged with, however many nodes lie between | neighbor |
 | **Transport** | how a link looks on the wire: `udp`, `reality`, `p2p`, or a plugin's | protocol |

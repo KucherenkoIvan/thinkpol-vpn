@@ -143,7 +143,7 @@ func newListener(t *Transport, ln net.Listener, addr net.Addr, ls listenSettings
 		peers:    admission.Peers,
 		camo:     admission.Camouflage,
 		check:    check,
-		gate:     newGate(t, ls.target),
+		doorway:  newDoorway(t, ls.target),
 		accepted: make(chan accepted),
 		closed:   make(chan struct{}),
 		links:    map[shortID][]*link{},
@@ -162,7 +162,7 @@ type listener struct {
 	peers    transport.Peers
 	camo     transport.Camouflage // nil: the mirror and splice to the target
 	check    helloCheck
-	gate     *gate // what isn't a link yet, and the splices
+	doorway  *doorway // what isn't a link yet, and the splices
 
 	accepted  chan accepted
 	closed    chan struct{}
@@ -202,7 +202,7 @@ func (l *listener) Close() error {
 		if l.ln != nil {
 			err = l.ln.Close()
 		}
-		l.gate.close()
+		l.doorway.close()
 		l.mu.Lock()
 		var links []*link
 		for _, lks := range l.links {
@@ -294,8 +294,8 @@ func (l *listener) serve(conn net.Conn) {
 	}
 	var sh sealedHello
 	var peer transport.Identity
-	_ = conn.SetReadDeadline(time.Now().Add(l.gate.helloTimeout))
-	p, d := l.gate.decide(conn, func(record []byte) bool {
+	_ = conn.SetReadDeadline(time.Now().Add(l.doorway.helloTimeout))
+	p, d := l.doorway.decide(conn, func(record []byte) bool {
 		var ok bool
 		sh, peer, ok = l.authenticate(record)
 		return ok
@@ -303,7 +303,7 @@ func (l *listener) serve(conn net.Conn) {
 	if d != passedOn {
 		return
 	}
-	defer l.gate.live.untrack(conn, p.target)
+	defer l.doorway.live.untrack(conn, p.target)
 	ht := &handedTarget{Conn: p.target, held: p.held, skip: len(p.record) - heldBack}
 	l.handshake(conn, p.record, sh, peer, func(context.Context, string, string) (net.Conn, error) { return ht, nil })
 }
@@ -311,17 +311,17 @@ func (l *listener) serve(conn net.Conn) {
 // serveCamouflaged reads the hello whole, or for helloTimeout, before anything is
 // dialled.
 func (l *listener) serveCamouflaged(conn net.Conn) {
-	if !take(l.gate.mirrors) {
+	if !take(l.doorway.mirrors) {
 		_ = conn.Close()
 		return
 	}
-	decided := sync.OnceFunc(func() { <-l.gate.mirrors })
+	decided := sync.OnceFunc(func() { <-l.doorway.mirrors })
 	defer decided()
-	if !l.gate.live.track(conn) {
+	if !l.doorway.live.track(conn) {
 		_ = conn.Close()
 		return
 	}
-	_ = conn.SetReadDeadline(time.Now().Add(l.gate.helloTimeout))
+	_ = conn.SetReadDeadline(time.Now().Add(l.doorway.helloTimeout))
 	record, err := readRecord(conn)
 	_ = conn.SetReadDeadline(time.Time{})
 	var (
@@ -334,11 +334,11 @@ func (l *listener) serveCamouflaged(conn net.Conn) {
 	}
 	decided()
 	if !ok {
-		l.gate.live.untrack(conn)
+		l.doorway.live.untrack(conn)
 		l.camo.Stream(conn, record)
 		return
 	}
-	defer l.gate.live.untrack(conn)
+	defer l.doorway.live.untrack(conn)
 	d := &net.Dialer{Control: l.t.control, Timeout: targetDialTimeout}
 	l.handshake(conn, record, sh, peer, d.DialContext)
 }

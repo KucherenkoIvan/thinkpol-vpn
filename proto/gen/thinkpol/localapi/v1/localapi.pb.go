@@ -6140,7 +6140,9 @@ type Neighbor struct {
 	UpSince *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=up_since,json=upSince,proto3" json:"up_since,omitempty"`
 	// Fresh connections dialed to a dialed node because the link was degraded
 	// (path's doc, "Switching").
-	Redials       uint64 `protobuf:"varint,8,opt,name=redials,proto3" json:"redials,omitempty"`
+	Redials uint64 `protobuf:"varint,8,opt,name=redials,proto3" json:"redials,omitempty"`
+	// Not up, and nothing is wrong: neither end has anything to say.
+	Suspended     bool `protobuf:"varint,11,opt,name=suspended,proto3" json:"suspended,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -6229,6 +6231,13 @@ func (x *Neighbor) GetRedials() uint64 {
 		return x.Redials
 	}
 	return 0
+}
+
+func (x *Neighbor) GetSuspended() bool {
+	if x != nil {
+		return x.Suspended
+	}
+	return false
 }
 
 type Link struct {
@@ -7240,7 +7249,7 @@ const file_thinkpol_localapi_v1_localapi_proto_rawDesc = "" +
 	"\x0elast_handshake\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\rlastHandshake\x12\x19\n" +
 	"\brx_bytes\x18\x06 \x01(\x04R\arxBytes\x12\x19\n" +
 	"\btx_bytes\x18\a \x01(\x04R\atxBytes\x12\x12\n" +
-	"\x04name\x18\b \x01(\tR\x04name\"\xd6\x02\n" +
+	"\x04name\x18\b \x01(\tR\x04name\"\xf4\x02\n" +
 	"\bNeighbor\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x0e\n" +
 	"\x02up\x18\x02 \x01(\bR\x02up\x120\n" +
@@ -7249,7 +7258,8 @@ const file_thinkpol_localapi_v1_localapi_proto_rawDesc = "" +
 	"\x06dialed\x18\x05 \x01(\bR\x06dialed\x120\n" +
 	"\x05links\x18\x06 \x03(\v2\x1a.thinkpol.localapi.v1.LinkR\x05links\x125\n" +
 	"\bup_since\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\aupSince\x12\x18\n" +
-	"\aredials\x18\b \x01(\x04R\aredialsJ\x04\b\t\x10\n" +
+	"\aredials\x18\b \x01(\x04R\aredials\x12\x1c\n" +
+	"\tsuspended\x18\v \x01(\bR\tsuspendedJ\x04\b\t\x10\n" +
 	"J\x04\b\n" +
 	"\x10\vR\rredials_movedR\fredials_kept\"\xfc\x05\n" +
 	"\x04Link\x12\x1c\n" +

@@ -40,11 +40,8 @@ func NewBatchConn(c *net.UDPConn) BatchConn {
 		u.msgs[i].Buffers = [][]byte{make([]byte, maxUDPPayload)}
 		u.msgs[i].OOB = make([]byte, unix.CmsgSpace(4))
 	}
+	GrowReceiveBuffer(c)
 	u.control(func(fd int) {
-		// FORCE goes past the system's limit but needs CAP_NET_ADMIN.
-		if unix.SetsockoptInt(fd, unix.SOL_SOCKET, unix.SO_RCVBUFFORCE, receiveBuffer) != nil {
-			_ = unix.SetsockoptInt(fd, unix.SOL_SOCKET, unix.SO_RCVBUF, receiveBuffer)
-		}
 		// A kernel without it hands over each datagram as its own message.
 		_ = unix.SetsockoptInt(fd, unix.IPPROTO_UDP, unix.UDP_GRO, 1)
 		_, err := unix.GetsockoptInt(fd, unix.IPPROTO_UDP, unix.UDP_SEGMENT)
@@ -56,8 +53,24 @@ func NewBatchConn(c *net.UDPConn) BatchConn {
 	return u
 }
 
-func (u *udpConn) control(f func(fd int)) {
-	if raw, err := u.SyscallConn(); err == nil {
+// GrowReceiveBuffer is NewBatchConn's, for a process that has CAP_NET_ADMIN to call
+// before it hands c to one that hasn't: FORCE goes past the system's limit with it, and
+// without it a larger buffer stays as it is.
+func GrowReceiveBuffer(c *net.UDPConn) {
+	control(c, func(fd int) {
+		if unix.SetsockoptInt(fd, unix.SOL_SOCKET, unix.SO_RCVBUFFORCE, receiveBuffer) == nil {
+			return
+		}
+		if has, err := unix.GetsockoptInt(fd, unix.SOL_SOCKET, unix.SO_RCVBUF); err != nil || has < receiveBuffer {
+			_ = unix.SetsockoptInt(fd, unix.SOL_SOCKET, unix.SO_RCVBUF, receiveBuffer)
+		}
+	})
+}
+
+func (u *udpConn) control(f func(fd int)) { control(u.UDPConn, f) }
+
+func control(c *net.UDPConn, f func(fd int)) {
+	if raw, err := c.SyscallConn(); err == nil {
 		_ = raw.Control(func(fd uintptr) { f(int(fd)) })
 	}
 }

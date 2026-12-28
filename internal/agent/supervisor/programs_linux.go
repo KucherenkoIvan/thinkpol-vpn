@@ -26,7 +26,7 @@ func (s *Supervisor) SetProgram(name string, dial func() (net.Conn, error), why 
 	s.programChanges++
 	s.programs[name] = programState{dial, why, s.programChanges}
 	for _, w := range s.workers {
-		w.signal(w.programsChanged)
+		signal(w.programsChanged)
 	}
 }
 

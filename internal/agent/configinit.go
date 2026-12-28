@@ -102,6 +102,7 @@ func encodeConfigFile(c FileConfig) ([]byte, error) {
 		FileConfig
 		Defaults             *MemberDefaults  `json:"defaults,omitzero"`
 		LinkRedialIntervalMS *int             `json:"link_redial_interval_ms,omitzero"`
+		SuspendIdleLinks     *bool            `json:"suspend_idle_links,omitzero"`
 		FailClosedAfterCrash *bool            `json:"fail_closed_after_crash,omitzero"`
 		Transports           map[string]entry `json:"transports"`
 	}{FileConfig: c, Transports: map[string]entry{}}

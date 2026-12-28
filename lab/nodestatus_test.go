@@ -177,8 +177,9 @@ type nodeStatus struct {
 }
 
 type neighborStatus struct {
-	NodeID string `json:"node_id"`
-	Up     bool   `json:"up"`
+	NodeID    string `json:"node_id"`
+	Up        bool   `json:"up"`
+	Suspended bool   `json:"suspended"`
 	// UpSince is zero while down (`null`).
 	UpSince time.Time `json:"up_since"`
 	// Redials of a degraded link (a uint64, which protojson writes as a string).

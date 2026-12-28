@@ -35,12 +35,12 @@ func TestAListenerServesItsPreviousKey(t *testing.T) {
 			var l transport.Listener
 			var address string
 			if shared {
-				ln, err := tr.ListenStream(t.Context(), transport.ListenConfig{Address: "127.0.0.1:0", Settings: settings}, tr.StreamRouter(table))
+				ln, err := tr.ListenStream(t.Context(), settings, listenLoopback, tr.StreamRouter(table))
 				if err != nil {
 					t.Fatal(err)
 				}
 				t.Cleanup(func() { _ = ln.Close() })
-				n := newSharedNode(tr, ln, table)
+				n := newSharedNode(tr, ln, settings, table)
 				n.serve(t, map[transport.SpaceID][]transport.PeerLink{space: {current, previous}})
 				l, address = n.workers[space], n.addr()
 			} else {

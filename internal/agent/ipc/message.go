@@ -12,9 +12,12 @@ import (
 
 // Version is carried in Init, so a half-replaced binary can't mismatch its
 // supervisor. Bump it on any wire change here.
-const Version = 12
+const Version = 13
 
 var ErrFull = errors.New("ipc: send buffer full")
+
+// ErrMalformed is what the other end sent; the next message may be read.
+var ErrMalformed = errors.New("ipc: malformed message")
 
 // Kind is a message's first byte on the wire.
 type Kind uint8
@@ -27,10 +30,8 @@ const (
 	KindDatagrams Kind = 5 // data socket, both ways: Datagrams
 	KindStream    Kind = 6 // the connection's fd and the target's, if any, attached
 	KindListeners Kind = 7 // JSON []Listener
-	KindCounters  Kind = 8 // JSON SharedCounters, periodically
+	KindCounters  Kind = 8 // periodically: JSON SharedCounters, to a worker; empty, to the gate
 	KindBlob      Kind = 9 // one blob seed, a sealed memfd attached
-	// The worker's answer to each Listeners: JSON []uint32, the ids it has now.
-	KindListenersKnown Kind = 10
 	// Empty from the supervisor, which asks; the worker's answer is JSON, opaque
 	// here.
 	KindReport Kind = 11
@@ -44,6 +45,13 @@ const (
 	// What a worker keeps for its space's next process, opaque here: from the worker at
 	// each change, and to a new process before its first config.
 	KindKept Kind = 15
+	// The sockets between the gate and a worker attached, for datagrams and for the
+	// rest: one side's ends to each. To the gate it names the space.
+	KindGate Kind = 16
+	// To the gate: every space's inbound links, a sealed memfd attached.
+	KindLinks Kind = 17
+	// To the gate: a public listener, its socket attached.
+	KindListen Kind = 18
 )
 
 func (k Kind) String() string {
@@ -66,8 +74,6 @@ func (k Kind) String() string {
 		return "counters"
 	case KindBlob:
 		return "blob"
-	case KindListenersKnown:
-		return "listeners known"
 	case KindReport:
 		return "report"
 	case KindMap:
@@ -78,6 +84,12 @@ func (k Kind) String() string {
 		return "p2p"
 	case KindKept:
 		return "kept"
+	case KindGate:
+		return "gate"
+	case KindLinks:
+		return "links"
+	case KindListen:
+		return "listen"
 	}
 	return fmt.Sprintf("Kind(%d)", uint8(k))
 }
@@ -89,7 +101,6 @@ const (
 	// MaxFileSize bounds a blob seed and a map (netmap.MaxEnvelopeSize).
 	MaxFileSize = 16 << 20
 	ControlFD   = 3
-	DataFD      = 4
 )
 
 type Message struct {
@@ -180,8 +191,8 @@ type Listener struct {
 	Transport string `json:"transport"`
 	Stream    bool   `json:"stream,omitempty"`
 	Address   string `json:"address"`
-	// Handoff is transport.StreamListener.HandoffSettings, opaque here.
-	Handoff []byte `json:"handoff,omitempty"`
+	// Settings are a stream listener's.
+	Settings []byte `json:"settings,omitempty"`
 }
 
 func ListenersMessage(ls []Listener) (Message, error) {
@@ -269,28 +280,6 @@ func DecodeP2P(m Message) (P2P, error) {
 		return d, fmt.Errorf("ipc: decode p2p: %w", err)
 	}
 	return d, nil
-}
-
-func ListenersKnownMessage(ids []uint32) (Message, error) {
-	if ids == nil {
-		ids = []uint32{}
-	}
-	b, err := json.Marshal(ids)
-	if err != nil {
-		return Message{}, fmt.Errorf("ipc: encode listeners known: %w", err)
-	}
-	return Message{Kind: KindListenersKnown, Payload: b}, nil
-}
-
-func DecodeListenersKnown(m Message) ([]uint32, error) {
-	var ids []uint32
-	if m.Kind != KindListenersKnown {
-		return nil, fmt.Errorf("ipc: expected %v, got %v", KindListenersKnown, m.Kind)
-	}
-	if err := json.Unmarshal(m.Payload, &ids); err != nil {
-		return nil, fmt.Errorf("ipc: decode listeners known: %w", err)
-	}
-	return ids, nil
 }
 
 // DatagramHeaderSize is the size of what goes before each datagram of a Datagrams:
@@ -385,25 +374,29 @@ func parseDatagram(b []byte) (h DatagramHeader, d, rest []byte, err error) {
 	return h, b[:n], b[n:], nil
 }
 
-// Stream is a connection handed to a worker: Consumed is what the
-// supervisor's router read from it, TargetRead what the router read from the
-// target connection, if it opened one, and didn't pass on. On the wire:
+// Stream is a connection handed to a worker: Consumed is what the gate's router read
+// from it, TargetRead what the router read from the target connection, if it opened
+// one, and didn't pass on, Learned transport.StreamHandoff's. On the wire:
 //
-//	listener id [4] | len(Consumed) [4] | Consumed | TargetRead
+//	listener id [4] | len(Consumed) [4] | len(TargetRead) [4] | Consumed | TargetRead | Learned
 //
 // with the connection's descriptor attached, then the target's, if any.
 type Stream struct {
 	Listener   uint32
 	Consumed   []byte
 	TargetRead []byte
+	Learned    []byte
 }
+
+const streamHeaderSize = 12
 
 // The sender keeps and closes its own copies of conn and target.
 func StreamMessage(s Stream, conn, target *os.File) Message {
-	p := make([]byte, 8, 8+len(s.Consumed)+len(s.TargetRead))
-	binary.BigEndian.PutUint32(p, s.Listener)
-	binary.BigEndian.PutUint32(p[4:], uint32(len(s.Consumed)))
-	p = append(append(p, s.Consumed...), s.TargetRead...)
+	p := make([]byte, 0, streamHeaderSize+len(s.Consumed)+len(s.TargetRead)+len(s.Learned))
+	for _, n := range []uint32{s.Listener, uint32(len(s.Consumed)), uint32(len(s.TargetRead))} {
+		p = binary.BigEndian.AppendUint32(p, n)
+	}
+	p = append(append(append(p, s.Consumed...), s.TargetRead...), s.Learned...)
 	files := []*os.File{conn}
 	if target != nil {
 		files = append(files, target)
@@ -414,16 +407,19 @@ func StreamMessage(s Stream, conn, target *os.File) Message {
 // target is nil if there is none. The caller owns the files; on error they are
 // closed.
 func DecodeStream(m Message) (s Stream, conn, target *os.File, err error) {
-	if m.Kind != KindStream || len(m.Payload) < 8 || len(m.Files) < 1 || len(m.Files) > 2 {
-		m.CloseFiles()
-		return Stream{}, nil, nil, fmt.Errorf("ipc: malformed %v message", m.Kind)
+	malformed := m.Kind != KindStream || len(m.Payload) < streamHeaderSize || len(m.Files) < 1 || len(m.Files) > 2
+	if !malformed {
+		s.Listener = binary.BigEndian.Uint32(m.Payload)
+		consumed, read := uint64(binary.BigEndian.Uint32(m.Payload[4:])), uint64(binary.BigEndian.Uint32(m.Payload[8:]))
+		rest := m.Payload[streamHeaderSize:]
+		if malformed = consumed+read > uint64(len(rest)); !malformed {
+			s.Consumed, s.TargetRead, s.Learned = rest[:consumed], rest[consumed:consumed+read], rest[consumed+read:]
+		}
 	}
-	n := binary.BigEndian.Uint32(m.Payload[4:])
-	if uint64(n) > uint64(len(m.Payload)-8) || len(m.Files) == 1 && uint64(n) != uint64(len(m.Payload)-8) {
+	if malformed {
 		m.CloseFiles()
-		return Stream{}, nil, nil, fmt.Errorf("ipc: malformed %v message", m.Kind)
+		return Stream{}, nil, nil, fmt.Errorf("%w: %v", ErrMalformed, m.Kind)
 	}
-	s = Stream{Listener: binary.BigEndian.Uint32(m.Payload), Consumed: m.Payload[8 : 8+n], TargetRead: m.Payload[8+n:]}
 	if len(m.Files) == 2 {
 		target = m.Files[1]
 	}
@@ -442,11 +438,9 @@ type SharedCounters struct {
 	// seen before.
 	Stale    uint64 `json:"stale"`
 	Replayed uint64 `json:"replayed"`
-	// WorkerFull: the worker's socket had no room. OverShare: past the
-	// space's fair share.
+	// WorkerFull: the worker's socket had no room.
 	NoWorker   uint64 `json:"no_worker"`
 	WorkerFull uint64 `json:"worker_full"`
-	OverShare  uint64 `json:"over_share"`
 	// StreamsRefused: no worker, a full socket, or no descriptor.
 	StreamsRefused uint64 `json:"streams_refused"`
 	// NotAllowed: no live datagram of the space's links came from that
@@ -455,7 +449,6 @@ type SharedCounters struct {
 	ReplyBytes        uint64 `json:"reply_bytes"`
 	RepliesNotAllowed uint64 `json:"replies_not_allowed"`
 	RepliesNoListener uint64 `json:"replies_no_listener"`
-	RepliesOverShare  uint64 `json:"replies_over_share"`
 	ReplyErrors       uint64 `json:"reply_errors"`
 	// ReplyPeersEvicted counts remote ends a link displaced from its own
 	// reply set (a link keeps its latest few).

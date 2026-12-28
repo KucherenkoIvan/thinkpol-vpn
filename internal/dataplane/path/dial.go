@@ -25,8 +25,6 @@ const (
 	// previousEndsEarly is how long before its end a previous credential is no
 	// longer used: its link moves while the far end still has it.
 	previousEndsEarly = time.Minute
-	// quietAfter is how long after the last traffic a link on demand is closed.
-	quietAfter = 3 * time.Minute
 )
 
 type LossRedial = decide.LossRedial
@@ -47,9 +45,7 @@ type dialLoop struct {
 	replaced  atomic.Bool   // by a loop that takes over the link
 	left      chan *link    // to that loop: the link, if one carried; closed as this one ends
 
-	onDemand bool
-	traffic  atomic.Int64  // when the latest was (0: none yet)
-	wake     chan struct{} // there was some
+	suspending
 
 	choice *decide.Endpoints // only the loop touches it
 }
@@ -59,8 +55,9 @@ func (n *Node) startDial(to Link, before *dialLoop) *dialLoop {
 	ctx, cancel := context.WithCancel(n.ctx)
 	d := &dialLoop{
 		node: n, id: to.Node, endpoints: to.Endpoints, ctx: ctx, stop: cancel, started: n.now(),
-		onDemand: to.OnDemand, wake: make(chan struct{}, 1), left: make(chan *link, 1),
+		left: make(chan *link, 1),
 	}
+	d.begin(to, before, n.sinceStart())
 	var transports []string
 	for _, e := range to.Endpoints {
 		transports = append(transports, e.Transport)
@@ -73,36 +70,6 @@ func (n *Node) startDial(to Link, before *dialLoop) *dialLoop {
 	}
 	n.spawn(func() { d.run(before) })
 	return d
-}
-
-// sawTraffic: WireGuard messages with a packet in them went to peer or came from it, or
-// no way was left for one that asks for an answer.
-func (n *Node) sawTraffic(peer NodeID, now int64) {
-	d := (*n.onDemand.Load())[peer]
-	if d == nil {
-		return
-	}
-	d.traffic.Store(now)
-	select {
-	case d.wake <- struct{}{}:
-	default:
-	}
-}
-
-func (d *dialLoop) quiet() bool {
-	at := d.traffic.Load()
-	return d.onDemand && (at == 0 || d.node.now()-at >= int64(quietAfter))
-}
-
-// wanted waits until the link is; false once the loop is stopped.
-func (d *dialLoop) wanted() bool {
-	for d.ctx.Err() == nil && d.quiet() {
-		select {
-		case <-d.ctx.Done():
-		case <-d.wake:
-		}
-	}
-	return d.ctx.Err() == nil
 }
 
 // takeOver returns the link before carried the traffic on, nil without one.
@@ -133,17 +100,31 @@ func (d *dialLoop) run(before *dialLoop) {
 	for l != nil || d.wanted() {
 		var err error
 		if l == nil {
+			// A packet that wakes the loop doesn't end an endpoint's interval.
+			var wait time.Duration
+			if at, wait = d.choice.Due(at, d.node.now(), 0); wait > 0 {
+				select {
+				case <-d.ctx.Done():
+				case <-time.After(wait):
+				}
+			}
 			l, err = d.open(d.ctx, at)
 			check = jitter(checkEvery)
 		}
 		var next int
 		var wait time.Duration
 		if err == nil {
-			ended := d.carry(l, check)
-			next, wait = d.choice.LinkEnded(ended, d.node.now())
+			ended, suspended := d.carry(l, check)
 			l = nil
+			next, wait = d.choice.LinkEnded(ended, d.node.now())
+			if suspended {
+				at = ended
+				d.node.endSessions(d)
+				continue
+			}
 		} else if next, wait = d.choice.DialFailed(at, d.node.now()); d.ctx.Err() == nil {
 			d.failed.Store(true)
+			d.dialFailed()
 			level := slog.LevelDebug
 			if d.choice.Failures == 1 {
 				level = slog.LevelInfo
@@ -156,9 +137,10 @@ func (d *dialLoop) run(before *dialLoop) {
 		case <-d.ctx.Done():
 		case <-time.After(wait):
 		}
-		// The dial itself may have made traffic, by asking the far end through the
-		// tunnel. What is still going on says so at once.
-		d.traffic.Store(0)
+		if d.viaTunnel {
+			// The dial itself may have made traffic. What is still going on says so at once.
+			d.traffic.Store(0)
+		}
 	}
 }
 
@@ -171,6 +153,7 @@ func (d *dialLoop) open(ctx context.Context, i int) (*link, error) {
 	d.choice.Dialed(i, start, d.node.linkSettings.Load().redialInterval)
 	l, err := d.dial(ctx, i, ep.Config)
 	if err == nil {
+		d.down.Store(false)
 		return l, nil
 	}
 	silent := d.node.now()-start >= int64(d.node.dialTimeout(ep.Transport))
@@ -182,6 +165,7 @@ func (d *dialLoop) open(ctx context.Context, i int) (*link, error) {
 		return nil, errors.Join(err, perr)
 	}
 	l.until = ep.PreviousUntil
+	d.down.Store(false)
 	return l, nil
 }
 
@@ -213,17 +197,21 @@ func (d *dialLoop) dial(ctx context.Context, i int, cfg transport.DialConfig) (*
 const noLongerDialed = "no longer needed (the table changed, the node stopped, or the link it was to replace closed)"
 
 // carry keeps the traffic on l, or on what replaces it, until that link closes or
-// goes to the loop that replaces this one, and returns the endpoint it was on. No
-// link of the loop's is open then. first is the wait before the first check.
-func (d *dialLoop) carry(l *link, first time.Duration) int {
+// goes to the loop that replaces this one, and returns the endpoint it was on and
+// whether it was suspended. No link of the loop's is open then, but one saying goodbye.
+// first is the wait before the first check.
+func (d *dialLoop) carry(l *link, first time.Duration) (endpoint int, suspended bool) {
 	check := time.NewTimer(first)
 	defer check.Stop()
 	for {
 		select {
 		case <-l.done:
 			i := int(l.endpoint.Load())
+			if l.leaving.Load() {
+				return i, true
+			}
 			d.choice.Cool(i, d.node.now())
-			return i
+			return i, false
 		case <-d.ctx.Done():
 			i := int(l.endpoint.Load())
 			if d.replaced.Load() {
@@ -231,13 +219,11 @@ func (d *dialLoop) carry(l *link, first time.Duration) int {
 			} else {
 				l.close(noLongerDialed, nil)
 			}
-			return i
+			return i, false
 		case <-check.C:
 		}
-		if d.quiet() {
-			l.retire("there was no traffic")
-			<-l.done
-			return len(d.endpoints) - 1 // the next link starts from the first
+		if d.quiet() && d.suspend(l) {
+			return int(l.endpoint.Load()), true
 		}
 		at := int(l.endpoint.Load())
 		d.choice.Carried(at, time.Duration(d.node.now()-l.upSince.Load()))

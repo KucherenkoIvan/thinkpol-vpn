@@ -4,9 +4,9 @@
 // restarted with backoff when it dies, and never outliving the supervisor.
 // In container mode the container is the one space's isolation instead,
 // its worker in the container's own namespaces ("Container mode"). It also
-// owns the node's public listeners for every space at once, and the root
-// namespace's firewall that keeps the spaces apart and lets their egress
-// out. See docs/design/server-agent.md "Server agent: one worker per
+// runs the gate, which has the node's public listeners for every space at once
+// (package gate), and owns the root namespace's firewall that keeps the
+// spaces apart and lets their egress out. See docs/design/server-agent.md "Server agent: one worker per
 // space".
 //
 // # Slots and wiring
@@ -64,13 +64,10 @@
 // writes a child's id maps through fds without close-on-exec, which a
 // worker forked meanwhile would inherit.
 //
-// The worker talks to the supervisor over two unnamed SOCK_SEQPACKET
-// socket pairs (package ipc): a control socket (Init, config, lifecycle,
-// stream handoff) and a data socket (forwarded datagrams). The supervisor
-// sends Init, waits for Ready (ReadyTimeout, 10 s by default) and only then
-// routes traffic to the worker, once it has also answered for the shared
-// listeners ("Shared listeners"; [WorkerInfo.Ready] is set from then on);
-// Stop gives it StopTimeout (5 s) before a kill. [Supervisor.Report] asks a
+// The worker talks to the supervisor over an unnamed SOCK_SEQPACKET socket
+// pair (package ipc). The supervisor sends Init, waits for Ready
+// (ReadyTimeout, 10 s by default) and only then connects the worker to the
+// gate ("The gate"); Stop gives it StopTimeout (5 s) before a kill. [Supervisor.Report] asks a
 // ready worker what it says of its data plane, one question outstanding at a
 // time, and waits a second at most: a worker that doesn't answer is not
 // killed for it.
@@ -418,192 +415,44 @@
 // takes the default's value), and forwarding the supervisor can't turn on
 // is a warning naming the --sysctl of the family that failed.
 //
-// # Shared listeners
+// # The gate
 //
-// The supervisor owns the node's public address, the scarce resource, and
-// listens on the node owner's map's listeners for every space it serves
-// ([Supervisor.SetListeners]; guest spaces never open ports). It accepts
-// whatever arrives, runs the transport's authentication (its router, a
-// [transport.PacketRouter] or [transport.StreamRouter], one per transport,
-// shared by all its listeners and kept across their reopens, so replay
-// state is per credential, not per socket), maps the credential to a
-// space and hands the traffic to that space's worker. The credential tables are the spaces' [Space.Inbound],
-// each dataplane.AcceptedInbound of the space's own section, merged per
-// transport, with each entry's Space stamped with the space whose map it
-// came from, never what the map says. Two links sharing a secret, in one
-// space or two, are both rejected rather than one guessed
-// ([ListenerInfo.Rejected]). The tables change before the workers do: a
-// space leaving is unreachable before its worker stops, and a new one
-// routable once its worker is ready.
+// Nothing a stranger sends is read here: the public listeners are the gate's
+// (package gate), one unprivileged process for every space. The supervisor binds
+// each socket of the node owner's map's listeners ([Supervisor.SetListeners]; guest
+// spaces never open ports), hands it over and closes its own descriptor, so that no
+// process with rights holds one. It binds them as the gate's user, which makes what
+// they send that user's to the firewall.
 //
-// Whatever fails authentication, is stale or replayed, or authenticates as
-// a space no longer served goes to the listener's camouflage, and never
-// reaches a worker. On a node with ingress off,
-// dataplane.AcceptedInbound keeps only the links that need none, so a
-// device's credential is unauthenticated there and gets the camouflage,
-// whatever inbound links the section lists. A datagram listener's
-// camouflage is its [Listener.Camouflage], nil dropping it
-// ([transport.Drop]: udp's own default, and what the node agent passes);
-// a stream listener's is always its transport's own (reality splices to
-// its target), and SetListeners refuses a stream listener given a
-// Camouflage.
+// That user ([GateUID]) may send answers to what came in, TCP to the listeners'
+// sites, and UDP from the datagram listeners' own ports, which a server needs that
+// speaks first to a member once conntrack has forgotten them. Nothing else, in
+// either mode. The connections handed to workers are that user's too, so a host whose
+// own rules keep a listener's port out of conntrack (notrack) cuts them. The sites are named by their addresses, so one in a private network
+// needs no other setting.
 //
-// A new listener starts serving only once the worker of every space it
-// may be routed to (every datagram listener, and a stream listener of a
-// transport the space's inbound table has links of) is routed to and
-// knows it: a connection routed to a space with no worker attached is
-// refused, and what a worker is forwarded or handed names a listener id,
-// so a worker closes, as an unknown listener's, whatever names one it
-// doesn't have. The worker answers each Listeners message with the ids it
-// has now (ListenersKnown). SetListeners opens the new listeners without
-// serving them (what connects meanwhile waits in the socket's backlog),
-// sends every worker the new Listeners, and serves the listeners it
-// opened once every such space's worker has answered with them and is
-// attached: a running one, and one starting or restarting, which gets
-// them in its first Listeners and is attached (routed to) only once it
-// has answered for every listener it may be routed. The wait ends after
-// StopTimeout, so a worker that doesn't answer, or doesn't come up, holds
-// up no other space longer: the listener is served then, and that space's
-// connections are refused until its worker is attached, as during any
-// restart. A worker that leaves a Listeners message unanswered for
-// StopTimeout, counted from its send or from its last answer, is killed
-// and restarted, attached or not; an answer to no Listeners message is a
-// protocol error. So a server's first connection after it starts, or
-// after a map adds a listener, is served, not dropped, unless a worker
-// takes longer than StopTimeout to come up. SetListeners returns once
-// its new listeners serve; it has one caller at a time.
+// The gate lives as long as its list of listeners. A changed list ends it and starts
+// another; so does an address that couldn't be bound and now can, tried every few
+// seconds. The spaces' links change in a running one, and each worker process gets a
+// new pair of sockets to it. The gate is asked for its counters every few seconds; one
+// that leaves that unanswered for StopTimeout, or whose own socket is full, is killed.
+// One that ends is started again with the workers' backoff and told everything anew.
+// Until then new connections are refused and udp links wait; connections already handed
+// to a worker don't notice. What it says is taken as a stranger's: a listener's state
+// and counters, for the listeners it was given, and nothing else. It says it over a
+// pipe, and the supervisor closes a worker's ends of its sockets to the gate before the
+// gate has its own, so no descriptor of the gate's choice is ever the supervisor's to
+// close, which could take for ever.
 //
-// Messages on one socket leave in the order their sends take the
-// descriptor's write lock: a blocking send holds it while it waits for
-// room, and a non-blocking one (Conn.TrySend) takes it too, failing only
-// for lack of room. So a stream handed over after a Listeners message
-// reaches the worker, which reads its control socket in order, after it.
-// SetSpaces relies on that ordering alone for a space that gains a
-// transport: its worker is sent the Listeners naming that transport's
-// stream listeners before the space's new links are routed. A new
-// listener needs the answers instead: a datagram listener's traffic goes
-// over the data socket, not ordered against the control socket, and a
-// worker not attached yet has to be waited for anyway.
+// The credentials it gets are the spaces' [Space.Inbound], each
+// dataplane.AcceptedInbound of the space's own section. On a node with ingress off
+// that keeps only the links that need none, so a device's credential is a stranger's
+// there. A space leaving is out of them before its worker stops.
 //
-// # Datagrams
-//
-// A datagram transport's connection id tells the Router which credential
-// to check; it authenticates the datagram, checks its timestamp and
-// filters replays per credential (the transport's own sender windows),
-// then the supervisor forwards it, untouched, to the space's current
-// worker over the worker's data socket without blocking: a full socket
-// drops the datagram (counted as WorkerFull), so a stuck worker stalls
-// only its own space. A replay needs only a passive tap to capture, so it
-// is dropped before it reaches a worker or costs its space anything,
-// within one supervisor's lifetime and, but for RESIDUAL-RISKS.md RR34,
-// across its restarts. The worker decrypts and filters again.
-//
-// Datagrams that already wait at the public socket are read together
-// ([transport.BatchConn]), each is judged alone, and neighbours of one space go
-// to its worker as one message; replies come back and leave the same way.
-// Nothing waits for more to come. A message holds one space's datagrams only,
-// and a full socket drops it whole.
-//
-// The worker's replies come back over the same socket and leave through
-// the public socket it names, but only to a source address that one of the
-// space's own authenticated, fresh, non-replayed datagrams came from,
-// through that listener, in the last 11 minutes (the address is refreshed
-// by each such datagram, remembered before the hand-off, since the worker
-// is another process and may answer before the hand-off returns, and kept
-// even when the worker's socket refuses the datagram; expiry is swept
-// every 10 s, and checked exactly on send). Each link keeps its latest 8
-// such addresses, a new one evicting that link's oldest, so no link can
-// displace another's. A worker can answer its peers, never use the node's
-// public address to reach anyone else, whatever egress its space has.
-//
-// Routers and reply addresses live in memory, and the workers die with the
-// supervisor, so a restarted supervisor starts both afresh. Its Routers
-// refuse every datagram sealed before the second they started in, so a
-// tap's capture of the old supervisor's traffic reaches no worker; what
-// still gets in (a capture sealed in that second, by a sender whose clock
-// ran ahead, or while the node's clock was behind or stepped back) is the
-// udp package's residual (RESIDUAL-RISKS.md RR34). The workers' Listeners
-// have no start rule of their own, so a worker restart costs nothing.
-//
-// # Streams
-//
-// A stream transport's public listener, bound to its Router, reads the
-// start of each connection and decides it, asking the supervisor whether
-// the credential's space is served, and says what it decided (a
-// [transport.StreamVerdict]: unknown, a space not served, stale and
-// replayed are counted like a datagram's); an authenticated one's
-// descriptor, the bytes already read and,
-// for reality, the descriptor of the target connection the router dialled
-// at accept (with what it read from it) go to the space's worker over its
-// control socket, without blocking (a full socket refuses the
-// connection). What it doesn't hand over it turns away itself, to its
-// transport's camouflage (reality splices it to its target from the
-// first byte, so a prober meets the target's timing). The public
-// listener's handoff settings (for reality: its settings, private key
-// and target included, and the target's records, learned here) reach,
-// with the Listeners message, only the workers of spaces whose inbound
-// table has links of its transport; a space's Listeners are sent again
-// when that changes, before its new links are routed ("Shared
-// listeners"). Each listener is described with the address it is bound
-// to.
-//
-// The bounds on what a stream listener costs the supervisor are two
-// layers. The supervisor's: at most 1024 connections per listener in
-// their routing work at once, until the listener says the connection
-// only waits for its dialer's bytes (reality: once the target is dialled
-// and the mirror is up), so idle connections don't hold these; past it a
-// connection goes straight to the camouflage. Each connection is given
-// at most 10 s of reads to show who it is (reality then leaves an
-// undecided connection spliced to its target). The transport's own:
-// reality's listener holds at most 1024 connections whose hello is
-// being decided and 1024 spliced to its target, closing what comes past
-// either, each costing two descriptors (package reality), so one listener
-// holds at most about 4096 descriptors whatever arrives. What those
-// bounds close is counted apart (bound-closed in `thinkpol status`), so
-// the node owner sees a flood or splices pinned open. None of these
-// tells members from strangers before the hello: a sustained flood of
-// new connections that send nothing still closes a listener's members,
-// and strangers filling the splice bound make the listener close new
-// strangers the site would answer, a camouflage tell (RESIDUAL-RISKS.md
-// RR38).
-//
-// # Fair share
-//
-// [FairShare] is the hook for each guest space's bandwidth cap (token
-// buckets per space, or tc classes per veth) and for splitting spare
-// capacity under load: the shared listeners ask Allow before forwarding a
-// datagram or sending a reply, and Charge once the worker's socket
-// accepted it or it went out, for a whole message (at most 64 KiB) at once. A handed-over stream's bytes never pass
-// through the supervisor, so its cap sits elsewhere: a pacing rate set on
-// the socket before the handoff limits only what the node sends on it;
-// uploads need policing (tc ingress, or an IFB device) or a read-rate
-// limit. Not yet: production builds pass no FairShare; see TP-040
-// (parked).
-//
-// # The gatekeeper (planned)
-//
-// Today the supervisor, a root process holding every space's credential
-// tables, parses unauthenticated bytes itself: datagram authentication,
-// timestamp and replay filtering, and the start of each stream
-// connection. That is the known weakness of the current design. Planned:
-// everything that parses unauthenticated bytes (the ClientHello peek,
-// datagram authentication, timestamp and replay filtering) moves to an
-// unprivileged gatekeeper process, sandboxed like a worker, with no space
-// keys beyond what verification needs, so a memory-safety bug in that path
-// costs the gatekeeper, not the supervisor. The gatekeeper hands what it
-// authenticates to the worker the way the supervisor does today (file
-// descriptors, forwarded datagrams); the supervisor keeps the namespaces,
-// the root firewall and fair share.
-//
-// What the gatekeeper holds depends on the transport. For `tls` the
-// credentials should be asymmetric (the map gives listeners a public key
-// to verify, not a shared secret), so a listener's holder can't forge a
-// client. A symmetric transport (`udp`) still needs a secret per
-// credential, and the gatekeeper is where it lives. `reality` is the
-// exception: opening its session id needs the listener's X25519 private
-// key, so a `reality` listener's gatekeeper holds that key. In order:
-// TP-063 for `udp` (M2), TP-088 for `reality`, and `tls`'s part with
-// TP-028 (after the MVP).
+// A worker is told of the listeners before it is given its sockets to the gate, so it
+// knows what is handed to it. A stream listener's settings (for reality: its private
+// key and target) reach only the workers of spaces with inbound links of its
+// transport.
 //
 //archcheck:ports-only it starts and isolates processes (DESIGN.md "Repository layout")
 package supervisor

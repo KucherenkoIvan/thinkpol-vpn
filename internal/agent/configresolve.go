@@ -258,6 +258,7 @@ func (r resolvedConfig) choices() (domain.Choices, error) {
 		KillSwitch: ifSet(r.set["defaults.kill_switch"], d.KillSwitch), AllowLocalNetwork: ifSet(r.set["defaults.allow_local_network"], d.AllowLocalNetwork),
 		DNSUpstreams:   ifSet(r.set["dns.upstream"], upstreams),
 		RedialInterval: ifSet(r.set["link_redial_interval_ms"], time.Duration(r.LinkRedialIntervalMS)*time.Millisecond), Links: links,
+		SuspendIdleLinks: ifSet(r.set["suspend_idle_links"], r.SuspendIdleLinks),
 	}, err
 }
 

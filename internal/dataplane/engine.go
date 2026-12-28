@@ -70,6 +70,8 @@ type EngineConfig struct {
 	StandIn func(kind netmap.BlobKind, name string) (netmap.BlobRef, []byte, bool)
 	// Rules is the member's own choice, until SetRules replaces it.
 	Rules rules.Local
+	// SuspendIdleLinks is OwnSettings'.
+	SuspendIdleLinks bool
 	// ClosedOff: the node runs in a worker, whose namespace the supervisor's tables
 	// confine. So its network stack may safely forward and NAT, and the node is its
 	// space's exit when its section allows egress: packets for outside the overlay go
@@ -156,6 +158,7 @@ type Engine struct {
 	ifcReapplies uint64
 
 	ownRules     rules.Local
+	suspendIdle  bool
 	ruleInput    *ruleInput
 	ruleNetworks []netip.Prefix
 	chainExit    map[string]netmap.NodeID // chains whose exit is a usable peer
@@ -222,15 +225,16 @@ func NewEngine(cfg EngineConfig) (*Engine, error) {
 		return nil, err
 	}
 	e := &Engine{
-		cfg:       cfg,
-		tunName:   name,
-		node:      node,
-		waiting:   waiting,
-		router:    router.New(cfg.TUN),
-		inbound:   make(map[string]*transport.PeerTable),
-		links:     make(map[string][]transport.PeerLink),
-		ownRules:  cfg.Rules,
-		geoipSets: make(map[[32]byte]*lists.Set),
+		cfg:         cfg,
+		tunName:     name,
+		node:        node,
+		waiting:     waiting,
+		router:      router.New(cfg.TUN),
+		inbound:     make(map[string]*transport.PeerTable),
+		links:       make(map[string][]transport.PeerLink),
+		ownRules:    cfg.Rules,
+		suspendIdle: cfg.SuspendIdleLinks,
+		geoipSets:   make(map[[32]byte]*lists.Set),
 
 		linkEvents:    linkEvents,
 		linksFollowed: make(chan struct{}),
@@ -282,6 +286,9 @@ type OwnSettings struct {
 	Rules          rules.Local
 	Links          map[string]path.LinkOptions
 	RedialInterval time.Duration
+	// SuspendIdleLinks has every link suspend (path.Link.Suspends) of which the map says
+	// nothing, but on a node that others get through.
+	SuspendIdleLinks bool
 	// Picked is the node whose link's first endpoints are to be tried at once
 	// (path.Node.TryPreferred); zero is none.
 	Picked netmap.NodeID
@@ -302,7 +309,7 @@ func (e *Engine) applyWith(ctx context.Context, s netmap.Section, own *OwnSettin
 		return ErrEngineClosed
 	}
 	if own != nil {
-		e.ownRules = own.Rules
+		e.ownRules, e.suspendIdle = own.Rules, own.SuspendIdleLinks
 		e.node.SetLinks(linkOptions(e.cfg.Registry, own.Links), own.RedialInterval)
 		e.node.TryPreferred(path.NodeID(own.Picked))
 	}
@@ -384,6 +391,11 @@ func (e *Engine) apply(ctx context.Context, s netmap.Section, mtu int) (Step, er
 // links allow more. The error is the overlay's: the section can't run here.
 func (e *Engine) configsOf(s netmap.Section, mtu int) (PathConfig, InboundConfig, OverlayConfig, error) {
 	pc := PathConfigFrom(s, e.cfg.Registry, e.cfg.EgressInterface)
+	for i := range pc.Table.Links {
+		to := &pc.Table.Links[i]
+		at := slices.IndexFunc(s.Links, func(l netmap.Link) bool { return l.Peer == netmap.NodeID(to.Node) })
+		to.Suspends = suspends(s, s.Links[at], e.suspendIdle, e.cfg.ClosedOff)
+	}
 	in, b := AcceptedInbound(s, e.cfg.Registry, e.cfg.Space)
 	b.budgetAndDropTooSmall(&pc, nil)
 	if mtu == 0 {
@@ -638,6 +650,12 @@ func (e *Engine) SetMapVersion(v uint64) { e.node.SetVersion(v) }
 
 // LinkUp reports whether a link to node is up. It doesn't wait for an Apply.
 func (e *Engine) LinkUp(node netmap.NodeID) bool { return e.node.LinkUp(path.NodeID(node)) }
+
+// Linked reports whether any link is up.
+func (e *Engine) Linked() bool { return e.node.Linked() }
+
+// Rest is path.Node.Rest.
+func (e *Engine) Rest(rests bool) <-chan struct{} { return e.node.Rest(rests) }
 
 func (e *Engine) Close() error {
 	e.cancel()

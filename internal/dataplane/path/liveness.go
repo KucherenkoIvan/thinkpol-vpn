@@ -166,6 +166,8 @@ func (l *link) onFrame(now int64, f []byte, off int, probeSent int64) {
 	}
 	if up {
 		l.node.opts.Log.Info("link up", l.logAttrs(now)...)
+		l.nb.setSuspended(false)
+		l.node.release(l)
 		l.node.linksChanged()
 	}
 	if on := l.node.opts.OnUp; on != nil && !l.nb.place && (up || restarted) {
@@ -176,14 +178,18 @@ func (l *link) onFrame(now int64, f []byte, off int, probeSent int64) {
 // The writer closes the link once the notice is out, or decide.CloseGrace closes it
 // without.
 func (l *link) sendNotice() {
+	if !l.sendControl(notice(flagClosing)) {
+		l.close(l.closeReason(), nil)
+	}
+}
+
+func notice(flags byte) *[]byte {
 	b := getBuf()
 	f := (*b)[:probeSize]
 	clear(f)
-	f[0], f[1] = kindProbe, flagClosing
+	f[0], f[1] = kindProbe, flags
 	*b = f
-	if !l.sendControl(b) {
-		l.close(l.closeReason(), nil)
-	}
+	return b
 }
 
 // The notice lets the far end close at once instead of waiting for its

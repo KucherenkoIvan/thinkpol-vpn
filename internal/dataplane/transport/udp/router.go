@@ -13,9 +13,9 @@ import (
 // costs nothing worth saving, and filtering here keeps a replay, which anyone with
 // a passive tap can send, from costing a space anything.
 //
-// One Router serves every socket of the transport, across its listeners' reopens,
+// One Router serves every socket of the transport,
 // so a datagram replayed to another listener is still a replay. A new Router (a
-// supervisor restart) has no history, so it refuses whatever was sealed before the
+// gate's restart) has no history, so it refuses whatever was sealed before the
 // second it started in; RESIDUAL-RISKS.md RR34 is what that still lets in.
 // A Router is safe for concurrent use.
 type Router struct {

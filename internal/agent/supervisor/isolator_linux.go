@@ -185,7 +185,7 @@ func (n *namespacesIsolation) apply(before map[*worker]spaceEgress) error {
 		if !ok || old.same(e) {
 			continue
 		}
-		w.signal(w.egressChanged)
+		signal(w.egressChanged)
 		if !old.sameFamilies(e) {
 			if err := flushFlows(w.transit); err != nil {
 				s.log.Warn("flushing a space's flows", "space", w.space.String(), "err", err)

@@ -60,11 +60,11 @@ func (s *Supervisor) supervise(w *worker) {
 
 // run returns why the process ended: nil only when it exited cleanly after Stop.
 func (s *Supervisor) run(w *worker, log *slog.Logger) error {
-	ends, child, err := ipc.NewPair()
+	control, child, err := ipc.NewChild()
 	if err != nil {
 		return exitWith(ExitSpawnFailed, err)
 	}
-	defer func() { _ = ends.Control.Close(); _ = ends.Data.Close() }()
+	defer func() { _ = control.Close() }()
 
 	p, err := s.startWorker(w, child)
 	if err != nil {
@@ -88,14 +88,14 @@ func (s *Supervisor) run(w *worker, log *slog.Logger) error {
 		return exitWith(ExitSpawnFailed, fmt.Errorf("wire the namespace: %w", err))
 	}
 
-	sn := newSession(s, w, p, wired, ends.Control, ends.Data, log)
+	sn := newSession(s, w, p, wired, control, log)
 	if stopped, err := sn.awaitReady(); stopped || err != nil {
 		return exitWith(ExitNotReady, err)
 	}
 	return sn.serve()
 }
 
-func (s *Supervisor) startWorker(w *worker, child [2]*os.File) (*process, error) {
+func (s *Supervisor) startWorker(w *worker, child *os.File) (*process, error) {
 	cmd := exec.Command(s.opts.Command[0], append(slices.Clone(s.opts.Command[1:]), "-space", w.space.String())...)
 	if cmd.Path == selfExe {
 		cmd.Args[0] = "thinkpol"
@@ -109,7 +109,7 @@ func (s *Supervisor) startWorker(w *worker, child [2]*os.File) (*process, error)
 		}
 	}
 	cmd.Stdout, cmd.Stderr = out, out
-	cmd.ExtraFiles = child[:] // ControlFD, DataFD
+	cmd.ExtraFiles = []*os.File{child} // ControlFD
 	cmd.WaitDelay = time.Second
 	cmd.SysProcAttr = s.iso.sysProcAttr(w)
 	startCmd := start
@@ -117,9 +117,7 @@ func (s *Supervisor) startWorker(w *worker, child [2]*os.File) (*process, error)
 		startCmd = startHoldingNS
 	}
 	p, err := startCmd(cmd)
-	for _, f := range child {
-		_ = f.Close()
-	}
+	_ = child.Close()
 	if err != nil {
 		return nil, fmt.Errorf("start: %w", err)
 	}
