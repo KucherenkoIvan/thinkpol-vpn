@@ -240,12 +240,21 @@ func (c *Client) SetAddressRules(ctx context.Context, own []*localapiv1.AddressR
 	return sanitized(resp).GetStatus(), nil
 }
 
-// ChangeAddressRule gives prefix another action, or none (unspecified). The rule
-// goes before the first that holds its prefix, so that it decides.
-func ChangeAddressRule(own []*localapiv1.AddressRule, prefix string, a localapiv1.AddressAction) ([]*localapiv1.AddressRule, error) {
-	p, err := parsePrefix(prefix)
+// ChangeAddressRule gives what, a prefix or a site's name, another action, or none
+// (unspecified). The rule goes before the first that holds its prefix, so that it
+// decides; the service puts a site's in its place.
+func ChangeAddressRule(own []*localapiv1.AddressRule, what string, a localapiv1.AddressAction) ([]*localapiv1.AddressRule, error) {
+	p, err := parsePrefix(what)
 	if err != nil {
-		return nil, &Refusal{Code: BadAddressRule}
+		site, err := parseSite(what)
+		if err != nil {
+			return nil, &Refusal{Code: BadAddressRule}
+		}
+		own = slices.DeleteFunc(slices.Clone(own), func(r *localapiv1.AddressRule) bool { return r.GetName() == siteText(site) })
+		if a != localapiv1.AddressAction_ADDRESS_ACTION_UNSPECIFIED {
+			own = append(own, &localapiv1.AddressRule{Name: siteText(site), Action: a})
+		}
+		return own, nil
 	}
 	own = slices.DeleteFunc(slices.Clone(own), func(r *localapiv1.AddressRule) bool { return r.GetPrefix() == p.String() })
 	if a == localapiv1.AddressAction_ADDRESS_ACTION_UNSPECIFIED {
