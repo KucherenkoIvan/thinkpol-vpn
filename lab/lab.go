@@ -26,15 +26,25 @@ const KeepEnv = "THINKPOL_LAB_KEEP"
 // of the packets lost in a round trip, 20 Mbit/s.
 const badLink = "delay 5ms loss 0.25% rate 20mbit"
 
-// LongTests are ./lab's that take longest and wait for most of it: over 100 s, or over 60 s
-// in subtests, which go test starts after every other test. In a full run they all begin
-// at once, beside the others.
-const LongTests = "^(TestAChainSwitchesUnderATransfer|TestAHomeComputerRelays|TestAMachineIsSetUpOverSSH|TestAMachineJoinsByALink|" +
-	"TestANewMapSpreadsByItself|TestAP2PLink.*|TestAQuietDeviceHasNoLink|TestASaturatedCleanUplinkDoesNotRedial|" +
-	"TestAServersLinkLeavesByTheEgressInterface|TestASpaceIsRestoredFromABackup|TestIdleLinksProbeWithinTheirRange|TestLinksStayUpAtProductionTimings|" +
-	"TestMembersLeaveByTheEgressInterface|TestTwoHomeRelaysFindAThirdNode)$"
+// ranks are the tests whose labs start before all others', the longest first: those over
+// 100 s, then those over 55 s. Last, they would have the whole run wait for them.
+var ranks = []*regexp.Regexp{
+	regexp.MustCompile("^(TestAChainSwitchesUnderATransfer|TestAHomeComputerRelays|TestAMachineIsSetUpOverSSH|TestANewMapSpreadsByItself|" +
+		"TestAP2PLink.*|TestASpaceIsRestoredFromABackup|TestAServersLinkLeavesByTheEgressInterface|TestLinksStayUpAtProductionTimings|" +
+		"TestOutsideTools|TestServiceUnderSystemd|TestTwoHomeRelaysFindAThirdNode)(/|$)"),
+	regexp.MustCompile("^(TestADeviceStartsOnTheFastestEntry|TestALinkThatFailsSaysWhy|TestAMachineJoinsByALink|TestAMachineLeavesItsSpace|" +
+		"TestAQuietDeviceHasNoLink|TestASaturatedCleanUplinkDoesNotRedial|TestASpaceBeginsInTheAdminApp|TestAStrangerGetsTheSitesAnswer|" +
+		"TestBadTransportProgramsHurtOnlyThemselves|TestConnectionsSwitchOnABadNetwork|TestDevicesFollowTheSpacesDefaults|" +
+		"TestIdleLinksProbeWithinTheirRange|TestLinksUnderTraffic|TestMembersLeaveByTheEgressInterface|TestNobodyOutsideTheSpaceIsAsked|" +
+		"TestNodesMeetWithoutTheirServers|TestTheAdminAppPublishes|TestTwoNodesCheckTheirQuietLinkAsTheMapSays)(/|$)"),
+}
 
-var longTest = regexp.MustCompile(LongTests)
+func rankOf(test string) int {
+	if i := slices.IndexFunc(ranks, func(r *regexp.Regexp) bool { return r.MatchString(test) }); i >= 0 {
+		return i
+	}
+	return len(ranks)
+}
 
 // Lab is one running topology.
 type Lab struct {
@@ -58,8 +68,7 @@ func Start(t testing.TB, topo Topology) *Lab {
 		}
 	})
 	if os.Getenv(mountsEnv) != "" { // in the hub
-		name, _, _ := strings.Cut(t.Name(), "/")
-		if err := turn(longTest.MatchString(name)); err != nil {
+		if err := turn(rankOf(t.Name())); err != nil {
 			t.Fatal(err)
 		}
 	}

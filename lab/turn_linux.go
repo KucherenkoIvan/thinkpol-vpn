@@ -4,42 +4,65 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"syscall"
 	"time"
 )
 
-// turn waits until the machine has CPU to spare, 4 s at most, one lab at a time and those
-// of a long test (LongTests) first: a lab's start takes more of it than most of what comes
-// after, and tests fail where all start at once.
-func turn(long bool) error {
-	how := syscall.LOCK_EX // no long one waits
-	if long {
-		how = syscall.LOCK_SH
-	}
-	waiting, err := locked("/lab/long", how)
+// maxLabs is how many labs are up at once at most: they fit in some 8 GB with their captures.
+const maxLabs = 28
+
+// turn waits until a lab may start: one at a time, first those of the lowest rank (ranks),
+// while there is CPU to spare or after 4 s without any. A lab's start takes more CPU than
+// most of what comes after, and tests fail where all start at once.
+func turn(rank int) error {
+	waiting, err := locked(rankFile(rank), syscall.LOCK_SH)
 	if err != nil {
 		return err
 	}
-	if !long {
-		_ = waiting.Close()
+	defer func() { _ = waiting.Close() }()
+	for {
+		mine, err := locked("/lab/turn", syscall.LOCK_EX)
+		if err != nil {
+			return err
+		}
+		if noneWaits(rank) {
+			defer func() { _ = mine.Close() }()
+			break
+		}
+		_ = mine.Close()
+		time.Sleep(time.Second)
 	}
-	mine, err := locked("/lab/turn", syscall.LOCK_EX)
-	if long {
-		_ = waiting.Close()
-	}
-	if err != nil {
-		return err
-	}
-	defer func() { _ = mine.Close() }()
-	for range 4 {
+	for i := 1; ; i++ {
 		idle, all, err := cpuTime()
 		time.Sleep(time.Second)
 		idleNow, allNow, errNow := cpuTime()
-		if err = errors.Join(err, errNow); err != nil || 100*(idleNow-idle) > 15*(allNow-all) {
+		up, errUp := filepath.Glob("/lab/*/*/pid")
+		if err = errors.Join(err, errNow, errUp); err != nil {
 			return err
 		}
+		labs := map[string]bool{}
+		for _, node := range up {
+			labs[filepath.Dir(filepath.Dir(node))] = true
+		}
+		if len(labs) < maxLabs && (i >= 4 || 100*(idleNow-idle) > 15*(allNow-all)) {
+			return nil
+		}
 	}
-	return nil
+}
+
+func rankFile(rank int) string { return fmt.Sprintf("/lab/rank-%d", rank) }
+
+// noneWaits is whether no lab of a lower rank waits for its turn.
+func noneWaits(rank int) bool {
+	for r := range rank {
+		f, err := locked(rankFile(r), syscall.LOCK_EX|syscall.LOCK_NB)
+		if err != nil {
+			return false
+		}
+		_ = f.Close()
+	}
+	return true
 }
 
 func locked(path string, how int) (*os.File, error) {
@@ -47,7 +70,11 @@ func locked(path string, how int) (*os.File, error) {
 	if err != nil {
 		return nil, err
 	}
-	return f, syscall.Flock(int(f.Fd()), how)
+	if err := syscall.Flock(int(f.Fd()), how); err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	return f, nil
 }
 
 // cpuTime is how long the machine's CPUs have been idle or at what gives way (a program
@@ -59,6 +86,6 @@ func cpuTime() (idle, all int64, err error) {
 	}
 	var user, nice, system, iowait, irq, softirq, steal int64
 	_, err = fmt.Sscanf(string(b), "cpu %d %d %d %d %d %d %d %d", &user, &nice, &system, &idle, &iowait, &irq, &softirq, &steal)
-	idle += iowait + nice
-	return idle, idle + user + system + irq + softirq + steal, err
+	idle += nice
+	return idle, idle + iowait + user + system + irq + softirq + steal, err
 }

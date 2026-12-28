@@ -2,4 +2,4 @@
 
 package lab
 
-func turn(bool) error { return nil }
+func turn(int) error { return nil }

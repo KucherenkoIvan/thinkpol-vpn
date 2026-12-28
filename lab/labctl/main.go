@@ -104,45 +104,36 @@ func test(ctx context.Context, args []string) (code int, err error) {
 	}()
 
 	// -w: some thirty test binaries link faster without debuggers' data.
-	flags := []string{"test", "-tags=lab", "-vet=off", "-ldflags=-w", fmt.Sprint("-count=", *count), fmt.Sprint("-timeout=", *timeout), fmt.Sprint("-v=", *verbose)}
-	env := append(os.Environ(), "GOOS=linux", "GOARCH="+hub.Arch, "CGO_ENABLED=0", "GOTMPDIR="+hub.WorkDir())
-	inHub := func(out io.Writer, match, skip string, parallel int, pkgs ...string) error {
-		cmd := command(ctx, root, append(append(flags, "-run="+match, "-skip="+skip, "-p=8", fmt.Sprint("-parallel=", parallel), "-exec="+self+" exec "+hub.Name), pkgs...)...)
-		cmd.Env = env
-		cmd.Stdout, cmd.Stderr = out, out
-		return cmd.Run()
-	}
-	var beside sync.WaitGroup
-	var said, hostOut, longOut bytes.Buffer
-	var hostErr, longErr error
-	restSkip := *skip
-	if len(fs.Args()) == 0 && *match == "" {
-		restSkip = strings.Trim(*skip+"|"+lab.LongTests, "|")
-		beside.Go(func() { longErr = inHub(&longOut, lab.LongTests, *skip, 64, "./lab") })
-	}
-	beside.Go(func() { hostErr = testOnHost(ctx, hub, root, pkgs, *match, append(flags, "-skip="+*skip), &hostOut) })
-	err = inHub(io.MultiWriter(os.Stdout, &said), *match, restSkip, 16, pkgs...)
-	beside.Wait()
-	_, _ = os.Stdout.Write(append(longOut.Bytes(), hostOut.Bytes()...))
-	if err = errors.Join(err, longErr, hostErr); err != nil {
+	flags := []string{"test", "-tags=lab", "-vet=off", "-ldflags=-w", fmt.Sprint("-count=", *count), fmt.Sprint("-timeout=", *timeout), "-skip=" + *skip, fmt.Sprint("-v=", *verbose)}
+	inHub := command(ctx, root, append(append(flags, "-run="+*match, "-p=8", "-parallel=12", "-exec="+self+" exec "+hub.Name), pkgs...)...)
+	inHub.Env = append(os.Environ(), "GOOS=linux", "GOARCH="+hub.Arch, "CGO_ENABLED=0", "GOTMPDIR="+hub.WorkDir())
+	var said bytes.Buffer
+	inHub.Stdout, inHub.Stderr = io.MultiWriter(os.Stdout, &said), os.Stderr
+
+	// Tests that need a real container run on the host, where Docker is.
+	var onHost sync.WaitGroup
+	var out bytes.Buffer
+	var hostErr error
+	onHost.Go(func() {
+		var names string
+		if names, hostErr = containerTests(ctx, root, pkgs, *match); hostErr != nil || names == "" {
+			return
+		}
+		cmd := command(ctx, root, append(flags, "-run="+names, "./lab")...)
+		cmd.Env = append(os.Environ(), hub.Env()...)
+		cmd.Stdout, cmd.Stderr = &out, &out
+		hostErr = cmd.Run()
+	})
+	err = inHub.Run()
+	onHost.Wait()
+	_, _ = os.Stdout.Write(out.Bytes())
+	if err = errors.Join(err, hostErr); err != nil {
 		return 1, err
 	}
-	if !ranATest.MatchString(said.String() + hostOut.String()) {
+	if !ranATest.MatchString(said.String() + out.String()) {
 		return 1, errors.New("no test ran: does one match -run?")
 	}
 	return 0, nil
-}
-
-// testOnHost runs the tests that need a real container, on the host, where Docker is.
-func testOnHost(ctx context.Context, hub *lab.Hub, root string, pkgs []string, match string, flags []string, out io.Writer) error {
-	names, err := containerTests(ctx, root, pkgs, match)
-	if err != nil || names == "" {
-		return err
-	}
-	cmd := command(ctx, root, append(flags, "-run="+names, "./lab")...)
-	cmd.Env = append(os.Environ(), hub.Env()...)
-	cmd.Stdout, cmd.Stderr = out, out
-	return cmd.Run()
 }
 
 // ranATest matches go test's line for a package some of whose tests ran.
@@ -232,6 +223,8 @@ func execInHub(ctx context.Context, hub string, args []string) (int, error) {
 	docker = append(docker, hub)
 	if dir != filepath.Join(root, "lab") {
 		docker = append(docker, "labctl", "node", dir)
+	} else { // its labs start by turns (lab.Start)
+		args = append(args, "-test.parallel=200")
 	}
 	cmd := exec.CommandContext(ctx, "docker", append(docker, args...)...)
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
