@@ -80,8 +80,8 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// optionRoots is the option (reality's, or the gate would not get it) that carries a test target's certificate to the
-// gate, as JSON of its DER bytes: its environment is empty.
+// optionRoots is the option that carries a test target's certificate to the gate, as JSON
+// of its DER bytes: its environment is empty, and it gets its listeners' options alone.
 const optionRoots = reality.Name
 
 func runTestGate() int {
