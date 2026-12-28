@@ -23,6 +23,7 @@ A broken link between two servers, or a server nobody hears from, shows on the c
 
 ## Won't handle
 - A button that reads a machine's log: later.
+- The admin's computer may get a smaller MTU, as it is a peer of every server now and the longest path sets it.
 
 ## Done when
 In the app on the lab's space, a cut link between two servers turns wrong on the canvas and right again after it heals, and a machine's Health tab shows its links from the other machines' reports.
