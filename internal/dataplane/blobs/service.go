@@ -181,6 +181,9 @@ type Service struct {
 
 	answer map[[3]byte]Answer // by kind
 
+	// loading is held while the store is read, and taken before mu.
+	loading sync.Mutex
+
 	mu   sync.Mutex
 	plan Plan
 	// By overlay address, built with the plan: who may be served (admit, and
@@ -664,6 +667,8 @@ func (s *Service) unlinked() <-chan struct{} {
 // loadStandIns runs once per plan: after a restart, the previous versions in the
 // store stand in until their successors are verified.
 func (s *Service) loadStandIns(gen uint64) {
+	s.loading.Lock()
+	defer s.loading.Unlock()
 	s.mu.Lock()
 	first := s.standIns != gen
 	s.standIns = gen
@@ -692,25 +697,47 @@ func (s *Service) loadStandIns(gen uint64) {
 	}
 }
 
-func (s *Service) obtain(ctx context.Context, gen uint64, ref netmap.BlobRef) {
-	if s.store != nil && s.firstLook(gen, ref) {
-		if data := s.store.Load(ref); data != nil {
-			err := Check(ref, data)
-			switch {
-			case err == nil:
-				if s.hold(ref, data, func(st *Status) { st.Loaded++ }) {
-					s.log.Debug("blob loaded", "blob", short(ref), "kind", ref.Kind, "name", ref.Name)
-				}
-				return
-			case errors.Is(err, ErrUndecodable):
-				s.fail(gen, ref)
-				s.log.Error("the map names a blob that is not a valid one of its kind", "blob", short(ref), "kind", ref.Kind, "name", ref.Name, "err", err)
-				return
-			default:
-				s.count(func(st *Status) { st.StoreRejected++ })
-				s.log.Warn("stored blob rejected: it doesn't match the map; fetching it again", "blob", short(ref), "kind", ref.Kind, "name", ref.Name)
-			}
+// LoadStored returns once what the store has of the plan is held: a node that starts lays its
+// first rules out with its lists.
+func (s *Service) LoadStored() {
+	refs, gen, _ := s.missing()
+	s.loadStandIns(gen)
+	for _, ref := range refs {
+		s.load(gen, ref)
+	}
+}
+
+// load is false if ref is to be fetched.
+func (s *Service) load(gen uint64, ref netmap.BlobRef) bool {
+	s.loading.Lock()
+	defer s.loading.Unlock()
+	if s.store == nil || !s.firstLook(gen, ref) {
+		return false
+	}
+	data := s.store.Load(ref)
+	if data == nil {
+		return false
+	}
+	err := Check(ref, data)
+	switch {
+	case err == nil:
+		if s.hold(ref, data, func(st *Status) { st.Loaded++ }) {
+			s.log.Debug("blob loaded", "blob", short(ref), "kind", ref.Kind, "name", ref.Name)
 		}
+		return true
+	case errors.Is(err, ErrUndecodable):
+		s.fail(gen, ref)
+		s.log.Error("the map names a blob that is not a valid one of its kind", "blob", short(ref), "kind", ref.Kind, "name", ref.Name, "err", err)
+		return true
+	}
+	s.count(func(st *Status) { st.StoreRejected++ })
+	s.log.Warn("stored blob rejected: it doesn't match the map; fetching it again", "blob", short(ref), "kind", ref.Kind, "name", ref.Name)
+	return false
+}
+
+func (s *Service) obtain(ctx context.Context, gen uint64, ref netmap.BlobRef) {
+	if s.load(gen, ref) {
+		return
 	}
 	p := s.snapshot()
 	for _, peer := range p.Peers {

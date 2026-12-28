@@ -102,8 +102,6 @@ type Network interface {
 	OpenInterface() (dataplane.InterfaceConfigurator, error)
 	OpenTUN(name string, mtu int) (wgtun.Device, error)
 	OpenRoutes() (dataplane.RouteTable, error)
-	// CarriesDirect is dataplane.EngineConfig.CarryDirect.
-	CarriesDirect() bool
 	// OpenResolver asks the OS's resolvers without upstreams, but in a worker.
 	OpenResolver(s netmap.Section, upstreams []netip.AddrPort) dataplane.Resolver
 	// KeepUpstreams and Learn have the resolver's upstreams, and the addresses of p2p
@@ -282,6 +280,9 @@ func (r *Plane) start(ctx context.Context, up func()) error {
 	// Before Apply brings links up: a busy one tells its far end's map version
 	// once.
 	r.runBlobs(engine)
+	if r.dp.Blobs != nil {
+		r.dp.Blobs.LoadStored()
+	}
 	r.followP2P(engine)
 	engine.SetMapVersion(r.dp.Member.Map().Header().Order())
 	engine.Rest(r.resting)
@@ -344,7 +345,6 @@ func (r *Plane) engineConfig(p startPorts, resolver dataplane.Resolver) dataplan
 		TUN:          p.tun,
 		Interface:    p.ifc,
 		RouteTable:   p.routes,
-		CarryDirect:  r.dp.Network.CarriesDirect(),
 		DNS:          resolver,
 		Path:         r.dp.Tuning.Path,
 		Log:          r.dp.Log,

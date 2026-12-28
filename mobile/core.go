@@ -186,8 +186,11 @@ func (c *Core) SetNetwork(name, address, gateway, resolvers string) error {
 	c.phone.SetNetwork(n)
 	before := c.network
 	c.network = strings.TrimSpace(name + " " + address)
-	if node := c.node.Load(); node != nil && before != c.network {
-		_ = node.Moved(c.ctx, name != "") // fails for a node that ends, and has no links then
+	if before != c.network {
+		c.phone.Moved()
+		if node := c.node.Load(); node != nil {
+			_ = node.Moved(c.ctx, name != "") // fails for a node that ends, and has no links then
+		}
 	}
 	return nil
 }
