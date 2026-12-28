@@ -7,7 +7,7 @@ stream: clients
 repo: thinkpol-vpn
 size: S
 depends_on: [TP-429, TP-432]
-refs: [docs/design/path-liveness.md, docs/design/desktop-client.md#the-desktop-app]
+refs: [docs/design/path-liveness.md#idle-and-double-failure, docs/design/desktop-client.md#the-desktop-app]
 owner: ""
 branch: ""
 ---
