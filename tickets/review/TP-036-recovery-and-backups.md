@@ -34,7 +34,11 @@ When the admin's computer dies or is stolen, the space goes on: with the recover
 - The app doesn't know that the computer it is restored on is the old one: that is marked for removal too, and Publish refuses until it is taken back.
 - The new computer needs its own SSH access to a machine that the space's app set up. In a space without one, a server gets the map by hand.
 - Lists that the spec names by an absolute path aren't in a backup.
-- An older thinkpol refuses every map of a restored space: update the nodes first.
+- An older thinkpol refuses every map of a restored space, and a server that got one doesn't start again: update the nodes first (the README says so).
+- `thinkpol status` names no key epoch. After a thief signed a map of a far later version, the app may count a server that still runs it as up to date until it takes the restore's map.
+- A restore by a clock that is behind an earlier restore's makes a map that the nodes refuse: set the clock and restore again.
+- In a restored space with a server the app didn't set up, a first Publish that reached no machine and an edit after it end in "set up … here first": take the edit back, publish, and make it again.
+- A drive that hangs without an error holds up the app's end.
 
 ## Done when
 In the lab, an admin app that is gone comes back on another machine from a backup and the recovery key, signs with a new key, and every node follows, one that was off meanwhile too. A map signed with the old key is refused from then on.
@@ -51,3 +55,4 @@ In the lab, an admin app that is gone comes back on another machine from a backu
 - 2026-12-27 rewritten: publishing is built (TP-037, TP-042, TP-361); what is left is recovery and backups
 - 2026-12-28 the owner's answers: a folder only
 - 2026-12-28 backlog → in-progress — owner: agent-recovery, branch: tp-036-recovery (in thinkpol-admin too)
+- 2026-12-28 in-progress → review — both halves, here and in thinkpol-admin (branch `tp-036-recovery` there). Docs: control-plane.md, glossary, RR47 rewritten, RR109 added. Not verified: a real iCloud Drive and macOS's question about it, a drive pulled out while a backup is written, any browser but Chrome, an admin computer with Windows

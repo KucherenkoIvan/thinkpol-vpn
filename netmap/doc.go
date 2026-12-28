@@ -16,8 +16,8 @@
 //     inside is decoded before the signature checks out.
 //   - [Map.Next] is how a running node takes a map from gossip: verified
 //     against the trust the current map establishes, and accepted only if
-//     it comes after it ([Accept]: same space, keys and key epoch, higher
-//     version).
+//     it comes after it ([Accept]: same space and recovery key, and a higher
+//     version by the same signing key or a higher key epoch).
 //   - [Map.Open] decrypts the one section sealed to a node's
 //     [NodePrivateKey], checking only that it is well formed: builder policy
 //     is Build's alone, so it can tighten without breaking deployed readers.
