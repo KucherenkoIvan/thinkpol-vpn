@@ -178,7 +178,7 @@ func (k *KillSwitch) Apply(ctx context.Context, r KillSwitchRules) error {
 	if k.closed {
 		return errKillSwitchClosed
 	}
-	c, err := nftConn(k.netns)
+	c, err := NFTConn(k.netns)
 	if err != nil {
 		return err
 	}
@@ -206,7 +206,7 @@ func (k *KillSwitch) Apply(ctx context.Context, r KillSwitchRules) error {
 				return err
 			}
 		}
-		if err := c.Flush(); err != nil {
+		if err := flush(c); err != nil {
 			return fmt.Errorf("firewall: renew the kill switch's direct destinations: %w", err)
 		}
 		return listErr
@@ -238,7 +238,7 @@ func (k *KillSwitch) Apply(ctx context.Context, r KillSwitchRules) error {
 			c.AddRule(&nftables.Rule{Table: table, Chain: chain, Exprs: exprs})
 		}
 	}
-	if err := c.Flush(); err != nil {
+	if err := flush(c); err != nil {
 		return fmt.Errorf("firewall: apply the kill switch: %w", err)
 	}
 	k.applied = &r
@@ -288,7 +288,7 @@ func (k *KillSwitch) refuseOuterBridges(watching bool) {
 	if !watching {
 		k.stopWatch = nil // the next Apply watches again
 	}
-	c, err := nftConn(k.netns)
+	c, err := NFTConn(k.netns)
 	if err != nil {
 		return
 	}
@@ -310,7 +310,7 @@ func (k *KillSwitch) refuseOuterBridges(watching bool) {
 			_ = c.DelRule(r) // fails only for a rule without a handle
 		}
 	}
-	_ = c.Flush() // refused, the next Apply finds the table not whole
+	_ = flush(c) // refused, the next Apply finds the table not whole
 }
 
 // passedBridge is the bridge r passes frames within, "" if r is another of
@@ -338,14 +338,14 @@ func (k *KillSwitch) Close() error {
 	if k.closed {
 		return nil
 	}
-	c, err := nftConn(k.netns)
+	c, err := NFTConn(k.netns)
 	if err == nil {
 		err = k.probe(c)
 		if err == nil {
 			table := &nftables.Table{Family: nftables.TableFamilyINet, Name: KillSwitchTable}
 			c.AddTable(table)
 			c.DelTable(table)
-			if err = c.Flush(); err != nil {
+			if err = flush(c); err != nil {
 				err = fmt.Errorf("firewall: remove the kill switch: %w", err)
 			}
 		} else if errors.Is(err, ErrKillSwitchUnsupported) {

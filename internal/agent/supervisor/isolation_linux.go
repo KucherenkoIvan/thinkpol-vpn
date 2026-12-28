@@ -189,13 +189,13 @@ func (s *Supervisor) installIsolation() error {
 	return s.applyIsolation(st)
 }
 
-// nftConn is a variable for the tests, which have the kernel refuse a batch.
-var nftConn = firewall.NFTConn
+// flush is a variable for the tests, which have the kernel refuse a batch.
+var flush = (*nftables.Conn).Flush
 
 // buildIsolation is a plain function of the state, so a test builds and inspects the
 // tables without a supervisor.
 func buildIsolation(st tableState) error {
-	c, err := nftConn(-1)
+	c, err := firewall.NFTConn(-1)
 	if err != nil {
 		return err
 	}
@@ -212,7 +212,7 @@ func buildIsolation(st tableState) error {
 	}
 	r.addArp()
 	firewall.AddReach(c, r.inet, gateChain, GateUID, st.gate)
-	if err := c.Flush(); err != nil {
+	if err := flush(c); err != nil {
 		return fmt.Errorf("nftables: apply isolation (%d slots): %w", len(st.rules), err)
 	}
 	return nil
@@ -638,7 +638,7 @@ func linkExact(key expr.MetaKey, link string) []expr.Any {
 }
 
 func removeIsolation() error {
-	c, err := nftConn(-1)
+	c, err := firewall.NFTConn(-1)
 	if err != nil {
 		return err
 	}
@@ -649,7 +649,7 @@ func removeIsolation() error {
 		c.AddTable(t)
 		c.DelTable(t)
 	}
-	if err := c.Flush(); err != nil {
+	if err := flush(c); err != nil {
 		return fmt.Errorf("nftables: remove isolation: %w", err)
 	}
 	return nil

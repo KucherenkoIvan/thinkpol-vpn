@@ -121,10 +121,10 @@ func forceBuffers(c *netlink.Conn) error {
 	return serr
 }
 
-func (g *IPv6Guard) conn() (*nftables.Conn, error) { return nftConn(g.netns) }
+func (g *IPv6Guard) conn() (*nftables.Conn, error) { return NFTConn(g.netns) }
 
-// nftConn is a variable for the tests, which have the kernel refuse a batch.
-var nftConn = NFTConn
+// flush is a variable for the tests, which have the kernel refuse a batch.
+var flush = (*nftables.Conn).Flush
 
 // NFTConn's requests go to the network namespace netns, or with -1 to the calling thread's.
 func NFTConn(netns int) (*nftables.Conn, error) {
@@ -221,7 +221,7 @@ func (g *IPv6Guard) Apply(ctx context.Context, e routetable.Exempt) error {
 	for _, exprs := range guardRules(e, set.Name, set.ID) {
 		c.AddRule(&nftables.Rule{Table: table, Chain: chain, Exprs: exprs})
 	}
-	if err := c.Flush(); err != nil {
+	if err := flush(c); err != nil {
 		return fmt.Errorf("firewall: apply the IPv6 guard: %w", err)
 	}
 	g.applied = &e
@@ -383,7 +383,7 @@ func removeGuard(c *nftables.Conn) error {
 	table := &nftables.Table{Family: nftables.TableFamilyINet, Name: GuardTable}
 	c.AddTable(table)
 	c.DelTable(table)
-	if err := c.Flush(); err != nil {
+	if err := flush(c); err != nil {
 		return fmt.Errorf("firewall: remove the IPv6 guard: %w", err)
 	}
 	return nil

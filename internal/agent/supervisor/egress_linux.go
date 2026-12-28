@@ -15,6 +15,8 @@ import (
 	"github.com/google/nftables/expr"
 	"github.com/vishvananda/netlink"
 	"golang.org/x/sys/unix"
+
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/firewall"
 )
 
 const SpaceTableName = "thinkpol-space"
@@ -91,7 +93,7 @@ func established(match []expr.Any) []expr.Any {
 // table a member's packet to a dial's endpoint looks like the worker's own. The
 // SNAT's source port is within the range the root's masquerade keeps.
 func applySpaceTable(ns *os.File, t transit, e spaceEgress) error {
-	c, err := nftConn(int(ns.Fd()))
+	c, err := firewall.NFTConn(int(ns.Fd()))
 	if err != nil {
 		return err
 	}
@@ -113,7 +115,7 @@ func applySpaceTable(ns *os.File, t transit, e spaceEgress) error {
 	for _, p := range t.space {
 		st.add(st.nat, snat(p.Addr())...)
 	}
-	if err := c.Flush(); err != nil {
+	if err := flush(c); err != nil {
 		return fmt.Errorf("nftables: the space's egress table: %w", err)
 	}
 	return nil

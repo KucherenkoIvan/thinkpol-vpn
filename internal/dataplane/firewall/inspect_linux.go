@@ -73,7 +73,7 @@ func InspectKillSwitchInNamespace(path string) KillSwitchReport {
 
 func (k *KillSwitch) inspect() KillSwitchReport {
 	r := KillSwitchReport{Where: "nftables table inet " + KillSwitchTable}
-	c, err := nftConn(k.netns)
+	c, err := NFTConn(k.netns)
 	if err != nil {
 		r.Unreadable = err.Error()
 		return r

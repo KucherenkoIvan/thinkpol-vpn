@@ -46,7 +46,7 @@ func PassUsers(users []uint32, confined *Confined) error {
 			return err
 		}
 	}
-	c, err := nftConn(-1)
+	c, err := NFTConn(-1)
 	if err != nil {
 		return err
 	}
@@ -80,7 +80,7 @@ func PassUsers(users []uint32, confined *Confined) error {
 			addConfined(c, table, chain, confined)
 		}
 	}
-	if err := c.Flush(); err != nil {
+	if err := flush(c); err != nil {
 		return fmt.Errorf("firewall: let the programs' users out: %w", err)
 	}
 	return nil

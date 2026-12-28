@@ -11,16 +11,12 @@ import (
 
 // refuseBatches is package firewall's RefuseBatches.
 func refuseBatches(t *testing.T) {
-	open := nftConn
-	t.Cleanup(func() { nftConn = open })
-	nftConn = func(netns int) (*nftables.Conn, error) {
-		c, err := open(netns)
-		if err == nil {
-			table := c.AddTable(&nftables.Table{Family: nftables.TableFamilyINet, Name: "refused"})
-			c.AddChain(&nftables.Chain{Name: "refused", Table: table, Type: "tp-no-such-type",
-				Hooknum: nftables.ChainHookOutput, Priority: nftables.ChainPriorityFilter})
-		}
-		return c, err
+	t.Cleanup(func() { flush = (*nftables.Conn).Flush })
+	flush = func(c *nftables.Conn) error {
+		table := c.AddTable(&nftables.Table{Family: nftables.TableFamilyINet, Name: "refused"})
+		c.AddChain(&nftables.Chain{Name: "refused", Table: table, Type: "tp-no-such-type",
+			Hooknum: nftables.ChainHookOutput, Priority: nftables.ChainPriorityFilter})
+		return c.Flush()
 	}
 }
 
@@ -32,7 +28,7 @@ func TestTablesTheKernelRefusesAreAnError(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer ns.Close()
+	defer func() { _ = ns.Close() }()
 	if err := buildIsolation(goldenState()); err != nil {
 		t.Fatal(err)
 	}
