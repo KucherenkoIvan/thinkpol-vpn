@@ -1190,6 +1190,11 @@ message Neighbor {
   // Why a link to it, or a dial, last failed; it stays once another is up: "no_answer",
   // "closed", "refused", "given_up" or "unreachable". Empty: none did.
   string last_failure = 13;
+  // Not up, and its first dial since the start, a change of its endpoints or its
+  // suspension is under way. After the suspension suspended is set too, until the dial ends.
+  bool dialing = 14;
+  // Not up: the first packet for it will dial it.
+  bool never_used = 15;
 }
 
 message Link {

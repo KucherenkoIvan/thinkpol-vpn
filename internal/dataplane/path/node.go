@@ -803,6 +803,11 @@ type NeighborStatus struct {
 	// Suspended: there is no link because nobody has anything to say. The next packet
 	// of the dialing end opens one.
 	Suspended bool
+	// Dialing: the first dial since the start, new endpoints or the suspension is under
+	// way. After a suspension Suspended stays true meanwhile.
+	Dialing bool
+	// NeverUsed: it waits for the first packet to dial at all.
+	NeverUsed bool
 	UpFor     time.Duration
 	// UpSince is on the node's clock; zero when down. Use it rather than
 	// subtracting UpFor from a later clock reading, which moves it by the time
@@ -861,8 +866,8 @@ type LinkStatus struct {
 	Diag         map[string]string
 }
 
-// Neighbors lists a node it dials without ever getting a link (down, with no
-// links) only once a dial has failed or DialTimeout has passed.
+// Neighbors lists a node it dials without ever getting a link as down only once a dial
+// has failed or DialTimeout has passed.
 func (n *Node) Neighbors() []NeighborStatus {
 	now := n.now()
 	n.mu.Lock()
@@ -887,6 +892,9 @@ func (n *Node) Neighbors() []NeighborStatus {
 		}
 		if dialed {
 			st.Redials = d.redials.Load()
+			if !st.Up {
+				st.Dialing, st.NeverUsed = d.untold(st.Suspended)
+			}
 		}
 		if c.Up {
 			st.UpSince = n.wall(now - int64(c.UpFor))
@@ -898,8 +906,8 @@ func (n *Node) Neighbors() []NeighborStatus {
 	// A dialed node keeps its neighbor once it had a link (pruning spares
 	// dialed nodes), so what is left never linked since its dial started.
 	for id, d := range dialing {
-		if d.suspended.Load() && !d.down.Load() {
-			out = append(out, NeighborStatus{Node: id, Dialed: true, Suspended: true})
+		if dialing, neverUsed := d.untold(false); dialing || neverUsed {
+			out = append(out, NeighborStatus{Node: id, Dialed: true, Dialing: dialing, NeverUsed: neverUsed})
 		} else if f := d.failure.Load(); f != nil || now-d.started >= int64(n.dialTimeout(d.endpoints[0].Transport)) {
 			st := NeighborStatus{Node: id, Dialed: true, Redials: d.redials.Load()}
 			if f != nil {

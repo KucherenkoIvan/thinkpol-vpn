@@ -261,8 +261,8 @@
 // lists a dialed node that never gave a link as down once a dial attempt
 // has failed (as with no route) or as long has passed since the dial
 // started, whichever comes first, so a dial that
-// never succeeds reads like a link that died; a first dial still waiting
-// for an answer isn't listed before that. The deadline counts from the
+// never succeeds reads like a link that died; until then a first dial reads as
+// one ([NeighborStatus].Dialing). The deadline counts from the
 // latest dial start: a map change of the node's endpoints restarts the
 // dial, and the clock. A probe's token counts the link's probes,
 // and a reply counts by its token only if it answers a probe still
@@ -357,7 +357,8 @@
 // It closes such links and ends their sessions, and the next packet dials at once.
 //
 // Suspended is no failure: no redial, no other hop, and the status of both ends says so
-// ([NeighborStatus].Suspended) until a dial fails. The accepting end can't open the link,
+// ([NeighborStatus].Suspended) until a dial fails. A link on demand that nothing was said on
+// yet isn't suspended but never used ([NeighborStatus].NeverUsed). The accepting end can't open the link,
 // so nothing reaches the machine until it speaks.
 //
 // # A refresh

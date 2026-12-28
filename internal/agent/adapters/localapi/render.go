@@ -194,6 +194,10 @@ func writeLinks(line func(string, ...any), ns []*localapiv1.Neighbor, name func(
 		state := "down"
 		if n.GetUp() {
 			state = "up " + round(n.GetUpFor().AsDuration()).String()
+		} else if n.GetDialing() {
+			state = "connecting"
+		} else if n.GetNeverUsed() {
+			state = "not used yet"
 		} else if n.GetSuspended() {
 			state = "suspended"
 		}

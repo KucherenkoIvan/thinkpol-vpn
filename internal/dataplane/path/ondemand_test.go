@@ -2,7 +2,10 @@ package path_test
 
 import (
 	"context"
+	"fmt"
+	"slices"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"golang.zx2c4.com/wireguard/conn"
@@ -172,6 +175,126 @@ func TestALinkOnDemandThatFailsIsLeftAlone(t *testing.T) {
 		during(10*time.Minute, func() {})
 		if n := len(f.dials("A", "B")); n != dials {
 			t.Fatalf("a link that died with nothing to say was dialed %d times", n-dials)
+		}
+	})
+}
+
+// shows is what the status tells of A's link to B.
+func (p *pairOnDemand) shows() string {
+	n, _ := p.neighbor("A", "B")
+	switch {
+	case n.Up && !n.Suspended && !n.Dialing && !n.NeverUsed:
+		return "up"
+	case n.NeverUsed && !n.Up && !n.Suspended && !n.Dialing:
+		return "never used"
+	case n.Dialing && !n.Up && !n.NeverUsed:
+		return "dialing"
+	case n.Suspended && !n.Up && !n.NeverUsed:
+		return "suspended"
+	case n.LastFailure != "" && !n.Up && !n.NeverUsed:
+		return "failed"
+	}
+	return fmt.Sprintf("%+v", n)
+}
+
+func TestALinkSaysWhereItStands(t *testing.T) {
+	eachSemantics(t, func(t *testing.T, f *fabric) {
+		p := newPairOnDemand(t, f)
+		f.waitUp("A", "S")
+		want := func(when, state string) {
+			t.Helper()
+			synctest.Wait()
+			if got := p.shows(); got != state {
+				t.Fatalf("%s: %s, want %s", when, got, state)
+			}
+		}
+		speak := func() { p.a.send(t, p.toB, "hello") }
+		pass(time.Hour)
+		want("after the start", "never used")
+		f.node("A").Moved(false)
+		f.node("A").Moved(true)
+		f.waitUp("A", "S")
+		want("on another network", "never used")
+
+		f.silence("A", "B", true)
+		speak()
+		want("from the first packet on", "dialing")
+		f.node("A").Moved(false)
+		synctest.Wait()
+		if n, _ := p.neighbor("A", "B"); n.Dialing || n.NeverUsed || n.Suspended {
+			t.Fatalf("without a network: %+v", n)
+		}
+		f.node("A").Moved(true)
+		want("with a network again", "dialing")
+		f.silence("A", "B", false)
+		f.until("the link is up", p.linked)
+		want("answered", "up")
+
+		pass(quietAfter)
+		f.until("the link is closed", func() bool { return !p.linked() })
+		want("with nothing to say", "suspended")
+		pass(time.Hour)
+		want("an hour later", "suspended")
+		f.silence("A", "B", true)
+		speak()
+		want("woken", "dialing")
+		pass(2 * path.DefaultDialTimeout)
+		want("unanswered", "failed")
+	})
+}
+
+func TestALinkThatFailedIsNotNew(t *testing.T) {
+	eachSemantics(t, func(t *testing.T, f *fabric) {
+		p := newPairOnDemand(t, f)
+		f.waitUp("A", "S")
+		f.silence("A", "B", true)
+		for range 2 {
+			p.a.send(t, p.toB, "hello")
+			pass(path.DefaultDialTimeout + time.Second)
+			during(time.Minute, func() {
+				if got := p.shows(); got != "failed" {
+					t.Fatalf("after its first dial failed: %s", got)
+				}
+			})
+		}
+
+		n := f.node("A")
+		n.table.Links = slices.Clone(n.table.Links)
+		b := &n.table.Links[len(n.table.Links)-1]
+		b.Endpoints = slices.Clone(b.Endpoints)
+		b.Endpoints[0].Address = "elsewhere"
+		n.Update(n.table)
+		synctest.Wait()
+		if got := p.shows(); got != "never used" {
+			t.Fatalf("at a new endpoint: %s", got)
+		}
+	})
+}
+
+// A link whose endpoints were just picked is being dialed, whatever became of it before.
+func TestAPickedEndpointIsDialedAfresh(t *testing.T) {
+	eachPhone(t, func(t *testing.T, p *phone) {
+		n := p.node("P")
+		p.arrives("hello")
+		p.silent(true)
+		p.p.send(t, p.toX, "hello")
+		during(time.Minute, func() {
+			if s, _ := p.neighbor("P", "S1"); s.Dialing {
+				t.Fatalf("a broken link: %+v", s)
+			}
+		})
+		if s, _ := p.neighbor("P", "S1"); s.Up || s.LastFailure == "" {
+			t.Fatalf("dead: %+v", s)
+		}
+		n.TryPreferred(id("S1"))
+		n.Update(n.table)
+		synctest.Wait()
+		if s, _ := p.neighbor("P", "S1"); !s.Dialing {
+			t.Fatalf("just picked: %+v", s)
+		}
+		pass(path.DefaultDialTimeout + step)
+		if s, _ := p.neighbor("P", "S1"); s.Dialing || s.NeverUsed || s.Up {
+			t.Fatalf("no answer to the pick: %+v", s)
 		}
 	})
 }

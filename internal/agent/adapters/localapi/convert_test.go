@@ -288,20 +288,29 @@ func TestNeighborUpSinceReachesTheStatus(t *testing.T) {
 	}
 }
 
-func TestASuspendedLinkIsNotShownAsDown(t *testing.T) {
+func TestALinkThatIsNotUpSaysWhy(t *testing.T) {
 	out := statusProto(agent.Status{Connection: domain.ConnectionRunning, DataPlane: &dataplane.Status{
-		Neighbors: []path.NeighborStatus{{Node: path.NodeID{1}, Suspended: true}, {Node: path.NodeID{2}}},
+		Neighbors: []path.NeighborStatus{{Suspended: true}, {}, {Dialing: true}, {Suspended: true, Dialing: true}, {NeverUsed: true}},
 	}}, "")
-	if ns := out.GetDataPlane().GetNeighbors(); !ns[0].GetSuspended() || ns[1].GetSuspended() {
-		t.Errorf("neighbors %v", ns)
+	said := map[string]int{}
+	for i, n := range out.GetDataPlane().GetNeighbors() {
+		want := [][3]bool{{true, false, false}, {}, {false, true, false}, {true, true, false}, {false, false, true}}[i]
+		if got := [3]bool{n.GetSuspended(), n.GetDialing(), n.GetNeverUsed()}; got != want {
+			t.Errorf("%d: suspended, dialing, never used: %v, want %v", i, got, want)
+		}
+		var b strings.Builder
+		if err := WriteStatus(&b, statusWith(n), time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		said[b.String()]++
 	}
-	var b strings.Builder
-	if err := WriteStatus(&b, out, time.Now()); err != nil {
-		t.Fatal(err)
+	if len(said) != 4 { // a first dial reads like any other
+		t.Errorf("%d different texts: %v", len(said), said)
 	}
-	if got := b.String(); strings.Count(got, " suspended ") != 1 || strings.Count(got, " down ") != 1 {
-		t.Errorf("want one suspended and one down:\n%s", got)
-	}
+}
+
+func statusWith(n *localapiv1.Neighbor) *localapiv1.Status {
+	return &localapiv1.Status{DataPlane: &localapiv1.DataPlane{Neighbors: []*localapiv1.Neighbor{n}}}
 }
 
 // A link's own drops, by lane, reach its Link, a device's and a server's: the

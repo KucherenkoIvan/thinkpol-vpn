@@ -98,19 +98,22 @@ func TestNeighborsListAFailedDialAtOnce(t *testing.T) {
 	})
 }
 
-// A dial still waiting for an answer isn't listed until DialTimeout has
-// passed since it started; then it is, down; a link that comes up shows it up.
+// A first dial still waiting for an answer isn't down until DialTimeout has
+// passed since it started; a link that comes up shows it up.
 func TestNeighborsListAnUnansweredDialPastTheDialTimeout(t *testing.T) {
 	eachSemantics(t, func(t *testing.T, f *fabric) {
 		open := make(chan struct{})
 		a := dialB(f, unanswered{f: f, open: open})
 
 		pass(path.DefaultDialTimeout - step)
-		if s, ok := f.neighbor("A", "B"); ok {
-			t.Fatalf("B is listed before the dial timeout: %+v", s)
+		if s, _ := f.neighbor("A", "B"); !s.Dialing {
+			t.Fatalf("before the dial timeout: %+v", s)
 		}
 		pass(step)
 		wantDownNoLinks(t, f)
+		if s, _ := f.neighbor("A", "B"); s.Dialing {
+			t.Fatalf("after a dial failed: %+v", s)
+		}
 
 		close(open)
 		waitUpOnce(t, f, a)

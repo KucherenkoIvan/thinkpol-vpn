@@ -499,6 +499,16 @@ func TestReachCountsTheRelaysThatAnswer(t *testing.T) {
 			st.DataPlane.Neighbors[1].Suspended = true
 			return st
 		}(), &Reach{2, 2, "relay-1"}},
+		"one never used, one dialed for the first time": {func() Status {
+			st := device(false, false, relay1)
+			st.DataPlane.Neighbors[0].NeverUsed, st.DataPlane.Neighbors[1].Dialing = true, true
+			return st
+		}(), &Reach{1, 1, "relay-1"}},
+		"one is dialed again": {func() Status {
+			st := device(true, false, relay1)
+			st.DataPlane.Neighbors[1].Suspended, st.DataPlane.Neighbors[1].Dialing = true, true
+			return st
+		}(), &Reach{2, 2, "relay-1"}},
 		"none answers":            {device(false, false, netmap.NodeID{}), &Reach{0, 2, ""}},
 		"none dialed out yet":     {Status{Connection: domain.ConnectionRunning, DataPlane: &dataplane.Status{}}, &Reach{}},
 		"only the overlay routed": {Status{Connection: domain.ConnectionRunning, Mode: domain.ModeLAN, DataPlane: device(true, true, relay1).DataPlane}, &Reach{2, 2, ""}},
@@ -552,6 +562,11 @@ func TestHealth(t *testing.T) {
 		{"no link up", Status{Connection: domain.ConnectionRunning, DataPlane: &dataplane.Status{Neighbors: []path.NeighborStatus{down, down}}},
 			Health{HealthDown, []Problem{ProblemNoLinkUp}}},
 		{"all suspended", Status{Connection: domain.ConnectionRunning, DataPlane: &dataplane.Status{Neighbors: []path.NeighborStatus{{Suspended: true}, {Suspended: true}}}}, Health{}},
+		{"one never used", Status{Connection: domain.ConnectionRunning, DataPlane: &dataplane.Status{Neighbors: []path.NeighborStatus{{NeverUsed: true}}}}, Health{}},
+		{"dialed for the first time", Status{Connection: domain.ConnectionRunning, DataPlane: &dataplane.Status{Neighbors: []path.NeighborStatus{{Dialing: true}}}}, Health{}},
+		{"dialed again", Status{Connection: domain.ConnectionRunning, DataPlane: &dataplane.Status{Neighbors: []path.NeighborStatus{{Suspended: true, Dialing: true}}}}, Health{}},
+		{"one down beside a first dial", Status{Connection: domain.ConnectionRunning, DataPlane: &dataplane.Status{Neighbors: []path.NeighborStatus{{Dialing: true}, down}}},
+			Health{HealthDown, []Problem{ProblemNoLinkUp}}},
 		{"one down beside a suspended one", Status{Connection: domain.ConnectionRunning, DataPlane: &dataplane.Status{Neighbors: []path.NeighborStatus{{Suspended: true}, down}}},
 			Health{HealthDegraded, []Problem{ProblemNeighborDown}}},
 		{"one down", Status{Connection: domain.ConnectionRunning, DataPlane: &dataplane.Status{Neighbors: []path.NeighborStatus{up, down},

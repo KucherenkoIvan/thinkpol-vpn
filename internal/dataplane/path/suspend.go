@@ -93,6 +93,12 @@ func (d *dialLoop) wanted() bool {
 	return d.ctx.Err() == nil
 }
 
+// untold is what a link that isn't up shows while no dial says how it is.
+func (d *dialLoop) untold(suspended bool) (dialing, neverUsed bool) {
+	fresh := !d.carried.Load() && d.failure.Load() == nil
+	return d.dialing.Load() && (fresh || suspended), fresh && !suspended && d.suspended.Load()
+}
+
 func (d *dialLoop) dialFailed(err error) {
 	why := FailureUnreachable
 	switch {

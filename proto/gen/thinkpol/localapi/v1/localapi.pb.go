@@ -6484,7 +6484,12 @@ type Neighbor struct {
 	DownSince *timestamppb.Timestamp `protobuf:"bytes,12,opt,name=down_since,json=downSince,proto3" json:"down_since,omitempty"`
 	// Why a link to it, or a dial, last failed; it stays once another is up: "no_answer",
 	// "closed", "refused", "given_up" or "unreachable". Empty: none did.
-	LastFailure   string `protobuf:"bytes,13,opt,name=last_failure,json=lastFailure,proto3" json:"last_failure,omitempty"`
+	LastFailure string `protobuf:"bytes,13,opt,name=last_failure,json=lastFailure,proto3" json:"last_failure,omitempty"`
+	// Not up, and its first dial since the start, a change of its endpoints or its
+	// suspension is under way. After the suspension suspended is set too, until the dial ends.
+	Dialing bool `protobuf:"varint,14,opt,name=dialing,proto3" json:"dialing,omitempty"`
+	// Not up: the first packet for it will dial it.
+	NeverUsed     bool `protobuf:"varint,15,opt,name=never_used,json=neverUsed,proto3" json:"never_used,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -6594,6 +6599,20 @@ func (x *Neighbor) GetLastFailure() string {
 		return x.LastFailure
 	}
 	return ""
+}
+
+func (x *Neighbor) GetDialing() bool {
+	if x != nil {
+		return x.Dialing
+	}
+	return false
+}
+
+func (x *Neighbor) GetNeverUsed() bool {
+	if x != nil {
+		return x.NeverUsed
+	}
+	return false
 }
 
 type Link struct {
@@ -7626,7 +7645,7 @@ const file_thinkpol_localapi_v1_localapi_proto_rawDesc = "" +
 	"\x0elast_handshake\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\rlastHandshake\x12\x19\n" +
 	"\brx_bytes\x18\x06 \x01(\x04R\arxBytes\x12\x19\n" +
 	"\btx_bytes\x18\a \x01(\x04R\atxBytes\x12\x12\n" +
-	"\x04name\x18\b \x01(\tR\x04name\"\xd2\x03\n" +
+	"\x04name\x18\b \x01(\tR\x04name\"\x8b\x04\n" +
 	"\bNeighbor\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x0e\n" +
 	"\x02up\x18\x02 \x01(\bR\x02up\x120\n" +
@@ -7639,7 +7658,10 @@ const file_thinkpol_localapi_v1_localapi_proto_rawDesc = "" +
 	"\tsuspended\x18\v \x01(\bR\tsuspended\x129\n" +
 	"\n" +
 	"down_since\x18\f \x01(\v2\x1a.google.protobuf.TimestampR\tdownSince\x12!\n" +
-	"\flast_failure\x18\r \x01(\tR\vlastFailureJ\x04\b\t\x10\n" +
+	"\flast_failure\x18\r \x01(\tR\vlastFailure\x12\x18\n" +
+	"\adialing\x18\x0e \x01(\bR\adialing\x12\x1d\n" +
+	"\n" +
+	"never_used\x18\x0f \x01(\bR\tneverUsedJ\x04\b\t\x10\n" +
 	"J\x04\b\n" +
 	"\x10\vR\rredials_movedR\fredials_kept\"\xfc\x05\n" +
 	"\x04Link\x12\x1c\n" +

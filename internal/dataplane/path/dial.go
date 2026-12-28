@@ -45,6 +45,8 @@ type dialLoop struct {
 	left      chan *link    // to that loop: the link, if one carried; closed as this one ends
 
 	failure atomic.Pointer[Failure] // the latest dial's that failed since started
+	dialing atomic.Bool
+	carried atomic.Bool // it had a link since started
 
 	suspending
 	hurrying
@@ -66,7 +68,6 @@ func (n *Node) startDial(to Link, before *dialLoop) *dialLoop {
 	}
 	d.choice = decide.NewEndpoints(transports, decide.Redial{Min: n.opts.RedialMin, Max: n.opts.RedialMax}, rand.Int64N)
 	if before != nil {
-		d.failure.Store(before.failure.Load())
 		before.replaced.Store(true)
 		before.stop()
 	}
@@ -120,6 +121,7 @@ func (d *dialLoop) run(before *dialLoop) {
 				}
 				at = due
 			}
+			d.dialing.Store(true)
 			if l, err = d.open(d.ctx, at); err != nil && on.Err() == nil && d.ctx.Err() == nil {
 				d.dialFailed(err)
 			}
@@ -235,6 +237,7 @@ const noLongerDialed = "no longer needed (the table changed, the node stopped, o
 // whether it was suspended. No link of the loop's is open then, but one saying goodbye.
 // first is the wait before the first check.
 func (d *dialLoop) carry(l *link, first time.Duration) (endpoint int, suspended bool) {
+	d.carried.Store(true)
 	check := time.NewTimer(first)
 	defer check.Stop()
 	for {

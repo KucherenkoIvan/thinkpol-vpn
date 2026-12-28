@@ -111,14 +111,20 @@ func (p *report) telemetry(figures bool) (telemetry.Record, netmap.NodePublicKey
 	r.Problems = slices.Compact(r.Problems)
 	if st.DataPlane != nil {
 		for _, n := range st.DataPlane.Neighbors {
-			r.Links = append(r.Links, linkTelemetry(n, figures))
+			if l, ok := linkTelemetry(n, figures); ok {
+				r.Links = append(r.Links, l)
+			}
 		}
 	}
 	return r, section.TelemetryKey
 }
 
-func linkTelemetry(n path.NeighborStatus, figures bool) telemetry.Link {
-	l := telemetry.Link{Neighbor: netmap.NodeID(n.Node), State: telemetry.Down, Since: n.DownSince, LastFailure: string(n.LastFailure)}
+// linkTelemetry: ok is false before the end of a link's first dial, with nothing to tell.
+func linkTelemetry(n path.NeighborStatus, figures bool) (l telemetry.Link, ok bool) {
+	if n.NeverUsed || n.Dialing && !n.Suspended {
+		return l, false
+	}
+	l = telemetry.Link{Neighbor: netmap.NodeID(n.Node), State: telemetry.Down, Since: n.DownSince, LastFailure: string(n.LastFailure)}
 	switch {
 	case n.Up:
 		l.State, l.Since = telemetry.Up, n.UpSince
@@ -127,13 +133,13 @@ func linkTelemetry(n path.NeighborStatus, figures bool) telemetry.Link {
 	}
 	i := slices.IndexFunc(n.Links, func(l path.LinkStatus) bool { return l.Active })
 	if i < 0 {
-		return l
+		return l, true
 	}
 	l.Transport = n.Links[i].Transport
 	if figures {
 		l.Figures = &telemetry.Figures{RoundTrip: n.Links[i].RTT, BytesIn: n.Links[i].BytesIn, BytesOut: n.Links[i].BytesOut}
 	}
-	return l
+	return l, true
 }
 
 // tellWorker keeps the worker of the node owner's space told of what only the supervisor

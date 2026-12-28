@@ -395,7 +395,7 @@ func entryNodes(s netmap.Section, choices domain.TransportChoices) []EntryNodeSt
 
 // Reach counts a device's entry nodes, the nodes it links to itself that never sleep.
 type Reach struct {
-	// Up counts the suspended ones too: a packet brings them up.
+	// Up counts those that wait for a packet too. One that is dialed for the first time is in neither.
 	Up, Total int
 	// Via names the entry node that carries the background traffic now: the first
 	// hop of the exit node that takes it, by id where the map names none. Empty before the first
@@ -413,11 +413,11 @@ func (s Status) Reach() *Reach {
 	r := &Reach{}
 	names := map[netmap.NodeID]string{}
 	for _, n := range s.DataPlane.Neighbors {
-		if slices.Contains(s.sleepers, n.Node) {
+		if slices.Contains(s.sleepers, n.Node) || n.Dialing && !n.Suspended {
 			continue
 		}
 		r.Total++
-		if n.Up || n.Suspended {
+		if n.Up || n.Suspended || n.NeverUsed {
 			r.Up++
 		}
 	}
@@ -685,17 +685,19 @@ func (s Status) dataPlaneProblems(add func(HealthLevel, Problem)) {
 	if dp.LastApplyError != "" {
 		add(HealthDegraded, ProblemApplyFailed)
 	}
-	up, down := 0, 0
+	up, down, first := 0, 0, 0
 	for _, n := range dp.Neighbors {
 		switch {
-		case n.Up || n.Suspended:
+		case n.Up || n.Suspended || n.NeverUsed:
 			up++
+		case n.Dialing:
+			first++
 		case !slices.Contains(s.spare, netmap.NodeID(n.Node)):
 			down++
 		}
 	}
 	switch {
-	case up == 0 && (len(dp.Neighbors) > 0 || s.NoEndpoint):
+	case up == 0 && (len(dp.Neighbors) > first || s.NoEndpoint):
 		add(HealthDown, ProblemNoLinkUp)
 	case down > 0:
 		add(HealthDegraded, ProblemNeighborDown)

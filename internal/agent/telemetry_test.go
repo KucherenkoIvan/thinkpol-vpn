@@ -199,10 +199,13 @@ func TestASuspendedLinkIsNotToldAsDown(t *testing.T) {
 		want telemetry.Link
 	}{
 		{path.NeighborStatus{Suspended: true, LastFailure: path.FailureClosed}, telemetry.Link{State: telemetry.Suspended, LastFailure: "closed"}},
+		{path.NeighborStatus{Suspended: true, Dialing: true}, telemetry.Link{State: telemetry.Suspended}},
+		{path.NeighborStatus{NeverUsed: true}, telemetry.Link{}},
+		{path.NeighborStatus{Dialing: true}, telemetry.Link{}},
 		{path.NeighborStatus{DownSince: now, LastFailure: path.FailureNoAnswer}, telemetry.Link{State: telemetry.Down, Since: now, LastFailure: "no_answer"}},
 		{path.NeighborStatus{Up: true, UpSince: now, Links: []path.LinkStatus{{Transport: "a"}, {Transport: "udp", Active: true}}}, telemetry.Link{State: telemetry.Up, Since: now, Transport: "udp"}},
 	} {
-		if got := linkTelemetry(tc.n, false); got != tc.want {
+		if got, ok := linkTelemetry(tc.n, false); got != tc.want || ok != (tc.want.State != 0) {
 			t.Errorf("%+v is told as %+v", tc.n, got)
 		}
 	}
