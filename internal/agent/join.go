@@ -330,7 +330,7 @@ func (f joinFiles) MakeNode(j *domain.Joining, node netmap.NodeID, m *netmap.Map
 		return err
 	}
 	if err := f.RemoveJoinRecord(); err != nil {
-		log.Warn("the link this machine joined by is still on disk; the next start removes it", "err", err)
+		log.Warn("what this machine joined by is still on disk; the next start removes it", "err", err)
 	}
 	return nil
 }

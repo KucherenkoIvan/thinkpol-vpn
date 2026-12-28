@@ -423,7 +423,7 @@
 //
 // # What it reports
 //
-// Nothing the API reports is a public address, a key or a secret (PRD
+// Nothing the API reports is a public address, a private key or a secret (PRD
 // S1, S4), but Diagnose's host parts, root's only, which name public
 // addresses (never a key or a secret). Elsewhere nodes and spaces are
 // opaque ids (a device's peers also have the names its own section gives

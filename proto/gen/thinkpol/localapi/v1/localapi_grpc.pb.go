@@ -6,12 +6,12 @@
 
 // The local service API: how the CLI and the tray app control the node
 // agent on the same machine, over a Unix socket in a directory of its own
-// (docs/design/desktop-client.md "Desktop client"). Nothing in it is a public address, a key
+// (docs/design/desktop-client.md "Desktop client"). Nothing in it is a public address, a private key
 // or a secret (PRD S1, S4): nodes and spaces are opaque ids (hex),
 // addresses are the overlay's, and what failed is named from fixed
 // vocabularies. The exceptions: Diagnose's host parts, root's only, and
 // what a caller hands in or passes on to the admin app, sealed or not:
-// Join's link, HandInMap's map, a WaitingJoinRequest, the member's own
+// Join's link, HandInMap's and HandInFirstMap's map, a WaitingJoinRequest, the member's own
 // AddressRules.
 //
 // Who may call what is the service's: the socket's directory admits root
@@ -54,6 +54,8 @@ const (
 	LocalService_Join_FullMethodName                 = "/thinkpol.localapi.v1.LocalService/Join"
 	LocalService_WatchJoin_FullMethodName            = "/thinkpol.localapi.v1.LocalService/WatchJoin"
 	LocalService_StopJoin_FullMethodName             = "/thinkpol.localapi.v1.LocalService/StopJoin"
+	LocalService_MakeKeys_FullMethodName             = "/thinkpol.localapi.v1.LocalService/MakeKeys"
+	LocalService_HandInFirstMap_FullMethodName       = "/thinkpol.localapi.v1.LocalService/HandInFirstMap"
 )
 
 // LocalServiceClient is the client API for LocalService service.
@@ -185,6 +187,18 @@ type LocalServiceClient interface {
 	// StopJoin gives the joining up and forgets the link. The join request stays
 	// on the server until the link ends. Without a Join it does nothing.
 	StopJoin(ctx context.Context, in *StopJoinRequest, opts ...grpc.CallOption) (*StopJoinResponse, error)
+	// MakeKeys makes the keys of the computer that a space begins on
+	// (docs/design/control-plane.md "A new space") and returns the public ones; asked
+	// again, the same ones. The private ones stay with the service. It ends a
+	// joining by a link. FAILED_PRECONDITION "already_in_space", "closed_off".
+	MakeKeys(ctx context.Context, in *MakeKeysRequest, opts ...grpc.CallOption) (*MakeKeysResponse, error)
+	// HandInFirstMap makes the machine a node of a space, with MakeKeys' keys:
+	// connected, in the mode that its switches in the map say, with the kill
+	// switch on in mode tunnel. The service goes on as that node, so the
+	// API is gone for a moment. FAILED_PRECONDITION "map_refused" for a map that is
+	// damaged, not that space's or not for those keys, "config_differs" (the machine's
+	// config.json has no transport of its links), "already_in_space", "closed_off".
+	HandInFirstMap(ctx context.Context, in *HandInFirstMapRequest, opts ...grpc.CallOption) (*HandInFirstMapResponse, error)
 }
 
 type localServiceClient struct {
@@ -441,6 +455,26 @@ func (c *localServiceClient) StopJoin(ctx context.Context, in *StopJoinRequest, 
 	return out, nil
 }
 
+func (c *localServiceClient) MakeKeys(ctx context.Context, in *MakeKeysRequest, opts ...grpc.CallOption) (*MakeKeysResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(MakeKeysResponse)
+	err := c.cc.Invoke(ctx, LocalService_MakeKeys_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *localServiceClient) HandInFirstMap(ctx context.Context, in *HandInFirstMapRequest, opts ...grpc.CallOption) (*HandInFirstMapResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(HandInFirstMapResponse)
+	err := c.cc.Invoke(ctx, LocalService_HandInFirstMap_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // LocalServiceServer is the server API for LocalService service.
 // All implementations must embed UnimplementedLocalServiceServer
 // for forward compatibility.
@@ -570,6 +604,18 @@ type LocalServiceServer interface {
 	// StopJoin gives the joining up and forgets the link. The join request stays
 	// on the server until the link ends. Without a Join it does nothing.
 	StopJoin(context.Context, *StopJoinRequest) (*StopJoinResponse, error)
+	// MakeKeys makes the keys of the computer that a space begins on
+	// (docs/design/control-plane.md "A new space") and returns the public ones; asked
+	// again, the same ones. The private ones stay with the service. It ends a
+	// joining by a link. FAILED_PRECONDITION "already_in_space", "closed_off".
+	MakeKeys(context.Context, *MakeKeysRequest) (*MakeKeysResponse, error)
+	// HandInFirstMap makes the machine a node of a space, with MakeKeys' keys:
+	// connected, in the mode that its switches in the map say, with the kill
+	// switch on in mode tunnel. The service goes on as that node, so the
+	// API is gone for a moment. FAILED_PRECONDITION "map_refused" for a map that is
+	// damaged, not that space's or not for those keys, "config_differs" (the machine's
+	// config.json has no transport of its links), "already_in_space", "closed_off".
+	HandInFirstMap(context.Context, *HandInFirstMapRequest) (*HandInFirstMapResponse, error)
 	mustEmbedUnimplementedLocalServiceServer()
 }
 
@@ -642,6 +688,12 @@ func (UnimplementedLocalServiceServer) WatchJoin(*WatchJoinRequest, grpc.ServerS
 }
 func (UnimplementedLocalServiceServer) StopJoin(context.Context, *StopJoinRequest) (*StopJoinResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method StopJoin not implemented")
+}
+func (UnimplementedLocalServiceServer) MakeKeys(context.Context, *MakeKeysRequest) (*MakeKeysResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method MakeKeys not implemented")
+}
+func (UnimplementedLocalServiceServer) HandInFirstMap(context.Context, *HandInFirstMapRequest) (*HandInFirstMapResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method HandInFirstMap not implemented")
 }
 func (UnimplementedLocalServiceServer) mustEmbedUnimplementedLocalServiceServer() {}
 func (UnimplementedLocalServiceServer) testEmbeddedByValue()                      {}
@@ -1014,6 +1066,42 @@ func _LocalService_StopJoin_Handler(srv interface{}, ctx context.Context, dec fu
 	return interceptor(ctx, in, info, handler)
 }
 
+func _LocalService_MakeKeys_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(MakeKeysRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(LocalServiceServer).MakeKeys(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: LocalService_MakeKeys_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(LocalServiceServer).MakeKeys(ctx, req.(*MakeKeysRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _LocalService_HandInFirstMap_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(HandInFirstMapRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(LocalServiceServer).HandInFirstMap(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: LocalService_HandInFirstMap_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(LocalServiceServer).HandInFirstMap(ctx, req.(*HandInFirstMapRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // LocalService_ServiceDesc is the grpc.ServiceDesc for LocalService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -1088,6 +1176,14 @@ var LocalService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "StopJoin",
 			Handler:    _LocalService_StopJoin_Handler,
+		},
+		{
+			MethodName: "MakeKeys",
+			Handler:    _LocalService_MakeKeys_Handler,
+		},
+		{
+			MethodName: "HandInFirstMap",
+			Handler:    _LocalService_HandInFirstMap_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{

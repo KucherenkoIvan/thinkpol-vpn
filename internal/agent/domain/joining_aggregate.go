@@ -47,10 +47,13 @@ type JoinKeys struct {
 	WireGuard netmap.WireGuardPrivateKey
 }
 
-// JoinRecord is what a joining goes on from after a restart.
+// JoinRecord is what a joining goes on from after a restart. Without a link it has the
+// keys of the computer that a space begins on, which waits for its first map.
 type JoinRecord struct {
 	JoinRequest
 	JoinKeys
+	// Node is that computer's id. One that joins by a link gets its id from the admin.
+	Node netmap.NodeID
 	// Kept: the server had the join request once, so it may have been approved
 	// since, however the link looks now.
 	Kept bool
@@ -99,7 +102,7 @@ type JoinProgress struct {
 	Until    time.Time
 }
 
-// Joining is one machine's way into a space by one link.
+// Joining is one machine's way into a space, by one link or as the computer it begins on.
 type Joining struct {
 	record   JoinRecord
 	link     join.Link
@@ -118,6 +121,32 @@ func ResumeJoining(r JoinRecord) (*Joining, error) {
 		return nil, err
 	}
 	return &Joining{record: r, link: link, progress: JoinProgress{State: JoinConnecting, Until: link.Until}}, nil
+}
+
+// BeginSpace is the way in of the computer that a space begins on: no link and nobody to
+// wait for, only r's keys until TakeFirstMap.
+func BeginSpace(r JoinRecord) *Joining { return &Joining{record: r} }
+
+// TakeFirstMap opens the map that makes the machine a node; nil j is one without keys.
+// What the map has it do is as if the member had asked for that by a link.
+func (j *Joining) TakeFirstMap(trust netmap.Trust, envelope []byte, transports []string) (*netmap.Map, error) {
+	if j == nil {
+		return nil, fmt.Errorf("%w: this machine made no keys for it", ErrMapRefused)
+	}
+	m, section, err := OpenMap(envelope, trust, j.record.Map, j.record.Node)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrMapRefused, err)
+	}
+	if !Fits(false, section) {
+		return nil, fmt.Errorf("%w: it asks this machine to serve", ErrMapRefused)
+	}
+	if transports != nil && !slices.ContainsFunc(section.Links, func(l netmap.Link) bool {
+		return slices.ContainsFunc(l.Endpoints, func(e netmap.Endpoint) bool { return slices.Contains(transports, e.Transport) })
+	}) {
+		return nil, ErrConfigDiffers
+	}
+	j.record.JoinRequest = JoinRequest{LAN: section.Node.LAN, Tunnel: section.Node.Tunnel, KillSwitch: true}
+	return m, nil
 }
 
 // Join is the joining that r asks for, on a machine whose config.json lists transports

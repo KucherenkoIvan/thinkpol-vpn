@@ -59,4 +59,7 @@ var (
 	ErrBadJoinName    = &RefusedError{code: "bad_join_name"}
 	// ErrConfigDiffers: config.json lacks the link's transport.
 	ErrConfigDiffers = &RefusedError{code: "config_differs"}
+
+	// ErrMapRefused is a map the node can't use, whoever handed it over.
+	ErrMapRefused = &RefusedError{code: "map_refused"}
 )

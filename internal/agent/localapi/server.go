@@ -42,6 +42,8 @@ type Node interface {
 	Join(r agent.JoinRequest) (agent.JoinProgress, error)
 	JoinProgress() (p agent.JoinProgress, changed <-chan struct{}, err error)
 	StopJoin() error
+	MakeKeys() (publicFile []byte, err error)
+	HandInFirstMap(trustFile, envelope []byte) (version uint64, err error)
 	HandInMap(envelope []byte) (uint64, error)
 	WatchServers(ctx context.Context, servers []netmap.NodeID, got func(netmap.NodeID, blobs.ServerNews) error) error
 	// Quit returns once the node has ended, which stops this API.
@@ -303,6 +305,22 @@ func (s *server) StopJoin(context.Context, *localapiv1.StopJoinRequest) (*locala
 		return nil, nodeError(err)
 	}
 	return &localapiv1.StopJoinResponse{}, nil
+}
+
+func (s *server) MakeKeys(context.Context, *localapiv1.MakeKeysRequest) (*localapiv1.MakeKeysResponse, error) {
+	public, err := s.node.MakeKeys()
+	if err != nil {
+		return nil, nodeError(err)
+	}
+	return &localapiv1.MakeKeysResponse{NodePublic: public}, nil
+}
+
+func (s *server) HandInFirstMap(_ context.Context, req *localapiv1.HandInFirstMapRequest) (*localapiv1.HandInFirstMapResponse, error) {
+	version, err := s.node.HandInFirstMap(req.GetSpacePublic(), req.GetMap())
+	if err != nil {
+		return nil, nodeError(err)
+	}
+	return &localapiv1.HandInFirstMapResponse{Version: version}, nil
 }
 
 func (s *server) SetSplitTunnel(ctx context.Context, req *localapiv1.SetSplitTunnelRequest) (*localapiv1.SetSplitTunnelResponse, error) {

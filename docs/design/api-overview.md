@@ -16,7 +16,7 @@ This is everything a person or a script sees of thinkpol today: the CLI, the loc
   - keys for a map built by hand: `keygen`; the map itself is built with `tpol-admin` (thinkpol-admin).
   
   Plus `version`, the hidden `worker` and `service start-requested` (what the system runs for `start`), and the hidden `service connect-on-boot`, kept only to refuse with a message (TP-166).
-- **A gRPC local API, `LocalService`, with 21 calls,** over a Unix socket in a directory that only root and the `thinkpol` group can reach. The group may call everything except `TailLogs`. `Diagnose` gives the group its snapshot without the host parts.
+- **A gRPC local API, `LocalService`, with 23 calls,** over a Unix socket in a directory that only root and the `thinkpol` group can reach. The group may call everything except `TailLogs`. `Diagnose` gives the group its snapshot without the host parts.
 - **Configuration is flags and one file, `config.json`** ([configuration](configuration.md#configjson)). Nothing is read from the environment; a member's choices live in `preferences.pb`. A lab node's `thinkpol` also reads the lab variables below. The installed service runs `thinkpol up -service` and sets nothing.
 - **On-disk state:**
   - the [four places](configuration.md#four-places): `config.json`; `space/`; a device's `preferences.pb`, with its `crash-trace`; a device's cache;
@@ -216,6 +216,7 @@ There is no captive-portal pause (owner, 2026-11-12): behind a portal the member
 | `up` without a space | `status` says `space: none yet: thinkpol join <join link> joins one`, health `no_space`, or `joining` with a join link; `spaces` prints nothing; `connect` and every setting are refused (`no_space`, 1) |
 | refusals of `Join` | 64: `bad_link`, `nothing_asked`, `bad_name`. 1: `already_in_space` (the message says how to leave it), `config_differs` (a `config.json` without the link's transport: a join never changes one), `closed_off`; `not_joining` for `WatchJoin` without a link |
 | after joining | connected; connect-on-boot stays off, as on any device |
+| local API `MakeKeys`, `HandInFirstMap` | for the admin app, on the computer that a [space begins on](control-plane.md#a-new-space): its public keys, then its first map. In a mode by the map's switches, with the kill switch on in mode `tunnel`. The access group may call both. Refused: `already_in_space`, `closed_off`; the map also with `map_refused`, `config_differs` |
 
 ### TP-296: mode `lan`
 
