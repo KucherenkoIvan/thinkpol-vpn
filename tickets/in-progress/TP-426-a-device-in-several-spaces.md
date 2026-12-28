@@ -34,6 +34,10 @@ All of the owner, 2026-12-28.
 - If the old space's files can't be put aside for a join (a full disk), the machine goes on in the old space, the service's log says why, and the link is to be opened again. `thinkpol join`, which watched, may say "Joined." then.
 - A crash while a space that isn't active is being left leaves it in the list as one that doesn't read. It is left once more.
 - After the update to this version a device fetches its lists again, once: they are kept by space now.
+- With the kill switch off nothing is held back while the machine is in no space. That goes for split tunnel `off` and `domestic-direct` too, whose rules after a crash are for a connection that is meant up, and here none is.
+- In a space without a server a machine has no exit yet, so it joins in mode `lan`, where the kill switch isn't applied: other programs' traffic leaves while that space is the active one. It is held while the machine waits for the approval, and again after the switch back.
+- A return to the version before this one (`service update -rollback`, or an update that failed its check) has the defaults for what is each space's now: mode, exit, split tunnel, transports, address rules, a phone's apps. The kill switch, the local network and connect on boot stay.
+- If the disk fails in the middle of recording a switch, the switch may be reported as failed and come at the next start all the same.
 
 ## Done when
 In the lab, a machine that downloads something through its first space accepts a link to a second one, which has no server; the download ends there, and after Approve the second space's machines answer, the first one's don't. With the kill switch on nothing but thinkpol's own packets leaves at any moment of it. One command switches back without a link, and it leaves either of the two. Killed at any moment, it starts again with both in the list.

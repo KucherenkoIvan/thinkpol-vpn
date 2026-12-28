@@ -25,6 +25,7 @@ type switching struct {
 	machine      *lab.Node
 	network      string // the machine's
 	inet         *lab.Node
+	service      *lab.Process
 	servers      []*lab.Node
 	home, office *m0Space
 	via          string // office's node that a link leads to
@@ -107,7 +108,7 @@ func (s *switching) run() {
 	}
 	waitListeners(s.T, s.inet, downloadPort, 1)
 
-	startUp(s.T, s.machine)
+	s.service = startUp(s.T, s.machine)
 	waitStatus(s.T, s.machine, problem("no_space"))
 	window := s.machine.Start(s, "thinkpol", "join", s.home.newLink(s.T, "ann", lab.Server1))
 	s.approve(s.home, shownCode(s.T, window))
@@ -187,7 +188,8 @@ func (s *switching) othersSend(to string) {
 func (s *switching) kill() {
 	s.Helper()
 	s.machine.MustExec(s, "pkill", "-9", "-f", "thinkpol up")
-	startUp(s.T, s.machine)
+	<-s.service.Done()
+	s.service = startUp(s.T, s.machine)
 	waitStatus(s.T, s.machine)
 }
 

@@ -1,6 +1,7 @@
 package folder
 
 import (
+	"bytes"
 	"errors"
 	"io/fs"
 	"net/netip"
@@ -10,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
@@ -132,6 +134,8 @@ func TestLeavingTheSpaceThatIsNext(t *testing.T) {
 // between the two that there are now.
 func TestAnOldDevicesChoicesAreSeparated(t *testing.T) {
 	old := &preferencesv1.Preferences{ConnectOnBoot: new(false), KillSwitch: new(true), AllowLocalNetwork: new(false), Exit: new("nl"), Apps: &preferencesv1.Apps{Names: []string{"mail"}}}
+	later := protowire.AppendString(protowire.AppendTag(nil, 1000, protowire.BytesType), "from later")
+	old.ProtoReflect().SetUnknown(later)
 	data, err := proto.Marshal(old)
 	if err != nil {
 		t.Fatal(err)
@@ -155,6 +159,9 @@ func TestAnOldDevicesChoicesAreSeparated(t *testing.T) {
 			}
 			if got := storedChoices(t, f).Get(); *got.Exit != "nl" || !slices.Equal(*got.Apps, []string{"mail"}) || !*got.KillSwitch || *got.ConnectOnBoot || *got.AllowLocalNetwork {
 				t.Errorf("%+v", got)
+			}
+			if kept, err := os.ReadFile(atDevice); err != nil || !bytes.Contains(kept, later) {
+				t.Errorf("a newer binary's choice is gone (%v)", err)
 			}
 			if err := errors.Join(f.Activate(office.Trust.SpaceID), f.PutInPlace(), f.SeparateChoices()); err != nil {
 				t.Fatal(err)

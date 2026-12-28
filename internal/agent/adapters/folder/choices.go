@@ -131,6 +131,7 @@ func (f Folder) SeparateChoices() error {
 	}
 	all := c.device.stored
 	own := &preferencesv1.Preferences{ConnectOnBoot: all.ConnectOnBoot, KillSwitch: all.KillSwitch, AllowLocalNetwork: all.AllowLocalNetwork}
+	own.ProtoReflect().SetUnknown(all.ProtoReflect().GetUnknown()) // a newer binary's
 	if _, err := os.Lstat(filepath.Join(f.space(), PreferencesFile)); errors.Is(err, fs.ErrNotExist) && !proto.Equal(own, all) {
 		if err := c.space.replace(all); err != nil {
 			return err

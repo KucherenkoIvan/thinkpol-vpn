@@ -141,12 +141,16 @@ func (c *JoinCommands) joinedLocked() bool {
 	return c.joining != nil && c.joining.Progress().State == domain.JoinJoined
 }
 
+// endsLocked: Run ends, and once joined a node takes over.
+func (c *JoinCommands) endsLocked() bool { return c.quit || c.restarts || c.joinedLocked() }
+
 // Quit turns the kill switch off and ends the service; a joining goes on at the next start.
-func (c *JoinCommands) Quit(context.Context) error {
-	if err := c.end(&c.quit, func() error { return c.chooseKillSwitch(false) }); err != nil {
+// One that can't be removed fails it, for the machine would stay blocked.
+func (c *JoinCommands) Quit(ctx context.Context) error {
+	if err := c.SetKillSwitch(ctx, false); err != nil {
 		return err
 	}
-	return c.FollowKillSwitch()
+	return c.end(&c.quit, func() error { return nil })
 }
 
 // Restart writes and ends Run, for the service to go on from the files.
@@ -156,9 +160,9 @@ func (c *JoinCommands) Restart(_ context.Context, write func() error) error {
 
 func (c *JoinCommands) end(how *bool, write func() error) error {
 	c.mu.Lock()
-	if c.quit || c.restarts || c.joinedLocked() {
+	if c.endsLocked() {
 		c.mu.Unlock()
-		return domain.ErrNotRunning // a node takes over
+		return domain.ErrNotRunning
 	}
 	if err := write(); err != nil {
 		c.mu.Unlock()
@@ -180,7 +184,7 @@ func (c *JoinCommands) Run(ctx context.Context) (restarts, quit bool) {
 		c.mu.Lock()
 		j, changed := c.joining, c.changed
 		// Even if it has just joined, once ctx ended: the next start is a node's.
-		if c.quit || c.restarts || ctx.Err() != nil || c.joinedLocked() {
+		if ctx.Err() != nil || c.endsLocked() {
 			defer c.mu.Unlock()
 			return ctx.Err() == nil && (c.restarts || c.joinedLocked()), c.quit
 		}

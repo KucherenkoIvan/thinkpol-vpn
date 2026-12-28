@@ -202,7 +202,7 @@ func TestLocalAPI(t *testing.T) {
 		if err == nil || !strings.Contains(res.Stderr, "enforced failing closed") {
 			t.Fatalf("preset: %v\n%s%s", err, res.Stdout, res.Stderr)
 		}
-		if got := devA.MustExec(t, "stat", "-c", "%a %U", dataDir+"/preferences.pb"); got != "600 root\n" {
+		if got := devA.MustExec(t, "stat", "-c", "%a %U", dataDir+"/space/preferences.pb"); got != "600 root\n" {
 			t.Errorf("preferences.pb: %q", got)
 		}
 		if st := checkStatus(t, devA); st.SplitTunnel != "off" || !st.SplitTunnelUnavailable {

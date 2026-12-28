@@ -6,7 +6,7 @@ The desktop client: the service, the tray and the local API. The entry point is 
 
 Two processes. The **service** is the node agent: it runs privileged (TUN, routes, firewall), installed as a launchd daemon, systemd unit or Windows service. The **tray app** is unprivileged and talks to the service over a local socket (named pipe on Windows) with a small gRPC API (the local API, below). The CLI is a third client of the same API. The tray app is native, with no web view, in Rust, and in a repository of its own, [thinkpol-tray](https://github.com/KucherenkoIvan/thinkpol-tray) (owner, 2026-12-24): it must not cost more than the service under it.
 
-A device can be enrolled in several spaces but runs **one at a time**: switching spaces tears down one data plane and brings up the other.
+A device can be in several spaces but runs **one at a time**: switching spaces tears down one data plane and brings up the other.
 
 When the entry node in use belongs to another space, the tray labels it **`owned by <space>`**: that space's node owner can see the member's IP and traffic volume (see Trust in the PRD).
 

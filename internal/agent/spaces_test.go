@@ -251,10 +251,7 @@ func TestAMemberGoesBackWhileWaiting(t *testing.T) {
 			if err := m.n.SetKillSwitch(ctx, on); err != nil {
 				t.Fatal(err)
 			}
-			m.goesOn()
-			m.start()
-			m.reaches(domain.JoinWaiting)
-			if st := m.n.Status().KillSwitch; st.On != on || (m.firewall.rules() != nil) != on {
+			if st := m.n.Status().KillSwitch; st.On != on || !st.Enforced || (m.firewall.rules() != nil) != on {
 				t.Errorf("turned %v while waiting: %+v, in place: %v", on, st, m.firewall.rules() != nil)
 			}
 		}

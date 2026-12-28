@@ -51,11 +51,11 @@ type Network struct {
 	o NetworkOptions
 	// mode is as of the last Begin.
 	mode domain.Mode
+	mu   sync.Mutex // Learn, and a machine in no space's kill switch, come from any goroutine
 	// tun is the last TUN's name; routes and learned are as of its start.
-	tun       string
-	routes    *routeTable
-	learned   []firewall.LearnedWay
-	learnedMu sync.Mutex // Learn may come while an engine enforces its routes
+	tun     string
+	routes  *routeTable
+	learned []firewall.LearnedWay
 
 	resolver  *dns.Server // nil while closed
 	upstreams []netip.AddrPort
@@ -136,7 +136,9 @@ func (n *Network) OpenRoutes() (dataplane.RouteTable, error) {
 			n.o.Log.Warn("removing a previous run's IPv6 leak guard failed", "err", err)
 		}
 	}
+	n.mu.Lock()
 	n.routes = newRouteTable(rt, n.mode, n.o.Followed)
+	n.mu.Unlock()
 	n.o.Users.follow(n.routes, n.o.Log)
 	return n.routes, nil
 }
@@ -180,13 +182,14 @@ func (n *Network) Learn(ctx context.Context, ways []learned.Way) {
 		pass = append(pass, firewall.LearnedWay(w))
 		addrs = append(addrs, w.To.Addr())
 	}
-	n.learnedMu.Lock()
+	n.mu.Lock()
 	n.learned = pass
-	n.learnedMu.Unlock()
-	if n.routes == nil {
+	routes := n.routes
+	n.mu.Unlock()
+	if routes == nil {
 		return
 	}
-	if err := n.routes.SetLearned(ctx, addrs); err != nil {
+	if err := routes.SetLearned(ctx, addrs); err != nil {
 		n.o.Log.Warn("routes to a p2p link failed", "err", redact.Error(err))
 	}
 }
@@ -203,14 +206,16 @@ func (n *Network) RouteTo(ctx context.Context, server netip.Addr) (forget func()
 	if err != nil {
 		return nil, err
 	}
-	n.routes = newRouteTable(rt, domain.ModeLAN, n.o.Followed)
-	n.tun, n.learned = "", nil // nothing of an earlier tunnel or link passes the kill switch
-	forget = func() { _ = n.routes.Close(); n.routes = nil }
+	routes := newRouteTable(rt, domain.ModeLAN, n.o.Followed)
+	// Nothing of an earlier tunnel or link passes the kill switch.
+	set := func(to *routeTable) { n.mu.Lock(); n.tun, n.learned, n.routes = "", nil, to; n.mu.Unlock() }
+	set(routes)
+	forget = func() { _ = routes.Close(); set(nil) }
 	want := dataplane.RouteTableWant{TUN: tun.DefaultName}
 	if server.IsValid() {
 		want.Bypass = []netip.Addr{server}
 	}
-	if err := n.routes.Enforce(ctx, want); err != nil {
+	if err := routes.Enforce(ctx, want); err != nil {
 		forget()
 		return nil, err
 	}

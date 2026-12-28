@@ -71,17 +71,17 @@ func (c *JoinCommands) FollowKillSwitch() error {
 	return put(context.Background(), c.KillSwitch, c.Report, st, k.JoiningMayLeave(st.LocalNetwork), false)
 }
 
-// SetKillSwitch stores the choice for a machine in no space. The next start puts it in place,
-// and the status says whether that worked.
-func (c *JoinCommands) SetKillSwitch(ctx context.Context, on bool) error {
-	return c.Restart(ctx, func() error { return c.chooseKillSwitch(on) })
-}
-
-func (c *JoinCommands) chooseKillSwitch(on bool) error {
-	if err := c.Settings.Choices.Change(domain.Choices{KillSwitch: &on}); err != nil {
+// SetKillSwitch stores the choice for a machine in no space, and follows it.
+func (c *JoinCommands) SetKillSwitch(_ context.Context, on bool) error {
+	c.mu.Lock() // not for the report too: a status asks how the joining goes
+	err := error(domain.ErrNotRunning)
+	if !c.endsLocked() {
+		err = c.Settings.Choices.Change(domain.Choices{KillSwitch: &on})
+	}
+	c.mu.Unlock()
+	if err != nil {
 		return err
 	}
 	c.Log.Info("the device's choice set", "kill_switch", on)
-	c.Report.KillSwitch(domain.KillSwitchStatus{On: on, Error: domain.KillSwitchNotApplied})
-	return nil
+	return c.FollowKillSwitch()
 }
