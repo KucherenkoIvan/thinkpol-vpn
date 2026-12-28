@@ -53,7 +53,7 @@ func TestASpaceOfTwoHomes(t *testing.T) {
 	app.see(t, time.Minute, "the first map here, and what to run for ingress", func(v adminView) bool {
 		return v.Problem == "" && v.Version == 1 && v.UpToDate == 1 && !v.Unsent && v.Allow != ""
 	})
-	home.MustExec(t, "thinkpol", "config", "allow", "ingress")
+	home.MustExec(t, "thinkpol", "config", "allow", "+ingress")
 	if err := running.Stop(); err != nil {
 		t.Fatal(err)
 	}

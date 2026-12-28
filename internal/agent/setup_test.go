@@ -94,6 +94,8 @@ func TestAllowInConfigChangesNothingElse(t *testing.T) {
 		{"", "egress,relay"},
 		{"egress,ingress", "egress,ingress"},
 		{"", "egress,ingress"},
+		{"+relay", "egress,ingress,relay"},
+		{"+ingress,relay", "egress,ingress,relay"},
 		{"none", "none"},
 	} {
 		if got, err := AllowInConfig(cfg.ConfigPath, tc.list); err != nil || got != tc.want {
@@ -110,8 +112,10 @@ func TestAllowInConfigChangesNothingElse(t *testing.T) {
 	if now, err := os.ReadFile(cfg.ConfigPath); err != nil || strings.Contains(string(now), "idle_check") {
 		t.Errorf("keys were added: %v\n%s", err, now)
 	}
-	if _, err := AllowInConfig(cfg.ConfigPath, "relay,lan"); err == nil {
-		t.Error("lan was allowed")
+	for _, wrong := range []string{"relay,lan", "+none", "+", "ingress,+relay"} {
+		if _, err := AllowInConfig(cfg.ConfigPath, wrong); err == nil {
+			t.Errorf("%q was taken", wrong)
+		}
 	}
 	member := located(withConfig(t, trusteddirtest.TempDir(t), `{"mode": "lan", "transports": {"udp": {}}}`))
 	if got, err := AllowInConfig(member.ConfigPath, "ingress,relay"); err != nil || got != "ingress,relay" {
