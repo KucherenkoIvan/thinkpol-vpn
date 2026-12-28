@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/host"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/service"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/firewall"
@@ -21,25 +22,26 @@ func platform() agent.Platform {
 	return agent.Platform{
 		Host: agent.Host{
 			WorkerHost: agent.WorkerHost{
-				NewConfigurator: netcfg.New,
-				NewTUN:          tun.Create,
-				Transports:      agent.Transports,
+				Namespace:  host.Namespace{NewConfigurator: netcfg.New, NewTUN: tun.Create},
+				Transports: agent.Transports,
 			},
-			DeviceHost: agent.DeviceHost{
+			Device: host.Device{
 				NewGuard:          newGuard,
 				NewRouteTable:     newRouteTable,
 				ClearConfig:       netcfg.Clear,
 				ClearRouteTable:   routetable.Clear,
 				SetSystemDNS:      dns.SetSystem,
+				RestoreDNS:        dns.RestoreSystem,
 				SystemUpstreams:   dns.SystemUpstreams,
 				Subnets:           netcfg.InterfaceSubnets,
 				NewKillSwitch:     newKillSwitch,
 				PassUsers:         firewall.PassUsers,
 				KillSwitchReapply: labKillSwitchReapply(os.Getenv),
+				LinksMarked:       host.LinksMarked,
+				LinksNeedRoutes:   host.LinksNeedRoutes,
 			},
 		},
 		LockHost:      agent.HostLock,
-		RestoreDNS:    dns.RestoreSystem,
 		ConnectRecord: agent.HostConnectRecord(),
 		Inspect: agent.Inspector{
 			Interface:  netcfg.InspectInterface,
@@ -77,7 +79,7 @@ func labMapPoll(getenv func(string) string) (time.Duration, error) {
 	return d, nil
 }
 
-func newRouteTable(log *slog.Logger, guard routetable.Guard) (agent.RouteEnforcer, error) {
+func newRouteTable(log *slog.Logger, guard routetable.Guard) (host.RouteTable, error) {
 	return routetable.New(guard, log)
 }
 

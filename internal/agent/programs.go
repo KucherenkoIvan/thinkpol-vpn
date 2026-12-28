@@ -9,6 +9,7 @@ import (
 	"slices"
 	"sync"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/host"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/plugins"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/program"
@@ -32,14 +33,14 @@ type programSink interface {
 
 // runPrograms keeps the programs at paths running until stop, after which nothing of
 // them does. users nil lets nobody around a tunnel.
-func runPrograms(ctx context.Context, paths map[string]string, log *slog.Logger, r *report, users *programUsers, sink programSink) (stop func()) {
+func runPrograms(ctx context.Context, paths map[string]string, log *slog.Logger, r *report, users *host.Users, sink programSink) (stop func()) {
 	ctx, cancel := context.WithCancel(ctx)
 	r.programsIdle(paths)
 	plugins.ClearRuns()
 	var running sync.WaitGroup
 	for name, p := range plugins.Programs(paths, log) {
 		if users != nil {
-			p.Pass = func(on bool) error { return users.pass(ctx, p.UID, on, log) }
+			p.Pass = func(on bool) error { return users.Pass(ctx, p.UID, on, log) }
 		}
 		up := func(dial program.Dial, about *pluginv1.DescribeResponse) error {
 			if err := sink.programUp(ctx, name, dial); err != nil {
@@ -88,12 +89,6 @@ func (p *report) allPlugins() []PluginStatus {
 	return out
 }
 
-func isProgram(reg *transport.Registry, name string) bool {
-	t, _ := reg.Get(name)
-	_, is := t.(transport.SelfRouted)
-	return is
-}
-
 // supervisedPrograms has the spaces' workers use the programs.
 type supervisedPrograms struct {
 	set func(name string, dial func() (net.Conn, error), why string) // Supervisor.SetProgram
@@ -123,62 +118,3 @@ func (a attachedPrograms) programUp(ctx context.Context, name string, dial progr
 }
 
 func (a attachedPrograms) programDown(name string, why error) { a.transport(name).Detach(why) }
-
-// programUsers lets the users of the programs that run around the tunnel: through the
-// firewall and by the route table, while there is one.
-type programUsers struct {
-	let func(users []uint32) error // DeviceHost.PassUsers
-	// around is whether there is a tunnel to go around: not while the overlay
-	// alone is routed.
-	around func() bool
-
-	mu      sync.Mutex
-	running []uint32
-	routes  *routeTable
-}
-
-func newProgramUsers(cfg Config, h DeviceHost, around func() bool) *programUsers {
-	if len(cfg.Programs) == 0 {
-		return nil
-	}
-	return &programUsers{let: h.PassUsers, around: around}
-}
-
-func (u *programUsers) pass(ctx context.Context, uid uint32, on bool, log *slog.Logger) error {
-	u.mu.Lock()
-	defer u.mu.Unlock()
-	running := slices.DeleteFunc(slices.Clone(u.running), func(o uint32) bool { return o == uid })
-	if on {
-		running = append(running, uid)
-		slices.Sort(running)
-	}
-	u.running = running
-	if u.routes != nil {
-		if err := u.routes.SetUsers(context.WithoutCancel(ctx), running); err != nil {
-			log.Warn("the route table takes a transport's program later", "err", err) // it keeps trying
-		}
-	}
-	return u.letOut()
-}
-
-func (u *programUsers) letOut() error {
-	if !u.around() {
-		return nil // the firewall forgets those from before
-	}
-	return u.let(u.running)
-}
-
-func (u *programUsers) follow(routes *routeTable, log *slog.Logger) {
-	if u == nil {
-		return
-	}
-	u.mu.Lock()
-	defer u.mu.Unlock()
-	u.routes = routes
-	_ = routes.SetUsers(context.Background(), u.running) // kept for the first Enforce
-	if len(u.running) > 0 {
-		if err := u.letOut(); err != nil {
-			log.Warn("letting the transports' programs around the tunnel failed; their next renewal tries again", "err", err)
-		}
-	}
-}

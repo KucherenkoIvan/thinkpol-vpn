@@ -83,5 +83,5 @@
 // once every such worker has it, or after StopTimeout (the supervisor
 // package's "Shared listeners").
 //
-//archcheck:ignore logic-reaches-host starting a worker is all system calls
+//archcheck:ignore package-outside-layers it is a process that the supervisor starts (DESIGN.md "Repository layout")
 package worker

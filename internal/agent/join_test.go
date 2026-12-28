@@ -6,6 +6,7 @@ import (
 	"crypto/ed25519"
 	"errors"
 	"fmt"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/host"
 	"io/fs"
 	"log/slog"
 	"net/netip"
@@ -130,8 +131,8 @@ func (s *joinSpace) serve() {
 	dp := s.server.dataPlane(s.t, s.reg, s.a, m)
 	allowed := everything
 	allowed.Transports = []string{linksettings.UDP}
-	dp.membership = membershipOf(s.t, m, s.a, true, allowed)
-	dp.Blobs, dp.ServeBlobs = blobs.NewOnNet(blobs.Options{Log: dp.Log, Limits: fastBlobs, Answers: serverAnswers}, blobs.Net{Listen: s.overlay.Listen, Dial: s.overlay.Dial}), true
+	dp.Member = membershipOf(s.t, m, s.a, true, allowed)
+	dp.Blobs, dp.Worker = blobs.NewOnNet(blobs.Options{Log: dp.Log, Limits: fastBlobs, Answers: serverAnswers}, blobs.Net{Listen: s.overlay.Listen, Dial: s.overlay.Dial}), true
 	s.server.run(s.t, dp)
 }
 
@@ -205,7 +206,9 @@ func (m *joinMachine) platform() Platform {
 	p := testPlatform()
 	p.ConnectRecord, p.BlobNet = m.record, m.blobs
 	p.Transports = func(TransportOptions) (*transport.Registry, error) { return m.reg, nil }
-	p.NewRouteTable = func(*slog.Logger, routetable.Guard) (RouteEnforcer, error) { return &breakTable{host: &m.asking}, nil }
+	p.NewRouteTable = func(*slog.Logger, routetable.Guard) (host.RouteTable, error) {
+		return &breakTable{host: &m.asking}, nil
+	}
 	p.NewConfigurator = func(netcfg.Owner) (netcfg.Configurator, error) { return nil, nil }
 	p.NewTUN = func(name string, mtu int) (wgtun.Device, error) {
 		m.tuns++
@@ -227,7 +230,7 @@ func (m *joinMachine) prepare() {
 	if err != nil {
 		m.t.Fatal(err)
 	}
-	n.none.tuning.path, n.server.code = fastPaths, m.code
+	n.none.tuning.path, n.server.MakeCode = fastPaths, m.code
 	m.n = n
 }
 

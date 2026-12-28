@@ -3,6 +3,8 @@ package agent
 import (
 	"context"
 	"fmt"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/engine"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/servers"
 	"log/slog"
 	"net/netip"
 	"reflect"
@@ -73,19 +75,19 @@ func TestAWorkerForwardsOnlyWithRelayAllowed(t *testing.T) {
 		t.Run(fmt.Sprint("relay=", allowed), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				_, reg := memoryRegistry(t)
-				config := WorkerConfig{Keys: s.a, Trust: s.trust(), Map: env, Allowed: everything}
+				config := servers.WorkerConfig{Keys: s.a, Trust: s.trust(), Map: env, Allowed: everything}
 				config.Allowed.Relay = allowed
 				sent, err := config.Encode()
 				if err != nil {
 					t.Fatal(err)
 				}
-				if config, err = DecodeWorkerConfig(sent); err != nil {
+				if config, err = servers.DecodeWorkerConfig(sent); err != nil {
 					t.Fatal(err)
 				}
 				a := newRunningNode()
 				dp := workerDataPlane(a.dataPlane(t, reg, NodeKeys{}, nil), config, slog.New(slog.NewTextHandler(a.log, nil)), worker.NewSeeds(), nil, testWays())
-				dp.membership = membershipOf(t, m, config.Keys, true, config.Allowed)
-				dp.Inbound = DirectInbound(reg)
+				dp.Member = membershipOf(t, m, config.Keys, true, config.Allowed)
+				dp.Inbound = engine.DirectInbound(reg)
 				a.run(t, dp)
 				startNode(t, reg, c, m)
 				b := startNode(t, reg, s.b, m)
@@ -121,10 +123,7 @@ func startServer(t *testing.T, s *testSpace, dir string, allowed Allowed) (*Node
 	}
 	sup, maps, done := &fakeSupervisor{}, make(chan []byte, 1), make(chan error, 1)
 	ctx, cancel := context.WithCancel(context.Background())
-	go func() {
-		n.takeServerHost()
-		done <- n.serverSpaces(sup, reg).run(ctx, maps)
-	}()
+	go func() { done <- n.serverSpaces(sup, reg).Run(ctx, maps) }()
 	stop := sync.OnceFunc(func() {
 		cancel()
 		if err := <-done; err != nil {
@@ -157,7 +156,7 @@ func TestAServerRunsOnlyWhatItsConfigAllows(t *testing.T) {
 			if len(ls) != 1 || ls[0].Transport != memory.Name {
 				t.Errorf("version %d: listeners %+v", version, ls)
 			}
-			if c, err := DecodeWorkerConfig(sp[0].Config); err != nil || !reflect.DeepEqual(c.Allowed, allowed) {
+			if c, err := servers.DecodeWorkerConfig(sp[0].Config); err != nil || !reflect.DeepEqual(c.Allowed, allowed) {
 				t.Errorf("version %d: the worker is allowed %+v, %v", version, c.Allowed, err)
 			}
 			st := n.Status()

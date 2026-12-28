@@ -8,23 +8,19 @@ import (
 
 // turns are a member's requests on their way to the goroutine that runs the node.
 type turns struct {
-	queue chan turn
+	queue chan func(context.Context)
 	// stopped is closed once the node's adapter returned.
 	stopped chan struct{}
 }
 
-// turn's done has room for the outcome.
-type turn struct {
-	do   func(ctx context.Context) error
-	done chan<- error
+func newTurns() turns {
+	return turns{queue: make(chan func(context.Context)), stopped: make(chan struct{})}
 }
-
-func newTurns() turns { return turns{queue: make(chan turn), stopped: make(chan struct{})} }
 
 func (t turns) Take(ctx context.Context, do func(ctx context.Context) error) (<-chan error, error) {
 	done := make(chan error, 1)
 	select {
-	case t.queue <- turn{do: do, done: done}:
+	case t.queue <- func(ctx context.Context) { done <- do(ctx) }:
 		return done, nil
 	case <-t.stopped:
 		return nil, ports.ErrNotRunning

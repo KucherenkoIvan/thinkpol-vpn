@@ -9,11 +9,14 @@ import (
 	"slices"
 	"sync/atomic"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/engine"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/servers"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/ipc"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/supervisor"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/worker"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/blobs"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/p2p"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
@@ -22,19 +25,22 @@ import (
 // table or resolver configuration.
 func ServeSpace(log *slog.Logger, h WorkerHost) worker.Serve {
 	// Which isolation, only the supervisor knows; here it only means closed off.
-	return serveSpace(log, DataPlane{Namespace: h, report: &report{isolation: supervisor.IsolationSupervisor}})
+	return serveSpace(log, DataPlane{On: h, report: &report{isolation: supervisor.IsolationSupervisor}})
 }
 
-// serveSpace keeps base's Namespace and private fields; the rest comes from the
-// supervisor.
+// serveSpace keeps base's On and private fields; the rest comes from the supervisor.
 func serveSpace(log *slog.Logger, base DataPlane) worker.Serve {
 	return func(ctx context.Context, s worker.Session) error {
 		first, m, err := firstConfig(ctx, s)
 		if err != nil || m == nil {
 			return err
 		}
-		ways := workerP2PLinks(first.Keys.WireGuard, log, s)
-		reg, err := base.Namespace.Transports(TransportOptions{Options: first.TransportOptions, P2P: ways.transport, Log: log})
+		var memory p2p.Memory
+		if s.Kept != nil {
+			memory = s.Kept
+		}
+		ways := engine.NewWorkerP2P(first.Keys.WireGuard, log, nostrBoard, s.AllowP2P, memory)
+		reg, err := base.On.Transports(TransportOptions{Options: first.TransportOptions, P2P: ways.Transport(), Log: log})
 		if err != nil {
 			return err
 		}
@@ -63,19 +69,19 @@ func serveSpace(log *slog.Logger, base DataPlane) worker.Serve {
 		go followCounters(ctx, s, &counters)
 
 		go answerReports(ctx, s, base.report, log)
-		go ways.listenWhileMissing(ctx)
+		go ways.ListenWhileMissing(ctx)
 		go followPrograms(ctx, s.Programs, attachedPrograms{reg}, log)
 
 		dp := workerDataPlane(base, first, log, seeds, s.HandMap, ways)
-		if dp.membership, err = newMembership(m, first.Keys, true, first.Allowed); err != nil {
+		if dp.Member, err = newMembership(m, first.Keys, true, first.Allowed); err != nil {
 			return err
 		}
 		dp.Maps, dp.Registry = maps, reg
 		dp.Inbound = programInbound{SharedInbound(ctx, reg, s.Listeners), reg}
-		dp.dnsUpstreams = ups.changed
+		dp.NewUpstreams = ups.changed
 		// The space's own figures only.
 		dp.StatusAttrs = func() []any { return sharedAttrs(s, counters.Load()) }
-		err = RunDataPlane(ctx, dp)
+		err = dp.run(ctx)
 		if bad := badConfig.Load(); bad != nil {
 			return *bad
 		}
@@ -95,7 +101,7 @@ func newUpstreamChanges(first []netip.AddrPort) *upstreamChanges {
 }
 
 // offer is called by one goroutine only.
-func (u *upstreamChanges) offer(c WorkerConfig) {
+func (u *upstreamChanges) offer(c servers.WorkerConfig) {
 	if slices.Equal(c.DNSUpstreams, u.last) {
 		return
 	}
@@ -108,8 +114,8 @@ func (u *upstreamChanges) offer(c WorkerConfig) {
 }
 
 // firstConfig returns a nil map with no error when ctx ended first.
-func firstConfig(ctx context.Context, s worker.Session) (WorkerConfig, *netmap.Map, error) {
-	var first WorkerConfig
+func firstConfig(ctx context.Context, s worker.Session) (servers.WorkerConfig, *netmap.Map, error) {
+	var first servers.WorkerConfig
 	select {
 	case <-ctx.Done():
 		return first, nil, nil
@@ -117,7 +123,7 @@ func firstConfig(ctx context.Context, s worker.Session) (WorkerConfig, *netmap.M
 		if !ok {
 			return first, nil, errors.New("the supervisor sent no config")
 		}
-		c, err := DecodeWorkerConfig(b)
+		c, err := servers.DecodeWorkerConfig(b)
 		if err != nil {
 			return first, nil, err
 		}
@@ -135,7 +141,7 @@ func firstConfig(ctx context.Context, s worker.Session) (WorkerConfig, *netmap.M
 
 // followConfigs passes each later config to forward and its map to maps. A config
 // that doesn't decode, or changes the worker's keys or trust, is its error.
-func followConfigs(ctx context.Context, s worker.Session, first WorkerConfig, seeds *worker.Seeds, maps chan []byte, forward func(WorkerConfig)) error {
+func followConfigs(ctx context.Context, s worker.Session, first servers.WorkerConfig, seeds *worker.Seeds, maps chan []byte, forward func(servers.WorkerConfig)) error {
 	for {
 		select {
 		case <-ctx.Done():
@@ -144,8 +150,8 @@ func followConfigs(ctx context.Context, s worker.Session, first WorkerConfig, se
 			if !ok {
 				return nil
 			}
-			c, err := DecodeWorkerConfig(b)
-			if err == nil && !c.sameNode(first) {
+			c, err := servers.DecodeWorkerConfig(b)
+			if err == nil && !c.SameNode(first) {
 				err = errors.New("the supervisor changed the worker's keys or trust")
 			}
 			if err != nil {
@@ -209,20 +215,20 @@ func sharedAttrs(s worker.Session, counters *ipc.SharedCounters) []any {
 	return attrs
 }
 
-func workerDataPlane(base DataPlane, first WorkerConfig, log *slog.Logger, seeds *worker.Seeds, takeMap func([]byte) error, ways *p2pLinks) DataPlane {
+func workerDataPlane(base DataPlane, first servers.WorkerConfig, log *slog.Logger, seeds *worker.Seeds, takeMap func([]byte) error, ways *engine.P2P) DataPlane {
 	dp := base
-	dp.Device, dp.RouteTable = nil, false
+	dp.Device = nil
 	dp.Keys = first.Keys
 	dp.Interface, dp.Log = first.Interface, log
 	dp.LossRedial, dp.Defaults = first.LossRedial, first.Defaults
 	bo := base.tuning.blobOptions
 	bo.Store, bo.Log, bo.Limits.MaxHeld = seedStore{seeds}, log, blobs.ServerMaxHeldSize
 	bo.TakeMap = takeMap
-	bo.Answers = []blobs.Answer{blobs.AnswerBlobs, blobs.AnswerMaps, blobs.AnswerNews, blobs.AnswerP2P(ways.answerAsked)}
-	dp.p2p = ways
-	dp.Blobs, dp.ServeBlobs = blobs.NewOnNet(bo, base.Namespace.BlobNet), true
-	dp.DNS, dp.DNSUpstreams, dp.egressInterface = first.DNS, first.DNSUpstreams, first.EgressInterface
-	dp.conn = domain.NewConnection(true, false) // a worker's: always meant to be up
+	bo.Answers = []blobs.Answer{blobs.AnswerBlobs, blobs.AnswerMaps, blobs.AnswerNews, blobs.AnswerP2P(ways.AnswerAsked)}
+	dp.P2P = ways
+	dp.Blobs, dp.Worker = blobs.NewOnNet(bo, base.On.BlobNet), true
+	dp.DNS, dp.Upstreams, dp.EgressInterface = first.DNS, first.DNSUpstreams, first.EgressInterface
+	dp.Conn = domain.NewConnection(true, false) // a worker's: always meant to be up
 	return dp
 }
 

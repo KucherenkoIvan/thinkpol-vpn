@@ -12,8 +12,8 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/rules"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
@@ -70,7 +70,7 @@ func statusProto(st agent.Status, version string) *localapiv1.Status {
 	}
 	if dp := st.DataPlane; dp != nil {
 		out.DataPlane = dataPlaneProto(dp, st.Listeners, st.Interface)
-		if st.Mode != routetable.ModeLAN {
+		if st.Mode != domain.ModeLAN {
 			for _, s := range dp.Rules.Skipped {
 				out.DataPlane.Skipped = append(out.DataPlane.Skipped, &localapiv1.Skip{Item: fmt.Sprintf("%v rule %d", s.Origin, s.Index+1), Reason: s.Reason.String()})
 			}
@@ -260,11 +260,11 @@ func duration(d time.Duration) *durationpb.Duration {
 	return durationpb.New(d)
 }
 
-func modeProto(r routetable.Mode) localapiv1.Mode {
+func modeProto(r domain.Mode) localapiv1.Mode {
 	switch r {
-	case routetable.ModeTunnel:
+	case domain.ModeTunnel:
 		return localapiv1.Mode_MODE_TUNNEL
-	case routetable.ModeLAN:
+	case domain.ModeLAN:
 		return localapiv1.Mode_MODE_LAN
 	}
 	return localapiv1.Mode_MODE_UNSPECIFIED
@@ -348,10 +348,10 @@ func connectionStateProto(t agent.ConnectionState) localapiv1.ConnectionState {
 }
 
 func dnsCauses(st agent.Status) []string {
-	if !st.DNSUnprotected || st.DataPlane == nil {
+	if !st.Names.Unprotected || st.DataPlane == nil {
 		return nil
 	}
-	return slices.Clone(st.DNSCauses)
+	return slices.Clone(st.Names.Causes)
 }
 
 func rejected(st agent.Status) []*localapiv1.Skip {

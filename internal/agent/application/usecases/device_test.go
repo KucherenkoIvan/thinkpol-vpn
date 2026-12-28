@@ -11,6 +11,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/application/ports"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/application/usecases"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/bubble"
@@ -49,12 +50,17 @@ type device struct {
 	// follows counts what the kill switch was told, each ending in followErr.
 	follows   int
 	followErr error
+	// openedUp: it was last removed with the tunnel up. wentOpen is openedUp as the tunnel
+	// last went.
+	openedUp, wentOpen bool
 	// mapFor is a newer map of the space, to is whom it has a section for.
 	mapFor func(version uint64, to netmap.NodePrivateKey, egress bool) []byte
 	key    netmap.NodePrivateKey
 	// defaults are the space's in the next mapFor.
 	defaults netmap.Defaults
 }
+
+func (d *device) loop() *usecases.LoopCommands { return (*usecases.LoopCommands)(d.DeviceCommands) }
 
 func newDevice(t *testing.T, connect bool) *device {
 	t.Helper()
@@ -195,25 +201,26 @@ func (d plane) Stop() {
 	if d.stopTakes > 0 {
 		bubble.Sleep(d.stopTakes)
 	}
-	d.up = false
+	d.up, d.wentOpen = false, d.openedUp
 }
 
 type killSwitch struct{ *device }
 
-func (d killSwitch) Follow(ctx context.Context, _ bool) error {
+func (d killSwitch) follow(ctx context.Context, on bool) error {
 	if d.follows++; ctx.Err() != nil || d.followErr != nil {
 		return errors.Join(ctx.Err(), d.followErr)
 	}
-	d.held, d.heldOn = d.Conn.State(), d.Conn.Holds(domain.KillSwitchSettings{On: d.Settings().KillSwitch})
+	d.held, d.heldOn, d.openedUp = d.Conn.State(), on, !on && d.up
 	return nil
 }
 
-func (d killSwitch) Drop(context.Context) error {
-	if !d.up {
-		d.t.Error("the tunnel went before the kill switch was removed")
-	}
-	return nil
+func (d killSwitch) Hold(ctx context.Context, _ domain.MayLeave, _ bool) error {
+	return d.follow(ctx, true)
 }
+func (d killSwitch) Remove() error { return d.follow(context.Background(), false) }
+
+func (plane) SendDirect([]netip.Prefix)         {}
+func (plane) Entries() ([]netip.AddrPort, bool) { return nil, true }
 
 func (d *device) RunPrograms(context.Context) { d.programs++ }
 
@@ -240,6 +247,8 @@ func (d *device) Show() {
 func (d *device) Chose(domain.Choices, domain.Settings) {}
 func (d *device) Took(s domain.Settings)                { d.shownChoice = s }
 func (d *device) MapRefused()                           {}
+func (d *device) KillSwitch(domain.KillSwitchStatus)    {}
+func (d *device) Subnets() []netip.Prefix               { return nil }
 
 // Whatever is asked of the node, the kill switch and the status have followed once the
 // caller hears of it.
@@ -341,7 +350,7 @@ func TestAStartThatFails(t *testing.T) {
 		t.Errorf("a mode: %v, connection %s, recorded %v", err, d.shown, *d.recorded)
 	}
 	d.startErr = nil
-	if d.Retry(t.Context()); d.Conn.State() != domain.ConnectionRunning || d.runs.Mode != domain.ModeLAN {
+	if d.loop().Retry(t.Context()); d.Conn.State() != domain.ConnectionRunning || d.runs.Mode != domain.ModeLAN {
 		t.Errorf("retried: connection %s, mode %s", d.Conn.State(), d.runs.Mode)
 	}
 }
@@ -350,18 +359,18 @@ func TestAStartThatFails(t *testing.T) {
 // until a map asks something else of it, be it to go.
 func TestAMachineIsEnteredOnce(t *testing.T) {
 	d := newDeviceOn(t, false, true)
-	if err := d.Begin(t.Context()); err != nil {
+	if err := d.loop().Begin(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	d.TakeMap(t.Context(), d.mapFor(2, d.key, true))
+	d.loop().TakeMap(t.Context(), d.mapFor(2, d.key, true))
 	if d.entered != 0 {
 		t.Error("entered while asked to serve")
 	}
-	d.TakeMap(t.Context(), d.mapFor(3, netmap.GenerateNodeKey(), false))
+	d.loop().TakeMap(t.Context(), d.mapFor(3, netmap.GenerateNodeKey(), false))
 	if d.entered != 1 || d.programs != 0 {
 		t.Errorf("removed, entered %d times, programs started %d times", d.entered, d.programs)
 	}
-	d.TakeMap(t.Context(), d.mapFor(4, d.key, false))
+	d.loop().TakeMap(t.Context(), d.mapFor(4, d.key, false))
 	if d.entered != 1 || d.programs != 1 {
 		t.Errorf("back, entered %d times, programs started %d times", d.entered, d.programs)
 	}
@@ -371,9 +380,9 @@ func TestAMachineIsEnteredOnce(t *testing.T) {
 // turns on first, and go with the next map that has none. A member's choice stays.
 func TestAMapsDefaultsAreTakenAsAChoiceIs(t *testing.T) {
 	d := newDevice(t, true)
-	d.TakeMap(t.Context(), d.mapFor(2, d.key, false)) // the machine is entered
+	d.loop().TakeMap(t.Context(), d.mapFor(2, d.key, false)) // the machine is entered
 	d.defaults = netmap.Defaults{KillSwitch: new(true), SplitTunnel: netmap.SplitTunnelOff, ConnectOnBoot: new(true)}
-	d.TakeMap(t.Context(), d.mapFor(3, d.key, false))
+	d.loop().TakeMap(t.Context(), d.mapFor(3, d.key, false))
 	if !d.heldOn || d.runs.Rules.SplitTunnel != rules.SplitTunnelOff || d.shownChoice.Rules.SplitTunnel != rules.SplitTunnelOff || !d.Settings().ConnectOnBoot {
 		t.Errorf("held %v, runs %+v, shown %+v", d.heldOn, d.runs, d.shownChoice)
 	}
@@ -381,7 +390,7 @@ func TestAMapsDefaultsAreTakenAsAChoiceIs(t *testing.T) {
 		t.Fatal(err)
 	}
 	d.defaults = netmap.Defaults{}
-	d.TakeMap(t.Context(), d.mapFor(4, d.key, false))
+	d.loop().TakeMap(t.Context(), d.mapFor(4, d.key, false))
 	if s := d.Settings(); s.KillSwitch || s.ConnectOnBoot || d.runs.Rules.SplitTunnel != rules.SplitTunnelDomesticDirect {
 		t.Errorf("taken back: %+v, runs %+v", s, d.runs)
 	}
@@ -392,16 +401,43 @@ func TestAStopLeavesTheKillSwitchItsTime(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		d := newDevice(t, true)
 		d.stopTakes = 11 * time.Second
-		if d.End(10 * time.Second); d.held != domain.ConnectionStopped {
+		if d.loop().End(10 * time.Second); d.held != domain.ConnectionStopped {
 			t.Errorf("the kill switch is left as for %s", d.held)
 		}
 	})
 }
 
 func TestAToggleSaysHowTheKillSwitchIs(t *testing.T) {
-	d := newDevice(t, false)
-	d.follows, d.followErr = 0, errors.New("nftables says no")
-	if err := d.SetKillSwitch(t.Context(), true); !errors.Is(err, d.followErr) || d.follows != 1 {
-		t.Errorf("told %v after %d tries", err, d.follows)
+	for _, tc := range []struct {
+		on   bool
+		err  error
+		want domain.KillSwitchError
+	}{
+		{true, errors.New("nftables says no"), domain.KillSwitchApplyFailed},
+		{false, errors.New("nftables says no"), domain.KillSwitchRemoveFailed},
+		{true, ports.ErrKillSwitchUnsupported, domain.KillSwitchUnsupported},
+	} {
+		d := newDevice(t, false)
+		d.follows, d.followErr = 0, tc.err
+		var not *usecases.KillSwitchNotEnforcedError
+		if err := d.SetKillSwitch(t.Context(), tc.on); !errors.As(err, &not) || not.Reason != tc.want || d.follows != 1 {
+			t.Errorf("on %v: told %v after %d tries, want %s", tc.on, err, d.follows, tc.want)
+		}
+	}
+}
+
+// A kill switch that can't be removed must fail the quit with the tunnel still up.
+func TestAQuitOpensTheKillSwitchFirst(t *testing.T) {
+	d := newDevice(t, true)
+	if err := d.SetKillSwitch(t.Context(), true); err != nil {
+		t.Fatal(err)
+	}
+	d.followErr = errors.New("nftables says no")
+	if err := d.Quit(t.Context()); !errors.Is(err, usecases.ErrKillSwitchNotEnforced) || !d.up {
+		t.Fatalf("it stays, and the quit says %v with the tunnel up %v", err, d.up)
+	}
+	d.followErr = nil
+	if err := d.Quit(t.Context()); err != nil || d.up || !d.wentOpen {
+		t.Errorf("%v, the tunnel up %v, gone after the kill switch %v", err, d.up, d.wentOpen)
 	}
 }

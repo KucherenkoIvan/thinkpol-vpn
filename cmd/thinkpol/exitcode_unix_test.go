@@ -488,8 +488,8 @@ func TestDiagWithoutAnAgentExitsBySysexits(t *testing.T) {
 // problem.
 func TestConnectNamesWhyDNSIsNotProtected(t *testing.T) {
 	st := connectedDevice(t).st
-	st.DNSUnprotected = true
-	st.DNSCauses = []string{"pointing the system's DNS at the node failed"}
+	st.Names.Unprotected = true
+	st.Names.Causes = []string{"pointing the system's DNS at the node failed"}
 	socket := serveStatus(t, &exitNode{st: st, err: fmt.Errorf("%w: %w", agent.ErrDNSUnprotected, dns.PointingFailed(errors.New("detail for the log only")))})
 	code, stdout, stderr := runCLI(t, "connect", "-socket", socket)
 	if code != exitFailure {

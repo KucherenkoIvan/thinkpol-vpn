@@ -7,6 +7,7 @@ import (
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/folder"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/application/ports"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/keyfile"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
@@ -66,7 +67,7 @@ func LoadState(cfg Config) (State, error) {
 		return State{}, err
 	}
 	st := State{Keys: c.Keys, Trust: c.Trust, Unexpected: c.Unexpected, OwnMapUnused: c.OwnMapUnused, mapFile: c.MapFile, choices: c.Choices}
-	st.Map, st.Section, err = openMap(c.Map, c.Trust, c.Keys)
+	st.Map, st.Section, err = domain.OpenMap(c.Map, c.Trust, c.Keys.Map, c.Keys.ID)
 	// Its errors are for a start: a running node that refuses such a map keeps its
 	// own and needs just a map it reads.
 	switch path := cfg.MapPath(); {
@@ -101,7 +102,7 @@ func InstallSpace(cfg Config, from string) error {
 	if err != nil {
 		return err
 	}
-	if _, _, err := openMap(s.Map, s.Trust, s.Keys); err != nil {
+	if _, _, err := domain.OpenMap(s.Map, s.Trust, s.Keys.Map, s.Keys.ID); err != nil {
 		return fmt.Errorf("%s: %w", filepath.Join(from, MapFileName), err)
 	}
 	return folder.In(cfg.DataDir).Save(s)

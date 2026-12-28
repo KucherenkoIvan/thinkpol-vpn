@@ -33,8 +33,10 @@ func (c *DeviceCommands) Quit(ctx context.Context) error {
 }
 
 func (c *DeviceCommands) quit(ctx context.Context) error {
-	err := c.KillSwitch.Drop(ctx)
-	if err == nil {
+	err := c.KillSwitch.Remove()
+	if err != nil {
+		err = &KillSwitchNotEnforcedError{Reason: domain.KillSwitchRemoveFailed}
+	} else {
 		err = c.disconnect(ctx)
 	}
 	_ = c.settle(ctx, false)

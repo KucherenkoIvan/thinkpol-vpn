@@ -591,9 +591,7 @@
 //
 // [KillSwitch] lets nothing out of any interface but loopback except
 // what [KillSwitchRules] allows, both families, a socket bound to an
-// interface or not: the entry nodes and, where it is allowed, the local network (the
-// private subnets the device is on, the agent's to say, and [LocalNetworkScoped])
-// in Allow;
+// interface or not: the entry nodes and, where it is allowed, the local network, in Allow;
 // while connected the TUN, the direct destinations (Direct) and, on
 // macOS, DNS to the direct upstreams; on Linux the links' marked
 // sockets; and always DHCP (v4 and v6) and the link's neighbour

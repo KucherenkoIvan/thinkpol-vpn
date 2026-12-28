@@ -1,4 +1,4 @@
-package agent
+package host
 
 import (
 	"io"
@@ -106,7 +106,7 @@ EOF`)
 	in("tp399-host", func() {
 		to := netip.MustParseAddrPort("192.0.2.10:8444")
 		for _, network := range []string{"tcp", "udp"} {
-			d := net.Dialer{Control: physicalControl, Timeout: 5 * time.Second}
+			d := net.Dialer{Control: PhysicalControl, Timeout: 5 * time.Second}
 			link, err := d.Dial(network, to.String())
 			if err != nil {
 				t.Errorf("%s: %v", network, err)

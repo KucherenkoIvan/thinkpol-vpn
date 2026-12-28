@@ -5,14 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"reflect"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/program"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
@@ -74,52 +71,6 @@ func TestATransportsProgramIsRefused(t *testing.T) {
 		if _, err := resolve(t, tc.file); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: %v, want %q", name, err, tc.want)
 		}
-	}
-}
-
-func TestOnlyRunningProgramsUsersGoAroundTheTunnel(t *testing.T) {
-	var let [][]uint32
-	around := false // the overlay alone is routed
-	users := &programUsers{let: func(u []uint32) error { let = append(let, u); return nil }, around: func() bool { return around }}
-	log := slog.New(slog.DiscardHandler)
-	pass := func(uid uint32, on bool) {
-		t.Helper()
-		if err := users.pass(t.Context(), uid, on, log); err != nil {
-			t.Fatal(err)
-		}
-	}
-	table := &wantsTable{}
-	routed := func() []uint32 {
-		table.mu.Lock()
-		defer table.mu.Unlock()
-		return table.wants[len(table.wants)-1].Users
-	}
-	pass(8, true)
-	if len(let) != 0 {
-		t.Errorf("let out %v with nothing to go around", let)
-	}
-	around = true // the data plane comes back routing everything
-	rt := newRouteTable(table, routetable.ModeTunnel)
-	users.follow(rt, log)
-	if err := rt.Enforce(context.Background(), dataplane.RouteTableWant{TUN: "tun0"}); err != nil {
-		t.Fatal(err)
-	}
-	if got := routed(); !slices.Equal(got, []uint32{8}) {
-		t.Errorf("routed at first: %v", got)
-	}
-	pass(7, true)
-	enforced := len(table.wants)
-	pass(7, true) // renewed: the firewall forgets, the route table doesn't
-	if got := routed(); !slices.Equal(got, []uint32{7, 8}) || len(table.wants) != enforced {
-		t.Errorf("routed %v, enforced %d times more", got, len(table.wants)-enforced)
-	}
-	pass(8, false)
-	pass(7, false)
-	if got := routed(); len(got) != 0 {
-		t.Errorf("routed at last: %v", got)
-	}
-	if want := [][]uint32{{8}, {7, 8}, {7, 8}, {7}, {}}; !reflect.DeepEqual(let, want) {
-		t.Errorf("let out %v, want %v", let, want)
 	}
 }
 

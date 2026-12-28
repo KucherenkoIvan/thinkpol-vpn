@@ -1,10 +1,10 @@
 package agent
 
 import (
-	"errors"
-	"fmt"
 	"log/slog"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/application/ports"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/application/usecases"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
@@ -16,9 +16,15 @@ type (
 	Rejected        = domain.Rejected
 	Allowed         = domain.Allowed
 	TransportChoice = domain.TransportChoice
-	JoinRequest     = domain.JoinRequest
-	JoinState       = domain.JoinState
-	JoinProgress    = domain.JoinProgress
+
+	KillSwitchStatus           = domain.KillSwitchStatus
+	KillSwitchError            = domain.KillSwitchError
+	KillSwitchNotEnforcedError = usecases.KillSwitchNotEnforcedError
+	HostNotRestoredError       = ports.HostNotRestoredError
+
+	JoinRequest  = domain.JoinRequest
+	JoinState    = domain.JoinState
+	JoinProgress = domain.JoinProgress
 )
 
 const (
@@ -28,6 +34,11 @@ const (
 	ConnectionRemoved  = domain.ConnectionRemoved
 	ConnectionRetrying = domain.ConnectionRetrying
 	ConnectionServing  = domain.ConnectionServing
+
+	KillSwitchApplyFailed  = domain.KillSwitchApplyFailed
+	KillSwitchRemoveFailed = domain.KillSwitchRemoveFailed
+	KillSwitchUnsupported  = domain.KillSwitchUnsupported
+	KillSwitchNotApplied   = domain.KillSwitchNotApplied
 
 	JoinConnecting = domain.JoinConnecting
 	JoinWaiting    = domain.JoinWaiting
@@ -47,6 +58,11 @@ var (
 	ErrAlreadyInSpace   = domain.ErrAlreadyInSpace
 	ErrBadJoinName      = domain.ErrBadJoinName
 	ErrConfigDiffers    = domain.ErrConfigDiffers
+
+	ErrKillSwitchNotEnforced  = usecases.ErrKillSwitchNotEnforced
+	ErrDNSUnprotected         = ports.ErrDNSUnprotected
+	ErrSplitTunnelNotEnforced = ports.ErrSplitTunnelNotEnforced
+	ErrSplitTunnelIncomplete  = ports.ErrSplitTunnelIncomplete
 )
 
 const (
@@ -69,21 +85,6 @@ func narrowTo(a Allowed) domain.Narrow {
 			return alone
 		})
 	}
-}
-
-// openMap's netmap.ErrNotRecipient, which comes with the map, means the node was removed
-// from the space.
-func openMap(envelope []byte, trust netmap.Trust, keys NodeKeys) (*netmap.Map, netmap.Section, error) {
-	m, s, err := domain.OpenMap(envelope, trust, keys.Map, keys.ID)
-	return m, s, withNodes(m, err)
-}
-
-// withNodes says which nodes a domain.OtherNodesSectionError is about.
-func withNodes(m *netmap.Map, err error) error {
-	if other := (*domain.OtherNodesSectionError)(nil); errors.As(err, &other) {
-		return fmt.Errorf("map version %d: the section for this node's key is node %s's, the key file says %s: %w", m.Header().Version, other.Section, other.Node, err)
-	}
-	return err
 }
 
 // logRecorded logs the events of m and c; call it once the report shows them.

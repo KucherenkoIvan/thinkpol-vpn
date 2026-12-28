@@ -3,12 +3,13 @@ package agent
 import (
 	"context"
 	"errors"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/engine"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/host"
 	"log/slog"
 	"net/netip"
 	"os"
 	"regexp"
 	"runtime/debug"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -56,7 +57,7 @@ var fastPaths = path.Options{
 
 const testRetry = 300 * time.Millisecond
 
-// runningNode is RunDataPlane on virtual TUNs (a fresh one each time the
+// runningNode is DataPlane.run on virtual TUNs (a fresh one each time the
 // data plane starts), with a stack that answers pings and collects
 // replies.
 type runningNode struct {
@@ -110,13 +111,13 @@ func (n *runningNode) dataPlane(t *testing.T, reg *transport.Registry, keys Node
 	h.Transports = func(TransportOptions) (*transport.Registry, error) { return reg, nil }
 	n.conn = domain.NewConnection(true, false)
 	dp := DataPlane{
-		Keys: keys, Maps: n.maps, Registry: reg, Inbound: DirectInbound(reg),
-		Log:       slog.New(slog.NewTextHandler(n.log, &slog.HandlerOptions{Level: slog.LevelDebug})),
-		Namespace: h.WorkerHost,
-		Device:    &h.DeviceHost,
-		tuning:    tuning{path: fastPaths, retryAfter: testRetry},
-		conn:      n.conn,
-		report:    &n.report,
+		DataPlane: engine.DataPlane{
+			Keys: keys, Maps: n.maps, Registry: reg, Inbound: engine.DirectInbound(reg), Conn: n.conn,
+			Log: slog.New(slog.NewTextHandler(n.log, &slog.HandlerOptions{Level: slog.LevelDebug})),
+		},
+		On: h.WorkerHost, Device: &h.Device,
+		tuning: tuning{path: fastPaths, retryAfter: testRetry},
+		report: &n.report,
 	}
 	if m == nil {
 		return dp
@@ -125,12 +126,12 @@ func (n *runningNode) dataPlane(t *testing.T, reg *transport.Registry, keys Node
 		// Such a section runs as in a worker, without the machine's host parts.
 		dp.Device = nil
 	}
-	dp.membership = membershipOf(t, m, keys, dp.Device == nil, everything)
+	dp.Member = membershipOf(t, m, keys, dp.Device == nil, everything)
 	return dp
 }
 
 // noRefusals fails t if the data plane's connection refused a move; call
-// it once RunDataPlane returned.
+// it once it returned.
 func (n *runningNode) noRefusals(t *testing.T) {
 	t.Helper()
 	if n.conn.Refused() != 0 {
@@ -146,7 +147,7 @@ func startNode(t *testing.T, reg *transport.Registry, keys NodeKeys, m *netmap.M
 }
 
 func (n *runningNode) run(t *testing.T, dp DataPlane) {
-	go func() { n.done <- RunDataPlane(n.ctx, dp) }()
+	go func() { n.done <- dp.run(n.ctx) }()
 	t.Cleanup(func() {
 		n.stop()
 		select {
@@ -342,7 +343,7 @@ func TestANodeOnTheMapBeforeConnectsUntilItsSecretEnds(t *testing.T) {
 				b.ping(t, b4, a4)
 				bubble.Pass(time.Hour - 2*time.Minute)
 				a.ping(t, a4, b4)
-				bubble.Pass(2*time.Minute + 2*killSwitchReapply)
+				bubble.Pass(2*time.Minute + 2*reapplyEvery)
 				if b.answered(b4, a4, 10*time.Second) {
 					t.Error("still connected past the old secret's end")
 				}
@@ -474,7 +475,7 @@ func TestAShutdownDuringTheFirstApplyIsNoFailure(t *testing.T) {
 		ifc := &failingConfigurator{blocked: make(chan struct{})}
 		n := newRunningNode()
 		n.ifc = ifc
-		go func() { n.done <- RunDataPlane(n.ctx, n.dataPlane(t, reg, s.a, s.verified(t, 1))) }()
+		go func() { n.done <- n.dataPlane(t, reg, s.a, s.verified(t, 1)).run(n.ctx) }()
 		<-ifc.blocked
 		n.stop()
 		if err := <-n.done; err != nil {
@@ -498,8 +499,8 @@ type flakyInbound struct {
 	last   transport.Listener
 }
 
-func (f *flakyInbound) Listeners(netmap.Section) []Listener {
-	return []Listener{{Key: "flaky", Transport: memory.Name, Open: func(ctx context.Context, peers transport.Peers) (transport.Listener, error) {
+func (f *flakyInbound) Listeners(netmap.Section) []engine.Listener {
+	return []engine.Listener{{Key: "flaky", Transport: memory.Name, Open: func(ctx context.Context, peers transport.Peers) (transport.Listener, error) {
 		l, err := f.net.Listen(ctx, transport.ListenConfig{Address: f.at}, transport.Admission{Peers: peers})
 		if err == nil {
 			f.mu.Lock()
@@ -561,29 +562,14 @@ func TestDataPlaneRefusesAMapWithoutTheNode(t *testing.T) {
 		created = true
 		return tuntest.NewChannelTUN().TUN(), nil
 	}
-	err := RunDataPlane(context.Background(), DataPlane{
-		Keys: stranger, membership: membershipOf(t, s.verified(t, 1), stranger, false, everything), conn: domain.NewConnection(true, false), Registry: reg, Inbound: DirectInbound(reg), Namespace: h.WorkerHost, Device: &h.DeviceHost,
-	})
+	err := DataPlane{On: h.WorkerHost, Device: &h.Device, DataPlane: engine.DataPlane{
+		Keys: stranger, Member: membershipOf(t, s.verified(t, 1), stranger, false, everything), Conn: domain.NewConnection(true, false), Registry: reg, Inbound: engine.DirectInbound(reg),
+	}}.run(context.Background())
 	if err == nil {
-		t.Fatalf("got %v", err)
+		t.Fatal("it ran")
 	}
 	if created {
 		t.Fatal("a TUN was created for a map the node isn't in")
-	}
-}
-
-// A data plane without its connection doesn't run on a made-up one.
-func TestDataPlaneNeedsItsConnection(t *testing.T) {
-	s := newTestSpace(t)
-	_, reg := memoryRegistry(t)
-	n := newRunningNode()
-	dp := n.dataPlane(t, reg, s.a, s.verified(t, 1))
-	dp.conn = nil
-	if err := RunDataPlane(n.ctx, dp); err == nil || !strings.Contains(err.Error(), "needs its connection") {
-		t.Fatalf("got %v", err)
-	}
-	if n.tuns.Load() != 0 {
-		t.Fatal("a TUN without a connection")
 	}
 }
 
@@ -624,13 +610,12 @@ func TestAFailedStartClearsACrashedRunsRouteTable(t *testing.T) {
 		_, reg := memoryRegistry(t)
 		n := newRunningNode()
 		dp := n.dataPlane(t, reg, s.b, s.verified(t, 1))
-		dp.RouteTable = true
 		var cleared atomic.Int32
 		dp.Device.ClearConfig = func(netcfg.Owner) error { cleared.Add(1); return nil }
-		dp.Namespace.NewTUN = func(string, int) (wgtun.Device, error) { return nil, errors.New("no TUN today") }
-		dp.Device.NewRouteTable = func(*slog.Logger, routetable.Guard) (RouteEnforcer, error) { panic("not reached") }
-		if err := RunDataPlane(n.ctx, dp); err == nil {
-			t.Fatal("RunDataPlane started without a TUN")
+		dp.On.NewTUN = func(string, int) (wgtun.Device, error) { return nil, errors.New("no TUN today") }
+		dp.Device.NewRouteTable = func(*slog.Logger, routetable.Guard) (host.RouteTable, error) { panic("not reached") }
+		if err := dp.run(n.ctx); err == nil {
+			t.Fatal("it started without a TUN")
 		}
 		n.noRefusals(t)
 		if n.conn.State() != ConnectionStopped {
@@ -677,10 +662,9 @@ func TestAFailedStartUndoesWhatItOpened(t *testing.T) {
 				ifc := &failingConfigurator{}
 				n.ifc = ifc
 				dp := n.dataPlane(t, reg, s.b, s.verified(t, 1))
-				dp.RouteTable = true
 				var tunCloses, cleared atomic.Int32
-				virtual := dp.Namespace.NewTUN
-				dp.Namespace.NewTUN = func(name string, mtu int) (wgtun.Device, error) {
+				virtual := dp.On.NewTUN
+				dp.On.NewTUN = func(name string, mtu int) (wgtun.Device, error) {
 					dev, err := virtual(name, mtu)
 					return closedTUN{dev, &tunCloses}, err
 				}
@@ -689,7 +673,7 @@ func TestAFailedStartUndoesWhatItOpened(t *testing.T) {
 				if tc.enforceFails {
 					table.failing = 1
 				}
-				dp.Device.NewRouteTable = func(*slog.Logger, routetable.Guard) (RouteEnforcer, error) {
+				dp.Device.NewRouteTable = func(*slog.Logger, routetable.Guard) (host.RouteTable, error) {
 					if !tc.tableOpens {
 						return nil, errors.New("no route table today")
 					}
@@ -697,7 +681,7 @@ func TestAFailedStartUndoesWhatItOpened(t *testing.T) {
 				}
 				ifc.failing.Store(tc.applyFails)
 				var se *StartError
-				if err := RunDataPlane(n.ctx, dp); !errors.As(err, &se) || se.Step != tc.step {
+				if err := dp.run(n.ctx); !errors.As(err, &se) || se.Step != tc.step {
 					t.Fatalf("got %v, want a StartError at %s", err, tc.step)
 				}
 				if tunCloses.Load() != 1 || ifc.closes.Load() != 1 {

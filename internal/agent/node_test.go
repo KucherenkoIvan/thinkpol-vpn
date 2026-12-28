@@ -253,7 +253,7 @@ func TestARemovedServerRefusesConnect(t *testing.T) {
 		maps := make(chan []byte, 1)
 		_, reg := memoryRegistry(t)
 		done := make(chan error, 1)
-		go func() { done <- n.serverSpaces(&fakeSupervisor{}, reg).run(ctx, maps) }()
+		go func() { done <- n.serverSpaces(&fakeSupervisor{}, reg).Run(ctx, maps) }()
 		if err := n.Connect(ctx); !errors.Is(err, domain.ErrClosedOff) {
 			t.Fatalf("got %v, want ErrClosedOff", err)
 		}

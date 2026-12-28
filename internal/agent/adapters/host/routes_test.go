@@ -1,4 +1,4 @@
-package agent
+package host
 
 import (
 	"context"
@@ -7,6 +7,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
@@ -18,13 +19,9 @@ import (
 // they don't, and carried by every Enforce after.
 func TestDirectUpstreamsReachTheRouteTable(t *testing.T) {
 	table := &wantsTable{}
-	rt := newRouteTable(table, routetable.ModeTunnel)
+	rt := newRouteTable(table, domain.ModeTunnel)
 	ctx := context.Background()
-	calls := func() []routetable.Want {
-		table.mu.Lock()
-		defer table.mu.Unlock()
-		return slices.Clone(table.wants)
-	}
+	calls := func() []routetable.Want { return slices.Clone(table.wants) }
 	up := []netip.AddrPort{netip.MustParseAddrPort("203.0.113.53:53"), netip.MustParseAddrPort("[2001:db8::53]:53")}
 	want := slices.Clone(up)
 	slices.SortFunc(want, func(x, y netip.AddrPort) int { return x.Compare(y) })

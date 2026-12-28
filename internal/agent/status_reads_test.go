@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"fmt"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/host"
 	"log/slog"
 	"net/netip"
 	"os"
@@ -77,7 +78,7 @@ func (h *hostCalls) record(plat *Platform) {
 		h.add("NewConfigurator")
 		return recordedConfigurator{h: h, c: &failingConfigurator{}}, nil
 	}
-	plat.NewRouteTable = func(*slog.Logger, routetable.Guard) (RouteEnforcer, error) {
+	plat.NewRouteTable = func(*slog.Logger, routetable.Guard) (host.RouteTable, error) {
 		h.add("NewRouteTable")
 		return recordedRouteTable{h: h}, nil
 	}

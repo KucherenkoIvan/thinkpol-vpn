@@ -95,7 +95,7 @@ func ignoreUnavailable(err error) error {
 // The wait for the outcome ignores ctx, so the caller hears what happened. It is bounded by
 // a file write, one LayOut or Apply (its OS routing table change has no deadline of its
 // own; only the engine's Close ends it) or a disconnect and a connect, and the kill
-// switch's Follow (on macOS several pfctl runs of up to the firewall's timeout each).
+// switch (on macOS several pfctl runs of up to the firewall's timeout each).
 func (c *DeviceCommands) choose(ctx context.Context, pick func() (domain.Choices, error),
 	follow func(ctx context.Context, before, after domain.Settings) error, said ...any) error {
 	if err := c.Member.Asked(); err != nil {
@@ -161,7 +161,7 @@ func (c *DeviceCommands) changeMode(ctx context.Context, before, after domain.Se
 	}
 	step := c.Conn.ModeChanged()
 	if step == domain.Start {
-		_ = c.KillSwitch.Follow(ctx, true)
+		_ = c.followKillSwitch(ctx, true)
 		c.Plane.Stop() // still in the old mode
 	}
 	c.Plane.Use(after)

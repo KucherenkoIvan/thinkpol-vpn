@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"errors"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/host"
 	"log/slog"
 	"net/netip"
 	"slices"
@@ -58,7 +59,7 @@ func (h *breakHost) opt(set func(*Config)) deviceOpt {
 	prepare := o.prepare
 	o.prepare = func(c *Config, p *Platform) {
 		prepare(c, p)
-		p.NewRouteTable = func(*slog.Logger, routetable.Guard) (RouteEnforcer, error) { return &breakTable{host: h}, nil }
+		p.NewRouteTable = func(*slog.Logger, routetable.Guard) (host.RouteTable, error) { return &breakTable{host: h}, nil }
 	}
 	return o
 }
@@ -125,7 +126,7 @@ func TestAConnectedDeviceChangesItsMode(t *testing.T) {
 				host.taken()
 				a4, _ := overlay(1)
 				b4, _ := overlay(2)
-				for _, mode := range []routetable.Mode{routetable.ModeLAN, routetable.ModeTunnel} {
+				for _, mode := range []domain.Mode{domain.ModeLAN, domain.ModeTunnel} {
 					if err := b.node.SetMode(t.Context(), domain.Mode(mode)); err != nil {
 						t.Fatal(err)
 					}
@@ -133,7 +134,7 @@ func TestAConnectedDeviceChangesItsMode(t *testing.T) {
 					if st.Connection != ConnectionRunning || st.Mode != mode || st.KillSwitch.On != tc.on || !st.KillSwitch.Enforced {
 						t.Errorf("%s: status %+v", mode, st)
 					}
-					all := mode == routetable.ModeTunnel
+					all := mode == domain.ModeTunnel
 					if got := host.want().Mode == routetable.ModeLAN; got == all {
 						t.Errorf("%s: the routes are the overlay's alone: %v", mode, got)
 					}
@@ -178,7 +179,7 @@ func TestAStartThatFailsInAChangeOfScopeIsRetried(t *testing.T) {
 		if err := b.node.SetMode(t.Context(), domain.ModeTunnel); !errors.As(err, &se) || se.Step != StepTUN {
 			t.Fatalf("got %v, want a StartError at %s", err, StepTUN)
 		}
-		if st := b.node.Status(); st.Connection != ConnectionRetrying || st.Mode != routetable.ModeTunnel || !st.KillSwitch.Active {
+		if st := b.node.Status(); st.Connection != ConnectionRetrying || st.Mode != domain.ModeTunnel || !st.KillSwitch.Active {
 			t.Errorf("after the failure: %+v", st)
 		}
 		if r := host.rules(); r == nil || r.TUN != "" {
@@ -205,7 +206,7 @@ func TestAModeChosenWhileDownIsTheNextStarts(t *testing.T) {
 		if err := b.node.SetMode(t.Context(), domain.ModeLAN); err != nil {
 			t.Fatal(err)
 		}
-		if st := b.node.Status(); st.Connection != ConnectionStopped || st.Mode != routetable.ModeLAN || b.tuns.Load() != 0 || host.count() != 0 {
+		if st := b.node.Status(); st.Connection != ConnectionStopped || st.Mode != domain.ModeLAN || b.tuns.Load() != 0 || host.count() != 0 {
 			t.Errorf("chosen while disconnected: %+v, %d TUNs, %d kill switches", st, b.tuns.Load(), host.count())
 		}
 		if err := b.node.Connect(t.Context()); err != nil {
@@ -218,7 +219,7 @@ func TestAModeChosenWhileDownIsTheNextStarts(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if n.Settings().Mode != domain.ModeLAN || n.Status().Mode != routetable.ModeLAN {
+		if n.Settings().Mode != domain.ModeLAN || n.Status().Mode != domain.ModeLAN {
 			t.Errorf("after a restart: %+v", n.Status())
 		}
 

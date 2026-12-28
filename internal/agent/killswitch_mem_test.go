@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"errors"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/host"
 	"sync"
 	"time"
 
@@ -28,7 +29,7 @@ type memKillSwitches struct {
 	removals int
 }
 
-func (h *memKillSwitches) new() KillSwitch { return memKillSwitch{h} }
+func (h *memKillSwitches) new() host.Firewall { return memKillSwitch{h} }
 
 // rules is what is in place; nil: nothing.
 func (h *memKillSwitches) rules() *firewall.KillSwitchRules {

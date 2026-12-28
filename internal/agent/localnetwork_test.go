@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/host"
 	"log/slog"
 	"net/netip"
 	"slices"
@@ -49,8 +50,8 @@ func (h *lanHost) on(subnets ...string) {
 func (h *lanHost) opt() deviceOpt {
 	return deviceOpt{prepare: func(_ *Config, p *Platform) {
 		p.Subnets = func() []netip.Prefix { return *h.subnets.Load() }
-		p.NewRouteTable = func(*slog.Logger, routetable.Guard) (RouteEnforcer, error) { return h, nil }
-		p.NewKillSwitch = func() KillSwitch { return lanKillSwitch{h} }
+		p.NewRouteTable = func(*slog.Logger, routetable.Guard) (host.RouteTable, error) { return h, nil }
+		p.NewKillSwitch = func() host.Firewall { return lanKillSwitch{h} }
 	}}
 }
 
@@ -75,7 +76,7 @@ func (k lanKillSwitch) Close() error { return nil }
 func receives[T any](t *testing.T, what string, ch <-chan T, ok func(T) bool) {
 	t.Helper()
 	var last T
-	for deadline := time.After(killSwitchReapply / 2); ; {
+	for deadline := time.After(reapplyEvery / 2); ; {
 		select {
 		case last = <-ch:
 			if ok(last) {
@@ -93,9 +94,7 @@ func (h *lanHost) lets(t *testing.T, what string, entry netip.Addr, subnets ...s
 	t.Helper()
 	receives(t, what+": direct", h.direct, func(s *lists.Set) bool { return s.Equal(mustSet(t, subnets...)) })
 	allow := append(slices.Clone(subnets), netip.PrefixFrom(entry, entry.BitLen()).String())
-	for _, p := range firewall.LocalNetworkScoped {
-		allow = append(allow, p.String())
-	}
+	allow = append(allow, "224.0.0.0/24", "239.255.0.0/16", "255.255.255.255/32", "169.254.0.0/16", "fe80::/10", "ff02::/16", "ff05::/16")
 	receives(t, what+": the kill switch", h.allow, func(r firewall.KillSwitchRules) bool { return r.Allow.Equal(mustSet(t, allow...)) })
 }
 

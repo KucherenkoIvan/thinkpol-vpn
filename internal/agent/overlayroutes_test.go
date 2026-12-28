@@ -4,9 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/host"
 	"log/slog"
 	"net/netip"
-	"runtime"
 	"slices"
 	"sync"
 	"testing"
@@ -98,7 +98,7 @@ func (o *overlayAlone) opt() deviceOpt {
 		c.Defaults.Mode = new(domain.ModeLAN)
 		p.NewConfigurator = func(netcfg.Owner) (netcfg.Configurator, error) { return o.ifc, nil }
 		p.NewGuard = func() routetable.Guard { return o.stale }
-		p.NewRouteTable = func(_ *slog.Logger, g routetable.Guard) (RouteEnforcer, error) {
+		p.NewRouteTable = func(_ *slog.Logger, g routetable.Guard) (host.RouteTable, error) {
 			o.mu.Lock()
 			defer o.mu.Unlock()
 			o.given, o.opened = append(o.given, g), o.opened+1
@@ -166,7 +166,7 @@ func TestAnOverlayScopeDeviceRoutesTheOtherNodesAlone(t *testing.T) {
 		if k := st.KillSwitch; !k.On || k.Active || !k.Enforced || k.Error != "" {
 			t.Errorf("kill switch %+v, want on, not active, as meant", k)
 		}
-		if st.Mode != routetable.ModeLAN {
+		if st.Mode != domain.ModeLAN {
 			t.Errorf("mode %q", st.Mode)
 		}
 		h := st.Health()
@@ -202,64 +202,6 @@ func TestAnOverlayScopeDeviceRoutesTheOtherNodesAlone(t *testing.T) {
 	})
 }
 
-// The direct upstreams' sockets are marked (Linux) or bound (macOS) past
-// the route table, but not with the node addresses alone, which leave
-// them to the OS's routing.
-func TestUpstreamSocketsFollowTheMode(t *testing.T) {
-	lan := domain.Settings{Mode: domain.ModeLAN}
-	if (&runner{dp: DataPlane{RouteTable: true}}).upstreamControl() == nil && (runtime.GOOS == "linux" || runtime.GOOS == "darwin") {
-		t.Error("route table, all routes: the upstreams' sockets get no Control")
-	}
-	for name, r := range map[string]*runner{
-		"mode lan":       {dp: DataPlane{RouteTable: true}, settings: lan},
-		"no route table": {},
-	} {
-		if r.upstreamControl() != nil {
-			t.Errorf("%s: the upstreams' sockets get a Control", name)
-		}
-	}
-}
-
-// resolveVia is where d sends name's query: dns.Config's nil Route is
-// every name direct.
-func resolveVia(d dns.Config, name string) dns.RouteKind {
-	if d.Route == nil {
-		return dns.RouteDirect
-	}
-	return d.Route(name).Kind
-}
-
-// With the node addresses alone every name outside the space resolves
-// direct, whatever the rules say (a chain's, a blocked one): they route
-// nothing there. With all routes the rules decide.
-func TestAnOverlayScopeResolvesEveryOtherNameDirect(t *testing.T) {
-	via := netip.MustParseAddr("100.64.0.1")
-	routes := map[string]dataplane.NameRoute{
-		"chain.example": {Kind: dataplane.ResolveTunnel, Via: via},
-		"block.example": {Kind: dataplane.ResolveBlock},
-	}
-	c := dataplane.ResolverConfig{Zones: []string{"space.internal"},
-		Route:     func(name string) dataplane.NameRoute { return routes[name] },
-		RouteAddr: func(netip.Addr) dataplane.NameRoute { return dataplane.NameRoute{Kind: dataplane.ResolveBlock} },
-	}
-	all := dnsResolver{mode: routetable.ModeTunnel}.config(c)
-	if resolveVia(all, "chain.example") != dns.RouteTunnel || resolveVia(all, "block.example") != dns.RouteBlock {
-		t.Fatal("all routes: the rules' routes don't reach the resolver")
-	}
-	d := dnsResolver{mode: routetable.ModeLAN}.config(c)
-	for _, name := range []string{"chain.example", "block.example", "other.example"} {
-		if got := resolveVia(d, name); got != dns.RouteDirect {
-			t.Errorf("mode lan: %s resolves %v, want direct", name, got)
-		}
-	}
-	if d.RouteAddr != nil && d.RouteAddr(netip.MustParseAddr("192.0.2.1")).Kind != dns.RouteDirect {
-		t.Error("mode lan: an address's reverse name isn't direct")
-	}
-	if !slices.Equal(d.Zones, []string{"space.internal"}) {
-		t.Errorf("mode lan: zones %q, want the space's names still answered", d.Zones)
-	}
-}
-
 // With the node addresses alone neither the exits nor the split tunnel
 // route anything: none of their problems is the device's. With all
 // routes they are.
@@ -267,14 +209,14 @@ func TestAnOverlayScopeRaisesNoProblemOfTheRules(t *testing.T) {
 	st := Status{Connection: ConnectionRunning, DataPlane: &dataplane.Status{},
 		SplitTunnel: "off", SplitTunnelUnavailable: true, RulesIncomplete: true, DefaultExitNodeUnanswered: true}
 	rulesProblems := []Problem{ProblemExitNodeNoHandshake, ProblemSplitTunnelUnavailable, ProblemSplitTunnelNotEnforced, ProblemSplitTunnelIncomplete}
-	st.Mode = routetable.ModeTunnel
+	st.Mode = domain.ModeTunnel
 	h := st.Health()
 	for _, p := range rulesProblems {
 		if !slices.Contains(h.Problems, p) {
 			t.Errorf("all routes: %+v, want %s", h, p)
 		}
 	}
-	st.Mode = routetable.ModeLAN
+	st.Mode = domain.ModeLAN
 	h = st.Health()
 	for _, p := range rulesProblems {
 		if slices.Contains(h.Problems, p) {
@@ -311,7 +253,7 @@ func TestAnOverlayScopeDevicePublishesTheSpacesResolverAlone(t *testing.T) {
 		if err := b.node.Connect(context.Background()); err != nil {
 			t.Fatalf("Connect with the resolver not published yet: %v", err)
 		}
-		if st := b.tunnel(t, ConnectionRunning); st.DNSUnprotected || !slices.Contains(st.Health().Problems, ProblemSpaceNames) {
+		if st := b.tunnel(t, ConnectionRunning); st.Names.Unprotected || !slices.Contains(st.Health().Problems, ProblemSpaceNames) {
 			t.Errorf("not published yet: status %+v, health %+v", st, st.Health())
 		}
 		soon(t, func() bool { n, _ := sys.counts(); return n == 1 })
@@ -327,13 +269,13 @@ func TestAnOverlayScopeDevicePublishesTheSpacesResolverAlone(t *testing.T) {
 			fmt.Errorf("%w: reading the primary service's DNS servers failed", dns.ErrUpstreamsStale))
 		sys.mu.Unlock()
 		st := b.node.Status()
-		if st.SpaceNamesUnresolved {
+		if st.Names.SpaceUnresolved {
 			t.Errorf("published, yet %+v", st.Health())
 		}
-		if st.DNSUnprotected || st.DNSCauses != nil || slices.Contains(st.Health().Problems, ProblemDNSUnprotected) {
-			t.Errorf("another VPN's resolver: status unprotected %v, causes %q, health %+v", st.DNSUnprotected, st.DNSCauses, st.Health())
+		if st.Names.Unprotected || st.Names.Causes != nil || slices.Contains(st.Health().Problems, ProblemDNSUnprotected) {
+			t.Errorf("another VPN's resolver: status unprotected %v, causes %q, health %+v", st.Names.Unprotected, st.Names.Causes, st.Health())
 		}
-		if !st.DNSUpstreamsStale {
+		if !st.Names.UpstreamsStale {
 			t.Errorf("stale upstreams not told: %+v", st)
 		}
 		if err := b.node.Connect(context.Background()); err != nil {
@@ -352,7 +294,7 @@ func TestAnOverlayScopeDevicePublishesTheSpacesResolverAlone(t *testing.T) {
 		if got.Supplemental {
 			t.Errorf("with all the routes the system was given %+v", got)
 		}
-		if !b.node.Status().DNSUnprotected {
+		if !b.node.Status().Names.Unprotected {
 			t.Error("another VPN's resolver takes every name, and the status doesn't say so")
 		}
 	})
