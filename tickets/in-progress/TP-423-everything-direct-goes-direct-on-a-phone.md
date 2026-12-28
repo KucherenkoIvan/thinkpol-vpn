@@ -8,8 +8,8 @@ repo: thinkpol-vpn
 size: M
 depends_on: [TP-414]
 refs: [R2, R3, docs/design/routing.md#routing-rules-and-dns]
-owner: ""
-branch: ""
+owner: agent-direct
+branch: tp-423-direct
 ---
 
 ## Goal
@@ -29,3 +29,4 @@ In the emulator, with a list of thousands of ranges: a destination that isn't am
 
 ## Log
 - 2026-12-28 created in backlog
+- 2026-12-28 backlog → in-progress — owner: agent-direct, branch: tp-423-direct
