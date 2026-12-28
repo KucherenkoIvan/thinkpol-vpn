@@ -618,13 +618,8 @@ func (n *Node) handle(l *link, b *[]byte) {
 		n.counters.controlReceived.Add(1)
 		l.onFrame(now, f, probeSeq, 0)
 		if closeNotice(f) {
-			why := "the far end closed it"
-			if goodbye(f) && !l.dialed {
-				why = "the far end suspended it"
-				l.leaving.Store(true)
-			}
+			l.farEndCloses(goodbye(f))
 			putBuf(b)
-			l.close(why, nil)
 			return
 		}
 		n.heardVersion(l, f)
@@ -674,6 +669,15 @@ func (n *Node) handle(l *link, b *[]byte) {
 	if l.nb.place {
 		l.close("a machine that may only ask to join sent something else", nil)
 	}
+}
+
+func (l *link) farEndCloses(goodbye bool) {
+	why := "the far end closed it"
+	if goodbye && !l.dialed {
+		why = "the far end suspended it"
+		l.leaving.Store(true)
+	}
+	l.close(why, nil)
 }
 
 func (n *Node) deliver(src, via NodeID, b *[]byte) {

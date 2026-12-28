@@ -45,7 +45,7 @@ func TestAQuietDeviceHasNoLink(t *testing.T) {
 				t.Parallel()
 				c := startTwoEntries(t, spec)
 				if transport == "udp" {
-					configure(t, c.dev, `{"defaults": {"suspend_idle_links": true}}`)
+					configure(t, c.dev, `{"suspend_idle_links": true}`)
 				}
 				c.startDevice(t)
 				c.movesTo(t, 0, returnTime) // the second's link may have been up first
