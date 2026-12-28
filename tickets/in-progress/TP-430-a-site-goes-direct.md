@@ -8,8 +8,8 @@ repo: thinkpol-vpn
 size: S
 depends_on: [TP-041, TP-428]
 refs: [docs/design/desktop-client.md#the-desktop-app]
-owner: ""
-branch: ""
+owner: agent-direct-sites
+branch: tp-430-direct-sites
 ---
 
 ## Goal
@@ -30,3 +30,4 @@ On the page a site is made direct, sent through a server and taken away again; a
 
 ## Log
 - 2026-12-28 created in backlog
+- 2026-12-28 backlog → in-progress — owner: agent-direct-sites, branch: tp-430-direct-sites
