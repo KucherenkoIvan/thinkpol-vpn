@@ -78,7 +78,7 @@ func (t *routeTable) wantOf(w dataplane.RouteTableWant) routetable.Want {
 	}
 	return routetable.Want{
 		TUN: w.TUN, Overlay: w.Overlay, Direct: w.Direct, Bypass: w.Bypass, IPv6: w.IPv6,
-		Upstreams: t.upstreams, Users: t.users, Learned: t.learned,
+		Upstreams: t.upstreams, Users: t.users, Learned: t.learned, ListArrived: w.ListArrived,
 	}
 }
 
@@ -164,6 +164,7 @@ func (t *routeTable) Close() error {
 // they send to an exit node or block would only fail.
 type dnsResolver struct {
 	s      *dns.Server
+	at     netip.Addr // Overlay.Resolver
 	listen netip.Addr
 	mode   domain.Mode
 }
@@ -176,6 +177,9 @@ func (r dnsResolver) config(c dataplane.ResolverConfig) dns.Config {
 		c.Route, c.RouteAddr = nil, nil // nil: direct
 	}
 	d := dnsConfig(c)
+	if r.at.IsValid() && len(d.Listen) > 0 {
+		d.Listen = []netip.Addr{r.at}
+	}
 	if r.listen.IsValid() && len(d.Listen) > 0 {
 		d.Listen = []netip.Addr{r.listen}
 		d.Clients = []netip.Prefix{netip.PrefixFrom(r.listen, r.listen.BitLen())}
