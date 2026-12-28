@@ -283,6 +283,8 @@ type link struct {
 	timer  *time.Timer
 	armed  int64  // the deadline the timer is set for
 	probed uint64 // probes sent: the latest one's token
+	// measured, for a refresh, is closed with the next reply, or with the link.
+	measured chan struct{}
 
 	pmu    sync.Mutex
 	probes map[uint64]int64 // token → when sent
@@ -432,6 +434,7 @@ func (l *link) close(why string, err error) {
 		if l.timer != nil {
 			l.timer.Stop()
 		}
+		l.measuredLocked()
 		l.lmu.Unlock()
 		_ = l.tl.Close()
 		l.nb.remove(l)

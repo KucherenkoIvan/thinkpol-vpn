@@ -41,6 +41,7 @@ const (
 	LocalService_WatchStatus_FullMethodName          = "/thinkpol.localapi.v1.LocalService/WatchStatus"
 	LocalService_Connect_FullMethodName              = "/thinkpol.localapi.v1.LocalService/Connect"
 	LocalService_Disconnect_FullMethodName           = "/thinkpol.localapi.v1.LocalService/Disconnect"
+	LocalService_Refresh_FullMethodName              = "/thinkpol.localapi.v1.LocalService/Refresh"
 	LocalService_ActivateSpace_FullMethodName        = "/thinkpol.localapi.v1.LocalService/ActivateSpace"
 	LocalService_SetSplitTunnel_FullMethodName       = "/thinkpol.localapi.v1.LocalService/SetSplitTunnel"
 	LocalService_SetConnectOnBoot_FullMethodName     = "/thinkpol.localapi.v1.LocalService/SetConnectOnBoot"
@@ -84,6 +85,13 @@ type LocalServiceClient interface {
 	// Disconnect takes a device's data plane down and returns once it is
 	// down; the device goes on following its space's maps.
 	Disconnect(ctx context.Context, in *DisconnectRequest, opts ...grpc.CallOption) (*DisconnectResponse, error)
+	// Refresh asks how the device's links are now: one that is up is measured, one that
+	// failed is dialed without its wait, and one at rest is woken, where this end dials it.
+	// It returns once each has answered or failed, after 10 s at the latest. A call while one
+	// is under way, or within 2 s of its end, asks nothing new. A device that is disconnected
+	// or in no space does nothing. FAILED_PRECONDITION "closed_off" on a node that runs closed
+	// off.
+	Refresh(ctx context.Context, in *RefreshRequest, opts ...grpc.CallOption) (*RefreshResponse, error)
 	// ActivateSpace has a device run another space of Status.spaces in place of the active
 	// one, or of none. It returns once the active one has stopped; the service then goes on
 	// from the other's files, so the API is gone for a moment. It is over once Status.space_id
@@ -298,6 +306,16 @@ func (c *localServiceClient) Disconnect(ctx context.Context, in *DisconnectReque
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(DisconnectResponse)
 	err := c.cc.Invoke(ctx, LocalService_Disconnect_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *localServiceClient) Refresh(ctx context.Context, in *RefreshRequest, opts ...grpc.CallOption) (*RefreshResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RefreshResponse)
+	err := c.cc.Invoke(ctx, LocalService_Refresh_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -561,6 +579,13 @@ type LocalServiceServer interface {
 	// Disconnect takes a device's data plane down and returns once it is
 	// down; the device goes on following its space's maps.
 	Disconnect(context.Context, *DisconnectRequest) (*DisconnectResponse, error)
+	// Refresh asks how the device's links are now: one that is up is measured, one that
+	// failed is dialed without its wait, and one at rest is woken, where this end dials it.
+	// It returns once each has answered or failed, after 10 s at the latest. A call while one
+	// is under way, or within 2 s of its end, asks nothing new. A device that is disconnected
+	// or in no space does nothing. FAILED_PRECONDITION "closed_off" on a node that runs closed
+	// off.
+	Refresh(context.Context, *RefreshRequest) (*RefreshResponse, error)
 	// ActivateSpace has a device run another space of Status.spaces in place of the active
 	// one, or of none. It returns once the active one has stopped; the service then goes on
 	// from the other's files, so the API is gone for a moment. It is over once Status.space_id
@@ -744,6 +769,9 @@ func (UnimplementedLocalServiceServer) Connect(context.Context, *ConnectRequest)
 func (UnimplementedLocalServiceServer) Disconnect(context.Context, *DisconnectRequest) (*DisconnectResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method Disconnect not implemented")
 }
+func (UnimplementedLocalServiceServer) Refresh(context.Context, *RefreshRequest) (*RefreshResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method Refresh not implemented")
+}
 func (UnimplementedLocalServiceServer) ActivateSpace(context.Context, *ActivateSpaceRequest) (*ActivateSpaceResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ActivateSpace not implemented")
 }
@@ -889,6 +917,24 @@ func _LocalService_Disconnect_Handler(srv interface{}, ctx context.Context, dec 
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(LocalServiceServer).Disconnect(ctx, req.(*DisconnectRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _LocalService_Refresh_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RefreshRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(LocalServiceServer).Refresh(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: LocalService_Refresh_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(LocalServiceServer).Refresh(ctx, req.(*RefreshRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -1268,6 +1314,10 @@ var LocalService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "Disconnect",
 			Handler:    _LocalService_Disconnect_Handler,
+		},
+		{
+			MethodName: "Refresh",
+			Handler:    _LocalService_Refresh_Handler,
 		},
 		{
 			MethodName: "ActivateSpace",

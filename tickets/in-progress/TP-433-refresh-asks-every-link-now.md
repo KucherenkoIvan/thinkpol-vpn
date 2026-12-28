@@ -8,8 +8,8 @@ repo: thinkpol-vpn
 size: S
 depends_on: [TP-429, TP-432]
 refs: [docs/design/path-liveness.md#idle-and-double-failure, docs/design/desktop-client.md#the-desktop-app]
-owner: ""
-branch: ""
+owner: agent-tp-433
+branch: tp-433-refresh
 ---
 
 ## Goal
@@ -30,3 +30,4 @@ In the lab, a refresh gives a new delay for a link busy both ways and for one at
 
 ## Log
 - 2026-12-28 created in backlog
+- 2026-12-28 backlog → in-progress — owner: agent-tp-433, branch: tp-433-refresh, on top of TP-432, which is in review

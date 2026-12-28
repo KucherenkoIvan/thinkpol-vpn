@@ -360,6 +360,19 @@
 // ([NeighborStatus].Suspended) until a dial fails. The accepting end can't open the link,
 // so nothing reaches the machine until it speaks.
 //
+// # A refresh
+//
+// [Node.Refresh] asks how every link is now, for a member who looks. A link that is up sends
+// one probe, as a frame like any other: the link isn't suspect before the answer is late.
+// The reply's own round trip is shown until the next one, not the smoothed one. A dialed
+// neighbor without a link is dialed at once, whatever its wait or its
+// [Options.RedialInterval], at its first endpoint, or in a row of refreshes at the one after
+// the last; if that fails, the waits go on as after any other dial. A dial under way will
+// do. A suspended link wakes as for a packet, at the endpoint that carried last. What a dial
+// asks through the tunnel waits in the [Bind] for a server's link, as any packet does. The
+// refresh is over when each has answered, closed or failed, after 10 s at the latest; until
+// 2 s later another one sends nothing.
+//
 // # Another network
 //
 // [Node.Moved] says that the machine changed networks. What it dialed is closed and dialed

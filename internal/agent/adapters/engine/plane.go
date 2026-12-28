@@ -510,9 +510,20 @@ func (r *Plane) Rest(resting bool) <-chan struct{} {
 	if r.engine != nil {
 		return r.engine.Rest(resting)
 	}
+	return nothing()
+}
+
+func nothing() <-chan struct{} {
 	none := make(chan struct{})
 	close(none)
 	return none
+}
+
+func (r *Plane) Refresh() <-chan struct{} {
+	if r.engine != nil {
+		return r.engine.Refresh()
+	}
+	return nothing()
 }
 
 // Moved while there is no engine says nothing: the next one's links are dialed anew anyway.

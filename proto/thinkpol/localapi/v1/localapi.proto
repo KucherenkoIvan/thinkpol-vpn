@@ -39,6 +39,13 @@ service LocalService {
   // Disconnect takes a device's data plane down and returns once it is
   // down; the device goes on following its space's maps.
   rpc Disconnect(DisconnectRequest) returns (DisconnectResponse);
+  // Refresh asks how the device's links are now: one that is up is measured, one that
+  // failed is dialed without its wait, and one at rest is woken, where this end dials it.
+  // It returns once each has answered or failed, after 10 s at the latest. A call while one
+  // is under way, or within 2 s of its end, asks nothing new. A device that is disconnected
+  // or in no space does nothing. FAILED_PRECONDITION "closed_off" on a node that runs closed
+  // off.
+  rpc Refresh(RefreshRequest) returns (RefreshResponse);
   // ActivateSpace has a device run another space of Status.spaces in place of the active
   // one, or of none. It returns once the active one has stopped; the service then goes on
   // from the other's files, so the API is gone for a moment. It is over once Status.space_id
@@ -339,6 +346,12 @@ message ConnectResponse {
 message DisconnectRequest {}
 
 message DisconnectResponse {
+  Status status = 1;
+}
+
+message RefreshRequest {}
+
+message RefreshResponse {
   Status status = 1;
 }
 

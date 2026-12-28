@@ -268,6 +268,7 @@ func (on) LayOut() error                                              { return n
 func (on) SendDirect([]netip.Prefix)                                  {}
 func (on) Rest(bool) <-chan struct{}                                  { return nil }
 func (on) Moved(bool)                                                 {}
+func (on) Refresh() <-chan struct{}                                   { return nil }
 func (on) Entries() ([]netip.AddrPort, bool)                          { return nil, true }
 func (on) Names() ports.Names                                         { return ports.Names{} }
 func (on) Hold(context.Context, domain.MayLeave, bool) error          { return nil }

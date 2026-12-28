@@ -48,6 +48,7 @@ var methodAccess = map[string]Access{
 	localapiv1.LocalService_ActivateSpace_FullMethodName:        AccessControl,
 	localapiv1.LocalService_Connect_FullMethodName:              AccessControl,
 	localapiv1.LocalService_Disconnect_FullMethodName:           AccessControl,
+	localapiv1.LocalService_Refresh_FullMethodName:              AccessControl,
 	localapiv1.LocalService_SetSplitTunnel_FullMethodName:       AccessControl,
 	localapiv1.LocalService_SetConnectOnBoot_FullMethodName:     AccessControl,
 	localapiv1.LocalService_SetKillSwitch_FullMethodName:        AccessControl,

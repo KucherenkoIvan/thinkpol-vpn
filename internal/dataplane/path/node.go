@@ -254,6 +254,7 @@ type Node struct {
 	loops  atomic.Pointer[map[NodeID]*dialLoop]
 	linked chan struct{} // there is a new link
 	resting
+	refreshing
 	behind atomic.Int64 // how far the monotonic clock is behind the wall clock
 	asleep atomic.Int64 // how long the machine slept, together
 	// tryPreferred is for the next Update.

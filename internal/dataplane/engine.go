@@ -682,6 +682,9 @@ func (e *Engine) Rest(rests bool) <-chan struct{} { return e.node.Rest(rests) }
 // Moved is path.Node.Moved.
 func (e *Engine) Moved(online bool) { e.node.Moved(online) }
 
+// Refresh is path.Node.Refresh.
+func (e *Engine) Refresh() <-chan struct{} { return e.node.Refresh() }
+
 func (e *Engine) Close() error {
 	e.cancel()
 	if e.interfaceWatched != nil {

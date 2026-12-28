@@ -149,7 +149,12 @@ func (l *link) onFrame(now int64, f []byte, off int, probeSent int64) {
 	l.lmu.Lock()
 	lv := &l.lv
 	if probeSent != 0 {
-		l.rtt.Store(lv.Probed(now, probeSent))
+		rtt := lv.Probed(now, probeSent)
+		if l.measured != nil { // asked for: how it is now, not smoothed
+			rtt = max(now-probeSent, 1)
+		}
+		l.rtt.Store(rtt)
+		l.measuredLocked()
 		l.pace.probedLocked(now-probeSent, now)
 	}
 	seq, ack := binary.BigEndian.Uint32(f[off:]), binary.BigEndian.Uint32(f[off+4:])
