@@ -22,6 +22,7 @@ type session struct {
 	// wired is nil where there is nothing to wire.
 	wired     *wiring
 	control   *ipc.Conn
+	gate      *ipc.Conn // the last that the worker was connected to
 	log       *slog.Logger
 	ready     chan error // the worker's Ready
 	gone      chan error // anything on the control socket after Ready
@@ -147,8 +148,7 @@ func (sn *session) sendInitial() error {
 		what string
 		send func() error
 	}{
-		{"listeners", sn.sendListeners},
-		{"sockets to the gate", sn.connectGate},
+		{"listeners and sockets to the gate", sn.connectGate}, // without a gate, once one starts
 		{"blob seeds", sn.sendSeeds},
 		{"what it kept", sn.sendKept},
 		{"config", sn.sendConfig},
@@ -199,11 +199,15 @@ func (sn *session) sendListeners() error {
 	return sn.control.SendTimeout(m, sn.sup.opts.StopTimeout)
 }
 
-// connectGate comes after the listeners: what the gate hands over names one.
-func (sn *session) connectGate() error {
-	return sn.sup.gate.connect(transport.SpaceID(sn.w.space), func(m ipc.Message) error {
+// connectGate tells the listeners first: what the gate hands over names one.
+func (sn *session) connectGate() (err error) {
+	sn.gate, err = sn.sup.gate.connect(transport.SpaceID(sn.w.space), sn.gate, func(m ipc.Message) error {
+		if err := sn.sendListeners(); err != nil {
+			return err
+		}
 		return sn.control.SendTimeout(m, sn.sup.opts.StopTimeout)
 	})
+	return err
 }
 
 // sendSeeds sends each seed the process hasn't had; nothing of them is kept here.

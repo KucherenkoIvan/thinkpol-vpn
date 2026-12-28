@@ -38,6 +38,9 @@ const (
 	envReality  = "SUPERVISOR_TEST_REALITY" // set: the worker serves reality behind the shared listener
 	realityPort = 7444
 	realityName = "www.example.net"
+	// fromTheGate starts a worker's line of what the gate sent it: until the gate has a
+	// worker, which may be a moment after it is ready, it closes the space's connections.
+	fromTheGate = "shared "
 )
 
 // realityServe is a worker's data plane reduced to its reality listeners
@@ -52,6 +55,9 @@ func realityServe(ctx context.Context, s worker.Session) error {
 		return err
 	}
 	serving := map[uint32]bool{}
+	// Its listeners open once the first config gave the peers, as the real worker's do: an
+	// open one takes later peers a moment after they are set.
+	var listeners <-chan []worker.SharedListener
 	for {
 		select {
 		case <-ctx.Done():
@@ -62,8 +68,9 @@ func realityServe(ctx context.Context, s worker.Session) error {
 				return err
 			}
 			peers.Set(c.Inbound)
+			listeners = s.Listeners
 			say("config links=%d", len(c.Inbound))
-		case ls := <-s.Listeners:
+		case ls := <-listeners:
 			for _, l := range ls {
 				if serving[l.ID] || !l.Stream || l.Transport != reality.Name {
 					continue
@@ -334,7 +341,7 @@ func TestRealitySpacesShareAListener(t *testing.T) {
 	waitReady(t, s, spA.ID, spB.ID)
 	for _, sp := range []sharedSpace{spA, spB} {
 		supervisor.Await(t, 10*time.Second, "the worker serving the listener", func() error {
-			if !hasLine(s, sp.ID, "listeners 1") || !hasLine(s, sp.ID, "config links=") {
+			if !hasLine(s, sp.ID, "listeners 1") || !hasLine(s, sp.ID, "config links=") || !hasLine(s, sp.ID, fromTheGate) {
 				return fmt.Errorf("output %q", s.Output(sp.ID))
 			}
 			return nil
@@ -357,7 +364,7 @@ func TestRealitySpacesShareAListener(t *testing.T) {
 		for _, d := range sp.Dialers {
 			l, err := dial(public, d)
 			if err != nil {
-				t.Fatalf("dialer %s of space %s: %v; output %q", d.Node, sp.ID, err, s.Output(sp.ID))
+				t.Fatalf("dialer %s of space %s: %v; counters %+v, output %q", d.Node, sp.ID, err, sharedOf(s, sp.ID), s.Output(sp.ID))
 			}
 			links[d.Node] = l
 			if err := l.WritePacket([]byte("hello from " + d.Node.String())); err != nil {

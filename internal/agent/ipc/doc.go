@@ -27,8 +27,8 @@
 //	supervisor → worker  Init    (JSON Init) once, first, with the protocol version
 //	supervisor → worker  Config  (JSON, or a sealed memfd for a large one) after Init and on change
 //	worker → supervisor  Ready   (empty) once sandboxed: the worker serves from now on
-//	supervisor → worker  Listeners (JSON []Listener) after Ready and whenever the shared listeners change
-//	supervisor → worker  Gate    (the worker's ends of its two sockets to the gate) after the first Listeners and for each new gate
+//	supervisor → worker  Listeners (JSON []Listener) before each Gate, and whenever the shared listeners change
+//	supervisor → worker  Gate    (the worker's ends of its two sockets to the gate) for each gate, one that runs after Ready included
 //	supervisor → worker  Blob    (a sealed memfd attached) each of the space's blob seeds, once per worker, before the Config that names it
 //	supervisor → worker  Program (JSON Program; a connection to it while it runs) after Ready and whenever a transport's program starts or ends
 //	supervisor → worker  Report  (empty) when the node's status is read; one at a time
