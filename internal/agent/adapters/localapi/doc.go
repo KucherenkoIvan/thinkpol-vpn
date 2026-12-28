@@ -30,8 +30,8 @@
 //   - Diagnose: a snapshot of what the node changed on the host and what
 //     the host shows of it (below).
 //   - HandInMap and WatchServers, for the admin app.
-//   - Join, WatchJoin and StopJoin, for a machine in no space (internal/agent's
-//     doc.go, "Joining a space").
+//   - Join, WatchJoin and StopJoin, for a machine in no space, and Leave, for one in
+//     a space (internal/agent's doc.go, "Joining a space" and "Leaving it").
 //
 // Connect and Disconnect bring a device's data plane up and down while the
 // service keeps running and keeps following its space's maps
@@ -45,7 +45,7 @@
 // in the same boot comes back as the last Connect or Disconnect left it
 // ([agent.ConnectRecord]). A server
 // serves its spaces whenever it runs: it reports its workers and public
-// listeners and refuses Connect, Disconnect, Quit, SetSplitTunnel,
+// listeners and refuses Connect, Disconnect, Quit, Leave, SetSplitTunnel,
 // SetMode, SetExit, SetAddressRules, SetTransports, SetConnectOnBoot,
 // SetKillSwitch and SetAllowLocalNetwork.
 //
@@ -76,8 +76,10 @@
 // node's own is no refusal, so a caller may repeat itself.
 //
 // WatchServers streams what each server named says of itself
-// ([agent.Node.WatchServers]): the map it runs, and the sealed requests of the
-// machines that wait there to join. It lasts until the caller goes. A server that
+// ([agent.Node.WatchServers]): the map it runs, the sealed requests of the
+// machines that wait there to join, and its telemetry records, sealed to the key in the
+// map (package telemetry); with now set, also one with figures every 10 s. A new call
+// gets every record a server still holds. It lasts until the caller goes. A server that
 // can't be reached, or a device that is disconnected, is no error: the news comes
 // when it can. More than two callers on one device take a server's two questions
 // from each other (package blobs, "A server's news").
@@ -115,7 +117,7 @@
 // LOCAL_PEERCRED on macOS), against the call's level ([Policy]): root and
 // the service's own user may do everything; members of the group see the
 // status and the spaces, control the node (Connect, Disconnect, Quit), join a space where
-// the machine is in none (Join, WatchJoin, StopJoin), set the member's toggles
+// the machine is in none (Join, WatchJoin, StopJoin), leave it, set the member's toggles
 // (SetSplitTunnel, SetMode, SetExit, SetAddressRules, SetTransports,
 // SetConnectOnBoot, SetKillSwitch, SetAllowLocalNetwork), hand in a map,
 // watch servers and take the diagnostics without their host parts; the

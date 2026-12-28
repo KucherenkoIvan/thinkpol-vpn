@@ -22,6 +22,12 @@ type JoinRepository interface {
 	MakeNode(j *domain.Joining, node netmap.NodeID, m *netmap.Map) error
 }
 
+// SpaceRepository is what makes the machine a node.
+type SpaceRepository interface {
+	// Leave makes it none, wholly or, with an error, not at all.
+	Leave() error
+}
+
 // JoinNews is either how a dial to the server went or, not nil, its answer.
 type JoinNews struct {
 	Refused bool

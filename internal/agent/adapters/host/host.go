@@ -114,10 +114,10 @@ func (m Machine) Serve() {
 	m.restore()
 }
 
-func (m Machine) Leave() (left []string) {
+func (m Machine) Clean() (left []string) {
 	for _, p := range m.Clear() {
 		if p.Err != nil {
-			m.Log.Error("quitting: still on the host, so the service runs on", "what", p.What, "err", p.Err)
+			m.Log.Error("quitting or leaving: still on the host, so the service runs on", "what", p.What, "err", p.Err)
 			left = append(left, p.name)
 		}
 	}

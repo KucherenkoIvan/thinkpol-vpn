@@ -34,6 +34,7 @@ commands:
   diag                     print a JSON snapshot of what the node changed on the host (root's names entry and other public addresses)
   disconnect               disconnect this device: take its data plane down (the service keeps running)
   keygen                   make nodes' keys, for a map built by hand
+  leave                    take this machine out of its space, after asking: the kill switch goes off, and its keys, the map and your choices are removed; the service goes on and waits for thinkpol join. The admin isn't told
   mode                     show or set what goes through the space: the internet too (tunnel), or only what goes to its nodes (lan)
   logs                     print the running node's in-memory log (root only)
   quit                     turn the kill switch off, disconnect this device and end the service, with traffic going direct; it stays down until thinkpol start or the machine's restart
@@ -62,6 +63,7 @@ Signals. `up` owns SIGINT and SIGTERM: the go-kernel app shuts down gracefully, 
 | `connect` | `Connect` | root, group | status block | no |
 | `disconnect` | `Disconnect` | root, group | status block | no |
 | `quit` | `Quit` | root, group | one line | no |
+| `leave` | `Leave` | root, group | a question, one line | no |
 | `start` | the service manager | root, group | `ok` | no |
 | `spaces` | `ListSpaces` | root, group | one id per line | no |
 | `split-tunnel` | `SetSplitTunnel` | root, group | status block | no |
@@ -769,6 +771,7 @@ Limits: 32 connections and 16 calls per connection. All watchers share one statu
 | `Connect` | unary | control | `{}` | `{ status: Status }` once up and the kill switch follows | `closed_off`, `not_running`, `dns_not_protected`, `start_failed` |
 | `Disconnect` | unary | control | `{}` | `{ status: Status }` once down and the kill switch follows | `closed_off`, `not_running` |
 | `Quit` | unary | control | `{}` | `{}` once traffic goes direct, just before the service ends | `closed_off`, `not_running`, `kill_switch_not_enforced` (`remove_failed`), `host_not_restored` |
+| `Leave` | unary | control | `{}` | `{}` once traffic goes direct and the machine is in no space; the service goes on, its API gone for a moment | `Quit`'s, `no_space`, `files_elsewhere` |
 | `ListSpaces` | unary | control | `{}` | `{ spaces: [ { id, active } ] }` (always one, active) | — |
 | `SetSplitTunnel` | unary | control | `{ split_tunnel: string }` | `{ status: Status }` once the data plane and the kill switch follow | `unknown_split_tunnel`, `split_tunnel_unavailable` (stored anyway), `split_tunnel_not_enforced` (stored, the router keeps the one it had until a retry lays it out), `split_tunnel_incomplete` (stored and in place, the rest of its layout retried), `not_running` (stored for the next start), `closed_off` |
 | `TailLogs` | server stream | admin | `{ lines: uint32 (0: 100), follow: bool }` | stream of `{ lines: [string], missed: uint64 }` | — |
@@ -785,6 +788,7 @@ Refusals are domain errors, which go-kernel's grpckit sends: the code is the gRP
 | `permission_denied` | PermissionDenied | permission denied: only root may do that |
 | `closed_off` | FailedPrecondition | this node runs closed off (isolation in config.json): it serves its spaces whenever it runs |
 | `not_running` | Unavailable | the node is not running |
+| `files_elsewhere` | FailedPrecondition | this service was started with -map or -no-config, so it can't go on without its space: stop it and remove its files by hand |
 | `split_tunnel_unavailable` | FailedPrecondition | this space can't build that split tunnel (no chain, or no domestic list): it is kept, and enforced failing closed |
 | `split_tunnel_not_enforced` | FailedPrecondition | the choice is stored, but laying it out failed before the router took it: the router keeps the split tunnel it had until a retry succeeds (see the status) |
 | `split_tunnel_incomplete` | FailedPrecondition | the choice is stored and in place, but laying out the rest of it (an exit node's device or the OS routing table) failed: retrying (see the status) |

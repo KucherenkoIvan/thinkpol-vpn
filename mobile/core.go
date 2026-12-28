@@ -83,8 +83,9 @@ var processLogs = sync.OnceValues(func() (agent.Logs, error) {
 
 func (c *Core) socket() string { return filepath.Join(c.dir, "api", "api.sock") }
 
-// Run runs the node, first joining a space if there is none yet, until Stop (nil), a member's
-// Quit (nil) or a failure. The process then ends, and a holder that is there starts another.
+// Run runs the node, and joins a space when there is none yet or the member left it, until
+// Stop (nil), a member's Quit (nil) or a failure. The process then ends, and a holder that is
+// there starts another.
 func (c *Core) Run() error {
 	defer func() { _ = c.api.Close() }()
 	if err := c.run(); err != nil && !errors.Is(err, agent.ErrQuit) {
@@ -95,30 +96,40 @@ func (c *Core) Run() error {
 }
 
 func (c *Core) run() error {
-	cfg, err := c.config()
-	if err != nil {
-		return err
-	}
-	run := localapi.Run{Config: cfg, Logs: c.logs, Trace: &agent.CrashTrace{}, Version: c.version}
-	if agent.OutsideSpace(cfg) {
-		c.joining.Store(true)
-		if err := c.holder.TakeDown(); err != nil {
-			return err
-		}
-		if err := run.Newcomer(c.ctx, c.platform()); !errors.Is(err, agent.ErrJoined) {
-			return agent.CleanStop(err)
-		}
-		c.joining.Store(false)
+	run := localapi.Run{Logs: c.logs, Trace: &agent.CrashTrace{}, Version: c.version}
+	for {
+		var err error
 		if run.Config, err = c.config(); err != nil {
 			return err
 		}
+		if agent.OutsideSpace(run.Config) {
+			err = c.runNewcomer(run)
+		} else {
+			err = c.runNode(run)
+		}
+		if !errors.Is(err, agent.ErrJoined) && !errors.Is(err, agent.ErrLeft) {
+			return agent.CleanStop(err)
+		}
 	}
+}
+
+func (c *Core) runNewcomer(run localapi.Run) error {
+	c.joining.Store(true)
+	defer c.joining.Store(false)
+	if err := c.holder.TakeDown(); err != nil {
+		return err
+	}
+	return run.Newcomer(c.ctx, c.platform())
+}
+
+func (c *Core) runNode(run localapi.Run) error {
 	node, err := agent.Prepare(run.Config, c.logs, c.platform())
 	if err != nil {
 		return err
 	}
 	c.node.Store(node)
-	return agent.CleanStop(run.Node(c.ctx, node, nil))
+	defer c.node.Store(nil)
+	return run.Node(c.ctx, node, nil)
 }
 
 func (c *Core) config() (agent.Config, error) {

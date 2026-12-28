@@ -94,6 +94,9 @@ func Prepare(cfg Config, logs Logs, plat Platform) (*Node, error) {
 	if keepsConnect(cfg) {
 		n.Record = plat.ConnectRecord
 	}
+	if own := folder.In(cfg.DataDir); cfg.waitsOutsideSpace() && cfg.folder() == own {
+		n.Space = own
+	}
 	n.report = report{isolation: cfg.Isolation, space: st.Trust.SpaceID}
 	if !cfg.ClosedOff() {
 		n.report.killSwitch.Error = domain.KillSwitchNotApplied
@@ -164,6 +167,9 @@ func knownNotClosedOff(cfg Config) bool {
 }
 
 func (n *common) Status() Status { return n.report.status() }
+
+// ErrLeft ends a node's adapter: the machine is in no space now.
+var ErrLeft = errors.New("agent: left the space")
 
 // ErrQuit ends a node's or a Newcomer's adapter: the member quit, and the service
 // stays down.

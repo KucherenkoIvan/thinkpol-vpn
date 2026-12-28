@@ -59,6 +59,9 @@ type device struct {
 	// defaults are the space's in the next mapFor.
 	defaults netmap.Defaults
 	rest     func(resting bool) <-chan struct{}
+
+	cleaned  bool
+	leaveErr error
 }
 
 func (d *device) loop() *usecases.LoopCommands { return (*usecases.LoopCommands)(d.DeviceCommands) }
@@ -102,7 +105,7 @@ func newDeviceOn(t *testing.T, connect, egress bool) *device {
 	d.mapFor = mapFor
 	d.DeviceCommands = &usecases.DeviceCommands{
 		MapCommands: usecases.MapCommands{Member: member, SettingsQuery: usecases.SettingsQuery{Choices: store{d}}, Report: d, Log: slog.New(slog.DiscardHandler)},
-		Turns:       turns{d}, Record: record{d}, Plane: plane{d}, KillSwitch: killSwitch{d}, Host: d, View: d,
+		Turns:       turns{d}, Record: record{d}, Plane: plane{d}, KillSwitch: killSwitch{d}, Host: d, View: d, Space: space{d},
 	}
 	d.Restore(false)
 	if connect {
@@ -234,11 +237,21 @@ func (d *device) Enter(bool) {
 	}
 }
 
-func (d *device) Leave() []string {
+func (d *device) Clean() []string {
 	if d.up {
 		d.t.Error("the machine is left with the tunnel up")
 	}
+	d.cleaned = true
 	return nil
+}
+
+type space struct{ *device }
+
+func (d space) Leave() error {
+	if !d.cleaned {
+		d.t.Error("the space is left with the node still on the machine")
+	}
+	return d.leaveErr
 }
 
 func (d *device) Show() {
@@ -263,6 +276,7 @@ func TestAnAnswerComesOnceEverythingFollowed(t *testing.T) {
 	}{
 		"a disconnect":    {(*device).disconnects, domain.ConnectionStopped},
 		"a quit":          {func(d *device, ctx context.Context) error { return d.Quit(ctx) }, domain.ConnectionStopped},
+		"leaving":         {func(d *device, ctx context.Context) error { return d.Leave(ctx) }, domain.ConnectionStopped},
 		"another mode":    {func(d *device, ctx context.Context) error { return d.SetMode(ctx, domain.ModeLAN) }, domain.ConnectionRunning},
 		"a split tunnel":  {func(d *device, ctx context.Context) error { return d.SetSplitTunnel(ctx, "off") }, domain.ConnectionRunning},
 		"an entry node":   {func(d *device, ctx context.Context) error { return d.SetTransports(ctx, first, off) }, domain.ConnectionRunning},
@@ -470,5 +484,34 @@ func TestAQuitOpensTheKillSwitchFirst(t *testing.T) {
 	d.followErr = nil
 	if err := d.Quit(t.Context()); err != nil || d.up || !d.wentOpen {
 		t.Errorf("%v, the tunnel up %v, gone after the kill switch %v", err, d.up, d.wentOpen)
+	}
+}
+
+// A machine that can't leave its space stays its node: disconnected, for its member to connect
+// or to leave again.
+func TestAMachineThatCantLeaveStays(t *testing.T) {
+	d := newDevice(t, true)
+	d.leaveErr = errors.New("a disk that is read-only")
+	if err := d.Leave(t.Context()); !errors.Is(err, d.leaveErr) || d.Conn.HasQuit() || d.up {
+		t.Fatalf("%v, ended %v, the tunnel up %v", err, d.Conn.HasQuit(), d.up)
+	}
+	if err := d.Connect(t.Context()); err != nil || !d.up {
+		t.Fatalf("connecting again: %v", err)
+	}
+	d.leaveErr = nil
+	if err := d.Leave(t.Context()); err != nil || !d.Conn.HasLeft() {
+		t.Errorf("%v, left %v", err, d.Conn.HasLeft())
+	}
+}
+
+// Nothing is touched for a service that would end without its space.
+func TestAServiceWithFilesElsewhereCantLeave(t *testing.T) {
+	d := newDevice(t, true)
+	if err := d.SetKillSwitch(t.Context(), true); err != nil {
+		t.Fatal(err)
+	}
+	d.Space = nil
+	if err := d.Leave(t.Context()); !errors.Is(err, domain.ErrFilesElsewhere) || !d.up || !d.heldOn {
+		t.Errorf("%v, the tunnel up %v, the kill switch on %v", err, d.up, d.heldOn)
 	}
 }

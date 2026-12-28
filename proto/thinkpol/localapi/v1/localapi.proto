@@ -110,6 +110,15 @@ service LocalService {
   // connecting to it starts the service, and what can be read from it until
   // it closes is "ok" or why not. On Windows the group may start the service.
   rpc Quit(QuitRequest) returns (QuitResponse);
+  // Leave takes the machine out of its space: as Quit it turns the kill switch
+  // off and takes the data plane down, then it removes the machine's keys, the
+  // space's map and lists and the member's choices. The service goes on as on a
+  // machine that is in no space, so the API is gone for a moment. It needs no
+  // server, and works after the admin removed the machine; the admin isn't told.
+  // It fails as Quit does, and then the machine is still in the space.
+  // FAILED_PRECONDITION "no_space", "closed_off", and "files_elsewhere" for a service
+  // started with -map or -no-config.
+  rpc Leave(LeaveRequest) returns (LeaveResponse);
   // TailLogs sends the agent's in-memory log: the last lines, then, when
   // following, every new line until the client goes away or the service
   // stops. Root only: debug lines may quote the map.
@@ -381,6 +390,10 @@ message SetAddressRulesResponse {
 message QuitRequest {}
 
 message QuitResponse {}
+
+message LeaveRequest {}
+
+message LeaveResponse {}
 
 message TailLogsRequest {
   // The last lines to send first; 0 sends 100.

@@ -22,11 +22,14 @@ import (
 // ErrJoined ends a Newcomer's adapter: the machine is in a space now.
 var ErrJoined = errors.New("agent: joined a space")
 
-// outsideSpace goes by the files. With -no-config, or no local API to get a link by, the
-// node must have its space.
-func (c Config) outsideSpace() bool {
-	return c.DataDir != "" && !c.NoConfig && c.APISocket != "" && c.folder().OutsideSpace()
+// waitsOutsideSpace: with -no-config, or no local API to get a link by, the node must have
+// its space.
+func (c Config) waitsOutsideSpace() bool {
+	return c.DataDir != "" && !c.NoConfig && c.APISocket != ""
 }
+
+// outsideSpace goes by the files.
+func (c Config) outsideSpace() bool { return c.waitsOutsideSpace() && c.folder().OutsideSpace() }
 
 // OutsideSpace: cfg is a device's that is in no space yet, for a [Newcomer] to run.
 func OutsideSpace(cfg Config) bool {
@@ -52,6 +55,9 @@ func PrepareNewcomer(cfg Config, logs Logs, plat Platform, version string) (*New
 	cfg.DataDir = filepath.Clean(cfg.DataDir)
 	if logs.Logger == nil {
 		logs.Logger = slog.New(slog.DiscardHandler)
+	}
+	if err := cfg.folder().Forget(cfg.blobDir()); err != nil {
+		return nil, fmt.Errorf("the space that this machine left isn't all removed: %w", err)
 	}
 	n := &Newcomer{common: common{cfg: cfg, logs: logs, plat: plat, report: report{isolation: cfg.Isolation, mode: domain.Settle(domain.Choices{}, cfg.Defaults, domain.Choices{}).Mode,
 		killSwitch: domain.KillSwitchStatus{Error: domain.KillSwitchNotApplied}}}}
