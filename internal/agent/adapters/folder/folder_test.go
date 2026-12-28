@@ -194,3 +194,21 @@ func TestCorruptPreferencesAreRefused(t *testing.T) {
 		}
 	}
 }
+
+// Setting a machine up again after a recovery brings a public file with another
+// signing key.
+func TestKeysStayInARecoveredSpace(t *testing.T) {
+	f, trust := newFolder(t), newSpace(t).Trust
+	first, err := f.MakeKeys(keyfile.TrustText(trust))
+	if err != nil {
+		t.Fatal(err)
+	}
+	recovered, another := trust, trust
+	recovered.SigningKey, another.SpaceID = newSpace(t).Trust.SigningKey, netmap.NewSpaceID()
+	if again, err := f.MakeKeys(keyfile.TrustText(recovered)); err != nil || string(again) != string(first) {
+		t.Errorf("the node's public file was\n%s\nis\n%s\n%v", first, again, err)
+	}
+	if _, err := f.MakeKeys(keyfile.TrustText(another)); err == nil {
+		t.Error("a node of another space was taken over")
+	}
+}

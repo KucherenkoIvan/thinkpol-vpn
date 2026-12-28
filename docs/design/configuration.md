@@ -16,7 +16,7 @@ The map can only narrow what the node allows (owner, 2026-10-18): what it asks b
 
 ## Four places
 
-Each is wiped for its own reason, and wiping one never touches another.
+Each is wiped for its own reason, and wiping one never touches another. `thinkpol leave` wipes all but the config (TP-417).
 
 | Kind | Files | Linux | macOS | Written by | Wiping it means |
 |---|---|---|---|---|---|
@@ -29,6 +29,7 @@ Each is wiped for its own reason, and wiping one never touches another.
 - **`plugins/`**, in the data directory, has the [plugins'](transports.md#transport-plugins) programs that `thinkpol plugin add` installed. Their users have to get there, so the data directory is then 0711 and `plugins/` 0755; each other file and directory stays its owner's alone.
 - **`crash-trace`**, a device service's stderr with its last run's crash, is in the data directory too. It isn't in a log directory: PRD S2 allows a device no log but this one, and `/var/log` is group-writable on Ubuntu.
 - **`join.json`**, in the data directory from `thinkpol join <join link>` until the first map is saved or the joining is cancelled, holds the link and the keys the machine made for it.
+- **`left/`**, in the data directory, is `space/` of a machine that has left its space, until its files are removed: seconds, or after a crash the next start.
 - **A node that runs closed off caches nothing on disk,** so a seized one exposes no list beyond the seeds it was given (owner, 2026-12-11). What its workers fetch stays in their memory.
 - **Per-boot records** (locks, the connect choice, macOS's route records) are in `/run/thinkpol/`, or `/private/var/db/thinkpol/`. Nobody wipes them by hand.
 
@@ -89,7 +90,7 @@ One that runs closed off:
 | `interface_name` | string | `"tp0"` | the platform's | 1–15 printable ASCII, no `/`, `:` or space, not `.` or `..` |
 | `log_level` | enum | `"info"` | `"info"` | `debug`, `info`, `warn`, `error` |
 | `link_redial_interval_ms` | int | `600000` | `0` | 0 to 3600000: an endpoint of another node is dialed at most once in that time (up to a quarter more, at random), counted from the start of its last dial, whether that failed or its link died later. On Linux, Android and macOS the time a machine sleeps doesn't count. With a large value, a node whose endpoints all had their dial has no link until the time is over, even if it answers again sooner, and a link that moved to another transport goes back later. Replacing a degraded link has its own limits (`redial`), and joining by a link doesn't wait |
-| `suspend_idle_links` | bool | `true` | `false` | a device closes a link that carried nothing for 3 minutes (16 s while a phone's screen is off), and the next packet opens it again and waits for that ([`path`](../../internal/dataplane/path/doc.go) "Suspended links"). Until then nothing sent to the device arrives. What the map says of a link itself goes first. No effect on a node that runs closed off, or has ingress, relay or egress on |
+| `suspend_idle_links` | bool | `true` | `false`, `true` on Android | a device closes a link that carried nothing for 3 minutes (16 s while a phone's screen is off), and the next packet opens it again and waits for that ([`path`](../../internal/dataplane/path/doc.go) "Suspended links"). Until then nothing sent to the device arrives. What the map says of a link itself goes first. No effect on a node that runs closed off, or has ingress, relay or egress on |
 | `dns.enabled` | bool | `true` | `true` | the node's resolver: in `tunnel` the OS resolves through it; in `lan` only the space's names; an exit node answers members with it |
 | `dns.upstream` | list of `IP` or `IP:port` | `["192.0.2.53"]` | what the OS used | refused with `isolation` (an exit node's is `egress.dns_upstream`) |
 | `fail_closed_after_crash` | bool | `true` | `true` | after a crash, with split tunnel `off` or `domestic-direct`, nothing but the entry nodes gets out until the node connects again ([security](security.md#kill-switch)); with `space` only the kill switch does that; holds nothing in `lan` |
@@ -144,7 +145,7 @@ What the member chose on this node: binary protobuf, written whole and atomicall
 | `split_tunnel` | `thinkpol split-tunnel space\|off\|domestic-direct` | `space` |
 | `exit` | `thinkpol exit <name>` | the space's choice |
 | `transport_choices` | `thinkpol transport <server> automatic\|off\|<transport>...` | automatic |
-| `kill_switch` | `thinkpol kill-switch on\|off`; `thinkpol quit` turns it off | off (PRD D4) |
+| `kill_switch` | `thinkpol kill-switch on\|off`; `thinkpol quit` and `leave` turn it off | off (PRD D4) |
 | `allow_local_network` | `thinkpol local-network on\|off` | off |
 | `mode` | `thinkpol mode tunnel\|lan`, joining | `config.json`'s `mode`: `tunnel` everything, `lan` only what goes to the space's nodes |
 | `address_rules` | `thinkpol address <prefix> direct\|tunnel\|block\|remove` | none |

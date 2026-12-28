@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"math"
 	mrand "math/rand/v2"
 	"net/netip"
 	"strconv"
@@ -26,8 +27,8 @@ const (
 	// (JSON, JavaScript).
 	MaxVersion = 1 << 53
 
-	// signatureContext is an Ed25519ctx context. The recovery key will sign
-	// with another one, so neither signature can be passed off as the other.
+	// signatureContext is an Ed25519ctx context. The recovery key signs with
+	// another one, so neither signature can be passed off as the other.
 	signatureContext = "thinkpol-vpn netmap v1"
 )
 
@@ -39,8 +40,7 @@ var (
 	ErrUnsupportedFormat = errors.New("netmap: unsupported map format")
 	ErrNotRecipient      = errors.New("netmap: no section for this node key")
 	ErrOtherSpace        = errors.New("netmap: map of another space")
-	// ErrKeysChanged: other space keys or another key epoch. A node doesn't
-	// follow a signing-key rotation yet.
+	// ErrKeysChanged: another recovery key, or another signing key in one key epoch.
 	ErrKeysChanged     = errors.New("netmap: space keys changed")
 	ErrNotNewer        = errors.New("netmap: map version not newer")
 	ErrInvalidContents = errors.New("netmap: invalid map contents")
@@ -63,14 +63,21 @@ type Trust struct {
 // Header is the public part of a map, readable by anyone holding the envelope.
 type Header struct {
 	SpaceID SpaceID
-	// KeyEpoch counts signing-key rotations; maps are ordered by
-	// (KeyEpoch, Version).
+	// KeyEpoch is 0 for the space's first signing key and grows with every
+	// [Recovery]; maps are ordered by (KeyEpoch, Version).
 	KeyEpoch    uint64
 	Version     uint64
 	SigningKey  ed25519.PublicKey
 	RecoveryKey ed25519.PublicKey
 	// Blobs are every blob the space uses, unnamed: the set relays cache.
 	Blobs []BlobRef
+}
+
+// Order is (KeyEpoch, Version) in one number, which nodes tell each other: a newer
+// map has a higher one. Epochs and versions past 32 bits, which no admin app makes,
+// all count as the highest.
+func (h Header) Order() uint64 {
+	return min(h.KeyEpoch, math.MaxUint32)<<32 | min(h.Version, math.MaxUint32)
 }
 
 type BlobKind uint8
@@ -179,11 +186,13 @@ func (m *Map) Next(envelope []byte) (*Map, error) {
 
 type Contents struct {
 	SpaceID     SpaceID
-	KeyEpoch    uint64
 	Version     uint64
 	RecoveryKey ed25519.PublicKey
-	Blobs       []BlobRef
-	Recipients  []Recipient
+	// Recovery is what [SignRecovery] made for the signing key, nil for the
+	// space's first one. The key epoch is the record's.
+	Recovery   []byte
+	Blobs      []BlobRef
+	Recipients []Recipient
 }
 
 type Recipient struct {
@@ -298,7 +307,7 @@ func Build(signingKey ed25519.PrivateKey, c Contents) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return signBody(signingKey, &header, sealed)
+	return signBody(signingKey, &header, sealed, c.Recovery)
 }
 
 func contentsHeader(signingKey ed25519.PrivateKey, c Contents) (Header, error) {
@@ -307,13 +316,21 @@ func contentsHeader(signingKey ed25519.PrivateKey, c Contents) (Header, error) {
 	}
 	header := Header{
 		SpaceID:     c.SpaceID,
-		KeyEpoch:    c.KeyEpoch,
 		Version:     c.Version,
 		SigningKey:  signingKey.Public().(ed25519.PublicKey),
 		RecoveryKey: c.RecoveryKey,
 		Blobs:       c.Blobs,
 	}
-	if err := header.validate(); err != nil {
+	err := header.validate()
+	if err == nil && c.Recovery != nil {
+		var r Recovery
+		r, err = OpenRecovery(c.Recovery, c.RecoveryKey)
+		header.KeyEpoch = r.KeyEpoch
+	}
+	if err == nil {
+		err = header.checkRecovery(c.Recovery)
+	}
+	if err != nil {
 		return Header{}, fmt.Errorf("%w: %v", ErrInvalidContents, err)
 	}
 	return header, nil
@@ -392,7 +409,17 @@ func sealSections(recipients []Recipient, plain [][]byte, size, count int) ([][]
 	return sealed, nil
 }
 
-func signBody(signingKey ed25519.PrivateKey, header *Header, sealed [][]byte) ([]byte, error) {
+// sign returns the content in field 1 and its signature in field 2.
+func sign(key ed25519.PrivateKey, context string, content []byte) ([]byte, error) {
+	sig, err := key.Sign(nil, content, &ed25519.Options{Context: context})
+	if err != nil {
+		return nil, fmt.Errorf("netmap: signing: %w", err)
+	}
+	b := protowire.AppendBytes(protowire.AppendTag(nil, 1, protowire.BytesType), content)
+	return protowire.AppendBytes(protowire.AppendTag(b, 2, protowire.BytesType), sig), nil
+}
+
+func signBody(signingKey ed25519.PrivateKey, header *Header, sealed [][]byte, recovery []byte) ([]byte, error) {
 	body := &netmapv1.Body{Format: Format, Header: header.toProto()}
 	for _, s := range sealed {
 		body.Sections = append(body.Sections, &netmapv1.SealedSection{Sealed: s})
@@ -401,12 +428,13 @@ func signBody(signingKey ed25519.PrivateKey, header *Header, sealed [][]byte) ([
 	if err != nil {
 		return nil, fmt.Errorf("netmap: encoding the body: %w", err)
 	}
-	sig, err := signingKey.Sign(nil, bodyBytes, &ed25519.Options{Context: signatureContext})
+	env, err := sign(signingKey, signatureContext, bodyBytes)
 	if err != nil {
-		return nil, fmt.Errorf("netmap: signing: %w", err)
+		return nil, err
 	}
-	env := protowire.AppendBytes(protowire.AppendTag(nil, 1, protowire.BytesType), bodyBytes)
-	env = protowire.AppendBytes(protowire.AppendTag(env, 2, protowire.BytesType), sig)
+	if recovery != nil {
+		env = protowire.AppendBytes(protowire.AppendTag(env, 3, protowire.BytesType), recovery)
+	}
 	if len(env) > MaxEnvelopeSize {
 		return nil, fmt.Errorf("%w: envelope of %d bytes, at most %d", ErrInvalidContents, len(env), MaxEnvelopeSize)
 	}
@@ -414,7 +442,9 @@ func signBody(signingKey ed25519.PrivateKey, header *Header, sealed [][]byte) ([
 }
 
 // Verify checks the signature over the exact body bytes before anything inside
-// is decoded.
+// is decoded. With a recovery key trusted, the signing key is the one its record
+// names, if the envelope carries one, and trust.SigningKey otherwise. Without one
+// the trusted key must have signed, as for a machine that joins by a link.
 func Verify(envelope []byte, trust Trust) (*Map, error) {
 	if len(trust.SigningKey) != ed25519.PublicKeySize {
 		return nil, fmt.Errorf("netmap: trusted signing key of %d bytes", len(trust.SigningKey))
@@ -424,11 +454,19 @@ func Verify(envelope []byte, trust Trust) (*Map, error) {
 	}
 	// The caller may change its buffer at any time.
 	envelope = bytes.Clone(envelope)
-	body, sig, err := parseEnvelope(envelope)
+	body, sig, recovery, err := parseEnvelope(envelope)
 	if err != nil {
 		return nil, err
 	}
-	if ed25519.VerifyWithOptions(trust.SigningKey, body, sig, &ed25519.Options{Context: signatureContext}) != nil {
+	signingKey := trust.SigningKey
+	if recovery != nil && len(trust.RecoveryKey) != 0 {
+		r, err := OpenRecovery(recovery, trust.RecoveryKey)
+		if err != nil {
+			return nil, err
+		}
+		signingKey = r.SigningKey
+	}
+	if ed25519.VerifyWithOptions(signingKey, body, sig, &ed25519.Options{Context: signatureContext}) != nil {
 		return nil, ErrBadSignature
 	}
 
@@ -448,7 +486,7 @@ func Verify(envelope []byte, trust Trust) (*Map, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%w: header: %v", ErrMalformed, err)
 	}
-	if !bytes.Equal(header.SigningKey, trust.SigningKey) {
+	if !bytes.Equal(header.SigningKey, signingKey) {
 		return nil, fmt.Errorf("%w: header names another signing key", ErrMalformed)
 	}
 	if !trust.SpaceID.IsZero() && header.SpaceID != trust.SpaceID {
@@ -456,6 +494,9 @@ func Verify(envelope []byte, trust Trust) (*Map, error) {
 	}
 	if len(trust.RecoveryKey) != 0 && !bytes.Equal(header.RecoveryKey, trust.RecoveryKey) {
 		return nil, fmt.Errorf("%w: another recovery key", ErrKeysChanged)
+	}
+	if err := header.checkRecovery(recovery); err != nil {
+		return nil, err
 	}
 
 	n := len(b.GetSections())
@@ -475,35 +516,42 @@ func Verify(envelope []byte, trust Trust) (*Map, error) {
 	return &Map{verified: true, raw: envelope, header: header, sections: sections}, nil
 }
 
-// parseEnvelope accepts only a canonical envelope, and doesn't copy.
-func parseEnvelope(b []byte) (body, sig []byte, err error) {
-	if body, b, err = consumeBytesField(b, 1); err != nil {
-		return nil, nil, err
+// parseEnvelope accepts only a canonical envelope, and doesn't copy. recovery is
+// nil in one without a record.
+func parseEnvelope(b []byte) (body, sig, recovery []byte, err error) {
+	body, sig, rest, err := parseSigned(b)
+	if err == nil && len(rest) > 0 {
+		recovery, rest, err = consumeBytesField(rest, 3)
+	}
+	if err == nil && len(rest) > 0 {
+		err = fmt.Errorf("%w: trailing bytes after the recovery record", ErrMalformed)
+	}
+	return body, sig, recovery, err
+}
+
+// parseSigned reads what sign wrote.
+func parseSigned(b []byte) (content, sig, rest []byte, err error) {
+	if content, b, err = consumeBytesField(b, 1); err != nil {
+		return nil, nil, nil, err
 	}
 	if sig, b, err = consumeBytesField(b, 2); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	if len(sig) != ed25519.SignatureSize {
-		return nil, nil, fmt.Errorf("%w: signature of %d bytes", ErrMalformed, len(sig))
+		return nil, nil, nil, fmt.Errorf("%w: signature of %d bytes", ErrMalformed, len(sig))
 	}
-	if len(b) > 0 {
-		if num, typ, n := protowire.ConsumeTag(b); n > 0 && num == 3 && typ == protowire.BytesType {
-			return nil, nil, fmt.Errorf("%w: the envelope carries recovery records", ErrUnsupportedFormat)
-		}
-		return nil, nil, fmt.Errorf("%w: trailing bytes after the signature", ErrMalformed)
-	}
-	return body, sig, nil
+	return content, sig, b, nil
 }
 
 func consumeBytesField(b []byte, want protowire.Number) (value, rest []byte, err error) {
 	num, typ, n := protowire.ConsumeTag(b)
 	if n < 0 || num != want || typ != protowire.BytesType || n != protowire.SizeTag(num) {
-		return nil, nil, fmt.Errorf("%w: envelope field %d missing or not canonical", ErrMalformed, want)
+		return nil, nil, fmt.Errorf("%w: field %d missing or not canonical", ErrMalformed, want)
 	}
 	b = b[n:]
 	value, n = protowire.ConsumeBytes(b)
 	if n < 0 || n != protowire.SizeBytes(len(value)) {
-		return nil, nil, fmt.Errorf("%w: envelope field %d not canonical", ErrMalformed, want)
+		return nil, nil, fmt.Errorf("%w: field %d not canonical", ErrMalformed, want)
 	}
 	return value, b[n:], nil
 }
@@ -582,13 +630,16 @@ func Accept(current, candidate *Map) error {
 	if cand.SpaceID != cur.SpaceID {
 		return ErrOtherSpace
 	}
-	if cand.KeyEpoch != cur.KeyEpoch {
-		return fmt.Errorf("%w: key epoch %d, running %d", ErrKeysChanged, cand.KeyEpoch, cur.KeyEpoch)
-	}
-	if !bytes.Equal(cand.SigningKey, cur.SigningKey) || !bytes.Equal(cand.RecoveryKey, cur.RecoveryKey) {
+	switch {
+	case !bytes.Equal(cand.RecoveryKey, cur.RecoveryKey):
 		return ErrKeysChanged
-	}
-	if cand.Version <= cur.Version {
+	case cand.KeyEpoch < cur.KeyEpoch:
+		return fmt.Errorf("%w: key epoch %d, running %d", ErrNotNewer, cand.KeyEpoch, cur.KeyEpoch)
+	case cand.KeyEpoch > cur.KeyEpoch:
+		return nil
+	case !bytes.Equal(cand.SigningKey, cur.SigningKey):
+		return ErrKeysChanged
+	case cand.Version <= cur.Version:
 		return fmt.Errorf("%w: version %d, running %d", ErrNotNewer, cand.Version, cur.Version)
 	}
 	return nil

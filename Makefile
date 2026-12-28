@@ -75,10 +75,10 @@ build-windows: $(WINTUN_ZIP) ## build bin/thinkpol.exe, with wintun.dll inside, 
 TEST_UMASK := umask 022
 
 test: ## unit tests (lab tests skip outside the lab)
-	$(TEST_UMASK) && go test ./...
+	$(TEST_UMASK) && go test ./... && cd mobile && go test ./...
 
 test-race: ## unit tests with the race detector (needs cgo)
-	$(TEST_UMASK) && CGO_ENABLED=1 go test -race ./...
+	$(TEST_UMASK) && CGO_ENABLED=1 go test -race ./... && cd mobile && CGO_ENABLED=1 go test -race ./...
 
 plugin-test: export THINKPOL_PLUGIN = $(abspath $(PROGRAM))
 plugin-test: export THINKPOL_PLUGIN_OPTIONS = $(value OPTIONS)
@@ -110,6 +110,8 @@ lint: $(TOOLS_STAMP) ## gofmt, archcheck, then go vet + golangci-lint per OS (la
 	pkgs=$$(echo "$$pkgs" | grep -vE '$(DESKTOP_ONLY_RE)'); \
 	if [ -z "$$pkgs" ]; then echo "no packages to build for android"; exit 1; fi; \
 	GOOS=android GOARCH=arm64 go build $$pkgs
+	@echo "mobile/: go vet + golangci-lint, GOOS=android"
+	@cd mobile && export GOOS=android GOARCH=arm64 && go vet ./... && $(TOOLS)/golangci-lint run --config ../.golangci.yml --allow-serial-runners ./...
 	@$(MAKE) --no-print-directory nocgo
 	@$(MAKE) --no-print-directory proto-check
 	@$(MAKE) --no-print-directory lab-seccomp-check
@@ -123,6 +125,8 @@ vulncheck: $(TOOLS_STAMP) ## govulncheck per OS, Android included: fail on a kno
 		echo "govulncheck, GOOS=$$os"; \
 		GOOS=$$os GOARCH=$$([ $$os = android ] && echo arm64 || go env GOARCH) $(TOOLS)/govulncheck ./... || exit 1; \
 	done
+	@echo "govulncheck, mobile/"
+	@cd mobile && GOOS=android GOARCH=arm64 $(TOOLS)/govulncheck ./...
 
 nocgo: ## fail if the data plane, the map or the lists depend on cgo
 	@for os in $(LINT_GOOS) android; do \

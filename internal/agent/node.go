@@ -88,11 +88,14 @@ func Prepare(cfg Config, logs Logs, plat Platform) (*Node, error) {
 	n := &Node{common: common{cfg: cfg, logs: logs, plat: plat}, state: st, turns: newTurns()}
 	n.DeviceCommands = &usecases.DeviceCommands{
 		MapCommands: usecases.MapCommands{Member: member, Conn: domain.NewConnection(cfg.ClosedOff(), member.Out()),
-			SettingsQuery: usecases.SettingsQuery{Choices: st.choices, Defaults: cfg.Defaults, FailClosed: cfg.FailClosedAfterCrash, LinksMarked: plat.LinksMarked}, Report: &n.report, Log: n.spaceLog()},
+			SettingsQuery: usecases.SettingsQuery{Choices: st.choices, Defaults: cfg.Defaults, FailClosed: cfg.FailClosedAfterCrash, LinksMarked: plat.LinksMarked, SuspendIdleLinks: plat.SuspendIdleLinks}, Report: &n.report, Log: n.spaceLog()},
 		Turns: n.turns, // the rest is runDevice's
 	}
 	if keepsConnect(cfg) {
 		n.Record = plat.ConnectRecord
+	}
+	if own := folder.In(cfg.DataDir); cfg.waitsOutsideSpace() && cfg.folder() == own {
+		n.Space = own
 	}
 	n.report = report{isolation: cfg.Isolation, space: st.Trust.SpaceID}
 	if !cfg.ClosedOff() {
@@ -164,6 +167,9 @@ func knownNotClosedOff(cfg Config) bool {
 }
 
 func (n *common) Status() Status { return n.report.status() }
+
+// ErrLeft ends a node's adapter: the machine is in no space now.
+var ErrLeft = errors.New("agent: left the space")
 
 // ErrQuit ends a node's or a Newcomer's adapter: the member quit, and the service
 // stays down.

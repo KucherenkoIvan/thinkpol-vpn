@@ -101,7 +101,7 @@ func TestRoundTrip(t *testing.T) {
 				t.Errorf("SectionCount() = %d, want %d", got, tt.wantSections)
 			}
 			want := Header{
-				SpaceID: f.contents.SpaceID, KeyEpoch: f.contents.KeyEpoch, Version: f.contents.Version,
+				SpaceID: f.contents.SpaceID, Version: f.contents.Version,
 				SigningKey: f.signingPublic(), RecoveryKey: f.contents.RecoveryKey, Blobs: f.contents.Blobs,
 			}
 			if h := m.Header(); !reflect.DeepEqual(h, want) {
@@ -240,7 +240,7 @@ func TestVerifyRejectsTruncatedOrExtended(t *testing.T) {
 		{"unknown varint field", protowire.AppendVarint(protowire.AppendTag(nil, 15, protowire.VarintType), 1), ErrMalformed},
 		{"repeated signature", protowire.AppendBytes(protowire.AppendTag(nil, 2, protowire.BytesType), make([]byte, 64)), ErrMalformed},
 		{"repeated body", protowire.AppendBytes(protowire.AppendTag(nil, 1, protowire.BytesType), nil), ErrMalformed},
-		{"recovery record", protowire.AppendBytes(protowire.AppendTag(nil, 3, protowire.BytesType), []byte("record")), ErrUnsupportedFormat},
+		{"empty recovery record", protowire.AppendBytes(protowire.AppendTag(nil, 3, protowire.BytesType), nil), ErrMalformed},
 	}
 	for _, tt := range tests {
 		if _, err := Verify(append(bytes.Clone(env), tt.suffix...), f.trust()); !errors.Is(err, tt.want) {
@@ -711,7 +711,6 @@ func TestAcceptAndNext(t *testing.T) {
 			c.RecoveryKey = newKeyPair(t).Public().(ed25519.PublicKey)
 		}, f.signing), f.signing, ErrKeysChanged, nil},
 		{"another signing key", envAt(t, version(6), otherSigning), otherSigning, ErrKeysChanged, ErrBadSignature},
-		{"next key epoch", envAt(t, func(c *Contents) { c.KeyEpoch = 1; c.Version = 1 }, f.signing), f.signing, ErrKeysChanged, nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -738,11 +737,6 @@ func TestAcceptAndNext(t *testing.T) {
 	}
 	if err := Accept(nil, current); err != nil {
 		t.Errorf("first map: %v", err)
-	}
-	// A map at a later epoch can't go back either.
-	later := verifyAs(t, envAt(t, func(c *Contents) { c.KeyEpoch = 1; c.Version = 9 }, f.signing), f.signing)
-	if err := Accept(later, current); !errors.Is(err, ErrKeysChanged) {
-		t.Errorf("back to an older epoch: err = %v, want ErrKeysChanged", err)
 	}
 }
 

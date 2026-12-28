@@ -13,6 +13,8 @@ type SettingsQuery struct {
 	Defaults domain.Choices // config.json's
 	// FailClosed and LinksMarked are domain.KillSwitchSettings'.
 	FailClosed, LinksMarked bool
+	// SuspendIdleLinks is the built-in choice of it.
+	SuspendIdleLinks bool
 
 	space atomic.Pointer[domain.Choices] // TakeDefaults's
 }
@@ -29,7 +31,11 @@ func (q *SettingsQuery) Settings() domain.Settings {
 	if s := q.space.Load(); s != nil {
 		space = *s
 	}
-	return domain.Settle(q.member(), q.Defaults, space)
+	s := domain.Settle(q.member(), q.Defaults, space)
+	if s.Sources["suspend_idle_links"] == domain.BuiltIn {
+		s.SuspendIdleLinks = q.SuspendIdleLinks
+	}
+	return s
 }
 
 func (q *SettingsQuery) KillSwitchSettings() domain.KillSwitchSettings {

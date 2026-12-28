@@ -39,7 +39,8 @@ type P2P struct {
 	board     func(netmap.NostrRelay) meeting.Board
 	// opened is a device's (NewDeviceP2P); a worker's is nil, since its supervisor
 	// keeps to what is allowed.
-	opened *openedWays
+	opened   *openedWays
+	attached func() ([]netip.Prefix, error)
 
 	mu  sync.Mutex
 	cur *p2pPlan // nil: stopped
@@ -75,7 +76,7 @@ func newP2P(own netmap.WireGuardPrivateKey, control socketControl, board NewBoar
 	if o.Log == nil {
 		o.Log = slog.New(slog.DiscardHandler)
 	}
-	d := &P2P{board: func(r netmap.NostrRelay) meeting.Board { return board(r, (&net.Dialer{Control: control}).DialContext) }}
+	d := &P2P{attached: learned.Attached, board: func(r netmap.NostrRelay) meeting.Board { return board(r, (&net.Dialer{Control: control}).DialContext) }}
 	d.meeting = meeting.New(own, d.meetingPlan, d.answerNote, o.Log)
 	if o.Listen == nil {
 		o.Listen = func(ctx context.Context, port uint16) (transport.BatchConn, error) {
@@ -115,6 +116,8 @@ type DeviceWays struct {
 	// send to it, which the plane puts in place (opened). Elsewhere the kill switch and
 	// the routes know the socket itself.
 	Awaited bool
+	// Attached is learned.Attached, but where the OS doesn't let this process ask (Android).
+	Attached func() ([]netip.Prefix, error)
 }
 
 func NewDeviceP2P(own netmap.WireGuardPrivateKey, log *slog.Logger, board NewBoard, w DeviceWays, askRouter func() bool, m p2p.Memory) *P2P {
@@ -134,7 +137,7 @@ func NewDeviceP2P(own netmap.WireGuardPrivateKey, log *slog.Logger, board NewBoa
 			return d.Allow(ctx, from, to)
 		},
 	})
-	d.opened = opened
+	d.opened, d.attached = opened, w.Attached
 	return d
 }
 
@@ -373,7 +376,7 @@ func (d *P2P) outsideWays() (out []learned.Way) {
 // it is attached to. Two devices in one house meet in its network, so a device refuses
 // only itself there, and the address that is everybody's.
 func (d *P2P) own() ([]netip.Prefix, error) {
-	own, err := learned.Attached()
+	own, err := d.attached()
 	if d.opened != nil {
 		own = selfAndBroadcast(own)
 	}

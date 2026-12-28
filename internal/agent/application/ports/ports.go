@@ -58,6 +58,8 @@ type DataPlane interface {
 	// Rest has it send as little as it can while the machine rests, over a new Start too.
 	// suspended is closed once no link is open that may be closed, or it rests no more.
 	Rest(resting bool) (suspended <-chan struct{})
+	// Moved has it open its links anew at once, or as soon as there is a network.
+	Moved(online bool)
 	// Entries are the addresses at which it may dial its entry nodes, on Apply's map.
 	// routed is whether the OS sends it traffic now.
 	Entries() (entries []netip.AddrPort, routed bool)
@@ -121,9 +123,9 @@ type Host interface {
 	RunPrograms(ctx context.Context)
 	// Subnets are the networks it is on.
 	Subnets() []netip.Prefix
-	// Leave takes away everything of the node that is on it. left is what it couldn't, by
+	// Clean takes away everything of the node that is on it. left is what it couldn't, by
 	// name.
-	Leave() (left []string)
+	Clean() (left []string)
 }
 
 // Report is what the status says of the choices and of maps. Any goroutine may call it.

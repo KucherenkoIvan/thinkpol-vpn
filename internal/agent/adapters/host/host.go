@@ -56,6 +56,19 @@ type Device struct {
 	// (Linux). LinksNeedRoutes: each address a link dials needs a route, and a p2p link's a
 	// rule in the kill switch too (macOS).
 	LinksMarked, LinksNeedRoutes bool
+	// Stack, if set, is how this process gets to the overlay, where the OS keeps it out of
+	// its own TUN (Android). Its other sockets are then outside with nothing done to them.
+	Stack *Stack
+}
+
+// Stack is a TCP/IP stack of the node's own.
+type Stack struct {
+	dns.Net
+	// Resolver is where the OS asks for names, in place of the node's own addresses.
+	Resolver netip.Addr
+	// Search is told the space's zones before the route table's first Enforce: an Android
+	// VPN is made with both.
+	Search func(zones []string)
 }
 
 // RouteTable is a routetable.Enforcer.
@@ -101,10 +114,10 @@ func (m Machine) Serve() {
 	m.restore()
 }
 
-func (m Machine) Leave() (left []string) {
+func (m Machine) Clean() (left []string) {
 	for _, p := range m.Clear() {
 		if p.Err != nil {
-			m.Log.Error("quitting: still on the host, so the service runs on", "what", p.What, "err", p.Err)
+			m.Log.Error("quitting or leaving: still on the host, so the service runs on", "what", p.What, "err", p.Err)
 			left = append(left, p.name)
 		}
 	}

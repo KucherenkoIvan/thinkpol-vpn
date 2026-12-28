@@ -33,3 +33,4 @@ Decide and, if worth it, build how `reality` hides the inner TCP's acks in the d
 
 ## Log
 - 2026-12-13 created in backlog (TP-304 question 7, owner 2026-12-13)
+- 2026-12-28 backlog → later — on hold (owner)

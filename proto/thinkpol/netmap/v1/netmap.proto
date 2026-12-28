@@ -9,14 +9,15 @@ package thinkpol.netmap.v1;
 // over the exact bytes of `body`: verifiers never re-encode Body.
 //
 // An envelope is canonical: field 1, then field 2 with a 64-byte signature,
-// minimal varints, then only recovery records. Anything else is rejected.
+// minimal varints, then a recovery record if the key epoch isn't 0, canonical in
+// the same way. Anything else is rejected.
 message Envelope {
   // A serialized Body.
   bytes body = 1;
   bytes signature = 2;
-  // Signing-key rotations by the recovery key (TP-036). Readers
-  // can't follow a rotation yet and treat an envelope carrying them as a format
-  // they don't support.
+  // The recovery key's word for the signing key of this key epoch. It travels
+  // with every map of the epoch, so a node that was off follows from any of them.
+  // At most one.
   repeated SignedRecoveryRecord recovery_records = 3;
 }
 
@@ -39,10 +40,9 @@ message Body {
 message Header {
   // 16 random bytes, fixed for the life of the space.
   bytes space_id = 1;
-  // Maps are ordered by (key_epoch, version). The epoch counts signing-key
-  // rotations by the recovery key and changes only through a recovery
-  // record, so a stolen signing key can't freeze the space by signing the
-  // highest version.
+  // Maps are ordered by (key_epoch, version). The epoch is 0 for the space's
+  // first signing key and changes only through a recovery record, so a stolen
+  // signing key can't freeze the space by signing the highest version.
   uint64 key_epoch = 2;
   uint64 version = 3;
   // Ed25519 public key that signs this envelope.
@@ -434,7 +434,6 @@ message Follow {}
 
 // SignedRecoveryRecord is signed by the space's recovery key, Ed25519ctx with
 // context "thinkpol-vpn recovery v1", over the exact bytes of `record`.
-// Defined here; built and followed by TP-036.
 message SignedRecoveryRecord {
   // A serialized RecoveryRecord.
   bytes record = 1;

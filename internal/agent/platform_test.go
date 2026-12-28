@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/engine"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/host"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/servers"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/learned"
 	"log/slog"
 	"net/netip"
 	"reflect"
@@ -73,6 +75,8 @@ func testPlatform() Platform {
 		Host:          testHost(),
 		LockHost:      func() (func(), error) { return func() {}, nil },
 		ConnectRecord: &memConnectRecord{},
+		Ways: engine.DeviceWays{Control: host.PhysicalControl, Physical: host.PhysicalNetwork, Attached: learned.Attached,
+			Awaited: host.LinksNeedRoutes},
 		Inspect: Inspector{
 			Interface: func(string) netcfg.InterfaceReport {
 				return netcfg.InterfaceReport{Unreadable: "no interfaces in this test"}

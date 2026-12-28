@@ -22,6 +22,8 @@ type DeviceCommands struct {
 	// KillSwitch and Host are nil in a server's worker.
 	KillSwitch ports.KillSwitch
 	Host       ports.Host
+	// Space is nil where the service wouldn't go on in no space.
+	Space ports.SpaceRepository
 
 	// recording is held over the record's writes; taken is the connect choice that the
 	// node last took.

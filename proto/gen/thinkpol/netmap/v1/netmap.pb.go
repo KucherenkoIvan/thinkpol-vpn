@@ -201,15 +201,16 @@ func (ActionKind) EnumDescriptor() ([]byte, []int) {
 // over the exact bytes of `body`: verifiers never re-encode Body.
 //
 // An envelope is canonical: field 1, then field 2 with a 64-byte signature,
-// minimal varints, then only recovery records. Anything else is rejected.
+// minimal varints, then a recovery record if the key epoch isn't 0, canonical in
+// the same way. Anything else is rejected.
 type Envelope struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// A serialized Body.
 	Body      []byte `protobuf:"bytes,1,opt,name=body,proto3" json:"body,omitempty"`
 	Signature []byte `protobuf:"bytes,2,opt,name=signature,proto3" json:"signature,omitempty"`
-	// Signing-key rotations by the recovery key (TP-036). Readers
-	// can't follow a rotation yet and treat an envelope carrying them as a format
-	// they don't support.
+	// The recovery key's word for the signing key of this key epoch. It travels
+	// with every map of the epoch, so a node that was off follows from any of them.
+	// At most one.
 	RecoveryRecords []*SignedRecoveryRecord `protobuf:"bytes,3,rep,name=recovery_records,json=recoveryRecords,proto3" json:"recovery_records,omitempty"`
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
@@ -340,10 +341,9 @@ type Header struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// 16 random bytes, fixed for the life of the space.
 	SpaceId []byte `protobuf:"bytes,1,opt,name=space_id,json=spaceId,proto3" json:"space_id,omitempty"`
-	// Maps are ordered by (key_epoch, version). The epoch counts signing-key
-	// rotations by the recovery key and changes only through a recovery
-	// record, so a stolen signing key can't freeze the space by signing the
-	// highest version.
+	// Maps are ordered by (key_epoch, version). The epoch is 0 for the space's
+	// first signing key and changes only through a recovery record, so a stolen
+	// signing key can't freeze the space by signing the highest version.
 	KeyEpoch uint64 `protobuf:"varint,2,opt,name=key_epoch,json=keyEpoch,proto3" json:"key_epoch,omitempty"`
 	Version  uint64 `protobuf:"varint,3,opt,name=version,proto3" json:"version,omitempty"`
 	// Ed25519 public key that signs this envelope.
@@ -2521,7 +2521,6 @@ func (*Follow) Descriptor() ([]byte, []int) {
 
 // SignedRecoveryRecord is signed by the space's recovery key, Ed25519ctx with
 // context "thinkpol-vpn recovery v1", over the exact bytes of `record`.
-// Defined here; built and followed by TP-036.
 type SignedRecoveryRecord struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// A serialized RecoveryRecord.

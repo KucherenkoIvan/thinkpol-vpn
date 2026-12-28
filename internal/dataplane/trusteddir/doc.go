@@ -38,6 +38,9 @@
 // directory; the local API's socket too, whose parent check of its own
 // refuses the same).
 //
+// On Android the directories above an app's own are the system user's, some of them
+// writable by its group: they are trusted as root's are.
+//
 // # Files, locks and records
 //
 // Files in a trusted directory are opened relative to its descriptor,

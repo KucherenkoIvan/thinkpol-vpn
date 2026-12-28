@@ -174,7 +174,12 @@ func (n *Node) runDevice(ctx context.Context, reg *transport.Registry, maps <-ch
 	if err := plane.Run(ctx, (*usecases.LoopCommands)(n.DeviceCommands)); err != nil {
 		return err
 	}
-	if n.Conn.HasQuit() {
+	switch {
+	case n.Conn.HasLeft() && ctx.Err() != nil:
+		return nil // the service was told to stop: its next start is in no space
+	case n.Conn.HasLeft():
+		return ErrLeft
+	case n.Conn.HasQuit():
 		return ErrQuit
 	}
 	return nil
@@ -183,8 +188,7 @@ func (n *Node) runDevice(ctx context.Context, reg *transport.Registry, maps <-ch
 // openLinks makes a device's blobs and p2p links.
 func (n *Node) openLinks() {
 	log := n.spaceLog()
-	n.p2p = engine.NewDeviceP2P(n.state.Keys.WireGuard, log, nostrBoard,
-		engine.DeviceWays{Control: host.PhysicalControl, Physical: host.PhysicalNetwork, Awaited: n.plat.LinksNeedRoutes}, n.AsksRouter, n.p2pMemory())
+	n.p2p = engine.NewDeviceP2P(n.state.Keys.WireGuard, log, nostrBoard, n.plat.Ways, n.AsksRouter, n.p2pMemory())
 	n.blobs = blobs.NewOnNet(blobs.Options{Store: folder.Cache{Dir: n.cfg.blobDir(), Log: log}, Log: log, TakeMap: n.watcher.save,
 		Answers: []blobs.Answer{blobs.AnswerMaps, blobs.AnswerP2P(n.p2p.AnswerAsked)}}, n.plat.BlobNet)
 }

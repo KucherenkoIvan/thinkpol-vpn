@@ -78,6 +78,8 @@ func TestTheConnectionsTable(t *testing.T) {
 			[6]to{{stopped, stay}, {stopped, stay}, {stopped, stay}, {stopped, stay}, {stopped, stay}, {stopped, stay}}},
 		{"quit", only((*domain.Connection).Quit),
 			[6]to{{stopped, stay}, no, no, no, no, no}},
+		{"leave", only((*domain.Connection).Leave),
+			[6]to{{stopped, stay}, no, no, no, no, no}},
 	} {
 		for i, from := range states {
 			c := in[from]()

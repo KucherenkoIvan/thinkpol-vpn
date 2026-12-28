@@ -1,4 +1,4 @@
-//go:build darwin || windows
+//go:build darwin || windows || android
 
 package agent
 
@@ -11,7 +11,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/supervisor"
 )
 
-// On macOS and Windows a node that runs closed off refuses before it creates or
+// On these a node that runs closed off refuses before it creates or
 // configures anything. Adapters only builds what runs the node: nothing is
 // started here.
 func TestNoNodeRunsClosedOffHere(t *testing.T) {

@@ -46,6 +46,7 @@ func TestAMachineIsSetUpOverSSH(t *testing.T) {
 	t.Parallel()
 	const home, homeAddr = "at-home", "203.0.113.6"
 	l := lab.Start(t, lab.Upstream().With(withSystemd(bare), withSystemd(home)).
+		WithCleanLinks("thinkpol is uploaded again after most of the cuts, which takes minutes on a bad link").
 		Only(lab.Router, lab.Server1, lab.DeviceA, lab.DeviceB, lab.Internet, lab.Camouflage, bare, home))
 	admin, device, machine := l.Node(lab.DeviceA), l.Node(lab.DeviceB), l.Node(bare)
 	rent(t, l, admin, map[string]string{bare: bareAddr, home: homeAddr})

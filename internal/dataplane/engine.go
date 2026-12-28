@@ -84,6 +84,10 @@ type EngineConfig struct {
 	// routing alone: servers' workers, tests, and platforms where the OS takes
 	// the routes with the TUN.
 	RouteTable RouteTable
+	// CarryDirect: the OS keeps only some of the direct destinations out of the TUN
+	// (Android), so the router takes one that enters it through an exit, in place of
+	// dropping it.
+	CarryDirect bool
 	// DNS is called with the engine locked: it must not call back into the
 	// engine.
 	DNS Resolver
@@ -244,7 +248,7 @@ func NewEngine(cfg EngineConfig) (*Engine, error) {
 	}
 	e.assign, e.rules = e.layout, e.ruleRoutes
 	e.devices = deviceSet{key: cfg.WireGuardKey, router: e.router, node: node, log: cfg.Log, byName: map[string]*egressDevice{}}
-	e.routes = osRoutes{table: cfg.RouteTable, mu: &e.mu, warn: e.warn}
+	e.routes = osRoutes{table: cfg.RouteTable, carried: cfg.CarryDirect, mu: &e.mu, warn: e.warn}
 	e.ctx, e.cancel = context.WithCancel(context.Background())
 	if cfg.Interface != nil {
 		e.interfaceWatched = make(chan struct{})
@@ -661,8 +665,8 @@ func (e *Engine) statusLocked() Status {
 
 func (e *Engine) TUNName() string { return e.tunName }
 
-// SetMapVersion sets the map version the engine tells its neighbors
-// (path.Node.SetVersion).
+// SetMapVersion sets the map version ([netmap.Header.Order]) the engine tells its
+// neighbors (path.Node.SetVersion).
 func (e *Engine) SetMapVersion(v uint64) { e.node.SetVersion(v) }
 
 // LinkUp reports whether a link to node is up. It doesn't wait for an Apply.
@@ -673,6 +677,9 @@ func (e *Engine) Linked() bool { return e.node.Linked() }
 
 // Rest is path.Node.Rest.
 func (e *Engine) Rest(rests bool) <-chan struct{} { return e.node.Rest(rests) }
+
+// Moved is path.Node.Moved.
+func (e *Engine) Moved(online bool) { e.node.Moved(online) }
 
 func (e *Engine) Close() error {
 	e.cancel()

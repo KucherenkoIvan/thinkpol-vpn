@@ -6,7 +6,6 @@ import (
 	"net"
 	"net/netip"
 	"slices"
-	"strconv"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -66,6 +65,8 @@ type Options struct {
 	// TunnelControl binds the sockets asking exit nodes to the overlay interface, so
 	// those queries can leave through the tunnel only.
 	TunnelControl func(network, address string, c syscall.RawConn) error
+	// Net zero is the OS's sockets, with TunnelControl.
+	Net Net
 	// Port is the port to serve on; 0 is Port.
 	Port uint16
 	// TunnelPort is the port exit nodes' resolvers are asked at; 0 is Port.
@@ -76,6 +77,27 @@ type Options struct {
 	// Log gets failures to listen and a change of the first upstream, never
 	// anything about a query.
 	Log *slog.Logger
+}
+
+// Net has the sockets that clients ask at and exit nodes are asked from. A node brings those
+// of a TCP/IP stack of its own where the OS's don't get to the overlay (Android keeps an
+// app out of its own VPN).
+type Net struct {
+	ListenPacket func(at netip.AddrPort) (net.PacketConn, error)
+	Listen       func(at netip.AddrPort) (net.Listener, error)
+	Dial         func(ctx context.Context, network, address string) (net.Conn, error)
+}
+
+func osNet(control func(network, address string, c syscall.RawConn) error) Net {
+	return Net{
+		ListenPacket: func(at netip.AddrPort) (net.PacketConn, error) {
+			return new(net.ListenConfig).ListenPacket(context.Background(), "udp", at.String())
+		},
+		Listen: func(at netip.AddrPort) (net.Listener, error) {
+			return new(net.ListenConfig).Listen(context.Background(), "tcp", at.String())
+		},
+		Dial: dialWith(control),
+	}
 }
 
 const DefaultCacheSize = 2048
@@ -148,6 +170,9 @@ func New(o Options) *Server {
 	}
 	if o.Log == nil {
 		o.Log = slog.New(slog.DiscardHandler)
+	}
+	if o.Net.Dial == nil {
+		o.Net = osNet(o.TunnelControl)
 	}
 	s := &Server{opts: o, cache: newCache(max(o.CacheSize, 0)), inflight: make(chan struct{}, maxInflight), exchange: exchangeWith,
 		perClient: map[netip.Addr]int{}, serving: map[netip.Addr]*listening{}, failing: map[netip.Addr]bool{}}
@@ -248,13 +273,12 @@ func (s *Server) reconcile() {
 }
 
 func (s *Server) listen(a netip.Addr) (*listening, error) {
-	addr := net.JoinHostPort(a.String(), strconv.Itoa(int(s.opts.Port)))
-	var lc net.ListenConfig
-	pc, err := lc.ListenPacket(context.Background(), "udp", addr)
+	at := netip.AddrPortFrom(a, s.opts.Port)
+	pc, err := s.opts.Net.ListenPacket(at)
 	if err != nil {
 		return nil, err
 	}
-	ln, err := lc.Listen(context.Background(), "tcp", addr)
+	ln, err := s.opts.Net.Listen(at)
 	if err != nil {
 		_ = pc.Close()
 		return nil, err

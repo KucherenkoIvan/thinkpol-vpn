@@ -107,7 +107,7 @@ func (d *Dir) Create(name string, data []byte) error {
 	dirfd := int(d.f.Fd())
 	tmp, err := d.writeAside("."+name+"."+rand.Text()+".new", data)
 	if err == nil {
-		err = unix.Linkat(dirfd, tmp, dirfd, name, 0)
+		err = intoPlace(dirfd, tmp, name)
 	}
 	_ = unix.Unlinkat(dirfd, tmp, 0)
 	if err != nil {
@@ -132,4 +132,13 @@ func (d *Dir) writeAside(tmp string, data []byte) (string, error) {
 
 func (d *Dir) Remove(name string) error {
 	return trusteddir.RemoveEntry(d.f, name)
+}
+
+// rename fails only if nothing is renamed. Without the sync a power cut may undo it.
+func (d *Dir) rename(from, to string) error {
+	if err := trusteddir.Rename(d.f, from, to); err != nil {
+		return err
+	}
+	_ = d.f.Sync()
+	return nil
 }
