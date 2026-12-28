@@ -69,3 +69,4 @@ The supervisor reads no stranger's byte, in both isolation modes, and the lab sh
   - It got the options of every transport, a plugin's too: only those of its listeners.
   - Its limits are one function with the programs', and it is the first the kernel ends when memory runs out.
   - Went: the count of dropped messages that nothing read, and the test of the re-checks where the agent no longer does them (the gate has it).
+- 2026-12-28 in-progress → review — make lint, make test and the full lab pass on the merged branch, the race detector on every changed package. Not verified: a real server
