@@ -95,6 +95,9 @@ func watchJoin(ctx context.Context, w io.Writer, c *localapi.Client) error {
 	// A service that leaves its space for this, or whose kill switch was set, ends and comes back.
 	for ctx.Err() == nil && unfinished() && (err == nil || localapi.RefusalIn(err).Code == localapi.ServiceDown) {
 		if _, back := comeBack(ctx, c, func(*localapiv1.Status) bool { return true }); back != nil {
+			if state != localapiv1.JoinState_JOIN_STATE_UNSPECIFIED {
+				err = nil // it was there: one that answered a last call as it stopped, too
+			}
 			break
 		}
 		err = watch()

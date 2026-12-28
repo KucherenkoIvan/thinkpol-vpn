@@ -6,11 +6,13 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 
@@ -41,8 +43,24 @@ func keepUpGlobals(t *testing.T) {
 	prev := slog.Default()
 	t.Cleanup(func() {
 		slog.SetDefault(prev)
-		grpclog.SetLoggerV2(grpclog.NewLoggerV2(io.Discard, io.Discard, os.Stderr))
+		grpcErrors.Store(nil)
 	})
+}
+
+// grpcErrors is where the last runUp has gRPC's errors go.
+var grpcErrors atomic.Pointer[slog.Logger]
+
+type grpcLogger struct{ grpclog.LoggerV2 }
+
+func (grpcLogger) Error(args ...any) {
+	if l := grpcErrors.Load(); l != nil {
+		l.Error(fmt.Sprint(args...))
+	}
+}
+
+func init() {
+	grpclog.SetLoggerV2(grpcLogger{grpclog.NewLoggerV2(io.Discard, io.Discard, io.Discard)})
+	setGRPCLogger = grpcErrors.Store
 }
 
 // A start of a node that isn't known not to run closed off, under a definition for one

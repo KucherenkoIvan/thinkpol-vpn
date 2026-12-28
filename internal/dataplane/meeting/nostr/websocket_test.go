@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"io"
 	"net"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -109,7 +110,7 @@ func TestASilentConnectionIsAsked(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				ours, relay := net.Pipe()
 				defer func() { _ = relay.Close() }()
-				pings := 0
+				var pings atomic.Int32
 				go func() {
 					for {
 						b := make([]byte, 6)
@@ -117,7 +118,7 @@ func TestASilentConnectionIsAsked(t *testing.T) {
 							return
 						}
 						if b[0] == final|opPing && b[1] == masked {
-							pings++
+							pings.Add(1)
 						}
 						if answers {
 							_, _ = relay.Write(frameOf(final|opPong, nil))
@@ -131,14 +132,14 @@ func TestASilentConnectionIsAsked(t *testing.T) {
 					ended <- time.Since(began)
 				}()
 				if !answers {
-					if took := <-ended; took < idleFor+pongIn || took > idleFor*5/4+pongIn || pings != 1 {
-						t.Errorf("given up after %v and %d pings", took, pings)
+					if took := <-ended; took < idleFor+pongIn || took > idleFor*5/4+pongIn || pings.Load() != 1 {
+						t.Errorf("given up after %v and %d pings", took, pings.Load())
 					}
 					return
 				}
 				bubble.Pass(time.Hour)
-				if len(ended) > 0 || pings < 60 || pings > 90 {
-					t.Errorf("ended: %v, pings in an hour: %d", len(ended) > 0, pings)
+				if len(ended) > 0 || pings.Load() < 60 || pings.Load() > 90 {
+					t.Errorf("ended: %v, pings in an hour: %d", len(ended) > 0, pings.Load())
 				}
 				_ = ours.Close()
 				<-ended

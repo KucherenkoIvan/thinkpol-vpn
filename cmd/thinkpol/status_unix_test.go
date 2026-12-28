@@ -40,19 +40,24 @@ func serveStatus(t *testing.T, m *agenttest.Machine) string {
 	return serveAPI(t, m, localapi.Policy{Service: strconv.Itoa(os.Geteuid())})
 }
 
-// serveAPI is serveStatus deciding who may call by p; the socket is this
-// process's either way, so a caller reaches the service, and p alone
-// refuses it.
-func serveAPI(t *testing.T, m *agenttest.Machine, p localapi.Policy) string {
+// socketDir isn't t.TempDir, whose long path would pass the unix socket path's limit (104
+// bytes on macOS).
+func socketDir(t *testing.T) string {
 	t.Helper()
-	// Not t.TempDir: its long path would pass the unix socket path's
-	// limit (104 bytes on macOS).
 	dir, err := os.MkdirTemp("", "tpst")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	socket := filepath.Join(dir, "api", "api.sock")
+	return dir
+}
+
+// serveAPI is serveStatus deciding who may call by p; the socket is this
+// process's either way, so a caller reaches the service, and p alone
+// refuses it.
+func serveAPI(t *testing.T, m *agenttest.Machine, p localapi.Policy) string {
+	t.Helper()
+	socket := filepath.Join(socketDir(t), "api", "api.sock")
 	l, err := localapi.Listen(socket, localapi.Policy{Service: strconv.Itoa(os.Geteuid())})
 	if err != nil {
 		t.Fatal(err)

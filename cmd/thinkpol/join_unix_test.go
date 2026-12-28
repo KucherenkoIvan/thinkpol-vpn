@@ -5,13 +5,23 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
+	"net"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/localapi"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/agenttest"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/join"
+	localapiv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/localapi/v1"
 )
 
 // onceShown has then happen once text is in what is printed.
@@ -92,5 +102,49 @@ func TestJoinCancelAsksNothingElse(t *testing.T) {
 	}
 	if code, _, stderr := runCLI(t, "join", "-socket", socket, "-cancel"); code != exitOK || m.Joining != nil {
 		t.Errorf("-cancel: exit %d, joining %v\n%s", code, m.Joining, stderr)
+	}
+}
+
+// stoppingService ends the stream as a stop does, answers one more call, and is gone.
+type stoppingService struct {
+	localapiv1.UnimplementedLocalServiceServer
+	watched, asked bool
+}
+
+func (s *stoppingService) WatchJoin(_ *localapiv1.WatchJoinRequest, stream grpc.ServerStreamingServer[localapiv1.WatchJoinResponse]) error {
+	if s.watched {
+		return status.Error(codes.Unavailable, "")
+	}
+	s.watched = true
+	return stream.Send(&localapiv1.WatchJoinResponse{Progress: &localapiv1.JoinProgress{State: localapiv1.JoinState_JOIN_STATE_WAITING}})
+}
+
+func (s *stoppingService) GetStatus(context.Context, *localapiv1.GetStatusRequest) (*localapiv1.GetStatusResponse, error) {
+	if s.asked {
+		return nil, status.Error(codes.Unavailable, "")
+	}
+	s.asked = true
+	return &localapiv1.GetStatusResponse{Status: &localapiv1.Status{}}, nil
+}
+
+func TestAServiceThatStopsDuringAJoinIsNoneThatNeverRan(t *testing.T) {
+	defer func(d time.Duration) { comeBackWithin = d }(comeBackWithin)
+	comeBackWithin = 200 * time.Millisecond
+	socket := filepath.Join(socketDir(t), "api.sock")
+	l, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := grpc.NewServer()
+	localapiv1.RegisterLocalServiceServer(srv, &stoppingService{})
+	go func() { _ = srv.Serve(l) }()
+	defer srv.Stop()
+	c, err := localapi.Dial(socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = c.Close() }()
+	if err := watchJoin(t.Context(), &bytes.Buffer{}, c); !errors.Is(err, errNotJoined) {
+		t.Errorf("a join whose service stopped ended with %v", err)
 	}
 }

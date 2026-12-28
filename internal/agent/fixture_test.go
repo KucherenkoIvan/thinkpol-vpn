@@ -126,7 +126,7 @@ func (s *testSpace) sections() (a, b netmap.Section) {
 // later map's.
 func membershipOf(t *testing.T, m *netmap.Map, keys NodeKeys, closedOff bool, allowed domain.Allowed, edits ...func(*netmap.Section)) *domain.Membership {
 	t.Helper()
-	narrow := narrowTo(allowed)
+	narrow := narrowTo(allowed, true)
 	mem, err := domain.NewMembership(m, keys.Map, keys.ID, closedOff, func(sec netmap.Section) (netmap.Section, []domain.Rejected) {
 		sec, left := narrow(sec)
 		for _, edit := range edits {

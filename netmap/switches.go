@@ -22,13 +22,14 @@ func (s Switches) LANOrTunnel() bool { return s.LAN || s.Tunnel }
 func (s Switches) ingressRelayOrEgress() bool { return s.Ingress || s.Relay || s.Egress }
 
 // CanRun refuses what no node runs together yet (docs/design/nodes.md, "What can't run
-// yet"). publicPort is whether it listens where anyone may connect.
+// yet"), and what thinkpol-admin's page doesn't set up yet, which asks with publicPort for
+// a machine that listens where anyone may connect.
 func (s Switches) CanRun(publicPort bool) error {
 	switch {
 	case s.LANOrTunnel() && s.Egress:
 		return errors.New("egress needs a node that runs closed off, so without LAN and tunnel")
 	case s.LANOrTunnel() && publicPort:
-		return errors.New("a node with LAN or tunnel on accepts links by p2p only, so it has no listeners")
+		return errors.New("LAN or tunnel beside a public port is for the space's spec to say, for now")
 	}
 	return nil
 }

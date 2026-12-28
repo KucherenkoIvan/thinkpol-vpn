@@ -80,5 +80,8 @@
 // malformed, names a listener the worker doesn't have or attaches anything but
 // a TCP connection is dropped, and nothing waits for the closing of what it sent.
 //
+// [OwnGate] is the same without a worker, for a member's machine. There nothing waits for
+// the gate to read either: a reply that its socket has no room for is lost.
+//
 //archcheck:ignore package-outside-layers it is a process that the supervisor starts (DESIGN.md "Repository layout")
 package worker

@@ -55,7 +55,7 @@ func Await(t *testing.T, timeout time.Duration, what string, cond func() error) 
 
 // PollKernel is for what the kernel changes and tells nobody of: nftables
 // counters, a neighbour entry learned, a space's table rewritten in the
-// space's own namespace.
+// space's own namespace, a user's processes and sockets.
 func PollKernel(t *testing.T, timeout time.Duration, what string, cond func() error) {
 	t.Helper()
 	for deadline := time.Now().Add(timeout); ; {

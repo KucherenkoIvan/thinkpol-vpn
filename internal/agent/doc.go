@@ -292,8 +292,9 @@
 //   - a link accepted in a space: the join record. The start puts the space aside and
 //     joins as above, in no space. It has the others in its status, and each may be
 //     activated, which gives the joining up.
-//   - a switch ([usecases.SpaceCommands.Activate]): the space's id in the file active. The
-//     start puts that space in the place of the one there.
+//   - a switch ([usecases.SpaceCommands.Activate]): the space's id in the file active, once
+//     its files were read as a start reads them, for one that can't start leaves a phone with
+//     a VPN and nobody behind it. The start puts that space in the place of the one there.
 //   - a space that begins here: that space, complete, beside the others, then active.
 //
 // So a crash at any moment is one before the request, or a start that another start goes
