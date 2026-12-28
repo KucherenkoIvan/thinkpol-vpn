@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/localapi"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/localapi"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/netcfg"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/lab"

@@ -4,7 +4,7 @@ import (
 	"context"
 	"flag"
 
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/localapi"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/localapi"
 )
 
 func init() {

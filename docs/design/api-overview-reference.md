@@ -144,7 +144,7 @@ Reads `config.json` and the flags exactly as `up` does, with `up`'s flags, and p
 
 Every one of these takes `-socket path`. Its default is the platform's default socket, the same one `up -api-socket` defaults to. The client probes the socket first, so a missing service or a caller without access gets a plain message. All of them exit 0 on success, 1 on any refusal or failure, and 2 on a usage error.
 
-Errors that every client can print (`internal/agent/localapi/client.go`, `errors.go`):
+Errors that every client can print (`internal/agent/adapters/localapi/client.go`, `errors.go`):
 
 | Situation | Message (after `thinkpol <cmd>: `) |
 |---|---|
@@ -736,7 +736,7 @@ Synopsis: `thinkpol worker -space <id>`. It runs one space's sandboxed worker. O
 
 ## Local API
 
-The gRPC service `thinkpol.localapi.v1.LocalService` (`proto/thinkpol/localapi/v1/localapi.proto`, server in `internal/agent/localapi/`). Its documentation is the package doc and [desktop client](desktop-client.md#the-local-api).
+The gRPC service `thinkpol.localapi.v1.LocalService` (`proto/thinkpol/localapi/v1/localapi.proto`, server in `internal/agent/adapters/localapi/`). Its documentation is the package doc and [desktop client](desktop-client.md#the-local-api).
 
 ### Socket and gates
 
@@ -751,7 +751,7 @@ The gRPC service `thinkpol.localapi.v1.LocalService` (`proto/thinkpol/localapi/v
 The gates work as follows:
 
 1. **The directory.** Only root, the service's user and the group can reach the socket. On Windows the pipe's rights do this, with administrators for root. Anyone else fails at `connect()`, and the CLI says `permission denied: the local API at … is for root and the members of its group`.
-2. **Each call.** The caller's kernel-recorded credentials are checked against `methodAccess` (`internal/agent/localapi/auth.go`). Root and the service's user have `AccessAdmin`. Members of the group have `AccessControl`. Anyone else has `AccessNone`. A call missing from the table needs `AccessAdmin`.
+2. **Each call.** The caller's kernel-recorded credentials are checked against `methodAccess` (`internal/agent/adapters/localapi/auth.go`). Root and the service's user have `AccessAdmin`. Members of the group have `AccessControl`. Anyone else has `AccessNone`. A call missing from the table needs `AccessAdmin`.
 
 Limits: 32 connections and 16 calls per connection. All watchers share one status snapshot, taken at most every 250ms. If the API can't serve, the node runs on and retries every 10s.
 
