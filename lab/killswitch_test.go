@@ -132,7 +132,7 @@ func killSwitchLiveAgent(k *killSwitchLab) {
 	t := k.t
 	// A member's explicit off in preferences.pb, as in the unsplit
 	// sequence, not the node's default: the "off" posture must hold
-	// against it (internal/agent's package doc, "The kill switch").
+	// against it (internal/agent/adapters/host's package doc, "The kill switch").
 	k.thinkpol("kill-switch", "off")
 	k.thinkpol("split-tunnel", "off")
 	k.thinkpol("connect")
@@ -187,7 +187,7 @@ func killSwitchCrashPosture(k *killSwitchLab) {
 	t := k.t
 	// A member's explicit off in preferences.pb, as in the unsplit
 	// sequence, not the node's default: the crash posture and the opt-out
-	// must hold against it (internal/agent's package doc, "The kill
+	// must hold against it (internal/agent/adapters/host's package doc, "The kill
 	// switch").
 	k.thinkpol("kill-switch", "off")
 	k.thinkpol("split-tunnel", "off")

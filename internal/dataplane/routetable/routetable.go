@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/netcfg"
 	"github.com/KucherenkoIvan/thinkpol-vpn/lists"
 )
@@ -334,7 +335,7 @@ type Enforcer struct {
 	// guardUnsupported is terminal; guardFailing is retried every RetryAfter.
 	guardFailing, guardUnsupported bool
 
-	status Status
+	status dataplane.RouteTableStatus
 
 	// Each failure retried every RetryAfter is limited on its own.
 	guardWarn, reapplyWarn, watchWarn, guardWatchWarn warnLimit
@@ -344,55 +345,6 @@ type Enforcer struct {
 	// fullTunnels are the other full tunnels last warned of.
 	fullTunnels []string
 }
-
-// Status holds numbers and codes only.
-type Status struct {
-	// Enforced says the last Want's routes are in place.
-	Enforced bool
-	Error    ErrorCode
-	// GuardEnforced says the leak guard is in place, for what both the routes
-	// in place and the last Want exempt (guardFor).
-	GuardEnforced bool
-	GuardError    ErrorCode
-	// Routes is how many routes the last applied Want put in place.
-	Routes int
-	// LastApply is how long the last logged Apply took.
-	LastApply time.Duration
-	// Reapplies includes the guard's alone, and re-Applies that changed
-	// nothing.
-	Reapplies   uint64
-	ReappliesBy Triggers
-	// Events is zero where the configurator counts none, and after Close.
-	Events netcfg.WatchEvents
-	// RulesAhead counts what other software has in place that may route around
-	// the tunnel and the layout can't override (Layout.Ahead).
-	RulesAhead int
-	// OverlayAhead counts foreign host routes inside the overlay's networks
-	// that nothing outranks (macOS, Windows): a peer's traffic leaves around the
-	// tunnel.
-	OverlayAhead int
-	// CorruptRecords counts the route records found corrupt in this boot
-	// (macOS), as of the last survey.
-	CorruptRecords int
-	// UnownedRoutes counts the routes with thinkpol's route flag that no
-	// record names (macOS), as of the last survey.
-	UnownedRoutes int
-}
-
-type Triggers struct {
-	// Change: a burst of the routing events Watch reports.
-	Change   uint64
-	Backstop uint64
-	Retry    uint64
-	// Resume: the check after an Enforce of a new Want, for what changed while
-	// the watcher was paused.
-	Resume uint64
-	// Guard: the guard's own Watch, or its watch subscribed again after a
-	// failure; the guard alone is put back.
-	Guard uint64
-}
-
-func (c Triggers) Total() uint64 { return c.Change + c.Backstop + c.Retry + c.Resume + c.Guard }
 
 type Trigger string
 
@@ -406,7 +358,7 @@ const (
 	TriggerGuard    Trigger = "guard"
 )
 
-func (c *Triggers) count(t Trigger) {
+func count(c *dataplane.RouteTableTriggers, t Trigger) {
 	switch t {
 	case TriggerChange:
 		c.Change++
@@ -422,26 +374,6 @@ func (c *Triggers) count(t Trigger) {
 		panic(fmt.Sprintf("routetable: a re-apply counted under trigger %q", t))
 	}
 }
-
-// ErrorCode is only a code; the log has the detail.
-type ErrorCode string
-
-const (
-	ErrorApply   ErrorCode = "apply_failed"
-	ErrorReapply ErrorCode = "reapply_failed"
-	// ErrorUnsupported: rules need Linux 4.17 or later; terminal.
-	ErrorUnsupported ErrorCode = "unsupported"
-	// ErrorTUNDown: everything but direct destinations is unreachable until
-	// the TUN is back.
-	ErrorTUNDown ErrorCode = "tun_down"
-	// ErrorGuard: the routes may be in place, the leak guard isn't; retried
-	// every RetryAfter.
-	ErrorGuard ErrorCode = "guard_failed"
-	// ErrorGuardUnsupported: the OS can't hold the leak guard
-	// (ErrGuardUnsupported); terminal. Interface-bound sockets aren't
-	// confined.
-	ErrorGuardUnsupported ErrorCode = "guard_unsupported"
-)
 
 const (
 	debounce = 200 * time.Millisecond
@@ -575,15 +507,15 @@ func (e *Enforcer) apply(ctx context.Context, w Want, trigger Trigger) error {
 	defer e.mu.Unlock()
 	e.status.Enforced = err == nil
 	if again {
-		e.status.ReappliesBy.count(trigger)
+		count(&e.status.ReappliesBy, trigger)
 	}
 	if err != nil {
-		e.status.Error = ErrorApply
+		e.status.Error = dataplane.RouteTableApplyFailed
 		if again {
-			e.status.Error = ErrorReapply
+			e.status.Error = dataplane.RouteTableReapplyFailed
 		}
 		if errors.Is(err, errors.ErrUnsupported) {
-			e.unsupported, e.status.Error = true, ErrorUnsupported
+			e.unsupported, e.status.Error = true, dataplane.RouteTableUnsupported
 		}
 		return fmt.Errorf("routetable: %w", err)
 	}
@@ -597,7 +529,7 @@ func (e *Enforcer) apply(ctx context.Context, w Want, trigger Trigger) error {
 		}
 	}
 	if !TUNUp(w, s) {
-		e.status.Enforced, e.status.Error = false, ErrorTUNDown
+		e.status.Enforced, e.status.Error = false, dataplane.RouteTableTUNDown
 	}
 	e.status.RulesAhead, e.status.OverlayAhead = l.Ahead, l.OverlayAhead
 	if !again || e.status.Routes != len(l.Config.Routes) {
@@ -679,7 +611,7 @@ func (e *Enforcer) applyGuard(ctx context.Context, x Exempt) {
 		e.logCleared(&e.guardWarn, "route table: the leak guard is in place again")
 	case errors.Is(err, ErrGuardUnsupported):
 		e.guardFailing, e.guardUnsupported = false, true
-		e.status.GuardEnforced, e.status.GuardError = false, ErrorGuardUnsupported
+		e.status.GuardEnforced, e.status.GuardError = false, dataplane.RouteTableGuardUnsupported
 		// Terminal: nothing retries the guard.
 		e.warnTerminal(&e.guardWarn, "route table: the OS can't hold the leak guard; sockets bound to an interface aren't confined", err)
 	default:
@@ -688,7 +620,7 @@ func (e *Enforcer) applyGuard(ctx context.Context, x Exempt) {
 			e.warnRetry(&e.guardWarn, "route table: applying the leak guard failed, retrying", err)
 		}
 		e.guardFailing = true
-		e.status.GuardEnforced, e.status.GuardError = false, ErrorGuard
+		e.status.GuardEnforced, e.status.GuardError = false, dataplane.RouteTableGuardFailed
 	}
 }
 
@@ -697,13 +629,14 @@ func (e *Enforcer) applyGuard(ctx context.Context, x Exempt) {
 func (e *Enforcer) Changed() <-chan struct{} { return e.changed }
 
 // Status never waits for an Apply.
-func (e *Enforcer) Status() Status {
+func (e *Enforcer) Status() dataplane.RouteTableStatus {
 	e.mu.Lock()
 	st, closed := e.status, e.closed
 	e.mu.Unlock()
-	st.Reapplies = st.ReappliesBy.Total()
+	by := st.ReappliesBy
+	st.Reapplies = by.Change + by.Backstop + by.Retry + by.Resume + by.Guard
 	if c, ok := e.cfg.(netcfg.EventCounter); ok && !closed {
-		st.Events = c.WatchEvents()
+		st.Events = dataplane.RouteTableEvents(c.WatchEvents())
 	}
 	return st
 }
@@ -720,7 +653,7 @@ func (e *Enforcer) Close() error {
 	e.pauseWatching()
 	e.mu.Lock()
 	e.closed = true
-	e.want, e.applied, e.status = nil, nil, Status{}
+	e.want, e.applied, e.status = nil, nil, dataplane.RouteTableStatus{}
 	e.mu.Unlock()
 	var err error
 	if e.guard != nil {
@@ -924,6 +857,6 @@ func (e *Enforcer) reapplyGuard(ctx context.Context) {
 	}
 	e.applyGuard(ctx, guardFor(*held, *want))
 	e.mu.Lock()
-	e.status.ReappliesBy.count(TriggerGuard)
+	count(&e.status.ReappliesBy, TriggerGuard)
 	e.mu.Unlock()
 }

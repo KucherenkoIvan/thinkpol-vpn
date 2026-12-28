@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/host"
 	"log/slog"
 	"net/netip"
 	"os"
@@ -322,7 +323,7 @@ func TestTheStatusSaysWhetherTheRouteTableHoldsTheRules(t *testing.T) {
 		table := &wantsTable{}
 		b := startDevice(t, s, reg, true, deviceOpt{
 			prepare: func(_ *Config, p *Platform) {
-				p.NewRouteTable = func(*slog.Logger, routetable.Guard) (RouteEnforcer, error) { return table, nil }
+				p.NewRouteTable = func(*slog.Logger, routetable.Guard) (host.RouteTable, error) { return table, nil }
 			},
 		})
 		b.tunnel(t, ConnectionRunning)
@@ -396,30 +397,16 @@ func TestAServerRefusesConnect(t *testing.T) {
 	}
 }
 
-type stubWorkerReporter struct {
-	workers []supervisor.WorkerInfo
+type stubWorkers struct {
+	has     []WorkerStatus
 	reports map[netmap.SpaceID][]byte
 }
 
-func (s stubWorkerReporter) Workers() []supervisor.WorkerInfo   { return s.workers }
-func (stubWorkerReporter) Listeners() []supervisor.ListenerInfo { return nil }
-func (stubWorkerReporter) Egress() supervisor.EgressInfo        { return supervisor.EgressInfo{} }
+func (s stubWorkers) Workers() []WorkerStatus         { return s.has }
+func (stubWorkers) Listeners() []PublicListenerStatus { return nil }
+func (stubWorkers) Egress() ports.Egress              { return ports.Egress{} }
 
-// The status carries why a worker's process ended as its code, not the
-// error's text.
-func TestWorkerLastExitInStatus(t *testing.T) {
-	space := netmap.SpaceID{0x01}
-	st := (&report{
-		isolation: supervisor.IsolationContainer,
-		workers: stubWorkerReporter{workers: []supervisor.WorkerInfo{{Space: space, Ready: false, Starts: 1,
-			LastExit: "start: no such file", LastExitReason: supervisor.ExitSpawnFailed}}},
-	}).status()
-	if len(st.Workers) != 1 || st.Workers[0].LastExit != supervisor.ExitSpawnFailed {
-		t.Fatalf("workers %+v", st.Workers)
-	}
-}
-
-func (s stubWorkerReporter) Report(space netmap.SpaceID) ([]byte, error) {
+func (s stubWorkers) Report(space netmap.SpaceID) ([]byte, error) {
 	if b, ok := s.reports[space]; ok {
 		return b, nil
 	}
@@ -446,7 +433,7 @@ func TestAServersDataPlaneIsItsWorkersReport(t *testing.T) {
 		"not ready":             {own, false, good, 0, ""},
 		"another space's alone": {other, true, good, 0, ""},
 	} {
-		sup := stubWorkerReporter{workers: []supervisor.WorkerInfo{{Space: tc.space, Ready: tc.ready}}}
+		sup := stubWorkers{has: []WorkerStatus{{Space: tc.space, Ready: tc.ready}}}
 		if tc.report != nil {
 			sup.reports = map[netmap.SpaceID][]byte{tc.space: tc.report}
 		}
@@ -478,7 +465,7 @@ func TestAWorkersReportKeepsEverythingItSays(t *testing.T) {
 		t.Fatal(err)
 	}
 	space := netmap.SpaceID{1}
-	sup := stubWorkerReporter{workers: []supervisor.WorkerInfo{{Space: space, Ready: true}}, reports: map[netmap.SpaceID][]byte{space: b}}
+	sup := stubWorkers{has: []WorkerStatus{{Space: space, Ready: true}}, reports: map[netmap.SpaceID][]byte{space: b}}
 	if got := (&report{isolation: supervisor.IsolationContainer, space: space, workers: sup}).status().DataPlane; !reflect.DeepEqual(got, &want) {
 		t.Errorf("got  %+v\nwant %+v", got, want)
 	}
@@ -505,7 +492,7 @@ func TestReachCountsTheRelaysThatAnswer(t *testing.T) {
 		"through one without name": {device(true, true, relay2), &Reach{2, 2, relay2.String()}},
 		"none answers":             {device(false, false, netmap.NodeID{}), &Reach{0, 2, ""}},
 		"none dialed out yet":      {Status{Connection: ConnectionRunning, DataPlane: &dataplane.Status{}}, &Reach{}},
-		"only the overlay routed":  {Status{Connection: ConnectionRunning, Mode: routetable.ModeLAN, DataPlane: device(true, true, relay1).DataPlane}, &Reach{2, 2, ""}},
+		"only the overlay routed":  {Status{Connection: ConnectionRunning, Mode: domain.ModeLAN, DataPlane: device(true, true, relay1).DataPlane}, &Reach{2, 2, ""}},
 		"another device in reach": {func() Status {
 			st := device(false, true, relay2)
 			st.DataPlane.Neighbors = append(st.DataPlane.Neighbors, path.NeighborStatus{Node: path.NodeID{9}, Up: true})
@@ -558,9 +545,9 @@ func TestHealth(t *testing.T) {
 		{"one down", Status{Connection: ConnectionRunning, DataPlane: &dataplane.Status{Neighbors: []path.NeighborStatus{up, down},
 			LastApplyError: dataplane.StepRouter, Skipped: []dataplane.Skip{{}}}},
 			Health{HealthDegraded, []Problem{ProblemApplyFailed, ProblemNeighborDown, ProblemSkipped}}},
-		{"a p2p link not open", Status{Connection: ConnectionRunning, spare: []path.NodeID{{7}}, DataPlane: &dataplane.Status{
+		{"a p2p link not open", Status{Connection: ConnectionRunning, spare: []netmap.NodeID{{7}}, DataPlane: &dataplane.Status{
 			Neighbors: []path.NeighborStatus{up, {Node: path.NodeID{7}}}}}, Health{}},
-		{"a p2p link alone open", Status{Connection: ConnectionRunning, spare: []path.NodeID{{7}}, DataPlane: &dataplane.Status{
+		{"a p2p link alone open", Status{Connection: ConnectionRunning, spare: []netmap.NodeID{{7}}, DataPlane: &dataplane.Status{
 			Neighbors: []path.NeighborStatus{down, {Node: path.NodeID{7}, Up: true}}}}, Health{HealthDegraded, []Problem{ProblemNeighborDown}}},
 		{"route table not enforced", Status{Connection: ConnectionRunning, DataPlane: &dataplane.Status{
 			RouteTable: dataplane.RouteTableStatus{Error: dataplane.RouteTableReapplyFailed, Routes: 9}}},
@@ -595,7 +582,7 @@ func TestHealth(t *testing.T) {
 		{"a rule naming a chain the device doesn't have", Status{Connection: ConnectionRunning, DataPlane: &dataplane.Status{
 			Rules: dataplane.RuleStatus{Skipped: []rules.Skip{{Origin: rules.OriginLocal, Reason: rules.ReasonNoChain}}}}},
 			Health{HealthDegraded, []Problem{ProblemRuleChain}}},
-		{"the same with only the overlay routed", Status{Connection: ConnectionRunning, Mode: routetable.ModeLAN, DataPlane: &dataplane.Status{
+		{"the same with only the overlay routed", Status{Connection: ConnectionRunning, Mode: domain.ModeLAN, DataPlane: &dataplane.Status{
 			Rules: dataplane.RuleStatus{Skipped: []rules.Skip{{Origin: rules.OriginLocal, Reason: rules.ReasonNoChain}}}}}, Health{}},
 		{"server", Status{Connection: ConnectionServing, Workers: []WorkerStatus{{Ready: true, Starts: 1}}}, Health{}},
 		{"server worker down", Status{Connection: ConnectionServing, Workers: []WorkerStatus{{Ready: true, Starts: 3}, {}},
@@ -608,9 +595,9 @@ func TestHealth(t *testing.T) {
 			Health{HealthDegraded, []Problem{ProblemDNSNoAnswer}}},
 		{"server whose worker's names are mostly unanswered", Status{Isolation: supervisor.IsolationContainer, Connection: ConnectionServing, DataPlane: &dataplane.Status{NamesUnanswered: true}},
 			Health{HealthDegraded, []Problem{ProblemDNSNoAnswer}}},
-		{"server whose egress interface is down", Status{Connection: ConnectionServing, Egress: &supervisor.EgressInfo{Interface: "exit0", Err: supervisor.EgressInterfaceDown}},
+		{"server whose egress interface is down", Status{Connection: ConnectionServing, Egress: &ports.Egress{Interface: "exit0", Err: string(supervisor.EgressInterfaceDown)}},
 			Health{HealthDegraded, []Problem{ProblemEgressInterface}}},
-		{"server whose egress interface is up", Status{Connection: ConnectionServing, Egress: &supervisor.EgressInfo{Interface: "exit0", Uplink: "exit0", IPv4: true}}, Health{}},
+		{"server whose egress interface is up", Status{Connection: ConnectionServing, Egress: &ports.Egress{Interface: "exit0", Uplink: "exit0", IPv4: true}}, Health{}},
 		{"server retrying", Status{Connection: ConnectionServing, Retrying: true}, Health{HealthDegraded, []Problem{ProblemRetrying}}},
 	} {
 		if got := tc.st.Health(); got.Level != tc.want.Level || !slices.Equal(got.Problems, tc.want.Problems) {
@@ -828,7 +815,7 @@ func newHeldRouteTable() *heldRouteTable {
 func (h *heldRouteTable) opt() deviceOpt {
 	return deviceOpt{
 		prepare: func(_ *Config, p *Platform) {
-			p.NewRouteTable = func(*slog.Logger, routetable.Guard) (RouteEnforcer, error) { return h, nil }
+			p.NewRouteTable = func(*slog.Logger, routetable.Guard) (host.RouteTable, error) { return h, nil }
 		},
 		node: func(n *Node) { h.node = n },
 	}
@@ -846,11 +833,11 @@ func (h *heldRouteTable) Enforce(context.Context, routetable.Want) error {
 	return nil
 }
 
-func (h *heldRouteTable) Status() routetable.Status {
+func (h *heldRouteTable) Status() dataplane.RouteTableStatus {
 	if h.fail.Load() {
-		return routetable.Status{Error: routetable.ErrorApply}
+		return dataplane.RouteTableStatus{Error: dataplane.RouteTableApplyFailed}
 	}
-	return routetable.Status{Enforced: true}
+	return dataplane.RouteTableStatus{Enforced: true}
 }
 
 func (h *heldRouteTable) Changed() <-chan struct{} { return nil }
@@ -1295,7 +1282,7 @@ func (h *hostTouches) count(plat *Platform) {
 	tun, cfg, table := plat.NewTUN, plat.NewConfigurator, plat.NewRouteTable
 	plat.NewTUN = func(name string, mtu int) (wgtun.Device, error) { h.n.Add(1); return tun(name, mtu) }
 	plat.NewConfigurator = func(o netcfg.Owner) (netcfg.Configurator, error) { h.n.Add(1); return cfg(o) }
-	plat.NewRouteTable = func(l *slog.Logger, g routetable.Guard) (RouteEnforcer, error) { h.n.Add(1); return table(l, g) }
+	plat.NewRouteTable = func(l *slog.Logger, g routetable.Guard) (host.RouteTable, error) { h.n.Add(1); return table(l, g) }
 	plat.ClearConfig = func(netcfg.Owner) error { h.n.Add(1); return nil }
 	plat.ClearRouteTable = func(routetable.Guard) error { h.n.Add(1); return nil }
 	plat.SetSystemDNS = func(dns.SystemConfig) (dns.System, error) { h.n.Add(1); return nil, errors.New("not here") }

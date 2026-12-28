@@ -36,7 +36,6 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/blobs"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/router"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/rules"
 	"github.com/KucherenkoIvan/thinkpol-vpn/join"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
@@ -225,7 +224,7 @@ func (n *fakeNode) SetMode(_ context.Context, mode domain.Mode) error {
 	if n.st.ClosedOff() {
 		return domain.ErrClosedOff
 	}
-	n.st.Mode = routetable.Mode(mode)
+	n.st.Mode = domain.Mode(mode)
 	return n.toggleErr
 }
 

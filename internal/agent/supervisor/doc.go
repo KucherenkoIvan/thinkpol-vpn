@@ -604,4 +604,6 @@
 // key, so a `reality` listener's gatekeeper holds that key. In order:
 // TP-063 for `udp` (M2), TP-088 for `reality`, and `tls`'s part with
 // TP-028 (after the MVP).
+//
+//archcheck:ports-only it starts and isolates processes (DESIGN.md "Repository layout")
 package supervisor

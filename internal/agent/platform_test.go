@@ -1,16 +1,15 @@
 package agent
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/host"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/servers"
 	"log/slog"
 	"net/netip"
 	"reflect"
 	"slices"
-	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -20,6 +19,7 @@ import (
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/supervisor"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/firewall"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/netcfg"
@@ -28,6 +28,9 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/reality"
 )
 
+// reapplyEvery is how often a device is looked at without anything new.
+var reapplyEvery = (&host.Device{}).ReapplyEvery()
+
 // testHost is the host's adapters as tests see them: fakes that touch
 // nothing on the host, and loud ones where a test should have set its own
 // (the TUN, the route table, the OS resolver configuration). No test
@@ -35,18 +38,17 @@ import (
 // own).
 func testHost() Host {
 	return Host{
-		WorkerHost: WorkerHost{
+		WorkerHost: WorkerHost{Namespace: host.Namespace{
 			NewConfigurator: func(netcfg.Owner) (netcfg.Configurator, error) {
 				return nil, errors.New("no configurator in this test")
 			},
 			NewTUN: func(string, int) (wgtun.Device, error) {
 				return nil, errors.New("no TUN in this test")
 			},
-			Transports: Transports,
-		},
-		DeviceHost: DeviceHost{
+		}, Transports: Transports},
+		Device: host.Device{
 			NewGuard: func() routetable.Guard { return nil },
-			NewRouteTable: func(*slog.Logger, routetable.Guard) (RouteEnforcer, error) {
+			NewRouteTable: func(*slog.Logger, routetable.Guard) (host.RouteTable, error) {
 				return noRouteTable{}, nil
 			},
 			ClearConfig:     func(netcfg.Owner) error { return nil },
@@ -60,6 +62,8 @@ func testHost() Host {
 			Subnets:       func() []netip.Prefix { return nil },
 			NewKillSwitch: (&memKillSwitches{}).new,
 			PassUsers:     func([]uint32) error { return nil },
+			RestoreDNS:    func() error { return nil },
+			LinksMarked:   host.LinksMarked, LinksNeedRoutes: host.LinksNeedRoutes,
 		},
 	}
 }
@@ -68,7 +72,6 @@ func testPlatform() Platform {
 	return Platform{
 		Host:          testHost(),
 		LockHost:      func() (func(), error) { return func() {}, nil },
-		RestoreDNS:    func() error { return nil },
 		ConnectRecord: &memConnectRecord{},
 		Inspect: Inspector{
 			Interface: func(string) netcfg.InterfaceReport {
@@ -183,9 +186,9 @@ func TestTransportsSocketsPerMode(t *testing.T) {
 			defer w.stop()
 			var asks markAsks
 			base := w.dataPlane(t, reg, NodeKeys{}, nil)
-			base.Namespace.Transports = asks.transports(reg)
+			base.On.Transports = asks.transports(reg)
 			sess := newFakeSession(s.id)
-			wc, err := WorkerConfig{Keys: s.a, Trust: s.trust(), Map: s.build(t, 1),
+			wc, err := servers.WorkerConfig{Keys: s.a, Trust: s.trust(), Map: s.build(t, 1),
 				TransportOptions: map[string]json.RawMessage{"reality": json.RawMessage(`{"coalesce":false}`)}}.Encode()
 			if err != nil {
 				t.Fatal(err)
@@ -216,50 +219,17 @@ func TestTransportsSocketsPerMode(t *testing.T) {
 	})
 }
 
-// Clearing one owner failing doesn't keep the other's leftovers; an OS
-// without an adapter for an owner has nothing to clear.
-func TestClearingTheNetworkTriesBothOwners(t *testing.T) {
-	var owners []netcfg.Owner
-	clearOwner := func(o netcfg.Owner) error {
-		owners = append(owners, o)
-		if o == netcfg.OwnerRouteTable {
-			return errors.New("no routing socket today")
-		}
-		return nil
-	}
-	h := DeviceHost{
-		NewGuard:        func() routetable.Guard { return nil },
-		ClearRouteTable: func(routetable.Guard) error { return clearOwner(netcfg.OwnerRouteTable) },
-		ClearConfig:     clearOwner,
-	}
-	var out bytes.Buffer
-	log := slog.New(slog.NewTextHandler(&out, nil))
-	h.clearNetwork(log)
-	if !slices.Equal(owners, []netcfg.Owner{netcfg.OwnerRouteTable, netcfg.OwnerOverlay}) {
-		t.Errorf("cleared %v", owners)
-	}
-	if got := out.String(); strings.Count(got, "removing a previous run's routes failed") != 1 ||
-		!strings.Contains(got, "route-table: no routing socket today") {
-		t.Errorf("log %q", got)
-	}
-	out.Reset()
-	h.ClearRouteTable = func(routetable.Guard) error { return fmt.Errorf("netcfg: %w", errors.ErrUnsupported) }
-	h.ClearConfig = func(netcfg.Owner) error { return fmt.Errorf("netcfg: %w", errors.ErrUnsupported) }
-	h.clearNetwork(log)
-	if out.Len() != 0 {
-		t.Errorf("unsupported: %q", out.String())
-	}
-}
-
 // noRouteTable is the test platform's route table: it takes every Want
 // and changes nothing, so a device's data plane runs in route-table mode,
 // as in production, and the host's routing stays as it is.
 type noRouteTable struct{}
 
 func (noRouteTable) Enforce(context.Context, routetable.Want) error { return nil }
-func (noRouteTable) Status() routetable.Status                      { return routetable.Status{Enforced: true} }
-func (noRouteTable) Changed() <-chan struct{}                       { return nil }
-func (noRouteTable) Close() error                                   { return nil }
+func (noRouteTable) Status() dataplane.RouteTableStatus {
+	return dataplane.RouteTableStatus{Enforced: true}
+}
+func (noRouteTable) Changed() <-chan struct{} { return nil }
+func (noRouteTable) Close() error             { return nil }
 
 // memConnectRecord is a ConnectRecord in memory, of one boot.
 type memConnectRecord struct {

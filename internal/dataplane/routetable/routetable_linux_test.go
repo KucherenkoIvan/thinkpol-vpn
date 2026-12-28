@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/firewall"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/netcfg"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
@@ -263,7 +264,7 @@ func TestEnforcesInANamespace(t *testing.T) {
 	// starts (a debounce later): until then IPv4 finds no route in the
 	// table and falls through to main.
 	d.ip(t, "link", "set", "thinkpol0", "down")
-	await(t, e.Changed(), "the status saying the TUN is down", func() bool { st := e.Status(); return !st.Enforced && st.Error == routetable.ErrorTUNDown })
+	await(t, e.Changed(), "the status saying the TUN is down", func() bool { st := e.Status(); return !st.Enforced && st.Error == dataplane.RouteTableTUNDown })
 	d.expect(t, map[string]string{"8.8.8.8": "unreachable", "2001:4860::8888": "unreachable", "100.64.0.9": "unreachable", "198.51.100.9": "via 192.0.2.3"})
 	d.ip(t, "link", "set", "thinkpol0", "up")
 	await(t, e.Changed(), "enforcement back after the TUN came up", func() bool { return e.Status().Enforced })

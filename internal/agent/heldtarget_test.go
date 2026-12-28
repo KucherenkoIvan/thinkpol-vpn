@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/ecdh"
 	"crypto/rand"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/servers"
 	"math"
 	"net"
 	"slices"
@@ -115,7 +116,7 @@ func TestAHeldTargetIsCheckedAgainOffTheRetryGrid(t *testing.T) {
 			c <- now
 			return c
 		}
-		runServerSpacesIn(t, newTestSpace(t), sup, func(s *serverSpaces) { s.retryAfter, s.after = RetryAfter, after })
+		runServerSpacesIn(t, newTestSpace(t), sup, func(s *servers.Spaces) { s.RetryAfter, s.After = RetryAfter, after })
 		<-done
 
 		mu.Lock()

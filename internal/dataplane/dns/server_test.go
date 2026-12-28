@@ -376,6 +376,15 @@ func TestListenersFollowTheConfig(t *testing.T) {
 	}
 }
 
+// Closing waits for the queries under way with s.mu held: one that needs it to be answered
+// never is, and Close never returns.
+func TestAQueryIsAnsweredWhileTheServerCloses(t *testing.T) {
+	f := newFixture(t, Options{})
+	f.srv.mu.Lock()
+	defer f.srv.mu.Unlock()
+	f.ask(t, "udp", "example.com.", dns.TypeA)
+}
+
 func TestCacheIsBounded(t *testing.T) {
 	c := newCache(2)
 	now := time.Now()

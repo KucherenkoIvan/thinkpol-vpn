@@ -21,7 +21,7 @@ import (
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/bubble"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/netcfg"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/redact"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/trusteddir/trusteddirtest"
 	"github.com/KucherenkoIvan/thinkpol-vpn/lists"
@@ -1912,7 +1912,7 @@ func TestWatchSignalsWhenTheGuardBreaks(t *testing.T) {
 // the redaction.
 func TestDetailNeverCutsThroughAnAddress(t *testing.T) {
 	head := strings.Repeat("x", detailMax-7) + " " // the limit falls in "2001:d|b8:..."
-	got := path.RedactError(errors.New(detail([]byte(head + "2001:db8:53::1 unknown\n"))))
+	got := redact.Error(errors.New(detail([]byte(head + "2001:db8:53::1 unknown\n"))))
 	if strings.Contains(got, "2001") || !strings.HasSuffix(got, strings.TrimSpace(head)+"...") {
 		t.Errorf("detail %q, want it cut before the address", got)
 	}
@@ -1924,7 +1924,7 @@ func TestPfctlsInputLineSurvivesRedaction(t *testing.T) {
 	err := fmt.Errorf("firewall: pfctl -a %s -f -: exit status 1%s", GuardAnchor,
 		detail([]byte(altq+"stdin:5: syntax error\nstdin:7: host 2001:db8:53::1 port 53 unknown\n")))
 	const want = "firewall: pfctl -a com.apple/000.thinkpol -f -: exit status 1: stdin line 5: syntax error; stdin line 7: host <addr> port 53 unknown"
-	if got := path.RedactError(err); got != want {
+	if got := redact.Error(err); got != want {
 		t.Errorf("redacted\n%s\nwant\n%s", got, want)
 	}
 }

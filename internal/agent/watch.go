@@ -56,7 +56,7 @@ func (w *mapWatcher) take(envelope []byte) (*netmap.Map, error) {
 	case m == nil:
 		return nil, fmt.Errorf("%w: %w", errForeignMap, err)
 	case err != nil:
-		return nil, fmt.Errorf("%w: %w", ErrMapRefused, withNodes(m, err))
+		return nil, fmt.Errorf("%w: %w", ErrMapRefused, err)
 	}
 	if err := w.file.Write(envelope); err != nil {
 		return nil, err

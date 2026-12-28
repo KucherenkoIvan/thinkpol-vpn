@@ -376,4 +376,6 @@
 // StandardErrorPath included); the install, reboot and uninstall on a
 // Mac are the owner's device steps (TP-046's checklist), and a crash's
 // trace under launchd is TP-141's (its Notes).
+//
+//archcheck:ports-only it installs the host's service (DESIGN.md "Repository layout")
 package service

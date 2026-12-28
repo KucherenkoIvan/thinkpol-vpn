@@ -11,4 +11,6 @@
 // The node agent writes its log here besides stderr (agent.NewLogs), and
 // the local API serves it to root only (TailLogs). Nothing of it is ever
 // written to disk.
+//
+//archcheck:ports-only a log in memory, with no rule of the agent's
 package logring

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path/decide"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/redact"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 )
 
@@ -148,7 +149,7 @@ func (d *dialLoop) run(before *dialLoop) {
 				level = slog.LevelInfo
 			}
 			d.node.opts.Log.Log(d.ctx, level, "dial failed", "neighbor", d.id, "transport", d.endpoints[at].Transport, "endpoint", at,
-				"failures", d.choice.Failures, "retry_in", wait, "err", redact(err))
+				"failures", d.choice.Failures, "retry_in", wait, "err", redact.Error(err))
 		}
 		at = next
 		select {
@@ -281,7 +282,7 @@ func (d *dialLoop) move(old *link, i int, why string) *link {
 		// Also when old's death ended the dial: one still under way then mostly
 		// hangs, and with no wait it could be the next dial.
 		d.choice.Cool(i, d.node.now())
-		n.opts.Log.Debug("link kept: no new connection", append(old.logAttrs(n.now()), "to_endpoint", i, "why", why, "err", redact(err))...)
+		n.opts.Log.Debug("link kept: no new connection", append(old.logAttrs(n.now()), "to_endpoint", i, "why", why, "err", redact.Error(err))...)
 		return old
 	}
 	old.nb.moveTo(l, old)

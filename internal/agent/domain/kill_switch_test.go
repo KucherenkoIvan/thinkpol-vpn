@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
+	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
 var (
@@ -111,7 +112,10 @@ func TestWhatMayLeave(t *testing.T) {
 				t.Errorf("%s with no entry node lets out %v", from, l.Allow.Prefixes())
 			}
 			l := c.MayLeave(open, routed, []netip.AddrPort{entry}, lan)
-			for a, want := range map[string]bool{"203.0.113.50": true, "192.168.1.3": true, "fd00::3": true, "192.168.2.3": false, "203.0.113.7": false} {
+			for a, want := range map[string]bool{"203.0.113.50": true, "192.168.1.3": true, "fd00::3": true, "192.168.2.3": false, "203.0.113.7": false,
+				// mDNS, SSDP and what else stays on the local network, not what may be routed beyond it.
+				"fe80::1": true, "169.254.1.1": true, "224.0.0.251": true, "239.255.255.250": true, "255.255.255.255": true, "ff02::fb": true, "ff05::c": true,
+				"224.0.1.1": false, "233.252.0.1": false, "239.1.2.3": false, "ff0e::1": false, "ff08::1": false, "ff15::1": false} {
 				if got := l.Allow.Contains(netip.MustParseAddr(a)); got != want {
 					t.Errorf("%s with the local network allowed lets %s out: %v, want %v", from, a, got, want)
 				}
@@ -134,6 +138,24 @@ func TestAnEntryNodeOnTheLocalNetworkGetsNoDNS(t *testing.T) {
 			if want := !slices.Contains(spared, e.Addr().String()); l.NoDNS.Contains(e.Addr()) != want {
 				t.Error(fmt.Sprintf("links marked %v:", marked), "DNS to", e, "refused", !want, "want", want)
 			}
+		}
+	}
+}
+
+// Of the networks the device is on, only private ones go direct, and none that overlaps the
+// space's.
+func TestTheLocalNetworkIsWhatTheDeviceIsOn(t *testing.T) {
+	var attached []netip.Prefix
+	for _, p := range []string{"192.168.1.0/24", "fe80::/64", "203.0.113.0/24", "100.64.7.0/24", "fd00:1:2:3::/64", "10.0.0.7/32", "8.0.0.0/5", "192.168.1.0/24", "10.0.0.0/8"} {
+		attached = append(attached, netip.MustParsePrefix(p))
+	}
+	s := netmap.Section{Node: netmap.NodeSettings{IPv4Network: netip.MustParsePrefix("100.64.0.0/10"), IPv6Network: netip.MustParsePrefix("fd00:1:2::/48")}}
+	allowed := domain.KillSwitchSettings{AllowLocalNetwork: true}
+	for k, want := range map[domain.KillSwitchSettings][]netip.Prefix{
+		allowed: {attached[8], attached[0]}, {}: nil, {AllowLocalNetwork: true, ModeLAN: true}: nil,
+	} {
+		if got := k.LocalNetwork(s, func() []netip.Prefix { return attached }); !slices.Equal(got, want) {
+			t.Errorf("%+v: %v, want %v", k, got, want)
 		}
 	}
 }

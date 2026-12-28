@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/host"
 	"strings"
 	"sync"
 	"testing"
@@ -68,7 +69,7 @@ func (h *deadAgentHost) platform() Platform {
 	p.ClearRouteTable = func(routetable.Guard) error { h.note("route table"); return nil }
 	p.ClearConfig = func(o netcfg.Owner) error { h.note("config " + o.String()); return nil }
 	p.RestoreDNS = func() error { h.note("DNS"); return h.failDNS }
-	p.NewKillSwitch = func() KillSwitch { return notingKillSwitch{h: h, KillSwitch: h.ks.new()} }
+	p.NewKillSwitch = func() host.Firewall { return notingKillSwitch{h: h, Firewall: h.ks.new()} }
 	p.ConnectRecord = notingRecord{h}
 	p.LockHost = func() (func(), error) {
 		h.mu.Lock()
@@ -85,7 +86,7 @@ func (h *deadAgentHost) platform() Platform {
 // notingKillSwitch is the host's kill switch, whose Close notes it and
 // fails with the host's failKill, leaving it in place.
 type notingKillSwitch struct {
-	KillSwitch
+	host.Firewall
 	h *deadAgentHost
 }
 
@@ -94,7 +95,7 @@ func (k notingKillSwitch) Close() error {
 	if k.h.failKill != nil {
 		return k.h.failKill
 	}
-	return k.KillSwitch.Close()
+	return k.Firewall.Close()
 }
 
 // notingRecord is the host's connect record, whose Load and Save note
@@ -140,10 +141,7 @@ func serverPartErr(t *testing.T, r *RollbackReport) error {
 	if r == nil || len(r.Parts) == 0 {
 		t.Fatalf("the report has no parts: %+v", r)
 	}
-	if canServe := Supported(true) == nil; r.Parts[0].server != canServe {
-		t.Fatalf("a server's part in the report: %v, want %v (where a server runs)", r.Parts[0].server, canServe)
-	}
-	if !r.Parts[0].server {
+	if Supported(true) != nil {
 		return nil
 	}
 	if !errors.Is(r.Parts[0].Err, errNoServerHere) {
@@ -193,7 +191,7 @@ func TestRollbackRecordsDownThenClearsWhatADeadAgentLeft(t *testing.T) {
 		t.Errorf("rollback: %v, want %v", err, want)
 	}
 	for _, p := range r.Parts {
-		if p.Err != nil && !p.server {
+		if p.Err != nil && !errors.Is(p.Err, errNoServerHere) {
 			t.Errorf("%s: %v", p.What, p.Err)
 		}
 	}
@@ -314,7 +312,7 @@ func TestTheRollbackReportSaysWhatIsLeftAndWhatComesNext(t *testing.T) {
 	)
 	clear := []HostPart{{What: "the OS's resolver configuration"}, {What: "the kill switch (the table)"}}
 	left := []HostPart{{What: "the OS's resolver configuration"}, {What: "the kill switch (the table)", Err: errors.New("nft refused")}}
-	server := []HostPart{{What: "a server's leftovers", Undone: []string{"the space link tp-space1"}, server: true}, clear[0], clear[1]}
+	server := []HostPart{{What: "a server's leftovers", Undone: []string{"the space link tp-space1"}}, clear[0], clear[1]}
 	readOnly := errors.New("a read-only /run")
 	for _, c := range []struct {
 		name string

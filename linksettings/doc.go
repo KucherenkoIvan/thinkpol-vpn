@@ -4,4 +4,5 @@
 // it leaves the overlay. It imports neither the map nor the data plane.
 //
 //archcheck:ports-only tpol-admin imports it too
+//archcheck:domain-may-import a transport's name is how the map tells a p2p link from another
 package linksettings

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/bubble"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/netcfg"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 )
@@ -227,7 +228,7 @@ func TestEnforcerAppliesTheGuardWithTheRoutes(t *testing.T) {
 		if err := e.Enforce(ctx, w2); err != nil {
 			t.Fatalf("Enforce failed with the guard: %v", err)
 		}
-		if st := e.Status(); !st.Enforced || st.Error != "" || st.GuardEnforced || st.GuardError != routetable.ErrorGuard {
+		if st := e.Status(); !st.Enforced || st.Error != "" || st.GuardEnforced || st.GuardError != dataplane.RouteTableGuardFailed {
 			t.Errorf("status with a failing guard: %+v", st)
 		}
 		bubble.Pass(settled) // the check after Enforce fails too
@@ -270,7 +271,7 @@ func TestEnforcerStopsTheGuardWhenUnsupported(t *testing.T) {
 		if err := e.Enforce(context.Background(), w); err != nil {
 			t.Fatalf("Enforce: %v", err)
 		}
-		if st := e.Status(); !st.Enforced || st.GuardEnforced || st.GuardError != routetable.ErrorGuardUnsupported {
+		if st := e.Status(); !st.Enforced || st.GuardEnforced || st.GuardError != dataplane.RouteTableGuardUnsupported {
 			t.Errorf("status %+v", st)
 		}
 		g.setFail(nil)
@@ -282,7 +283,7 @@ func TestEnforcerStopsTheGuardWhenUnsupported(t *testing.T) {
 		if n := g.count(); n != 0 {
 			t.Errorf("%d guard Applies after it was unsupported, want none", n)
 		}
-		if st := e.Status(); st.GuardError != routetable.ErrorGuardUnsupported {
+		if st := e.Status(); st.GuardError != dataplane.RouteTableGuardUnsupported {
 			t.Errorf("status later: %+v", st)
 		}
 	})
@@ -311,7 +312,7 @@ func TestTheGuardIsPutBackWhileTheRoutesFail(t *testing.T) {
 		// new Want, both refused.
 		f.setFail(true)
 		f.events <- struct{}{}
-		after(t, settled, "the failed re-apply", func() bool { return e.Status().Error == routetable.ErrorReapply })
+		after(t, settled, "the failed re-apply", func() bool { return e.Status().Error == dataplane.RouteTableReapplyFailed })
 		w2 := w
 		w2.Direct = set(t, "2001:db8:d1::/48", "2001:db8:d2::/48")
 		if err := e.Enforce(ctx, w2); err == nil {
@@ -326,7 +327,7 @@ func TestTheGuardIsPutBackWhileTheRoutesFail(t *testing.T) {
 		g.events <- struct{}{}
 		after(t, settled, "the guard's failure in the status while the routes fail", func() bool {
 			st := e.Status()
-			return !st.GuardEnforced && st.GuardError == routetable.ErrorGuard && st.Error != ""
+			return !st.GuardEnforced && st.GuardError == dataplane.RouteTableGuardFailed && st.Error != ""
 		})
 		g.setFail(nil)
 		g.events <- struct{}{}
@@ -871,7 +872,7 @@ func TestACancelledGuardApplyIsNotWarned(t *testing.T) {
 	if n := len(warns()); n != 0 {
 		t.Fatalf("%d warns of cancelled applies, want none", n)
 	}
-	if st := e.Status(); st.GuardEnforced || st.GuardError != routetable.ErrorGuard {
+	if st := e.Status(); st.GuardEnforced || st.GuardError != dataplane.RouteTableGuardFailed {
 		t.Errorf("status after a cancelled apply: %+v", st)
 	}
 	g.setFail(errors.New("the guard's load was refused"))

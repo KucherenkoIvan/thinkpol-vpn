@@ -1,4 +1,4 @@
-package agent
+package servers
 
 import (
 	"bytes"
@@ -12,6 +12,7 @@ import (
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
+	"github.com/KucherenkoIvan/thinkpol-vpn/keyfile"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
@@ -19,24 +20,24 @@ import (
 // worker runs as an unprivileged user in its own mount namespace and can't read the
 // node's files.
 type WorkerConfig struct {
-	Keys  NodeKeys
+	Keys  keyfile.NodeKeys
 	Trust netmap.Trust
 	// The worker verifies Map again.
 	Map []byte
 	// Allowed is what of Map the worker runs: the supervisor can't cut a
 	// signed map itself.
-	Allowed   Allowed
+	Allowed   domain.Allowed
 	Interface string
 	// LossRedial and Defaults are config.json's: of Defaults only the timings of links
 	// travel, as a node that runs closed off has no others.
 	LossRedial       map[string]path.LossRedial
 	Defaults         domain.Choices
 	TransportOptions map[string]json.RawMessage
-	// The node picks DNSUpstreams (serverSpaces.workerUpstreams); the worker
+	// The node picks DNSUpstreams (Spaces.workerUpstreams); the worker
 	// never falls back to others (docs/design/routing.md "Upstreams").
 	DNS          bool
 	DNSUpstreams []netip.AddrPort
-	// EgressInterface is DataPlane.egressInterface.
+	// EgressInterface: the server has one.
 	EgressInterface bool
 }
 
@@ -55,7 +56,7 @@ type workerConfigJSON struct {
 	SigningKey      string                       `json:"signing-key"`
 	RecoveryKey     string                       `json:"recovery-key"`
 	Map             []byte                       `json:"map"`
-	Allowed         Allowed                      `json:"allowed"`
+	Allowed         domain.Allowed               `json:"allowed"`
 	Interface       string                       `json:"interface"`
 	LossRedial      map[string]path.LossRedial   `json:"loss-redial"`
 	RedialInterval  *time.Duration               `json:"redial-interval"`
@@ -139,8 +140,8 @@ func DecodeWorkerConfig(b []byte) (WorkerConfig, error) {
 	return c, nil
 }
 
-// A worker keeps its keys and trust for life.
-func (c WorkerConfig) sameNode(o WorkerConfig) bool {
+// SameNode: a worker keeps its keys and trust for life.
+func (c WorkerConfig) SameNode(o WorkerConfig) bool {
 	return c.Keys == o.Keys && c.Trust.SpaceID == o.Trust.SpaceID &&
 		c.Trust.SigningKey.Equal(o.Trust.SigningKey) && c.Trust.RecoveryKey.Equal(o.Trust.RecoveryKey)
 }

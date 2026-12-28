@@ -105,6 +105,12 @@ func (r *Registry) Get(name string) (Transport, bool) {
 	return t, ok
 }
 
+// SelfRouted is whether name is a [SelfRouted].
+func (r *Registry) SelfRouted(name string) bool {
+	_, is := r.byName[name].(SelfRouted)
+	return is
+}
+
 func (r *Registry) Names() []string {
 	names := make([]string, 0, len(r.byName))
 	for name := range r.byName {

@@ -1,4 +1,4 @@
-package agent
+package host
 
 import (
 	"context"
@@ -7,9 +7,9 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/netcfg"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 )
 
@@ -19,13 +19,9 @@ import (
 // they don't, and carried by every Enforce after.
 func TestDirectUpstreamsReachTheRouteTable(t *testing.T) {
 	table := &wantsTable{}
-	rt := newRouteTable(table, routetable.ModeTunnel)
+	rt := newRouteTable(table, domain.ModeTunnel)
 	ctx := context.Background()
-	calls := func() []routetable.Want {
-		table.mu.Lock()
-		defer table.mu.Unlock()
-		return slices.Clone(table.wants)
-	}
+	calls := func() []routetable.Want { return slices.Clone(table.wants) }
 	up := []netip.AddrPort{netip.MustParseAddrPort("203.0.113.53:53"), netip.MustParseAddrPort("[2001:db8::53]:53")}
 	want := slices.Clone(up)
 	slices.SortFunc(want, func(x, y netip.AddrPort) int { return x.Compare(y) })
@@ -105,54 +101,5 @@ func TestTheResolverGetsTheEnginesRoutes(t *testing.T) {
 	}
 	if got := c.RouteAddr(netip.MustParseAddr("192.0.2.1")); got.Kind != dns.RouteTunnel || got.Via != via {
 		t.Errorf("an address: %+v", got)
-	}
-}
-
-// The route table's problems reach the engine's status as its codes,
-// each by name; one the engine has no code for is still a problem.
-func TestRouteTableProblemsAreTheEnginesCodes(t *testing.T) {
-	for _, tc := range []struct {
-		p    routetable.ErrorCode
-		want dataplane.RouteTableError
-	}{
-		{"", ""},
-		{routetable.ErrorApply, dataplane.RouteTableApplyFailed},
-		{routetable.ErrorReapply, dataplane.RouteTableReapplyFailed},
-		{routetable.ErrorUnsupported, dataplane.RouteTableUnsupported},
-		{routetable.ErrorTUNDown, dataplane.RouteTableTUNDown},
-		{routetable.ErrorGuard, dataplane.RouteTableGuardFailed},
-		{routetable.ErrorGuardUnsupported, dataplane.RouteTableGuardUnsupported},
-		{"a problem from a newer route table", dataplane.RouteTableApplyFailed},
-	} {
-		if got := routeTableError(tc.p); got != tc.want {
-			t.Errorf("%q: %q, want %q", tc.p, got, tc.want)
-		}
-	}
-}
-
-// statusTable is a route table that only reports st.
-type statusTable struct {
-	RouteEnforcer
-	st routetable.Status
-}
-
-func (s statusTable) Status() routetable.Status { return s.st }
-
-// The route table's counts reach the engine's status.
-func TestRouteTableCountsReachTheEngine(t *testing.T) {
-	st := routetable.Status{
-		Enforced: true, Routes: 9, RulesAhead: 1, OverlayAhead: 2, CorruptRecords: 3, UnownedRoutes: 4, Reapplies: 55,
-		ReappliesBy: routetable.Triggers{Change: 10, Backstop: 11, Retry: 12, Resume: 13, Guard: 9},
-		Events:      netcfg.WatchEvents{Links: 20, Addresses: 21, Routes: 22, OwnRoutes: 25, Rules: 23, Lost: 24},
-	}
-	got := (&routeTable{rt: statusTable{st: st}}).Status()
-	if !got.Enforced || got.Routes != 9 || got.RulesAhead != 1 || got.OverlayAhead != 2 || got.CorruptRecords != 3 || got.UnownedRoutes != 4 || got.Reapplies != 55 {
-		t.Errorf("%+v from %+v", got, st)
-	}
-	if want := (dataplane.RouteTableTriggers{Change: 10, Backstop: 11, Retry: 12, Resume: 13, Guard: 9}); got.ReappliesBy != want {
-		t.Errorf("re-applies by trigger %+v, want %+v", got.ReappliesBy, want)
-	}
-	if want := (dataplane.RouteTableEvents{Links: 20, Addresses: 21, Routes: 22, OwnRoutes: 25, Rules: 23, Lost: 24}); got.Events != want {
-		t.Errorf("events %+v, want %+v", got.Events, want)
 	}
 }

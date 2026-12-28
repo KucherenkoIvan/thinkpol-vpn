@@ -75,7 +75,8 @@ func OpenSection(m *netmap.Map, key netmap.NodePrivateKey, node netmap.NodeID) (
 		return netmap.Section{}, fmt.Errorf("map version %d: %w", m.Header().Version, err)
 	}
 	if s.Node.ID != node {
-		return netmap.Section{}, &OtherNodesSectionError{Section: s.Node.ID.String(), Node: node.String()}
+		return netmap.Section{}, fmt.Errorf("map version %d: the section for this node's key is node %s's, the key file says %s: %w", m.Header().Version, s.Node.ID, node,
+			&OtherNodesSectionError{Section: s.Node.ID.String(), Node: node.String()})
 	}
 	return s, nil
 }

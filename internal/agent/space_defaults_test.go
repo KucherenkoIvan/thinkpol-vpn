@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"fmt"
 	"maps"
 	"testing"
 	"testing/synctest"
@@ -33,7 +34,7 @@ func (d *deviceNode) onMap(t *testing.T, version uint64) Status {
 func TestTheSpacesKillSwitchHoldsUntilAMapTakesItBack(t *testing.T) {
 	on := netmap.Defaults{KillSwitch: new(true)}
 	for _, connect := range []bool{false, true} {
-		t.Run("connected "+onOff(connect), func(t *testing.T) {
+		t.Run(fmt.Sprintf("connected %v", connect), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				s := newTestSpace(t)
 				s.withExit()

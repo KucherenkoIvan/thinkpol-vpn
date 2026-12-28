@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"log/slog"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/application/ports"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/ipc"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/worker"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
@@ -24,7 +25,7 @@ const (
 
 // askWorker fills DataPlane from the worker of the node's space. It waits for the
 // worker, so nothing may be locked.
-func (s *Status) askWorker(workers workerReporter) {
+func (s *Status) askWorker(workers ports.Workers) {
 	for _, w := range s.Workers {
 		if w.Space != s.Space || !w.Ready {
 			continue
