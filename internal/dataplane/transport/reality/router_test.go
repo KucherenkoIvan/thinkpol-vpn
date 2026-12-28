@@ -119,14 +119,16 @@ func (n *sharedNode) serve(t *testing.T, spaces map[transport.SpaceID][]transpor
 			}
 			go func() {
 				h, v := n.ln.RouteStream(conn, serves, nil)
-				n.verdicts <- v
+				n.mu.Lock()
+				if n.learned != nil {
+					h.Learned = n.learned
+				}
+				n.mu.Unlock()
+				n.verdicts <- v // a test may change n.learned now
 				if v != transport.StreamRouted {
 					return
 				}
 				h.Conn, h.Target = redescribe(t, h.Conn), redescribe(t, h.Target)
-				if n.learned != nil {
-					h.Learned = n.learned
-				}
 				queues[h.Peer.Space] <- h
 			}()
 		}
@@ -560,7 +562,7 @@ func TestTheTargetsRecordsAreWhereREALITYReadsThem(t *testing.T) {
 		records[key] = want
 		xreality.GlobalPostHandshakeRecordsLens.Delete(key) // as in a worker, which never detected
 	}
-	n.learned = mustJSON(t, records)
+	n.setLearned(mustJSON(t, records))
 	n.serve(t, map[transport.SpaceID][]transport.PeerLink{a: {peerLink(id)}})
 	got := postHandshakeRecords(t, n.addr(), func(address string) {
 		dialled, err := dial(t, tr, address, k, id)
@@ -578,6 +580,12 @@ func TestTheTargetsRecordsAreWhereREALITYReadsThem(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Fatalf("the worker's post-handshake records %v, the target's %v", got, want)
 	}
+}
+
+func (n *sharedNode) setLearned(b []byte) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.learned = b
 }
 
 func learnedBy(t *testing.T, n *sharedNode) map[string][]int {
@@ -618,7 +626,7 @@ func TestRecordsNoTargetSendsCostOnlyTheirConnection(t *testing.T) {
 		"shorter than a record": all(5), "negative": all(-1), "longer than a record": all(1 << 20), "too many": all(slices.Repeat([]int{100}, maxRecords+1)...),
 		"none": []byte("{}"), "not JSON": []byte("garbage"),
 	} {
-		n.learned = learned
+		n.setLearned(learned)
 		if l, err := dial(t, tr, n.addr(), k, id); err == nil {
 			_ = l.Close()
 			t.Errorf("%s: linked", name)
@@ -627,7 +635,7 @@ func TestRecordsNoTargetSendsCostOnlyTheirConnection(t *testing.T) {
 			t.Fatalf("%s: verdict %d", name, v)
 		}
 	}
-	n.learned = all(100)
+	n.setLearned(all(100))
 	acceptsNext(t, n.workers[a], tr, n.addr(), k, id)
 }
 
