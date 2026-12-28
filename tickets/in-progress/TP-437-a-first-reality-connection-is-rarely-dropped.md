@@ -8,8 +8,8 @@ repo: thinkpol-vpn
 size: S
 depends_on: []
 refs: []
-owner: ""
-branch: ""
+owner: agent-first-connection
+branch: tp-437-first-connection
 ---
 
 ## Goal
@@ -26,3 +26,4 @@ A member's first connection after a server's shared listener opens is served, no
 
 ## Log
 - 2026-12-29 created in backlog, from TP-435's full lab
+- 2026-12-29 backlog → in-progress — owner: agent-first-connection, branch: tp-437-first-connection
