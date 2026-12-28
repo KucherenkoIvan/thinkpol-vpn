@@ -25,6 +25,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/trusteddir/trusteddirtest"
 	"github.com/KucherenkoIvan/thinkpol-vpn/join"
+	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
 // failingMembership is an OS whose group lookups fail with err.
@@ -99,6 +100,8 @@ func TestEveryCommandExitsBySysexits(t *testing.T) {
 	}
 	device := connectedDevice()
 	device.Exits = []string{"nl", "de"}
+	home, twin := domain.Space{ID: netmap.SpaceID{1}, Name: "home"}, domain.Space{ID: netmap.SpaceID{2}, Name: "twin"}
+	device.Spaces = domain.Spaces{home, twin, {ID: netmap.SpaceID{3}, Name: "twin"}}
 	socket := func(st agent.Status, err error) string {
 		m := agenttest.New(t, st)
 		m.Fail = err
@@ -146,6 +149,8 @@ func TestEveryCommandExitsBySysexits(t *testing.T) {
 			{err: &domain.HostNotRestoredError{Left: []string{"dns"}}, code: "host_not_restored"}}},
 		{path: []string{"leave"}, values: []string{"-yes"}, partials: []partial{serverMode, notEnforced(domain.KillSwitchRemoveFailed, removeFailed),
 			{err: domain.ErrFilesElsewhere, code: "files_elsewhere"}}},
+		{path: []string{"leave"}, values: []string{"-yes", "home"}},
+		{path: []string{"space"}, values: []string{home.ID.String()}, partials: []partial{serverMode}},
 		{path: []string{"join"}},
 		{path: []string{"join"}, values: []string{agenttest.Link(t)}, inNoSpace: true, partials: []partial{serverMode, {err: domain.ErrAlreadyInSpace, code: "already_in_space"}, {err: domain.ErrConfigDiffers, code: "config_differs"}}},
 		{path: []string{"kill-switch"}, values: []string{"on"}, partials: []partial{serverMode, notEnforced(domain.KillSwitchApplyFailed, applyFailed)}},
@@ -207,6 +212,9 @@ func TestEveryCommandExitsBySysexits(t *testing.T) {
 	rows = append(rows, exitRow{name: "split-tunnel: no such value", args: []string{"split-tunnel", "-socket", socket(device, domain.ErrUnknownSplitTunnel), "sometimes"}, code: exitUsage, stderr: `\[unknown_split_tunnel\]`})
 
 	rows = append(rows,
+		exitRow{name: "space: no such space", args: []string{"space", "-socket", ok, "office"}, code: exitUsage, stderr: `\[unknown_space\]`},
+		exitRow{name: "space: two with that name", args: []string{"space", "-socket", ok, "twin"}, code: exitUsage, stderr: "by its id"},
+		exitRow{name: "leave: no such space", args: []string{"leave", "-socket", ok, "-yes", "office"}, code: exitUsage, stderr: `\[unknown_space\]`},
 		exitRow{name: "mode: no such mode", args: []string{"mode", "-socket", ok, "vpn"}, code: exitUsage},
 		exitRow{name: "address: no such way", args: []string{"address", "-socket", ok, "192.0.2.0/24", "sideways"}, code: exitUsage},
 		exitRow{name: "address: a bad prefix", args: []string{"address", "-socket", ok, "192.0.2.300", "block"}, code: exitUsage})

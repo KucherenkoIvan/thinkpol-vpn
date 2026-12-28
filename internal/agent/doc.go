@@ -253,8 +253,8 @@
 // A device whose data directory holds no key, no trust and no map is in no space
 // ([OutsideSpace]), and `up` runs a [Newcomer] in place of a [Node]: the host's
 // agent lock and the local API, and nothing else until there is a link. No timer
-// runs, and no route, firewall rule or resolver is touched. It needs no
-// config.json; one that is there says how the machine will run, and a server's
+// runs, and no route or resolver is touched. The kill switch that the member turned on
+// holds ([usecases.JoinCommands.FollowKillSwitch]). It needs no config.json; one that is there says how the machine will run, and a server's
 // can't join by a link.
 //
 // Join writes the join record (link and fresh keys) and returns; from there the
@@ -269,7 +269,7 @@
 // Then the files of a node are written: config.json if there was none (mode tunnel,
 // or lan without the tunnel switch), the member's first choices, the connect record, and
 // what makes the machine a node, the map last. The newcomer's adapter returns
-// [ErrJoined], and `up` goes on as at any start, from the files.
+// [ErrRestart], and `up` goes on as at any start, from the files.
 //
 // The map decides which it is. A start without one, but with a join record, goes on
 // joining with the same keys, and so shows the same code, whatever was saved
@@ -281,17 +281,41 @@
 // restarts, for the map that names them ([usecases.JoinCommands.HandInFirstMap]). Then it is saved as a
 // machine that a link let in, by the same steps. A link and such keys replace each other.
 //
-// A device in a space refuses all of it.
+// # Several spaces
+//
+// A device may be in several spaces, of which it runs one, the active one, or none. The
+// others are files ([folder.Folder.Others]): nothing of them runs, asks or watches.
+//
+// Whatever changes the active space writes what the member asked for, ends what runs with
+// [ErrRestart], and leaves the rest to the next start, whose first step [PutInPlace] is:
+//
+//   - a link accepted in a space: the join record. The start puts the space aside and
+//     joins as above, in no space. It has the others in its status, and each may be
+//     activated, which gives the joining up.
+//   - a switch ([usecases.SpaceCommands.Activate]): the space's id in the file active. The
+//     start puts that space in the place of the one there.
+//   - a space that begins here: that space, complete, beside the others, then active.
+//
+// So a crash at any moment is one before the request, or a start that another start goes
+// on from. A start that can't put a space in place goes on in the one it has.
+//
+// The end is a stop, not a [Node.Quit]: the kill switch stays in place until the next node
+// or [Newcomer] takes it over, and the next node connects if this one was connected. What
+// the old space's defaults turned on is made the member's choice first, for no other space
+// knows of it. The member's choices for the device go along; those for a space stay in it
+// ([folder.Choices]).
 //
 // # Leaving it
 //
 // [Node.Leave] quits, as above, and just before the node ends it renames the space
-// directory to left/ ([folder.Folder.Leave]). The node ends with [ErrLeft], and its process
+// directory to left/ ([folder.Folder.Leave]). The node ends with [ErrRestart], and its process
 // goes on as at any start, which now finds no space. Every start in no space first removes what
-// left/ still has, the lists, and what the member chose, left/ itself last. So a crash
+// left/ still has, the space's lists, and what the member chose for the device unless other
+// spaces are left, left/ itself last. So a crash
 // before the rename leaves the machine in the space, disconnected and with the kill
 // switch off, and one after it leaves it in none. config.json stays: nothing in it is the
-// space's, and the next space is joined with it. So do the plugins.
+// space's, and the next space is joined with it. So do the plugins, and the other spaces.
+// Of those only the files go when one is left ([usecases.SpaceCommands.Leave]): nothing stops.
 //
 // Nobody is told, and no server is needed. A node that can't start again from no space
 // (its map is elsewhere, or it runs without a config.json) refuses before it changes anything.

@@ -58,7 +58,11 @@ func serveAPI(t *testing.T, m *agenttest.Machine, p localapi.Policy) string {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	srv := localapi.NewGRPCServer(ctx, localapi.Options{Device: m.Device, Join: m.Join, Quit: m.Device.Quit, Status: m.Status, Diagnose: m.Diagnose,
+	quit, setKillSwitch := m.Device.Quit, m.Device.SetKillSwitch
+	if m.Status().NoSpace {
+		quit, setKillSwitch = m.Join.Quit, m.Join.SetKillSwitch
+	}
+	srv := localapi.NewGRPCServer(ctx, localapi.Options{Device: m.Device, Join: m.Join, Spaces: m.Spaces, Quit: quit, SetKillSwitch: setKillSwitch, Status: m.Status, Diagnose: m.Diagnose,
 		Logs: logring.New(1 << 10), Log: slog.New(slog.DiscardHandler)}, p)
 	done := make(chan error, 1)
 	go func() { done <- grpckit.Serve(ctx, srv, l) }()

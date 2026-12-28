@@ -625,7 +625,7 @@ func TestSplitTunnelIsStoredByTheService(t *testing.T) {
 		startNode(t, reg, s.a, s.verified(t, 1))
 		b := startDevice(t, s, reg, true)
 		ctx := context.Background()
-		file := filepath.Join(b.node.cfg.DataDir, folder.PreferencesFile)
+		file := filepath.Join(b.node.cfg.DataDir, SpaceDir, folder.PreferencesFile)
 		st := b.tunnel(t, domain.ConnectionRunning)
 		if st.SplitTunnel != "space" || !st.RulesEnforced || st.SplitTunnelUnavailable {
 			t.Fatalf("status %+v", st)
@@ -1035,7 +1035,7 @@ func TestASplitTunnelSetOnAStoppedNodeIsStoredForItsNextStart(t *testing.T) {
 // func is called: its temporary file's name is taken by a directory.
 func blockPreferences(t *testing.T, c Config) func() {
 	t.Helper()
-	tmp := filepath.Join(c.DataDir, "."+folder.PreferencesFile+".new")
+	tmp := filepath.Join(c.DataDir, SpaceDir, "."+folder.PreferencesFile+".new")
 	if err := os.Mkdir(tmp, 0o700); err != nil {
 		t.Fatal(err)
 	}

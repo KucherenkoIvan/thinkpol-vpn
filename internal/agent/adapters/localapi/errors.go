@@ -48,7 +48,7 @@ var grpcCodes = map[codes.Code][]string{
 	codes.Internal:         {MembershipCheckFailed},
 	codes.InvalidArgument: {
 		BadAddressRule, domain.ErrUnknownSplitTunnel.Error(), domain.ErrUnknownMode.Error(), domain.ErrUnknownExit.Error(), domain.ErrBadApp.Error(),
-		domain.ErrUnknownNode.Error(), domain.ErrUnknownTransport.Error(),
+		domain.ErrUnknownNode.Error(), domain.ErrUnknownTransport.Error(), domain.ErrUnknownSpace.Error(),
 		domain.ErrBadLink.Error(), domain.ErrNothingAsked.Error(), domain.ErrBadJoinName.Error(),
 	},
 }

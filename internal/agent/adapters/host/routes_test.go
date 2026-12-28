@@ -19,7 +19,7 @@ import (
 // they don't, and carried by every Enforce after.
 func TestDirectUpstreamsReachTheRouteTable(t *testing.T) {
 	table := &wantsTable{}
-	rt := newRouteTable(table, domain.ModeTunnel)
+	rt := newRouteTable(table, domain.ModeTunnel, func() {})
 	ctx := context.Background()
 	calls := func() []routetable.Want { return slices.Clone(table.wants) }
 	up := []netip.AddrPort{netip.MustParseAddrPort("203.0.113.53:53"), netip.MustParseAddrPort("[2001:db8::53]:53")}

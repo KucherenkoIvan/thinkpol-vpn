@@ -6,7 +6,7 @@ The desktop client: the service, the tray and the local API. The entry point is 
 
 Two processes. The **service** is the node agent: it runs privileged (TUN, routes, firewall), installed as a launchd daemon, systemd unit or Windows service. The **tray app** is unprivileged and talks to the service over a local socket (named pipe on Windows) with a small gRPC API (the local API, below). The CLI is a third client of the same API. The tray app is native, with no web view, in Rust, and in a repository of its own, [thinkpol-tray](https://github.com/KucherenkoIvan/thinkpol-tray) (owner, 2026-12-24): it must not cost more than the service under it.
 
-A device can be enrolled in several spaces but runs **one at a time**: switching spaces tears down one data plane and brings up the other.
+A device can be in several spaces but runs **one at a time**: switching spaces tears down one data plane and brings up the other.
 
 When the entry node in use belongs to another space, the tray labels it **`owned by <space>`**: that space's node owner can see the member's IP and traffic volume (see Trust in the PRD).
 
@@ -24,6 +24,7 @@ What a member sees and picks (owner, 2026-12-27). The Mac comes first (TP-049), 
   - **A fallback only,** as the admin marks one, is shown, can't be picked and is used in automatic alone.
   - **A choice that leaves nothing to dial doesn't count:** an order the map has no transport of, or a map with only servers that are off, is automatic.
 - **Quit** ends the service too, until the app is opened again or the machine restarts. It turns the kill switch off, and the app says so before it does; the switch stays off until the member turns it on. The app starts a service that isn't running, which doesn't connect by itself then.
+- **Several spaces** (TP-426; owner, 2026-12-28): the machine is in any number of them and runs one. A switch stops the one and starts the other: connected if it was, and never back by itself. A join link accepted in a space takes the machine out of it at once; it is in none until the admin has approved, and the member may go back meanwhile, which gives the joining up. The kill switch, allow local network and connect-on-boot are the machine's; mode, exit, split tunnel, transports, address rules and a phone's apps are each space's. A kill switch that is on holds all the while, and lets out only what joins; in a space in mode `lan` it is kept and not applied.
 - **Leave**, the window's last row, takes the Mac out of its space after one question, also once an admin has removed it. The kill switch goes off with it, and the window then asks for a join link (TP-417).
 - **Another user of the Mac:** the service answers only the group it was installed for, so the app offers them "Allow this user", which takes an administrator's password (TP-376). On Windows that is the same install again, and the service restarts (TP-427).
 - **Install**, on Windows: where the service isn't there the app offers it, and Windows asks for an administrator. It installs the service and the app, for every user of the PC (TP-427).

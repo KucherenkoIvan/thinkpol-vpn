@@ -20,8 +20,8 @@
 //     public listeners.
 //   - Connect and Disconnect, and Quit, which ends the service
 //     ([usecases.DeviceCommands.Quit]).
-//   - ListSpaces: the enrolled spaces (one per node until a device enrolls
-//     in several, TP-049).
+//   - ActivateSpace: another of the machine's spaces, which the status lists, in
+//     place of the active one.
 //   - SetSplitTunnel, SetMode, SetExit, SetAddressRules and SetTransports:
 //     what goes into the tunnel, and by what ([usecases.DeviceCommands.SetMode],
 //     [usecases.DeviceCommands.SetAddressRules]).
@@ -30,8 +30,8 @@
 //   - Diagnose: a snapshot of what the node changed on the host and what
 //     the host shows of it (below).
 //   - HandInMap and WatchServers, for the admin app.
-//   - Join, WatchJoin and StopJoin, for a machine in no space, and Leave, for one in
-//     a space (internal/agent's doc.go, "Joining a space" and "Leaving it").
+//   - Join, WatchJoin, StopJoin, ActivateSpace and Leave: the device's spaces
+//     (internal/agent's doc.go, "Joining a space" to "Leaving it").
 //
 // Connect and Disconnect bring a device's data plane up and down while the
 // service keeps running and keeps following its space's maps
@@ -45,7 +45,7 @@
 // in the same boot comes back as the last Connect or Disconnect left it
 // ([agent.ConnectRecord]). A server
 // serves its spaces whenever it runs: it reports its workers and public
-// listeners and refuses Connect, Disconnect, Quit, Leave, SetSplitTunnel,
+// listeners and refuses Connect, Disconnect, Quit, Join, ActivateSpace, Leave, SetSplitTunnel,
 // SetMode, SetExit, SetAddressRules, SetApps, SetTransports, SetConnectOnBoot,
 // SetKillSwitch and SetAllowLocalNetwork.
 //
@@ -71,8 +71,8 @@
 // ([agent.Node.HandInMap]): checked against the space's key, saved over the map
 // file and picked up from there, on a device and a server alike. Whoever may
 // control the node may call it, since only the space's signature makes a map.
-// Another space's, a damaged one or one this release can't read is refused as
-// map_refused; an older one, or another of the same version, as map_not_newer; the
+// One of a space of the machine's that isn't active is refused as space_not_active; another
+// space's, a damaged one or one this release can't read as map_refused; an older one, or another of the same version, as map_not_newer; the
 // node's own is no refusal, so a caller may repeat itself.
 //
 // WatchServers streams what each server named says of itself
@@ -116,8 +116,8 @@
 // recorded at connect time (SO_PEERCRED and SO_PEERGROUPS on Linux,
 // LOCAL_PEERCRED on macOS), against the call's level ([Policy]): root and
 // the service's own user may do everything; members of the group see the
-// status and the spaces, control the node (Connect, Disconnect, Quit), join a space where
-// the machine is in none (Join, WatchJoin, StopJoin), leave it, set the member's toggles
+// status and the spaces, control the node (Connect, Disconnect, Quit), join a space (Join,
+// WatchJoin, StopJoin), switch to another and leave one, set the member's toggles
 // (SetSplitTunnel, SetMode, SetExit, SetAddressRules, SetApps, SetTransports,
 // SetConnectOnBoot, SetKillSwitch, SetAllowLocalNetwork), hand in a map,
 // watch servers and take the diagnostics without their host parts; the

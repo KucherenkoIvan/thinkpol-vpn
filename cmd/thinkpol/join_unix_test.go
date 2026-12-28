@@ -54,7 +54,7 @@ func TestJoinShowsTheCodeAndExitsByTheEnd(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			m := agenttest.New(t, agent.Status{NoSpace: true})
 			if tc.args == nil {
-				if _, err := m.Join.Join(both); err != nil {
+				if _, err := m.Join.Join(t.Context(), both); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -84,7 +84,7 @@ func TestJoinShowsTheCodeAndExitsByTheEnd(t *testing.T) {
 func TestJoinCancelAsksNothingElse(t *testing.T) {
 	m := agenttest.New(t, agent.Status{NoSpace: true})
 	socket, link := serveStatus(t, m), agenttest.Link(t)
-	if _, err := m.Join.Join(domain.JoinRequest{Link: link, LAN: true}); err != nil {
+	if _, err := m.Join.Join(t.Context(), domain.JoinRequest{Link: link, LAN: true}); err != nil {
 		t.Fatal(err)
 	}
 	if code, _, _ := runCLI(t, "join", "-socket", socket, "-cancel", link); code != exitUsage || m.Joining == nil {

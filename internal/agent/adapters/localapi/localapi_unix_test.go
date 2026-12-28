@@ -81,10 +81,10 @@ func serveMachine(t *testing.T, p, gate Policy, st agent.Status, more ...func(*O
 	ctx, cancel := context.WithCancel(context.Background())
 	s.stop = cancel
 	s.node.WhenEnded = cancel
-	o := Options{Device: s.node.Device, Join: s.node.Join, Status: s.node.Status, Diagnose: s.node.Diagnose,
-		Logs: s.logs, Log: slog.New(slog.DiscardHandler), Version: testVersion}
-	if !st.NoSpace {
-		o.Quit = s.node.Device.Quit
+	o := Options{Device: s.node.Device, Join: s.node.Join, Spaces: s.node.Spaces, Status: s.node.Status, Diagnose: s.node.Diagnose,
+		Quit: s.node.Device.Quit, SetKillSwitch: s.node.Device.SetKillSwitch, Logs: s.logs, Log: slog.New(slog.DiscardHandler), Version: testVersion}
+	if st.NoSpace {
+		o.Quit, o.SetKillSwitch = s.node.Join.Quit, s.node.Join.SetKillSwitch
 	}
 	for _, f := range more {
 		f(&o)
@@ -116,7 +116,7 @@ func me() Policy { return Policy{Service: strconv.Itoa(os.Geteuid())} }
 
 // A quit, or leaving the space, is answered though it ends the server that answers.
 func TestAQuitIsAnswered(t *testing.T) {
-	for name, quit := range map[string]func(*Client, context.Context) error{"quit": (*Client).Quit, "leave": (*Client).Leave} {
+	for name, quit := range map[string]func(*Client, context.Context) error{"quit": (*Client).Quit, "leave": func(c *Client, ctx context.Context) error { return c.Leave(ctx, "") }} {
 		t.Run(name, func(t *testing.T) { isAnswered(t, quit) })
 	}
 }
@@ -173,10 +173,6 @@ func TestTheCLIControlsTheNode(t *testing.T) {
 		t.Fatalf("disconnect: %v, %v", st, err)
 	}
 
-	spaces, err := c.Spaces(ctx)
-	if err != nil || len(spaces) != 1 || !spaces[0].GetActive() || spaces[0].GetId() != st.GetSpaceId() {
-		t.Fatalf("spaces %v, %v", spaces, err)
-	}
 	if st, err := c.SetSplitTunnel(ctx, "off"); err != nil || st.GetSplitTunnel() != "off" {
 		t.Fatalf("preset: %v, %v", st, err)
 	}
@@ -320,15 +316,17 @@ func TestWhatIsNoDevicesIsRefused(t *testing.T) {
 				"exit":            func() (*localapiv1.Status, error) { return c.SetExit(ctx, "") },
 				"transports":      func() (*localapiv1.Status, error) { return c.SetTransports(ctx, "", nil) },
 				"connect on boot": func() (*localapiv1.Status, error) { return c.SetConnectOnBoot(ctx, true) },
-				"kill switch":     func() (*localapiv1.Status, error) { return c.SetKillSwitch(ctx, true) },
 				"local network":   func() (*localapiv1.Status, error) { return c.SetAllowLocalNetwork(ctx, true) },
 				"mode":            func() (*localapiv1.Status, error) { return c.SetMode(ctx, localapiv1.Mode_MODE_LAN) },
 				"address rules":   func() (*localapiv1.Status, error) { return c.SetAddressRules(ctx, nil) },
-				"leave":           func() (*localapiv1.Status, error) { return nil, c.Leave(ctx) },
+				"leave":           func() (*localapiv1.Status, error) { return nil, c.Leave(ctx, "") },
 			} {
 				if _, err := ask(); RefusalIn(err).Code != want {
 					t.Errorf("%s: %v, want %s", name, err, want)
 				}
+			}
+			if errSwitch := c.ActivateSpace(ctx, ""); RefusalIn(errSwitch).Code != map[string]string{"closed_off": want, "no_space": "unknown_space"}[want] {
+				t.Errorf("a switch: %v", errSwitch)
 			}
 			if st, err := c.Status(ctx); err != nil || want == "closed_off" && st.GetKillSwitch() != nil {
 				t.Errorf("status: a kill switch %v, %v", st.GetKillSwitch(), err)
@@ -336,17 +334,21 @@ func TestWhatIsNoDevicesIsRefused(t *testing.T) {
 			if st, err := c.DeviceStatus(ctx); want == "closed_off" && RefusalIn(err).Code != want {
 				t.Errorf("a device's status: %v, %v", st, err)
 			}
+			// A machine in no space has a kill switch, for while it joins one.
+			if st, err := c.SetKillSwitch(ctx, true); want == "closed_off" && RefusalIn(err).Code != want || want == "no_space" && (err != nil || !st.GetKillSwitch().GetOn()) {
+				t.Errorf("the kill switch: %v, %v", st.GetKillSwitch(), err)
+			}
 		})
 	}
 }
 
 // Whoever closed the window as the machine joined, and asks again, reads how it ended.
-func TestANodeJoinsNothing(t *testing.T) {
+func TestANodeIsntJoining(t *testing.T) {
 	ctx := context.Background()
 	for want, st := range map[string]agent.Status{"closed_off": {Isolation: supervisor.IsolationContainer}, "already_in_space": {}} {
 		c := dial(t, serveMachine(t, me(), me(), st).socket)
 		_, errJoin := c.Join(ctx, &localapiv1.JoinRequest{Link: "a link"})
-		if errStop := c.StopJoin(ctx); RefusalIn(errJoin).Code != want || RefusalIn(errStop).Code != want {
+		if errStop := c.StopJoin(ctx); RefusalIn(errStop).Code != want || RefusalIn(errJoin).Code != map[string]string{"closed_off": want, "already_in_space": "bad_link"}[want] {
 			t.Errorf("got %v and %v, want %s", errJoin, errStop, want)
 		}
 		var last localapiv1.JoinState
