@@ -130,7 +130,8 @@ func BeginSpace(r JoinRecord) *Joining { return &Joining{record: r} }
 
 // TakeFirstMap opens the map that makes the machine a node; nil j is one without keys.
 // What the map has it do is as if the member had asked for that by a link. in are the spaces
-// it is in; one that a crash left unreadable is written anew.
+// it is in; one that a crash left unreadable is written anew. A map without links begins a
+// space alone: no tunnel, as nothing would carry it.
 func (j *Joining) TakeFirstMap(trust netmap.Trust, envelope []byte, transports []string, in Spaces) (*netmap.Map, error) {
 	if s := in.Find(trust.SpaceID); s != nil && !s.Unreadable {
 		return nil, ErrAlreadyInSpace
@@ -145,12 +146,12 @@ func (j *Joining) TakeFirstMap(trust netmap.Trust, envelope []byte, transports [
 	if !Fits(false, section) {
 		return nil, fmt.Errorf("%w: it asks this machine to serve", ErrMapRefused)
 	}
-	if transports != nil && !slices.ContainsFunc(section.Links, func(l netmap.Link) bool {
+	if transports != nil && len(section.Links) > 0 && !slices.ContainsFunc(section.Links, func(l netmap.Link) bool {
 		return slices.ContainsFunc(l.Endpoints, func(e netmap.Endpoint) bool { return slices.Contains(transports, e.Transport) })
 	}) {
 		return nil, ErrConfigDiffers
 	}
-	j.record.JoinRequest = JoinRequest{LAN: section.Node.LAN, Tunnel: section.Node.Tunnel, KillSwitch: true}
+	j.record.JoinRequest = JoinRequest{LAN: section.Node.LAN, Tunnel: section.Node.Tunnel && len(section.Links) > 0, KillSwitch: true}
 	return m, nil
 }
 

@@ -76,17 +76,21 @@ func (in Installer) removeBinaries() error {
 		files = append(files, in.path(p))
 	}
 	for _, p := range files {
-		displaced, err := in.erase(p)
-		if err != nil {
+		if err := in.eraseOrLater(p); err != nil {
 			return err
 		}
-		if displaced == "" {
-			continue
-		}
-		if err := removeAtBoot(displaced); err != nil {
-			return fmt.Errorf("%s runs, so it is now %s: remove it once it doesn't: %w", p, displaced, err)
-		}
-		in.say("%s runs: Windows removes it at the next restart", p)
 	}
 	return removeBinaryDir(in.path(filepath.Dir(BinaryPath)))
+}
+
+func (in Installer) eraseOrLater(path string) error {
+	displaced, err := in.erase(path)
+	if err != nil || displaced == "" {
+		return err
+	}
+	if err := removeAtBoot(displaced); err != nil {
+		return fmt.Errorf("%s runs, so it is now %s: remove it once it doesn't: %w", path, displaced, err)
+	}
+	in.say("%s runs: Windows removes it at the next restart", path)
+	return nil
 }

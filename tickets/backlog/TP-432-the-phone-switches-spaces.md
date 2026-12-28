@@ -1,0 +1,31 @@
+---
+id: TP-432
+title: "The phone app lists the spaces and switches between them"
+milestone: M5
+area: thinkpol-android
+stream: clients
+repo: thinkpol-vpn
+size: S
+depends_on: [TP-426]
+refs: [D9, docs/design/desktop-client.md#the-desktop-app]
+owner: ""
+branch: ""
+---
+
+## Goal
+A member sees their spaces on the phone and switches with one tap.
+
+## Decisions
+Owner, 2026-12-28; the same as for the desktop app (TP-429).
+- A tap on the space's name opens the list, the active one marked. Each has its mode beside its name: in LAN the kill switch doesn't apply.
+- A join link opened in a space opens the join page, as it does without one. Join leaves the space at once and waits for the admin; the spaces the phone is in stay in the list, and a tap on one gives the joining up.
+- Leave asks for the space it is about, by name.
+
+## Won't handle
+- What goes on in a space that isn't active: nothing is known of it.
+
+## Done when
+A phone in two spaces goes from the one to the other and back, and joins a third by a link meanwhile. Nothing leaves around the VPN while it switches.
+
+## Log
+- 2026-12-28 created in backlog, split from TP-429

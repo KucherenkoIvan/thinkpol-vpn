@@ -80,6 +80,8 @@ type Options struct {
 	User string
 	// Config is the config.json to write if the node has none.
 	Config *agent.ConfigInit
+	// App is the desktop app to install too, if it has a Dir.
+	App App
 }
 
 var (
@@ -144,9 +146,15 @@ func (in Installer) Install(ctx context.Context, opts Options) error {
 		if err := in.System.AddToGroup(ctx, in.Run, opts.User, Group); err != nil {
 			return fmt.Errorf("adding %s to group %s: %w", opts.User, Group, err)
 		}
-		in.say("%s is in group %s: the local API is theirs from their next login", opts.User, Group)
+		in.say("%s is in group %s: the local API is theirs%s", opts.User, Group, onceInGroup)
 	}
-	if err := in.installBinary(); err != nil {
+	var binary []byte
+	if opts.App.Dir != "" {
+		if binary, err = in.installApp(opts.App); err != nil {
+			return fmt.Errorf("the app: %w", err)
+		}
+	}
+	if err := in.installBinary(binary); err != nil {
 		return err
 	}
 	in.addShort()
@@ -240,6 +248,9 @@ func (in Installer) Uninstall(ctx context.Context, force bool) error {
 		in.say("stopped and removed %s", in.System.DefinitionPath())
 	}
 	in.removeShort()
+	if err := in.removeApp(); err != nil {
+		return err
+	}
 	if err := in.removeBinaries(); err != nil {
 		return err
 	}
@@ -335,10 +346,14 @@ func (in Installer) checkBinaryDir() error {
 	return nil
 }
 
-func (in Installer) installBinary() error {
+// installBinary installs data or, without any, the running thinkpol.
+func (in Installer) installBinary(data []byte) error {
 	dst := in.path(BinaryPath)
 	if err := in.binaryDirTrusted(); err != nil {
 		return err
+	}
+	if data != nil {
+		return replaceFile(dst, data, 0o755, in.move)
 	}
 	src, err := os.Stat(in.Executable)
 	if err != nil {
@@ -347,8 +362,7 @@ func (in Installer) installBinary() error {
 	if cur, err := os.Lstat(dst); err == nil && ownedSafely(dst) && cur.Mode().Perm() == binaryPerm && os.SameFile(src, cur) {
 		return own(dst)
 	}
-	data, err := os.ReadFile(in.Executable)
-	if err != nil {
+	if data, err = os.ReadFile(in.Executable); err != nil {
 		return err
 	}
 	return replaceFile(dst, data, 0o755, in.move)

@@ -41,8 +41,8 @@ func (u *Users) Pass(ctx context.Context, uid uint32, on bool, log *slog.Logger)
 	return u.letOut()
 }
 
-// Hold has user send no more than r says, and around the tunnel, or with a nil r forgets
-// it. The caller has no process of that user before the first or after the last. Any
+// Confine has user send no more than r says, and around the tunnel, or with a nil r
+// forgets it. The caller has no process of that user before the first or after the last. Any
 // goroutine may call it.
 func (u *Users) Confine(user uint32, r *firewall.Reach, log *slog.Logger) error {
 	u.mu.Lock()

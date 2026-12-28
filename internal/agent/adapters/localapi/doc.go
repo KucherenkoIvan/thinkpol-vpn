@@ -181,12 +181,12 @@
 // root:
 //
 //   - The first gate is the pipe's own rights (pipeSDDL): SYSTEM and
-//     Administrators everything, the group (a local one, by name) reading and
-//     writing, no one else anything. The group can't create instances of the
-//     pipe, or a member could pose as the service. go-winio passes the rights
-//     with the first instance only, which is enough: Windows keeps them for
-//     the pipe, not per instance, and opens every later instance and every
-//     client under them.
+//     Administrators everything, the group (a local one, by name) and each of
+//     its members reading and writing, no one else anything. None of them can
+//     create instances of the pipe, or a member could pose as the service.
+//     go-winio passes the rights with the first instance only, which is enough:
+//     Windows keeps them for the pipe, not per instance, and opens every later
+//     instance and every client under them.
 //   - Each connection's caller is the token the client had when it opened the
 //     pipe: the server impersonates it for the one call that opens the token
 //     (callerOf). An administrator is a token with Administrators enabled, as
@@ -197,8 +197,12 @@
 //     Administrators, which only SYSTEM and an elevated administrator can set,
 //     and lets the server learn who it is but not act as it.
 //
-// The groups are the logon's: a member added or removed counts from the next
-// one. A program that holds on to a dead agent's connection keeps the pipe's
+// A token has the groups of its user's last sign-in, so it isn't asked for ours: the
+// policy reads the group's members at each call ([Members]), and one it can't read
+// has none. Somebody taken out is refused at their next call. Somebody added needs
+// the pipe's rights too, which name the members of when the service started: they
+// get in once it starts again, as `service install -user` has it do, or once they
+// sign in again. A program that holds on to a dead agent's connection keeps the pipe's
 // name taken, and the next agent serves no API until it lets go.
 //
 // # The API never takes the VPN down

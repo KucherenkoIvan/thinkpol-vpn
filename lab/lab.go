@@ -9,6 +9,7 @@ import (
 	"maps"
 	"net/netip"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -25,6 +26,27 @@ const KeepEnv = "THINKPOL_LAB_KEEP"
 // of the packets lost in a round trip, 20 Mbit/s.
 const badLink = "delay 5ms loss 0.25% rate 20mbit"
 
+// ranks are the tests whose labs start before all others', the longest first: those over
+// 150 s, over 100 s and over 55 s. Last, they would have the whole run wait for them.
+var ranks = []*regexp.Regexp{
+	regexp.MustCompile("^(TestAHomeComputerRelays|TestAMachineJoinsAtAHomeComputer|TestAMachineSwitchesSpaces)(/|$)"),
+	regexp.MustCompile("^(TestAChainSwitchesUnderATransfer|TestAMachineIsSetUpOverSSH|TestAMachineJoinsByALink|TestANewMapSpreadsByItself|" +
+		"TestAP2PLink.*|TestASpaceIsRestoredFromABackup|TestAServersLinkLeavesByTheEgressInterface|TestLinksStayUpAtProductionTimings|" +
+		"TestOutsideTools|TestServiceUnderSystemd|TestTwoHomeRelaysFindAThirdNode)(/|$)"),
+	regexp.MustCompile("^(TestADeviceStartsOnTheFastestEntry|TestALinkThatFailsSaysWhy|TestAMachineLeavesItsSpace|" +
+		"TestAQuietDeviceHasNoLink|TestASaturatedCleanUplinkDoesNotRedial|TestASpaceBeginsInTheAdminApp|TestAStrangerGetsTheSitesAnswer|" +
+		"TestBadTransportProgramsHurtOnlyThemselves|TestConnectionsSwitchOnABadNetwork|TestDevicesFollowTheSpacesDefaults|" +
+		"TestIdleLinksProbeWithinTheirRange|TestLinksUnderTraffic|TestMembersLeaveByTheEgressInterface|TestNobodyOutsideTheSpaceIsAsked|" +
+		"TestNodesMeetWithoutTheirServers|TestTheAdminAppPublishes|TestTheAppHearsOfACutBetweenServers|TestTwoNodesCheckTheirQuietLinkAsTheMapSays)(/|$)"),
+}
+
+func rankOf(test string) int {
+	if i := slices.IndexFunc(ranks, func(r *regexp.Regexp) bool { return r.MatchString(test) }); i >= 0 {
+		return i
+	}
+	return len(ranks)
+}
+
 // Lab is one running topology.
 type Lab struct {
 	Topology Topology
@@ -36,6 +58,12 @@ type Lab struct {
 func Start(t testing.TB, topo Topology) *Lab {
 	t.Helper()
 	l := newLab(topo)
+	if os.Getenv(mountsEnv) != "" { // in the hub
+		t.Cleanup(leave)
+		if err := turn(rankOf(t.Name())); err != nil {
+			t.Fatal(err)
+		}
+	}
 	t.Cleanup(func() {
 		if t.Failed() && os.Getenv(KeepEnv) != "" {
 			hub, _ := os.Hostname()
