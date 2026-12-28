@@ -91,9 +91,9 @@ func established(match []expr.Any) []expr.Any {
 // table a member's packet to a dial's endpoint looks like the worker's own. The
 // SNAT's source port is within the range the root's masquerade keeps.
 func applySpaceTable(ns *os.File, t transit, e spaceEgress) error {
-	c, err := nftables.New(nftables.WithNetNSFd(int(ns.Fd())))
+	c, err := nftConn(int(ns.Fd()))
 	if err != nil {
-		return fmt.Errorf("nftables: %w", err)
+		return err
 	}
 	st := newSpaceTable(c)
 	toRoot := func() []expr.Any { return linkExact(expr.MetaKeyOIFNAME, SpaceInterface) }

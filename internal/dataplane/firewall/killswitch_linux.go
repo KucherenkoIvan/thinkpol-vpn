@@ -310,7 +310,7 @@ func (k *KillSwitch) refuseOuterBridges(watching bool) {
 			_ = c.DelRule(r) // fails only for a rule without a handle
 		}
 	}
-	_ = c.Flush()
+	_ = c.Flush() // refused, the next Apply finds the table not whole
 }
 
 // passedBridge is the bridge r passes frames within, "" if r is another of
@@ -654,9 +654,6 @@ func forwardRules(r KillSwitchRules, ids ksSetIDs, bridges []string) [][]expr.An
 	}
 	rules = append(rules, noDNS(ids)...)
 	rules = append(rules, ksLookups(ids, daddr)...)
-	// Not "ct original ip daddr": nftables sends and reads that key's
-	// direction as 4 bytes where the kernel dumps 1, so the table would never
-	// read back whole.
 	for _, l := range ksLookups(ids, saddr) {
 		rules = append(rules, append([]expr.Any{
 			&expr.Ct{Register: 1, Key: expr.CtKeyDIRECTION},

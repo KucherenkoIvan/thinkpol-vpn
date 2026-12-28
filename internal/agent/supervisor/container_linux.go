@@ -342,9 +342,9 @@ func (s *Supervisor) containerState() (containerState, error) {
 }
 
 func buildContainerTable(st containerState) error {
-	c, err := nftables.New()
+	c, err := nftConn(-1)
 	if err != nil {
-		return fmt.Errorf("nftables: %w", err)
+		return err
 	}
 	table := &nftables.Table{Family: nftables.TableFamilyINet, Name: TableName}
 	c.AddTable(table)

@@ -76,7 +76,7 @@ func ClearLeftovers(opts Options) ([]string, error) {
 }
 
 func isolationTables() ([]*nftables.Table, error) {
-	c, err := nftables.New()
+	c, err := nftConn(-1)
 	if err != nil {
 		return nil, err
 	}
@@ -100,9 +100,9 @@ func removeTables(tables []*nftables.Table) error {
 	if len(tables) == 0 {
 		return nil
 	}
-	c, err := nftables.New()
+	c, err := nftConn(-1)
 	if err != nil {
-		return fmt.Errorf("nftables: %w", err)
+		return err
 	}
 	for _, t := range tables {
 		c.DelTable(t)

@@ -107,6 +107,11 @@ func forceBuffers(c *netlink.Conn) error {
 	}
 	var serr error
 	if err := raw.Control(func(fd uintptr) {
+		if fd >= unix.FD_SETSIZE {
+			// google/nftables would panic: it waits with pselect (its pull request 352).
+			serr = fmt.Errorf("%d files are open: %w", fd, unix.EMFILE)
+			return
+		}
 		serr = errors.Join(
 			unix.SetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_SNDBUFFORCE, sockbuf),
 			unix.SetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_RCVBUFFORCE, sockbuf))
@@ -118,7 +123,11 @@ func forceBuffers(c *netlink.Conn) error {
 
 func (g *IPv6Guard) conn() (*nftables.Conn, error) { return nftConn(g.netns) }
 
-func nftConn(netns int) (*nftables.Conn, error) {
+// nftConn is a variable for the tests, which have the kernel refuse a batch.
+var nftConn = NFTConn
+
+// NFTConn's requests go to the network namespace netns, or with -1 to the calling thread's.
+func NFTConn(netns int) (*nftables.Conn, error) {
 	opts := []nftables.ConnOption{nftables.WithSockOptions(forceBuffers)}
 	if netns >= 0 {
 		opts = append(opts, nftables.WithNetNSFd(netns))

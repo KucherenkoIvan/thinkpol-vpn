@@ -11,7 +11,6 @@ import (
 	"github.com/google/nftables"
 	"github.com/google/nftables/binaryutil"
 	"github.com/google/nftables/expr"
-	"github.com/mdlayher/netlink"
 	"golang.org/x/sys/unix"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/firewall"
@@ -190,14 +189,15 @@ func (s *Supervisor) installIsolation() error {
 	return s.applyIsolation(st)
 }
 
+// nftConn is a variable for the tests, which have the kernel refuse a batch.
+var nftConn = firewall.NFTConn
+
 // buildIsolation is a plain function of the state, so a test builds and inspects the
 // tables without a supervisor.
 func buildIsolation(st tableState) error {
-	// The kernel answers each rule, and all of them before any answer is read: the
-	// default buffer ends at about 8 spaces.
-	c, err := nftables.New(nftables.WithSockOptions(func(c *netlink.Conn) error { return c.SetReadBuffer(8 << 20) }))
+	c, err := nftConn(-1)
 	if err != nil {
-		return fmt.Errorf("nftables: %w", err)
+		return err
 	}
 	r := newRules(c, st)
 	r.addAntiSpoof(st)
@@ -466,8 +466,7 @@ func ctState(bits uint32) []expr.Any {
 
 // ctOriginal is "nfproto == a's family; ct original <saddr|daddr> == a". In the inet
 // family the kernel loads the whole 16-byte tuple address; an IPv4 one is its first 4
-// bytes. (google/nftables sends the direction as 4 bytes, of which the kernel reads
-// the first: 0, the original direction, is all this asks.) unbound: the family only.
+// bytes. unbound: the family only.
 func ctOriginal(unbound bool, key expr.CtKey, a netip.Addr) []expr.Any {
 	if unbound {
 		return family(a)
@@ -639,9 +638,9 @@ func linkExact(key expr.MetaKey, link string) []expr.Any {
 }
 
 func removeIsolation() error {
-	c, err := nftables.New()
+	c, err := nftConn(-1)
 	if err != nil {
-		return fmt.Errorf("nftables: %w", err)
+		return err
 	}
 	for _, t := range []*nftables.Table{
 		{Family: nftables.TableFamilyINet, Name: TableName},
