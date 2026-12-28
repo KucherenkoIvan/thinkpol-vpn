@@ -88,14 +88,19 @@ func (f Folder) SaveJoinRecord(r domain.JoinRecord) error {
 
 func (f Folder) RemoveJoinRecord() error { return remove(f.joinPath()) }
 
-// StopJoin removes the join record and the keys that a crash left without a map, which would
+// StopJoin removes the join record and what a crash left of a space without a map, which would
 // keep the next start from running. The record goes last, so that one more crash changes
 // nothing.
 func (f Folder) StopJoin() error {
-	for _, path := range []string{filepath.Join(f.space(), NodeKeyFile), filepath.Join(f.space(), TrustFile), f.joinPath()} {
-		if err := remove(path); err != nil {
-			return err
-		}
+	if err := f.dropUnfinished(); err != nil {
+		return err
 	}
-	return nil
+	return f.RemoveJoinRecord()
+}
+
+func (f Folder) dropUnfinished() error {
+	if !f.OutsideSpace() {
+		return nil
+	}
+	return removeAll(filepath.Join(f.space(), NodeKeyFile), f.space())
 }

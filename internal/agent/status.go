@@ -170,7 +170,8 @@ type report struct {
 	dnsUpstreamsRefused int
 	exitDeadline        time.Duration
 	programs            map[string]PluginStatus
-	joining             func() bool // nil but on a machine that is in no space
+	joining             func() bool          // nil but on a machine that is in no space
+	spaces              func() domain.Spaces // those that aren't active
 }
 
 type ruleChoice struct{ splitTunnel, exit string }
@@ -272,9 +273,15 @@ func (p *report) statusWith(dp *dataplane.Status) Status {
 		})
 	} else {
 		s.ConnectOnBoot, s.EntryNodes = p.connectOnBoot, entryNodes(section, p.transports)
-		if !s.NoSpace {
-			s.Spaces = []domain.Space{{ID: s.Space, Active: true, Name: s.SpaceName, Mode: p.mode}}
+		if p.spaces != nil {
+			s.Spaces = p.spaces()
 		}
+		if !s.NoSpace {
+			s.Spaces = append(s.Spaces, domain.Space{ID: s.Space, Active: true, Name: s.SpaceName, Mode: p.mode})
+		}
+		slices.SortFunc(s.Spaces, func(a, b domain.Space) int {
+			return cmp.Or(cmp.Compare(a.Name, b.Name), cmp.Compare(a.ID.String(), b.ID.String()))
+		})
 		s.KillSwitch, s.Mode, s.AddressRules, s.Apps, s.sleepers = p.killSwitch, p.mode, p.addressRules, p.apps, sleepers(p.section)
 	}
 	if p.engine != nil {

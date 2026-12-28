@@ -64,19 +64,20 @@ func runUp(ctx context.Context, e env, args []string) error {
 			err = runNode(ctx, run, plat)
 		}
 		switch {
-		case errors.Is(err, agent.ErrLeft):
-			trace.LastRun = domain.LastRun{} // it was in that space
+		case errors.Is(err, agent.ErrLeft), errors.Is(err, agent.ErrSwitched):
+			trace.LastRun = domain.LastRun{} // it was in the space before
 		case !errors.Is(err, agent.ErrJoined):
 			return upEnded(run.Config, err)
 		}
-		// A start from the files, as any other: joining wrote them, leaving removed them.
+		// A start from the files, as any other: joining wrote them, leaving removed them, a
+		// switch moved them.
 		if run.Config, err = configOfStart(e, args, trace); err != nil {
 			return err
 		}
 	}
 }
 
-// runNode ends with agent.ErrLeft once the machine is in no space.
+// runNode ends with agent.ErrLeft or agent.ErrSwitched for the service to go on.
 func runNode(ctx context.Context, run localapi.Run, plat agent.Platform) error {
 	cfg := run.Config
 	reload := make(chan os.Signal, 1)

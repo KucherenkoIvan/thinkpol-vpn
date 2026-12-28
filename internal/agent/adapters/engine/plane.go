@@ -180,7 +180,7 @@ func New(dp DataPlane) *Plane {
 	return r
 }
 
-// Run runs the node on c until ctx ends or the member quits (nil), or it can't start (an
+// Run runs the node on c until ctx ends or the member has it end (nil), or it can't start (an
 // error). On return the TUN, its addresses and routes, the listeners and the path layer are
 // gone.
 func (r *Plane) Run(ctx context.Context, c Commands) error {
@@ -491,7 +491,7 @@ func (r *Plane) loop(ctx context.Context) error {
 		case <-networkChanged:
 		case do := <-r.dp.Turns:
 			do(ctx)
-			if r.dp.Conn.HasQuit() {
+			if r.dp.Conn.Over() {
 				return nil
 			}
 		case r.dp.Upstreams = <-r.dp.NewUpstreams:

@@ -13,6 +13,7 @@ import (
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/engine"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/folder"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/host"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/application/usecases"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/blobs"
@@ -21,6 +22,10 @@ import (
 
 // ErrJoined ends a Newcomer's adapter: the machine is in a space now.
 var ErrJoined = errors.New("agent: joined a space")
+
+// ErrSwitched ends a Node's or a Newcomer's adapter for the service to go on in another space
+// or in none, from the files once Ended put them in place.
+var ErrSwitched = errors.New("agent: switched the space")
 
 // waitsOutsideSpace: with -no-config, or no local API to get a link by, the node must have
 // its space.
@@ -44,6 +49,7 @@ func AwaitsMap(cfg Config) bool { return !OutsideSpace(cfg) && cfg.folder().Awai
 type Newcomer struct {
 	common
 	*usecases.JoinCommands
+	Spaces *usecases.SpaceCommands
 	server *engine.JoinServer
 }
 
@@ -61,8 +67,21 @@ func PrepareNewcomer(cfg Config, logs Logs, plat Platform, version string) (*New
 	}
 	n := &Newcomer{common: common{cfg: cfg, logs: logs, plat: plat, report: report{isolation: cfg.Isolation, mode: domain.Settle(domain.Choices{}, cfg.Defaults, domain.Choices{}).Mode,
 		killSwitch: domain.KillSwitchStatus{Error: domain.KillSwitchNotApplied}}}}
-	n.server = joinServer(cfg, logs.Logger, &n.plat, version)
-	n.JoinCommands = &usecases.JoinCommands{Joins: joinFiles{cfg.folder(), &n.common}, Server: n.server, Log: logs.Logger}
+	choices, err := cfg.folder().Choices()
+	if err != nil {
+		return nil, err
+	}
+	n.Spaces = &usecases.SpaceCommands{Files: spaceFiles{cfg}, LeaveActive: func(context.Context) error { return domain.ErrNoSpace }}
+	n.Spaces.Resume(cfg.otherSpaces(logs.Logger))
+	n.report.spaces = n.Spaces.Others
+	settings := &usecases.SettingsQuery{Choices: choices, Defaults: cfg.Defaults, LinksMarked: plat.LinksMarked}
+	network := host.NewNetwork(host.NetworkOptions{Namespace: plat.Namespace, Device: &n.plat.Device, Log: logs.Logger})
+	n.server = joinServer(cfg, logs.Logger, &n.plat, version, func() bool { return settings.KillSwitchInNoSpace().AllowsRouter() })
+	// What comes of it is logged, and in the status.
+	n.server.Network = host.JoiningNetwork{Network: network, Follow: func(ctx context.Context) { _ = n.FollowKillSwitch(ctx) }}
+	n.JoinCommands = &usecases.JoinCommands{Joins: joinFiles{cfg.folder(), &n.common}, Server: n.server, In: n.Spaces.All, Log: logs.Logger,
+		KillSwitch: host.NewKillSwitch(&n.plat.Device, network, logs.Logger), Settings: settings, Subnets: plat.Subnets, Report: &n.report}
+	n.Spaces.GoOnIn = n.JoinCommands.GoOnIn
 	n.report.joining = func() bool {
 		p, _, err := n.JoinProgress()
 		return err == nil && !p.State.Final()
@@ -99,10 +118,42 @@ func (n *Newcomer) run(ctx context.Context) error {
 	switch joined, quit := n.Run(ctx); {
 	case quit:
 		return ErrQuit
+	case n.Next() != (netmap.SpaceID{}):
+		return ErrSwitched
 	case joined:
 		return ErrJoined
 	}
 	return nil
+}
+
+// Ended is Node.Ended.
+func (n *Newcomer) Ended(ctx context.Context, err error) error {
+	return n.switched(ctx, err, n.Next(), func() error { return nil })
+}
+
+// switched has the space next in place of the one that ran, then has begin do the rest. An
+// error leaves the files as they are, for the service to go on from.
+func (n *common) switched(ctx context.Context, err error, next netmap.SpaceID, begin func() error) error {
+	if !errors.Is(err, ErrSwitched) {
+		return err
+	}
+	err = n.cfg.folder().Switch(next)
+	if err == nil {
+		err = begin()
+	}
+	if err != nil {
+		n.logs.Error("switching to another space failed: the service goes on from the files as they are", "err", err)
+	}
+	if ctx.Err() != nil {
+		return nil // the service was told to stop
+	}
+	return ErrSwitched
+}
+
+type spaceFiles struct{ cfg Config }
+
+func (f spaceFiles) LeaveOther(id netmap.SpaceID) error {
+	return f.cfg.folder().LeaveOther(id, f.cfg.blobDir())
 }
 
 type joinFiles struct {
@@ -128,7 +179,7 @@ func (f joinFiles) MakeNode(j *domain.Joining, node netmap.NodeID, m *netmap.Map
 	if err != nil {
 		return err
 	}
-	if err := choices.Change(r.Choices()); err != nil {
+	if err := choices.Change(r.Choices(choices.Get())); err != nil {
 		return err
 	}
 	if keepsConnect(cfg) {
@@ -158,7 +209,12 @@ func writeJoinedConfig(path string, tunnel bool) error {
 	return InitConfig(path, init)
 }
 
-func (*Newcomer) HandInMap([]byte) (uint64, error) { return 0, domain.ErrNoSpace }
+func (n *Newcomer) HandInMap(envelope []byte) (uint64, error) {
+	if n.ofOther(n.Spaces, envelope) {
+		return 0, domain.ErrSpaceNotActive
+	}
+	return 0, domain.ErrNoSpace
+}
 
 func (*Newcomer) WatchServers(context.Context, []netmap.NodeID, func(netmap.NodeID, blobs.ServerNews) error) error {
 	return domain.ErrNoSpace

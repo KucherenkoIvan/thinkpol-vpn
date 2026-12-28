@@ -189,7 +189,9 @@ func (n *Network) RouteTo(ctx context.Context, server netip.Addr) (forget func()
 		return nil, err
 	}
 	n.routes = newRouteTable(rt, domain.ModeLAN)
-	forget = func() { _ = n.routes.Close(); n.routes = nil }
+	// Nothing of an earlier tunnel or link passes the kill switch.
+	n.tun, n.learned = "", nil
+	forget = func() { _ = n.routes.Close(); n.routes, n.learned = nil, nil }
 	want := dataplane.RouteTableWant{TUN: tun.DefaultName}
 	if server.IsValid() {
 		want.Bypass = []netip.Addr{server}

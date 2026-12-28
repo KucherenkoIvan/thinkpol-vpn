@@ -86,7 +86,7 @@ var processLogs = sync.OnceValues(func() (agent.Logs, error) {
 
 func (c *Core) socket() string { return filepath.Join(c.dir, "api", "api.sock") }
 
-// Run runs the node, and joins a space when there is none yet or the member left it, until
+// Run runs the active space's node, or a machine in no space that may join one, until
 // Stop (nil), a member's Quit (nil) or a failure. The process then ends, and a holder that is
 // there starts another.
 func (c *Core) Run() error {
@@ -110,7 +110,7 @@ func (c *Core) run() error {
 		} else {
 			err = c.runNode(run)
 		}
-		if !errors.Is(err, agent.ErrJoined) && !errors.Is(err, agent.ErrLeft) {
+		if !errors.Is(err, agent.ErrJoined) && !errors.Is(err, agent.ErrLeft) && !errors.Is(err, agent.ErrSwitched) {
 			return agent.CleanStop(err)
 		}
 	}

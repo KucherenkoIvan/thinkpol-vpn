@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
+	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
 // Quit turns the kill switch off, disconnects and ends the node with nothing of it left on
@@ -40,6 +41,31 @@ func (c *DeviceCommands) Leave(ctx context.Context) error {
 		c.refused(err)
 		return err
 	})
+}
+
+// GoOnIn ends the node for the service to go on in another space, zero for none. It returns
+// once the node has ended. That is a stop: the kill switch holds, and another space that
+// connects does so as this one was connected.
+func (c *DeviceCommands) GoOnIn(ctx context.Context, space netmap.SpaceID) error {
+	done, err := c.take(ctx, func(context.Context) error {
+		// What this space's default turned on, the machine would forget. In mode lan it
+		// wasn't applied.
+		if k := c.KillSwitchSettings(); k.On && !k.ModeLAN {
+			if _, err := c.store(func() (domain.Choices, error) { return domain.Choices{KillSwitch: new(true)}, nil }); err != nil {
+				return err
+			}
+		}
+		c.Conn.GoOnIn(space)
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if err := <-done; err != nil {
+		return err
+	}
+	c.Turns.Ended()
+	return nil
 }
 
 // end has last come once nothing of the node is on the host.

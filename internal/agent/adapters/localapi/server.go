@@ -28,10 +28,12 @@ type Options struct {
 	// Group's members may control the node; empty, or a group that doesn't
 	// exist, leaves the API to administrators.
 	Group string
-	// Device has no Member on a machine that is in no space, and Join has one on a node:
-	// each refuses there.
+	// Device has no Member on a machine that is in no space, and refuses there.
 	Device *usecases.DeviceCommands
 	Join   *usecases.JoinCommands
+	Spaces *usecases.SpaceCommands
+	// SetKillSwitch is for a machine in no space too.
+	SetKillSwitch func(ctx context.Context, on bool) error
 	// Quit returns once the node or the joining has ended, which stops this API.
 	Quit         func(ctx context.Context) error
 	Status       func() agent.Status
@@ -192,15 +194,27 @@ func (s *server) Quit(ctx context.Context, _ *localapiv1.QuitRequest) (*localapi
 	return &localapiv1.QuitResponse{}, nil
 }
 
-func (s *server) Leave(ctx context.Context, _ *localapiv1.LeaveRequest) (*localapiv1.LeaveResponse, error) {
-	if err := s.o.Device.Leave(ctx); err != nil {
+func (s *server) Leave(ctx context.Context, req *localapiv1.LeaveRequest) (*localapiv1.LeaveResponse, error) {
+	id, err := netmap.ParseSpaceID(req.GetSpaceId())
+	if err != nil && req.GetSpaceId() != "" {
+		return nil, domain.ErrUnknownSpace
+	}
+	if err := s.o.Spaces.Leave(ctx, id); err != nil {
 		return nil, err
 	}
 	return &localapiv1.LeaveResponse{}, nil
 }
 
-func (s *server) Join(_ context.Context, req *localapiv1.JoinRequest) (*localapiv1.JoinResponse, error) {
-	p, err := s.o.Join.Join(domain.JoinRequest{Link: req.GetLink(), Name: req.GetName(), LAN: req.GetLan(), Tunnel: req.GetTunnel(), KillSwitch: req.GetKillSwitch()})
+func (s *server) ActivateSpace(ctx context.Context, req *localapiv1.ActivateSpaceRequest) (*localapiv1.ActivateSpaceResponse, error) {
+	id, _ := netmap.ParseSpaceID(req.GetSpaceId()) // the zero one is no space's
+	if err := s.o.Spaces.Activate(ctx, id); err != nil {
+		return nil, err
+	}
+	return &localapiv1.ActivateSpaceResponse{}, nil
+}
+
+func (s *server) Join(ctx context.Context, req *localapiv1.JoinRequest) (*localapiv1.JoinResponse, error) {
+	p, err := s.o.Join.Join(ctx, domain.JoinRequest{Link: req.GetLink(), Name: req.GetName(), LAN: req.GetLan(), Tunnel: req.GetTunnel(), KillSwitch: req.GetKillSwitch()})
 	if err != nil {
 		return nil, err
 	}
@@ -244,10 +258,10 @@ func (s *server) MakeKeys(context.Context, *localapiv1.MakeKeysRequest) (*locala
 	return &localapiv1.MakeKeysResponse{NodePublic: keyfile.NodeKeys{ID: r.Node, Map: r.Map, WireGuard: r.WireGuard}.PublicText()}, nil
 }
 
-func (s *server) HandInFirstMap(_ context.Context, req *localapiv1.HandInFirstMapRequest) (*localapiv1.HandInFirstMapResponse, error) {
+func (s *server) HandInFirstMap(ctx context.Context, req *localapiv1.HandInFirstMapRequest) (*localapiv1.HandInFirstMapResponse, error) {
 	// One that doesn't parse trusts nobody, and no map opens with it.
 	trust, _ := keyfile.ParseTrust("", req.GetSpacePublic())
-	version, err := s.o.Join.HandInFirstMap(trust, req.GetMap())
+	version, err := s.o.Join.HandInFirstMap(ctx, trust, req.GetMap())
 	if err != nil {
 		return nil, err
 	}
@@ -286,7 +300,7 @@ func (s *server) SetConnectOnBoot(_ context.Context, req *localapiv1.SetConnectO
 }
 
 func (s *server) SetKillSwitch(ctx context.Context, req *localapiv1.SetKillSwitchRequest) (*localapiv1.SetKillSwitchResponse, error) {
-	if err := s.o.Device.SetKillSwitch(ctx, req.GetOn()); err != nil {
+	if err := s.o.SetKillSwitch(ctx, req.GetOn()); err != nil {
 		return nil, err
 	}
 	return &localapiv1.SetKillSwitchResponse{Status: s.status()}, nil

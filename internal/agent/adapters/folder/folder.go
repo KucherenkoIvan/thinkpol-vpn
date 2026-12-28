@@ -10,11 +10,14 @@
 //	  map.bin         the latest map: only the node's own section is readable
 //	  p2p.json        how p2p links were last reached, used for a day ([LinkMemory])
 //	  seeds/          a server's lists as provisioned, named as the cache's
-//	<data>/preferences.pb  the member's choices on a device ([Choices])
+//	  preferences.pb  the member's choices for this space on a device ([Choices])
+//	<data>/spaces/<space id>/  the same of a space that isn't active ([Folder.Switch])
+//	<data>/preferences.pb  the member's choices for the device: kill switch, allow local
+//	                       network, connect on boot
 //	<data>/join.json       a link this machine joins its space by, or the keys it was
 //	                       given to begin one, until it is in
 //	<data>/left/           what space/ was, from leaving until the next start removes it
-//	<cache>/blobs/  a device's lists, each in a file named by its SHA-256 (hex) ([Cache])
+//	<cache>/blobs/<space id>/  a device's lists, each in a file named by its SHA-256 (hex) ([Cache])
 //
 // The node owner's config.json is elsewhere, and the data directory has two more that
 // aren't of the space: crash-trace (package crashtrace) and plugins/ (package plugins).
@@ -48,6 +51,7 @@
 package folder
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -61,6 +65,7 @@ import (
 
 const (
 	SpaceDir    = "space"
+	SpacesDir   = "spaces"
 	NodeKeyFile = "node.key"
 	TrustFile   = "space.pub"
 	MapFileName = "map.bin"
@@ -88,6 +93,8 @@ type Folder struct {
 	// Data is the data directory, Map the map's file: the node's owner may have it
 	// elsewhere than in space/.
 	Data, Map string
+	// other is the space's directory in Data where it isn't space/.
+	other string
 }
 
 // In is the folder that has every file in the data directory.
@@ -95,7 +102,7 @@ func In(data string) Folder {
 	return Folder{Data: data, Map: filepath.Join(data, SpaceDir, MapFileName)}
 }
 
-func (f Folder) space() string { return filepath.Join(f.Data, SpaceDir) }
+func (f Folder) space() string { return filepath.Join(f.Data, cmp.Or(f.other, SpaceDir)) }
 
 // Seeds is where whoever provisions a server puts its lists.
 func (f Folder) Seeds() string { return filepath.Join(f.space(), SeedDir) }
@@ -118,25 +125,18 @@ type Contents struct {
 	OwnMapUnused bool
 }
 
-// Load changes nothing. lists is the directory the node's lists are in, checked here for the
-// node's owner to hear of it: a running node only logs a list it can't read or store.
-// others are the names of what else belongs in the data directory.
-func (f Folder) Load(lists string, others ...string) (Contents, error) {
+// Load changes nothing. others are the names of what else belongs in the data directory.
+func (f Folder) Load(others ...string) (Contents, error) {
 	var c Contents
 	data, err := OpenDir(f.Data)
 	if err != nil {
 		return c, fmt.Errorf("data directory: %w", err)
 	}
 	defer func() { _ = data.Close() }()
-	if err := c.checkNames(data, append(others, SpaceDir, PreferencesFile, JoinFile)...); err != nil {
+	if err := c.checkNames(data, append(others, SpaceDir, SpacesDir, PreferencesFile, JoinFile)...); err != nil {
 		return c, err
 	}
-	if c.Choices, err = readChoices(data); err != nil {
-		return c, err
-	}
-	if d, err := OpenPrivateDir(lists); err == nil {
-		_ = d.Close()
-	} else if !errors.Is(err, fs.ErrNotExist) {
+	if c.Choices, err = f.readChoices(); err != nil {
 		return c, err
 	}
 
@@ -145,7 +145,7 @@ func (f Folder) Load(lists string, others ...string) (Contents, error) {
 		return c, fmt.Errorf("space directory: %w", err)
 	}
 	defer func() { _ = space.Close() }()
-	if err := c.checkNames(space, NodeKeyFile, TrustFile, MapFileName, P2PFile, SeedDir); err != nil {
+	if err := c.checkNames(space, NodeKeyFile, TrustFile, MapFileName, P2PFile, PreferencesFile, SeedDir); err != nil {
 		return c, err
 	}
 	b, _, err := space.Read(NodeKeyFile, keyFileLimit)
@@ -155,19 +155,37 @@ func (f Folder) Load(lists string, others ...string) (Contents, error) {
 	if c.Keys, err = keyfile.ParseNodeKeys(filepath.Join(space.path, NodeKeyFile), b); err != nil {
 		return c, err
 	}
-	if b, _, err = space.Read(TrustFile, keyFileLimit); err != nil {
+	if c.Trust, err = space.trust(); err != nil {
 		return c, err
 	}
-	if c.Trust, err = keyfile.ParseTrust(filepath.Join(space.path, TrustFile), b); err != nil {
-		return c, err
-	}
-	own := In(f.Data).Map
+	own := filepath.Join(space.path, MapFileName)
 	if _, err := os.Lstat(own); err == nil {
 		c.OwnMapUnused = !samePath(own, f.Map)
 	}
 	c.MapFile = f.MapFile()
 	c.Map, err = c.MapFile.Changed(true)
 	return c, err
+}
+
+func (d *Dir) trust() (netmap.Trust, error) {
+	b, _, err := d.Read(TrustFile, keyFileLimit)
+	if err != nil {
+		return netmap.Trust{}, err
+	}
+	return keyfile.ParseTrust(filepath.Join(d.path, TrustFile), b)
+}
+
+// CheckPrivate is for a directory that a running node only logs its trouble with, for the
+// node's owner to hear of it. A missing one is fine.
+func CheckPrivate(path string) error {
+	d, err := OpenPrivateDir(path)
+	if err == nil {
+		return d.Close()
+	}
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	return err
 }
 
 func (c *Contents) checkNames(d *Dir, known ...string) error {

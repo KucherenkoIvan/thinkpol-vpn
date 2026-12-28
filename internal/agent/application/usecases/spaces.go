@@ -1,0 +1,96 @@
+package usecases
+
+import (
+	"context"
+	"slices"
+	"sync"
+
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/application/ports"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
+	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
+)
+
+// SpaceCommands is a device's spaces, of which it runs one or none. Any goroutine may call it.
+type SpaceCommands struct {
+	// Member is nil in no space, and Active zero.
+	Member *domain.Membership
+	Active domain.Space
+	// Files is nil where the service wouldn't go on from them.
+	Files ports.SpacesRepository
+	// GoOnIn ends what runs for the service to go on in another space, and LeaveActive for it
+	// to go on in none.
+	GoOnIn      func(ctx context.Context, space netmap.SpaceID) error
+	LeaveActive func(ctx context.Context) error
+
+	mu     sync.Mutex
+	others domain.Spaces
+}
+
+// Resume takes the spaces that aren't active as the files have them.
+func (c *SpaceCommands) Resume(others domain.Spaces) { c.others = others }
+
+// Others are the spaces that aren't active.
+func (c *SpaceCommands) Others() domain.Spaces {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return slices.Clone(c.others)
+}
+
+// All has the active one too.
+func (c *SpaceCommands) All() domain.Spaces {
+	if c.Member == nil {
+		return c.Others()
+	}
+	return append(c.Others(), c.Active)
+}
+
+func (c *SpaceCommands) asked() error {
+	switch {
+	case c.Member != nil && c.Member.ClosedOff():
+		return domain.ErrClosedOff
+	case c.Files == nil:
+		return domain.ErrFilesElsewhere
+	}
+	return nil
+}
+
+// Activate returns once the space that was active has stopped. The service then goes on in the
+// other one.
+func (c *SpaceCommands) Activate(ctx context.Context, id netmap.SpaceID) error {
+	if err := c.asked(); err != nil {
+		return err
+	}
+	s := c.All().Find(id)
+	switch {
+	case s == nil:
+		return domain.ErrUnknownSpace
+	case s.Active:
+		return nil
+	case s.Unreadable:
+		return domain.ErrSpaceUnreadable
+	}
+	return c.GoOnIn(ctx, id)
+}
+
+// Leave takes the machine out of a space, the active one for zero. Nothing stops for another
+// one, whose files are gone when it returns.
+func (c *SpaceCommands) Leave(ctx context.Context, id netmap.SpaceID) error {
+	if id == (netmap.SpaceID{}) || id == c.Active.ID {
+		return c.LeaveActive(ctx)
+	}
+	if err := c.asked(); err != nil {
+		return err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	s := c.others.Find(id)
+	if s == nil {
+		return domain.ErrUnknownSpace
+	}
+	if err := c.Files.LeaveOther(id); err != nil {
+		s.Unreadable = true // some of it is gone
+		return err
+	}
+	c.others = slices.DeleteFunc(slices.Clone(c.others), func(o domain.Space) bool { return o.ID == id })
+	return nil
+}

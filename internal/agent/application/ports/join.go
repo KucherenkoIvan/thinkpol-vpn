@@ -28,6 +28,12 @@ type SpaceRepository interface {
 	Leave() error
 }
 
+// SpacesRepository has the spaces that aren't active.
+type SpacesRepository interface {
+	// LeaveOther removes all of one. After an error some of it may be gone.
+	LeaveOther(id netmap.SpaceID) error
+}
+
 // JoinNews is either how a dial to the server went or, not nil, its answer.
 type JoinNews struct {
 	Refused bool

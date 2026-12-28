@@ -1,6 +1,10 @@
 package domain
 
-import "github.com/KucherenkoIvan/go-kernel/ddd"
+import (
+	"github.com/KucherenkoIvan/go-kernel/ddd"
+
+	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
+)
 
 // ConnectionState is what the node's own side does; whether anything answers is
 // not its.
@@ -66,7 +70,10 @@ type Connection struct {
 	changing bool
 	// left goes with quit.
 	quit, left bool
-	refused    int
+	// next is the space that the machine goes on in once the node has ended, zero for none;
+	// nil while it stays in this one.
+	next    *netmap.SpaceID
+	refused int
 }
 
 // NewConnection starts a node; out is Membership.Out.
@@ -101,6 +108,16 @@ func (c *Connection) MeantUp() bool { return c.meantUp }
 func (c *Connection) HasQuit() bool { return c.quit }
 
 func (c *Connection) HasLeft() bool { return c.left }
+
+// GoOnIn has the node end for another space, zero for none. It is a stop and no quit: the
+// kill switch holds, and the member's connect choice stands.
+func (c *Connection) GoOnIn(space netmap.SpaceID) { c.next = &space }
+
+// Next is GoOnIn's space, nil without one.
+func (c *Connection) Next() *netmap.SpaceID { return c.next }
+
+// Over is whether the member had the node end.
+func (c *Connection) Over() bool { return c.quit || c.next != nil }
 
 // Refused counts the moves refused.
 func (c *Connection) Refused() int { return c.refused }

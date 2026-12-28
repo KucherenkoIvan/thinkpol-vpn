@@ -3,6 +3,7 @@ package agent
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 	"path/filepath"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/folder"
@@ -57,20 +58,27 @@ type State struct {
 
 // LoadState reads and checks what a node located by cfg runs from, and changes
 // nothing. A valid map without a section for the node is no error.
-func LoadState(cfg Config) (State, error) {
-	lists := cfg.folder().Seeds()
-	if !cfg.ClosedOff() {
-		lists = cfg.blobDir()
-	}
-	c, err := cfg.folder().Load(lists, cfg.othersIn(filepath.Clean(cfg.DataDir))...)
+func LoadState(cfg Config) (State, error) { return cfg.loadSpace(cfg.folder()) }
+
+func (c Config) loadSpace(f folder.Folder) (State, error) {
+	loaded, err := f.Load(c.othersIn(filepath.Clean(c.DataDir))...)
 	if err != nil {
 		return State{}, err
 	}
-	st := State{Keys: c.Keys, Trust: c.Trust, Unexpected: c.Unexpected, OwnMapUnused: c.OwnMapUnused, mapFile: c.MapFile, choices: c.Choices}
-	st.Map, st.Section, err = domain.OpenMap(c.Map, c.Trust, c.Keys.Map, c.Keys.ID)
+	lists := []string{f.Seeds()}
+	if !c.ClosedOff() {
+		lists = []string{c.blobDir(), c.listsOf(loaded.Trust.SpaceID)}
+	}
+	for _, dir := range lists {
+		if err := folder.CheckPrivate(dir); err != nil {
+			return State{}, err
+		}
+	}
+	st := State{Keys: loaded.Keys, Trust: loaded.Trust, Unexpected: loaded.Unexpected, OwnMapUnused: loaded.OwnMapUnused, mapFile: loaded.MapFile, choices: loaded.Choices}
+	st.Map, st.Section, err = domain.OpenMap(loaded.Map, loaded.Trust, loaded.Keys.Map, loaded.Keys.ID)
 	// Its errors are for a start: a running node that refuses such a map keeps its
 	// own and needs just a map it reads.
-	switch path := cfg.MapPath(); {
+	switch path := f.Map; {
 	case err == nil, errors.Is(err, netmap.ErrNotRecipient):
 		return st, nil
 	case errors.Is(err, netmap.ErrUnsupportedFormat):
@@ -80,6 +88,29 @@ func LoadState(cfg Config) (State, error) {
 	default:
 		return st, fmt.Errorf("%s: %w", path, err)
 	}
+}
+
+// otherSpaces are those that aren't active. One that a start would refuse is unreadable, and
+// stops nothing.
+func (c Config) otherSpaces(log *slog.Logger) (others domain.Spaces) {
+	ids, err := c.folder().Others()
+	if err != nil {
+		log.Warn("this machine's other spaces can't be read", "err", err)
+	}
+	for _, id := range ids {
+		st, err := c.loadSpace(c.folder().Other(id))
+		if err == nil && st.Trust.SpaceID != id {
+			err = errors.New("the files are another space's")
+		}
+		if err != nil {
+			log.Warn("a space of this machine can't be read: it can only be left", "space", id, "err", err)
+			others = append(others, domain.Space{ID: id, Unreadable: true})
+			continue
+		}
+		others = append(others, domain.Space{ID: id, Node: st.Keys.ID, Name: st.Section.SpaceName,
+			Mode: domain.Settle(st.choices.Get(), c.Defaults, domain.SpaceChoices(st.Section)).Mode})
+	}
+	return others
 }
 
 // othersIn is what belongs in the data directory besides the space's: on Windows the other
