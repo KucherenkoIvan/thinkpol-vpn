@@ -27,11 +27,10 @@ They are five equal switches, shown as one list (owner, 2026-12-27). Ingress, re
 
 The map's builder refuses these with the reason, and a node given such a map runs nothing of it (`isolation_mismatch`):
 
-- **Egress on a node that doesn't run closed off** (step 4).
-- **Relay, or ingress by `udp`, `reality` or a plugin, on a node that doesn't run closed off and has LAN and tunnel off:** nobody uses such a computer, so nothing asks for it. Only the node refuses this one: the builder can't know how it runs.
+- **Relay, egress, or ingress by `udp`, `reality` or a plugin, on a node that doesn't run closed off and has LAN and tunnel off:** nobody uses such a computer, so nothing asks for it. Only the node refuses this one: the builder can't know how it runs.
 - **LAN or tunnel on a node that runs closed off:** it only serves.
 
-A member's machine that isn't Linux leaves out the map's `udp` and `reality` listeners and runs the rest (`listener_linux_only`).
+A member's machine that isn't Linux leaves out egress and the map's `udp` and `reality` listeners, and runs the rest (`linux_only`).
 
 ## Processes
 

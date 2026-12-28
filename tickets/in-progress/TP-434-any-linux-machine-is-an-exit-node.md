@@ -8,8 +8,8 @@ repo: thinkpol-vpn
 size: L
 depends_on: [TP-413, TP-431]
 refs: [docs/design/nodes.md#steps, docs/design/server-agent.md#server-agent-one-worker-per-space]
-owner: ""
-branch: ""
+owner: agent-tp434
+branch: tp-434-member-exit
 ---
 
 ## Goal
@@ -36,3 +36,4 @@ In the lab, a device reaches the internet through a member's Linux machine in mo
 
 ## Log
 - 2026-12-28 created in backlog, at the owner's yes
+- 2026-12-28 backlog → in-progress — owner: agent-tp434, branch: tp-434-member-exit

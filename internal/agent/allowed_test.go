@@ -264,20 +264,20 @@ func TestAMachineWithoutIngressAllowedOpensNoPort(t *testing.T) {
 	}
 }
 
-// Only Linux has a gate for a member's machine: elsewhere the build's own transports
-// aren't listened on, which the status names, and the rest of the map is run.
-func TestAMachineWithoutAGateLeavesOutItsListeners(t *testing.T) {
-	asked := netmap.Section{Node: netmap.NodeSettings{Switches: netmap.Switches{Tunnel: true, Ingress: true},
+// Only on Linux has a member's machine a gate and egress: elsewhere the build's own transports
+// aren't listened on and no traffic is let out, which the status names, and the rest of the map is run.
+func TestAMachineThatIsntLinuxLeavesOutItsListenersAndEgress(t *testing.T) {
+	asked := netmap.Section{Node: netmap.NodeSettings{Switches: netmap.Switches{Tunnel: true, Ingress: true, Egress: true},
 		Listeners: []netmap.Listener{{Transport: "reality"}, {Transport: "pigeon"}}}, Links: []netmap.Link{{}}}
-	allowed := domain.Allowed{Transports: []string{"reality", "pigeon"}, Ingress: true}
+	allowed := domain.Allowed{Transports: []string{"reality", "pigeon"}, Ingress: true, Egress: true}
 	s, left := narrowTo(allowed, false)(asked)
-	if len(s.Node.Listeners) != 1 || s.Node.Listeners[0].Transport != "pigeon" || len(s.Links) != 1 || !s.Node.Ingress {
+	if len(s.Node.Listeners) != 1 || s.Node.Listeners[0].Transport != "pigeon" || len(s.Links) != 1 || !s.Node.Ingress || s.Node.Egress {
 		t.Errorf("it runs %+v", s)
 	}
-	if want := []domain.Rejected{{What: "reality listener", Why: domain.ListenerLinuxOnly}}; !slices.Equal(left, want) {
+	if want := []domain.Rejected{{What: "egress", Why: domain.LinuxOnly}, {What: "reality listener", Why: domain.LinuxOnly}}; !slices.Equal(left, want) {
 		t.Errorf("rejected %v, want %v", left, want)
 	}
-	if s, left := narrowTo(allowed, true)(asked); len(s.Node.Listeners) != 2 || left != nil {
-		t.Errorf("with a gate it runs %+v, without %v", s, left)
+	if s, left := narrowTo(allowed, true)(asked); len(s.Node.Listeners) != 2 || !s.Node.Egress || left != nil {
+		t.Errorf("on Linux it runs %+v, without %v", s, left)
 	}
 }

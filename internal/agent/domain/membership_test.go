@@ -163,7 +163,8 @@ func TestWhatANodeRunsAsItRuns(t *testing.T) {
 		"egress":                    {netmap.NodeSettings{Switches: netmap.Switches{Egress: true}}, false, true},
 		"listeners":                 {netmap.NodeSettings{Listeners: []netmap.Listener{{Transport: "udp"}}}, false, true},
 		"tunnel, ingress and relay": {netmap.NodeSettings{Switches: netmap.Switches{Tunnel: true, Ingress: true, Relay: true}}, true, false},
-		"lan and egress":            {netmap.NodeSettings{Switches: netmap.Switches{LAN: true, Egress: true}}, false, false},
+		"lan and egress":            {netmap.NodeSettings{Switches: netmap.Switches{LAN: true, Egress: true}}, true, false},
+		"tunnel and egress":         {netmap.NodeSettings{Switches: netmap.Switches{Tunnel: true, Egress: true}}, true, false},
 		"lan and listeners":         {netmap.NodeSettings{Switches: netmap.Switches{LAN: true}, Listeners: []netmap.Listener{{Transport: "udp"}}}, true, false},
 	} {
 		s := netmap.Section{Node: tc.node}

@@ -427,10 +427,6 @@ type transportAddr struct {
 
 func (s *Section) validateNode() error {
 	n := &s.Node
-	if err := n.CanRun(false); err != nil {
-		return err
-	}
-
 	listeners := make(map[transportAddr]bool, len(n.Listeners))
 	for _, l := range n.Listeners {
 		if err := CheckTransport(l.Transport); err != nil {
