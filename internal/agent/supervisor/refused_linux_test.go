@@ -48,10 +48,20 @@ func TestTablesTheKernelRefusesAreAnError(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			runtime.LockOSThread() // for good: the thread ends with its namespace
+			node, err := os.Open("/proc/thread-self/ns/net")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = node.Close() }()
+			runtime.LockOSThread()
 			if err := unix.Unshare(unix.CLONE_NEWNET); err != nil {
 				t.Fatal(err)
 			}
+			defer func() {
+				if err := unix.Setns(int(node.Fd()), unix.CLONE_NEWNET); err == nil {
+					runtime.UnlockOSThread()
+				}
+			}()
 			if err := errors.Join(buildIsolation(goldenState()), write(), buildIsolation(goldenState())); err != nil {
 				t.Fatal(err)
 			}
