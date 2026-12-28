@@ -46,7 +46,7 @@ func TestASpaceBeginsOnAMachine(t *testing.T) {
 		if s.makeKeys(m); s.b != keys {
 			t.Error("asked again, it made other keys")
 		}
-		if v, err := m.n.HandInFirstMap(s.trust(), s.envelope); err != nil || v != s.version {
+		if v, err := m.n.HandInFirstMap(t.Context(), s.trust(), s.envelope); err != nil || v != s.version {
 			t.Fatalf("version %d, %v", v, err)
 		}
 		n := m.joined(s)
@@ -62,11 +62,11 @@ func TestASpaceBeginsOnAMachine(t *testing.T) {
 		}
 		before := contentsOf(t, m.cfg)
 		_, errKeys := m.n.MakeKeys()
-		_, errMap := m.n.HandInFirstMap(s.trust(), s.envelope)
+		_, errMap := m.n.HandInFirstMap(t.Context(), s.trust(), s.envelope)
 		if !errors.Is(errKeys, domain.ErrAlreadyInSpace) || !errors.Is(errMap, domain.ErrAlreadyInSpace) {
 			t.Errorf("once more: %v, %v", errKeys, errMap)
 		}
-		if _, err := m.n.Join(domain.JoinRequest{Link: s.text(), LAN: true}); !errors.Is(err, domain.ErrAlreadyInSpace) {
+		if _, err := m.n.Join(t.Context(), domain.JoinRequest{Link: s.text(), LAN: true}); !errors.Is(err, domain.ErrAlreadyInSpace) {
 			t.Errorf("a join after it: %v", err)
 		}
 		if after := contentsOf(t, m.cfg); !bytes.Equal(before, after) {
@@ -82,7 +82,7 @@ func TestAFirstMapMakesNoMachineServe(t *testing.T) {
 		m.start()
 		s.makeKeys(m)
 		s.envelope = s.buildEditing(t, s.version, s.b, func(b *netmap.Section) { b.Node.Ingress, b.Node.Relay = true, true })
-		if _, err := m.n.HandInFirstMap(s.trust(), s.envelope); err != nil {
+		if _, err := m.n.HandInFirstMap(t.Context(), s.trust(), s.envelope); err != nil {
 			t.Fatal(err)
 		}
 		st := m.joined(s).Status()
@@ -104,7 +104,7 @@ func TestAFirstMapWithoutLinks(t *testing.T) {
 		s.envelope = s.buildEditing(t, s.version, s.b, func(b *netmap.Section) {
 			b.Links, b.Peers, b.Routes, b.Chains, b.Rules, b.Node.Tunnel = nil, nil, nil, nil, nil, true
 		})
-		if _, err := m.n.HandInFirstMap(s.trust(), s.envelope); err != nil {
+		if _, err := m.n.HandInFirstMap(t.Context(), s.trust(), s.envelope); err != nil {
 			t.Fatal(err)
 		}
 		if st := m.joined(s).Status(); st.Mode != domain.ModeLAN {
@@ -144,12 +144,12 @@ func TestAFirstMapThatIsRefused(t *testing.T) {
 					withConfig(t, filepath.Dir(m.cfg.DataDir), tc.config)
 				}
 				m.start()
-				if _, err := m.n.HandInFirstMap(s.trust(), s.envelope); !errors.Is(err, domain.ErrMapRefused) {
+				if _, err := m.n.HandInFirstMap(t.Context(), s.trust(), s.envelope); !errors.Is(err, domain.ErrMapRefused) {
 					t.Errorf("before it had keys: %v", err)
 				}
 				s.makeKeys(m)
 				tc.spoil(s, m)
-				if _, err := m.n.HandInFirstMap(s.trust(), s.envelope); !errors.Is(err, tc.want) {
+				if _, err := m.n.HandInFirstMap(t.Context(), s.trust(), s.envelope); !errors.Is(err, tc.want) {
 					t.Errorf("got %v, want %v", err, tc.want)
 				}
 				if _, err := os.Lstat(filepath.Join(m.cfg.DataDir, SpaceDir)); err == nil || !OutsideSpace(m.config()) {
@@ -184,7 +184,7 @@ func TestAFirstMapSurvivesACrashWhileItIsSaved(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, lost := range [][]string{{MapFileName}, {MapFileName, TrustFile}, {MapFileName, TrustFile, NodeKeyFile}} {
-			if _, err := m.n.HandInFirstMap(s.trust(), s.envelope); err != nil {
+			if _, err := m.n.HandInFirstMap(t.Context(), s.trust(), s.envelope); err != nil {
 				t.Fatal(err)
 			}
 			m.joined(s)
@@ -227,7 +227,7 @@ func TestABeginningLeavesTheKeysThatAreThere(t *testing.T) {
 			t.Fatal(err)
 		}
 		_, errKeys := m.n.MakeKeys()
-		_, errMap := m.n.HandInFirstMap(s.trust(), s.envelope)
+		_, errMap := m.n.HandInFirstMap(t.Context(), s.trust(), s.envelope)
 		if !errors.Is(errKeys, domain.ErrAlreadyInSpace) || !errors.Is(errMap, domain.ErrAlreadyInSpace) || m.hasJoinFile() {
 			t.Errorf("%v, %v, a join record: %v", errKeys, errMap, m.hasJoinFile())
 		}

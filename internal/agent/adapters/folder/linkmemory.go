@@ -4,6 +4,8 @@ import (
 	"errors"
 	"io/fs"
 	"log/slog"
+
+	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
 const p2pFileLimit = 64 << 10
@@ -12,7 +14,10 @@ const p2pFileLimit = 64 << 10
 // peers, so nothing fails with it.
 type LinkMemory struct {
 	Folder Folder
-	Log    *slog.Logger
+	// Space is whose links they are: a link that closes late mustn't leave them in the space
+	// that is active by then.
+	Space netmap.SpaceID
+	Log   *slog.Logger
 }
 
 func (m LinkMemory) Load() []byte {
@@ -31,10 +36,13 @@ func (m LinkMemory) Load() []byte {
 func (m LinkMemory) Save(b []byte) {
 	d, err := OpenPrivateDir(m.Folder.space())
 	if err == nil {
-		err = d.Write(P2PFile, b)
+		var in netmap.Trust
+		if in, err = d.trust(); err == nil && in.SpaceID == m.Space {
+			err = d.Write(P2PFile, b)
+		}
 		_ = d.Close()
 	}
-	if err != nil {
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		m.Log.Warn("how p2p links are reached isn't kept for the next start", "err", err)
 	}
 }

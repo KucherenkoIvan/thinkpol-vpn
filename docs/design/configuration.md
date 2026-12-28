@@ -16,19 +16,20 @@ The map can only narrow what the node allows (owner, 2026-10-18): what it asks b
 
 ## Four places
 
-Each is wiped for its own reason, and wiping one never touches another. `thinkpol leave` wipes all but the config (TP-417).
+Each is wiped for its own reason, and wiping one never touches another. `thinkpol leave` wipes all but the config, or with other spaces left only what is of that space (TP-417, TP-426).
 
 | Kind | Files | Linux | macOS | Written by | Wiping it means |
 |---|---|---|---|---|---|
 | Config | `config.json` | `/etc/thinkpol/` | `/private/etc/thinkpol/` | the node's owner: by hand, `config init`, `config allow`, `plugin add` or `remove`, or `service install`; the agent only as it joins a space by a join link and finds none | no start until there is a new one |
 | Space | `node.key`, `space.pub`, `map.bin`, `seeds/` on a node that runs closed off, and `p2p.json`: how p2p links were last reached, used for a day, the node's own to write | `/var/lib/thinkpol/space/` | `/private/var/lib/thinkpol/space/` | whoever provisions the node, or the service as it [joins by a link](control-plane.md#a-device-joins-by-a-link) | leaving the space |
-| Preferences | `preferences.pb` | `/var/lib/thinkpol/` | `/private/var/lib/thinkpol/` | the service | every choice back to its default |
-| Cache, none on a node that runs closed off | `blobs/` | `/var/cache/thinkpol/` | `/private/var/db/thinkpol-cache/` | the agent | nothing: fetched again from peers |
+| Preferences | `preferences.pb`: the device's in the data directory, each space's in `space/` | `/var/lib/thinkpol/` | `/private/var/lib/thinkpol/` | the service | every choice in it back to its default |
+| Cache, none on a node that runs closed off | `blobs/<space id>/` | `/var/cache/thinkpol/` | `/private/var/db/thinkpol-cache/` | the agent | nothing: fetched again from peers |
 
 - **Flags move them:** `-config` (the file), `-data` (the directory of `space/` and `preferences.pb`), `-cache` and `-map` (default `<data>/space/map.bin`). The service runs on the defaults.
 - **`plugins/`**, in the data directory, has the [plugins'](transports.md#transport-plugins) programs that `thinkpol plugin add` installed. Their users have to get there, so the data directory is then 0711 and `plugins/` 0755; each other file and directory stays its owner's alone.
 - **`crash-trace`**, a device service's stderr with its last run's crash, is in the data directory too. It isn't in a log directory: PRD S2 allows a device no log but this one, and `/var/log` is group-writable on Ubuntu.
 - **`join.json`**, in the data directory from `thinkpol join <join link>` until the first map is saved or the joining is cancelled, holds the link and the keys the machine made for it.
+- **`spaces/<space id>/`**, in the data directory, is `space/` of each other space the device is in (TP-426), and `active` the id of the one the member switches to, until the service's next start, a moment later, has put it in place.
 - **`left/`**, in the data directory, is `space/` of a machine that has left its space, until its files are removed: seconds, or after a crash the next start.
 - **A node that runs closed off caches nothing on disk,** so a seized one exposes no list beyond the seeds it was given (owner, 2026-12-11). What its workers fetch stays in their memory.
 - **Per-boot records** (locks, the connect choice, macOS's route records) are in `/run/thinkpol/`, or `/private/var/db/thinkpol/`. Nobody wipes them by hand.
@@ -137,7 +138,7 @@ Keys are made on the node, never copied off it, and never go in the other files 
 
 ## preferences.pb
 
-What the member chose on this node: binary protobuf, written whole and atomically by the service, and by nothing else. A choice the member hasn't made is `config.json`'s `defaults`, else [the space's](#defaults-from-the-space), else the built-in default.
+What the member chose on this node, in two files: `kill_switch`, `allow_local_network` and `connect_on_boot` for the device, in the data directory, and the rest for one space, in its directory (owner, 2026-12-28). A device from before that has one file for both, which the next start separates. Each is binary protobuf, written whole and atomically by the service, and by nothing else. A choice the member hasn't made is `config.json`'s `defaults`, else [the space's](#defaults-from-the-space), else the built-in default.
 
 | Field | Set by | Built-in default |
 |---|---|---|
@@ -155,7 +156,7 @@ What the member chose on this node: binary protobuf, written whole and atomicall
 - **`address_rules`** go ahead of the split tunnel, the first that matches decides. On a phone a rule may name a site instead of a prefix (TP-424): sites come first, whichever was added first, the narrower one ahead, then the prefixes as the member ordered them. A computer refuses a site (`names_unsupported`). Once the member has set one, the list stands in for `config.json`'s `defaults.routing_rules`, empty too. `tunnel` is the exit in use: the chain of the split tunnel's default rule, else the presets'; without one it blocks. In a space without rules what no rule names stays direct.
 - **`apps`** are the only ones of a phone that use the tunnel, in both modes, by their Android package names; a list with no app is every app. The app itself and Google's push stay outside whatever the list says, an app that isn't on the phone does nothing there, and what Android downloads for an app goes that app's way. With none of the list on the phone, no app uses the tunnel.
 - **A newer binary's choices survive an older one:** the service edits the message as it read it, so a field it doesn't know stays in the file. A `split_tunnel` it doesn't know runs as `off`, with nothing around the tunnel; an unknown `mode` is `tunnel`, an unknown address action blocks.
-- **A file that doesn't decode stops the start** (78): read as no choices, it could turn the kill switch off. Removing it takes every choice back.
+- **A file that doesn't decode stops the start** (78): read as no choices, it could turn the kill switch off. Removing it takes every choice in it back.
 
 ## File formats
 

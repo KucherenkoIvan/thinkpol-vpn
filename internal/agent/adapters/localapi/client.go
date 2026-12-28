@@ -113,18 +113,16 @@ func (c *Client) Quit(ctx context.Context) error {
 	return c.explain(err)
 }
 
-// Leave returns once the machine is in no space.
-func (c *Client) Leave(ctx context.Context) error {
-	_, err := c.api.Leave(ctx, &localapiv1.LeaveRequest{})
+// Leave returns once the machine isn't in that space, or with an empty id in none.
+func (c *Client) Leave(ctx context.Context, space string) error {
+	_, err := c.api.Leave(ctx, &localapiv1.LeaveRequest{SpaceId: space})
 	return c.explain(err)
 }
 
-func (c *Client) Spaces(ctx context.Context) ([]*localapiv1.Space, error) {
-	resp, err := c.api.ListSpaces(ctx, &localapiv1.ListSpacesRequest{})
-	if err != nil {
-		return nil, c.explain(err)
-	}
-	return sanitized(resp).GetSpaces(), nil
+// ActivateSpace returns once what ran has ended; the service then goes on in that space.
+func (c *Client) ActivateSpace(ctx context.Context, space string) error {
+	_, err := c.api.ActivateSpace(ctx, &localapiv1.ActivateSpaceRequest{SpaceId: space})
+	return c.explain(err)
 }
 
 func (c *Client) Join(ctx context.Context, r *localapiv1.JoinRequest) (*localapiv1.JoinProgress, error) {

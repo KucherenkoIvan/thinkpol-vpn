@@ -36,7 +36,7 @@ func (d *deviceNode) ended(t *testing.T) error {
 // that the machine is in none then.
 func TestQuitLeavesTheHostAsItWas(t *testing.T) {
 	t.Run("quit", func(t *testing.T) { leavesTheHostAsItWas(t, (*Node).Quit, ErrQuit) })
-	t.Run("leave", func(t *testing.T) { leavesTheHostAsItWas(t, (*Node).Leave, ErrLeft) })
+	t.Run("leave", func(t *testing.T) { leavesTheHostAsItWas(t, (*Node).Leave, ErrRestart) })
 }
 
 func leavesTheHostAsItWas(t *testing.T, quit func(*Node, context.Context) error, end error) {
@@ -96,7 +96,7 @@ func leavesTheHostAsItWas(t *testing.T, quit func(*Node, context.Context) error,
 				if err := b.ended(t); !errors.Is(err, end) {
 					t.Fatalf("ended with %v", err)
 				}
-				if OutsideSpace(b.node.cfg) != (end == ErrLeft) {
+				if OutsideSpace(b.node.cfg) != (end == ErrRestart) {
 					t.Errorf("in no space: %v", OutsideSpace(b.node.cfg))
 				}
 				if host.rules() != nil || b.node.Status().Connection == domain.ConnectionRunning {

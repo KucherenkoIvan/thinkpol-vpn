@@ -33,12 +33,13 @@ type JoinRequest struct {
 	KillSwitch bool
 }
 
-// Choices are the first a member makes, over whatever was chosen on the machine before.
-func (r JoinRequest) Choices() Choices {
+// Choices are the first a member makes in a space, on a machine where before was chosen: a
+// kill switch that is on stays on.
+func (r JoinRequest) Choices(before Choices) Choices {
 	if !r.Tunnel {
 		return Choices{Mode: new(ModeLAN)}
 	}
-	return Choices{Mode: new(ModeTunnel), KillSwitch: &r.KillSwitch}
+	return Choices{Mode: new(ModeTunnel), KillSwitch: new(r.KillSwitch || before.KillSwitch != nil && *before.KillSwitch)}
 }
 
 // JoinKeys are what a machine makes to join by.
@@ -128,9 +129,13 @@ func ResumeJoining(r JoinRecord) (*Joining, error) {
 func BeginSpace(r JoinRecord) *Joining { return &Joining{record: r} }
 
 // TakeFirstMap opens the map that makes the machine a node; nil j is one without keys.
-// What the map has it do is as if the member had asked for that by a link. One
-// without links begins a space alone: no tunnel, as nothing would carry it.
-func (j *Joining) TakeFirstMap(trust netmap.Trust, envelope []byte, transports []string) (*netmap.Map, error) {
+// What the map has it do is as if the member had asked for that by a link. in are the spaces
+// it is in; one that a crash left unreadable is written anew. A map without links begins a
+// space alone: no tunnel, as nothing would carry it.
+func (j *Joining) TakeFirstMap(trust netmap.Trust, envelope []byte, transports []string, in Spaces) (*netmap.Map, error) {
+	if s := in.Find(trust.SpaceID); s != nil && !s.Unreadable {
+		return nil, ErrAlreadyInSpace
+	}
 	if j == nil {
 		return nil, fmt.Errorf("%w: this machine made no keys for it", ErrMapRefused)
 	}
@@ -150,11 +155,11 @@ func (j *Joining) TakeFirstMap(trust netmap.Trust, envelope []byte, transports [
 	return m, nil
 }
 
-// Join is the joining that r asks for, on a machine whose config.json lists transports
-// (nil: it has none and takes any). It is j itself while the same link is under way.
+// Join is the joining that r asks for, on a machine that is in the spaces in and whose
+// config.json lists transports (nil: it has none and takes any). It is j itself while the same link is under way.
 // Another link replaces j, which may be nil. The same link after its end is tried again as
 // the machine the server may know; else it is a new one, with the fresh keys.
-func (j *Joining) Join(r JoinRequest, transports []string, fresh JoinKeys) (*Joining, error) {
+func (j *Joining) Join(r JoinRequest, transports []string, in Spaces, fresh JoinKeys) (*Joining, error) {
 	link, err := join.ParseLink(r.Link)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrBadLink, err)
@@ -166,6 +171,9 @@ func (j *Joining) Join(r JoinRequest, transports []string, fresh JoinKeys) (*Joi
 		if err := netmap.CheckLabel(r.Name); err != nil {
 			return nil, fmt.Errorf("%w: %w", ErrBadJoinName, err)
 		}
+	}
+	if in.Find(link.Space) != nil {
+		return nil, ErrAlreadyInSpace
 	}
 	if transports != nil && !slices.Contains(transports, link.Server.Transport) {
 		return nil, ErrConfigDiffers

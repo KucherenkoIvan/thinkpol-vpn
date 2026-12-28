@@ -65,8 +65,9 @@ Approved by the owner on 2026-12-24 as a first version; a richer process may fol
 - **The join code.** Both sides compute six digits (`417 702`) from the machine's public keys, the space and the place, and the server never passes them on. Computing it takes about a second on purpose, so a server in the wrong hands can't quickly find keys that give the same code. The two people compare it by voice.
 - **Approving** publishes a map with the machine in it, beside its place, which stays for up to 7 more days so that a machine that was off hears of it. The answer there has the machine's own secret, sealed to its key; the link's never connects a node (what somebody else with the link can do: [RR101](../../RESIDUAL-RISKS.md)). Making a link, approving and declining send a map at once, with only that change in it; the admin's other changes wait for Publish (owner, 2026-12-24). The server tells the waiting machine, which opens the tunnel and fetches the map from it, now as a WireGuard peer: a map never travels outside the tunnel.
 - **Declining** ends the place, and the machine is told (owner, 2026-12-24). The map keeps the place marked as declined until its end date, so a machine that was off is told too.
+- **A machine that is in another space** leaves it for none as its member accepts the link, and has it [in its list](desktop-client.md#desktop-client) still (owner, 2026-12-28).
 - **The admin app may be off** for days: the join request waits on the server, and the machine sends it again if the server restarted.
-- **Not handled:** the link's server is blocked (make a link through another one); the machine is already in a space (refused: it [leaves](../../internal/agent/doc.go) first); somebody else used the link first (decline, make a new one); somebody has taken over the member's chat account (only a voice shows it).
+- **Not handled:** the link's server is blocked (make a link through another one); somebody else used the link first (decline, make a new one); somebody has taken over the member's chat account (only a voice shows it).
 
 Mechanism: [`join`](../../join/doc.go), and [`netmap`](../../netmap/doc.go) for the place.
 

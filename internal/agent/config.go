@@ -13,6 +13,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/supervisor"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
+	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
 // Config is how the node is located and run (the fields with flag: and help:
@@ -114,6 +115,9 @@ func (c Config) folder() folder.Folder {
 
 func (c Config) MapPath() string { return c.folder().Map }
 func (c Config) blobDir() string { return filepath.Join(c.CacheDir, BlobDir) }
+func (c Config) listsOf(space netmap.SpaceID) string {
+	return filepath.Join(c.blobDir(), space.String())
+}
 
 // Validate checks how a node is located and run; the settings are checked in
 // ApplySettings.

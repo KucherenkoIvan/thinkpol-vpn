@@ -171,6 +171,8 @@ type joinMachine struct {
 	// asking is what the host routes while the machine asks (macOS).
 	asking breakHost
 	blobs  blobs.Net
+	// firewall is nil where a test doesn't ask about the kill switch.
+	firewall *memKillSwitches
 	// tuns counts the TUNs made: nothing else touches the host before one.
 	tuns int
 	// code is the real one's stand-in, which takes a second and 64 MiB.
@@ -210,6 +212,9 @@ func (m *joinMachine) platform() Platform {
 	p.NewRouteTable = func(*slog.Logger, routetable.Guard) (host.RouteTable, error) {
 		return &breakTable{host: &m.asking}, nil
 	}
+	if m.firewall != nil {
+		p.NewKillSwitch = m.firewall.new
+	}
 	p.NewConfigurator = func(netcfg.Owner) (netcfg.Configurator, error) { return nil, nil }
 	p.NewTUN = func(name string, mtu int) (wgtun.Device, error) {
 		m.tuns++
@@ -224,6 +229,9 @@ func (m *joinMachine) platform() Platform {
 func (m *joinMachine) prepare() {
 	m.t.Helper()
 	cfg := m.config()
+	if err := PutInPlace(cfg, slog.New(slog.DiscardHandler)); err != nil {
+		m.t.Fatal(err)
+	}
 	if !OutsideSpace(cfg) {
 		m.t.Fatal("the machine is in a space")
 	}
@@ -261,7 +269,7 @@ func (m *joinMachine) halt() {
 
 func (m *joinMachine) join(s *joinSpace) {
 	m.t.Helper()
-	if _, err := m.n.Join(domain.JoinRequest{Link: s.text(), Name: "laptop", LAN: true, Tunnel: true}); err != nil {
+	if _, err := m.n.Join(context.Background(), domain.JoinRequest{Link: s.text(), Name: "laptop", LAN: true, Tunnel: true}); err != nil {
 		m.t.Fatal(err)
 	}
 }
@@ -293,7 +301,7 @@ func (m *joinMachine) reaches(want domain.JoinState) domain.JoinProgress {
 func (m *joinMachine) joined(s *joinSpace) *Node {
 	m.t.Helper()
 	m.reaches(domain.JoinJoined)
-	if err := <-m.done; !errors.Is(err, ErrJoined) {
+	if err := <-m.done; !errors.Is(err, ErrRestart) {
 		m.t.Fatalf("ended with %v", err)
 	}
 	return m.isMember(s)
@@ -484,7 +492,7 @@ func TestJoiningSurvivesACrashWhileItSaves(t *testing.T) {
 		s.publish(s.request())
 		m.joined(s)
 
-		saved := []string{m.cfg.ConfigPath, filepath.Join(m.cfg.DataDir, folder.PreferencesFile), filepath.Join(m.cfg.DataDir, SpaceDir, NodeKeyFile), filepath.Join(m.cfg.DataDir, SpaceDir, TrustFile), m.cfg.MapPath()}
+		saved := []string{m.cfg.ConfigPath, filepath.Join(m.cfg.DataDir, SpaceDir, folder.PreferencesFile), filepath.Join(m.cfg.DataDir, folder.PreferencesFile), filepath.Join(m.cfg.DataDir, SpaceDir, NodeKeyFile), filepath.Join(m.cfg.DataDir, SpaceDir, TrustFile), m.cfg.MapPath()}
 		data := map[string][]byte{}
 		for _, path := range saved {
 			if data[path], err = os.ReadFile(path); err != nil {
@@ -539,7 +547,7 @@ func TestTheSettingsFollowTheJoinsSwitches(t *testing.T) {
 				}
 				choose(t, m.cfg, domain.Choices{AllowLocalNetwork: new(true)})
 				m.start()
-				if _, err := m.n.Join(domain.JoinRequest{Link: s.text(), LAN: true, Tunnel: tc.tunnel, KillSwitch: tc.killSwitch}); err != nil {
+				if _, err := m.n.Join(context.Background(), domain.JoinRequest{Link: s.text(), LAN: true, Tunnel: tc.tunnel, KillSwitch: tc.killSwitch}); err != nil {
 					t.Fatal(err)
 				}
 				m.reaches(domain.JoinWaiting)
@@ -711,7 +719,7 @@ func TestStopJoinForgetsTheLink(t *testing.T) {
 		m.start()
 		m.join(s)
 		code := m.reaches(domain.JoinWaiting).JoinCode
-		if p, err := m.n.Join(domain.JoinRequest{Link: s.text(), LAN: true}); err != nil || p.State != domain.JoinWaiting || p.JoinCode != code {
+		if p, err := m.n.Join(context.Background(), domain.JoinRequest{Link: s.text(), LAN: true}); err != nil || p.State != domain.JoinWaiting || p.JoinCode != code {
 			t.Errorf("the same link again: %+v, %v", p, err)
 		}
 		// What a crash before the map was saved leaves.
@@ -775,7 +783,7 @@ func TestALinkOverATransportTheConfigDoesntList(t *testing.T) {
 				withConfig(t, filepath.Dir(m.cfg.DataDir), tc.config)
 			}
 			m.prepare()
-			if _, err := m.n.Join(domain.JoinRequest{Link: s.text(), LAN: true, Tunnel: true}); !errors.Is(err, tc.want) || m.hasJoinFile() != (tc.want == nil) {
+			if _, err := m.n.Join(context.Background(), domain.JoinRequest{Link: s.text(), LAN: true, Tunnel: true}); !errors.Is(err, tc.want) || m.hasJoinFile() != (tc.want == nil) {
 				t.Errorf("%s: %v, want %v; on disk: %v", name, err, tc.want, m.hasJoinFile())
 			}
 		}

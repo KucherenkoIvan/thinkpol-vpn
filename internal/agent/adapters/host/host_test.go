@@ -70,7 +70,7 @@ func TestOnlyRunningProgramsUsersGoAroundTheTunnel(t *testing.T) {
 		t.Errorf("let out %v with nothing to go around", let)
 	}
 	around = true // the data plane comes back routing everything
-	rt := newRouteTable(table, domain.ModeTunnel)
+	rt := newRouteTable(table, domain.ModeTunnel, func() {})
 	users.follow(rt, log)
 	if err := rt.Enforce(context.Background(), dataplane.RouteTableWant{TUN: "tun0"}); err != nil {
 		t.Fatal(err)

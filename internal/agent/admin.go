@@ -13,6 +13,9 @@ import (
 // watcher), and returns its version. [domain.ErrMapNotNewer] and [domain.ErrMapRefused] are
 // refusals; the map the node has is none.
 func (n *Node) HandInMap(envelope []byte) (uint64, error) {
+	if n.Spaces.Others().Find(netmap.SpaceOf(envelope)) != nil {
+		return 0, domain.ErrSpaceNotActive
+	}
 	m, err := n.watcher.take(envelope)
 	if err != nil {
 		return 0, err
