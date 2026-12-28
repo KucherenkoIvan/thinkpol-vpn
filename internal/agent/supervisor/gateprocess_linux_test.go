@@ -93,7 +93,7 @@ func startGated(t *testing.T, opts supervisor.Options) *gatedNode {
 	}
 	waitReady(t, n.s, n.space.ID)
 	supervisor.Await(t, 10*time.Second, "the worker serving the listeners", func() error {
-		if !hasLine(n.s, n.space.ID, "listeners 2") {
+		if !hasLine(n.s, n.space.ID, "listeners 2") || !hasLine(n.s, n.space.ID, fromTheGate) {
 			return fmt.Errorf("output %q", n.s.Output(n.space.ID))
 		}
 		return nil

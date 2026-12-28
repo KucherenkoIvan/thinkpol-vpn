@@ -225,7 +225,6 @@ func (s *shared) keepTrying(l Listener, so Socket, say func(Heard) error) {
 		if err != nil {
 			h.Err = err.Error()
 		}
-		s.log.Warn("diag: serves", "at", time.Now(), "err", err)
 		if say(h) != nil || err == nil {
 			return
 		}
@@ -480,7 +479,6 @@ func (s *shared) routeStream(pl *publicListener, conn net.Conn, waiting func()) 
 	defer h.Close() // the worker has its own descriptors
 	ws := r.end.Load()
 	if ws == nil {
-		s.log.Warn("diag: no worker's end", "at", time.Now())
 		r.counters.streamsRefused.Add(1)
 		return
 	}
@@ -501,7 +499,6 @@ func (s *shared) routeStream(pl *publicListener, conn net.Conn, waiting func()) 
 	}
 	m := ipc.StreamMessage(ipc.Stream{Listener: pl.ID, Consumed: h.Consumed, TargetRead: h.TargetRead, Learned: h.Learned}, files[0], target)
 	if err := ws.control.TrySend(m); err != nil {
-		s.log.Warn("diag: not handed over", "err", err)
 		r.counters.streamsRefused.Add(1)
 		return
 	}

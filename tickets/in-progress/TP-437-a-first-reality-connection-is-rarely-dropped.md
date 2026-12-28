@@ -21,14 +21,15 @@ A member's first connection after a server's shared listener opens is served, no
 - TP-278 closed the same gap while the supervisor served the listeners itself. They are the gate's now, a process of its own that the workers are connected to.
 - What it costs: one failed dial, and the device dials again.
 
-- Cause: a worker was given sockets to the gate as a new worker, and once more because the gate had started, both when it started while the gate did. The second pair replaced the first, and a connection the gate had put into the first was closed unread. A server's start is that order: its spaces and its listeners are set one after the other. Under load, with other packages' tests beside it, `TestRealitySpacesShareAListener` hit it in 1 of 150 runs on master.
-- Fixed where the sockets are given: once per worker process and gate (`gateHost.connect`), the listeners told first.
-- The same 150 runs had one more failure, the test worker's own: it opened its listener before it had its peers, and an open listener takes later ones a moment after they are set. The real worker opens after its first map; now the test's does too.
+- Two orders close a member's connection at a start, and both end in that EOF. Under load, with other packages' tests beside it, `TestRealitySpacesShareAListener` failed so 5 times in 2,300 runs.
+- The first is a fault, and fixed: a worker that started while the gate did was given its sockets to the gate twice, as a new worker and because the gate had started. The second pair replaced the first, and a connection that the gate had put into the first was closed unread. Every start is that order; what has to come between the two is a connection. Now a worker process is connected to a gate once (`gateHost.connect`), its listeners told first.
+- The second is what the failing runs' timelines show: the gate served already, a worker became ready, the test dialled 5 ms later, and the gate took the worker's sockets another 8 ms after that. It had no worker for the connection and closed it, which it counts. That is no fault (see Won't handle): nothing tells a member that a worker is ready, and one that dials before it is closed the same way. The tests took "ready" for "the gate has it"; they wait for what the gate sends the worker now.
+- The same runs had one failure of the test worker's own: it opened its listener before it had its peers, and an open listener takes later ones a moment after they are set. The real worker opens after its first map; now the test's does too.
 
 ## Won't handle
 In each the far end sees its connection end, and a member's device dials again within a second.
+- A connection that comes before the gate has its space's worker: at a server's start, after a worker's restart, or for a moment with a new gate. Counted (`streams_refused`). Holding it would need a queue with a bound and a timer.
 - A connection that a gate is still routing, or that waits unread in a worker's socket, when that gate ends or its list of listeners changes.
-- A connection that comes before its space's worker is ready, or before a running worker has its sockets to a new gate: counted (`streams_refused`).
 
 ## Done when
 - The place where the connection is closed is known and has a test that fails without the fix.

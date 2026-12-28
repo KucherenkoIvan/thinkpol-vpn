@@ -202,8 +202,6 @@ func (sn *session) sendListeners() error {
 
 // connectGate tells the listeners first: what the gate hands over names one.
 func (sn *session) connectGate() (err error) {
-	was := sn.gate
-	defer func() { sn.log.Warn("diag: connectGate", "sent", sn.gate != was) }()
 	sn.gate, err = sn.sup.gate.connect(transport.SpaceID(sn.w.space), sn.gate, func(m ipc.Message) error {
 		if err := sn.sendListeners(); err != nil {
 			return err

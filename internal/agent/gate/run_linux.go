@@ -137,7 +137,6 @@ func (g *gate) connect(m ipc.Message) error {
 		return errors.New("malformed worker message")
 	}
 	space := transport.SpaceID(m.Payload)
-	g.log.Warn("diag: a worker's sockets", "at", time.Now())
 	data, err := ipc.FromFile(m.Files[0])
 	if err != nil {
 		return err
@@ -152,9 +151,7 @@ func (g *gate) connect(m ipc.Message) error {
 	we := &workerEnds{data: data, control: control}
 	g.workers[space] = we
 	detach := g.attach(space, &workerSockets{data: data, control: control})
-	g.log.Warn("diag: attached", "at", time.Now())
 	go func() {
-		defer func() { g.log.Warn("diag: the worker's end closed", "at", time.Now()) }()
 		defer we.close()
 		defer detach()
 		data.Each(func(m ipc.Message) {

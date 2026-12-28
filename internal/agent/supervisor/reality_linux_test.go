@@ -15,7 +15,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"math/big"
 	"net"
 	"os"
@@ -39,6 +38,9 @@ const (
 	envReality  = "SUPERVISOR_TEST_REALITY" // set: the worker serves reality behind the shared listener
 	realityPort = 7444
 	realityName = "www.example.net"
+	// fromTheGate starts a worker's line of what the gate sent it: until the gate has a
+	// worker, which may be a moment after it is ready, it closes the space's connections.
+	fromTheGate = "shared "
 )
 
 // realityServe is a worker's data plane reduced to its reality listeners
@@ -48,7 +50,7 @@ const (
 func realityServe(ctx context.Context, s worker.Session) error {
 	say := func(format string, args ...any) { fmt.Fprintf(os.Stderr, "probe "+format+"\n", args...) }
 	peers := transport.NewPeerTable()
-	reg, err := transport.NewRegistry(reality.New(reality.Options{Log: slog.New(slog.NewTextHandler(os.Stderr, nil))}))
+	reg, err := transport.NewRegistry(reality.New(reality.Options{}))
 	if err != nil {
 		return err
 	}
@@ -321,7 +323,6 @@ func TestRealitySpacesShareAListener(t *testing.T) {
 	o := options([]string{envReality + "=1"})
 	o.Transports, o.TransportOptions = reg, tg.trusted(t)
 	o.CountersInterval = 200 * time.Millisecond
-	o.Log = slog.New(slog.NewTextHandler(io.MultiWriter(supervisor.Heard, os.Stdout), nil))
 	s, err := supervisor.New(o)
 	if err != nil {
 		t.Fatal(err)
@@ -340,7 +341,7 @@ func TestRealitySpacesShareAListener(t *testing.T) {
 	waitReady(t, s, spA.ID, spB.ID)
 	for _, sp := range []sharedSpace{spA, spB} {
 		supervisor.Await(t, 10*time.Second, "the worker serving the listener", func() error {
-			if !hasLine(s, sp.ID, "listeners 1") || !hasLine(s, sp.ID, "config links=") {
+			if !hasLine(s, sp.ID, "listeners 1") || !hasLine(s, sp.ID, "config links=") || !hasLine(s, sp.ID, fromTheGate) {
 				return fmt.Errorf("output %q", s.Output(sp.ID))
 			}
 			return nil
@@ -361,16 +362,9 @@ func TestRealitySpacesShareAListener(t *testing.T) {
 	links := map[netmap.NodeID]transport.Link{}
 	for _, sp := range []sharedSpace{spA, spB} {
 		for _, d := range sp.Dialers {
-			o.Log.Warn("diag: test dials")
 			l, err := dial(public, d)
 			if err != nil {
-				_ = supervisor.Heard.Until(2*time.Second, func() error {
-					if c := sharedOf(s, sp.ID); c.Streams+c.StreamsRefused == 0 {
-						return errors.New("not counted yet")
-					}
-					return nil
-				})
-				t.Fatalf("dialer %s of space %s: %v; listeners %+v, output %q", d.Node, sp.ID, err, s.Listeners(), s.Output(sp.ID))
+				t.Fatalf("dialer %s of space %s: %v; counters %+v, output %q", d.Node, sp.ID, err, sharedOf(s, sp.ID), s.Output(sp.ID))
 			}
 			links[d.Node] = l
 			if err := l.WritePacket([]byte("hello from " + d.Node.String())); err != nil {

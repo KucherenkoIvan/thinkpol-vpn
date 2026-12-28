@@ -450,9 +450,10 @@
 // there. A space leaving is out of them before its worker stops.
 //
 // A worker is told of the listeners before it is given its sockets to the gate, so it
-// knows what is handed to it. A stream listener's settings (for reality: its private
-// key and target) reach only the workers of spaces with inbound links of its
-// transport.
+// knows what is handed to it. A connection that comes before the gate has its space's
+// worker is closed and counted (streams_refused), and its dialer tries again. A stream
+// listener's settings (for reality: its private key and target) reach only the workers of
+// spaces with inbound links of its transport.
 //
 // A member's machine has the same gate, without the rest of this package
 // ([DeviceGate]): the process that has the links does a worker's part itself ([worker.OwnGate]).
