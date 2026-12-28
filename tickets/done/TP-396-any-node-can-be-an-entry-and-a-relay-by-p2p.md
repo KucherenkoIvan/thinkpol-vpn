@@ -46,3 +46,4 @@ In the lab, two nodes behind home routers of two providers reach each other thro
 - 2026-12-28 in-progress → review — two home relays find a third node in the lab too, 1.5 min after it is switched on. thinkpol-admin's branch of the same name is merged with this one
 - 2026-12-28 the full lab failed once in `TestNodesMeetWithoutTheirServers`, 30 s being too short where a dial begins while the link to a dead relay still seems up. The 15 s before the meeting place now count from the question that got no answer, 5 s sooner, and the test waits 45 s
 - 2026-12-28 merged with TP-386: which neighbors may be out of reach without a problem is a rule of `internal/agent/domain`, the rest is in `adapters/engine`; nothing behaves differently
+- 2026-12-28 review → done: merged. The full lab ran on 7092be86; only two ticket files came after
