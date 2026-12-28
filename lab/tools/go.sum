@@ -1,9 +1,9 @@
 github.com/KucherenkoIvan/go-kernel v0.24.0 h1:IQdvyixIpYEyfFyCeuaO+LBDg0HFRiX/F1kaXIjkYLs=
 github.com/KucherenkoIvan/go-kernel v0.24.0/go.mod h1:YFYS+J1KEzzoicsUHYGWXG1q3d13+EPfDtT7XsMO8Qs=
-github.com/KucherenkoIvan/thinkpol-admin v0.0.0-20261227225410-5b9eeafbf37e h1:ox9i5y3qvGrsrCIo7q0g8JpJcis5RblVP9cj0k4wwNM=
-github.com/KucherenkoIvan/thinkpol-admin v0.0.0-20261227225410-5b9eeafbf37e/go.mod h1:pYKaTUHYJFW9N7QrMPoshybPtmebBY2/ORTDBPV7Y9Q=
-github.com/KucherenkoIvan/thinkpol-vpn v0.4.1-0.20261227224822-5e687bf15a52 h1:EL6Sj0dtdFfrtXwYVM5rWXtk+iIdig7AbwQlr6NaKRw=
-github.com/KucherenkoIvan/thinkpol-vpn v0.4.1-0.20261227224822-5e687bf15a52/go.mod h1:GN/ub9dm9njv16aZo7SLiuO13TEdanhvczuVJZkfyW8=
+github.com/KucherenkoIvan/thinkpol-admin v0.0.0-20261228001111-1ea4bf0d3a19 h1:fZr/oInuZUKsUY/htNzbcJyh9K32O1PxmTgrqUVDxrE=
+github.com/KucherenkoIvan/thinkpol-admin v0.0.0-20261228001111-1ea4bf0d3a19/go.mod h1:zCaytmAUW2Ye60Xo/VYGLRHCKvihOl3pj4mKirdv0y0=
+github.com/KucherenkoIvan/thinkpol-vpn v0.4.1-0.20261227234341-737c55eed651 h1:4/8cLKwSnj3SP8Gf5a4g2hTjjFUi0kk36TGLVcfjm3w=
+github.com/KucherenkoIvan/thinkpol-vpn v0.4.1-0.20261227234341-737c55eed651/go.mod h1:GN/ub9dm9njv16aZo7SLiuO13TEdanhvczuVJZkfyW8=
 github.com/bytedance/gopkg v0.1.3 h1:TPBSwH8RsouGCBcMBktLt1AymVo2TVsBVCY4b6TnZ/M=
 github.com/bytedance/gopkg v0.1.3/go.mod h1:576VvJ+eJgyCzdjS+c4+77QF3p7ubbtiKARP3TxducM=
 github.com/bytedance/sonic v1.15.0 h1:/PXeWFaR5ElNcVE84U0dOHjiMHQOwNIx3K4ymzh/uSE=
