@@ -17,6 +17,7 @@ import (
 	"golang.org/x/sys/windows/svc/mgr"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/winhost"
 )
 
 const hostRoot = ""
@@ -24,7 +25,8 @@ const hostRoot = ""
 func runtimeDirs() []string { return []string{filepath.Join(agent.DefaultDataDir, "run")} }
 
 func hostSystem() System {
-	return SCM{Query: queryService, WaitExit: waitExit, GroupSID: groupSID, Poll: 100 * time.Millisecond}
+	return SCM{Query: queryService, WaitExit: waitExit, GroupSID: groupSID, Members: winhost.GroupMembers,
+		AddMember: winhost.AddToGroup, Poll: 100 * time.Millisecond}
 }
 
 // HostService is what Windows has of the service, for diag.

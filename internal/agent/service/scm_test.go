@@ -41,6 +41,19 @@ func (h *fakeHost) system(sys System) System {
 					return "", errors.New("no such group")
 				}
 				return testSID, nil
+			},
+			Members: func(group string) ([]string, error) {
+				var sids []string
+				for _, name := range h.groups[group] {
+					sids = append(sids, "S-1-5-21-"+name)
+				}
+				return sids, nil
+			},
+			AddMember: func(group, sid string) error {
+				if name := strings.TrimPrefix(sid, "S-1-5-21-"); !slices.Contains(h.groups[group], name) {
+					h.groups[group] = append(h.groups[group], name)
+				}
+				return nil
 			}}
 	}
 	return sys
@@ -198,8 +211,13 @@ func TestInstallUnderWindows(t *testing.T) {
 	if err := in.installed(testGID); !errors.Is(err, ErrDefinitionChanged) {
 		t.Fatalf("a service changed by hand: %v", err)
 	}
-	if err := in.Install(ctx, Options{}); err != nil {
+	if err := in.Install(ctx, Options{User: "S-1-5-21-bob"}); err != nil {
 		t.Fatal(err)
+	}
+	for _, sid := range []string{testSID, "S-1-5-21-alice", "S-1-5-21-bob"} {
+		if !strings.Contains(h.rights, "(A;;CCLCSWRPLORC;;;"+sid+")") {
+			t.Errorf("%s may not start the service: %s", sid, h.rights)
+		}
 	}
 	if err := in.installed(testGID); err != nil {
 		t.Fatalf("after an install over it: %v", err)
@@ -307,7 +325,7 @@ func TestABinaryThatCantBeReplacedStaysWhereItWas(t *testing.T) {
 	if err := os.WriteFile(in.Executable, []byte("a new one"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := in.installBinary(); !errors.Is(err, refused) {
+	if err := in.installBinary(nil); !errors.Is(err, refused) {
 		t.Fatalf("got %v", err)
 	}
 	if left := in.binaryFiles("*thinkpol*"); len(left) != 1 || left[0] != in.path(BinaryPath) {

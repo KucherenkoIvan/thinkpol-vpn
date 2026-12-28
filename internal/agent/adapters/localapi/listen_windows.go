@@ -10,6 +10,7 @@ import (
 	"golang.org/x/sys/windows"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/apisocket"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/winhost"
 )
 
 const pipeBuffer = 64 << 10
@@ -18,7 +19,14 @@ const pipeBuffer = 64 << 10
 // with the first instance only: they are the pipe's, and every later instance is
 // opened under them.
 func Listen(path string, p Policy) (net.Listener, error) {
-	l, err := winio.ListenPipe(path, &winio.PipeConfig{SecurityDescriptor: pipeSDDL(p.Group), InputBufferSize: pipeBuffer, OutputBufferSize: pipeBuffer})
+	var members []string
+	if p.Members != nil {
+		var err error
+		if members, err = p.Members.Members(); err != nil {
+			return nil, err
+		}
+	}
+	l, err := winio.ListenPipe(path, &winio.PipeConfig{SecurityDescriptor: pipeSDDL(p.Group, members), InputBufferSize: pipeBuffer, OutputBufferSize: pipeBuffer})
 	if err != nil {
 		return nil, err
 	}
@@ -103,5 +111,12 @@ func findGroup(name string) (string, error) {
 	return sid.String(), nil
 }
 
-// systemMembership is none: only the token's groups count.
+// systemMembership is none: systemMembers says more.
 func systemMembership() Membership { return nil }
+
+// localGroup has the name: that is what Windows is asked by.
+type localGroup string
+
+func (g localGroup) Members() ([]string, error) { return winhost.GroupMembers(string(g)) }
+
+func systemMembers(group string) Members { return localGroup(group) }

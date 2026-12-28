@@ -17,11 +17,15 @@ const (
 
 // pipeSDDL is the pipe's owner and rights. Only SYSTEM and an elevated
 // administrator can make Administrators an owner, which is how a client knows the
-// server.
-func pipeSDDL(group string) string {
+// server. The group's members are named beside it: their tokens have the group only
+// from the next time they sign in.
+func pipeSDDL(group string, members []string) string {
 	sddl := "O:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)"
-	if group != "" {
-		sddl += fmt.Sprintf("(A;;%#x;;;%s)", apisocket.PipeClientRights, group)
+	if group == "" {
+		return sddl
+	}
+	for _, sid := range append([]string{group}, members...) {
+		sddl += fmt.Sprintf("(A;;%#x;;;%s)", apisocket.PipeClientRights, sid)
 	}
 	return sddl
 }

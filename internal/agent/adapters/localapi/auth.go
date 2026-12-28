@@ -89,6 +89,11 @@ type Membership interface {
 	IsMember(ctx context.Context, user, group string) (bool, error)
 }
 
+// Members are who is in a group now, users or other groups by their ids.
+type Members interface {
+	Members() ([]string, error)
+}
+
 // Policy: an administrator and the service's own user may do everything, the
 // group's members may control the node, no one else may do anything.
 type Policy struct {
@@ -100,6 +105,10 @@ type Policy struct {
 	// Membership, if set, is asked about a caller whose recorded groups lack
 	// Group; an error means not a member.
 	Membership Membership
+	// Members, if set, are asked at each call and decide in place of the recorded
+	// groups, which on Windows stay as they were when the caller signed in. An
+	// error means not a member.
+	Members Members
 }
 
 // NewPolicy takes a group's name or, but on Windows, its gid. With none, or one
@@ -114,7 +123,7 @@ func NewPolicy(group string) (Policy, error) {
 		return Policy{}, fmt.Errorf("group %q: %w", group, err)
 	}
 	if id != "" {
-		p.Group, p.Membership = id, systemMembership()
+		p.Group, p.Membership, p.Members = id, systemMembership(), systemMembers(group)
 	}
 	return p, nil
 }
@@ -129,6 +138,13 @@ func (p Policy) access(ctx context.Context, c Caller) (Access, error) {
 		return AccessAdmin, nil
 	case p.Group == "":
 		return AccessNone, nil
+	case p.Members != nil:
+		members, err := p.Members.Members()
+		in := func(id string) bool { return slices.Contains(members, id) }
+		if err != nil || !in(c.User) && !slices.ContainsFunc(c.Groups, in) {
+			return AccessNone, err
+		}
+		return AccessControl, nil
 	case slices.Contains(c.Groups, p.Group):
 		return AccessControl, nil
 	case p.Membership == nil:

@@ -69,7 +69,7 @@ func TestWhoGetsThroughThePipe(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := tokenCaller(tc.user, tc.groups)
-			if got := rightsOf(t, pipeSDDL(thinkpol), c); got != tc.rights {
+			if got := rightsOf(t, pipeSDDL(thinkpol, nil), c); got != tc.rights {
 				t.Errorf("rights %#x, want %#x", got, tc.rights)
 			}
 			// The service's own uid is NewPolicy's on Windows.
@@ -81,7 +81,7 @@ func TestWhoGetsThroughThePipe(t *testing.T) {
 			if tc.access != AccessAdmin {
 				wantRights, wantAccess = 0, AccessNone
 			}
-			if got := rightsOf(t, pipeSDDL(""), c); got != wantRights {
+			if got := rightsOf(t, pipeSDDL("", nil), c); got != wantRights {
 				t.Errorf("no group: rights %#x, want %#x", got, wantRights)
 			}
 			if got, _ := (Policy{Service: "-1"}).access(context.Background(), c); got != wantAccess {
@@ -91,6 +91,42 @@ func TestWhoGetsThroughThePipe(t *testing.T) {
 	}
 	if apisocket.PipeClientRights&0x4 != 0 {
 		t.Error("the group may create instances of the pipe: any member could pose as the service")
+	}
+}
+
+type groupNow struct {
+	members []string
+	err     error
+}
+
+func (g *groupNow) Members() ([]string, error) { return g.members, g.err }
+
+// A token has the groups of when its user signed in: who was added since gets in, and
+// who was taken out doesn't, whatever the token says.
+func TestTheGroupsMembersAreThoseOfNow(t *testing.T) {
+	const thinkpol, added, removed, team = "S-1-5-21-1-1005", "S-1-5-21-1-1001", "S-1-5-21-1-1002", "S-1-5-21-1-1100"
+	g := &groupNow{members: []string{added, team}}
+	p := Policy{Service: "-1", Group: thinkpol, Members: g}
+	for _, tc := range []struct {
+		name string
+		c    Caller
+		want Access
+	}{
+		{"added since", Caller{User: added}, AccessControl},
+		{"taken out since", Caller{User: removed, Groups: []string{thinkpol}}, AccessNone},
+		{"in a group that is in it", Caller{User: "S-1-5-21-1-1003", Groups: []string{team}}, AccessControl},
+		{"an administrator", Caller{Admin: true}, AccessAdmin},
+	} {
+		if got, err := p.access(context.Background(), tc.c); got != tc.want || err != nil {
+			t.Errorf("%s: %v, %v; want %v", tc.name, got, err, tc.want)
+		}
+	}
+	if got := rightsOf(t, pipeSDDL(thinkpol, g.members), Caller{User: added}); got != apisocket.PipeClientRights {
+		t.Errorf("added since: rights %#x to the pipe", got)
+	}
+	g.members, g.err = []string{added}, context.DeadlineExceeded
+	if got, err := p.access(context.Background(), Caller{User: added, Groups: []string{thinkpol}}); got != AccessNone || err == nil {
+		t.Errorf("with the group not read: %v, %v", got, err)
 	}
 }
 
