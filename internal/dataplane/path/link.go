@@ -627,6 +627,9 @@ func (l *link) expire(q queuedFrame) {
 	l.node.counters.queueExpired.Add(1)
 }
 
+// isLast: l closes behind f. A goodbye of the dialing end's waits for its answer.
+func (l *link) isLast(f []byte) bool { return closeNotice(f) && !(l.dialed && goodbye(f)) }
+
 func (l *link) writeLoop() {
 	if w, ok := l.tl.(transport.BatchWriter); ok && w.Batching() {
 		l.writeBatches(w)
@@ -638,7 +641,7 @@ func (l *link) writeLoop() {
 			return
 		}
 		f := *b
-		size, closing, control := len(f), closeNotice(f) && !goodbye(f), livenessFrame(f)
+		size, last, control := len(f), l.isLast(f), livenessFrame(f)
 		err := l.write(f, control)
 		putBuf(b)
 		if err == nil {
@@ -646,7 +649,7 @@ func (l *link) writeLoop() {
 		} else if !l.writeFailed(size, err) {
 			return
 		}
-		if closing {
+		if last {
 			l.close(l.closeReason(), nil)
 			return
 		}

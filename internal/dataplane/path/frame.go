@@ -17,8 +17,8 @@ type NodeID = transport.NodeID
 //	join:         kind=7 | 0 [17] | seq [4] | ack [4] | an ask, or the answer to one (the join package)
 //
 // Flags: bit 1, a close notice (a probe the far end obeys by closing the link,
-// without a reply); with bit 2 it is a goodbye: the link is suspended, and a close notice
-// answers it. Seq and ack are per link and serial numbers (RFC 1982): seq
+// without a reply); with bit 2 it is a goodbye: the link is suspended, and another
+// one answers it. Seq and ack are per link and serial numbers (RFC 1982): seq
 // starts at random, ack is the newest seq read, 0 before any
 // (docs/design/path-liveness.md, "Acks in the frames"). The map version
 // (Node.SetVersion) is there always, so a new map changes no frame's size.

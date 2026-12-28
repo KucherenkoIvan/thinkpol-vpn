@@ -156,7 +156,7 @@ func (d *dialLoop) suspend(l *link, again *time.Timer) bool {
 func (l *link) farEndSuspends() {
 	l.leave()
 	l.closeWithin(decide.CloseGrace, "the far end suspended it")
-	if !l.enqueue(l.control, notice(flagClosing), &l.queueFull, &l.node.counters.queueFull) {
+	if !l.enqueue(l.control, notice(flagClosing|flagSuspending), &l.queueFull, &l.node.counters.queueFull) {
 		l.close(l.closeReason(), nil)
 	}
 }

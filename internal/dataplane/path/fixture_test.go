@@ -10,6 +10,7 @@ import (
 	"net"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -76,6 +77,7 @@ type fabric struct {
 	slow    *memory.Network // for the endpoints of the transport "slow"
 	opts    path.Options
 	changed chan struct{} // a node's links changed (path.Options.OnLinks)
+	ups     atomic.Int32  // how often a node was told of a neighbor (path.Options.OnUp)
 
 	mu       sync.Mutex
 	silenced map[string]bool // "from>to" for what from sends, "from<to" for what it receives
@@ -136,6 +138,7 @@ func newFabric(t *testing.T, sem memory.Semantics, opts ...memory.Option) *fabri
 		silenced: map[string]bool{}, limits: map[string]int{}, nodes: map[string]*fnode{},
 		dialed: map[string][]dialedLink{},
 	}
+	f.opts.OnUp = func() { f.ups.Add(1) }
 	f.opts.OnLinks = func() {
 		select {
 		case f.changed <- struct{}{}:

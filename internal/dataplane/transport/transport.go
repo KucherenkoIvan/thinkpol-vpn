@@ -115,8 +115,9 @@ type Suspender interface {
 	// MaySuspend is asked of a quiet link that was dialed, every 2 s for as long as it says
 	// no: the link then stays as it is. It must not block.
 	MaySuspend() bool
-	// Suspend comes in place of Close, at both ends, and closes the link as that does. What
-	// was written before still goes out. It must not block.
+	// Suspend comes in place of Close, at both ends, and closes the link as that does, but
+	// may leave a blocked read or write a moment longer. What was written before still goes
+	// out. It must not block.
 	Suspend()
 }
 

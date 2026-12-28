@@ -90,6 +90,7 @@ doesn't ask. The link then stays open, with its checks, until you agree. On a ph
 costs battery: every check wakes the radio, with the screen off too. That a link was dear to
 open is no reason: keep what was dear in the program. And don't count on it: when the phone
 sleeps, or changes networks, the link is closed whatever you said, without `suspended`.
+A link that breaks while you refuse is dialed again.
 
 ## What the program lives in
 

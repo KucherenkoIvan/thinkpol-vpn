@@ -30,6 +30,8 @@ Owner, 2026-12-29:
 - `udp`, `reality` and `p2p` always agree. Only a plugin has a reason to refuse today.
 - The accepting end's transport isn't asked: the dialing end suspends, and the other closes when it hears so, as today.
 - A suspended link isn't checked: whether the far end is still there shows with the next dial or a refresh.
+- A packet waits for as long as the slowest dial by any of its peer's first hops may take, also while it waits for a quicker one. It is then late rather than lost, and 128 wait at most.
+- When the answer to a goodbye is lost over `udp`, the next goodbye opens a link at the far end for a moment. Nobody is told of it.
 
 ## Done when
 - On the fake clock: a quiet link whose transport refuses stays up, is asked again, and is suspended once it agrees; a packet that comes between the question and the end isn't lost; a machine that rests doesn't wait for a refusal longer than today.
@@ -41,3 +43,4 @@ Owner, 2026-12-29:
 - 2026-12-29 created in backlog, from the owner's design
 - 2026-12-29 a goodbye that gets lost added: TP-435's full lab failed on it once (`TestAQuietDeviceHasNoLink/udp`)
 - 2026-12-29 backlog → in-progress — owner: agent-suspend-say, branch: tp-436-suspend-say
+- 2026-12-29 the transport reports no list of states: the calls say it already (a dial runs, returns a link, is told of a suspension or closed), and the core's own state is the one shown. The far end answers a goodbye now, so that one that got lost can be told from a closed link

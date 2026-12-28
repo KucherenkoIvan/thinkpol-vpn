@@ -176,7 +176,7 @@ func (l *link) onFrame(now int64, f []byte, off int, probeSent int64) {
 		l.node.release(l)
 		l.node.linksChanged()
 	}
-	if on := l.node.opts.OnUp; on != nil && !l.nb.place && (up || restarted) {
+	if on := l.node.opts.OnUp; on != nil && !l.nb.place && (up || restarted && !l.leaving.Load()) {
 		on()
 	}
 }

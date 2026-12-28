@@ -2,7 +2,9 @@ package path_test
 
 import (
 	"context"
+	"encoding/binary"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -111,6 +113,12 @@ func TestALinkWhoseTransportRefusesStaysUntilItAgrees(t *testing.T) {
 			t.Fatalf("a packet took %v", took)
 		}
 		pass(quietAfter + restCheck)
+		p.node("P").Moved(true)
+		pass(restCheck)
+		if p.dialed() != dialed+2 || !p.up() {
+			t.Fatalf("on another network: %d dials, up: %v", p.dialed()-dialed, p.up())
+		}
+		pass(quietAfter + restCheck)
 		s.take()
 
 		s.says(true)
@@ -205,21 +213,19 @@ func TestAMachineSleepsWithALinkThatRefuses(t *testing.T) {
 	})
 }
 
-func isCloseNotice(frame []byte) bool { return frame[0] == 2 && frame[1] == 1<<1 }
-
 // Whichever of the goodbye and its answer is lost, both ends say that the link is suspended,
 // and nothing goes once it is.
 func TestALostGoodbyeIsSaidAgain(t *testing.T) {
 	for name, lost := range map[string]struct {
-		frame   func([]byte) bool
+		answer  bool // or the goodbye
 		times   int
 		longest time.Duration // from the first goodbye to the end of the link
 	}{
-		"nothing":               {isGoodbye, 0, 3 * latency},
-		"the goodbye":           {isGoodbye, 1, time.Second},
-		"the goodbye, twice":    {isGoodbye, 2, 1500 * time.Millisecond},
-		"the answer":            {isCloseNotice, 1, 2*time.Second + latency},
-		"every answer there is": {isCloseNotice, 1000, 2*time.Second + latency},
+		"nothing":               {false, 0, 3 * latency},
+		"the goodbye":           {false, 1, time.Second},
+		"the goodbye, twice":    {false, 2, 1500 * time.Millisecond},
+		"the answer":            {true, 1, 2*time.Second + latency},
+		"every answer there is": {true, 1000, 2*time.Second + latency},
 	} {
 		t.Run(name, func(t *testing.T) {
 			eachPhone(t, func(t *testing.T, p *phone) {
@@ -234,12 +240,12 @@ func TestALostGoodbyeIsSaidAgain(t *testing.T) {
 					mu.Lock()
 					defer mu.Unlock()
 					last = time.Now()
-					if isGoodbye(f) {
+					if isGoodbye(f) && from == "P" {
 						if goodbyes[to]++; goodbyes[to] == 1 {
 							said[to] = last
 						}
 					}
-					if !lost.frame(f) || drops[from+to] == lost.times {
+					if !isGoodbye(f) || lost.answer != (to == "P") || drops[from+to] == lost.times {
 						return false
 					}
 					drops[from+to]++
@@ -277,6 +283,69 @@ func TestALostGoodbyeIsSaidAgain(t *testing.T) {
 			})
 		})
 	}
+}
+
+// The far end's link that a repeated goodbye opens probes too, and is no news: whoever hears
+// of new links may have something to say, and would wake the link again.
+func TestALinkBeingSuspendedTellsOfNoNewNeighbor(t *testing.T) {
+	eachPhone(t, func(t *testing.T, p *phone) {
+		p.arrives("hello")
+		ups := p.ups.Load()
+		if ups == 0 {
+			t.Fatal("told of no link")
+		}
+		var probes atomic.Int32
+		p.count(func(_, to string, f []byte) bool {
+			if to == "P" && isGoodbye(f) { // lost, but for a probe of the new link's
+				f[1] = 0
+				binary.BigEndian.PutUint32(f[10:], binary.BigEndian.Uint32(f[10:])+1<<30)
+				probes.Add(1)
+			}
+			return false
+		})
+		p.untilSuspended()
+		if n := p.ups.Load(); probes.Load() == 0 || n != ups {
+			t.Errorf("%d probes; told of %d links, then of %d", probes.Load(), ups, n)
+		}
+	})
+}
+
+// Over udp the next link may take over the last one's at the far end, and the answer to a
+// goodbye with it.
+func TestALinkIgnoresTheAnswerToTheLastOnesGoodbye(t *testing.T) {
+	eachPhone(t, func(t *testing.T, p *phone) {
+		var mu sync.Mutex
+		atS1 := map[transport.Link]bool{}
+		p.mu.Lock()
+		p.wrap = func(at string, l transport.Link) transport.Link {
+			mu.Lock()
+			defer mu.Unlock()
+			if at == "S1" {
+				atS1[l] = true
+			}
+			return l
+		}
+		p.mu.Unlock()
+		p.node("P").Moved(true)
+		p.until("the new links are up", p.up)
+		p.arrives("hello")
+		dialed := p.dialed()
+		mu.Lock()
+		for l := range atS1 {
+			if err := l.WritePacket(append([]byte{2, 1<<1 | 1<<2, 0, 0, 0, 0, 0, 0, 0, 0}, unreadProbe...)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		mu.Unlock()
+		during(time.Minute, func() {
+			if n, _ := p.neighbor("P", "S1"); n.State != path.Up || n.LastFailure != "" {
+				t.Fatalf("%+v", n)
+			}
+		})
+		if len(atS1) == 0 || p.dialed() != dialed {
+			t.Errorf("%d links written to, %d dials", len(atS1), p.dialed()-dialed)
+		}
+	})
 }
 
 // checkApart is how far apart two loops' checks of their links may be.

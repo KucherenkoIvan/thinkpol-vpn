@@ -258,6 +258,9 @@ func (d *dialLoop) carry(l *link, first time.Duration) (endpoint int, suspended 
 			if l.leaving.Load() {
 				return i, true
 			}
+			if s, ok := l.tl.(transport.Suspender); ok && !s.MaySuspend() {
+				d.traffic.CompareAndSwap(0, d.node.sinceStart()) // it was to stay: dial again
+			}
 			d.choice.Cool(i, d.node.now())
 			return i, false
 		case <-d.ctx.Done():

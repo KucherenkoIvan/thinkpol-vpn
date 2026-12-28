@@ -57,7 +57,7 @@ func addPlugin(t *testing.T, n *lab.Node, binary string) (transport string) {
 func (j *joinSpace) carry(device int, transport string, port uint16) netip.AddrPort {
 	server, dials := &j.recipients[0].Section, &j.recipients[device].Section
 	at := netip.AddrPortFrom(dials.Links[0].Endpoints[0].Address.Addr(), port)
-	credential := []byte("a credential of a space, 32 bytes")
+	credential := []byte("the space's credential, 32 bytes")
 	dials.Links[0].Endpoints = []netmap.Endpoint{{Transport: transport, Address: at, Credential: credential}}
 	server.Node.Listeners = append(server.Node.Listeners, netmap.Listener{Transport: transport, Address: at})
 	for i, in := range server.Inbound {

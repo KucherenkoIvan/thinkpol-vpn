@@ -56,14 +56,14 @@ func (l *link) writeBatches(w transport.BatchWriter) {
 		// Read only now: CoDel may have dropped, in next, what waited
 		// behind p.
 		more := l.waiting()
-		closing, bye := closeNotice(*p), goodbye(*p)
+		closing, last := closeNotice(*p), l.isLast(*p)
 		// Nothing follows a close notice.
 		ok = l.writeBatched(b, *p, more && !closing)
 		putBuf(p)
 		if !ok {
 			return
 		}
-		if closing && !bye {
+		if last {
 			l.close(l.closeReason(), nil)
 			return
 		}

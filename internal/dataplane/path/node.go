@@ -624,6 +624,11 @@ func (n *Node) handle(l *link, b *[]byte) {
 			break
 		}
 		n.counters.controlReceived.Add(1)
+		if goodbye(f) && l.dialed && !l.leaving.Load() {
+			// Over udp: the answer to the link before, which l took over at the far end.
+			putBuf(b)
+			return
+		}
 		l.onFrame(now, f, probeSeq, 0)
 		if closeNotice(f) {
 			l.farEndCloses(goodbye(f))

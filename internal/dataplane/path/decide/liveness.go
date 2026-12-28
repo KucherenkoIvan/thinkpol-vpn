@@ -235,9 +235,6 @@ func (v *Liveness) Nudge(now int64, siblings bool) bool {
 // Doubted: suspect, or dead and closing.
 func (v *Liveness) Doubted() bool { return v.SuspectSince != 0 || v.closeAt != 0 }
 
-// Retire closes the link once its notice had CloseGrace to leave.
-func (v *Liveness) Retire(now int64, why string) { v.CloseWithin(CloseGrace, now, why) }
-
 // CloseWithin closes the link d from now, if the far end doesn't before.
 func (v *Liveness) CloseWithin(d time.Duration, now int64, why string) {
 	if v.closeAt == 0 {
@@ -296,7 +293,7 @@ func (v *Liveness) Check(now int64) Actions {
 	case v.SuspectSince != 0:
 		switch {
 		case now >= v.deadAt:
-			v.Retire(now, "no answer within T of turning suspect")
+			v.CloseWithin(CloseGrace, now, "no answer within T of turning suspect")
 			a.Notice = true
 		case !v.secondSent && now >= v.secondAt:
 			v.secondSent = true

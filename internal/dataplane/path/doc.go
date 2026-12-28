@@ -353,12 +353,13 @@
 // the links to all its first hops, so the second entry node's stays warm too.
 //
 // After 3 minutes without traffic the dialing end suspends the link: nothing more goes
-// into it, and a goodbye follows what is queued. The far end answers with a close notice
+// into it, and a goodbye follows what is queued. The far end answers with another
 // and closes, and that closes this end. A goodbye without an answer goes again after 0.6 s,
 // or a round trip's time if that is longer, and after 2 s this end closes alone. Without the
 // answer it couldn't tell a lost goodbye from a closed datagram link, where another one opens
 // a link. That still happens when the answer is lost: the link reads the goodbye and closes
-// too, and the neighbor stays Suspended.
+// too, and the neighbor stays Suspended. An answer may also reach the next link, which took
+// over the last one's at the far end: a link that isn't being suspended ignores a goodbye.
 //
 // While the machine rests ([Node.Rest]) it takes 16 s, just over the 15.3 s after which the
 // last of WireGuard's timers has fired; a link woken sooner after its suspension than it had
@@ -366,7 +367,8 @@
 // runs no timer and sends nothing.
 //
 // A link's transport may refuse (transport.Suspender). The link then stays as it is, checks
-// and all, and the loop's next check, 2 s later, asks again. A machine that rests waits no
+// and all, and the loop's next check, 2 s later, asks again. If it breaks meanwhile it is
+// dialed again, as if there had been traffic. A machine that rests waits no
 // longer for it than for any other link ([Node.Rest]'s caller has the limit). A transport
 // that agreed is told, at both ends, that this is a suspension.
 //
