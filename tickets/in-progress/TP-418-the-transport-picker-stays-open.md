@@ -8,8 +8,8 @@ repo: thinkpol-tray
 size: S
 depends_on: []
 refs: [docs/design/glossary.md#a-members-node]
-owner: ""
-branch: ""
+owner: "agent-tp-418"
+branch: "tp-418-picker"
 ---
 
 ## Goal
@@ -28,3 +28,4 @@ Three transports are picked in an order of the member's own with the picker open
 
 ## Log
 - 2026-12-28 created in backlog
+- 2026-12-28 backlog → in-progress — owner: agent-tp-418, branch: tp-418-picker (the same name in thinkpol-tray)
