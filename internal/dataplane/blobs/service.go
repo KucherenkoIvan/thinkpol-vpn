@@ -131,9 +131,9 @@ type Plan struct {
 	Local []netip.Addr
 	// Listen is empty on a node nobody asks anything: most devices.
 	Listen []netip.Addr
-	// KeepsMap: a question for the map or for news is refused, as of a kind the node
-	// doesn't answer.
-	KeepsMap bool
+	// KeepsMap, KeepsNews: a question for the map, or for news, is refused, as of a kind
+	// the node doesn't answer.
+	KeepsMap, KeepsNews bool
 	// Waiting, on a node with places, is who waits there (ServerNews); its
 	// channel is closed once that changes.
 	Waiting func() (map[netmap.NodeID]SealedRequest, <-chan struct{})
@@ -214,6 +214,7 @@ type Service struct {
 	questions   questions
 	// askAgain is closed, and replaced, at each Update and by AskAgain.
 	askAgain chan struct{}
+	records  records
 
 	wakeFetch, wakeListen, wakeMaps chan struct{}
 }
@@ -244,6 +245,7 @@ func NewOnNet(o Options, n Net) *Service {
 		conns:      map[string]int{},
 		questions:  questions{},
 		askAgain:   make(chan struct{}),
+		records:    records{changed: make(chan struct{})},
 		wakeFetch:  make(chan struct{}, 1),
 		wakeListen: make(chan struct{}, 1),
 		wakeMaps:   make(chan struct{}, 1),
