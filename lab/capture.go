@@ -60,9 +60,10 @@ func (n *Node) startCapture(filter string) (*Capture, error) {
 	stderr, stderrW := io.Pipe()
 	// In immediate mode libpcap's ring has one frame per snapshot length:
 	// with the default 256 KiB snapshot and 2 MiB buffer, a burst of eight
-	// packets overflows it. A snapshot just above the largest IP packet and
-	// a 32 MiB buffer give it about 500.
-	args := []string{"tcpdump", "--immediate-mode", "-U", "-n", "-i", "any", "-s", "65600", "-B", "32768", "-w", "-"}
+	// packets overflows it. A 32 MiB buffer gives it about 500 frames, each
+	// just under 64 KiB: over that a frame takes 128 of the machine's memory.
+	// Complete tells of a packet that doesn't fit.
+	args := []string{"tcpdump", "--immediate-mode", "-U", "-n", "-i", "any", "-s", "65400", "-B", "32768", "-w", "-"}
 	if filter != "" {
 		args = append(args, filter)
 	}
