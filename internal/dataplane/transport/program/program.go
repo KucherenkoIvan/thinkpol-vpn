@@ -124,7 +124,7 @@ func (p *Program) Run(ctx context.Context, up Up) error {
 		defer func() { _ = p.Pass(false) }()
 	}
 
-	r := &run{Program: p, dir: dir, out: output{log: p.Log.With("program", p.Path)}}
+	r := &run{Program: p, dir: dir, out: Output{Log: p.Log.With("program", p.Path)}}
 	r.client = r.newClient(ctx)
 	reason, err := r.serve(ctx, up)
 	if r.proc == nil || !r.proc.started {
@@ -148,7 +148,7 @@ func (p *Program) Run(ctx context.Context, up Up) error {
 type run struct {
 	*Program
 	dir    string
-	out    output
+	out    Output
 	client *plugin.Client
 	proc   *process // once go-plugin asked for it
 	socket string   // once checked

@@ -13,7 +13,7 @@ branch: ""
 ---
 
 ## Goal
-A phone runs the same agent as a computer: it joins by a link, takes new maps, and has the modes, exits, transports and defaults the computers have. The app has a window with a field for the link, one button and the status; the real screens are TP-415.
+A phone runs the same agent as a computer: it joins by a link, takes new maps, and has the modes, exits, transports and defaults the computers have. The app carries the window that TP-415 builds.
 
 ## Decisions
 - The owner, 2026-12-27 and 2026-12-28: React Native for the window, in a process of its own; Android only.

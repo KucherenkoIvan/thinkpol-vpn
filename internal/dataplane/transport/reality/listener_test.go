@@ -159,9 +159,9 @@ func setHelloTimeout(t *testing.T, d time.Duration) {
 
 // setGateBounds sets the listeners' bounds for one test.
 func setGateBounds(t *testing.T, mirrors, splices int) {
-	was := gateBounds
-	gateBounds.mirrors, gateBounds.splices = mirrors, splices
-	t.Cleanup(func() { gateBounds = was })
+	was := doorwayBounds
+	doorwayBounds.mirrors, doorwayBounds.splices = mirrors, splices
+	t.Cleanup(func() { doorwayBounds = was })
 }
 
 // letAResetArrive gives a reset the write before may have brought time to
@@ -262,7 +262,7 @@ func TestAClientThatNeverReadsFreesItsSpliceSlot(t *testing.T) {
 	if v := n.verdict(t); v != transport.StreamUnknown {
 		t.Fatalf("the stalled stranger's verdict %d", v)
 	}
-	splices := n.ln.(*publicListener).gate.splices
+	splices := n.ln.(*publicListener).doorway.splices
 	select {
 	case splices <- struct{}{}: // free
 		<-splices
@@ -331,7 +331,7 @@ func TestAnIdleStrangerFreesItsMirrorSlotAtTheHelloTimeout(t *testing.T) {
 	if tg.connWith(nil) == nil {
 		t.Fatal("the idle stranger's target was never dialled")
 	}
-	mirrors := l.(*listener).gate.mirrors
+	mirrors := l.(*listener).doorway.mirrors
 	select {
 	case mirrors <- struct{}{}: // free
 		<-mirrors

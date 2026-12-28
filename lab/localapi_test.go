@@ -248,10 +248,13 @@ func TestLocalAPI(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		st := checkStatus(t, server, closedOff(true), tunnelServing, activeLink("udp"))
-		if ls := st.PublicListeners; len(ls) == 0 || ls[0].Transport != "udp" || ls[0].Routed == "0" {
-			t.Errorf("public listeners %+v, want udp routing datagrams", ls)
-		}
+		// The gate is asked for its counts every few seconds.
+		st := waitStatus(t, server, closedOff(true), tunnelServing, activeLink("udp"), func(st nodeStatus) error {
+			if ls := st.PublicListeners; len(ls) == 0 || ls[0].Transport != "udp" || ls[0].Routed == "0" {
+				return fmt.Errorf("public listeners %+v, want udp routing datagrams", ls)
+			}
+			return nil
+		})
 		if _, ok := st.counter("path.queue_full"); !ok {
 			t.Errorf("no drop counters:\n%s", st.raw)
 		}

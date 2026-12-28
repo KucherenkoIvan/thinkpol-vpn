@@ -90,7 +90,7 @@ func (sn *session) grant(g *learned.Grants, d ipc.P2P) error {
 	}
 	if err != nil {
 		sn.w.dropGrant(g, d.ID)
-		sn.w.signal(sn.w.egressChanged)
+		signal(sn.w.egressChanged)
 	}
 	return err
 }
@@ -162,6 +162,6 @@ func (s *Supervisor) followGrants(w *worker) error {
 	}
 	egresses := s.spaceEgresses()
 	s.mu.Unlock()
-	defer w.signal(w.egressChanged)
+	defer signal(w.egressChanged)
 	return s.applyTables(egresses)
 }

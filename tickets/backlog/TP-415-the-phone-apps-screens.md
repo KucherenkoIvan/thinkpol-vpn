@@ -6,7 +6,7 @@ area: the Android app
 stream: clients
 repo: thinkpol-vpn
 size: M
-depends_on: [TP-359, TP-414]
+depends_on: [TP-405]
 refs: [PRD.md#release-plan]
 owner: ""
 branch: ""
@@ -19,6 +19,7 @@ The app shows what the desktop app's window shows, in Android's own style: joini
 - The owner, 2026-12-28, on a drawing of four screens. Labels only, no explaining sentences. What can't be picked is shown greyed out.
 - Everything shown and changed goes through the local API.
 - A join link is opened, pasted or scanned.
+- Built at the same time as TP-414: the screens are a folder of their own in the app's repository, and one small native module carries the local API's calls and streams.
 
 ## Won't handle
 - The list of apps, until the map has it.
@@ -28,3 +29,4 @@ On an emulator every screen shows each state the service can be in, light and da
 
 ## Log
 - 2026-12-28 created in backlog, at the owner's go
+- 2026-12-28 starts beside TP-414 instead of after it: the owner wants the app today

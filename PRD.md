@@ -42,7 +42,7 @@ Scale is small on purpose: a handful of servers, up to ~20 devices per space, a 
 | Term | Meaning |
 |---|---|
 | **Space** | An isolated network ("tailnet", "organization") with its own admin, members, nodes, rules, address ranges and signing key. A device is active in one space at a time; a server node can serve several. |
-| **Node** | A machine that is part of the space. Its switches say what it does for others and what it uses itself; there is no kind beside them (owner, 2026-12-27). For others, all off by default: **ingress** (other nodes may connect to it), **relay** (it forwards other nodes' traffic, so with ingress it can start a chain, and without it sit inside one; owner, 2026-12-23) and **egress** (internet traffic may leave from it, so it can end a chain). For itself: **LAN** (it reaches the space's nodes) and **tunnel** (its own internet traffic goes through the space). In this document a *server* is a node with the last two off, a *device* one that a member uses. |
+| **Node** | A machine that is part of the space. It has five switches and no kind beside them (owner, 2026-12-28): **ingress** (other nodes may connect to it), **relay** (it forwards other nodes' traffic, so with ingress it can start a chain, and without it sit inside one; owner, 2026-12-23), **egress** (internet traffic may leave from it, so it can end a chain), **LAN** (it reaches the space's nodes) and **tunnel** (its own internet traffic goes through the space). Ingress, relay and egress each also need a yes on the machine itself. In this document a *server* is a node with the last two off, a *device* one that a member uses. |
 | **Hosting grant** | A node owner's permission for another space (the guest space) to use one of its server nodes: a bandwidth cap and which of the node's ingress and egress the guest may use; revocable. |
 | **Hop group** | A set of server nodes plus a selection policy (`failover`, `lowest-latency`). |
 | **Chain** | An ordered list of hops (nodes or hop groups), e.g. `ru-entries → nl-exit`. The first hop must allow ingress and the last must allow egress. A node's part in a chain comes from its position, not from the node: the same VPS can start one chain, sit in the middle of another and end a third. |
@@ -77,7 +77,7 @@ Scale is small on purpose: a handful of servers, up to ~20 devices per space, a 
 
 **Managing the fleet**
 - As an admin, I see the network as a canvas, like Packet Tracer: nodes, links, transports, chains drawn as paths, live health and traffic on top. I edit topology there: drag a link, assign a transport, build a chain.
-- As an admin, I decide per server node whether devices may connect to it (ingress), whether it forwards other nodes' traffic (relay) and whether internet traffic may leave from it (egress). A node that serves others without ingress stays hidden from all that don't (owner, 2026-12-13).
+- As an admin, I decide per node whether other nodes may connect to it (ingress), whether it forwards other nodes' traffic (relay) and whether internet traffic may leave from it (egress). A node with relay or egress on and ingress off stays hidden from nodes with none of the three on (owner, 2026-12-28).
 - As an admin, I see node health, connected devices, traffic rates, transports in use and active routes.
 - As an admin, I remove a member or a lost device, and it loses access everywhere at the next map update.
 - As an admin, I can switch the admin app off; the network keeps working, it just stops changing.
@@ -100,7 +100,7 @@ Milestones as in [Release plan](#release-plan). Priority: **must** for the MVP, 
 | N5 | A server node serves several spaces; each gets its own isolated network stack on the node (addresses, routes, firewall, NAT, keys); no traffic or route crosses spaces | must | M4; the agent is structured for it from M0 |
 | N6 | Spaces sharing a node share its public address and port; the transport's authentication decides which space a connection belongs to | must | M4 |
 | N7 | Bandwidth cap per guest space, set by the node owner; fair share between spaces under load | must | M4 |
-| N8 | Per-node **allow ingress**, **relay** and **allow egress** settings, all off by default and changeable without reinstalling. With ingress off, a node that serves others accepts only nodes that do so too, and only they learn its address; without relay, it forwards no other node's traffic (owner, 2026-12-13) | must | M1 |
+| N8 | Per-node **allow ingress**, **relay** and **allow egress** settings, all off by default and changeable without reinstalling. A node with relay or egress on and ingress off stays hidden from nodes with none of the three on (owner, 2026-12-28); without relay, it forwards no other node's traffic (owner, 2026-12-13) | must | M1 |
 | N9 | Chains are valid only if the first hop allows ingress and relay, every hop in between relay, and the last egress (for a guest space: as granted); for a hop group, every member. The last hop is one server, never a hop group: when it dies, the chain stops (owner, 2026-12-23) | must | M3 |
 
 ### Egress and routing
@@ -134,7 +134,7 @@ Milestones as in [Release plan](#release-plan). Priority: **must** for the MVP, 
 | ID | Requirement | Pri | M |
 |---|---|---|---|
 | S1 | Nodes keep only what they need to run: their own keys and their own part of the map. No member names, no other nodes' credentials, no rules they don't enforce; servers know devices by opaque ids | must | M0 for the map format, M4 complete |
-| S2 | No logs on disk: agent logs stay in memory; provisioning makes the system journal volatile. One exception, on devices only: a device's crash trace, one root-only (0600) file in `/var/lib/thinkpol` holding what the agent's last run under the service wrote to stderr (a panic's trace, the error it exited with), overwritten at each start once read. Servers and entry nodes keep none. The journal is a separate, known gap until provisioning makes it volatile (RR40) | must | M4 |
+| S2 | No logs on disk: agent logs stay in memory; the system journal is volatile. One exception, on devices only: a device's crash trace, one root-only (0600) file in `/var/lib/thinkpol` holding what the agent's last run under the service wrote to stderr (a panic's trace, the error it exited with), overwritten at each start once read. Servers and entry nodes keep none. The admin app makes the journal volatile on a machine it sets up; on one set up by hand its admin does (RR40; owner, 2026-12-28) | must | M4 |
 | S3 | Telemetry is buffered on nodes only in memory, bounded (minutes, kilobytes), encrypted to the space's key as it's recorded; oldest dropped first when full, everything lost on reboot | must | M4 |
 | S4 | Telemetry holds aggregates per link and per device id; never public IP addresses or destinations | must | M4 |
 | S5 | Ephemeral nodes: nothing on disk but the binary; after a reboot, the node owner's admin app re-provisions them | later | — |
@@ -175,7 +175,7 @@ Milestones as in [Release plan](#release-plan). Priority: **must** for the MVP, 
 
 | Area | Requirement |
 |---|---|
-| **Independence** | With the admin app off, existing nodes and devices keep working indefinitely on the last map. No third-party servers anywhere in the data path (no vendor relays), and nothing that stops working without one. Public STUN is off by default; a space may turn it on as a second way to open direct paths, beside its own servers (owner, 2026-12-27). |
+| **Independence** | With the admin app off, existing nodes and devices keep working indefinitely on the last map. No third-party servers anywhere in the data path (no vendor relays), and nothing that stops working without one. Public STUN is off by default; a space may turn it on as a second way to open direct paths, beside its own servers (owner, 2026-12-27). A space without a server finds its nodes by STUN and Nostr alone, public or its own (owner, 2026-12-28). |
 | **Performance** | Through a two-hop chain on 1 vCPU VPS nodes: video calls without noticeable degradation, 1080p streaming, ≥ 50 Mbit/s throughput. Overhead beyond network RTT ≤ 10 ms per hop. Targets to validate in the lab. |
 | **Failover** | A blocked or dead entry node in use is detected and replaced within 15 s; no flapping (hysteresis). An idle one is noticed within 30 s (RR95) (owner, 2026-12-23). |
 | **Isolation** | On a shared node, no packet, route, DNS answer or telemetry record of one space is visible to another. One space's load can't starve another past its fair share. |

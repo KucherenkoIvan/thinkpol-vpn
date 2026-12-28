@@ -1,6 +1,7 @@
 package ipc_test
 
 import (
+	"bytes"
 	"net/netip"
 	"os"
 	"reflect"
@@ -106,7 +107,7 @@ func TestAFullMessageTakesNoMore(t *testing.T) {
 }
 
 func TestListenersRoundTrip(t *testing.T) {
-	in := []ipc.Listener{{ID: 1, Transport: "udp", Address: "0.0.0.0:443"}, {ID: 7, Transport: "reality", Stream: true, Address: "[::]:443", Handoff: []byte{0, 1, 2}}}
+	in := []ipc.Listener{{ID: 1, Transport: "udp", Address: "0.0.0.0:443"}, {ID: 7, Transport: "reality", Stream: true, Address: "[::]:443", Settings: []byte{0, 1, 2}}}
 	m, err := ipc.ListenersMessage(in)
 	if err != nil {
 		t.Fatal(err)
@@ -118,25 +119,6 @@ func TestListenersRoundTrip(t *testing.T) {
 	m, _ = ipc.ListenersMessage(nil)
 	if out, err := ipc.DecodeListeners(m); err != nil || out == nil || len(out) != 0 {
 		t.Fatalf("no listeners: %+v, %v", out, err)
-	}
-}
-
-func TestListenersKnownRoundTrip(t *testing.T) {
-	m, err := ipc.ListenersKnownMessage([]uint32{3, 9})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if out, err := ipc.DecodeListenersKnown(m); err != nil || !reflect.DeepEqual(out, []uint32{3, 9}) {
-		t.Fatalf("round trip: %v, %v", out, err)
-	}
-	if m, err = ipc.ListenersKnownMessage(nil); err != nil {
-		t.Fatal(err)
-	}
-	if out, err := ipc.DecodeListenersKnown(m); err != nil || len(out) != 0 {
-		t.Fatalf("none known: %v, %v", out, err)
-	}
-	if _, err := ipc.DecodeListenersKnown(ipc.Message{Kind: ipc.KindListeners, Payload: []byte("[]")}); err == nil {
-		t.Fatal("decoded a Listeners message as ListenersKnown")
 	}
 }
 
@@ -157,21 +139,22 @@ func TestStreamRoundTrip(t *testing.T) {
 		return fs
 	}
 	fs := files(2)
-	in := ipc.Stream{Listener: 9, Consumed: []byte("hello"), TargetRead: []byte("early")}
+	in := ipc.Stream{Listener: 9, Consumed: []byte("hello"), TargetRead: []byte("early"), Learned: []byte("records")}
 	s, conn, target, err := ipc.DecodeStream(ipc.StreamMessage(in, fs[0], fs[1]))
 	if err != nil || !reflect.DeepEqual(s, in) || conn != fs[0] || target != fs[1] {
 		t.Fatalf("with a target: %+v %v %v, %v", s, conn, target, err)
 	}
-	in = ipc.Stream{Listener: 3, Consumed: []byte("line\n"), TargetRead: []byte{}}
+	in = ipc.Stream{Listener: 3, Consumed: []byte("line\n"), TargetRead: []byte{}, Learned: []byte{}}
 	s, conn, target, err = ipc.DecodeStream(ipc.StreamMessage(in, fs[0], nil))
 	if err != nil || !reflect.DeepEqual(s, in) || conn != fs[0] || target != nil {
 		t.Fatalf("without a target: %+v %v %v, %v", s, conn, target, err)
 	}
 	for name, m := range map[string]ipc.Message{
-		"consumed past the payload": {Kind: ipc.KindStream, Payload: []byte{0, 0, 0, 1, 0, 0, 0, 9, 'x'}, Files: files(2)},
-		"target bytes, no target":   {Kind: ipc.KindStream, Payload: []byte{0, 0, 0, 1, 0, 0, 0, 0, 'x'}, Files: files(1)},
-		"no descriptor":             {Kind: ipc.KindStream, Payload: []byte{0, 0, 0, 1, 0, 0, 0, 0}},
-		"three descriptors":         {Kind: ipc.KindStream, Payload: []byte{0, 0, 0, 1, 0, 0, 0, 0}, Files: files(3)},
+		"consumed past the payload": {Kind: ipc.KindStream, Payload: []byte{0, 0, 0, 1, 0, 0, 0, 9, 0, 0, 0, 0, 'x'}, Files: files(2)},
+		"lengths past any size":     {Kind: ipc.KindStream, Payload: bytes.Repeat([]byte{0xff}, 12), Files: files(2)},
+		"half a header":             {Kind: ipc.KindStream, Payload: make([]byte, 11), Files: files(1)},
+		"no descriptor":             {Kind: ipc.KindStream, Payload: make([]byte, 12)},
+		"three descriptors":         {Kind: ipc.KindStream, Payload: make([]byte, 12), Files: files(3)},
 	} {
 		if _, _, _, err := ipc.DecodeStream(m); err == nil {
 			t.Errorf("%s: decoded", name)

@@ -1,6 +1,8 @@
 package supervisor
 
 import (
+	"cmp"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -10,6 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/gate"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/egress"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/netcfg"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
@@ -33,6 +36,9 @@ const (
 	// (2 000 200 000) and below 2^31, clear of real users; it needs no passwd
 	// entries.
 	DefaultUIDBase = 2_000_300_000
+	// GateUID is whom the gate runs as: below every worker's and every transport's
+	// program's (package plugins).
+	GateUID = DefaultUIDBase - 1
 )
 
 var (
@@ -43,6 +49,26 @@ var (
 	// DefaultTransitIPv6 holds a /64 per slot.
 	DefaultTransitIPv6 = netip.MustParsePrefix("fd74:7073:7061::/48")
 )
+
+// Listener is one of the node's public listeners, from the node owner's map: guest
+// spaces never open ports.
+type Listener struct {
+	// Transport is the transport's name in the map; it must be a
+	// transport.PacketRoutable or a transport.StreamRoutable in
+	// Options.Transports.
+	Transport string
+	Address   string
+	Settings  []byte
+}
+
+// ListenerInfo is of a listener that serves, and the node's own business: none of it
+// goes into any space's telemetry. The counts are the gate's word, up to CountersInterval
+// old, and start again with it.
+type ListenerInfo struct {
+	Transport string
+	Address   string
+	gate.Counts
+}
 
 type Space struct {
 	ID netmap.SpaceID
@@ -193,11 +219,10 @@ type Options struct {
 	PidsMax    int64
 	Log        *slog.Logger
 	Transports *transport.Registry
-	// FairShare, if set, meters and caps each space's use of the shared
-	// listeners.
-	FairShare FairShare
-	// CountersInterval is how often each worker is sent its space's
-	// SharedCounters, for its telemetry (10 s).
+	// TransportOptions are the gate's transports' (agent.TransportOptions).
+	TransportOptions map[string]json.RawMessage
+	// CountersInterval is how often the gate is asked how it does, and sends each worker
+	// its space's ipc.SharedCounters, for its telemetry (5 s).
 	CountersInterval time.Duration
 	// Uplink finds the node's uplink (egress.FindUplink).
 	Uplink func() (egress.Uplink, error)
@@ -285,45 +310,28 @@ func (b Backoff) next(prev, ran time.Duration) time.Duration {
 }
 
 func (o Options) withDefaults() (Options, error) {
-	if o.Isolation == "" {
-		o.Isolation = IsolationSupervisor
-	}
+	o.Isolation = cmp.Or(o.Isolation, IsolationSupervisor)
 	if o.Isolation != IsolationSupervisor && o.Isolation != IsolationContainer {
 		return o, fmt.Errorf("supervisor: isolation %q: want %s or %s", o.Isolation, IsolationSupervisor, IsolationContainer)
 	}
-	if o.TransitIPv4 == (netip.Prefix{}) {
-		o.TransitIPv4 = DefaultTransitIPv4
-	}
-	if o.TransitIPv6 == (netip.Prefix{}) {
-		o.TransitIPv6 = DefaultTransitIPv6
-	}
-	if o.UIDBase == 0 {
-		o.UIDBase = DefaultUIDBase
-	}
-	if o.Backoff == (Backoff{}) {
-		o.Backoff = DefaultBackoff
-	}
-	if o.ReadyTimeout == 0 {
-		o.ReadyTimeout = 10 * time.Second
-	}
-	if o.StopTimeout == 0 {
-		o.StopTimeout = 5 * time.Second
-	}
+	o.TransitIPv4 = cmp.Or(o.TransitIPv4, DefaultTransitIPv4)
+	o.TransitIPv6 = cmp.Or(o.TransitIPv6, DefaultTransitIPv6)
+	o.UIDBase = cmp.Or(o.UIDBase, DefaultUIDBase)
+	o.Backoff = cmp.Or(o.Backoff, DefaultBackoff)
+	o.ReadyTimeout = cmp.Or(o.ReadyTimeout, 10*time.Second)
+	o.StopTimeout = cmp.Or(o.StopTimeout, 5*time.Second)
 	if o.Uplink == nil {
 		o.Uplink = egress.FindUplink
 	}
-	if o.RuntimeDir == "" {
-		o.RuntimeDir = DefaultRuntimeDir
-	}
-	if o.CountersInterval == 0 {
-		o.CountersInterval = 10 * time.Second
+	o.RuntimeDir = cmp.Or(o.RuntimeDir, DefaultRuntimeDir)
+	o.CountersInterval = cmp.Or(o.CountersInterval, 5*time.Second)
+	if o.Transports == nil {
+		o.Transports, _ = transport.NewRegistry()
 	}
 	if o.sysctls == nil {
 		o.sysctls = procSysFS{root: "/proc/sys"}
 	}
-	if o.OutputBytes == 0 {
-		o.OutputBytes = 64 << 10
-	}
+	o.OutputBytes = cmp.Or(o.OutputBytes, 64<<10)
 	if o.Log == nil {
 		o.Log = slog.New(slog.DiscardHandler)
 	}
@@ -419,8 +427,8 @@ type WorkerInfo struct {
 	UID                   uint32
 	// PID is 0 between restarts.
 	PID int
-	// Ready is set once the running worker has sandboxed itself and the shared
-	// listeners route to it.
+	// Ready is set once the running worker has sandboxed itself and has all it needs
+	// to serve.
 	Ready  bool
 	Starts int
 	// NextStart is when a restart is due after a crash.
@@ -429,7 +437,6 @@ type WorkerInfo struct {
 	LastExit       string
 	LastExitReason ExitReason
 	OutputDropped  uint64
-	Shared         SharedCounters
 }
 
 // ExitReason is a code; the error itself (WorkerInfo.LastExit) is for the log.
@@ -441,8 +448,7 @@ const (
 	// ExitNotReady: it ended or broke its protocol before it was ready, or
 	// wasn't ready in time.
 	ExitNotReady ExitReason = "not_ready"
-	// ExitUnresponsive: it stopped reading or answering its control socket and
-	// was killed.
+	// ExitUnresponsive: it stopped reading its control socket and was killed.
 	ExitUnresponsive  ExitReason = "unresponsive"
 	ExitProtocolError ExitReason = "protocol_error"
 	// ExitKilled: a signal ended it, a stop it didn't finish in time included.

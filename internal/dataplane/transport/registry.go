@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
+	"net/netip"
 	"slices"
 	"time"
 )
@@ -168,6 +169,9 @@ type StreamHandoff struct {
 	// and didn't pass on.
 	Target     net.Conn
 	TargetRead []byte
+	// Learned is the router's word to the worker's ServeStream, which checks it as a
+	// stranger's: what reads strangers' bytes may be taken over.
+	Learned []byte
 }
 
 func (h StreamHandoff) Close() {
@@ -183,8 +187,6 @@ func (h StreamHandoff) Close() {
 // listener, bound to its StreamRouter.
 type StreamListener interface {
 	net.Listener
-	// HandoffSettings is what a worker's Handoff needs, opaque to the supervisor.
-	HandoffSettings() []byte
 	// Camouflage is never nil. The caller sends there what it turns away before
 	// routing.
 	Camouflage() Camouflage
@@ -218,9 +220,9 @@ type HandoffListener interface {
 	ServeStream(h StreamHandoff)
 }
 
-// PacketRoutable is a datagram transport behind a shared listener: the supervisor
-// owns the public socket and forwards each Routed datagram untouched to its
-// space's worker, whose replies go back out through that socket.
+// PacketRoutable is a datagram transport behind a shared listener: the gate has the
+// public socket and forwards each Routed datagram untouched to its space's worker,
+// whose replies go back out through that socket.
 type PacketRoutable interface {
 	Transport
 	// PacketRouter follows peers' changes.
@@ -231,17 +233,19 @@ type PacketRoutable interface {
 	ListenForwarded(pc BatchConn, admission Admission) (Listener, error)
 }
 
-// StreamRoutable is a stream transport behind a shared listener: the supervisor
+// StreamRoutable is a stream transport behind a shared listener: the gate
 // accepts and routes connections, and passes each on to its space's worker's
 // Handoff listener.
 type StreamRoutable interface {
 	Transport
 	// StreamRouter follows peers' changes; the transport's listeners share it.
 	StreamRouter(peers Peers) StreamRouter
-	// ListenStream checks cfg's settings as Listen would. A router of another
-	// transport is an error.
-	ListenStream(ctx context.Context, cfg ListenConfig, router StreamRouter) (StreamListener, error)
-	// Handoff's address is where the public listener is bound, and settings its
-	// HandoffSettings.
+	// Target is the address a listener with settings connects to for whoever comes: a
+	// firewall opens nothing else to what listens.
+	Target(settings []byte) (netip.AddrPort, error)
+	// ListenStream checks settings as Listen would, and calls listen, which opens the
+	// public socket, once they hold. A router of another transport is an error.
+	ListenStream(ctx context.Context, settings []byte, listen func() (net.Listener, error), router StreamRouter) (StreamListener, error)
+	// Handoff's address is where the public listener is bound, and settings its own.
 	Handoff(address string, settings []byte, admission Admission) (HandoffListener, error)
 }

@@ -14,11 +14,11 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/transporttest"
 )
 
-// supervisor is the shared listener of docs/design/server-agent.md "Server agent", reduced to
+// gate is the shared listener of docs/design/server-agent.md "Server agent", reduced to
 // what the transport has to support: it owns the public socket, routes each
 // datagram with the transport's PacketRouter, and forwards it untouched to the
 // worker of its space; workers reply through the public socket.
-type supervisor struct {
+type gate struct {
 	public  net.PacketConn
 	router  transport.PacketRouter
 	camo    transport.Camouflage
@@ -27,8 +27,8 @@ type supervisor struct {
 	any     *forwardedConn // a single worker for every space
 }
 
-func newSupervisor(tr *Transport, public net.PacketConn, peers transport.Peers, camo transport.Camouflage) *supervisor {
-	s := &supervisor{public: public, router: tr.PacketRouter(peers), camo: transport.OrDrop(camo), workers: map[transport.SpaceID]*forwardedConn{}}
+func newGate(tr *Transport, public net.PacketConn, peers transport.Peers, camo transport.Camouflage) *gate {
+	s := &gate{public: public, router: tr.PacketRouter(peers), camo: transport.OrDrop(camo), workers: map[transport.SpaceID]*forwardedConn{}}
 	go func() {
 		buf := make([]byte, 65536)
 		for {
@@ -54,7 +54,7 @@ func newSupervisor(tr *Transport, public net.PacketConn, peers transport.Peers, 
 }
 
 // worker starts the Listener of one space's worker, or of every space.
-func (s *supervisor) worker(tr *Transport, space *transport.SpaceID, peers transport.Peers, camo transport.Camouflage) *Listener {
+func (s *gate) worker(tr *Transport, space *transport.SpaceID, peers transport.Peers, camo transport.Camouflage) *Listener {
 	fc := &forwardedConn{public: s.public, in: make(chan transport.Datagram, 1024), done: make(chan struct{})}
 	s.mu.Lock()
 	if space == nil {
@@ -71,7 +71,7 @@ func (s *supervisor) worker(tr *Transport, space *transport.SpaceID, peers trans
 }
 
 // forwardedConn is a worker's view of the public socket: it reads what the
-// supervisor forwards and writes replies out through the public socket. In
+// gate forwards and writes replies out through the public socket. In
 // the real agent the two sides talk over a Unix socket.
 type forwardedConn struct {
 	public    net.PacketConn
@@ -139,7 +139,7 @@ func (sp spacePeers) Snapshot() ([]transport.PeerLink, <-chan struct{}) {
 }
 
 // TestConformanceBehindSharedListener runs the suite with a worker's
-// Listener fed by a supervisor's Router, as on a server node.
+// Listener fed by a gate's Router, as on a server node.
 func TestConformanceBehindSharedListener(t *testing.T) {
 	tr := New(Options{})
 	transporttest.Run(t, transporttest.Harness{
@@ -147,7 +147,7 @@ func TestConformanceBehindSharedListener(t *testing.T) {
 			if address == "" {
 				address = "127.0.0.1:0"
 			}
-			s := newSupervisor(tr, listenUDP(t, address), peers, camouflage)
+			s := newGate(tr, listenUDP(t, address), peers, camouflage)
 			// One worker serves every space here, so the node is down
 			// when it is.
 			w := s.worker(tr, nil, peers, camouflage)
@@ -166,7 +166,7 @@ func TestWorkersGetOnlyTheirOwnLinks(t *testing.T) {
 		table := transport.NewPeerTable(a.PeerLink, b.PeerLink)
 		camo := &transporttest.Recorder{}
 		var lo loopback
-		s := newSupervisor(tr, lo.listen(""), table, camo)
+		s := newGate(tr, lo.listen(""), table, camo)
 		defer func() { _ = s.public.Close() }()
 		workers := map[transport.SpaceID]*Listener{}
 		for _, space := range []transport.SpaceID{a.Peer.Space, b.Peer.Space} {
@@ -311,7 +311,7 @@ func TestRouterRoutesAndRejects(t *testing.T) {
 	}
 }
 
-// A new Router, which a supervisor restart makes, refuses what its
+// A new Router, which a gate restart makes, refuses what its
 // predecessor routed: a tap's replay doesn't reach a worker while it could
 // still be fresh. What is sealed in the second the Router started in, or
 // later, routes as before, so the dialer carries on with the same sender
@@ -416,7 +416,7 @@ func TestAWorkerStartedAfterItsRouterTakesALaggingDialer(t *testing.T) {
 	tr := New(Options{Now: c.now})
 	p := transporttest.SymmetricPeer()
 	table := transport.NewPeerTable(p.PeerLink)
-	s := newSupervisor(tr, listenUDP(t, "127.0.0.1:0"), table, nil)
+	s := newGate(tr, listenUDP(t, "127.0.0.1:0"), table, nil)
 	defer func() { _ = s.public.Close() }()
 
 	c.advance(10 * time.Second) // the worker restarts later

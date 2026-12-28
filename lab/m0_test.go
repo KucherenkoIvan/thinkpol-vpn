@@ -188,7 +188,7 @@ func checkWorker(t *testing.T, server *lab.Node, overlay ...netip.Addr) string {
 	}
 	for _, ns := range []string{"net", "user", "pid", "mnt"} {
 		w := server.MustExec(t, "readlink", "/proc/"+worker+"/ns/"+ns)
-		s := server.MustExec(t, "readlink", "/proc/"+supervisor+"/ns/"+ns)
+		s := server.MustExec(t, "readlink", "/proc/self/ns/"+ns) // the supervisor's own takes SYS_PTRACE to read
 		if w == s {
 			t.Errorf("the worker shares the supervisor's %s namespace: %s", ns, strings.TrimSpace(w))
 		}

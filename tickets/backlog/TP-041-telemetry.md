@@ -1,35 +1,44 @@
 ---
 id: TP-041
-title: "Telemetry"
+title: "Servers tell the admin app which links are broken"
 milestone: M4
-area: features/telemetry
+area: blobs, agent
 stream: administration
 repo: thinkpol-vpn
 size: L
-depends_on: [TP-034, TP-011]
+depends_on: [TP-063, TP-359]
 refs: [S2, S3, S4, A8]
 owner: ""
 branch: ""
 ---
 
 ## Goal
-Admins see what's happening without nodes holding anything useful to a censor.
+The admin app learns how the machines are doing that its admin isn't at. Today it sees only the links of the machine it runs on: if two servers lose each other, nothing shows.
 
-## Scope
-- Node side: per-space in-memory ring; each record sealed to the space's telemetry key when written; bounded (minutes, tens of KB); aggregates per link and device id only, never public IPs or destinations.
-- Agent logs in an in-memory ring, readable over the overlay (S2).
-- Shipping when the controller is reachable; controller ingest with 24 h retention.
-- Node owners see per-space volume on their nodes; guests see only their slice.
+## Decisions
+- Owner, 2026-12-28: how things are now, and of the past only the small buffer the PRD has (S3).
+- **Who reports:** nodes with ingress, relay or egress on. A phone's or a laptop's links are seen from the other end.
+- **How:** the app's node already keeps one question open at each server ("tell me when something changes"). The answer, today the map version and who waits to join, also holds the server's links and what is wrong with the server itself.
+- **When:** a link goes up or down, or a problem begins or ends. A few hundred bytes, 5 to 30 s later at random, several changes together. Delay and speed only while somebody looks at them, every 10 s.
+- **The buffer:** the same changes of the last minutes, in memory only, bounded in size and age, each sealed to the app's key as it is recorded, the oldest dropped first. A restart loses them.
+- **Who can read it:** the app alone, everything is sealed to its key.
+- **Never in it:** public addresses, visited sites, names. Machines appear by their ids. A worker answers for its own space only.
+- Nothing to install or switch on: the map says it.
 
-## Acceptance
-- [ ] a node's memory dump contains no readable telemetry (checked in TP-045)
-- [ ] telemetry survives a short controller outage within the buffer bound
+## Won't handle
+- 24 hours of history in the app.
+- A link between two devices, unless the app runs on one of them.
+- Reading a server's log from the app: later.
+
+## Done when
+In the lab, a link between two servers is cut and the app's node knows it within the 30 s, and after its own absence of some minutes it gets what happened meanwhile. Another member who asks gets bytes it can't open. A server's memory holds no readable record.
 
 ## Notes
-- **From TP-010 (telemetry):** each worker receives its space's `ipc.SharedCounters` every `CountersInterval` (`Session.SharedCounters`) and its own drops (`Session.SharedDrops`); seal them into the space's telemetry like the rest. They hold only that space's figures. The owner-only `ListenerInfo` (public addresses, every space's rejected links) must never go into any space's telemetry.
-- **From TP-017:** `blobs.Service.Status()` is telemetry-safe (counts only); worth sealing per space: rejected, store rejected, abandoned (too slow or overtaken by a map), not peer, busy.
+- `blobs.Service`'s request "TPW" and `ServerNews` are the open question; `SealedRequest` seals to the app's key already.
+- What the app shows is TP-416.
 
 ## Log
 - 2026-10-10 created in backlog
 - 2026-10-11 docs (TP-010 review): notes from the shared listener
 - 2026-10-12 docs (TP-017): notes from blob distribution
+- 2026-12-28 rewritten after the owner's answers: now, and a small buffer

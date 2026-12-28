@@ -152,9 +152,9 @@ func TestAFullQueueDrops(t *testing.T) {
 
 func TestHandedStreams(t *testing.T) {
 	s := newSharedListeners(&recordingSender{})
-	ls := s.update([]ipc.Listener{{ID: 3, Transport: "reality", Stream: true, Address: "192.0.2.1:443", Handoff: []byte("settings")}, {ID: 4, Transport: "udp", Address: "192.0.2.1:443"}})
-	if string(ls[0].Handoff) != "settings" {
-		t.Fatalf("handoff settings %q", ls[0].Handoff)
+	ls := s.update([]ipc.Listener{{ID: 3, Transport: "reality", Stream: true, Address: "192.0.2.1:443", Settings: []byte("settings")}, {ID: 4, Transport: "udp", Address: "192.0.2.1:443"}})
+	if string(ls[0].Settings) != "settings" {
+		t.Fatalf("settings %q", ls[0].Settings)
 	}
 	mine, theirs := net.Pipe()
 	defer func() { _ = theirs.Close() }()

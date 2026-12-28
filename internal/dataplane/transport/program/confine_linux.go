@@ -20,8 +20,8 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/trusteddir"
 )
 
-// What a program may take of the machine: one that grows is refused memory, or is the
-// first the kernel kills.
+// What a program, or the gate, may take of the machine: one that grows is refused
+// memory, or is the first the kernel kills.
 const (
 	maxMemory  = 512 << 20
 	maxThreads = 256
@@ -68,15 +68,21 @@ func (p *Program) command() *exec.Cmd {
 		return exec.Command(p.Path)
 	}
 	cmd := exec.Command("/proc/self/exe", ConfinedCommand, p.Path)
-	cmd.SysProcAttr = &syscall.SysProcAttr{
-		Credential: &syscall.Credential{Uid: p.UID, Gid: p.UID, Groups: []uint32{}},
+	cmd.SysProcAttr = ProcAttr(p.UID)
+	return cmd
+}
+
+// ProcAttr starts a process as user, with no rights, that ends with this one.
+func ProcAttr(user uint32) *syscall.SysProcAttr {
+	a := &syscall.SysProcAttr{
+		Credential: &syscall.Credential{Uid: user, Gid: user, Groups: []uint32{}},
 		Setsid:     true,
 		Pdeathsig:  syscall.SIGKILL,
 	}
 	if ownNamespace() {
-		cmd.SysProcAttr.Cloneflags = unix.CLONE_NEWPID
+		a.Cloneflags = unix.CLONE_NEWPID
 	}
-	return cmd
+	return a
 }
 
 // ownNamespace says whether a program is the first of a PID namespace of its own: then
@@ -98,21 +104,29 @@ func RunConfined(path string) error {
 	if err := unix.Setpriority(unix.PRIO_PROCESS, 0, niceness); err != nil {
 		return fmt.Errorf("setpriority: %w", err)
 	}
-	if err := os.WriteFile("/proc/self/oom_score_adj", []byte("1000"), 0); err != nil {
-		return err
-	}
 	// The signal that ends this process with thinkpol doesn't come if thinkpol was
 	// killed before it was asked for. Standard input has ended then.
 	if n, _ := unix.Poll([]unix.PollFd{{Fd: 0}}, 0); n != 0 {
 		return errors.New("thinkpol is gone")
 	}
 	env := os.Environ()
+	if err := Bound(); err != nil {
+		return err
+	}
+	return &os.PathError{Op: "run", Path: path, Err: unix.Exec(path, []string{path}, env)}
+}
+
+// Bound limits what this process may take of the machine.
+func Bound() error {
+	if err := os.WriteFile("/proc/self/oom_score_adj", []byte("1000"), 0); err != nil {
+		return err
+	}
 	for what, max := range map[int]uint64{unix.RLIMIT_CORE: 0, unix.RLIMIT_NPROC: maxThreads, unix.RLIMIT_DATA: maxMemory} {
 		if err := unix.Setrlimit(what, &unix.Rlimit{Cur: max, Max: max}); err != nil {
 			return fmt.Errorf("rlimit %d: %w", what, err)
 		}
 	}
-	return &os.PathError{Op: "run", Path: path, Err: unix.Exec(path, []string{path}, env)}
+	return nil
 }
 
 // as runs f with the program's group and user as the ones files are opened with.
@@ -120,16 +134,22 @@ func (p *Program) as(user uint32, f func() error) error {
 	if p.UID == 0 {
 		return f()
 	}
+	return As(user, p.UID, f)
+}
+
+// As runs f with user and group as the ones files and sockets are opened with. The kernel
+// takes the process for undumpable from then on.
+func As(user, group uint32, f func() error) error {
 	done := make(chan error)
 	go func() {
 		runtime.LockOSThread() // for good: the thread ends with this goroutine
 		done <- func() error {
-			_, _ = unix.SetfsgidRetGid(int(p.UID))
+			_, _ = unix.SetfsgidRetGid(int(group))
 			_, _ = unix.SetfsuidRetUid(int(user))
 			gid, _ := unix.SetfsgidRetGid(-1) // changes nothing, says what holds
 			uid, _ := unix.SetfsuidRetUid(-1)
-			if gid != int(p.UID) || uid != int(user) {
-				return fmt.Errorf("can't open files as user %d, group %d", user, p.UID)
+			if gid != int(group) || uid != int(user) {
+				return fmt.Errorf("can't open files as user %d, group %d", user, group)
 			}
 			return f()
 		}()
@@ -137,23 +157,30 @@ func (p *Program) as(user uint32, f func() error) error {
 	return <-done
 }
 
-// killUser ends every process of the program's user, where no PID namespace does. The
+func (p *Program) killUser() error {
+	if p.UID == 0 {
+		return nil
+	}
+	return KillUser(p.UID)
+}
+
+// KillUser ends every process of a user of thinkpol's own, where no PID namespace does. The
 // first run finds what a thinkpol that was killed left. With a namespace it would only
 // find others': a host sees its containers' processes, whose programs have the same users.
-func (p *Program) killUser() error {
-	if p.UID == 0 || ownNamespace() {
+func KillUser(user uint32) error {
+	if ownNamespace() {
 		return nil
 	}
 	for end := time.Now().Add(endWithin); ; {
-		pids, err := processesOf(p.UID)
+		pids, err := processesOf(user)
 		if err != nil || len(pids) == 0 {
 			return err
 		}
 		if time.Now().After(end) {
-			return fmt.Errorf("processes %v of user %d don't end", pids, p.UID)
+			return fmt.Errorf("processes %v of user %d don't end", pids, user)
 		}
 		for _, pid := range pids {
-			killIfOf(p.UID, pid)
+			killIfOf(user, pid)
 		}
 		time.Sleep(5 * time.Millisecond) // the kernel tells nobody but its parent that a process is gone
 	}
