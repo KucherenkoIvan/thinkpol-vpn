@@ -35,3 +35,4 @@ On both systems a machine in two spaces goes from the one to the other and back,
 - 2026-12-28 created in backlog
 - 2026-12-28 the phone is a ticket of its own, TP-432: the two apps share no code
 - 2026-12-28 backlog → in-progress — owner: agent-tray, branch: tp-429-spaces, in thinkpol-tray too, there from TP-427's branch
+- 2026-12-28 in-progress → review — built in thinkpol-tray, reviewed, the findings answered
