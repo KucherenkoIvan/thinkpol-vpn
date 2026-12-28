@@ -628,7 +628,7 @@ func (l *link) expire(q queuedFrame) {
 }
 
 // isLast: l closes behind f. A goodbye of the dialing end's waits for its answer.
-func (l *link) isLast(f []byte) bool { return closeNotice(f) && !(l.dialed && goodbye(f)) }
+func (l *link) isLast(f []byte) bool { return closeNotice(f) && (!l.dialed || !goodbye(f)) }
 
 func (l *link) writeLoop() {
 	if w, ok := l.tl.(transport.BatchWriter); ok && w.Batching() {

@@ -624,17 +624,12 @@ func (n *Node) handle(l *link, b *[]byte) {
 			break
 		}
 		n.counters.controlReceived.Add(1)
-		if goodbye(f) && l.dialed && !l.leaving.Load() {
-			// Over udp: the answer to the link before, which l took over at the far end.
+		if closeNotice(f) {
+			l.farEndCloses(now, f)
 			putBuf(b)
 			return
 		}
 		l.onFrame(now, f, probeSeq, 0)
-		if closeNotice(f) {
-			l.farEndCloses(goodbye(f))
-			putBuf(b)
-			return
-		}
 		n.heardVersion(l, f)
 		f[0] = kindProbeReply
 		l.sendControl(b)
@@ -684,8 +679,13 @@ func (n *Node) handle(l *link, b *[]byte) {
 	}
 }
 
-func (l *link) farEndCloses(goodbye bool) {
-	if goodbye && !l.dialed {
+func (l *link) farEndCloses(now int64, f []byte) {
+	bye := goodbye(f)
+	if bye && l.dialed && !l.leaving.Load() {
+		return // over udp: the answer to the link before, which l took over at the far end
+	}
+	l.onFrame(now, f, probeSeq, 0)
+	if bye && !l.dialed {
 		l.farEndSuspends()
 		return
 	}
