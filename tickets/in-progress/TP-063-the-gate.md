@@ -23,14 +23,18 @@ On a node that runs closed off, whatever a stranger sends to a public port is re
 - `reality`'s check of its site when a listener opens moves too.
 - What the gate says is checked as a stranger's: it can't end a worker, nor get one ended. So a worker that doesn't answer a list of listeners isn't killed for it any more.
 - `udp`'s seal is symmetric, so a gate taken over can forge datagrams of the links it knows. WireGuard inside still refuses their contents. The gate's own confinement is the boundary (open since TP-125).
-- Its user may send answers to what came in, and TCP to the addresses of the listeners' sites. Nothing else.
+- Its user may send answers to what came in, TCP to the addresses of the listeners' sites, and UDP from the `udp` listeners' own ports: a server may speak first to a member at rest, whose flow conntrack has forgotten. Nothing else.
+- A gate has one start: it is told everything then, and only the links and the workers change under it. A changed list of listeners, or an address that can be bound at last, is a new gate.
 - Replay memory moves with the reading, and with it the rule for datagrams sealed before a start (TP-069).
 - It crashes alone: `reality` links that are up go on, `udp` ones wait until it is back, and so do new ones.
 
 ## Won't handle
 - After a member's valid hello, REALITY's server reads the site's answer in the worker, which has no rights outside its space.
 - Fair share between spaces (RR38, TP-067). The interface nobody implements goes.
-- New connections while the gate is down: refused, their dialers try again. Counters start from 0 with it.
+- New connections while the gate is down: refused, their dialers try again. Counters start from 0 with it, and are up to 5 s old.
+- After a gate's restart the server can't speak first to a `udp` member at rest until that member's next datagram, minutes at most: whom it may answer is forgotten.
+- A gate that froze is seen after 5 to 15 s, and `udp` links wait that long.
+- A connection that comes before its space's worker is ready is closed, and its dialer tries again: the wait for all workers (TP-278) went.
 
 ## Done when
 The supervisor reads no stranger's byte, in both isolation modes, and the lab shows it: the gate is killed, fed garbage and frozen, and nothing but new connections and `udp` links suffers, those for seconds. A stranger still gets the site's answer, with the same timing. What it carries isn't slower than before.
@@ -48,3 +52,8 @@ The supervisor reads no stranger's byte, in both isolation modes, and the lab sh
 - 2026-12-27 later → backlog, rewritten: the owner approved one rank of nodes, and the gate is its third step; takes in TP-088
 - 2026-12-28 cut in two after its author read the code: a server here, a member's machine in TP-413
 - 2026-12-28 backlog → in-progress — owner: agent-tp-063, branch: tp-063-the-gate (cut from TP-396's branch, about to be merged)
+- 2026-12-28 built. In the lab, both isolation modes, links with delay, loss and a rate limit: with the gate fed junk, killed and frozen a `reality` link stays the same connection and is silent for 0.2 s at most; a `udp` link for 0.2, 0.6 and 11 to 16 s. A stranger gets the site's answer in every probe. Speed before and after: `reality` through a relay 351 and 382 against 354 and 380 Mbit/s, at 136 to 145 % of a CPU both; `udp` at a shared listener 141 against 143 Mbit/s one way, 85 (80 to 93) against 82 (78 to 84) echoed, seven runs each. Decided on the way:
+  - The gate runs with bounds of its own: 512 MB of data, 256 threads, no core dump.
+  - What REALITY learned of a site's records goes with every connection, and the worker checks it: a record length below 16 made REALITY's server panic. What is malformed from the gate is dropped where it arrives.
+  - The firewall's table of 8 spaces no longer fit the kernel's answers into the default buffer (it nearly didn't before): it has a larger one.
+  - Binding as the gate's user makes the supervisor undumpable to the kernel, so reading its `/proc` entries takes SYS_PTRACE.
