@@ -81,7 +81,7 @@ func homeRelay(t *testing.T, mode string) {
 		startUp(t, m.Node)
 	}
 	began := time.Now()
-	reaches(t, a, b4, 2*time.Minute)
+	reaches(t, a, b4, time.Minute)
 	t.Logf("device-b is reached %v after the start", time.Since(began))
 	for _, m := range machines {
 		waitStatus(t, m.Node, mapApplied(version), activeLink("p2p"), health("ok"))
