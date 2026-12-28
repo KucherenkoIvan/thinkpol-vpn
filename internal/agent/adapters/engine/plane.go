@@ -278,6 +278,9 @@ func (r *Plane) start(ctx context.Context, up func()) error {
 	// Before Apply brings links up: a busy one tells its far end's map version
 	// once.
 	r.runBlobs(engine)
+	if r.dp.Blobs != nil {
+		r.dp.Blobs.LoadStored()
+	}
 	r.followP2P(engine)
 	engine.SetMapVersion(r.dp.Member.Map().Header().Order())
 	engine.Rest(r.resting)

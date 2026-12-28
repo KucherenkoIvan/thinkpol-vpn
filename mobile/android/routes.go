@@ -116,18 +116,18 @@ func (p *Phone) vpnNow() *vpnTUN {
 }
 
 func (p *Phone) swap(d device, w routetable.Want) error {
-	made := &vpnTUN{device: d}
-	if len(w.Apps) > 0 {
-		made.flows = &flows{covers: p.holder.Covers}
-	}
-	var err error
-	if made.direct, err = newDirect(w.Direct, func(packet []byte) { _, _ = d.Write([][]byte{packet}, 0) }); err != nil {
-		_ = d.Close()
-		return err
-	}
 	p.mu.Lock()
 	t := p.tun
 	p.mu.Unlock()
+	direct, err := newDirect(w.Direct, func(packet []byte) { _ = t.toPhone([][]byte{packet}, 0) })
+	if err != nil {
+		_ = d.Close()
+		return err
+	}
+	made := &vpnTUN{device: d, direct: direct}
+	if len(w.Apps) > 0 {
+		made.flows = &flows{covers: p.holder.Covers}
+	}
 	t.swap(made)
 	return nil
 }

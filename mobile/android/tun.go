@@ -25,6 +25,8 @@ type vpnTUN struct {
 	direct *direct
 }
 
+// Close is after another has replaced it, if one has: apps' connections outlive a VPN, and
+// hear of their end by the TUN there is now.
 func (d *vpnTUN) Close() error {
 	d.direct.close()
 	return d.device.Close()
