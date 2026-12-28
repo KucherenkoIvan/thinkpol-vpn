@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 
 	"github.com/KucherenkoIvan/go-kernel/grpckit"
@@ -58,17 +59,24 @@ func NewCore(dir, version string, h Holder) (*Core, error) {
 	c := &Core{dir: dir, version: version, holder: h}
 	c.ctx, c.stop = context.WithCancel(context.Background())
 	var err error
-	if c.logs, err = agent.NewLogs("info", os.Stderr); err != nil { // logcat
+	if c.logs, err = processLogs(); err != nil {
 		return nil, err
 	}
-	slog.SetDefault(c.logs.Logger)
-	grpckit.SetGRPCLogger(c.logs.Logger)
 	if c.phone, err = android.New(vpns{c}); err != nil {
 		return nil, err
 	}
 	c.api, err = dialAPI(c.socket())
 	return c, err
 }
+
+var processLogs = sync.OnceValues(func() (agent.Logs, error) {
+	logs, err := agent.NewLogs("info", os.Stderr) // logcat
+	if err == nil {
+		slog.SetDefault(logs.Logger)
+		grpckit.SetGRPCLogger(logs.Logger)
+	}
+	return logs, err
+})
 
 func (c *Core) socket() string { return filepath.Join(c.dir, "api", "api.sock") }
 
