@@ -269,11 +269,13 @@ func TestDirectDatagrams(t *testing.T) {
 // With as many as there may be, a new one works and the longest unused goes.
 func TestTheNumberOfDirectConnections(t *testing.T) {
 	a := newApp(t, "127.0.0.0/8")
-	to, from := echo(t, "127.0.0.1:0", nil)
-	seen := map[netip.AddrPort]bool{}
+	silent, err := net.ListenPacket("udp", "127.0.0.1:0") // an answer counts as use, and may be late
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = silent.Close() }()
 	for i := range uint16(maxSockets + 1) {
-		a.d.take(packettest.UDPDatagram(netip.AddrPortFrom(own4, 40000+i), to, nil))
-		seen[<-from] = true
+		a.d.take(packettest.UDPDatagram(netip.AddrPortFrom(own4, 40000+i), silent.LocalAddr().(*net.UDPAddr).AddrPort(), nil))
 	}
 	a.d.mu.Lock()
 	n, first, last := len(a.d.sockets), a.d.sockets[port{protocol: udpProtocol, AddrPort: netip.AddrPortFrom(own4, 40000)}], a.d.sockets[port{protocol: udpProtocol, AddrPort: netip.AddrPortFrom(own4, 40000+maxSockets)}]
