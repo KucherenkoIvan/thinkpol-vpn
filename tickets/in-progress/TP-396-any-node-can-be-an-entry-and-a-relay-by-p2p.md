@@ -8,8 +8,8 @@ repo: thinkpol-vpn
 size: M
 depends_on: [TP-395]
 refs: [N8, docs/design/nodes.md#processes]
-owner: ""
-branch: ""
+owner: "claude"
+branch: "tp-396-ingress-by-p2p"
 ---
 
 ## Goal
@@ -32,3 +32,4 @@ In the lab, two nodes behind home routers of two providers reach each other thro
 
 ## Log
 - 2026-12-27 created in backlog, the owner approved the design
+- 2026-12-28 backlog → in-progress — owner: claude, branch: tp-396-ingress-by-p2p
