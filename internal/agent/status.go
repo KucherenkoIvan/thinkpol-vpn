@@ -273,7 +273,7 @@ func (p *report) statusWith(dp *dataplane.Status) Status {
 	} else {
 		s.ConnectOnBoot, s.EntryNodes = p.connectOnBoot, entryNodes(section, p.transports)
 		if !s.NoSpace {
-			s.Spaces = []domain.Space{{ID: s.Space, Active: true, Name: s.SpaceName, Mode: p.mode, State: domain.SpaceMember}}
+			s.Spaces = []domain.Space{{ID: s.Space, Active: true, Name: s.SpaceName, Mode: p.mode}}
 		}
 		s.KillSwitch, s.Mode, s.AddressRules, s.Apps, s.sleepers = p.killSwitch, p.mode, p.addressRules, p.apps, sleepers(p.section)
 	}

@@ -10,7 +10,7 @@ func init() {
 	register(command{
 		path:    "spaces",
 		args:    "[-socket path]",
-		summary: "list the spaces this machine is in, or was approved for: name, id, mode and which is active",
+		summary: "list the spaces this machine is in: name, id, mode and which is active",
 		run:     runSpaces,
 	})
 }

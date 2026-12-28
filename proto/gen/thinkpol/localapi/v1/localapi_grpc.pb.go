@@ -89,10 +89,7 @@ type LocalServiceClient interface {
 	// from the other's files, so the API is gone for a moment. It is over once Status.space_id
 	// is that space's. A device that was connected connects there, one that
 	// wasn't doesn't; the kill switch stays on throughout, but a space in mode lan has none.
-	//
-	// One that is SPACE_STATE_APPROVED fetches its first map first: meanwhile it is active in
-	// Status.spaces, Status.space_id is empty, and WatchJoin tells how it goes. If that takes
-	// too long, another ActivateSpace goes back. The active space's id changes nothing.
+	// A joining by a link is given up, as by StopJoin. The active space's id changes nothing.
 	//
 	// INVALID_ARGUMENT "unknown_space"; FAILED_PRECONDITION "space_unreadable", with the
 	// active one going on, "closed_off", and "files_elsewhere" for a service started with
@@ -212,24 +209,25 @@ type LocalServiceClient interface {
 	// it until it is over or StopJoin, whoever watches. The same link again
 	// changes nothing, its name and switches included; another one replaces it.
 	//
-	// In a space the machine stays there, connected or not, while the admin decides. Then the
-	// new space is in Status.spaces as SPACE_STATE_APPROVED, for ActivateSpace.
+	// A machine in a space stops there first, and the API is gone for a moment: it is in none
+	// until it has joined, and stays so if it doesn't. The space it was in stays in
+	// Status.spaces, for ActivateSpace. A kill switch that is on stays on. What is refused
+	// changes nothing.
 	//
 	// INVALID_ARGUMENT "bad_link", "nothing_asked" (neither lan nor tunnel) or "bad_name";
-	// FAILED_PRECONDITION "already_in_space" for a link to a space of Status.spaces that isn't
-	// only approved, "closed_off", "config_differs" (the machine's config.json lacks the
-	// link's transport), or "files_elsewhere" in a space, as ActivateSpace.
+	// FAILED_PRECONDITION "already_in_space" for a link to a space of Status.spaces,
+	// "closed_off", "config_differs" (the machine's config.json lacks the link's transport),
+	// or "files_elsewhere" in a space, as ActivateSpace.
 	Join(ctx context.Context, in *JoinRequest, opts ...grpc.CallOption) (*JoinResponse, error)
 	// WatchJoin sends how the joining goes at once, then on every change; it
-	// ends after a state that is final, or when the service stops. For a machine that asked
-	// from within a space JOIN_STATE_APPROVED is final too.
-	// FAILED_PRECONDITION "not_joining" without a Join, or once the service has started again
-	// in the space, and "closed_off".
+	// ends after a state that is final, or when the service stops.
+	// FAILED_PRECONDITION "not_joining" without a Join, "closed_off"; a
+	// device in a space has joined.
 	WatchJoin(ctx context.Context, in *WatchJoinRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[WatchJoinResponse], error)
 	// StopJoin gives the joining up and forgets the link. The join request stays
 	// on the server until the link ends. Without a Join it does nothing.
-	// FAILED_PRECONDITION "already_in_space" once the space is in Status.spaces: Leave takes
-	// the machine out of it. "closed_off".
+	// The machine stays in no space. FAILED_PRECONDITION "already_in_space" once it is in one,
+	// "closed_off".
 	StopJoin(ctx context.Context, in *StopJoinRequest, opts ...grpc.CallOption) (*StopJoinResponse, error)
 	// MakeKeys makes the keys of the computer that a space begins on
 	// (docs/design/control-plane.md "A new space") and returns the public ones; asked
@@ -566,10 +564,7 @@ type LocalServiceServer interface {
 	// from the other's files, so the API is gone for a moment. It is over once Status.space_id
 	// is that space's. A device that was connected connects there, one that
 	// wasn't doesn't; the kill switch stays on throughout, but a space in mode lan has none.
-	//
-	// One that is SPACE_STATE_APPROVED fetches its first map first: meanwhile it is active in
-	// Status.spaces, Status.space_id is empty, and WatchJoin tells how it goes. If that takes
-	// too long, another ActivateSpace goes back. The active space's id changes nothing.
+	// A joining by a link is given up, as by StopJoin. The active space's id changes nothing.
 	//
 	// INVALID_ARGUMENT "unknown_space"; FAILED_PRECONDITION "space_unreadable", with the
 	// active one going on, "closed_off", and "files_elsewhere" for a service started with
@@ -689,24 +684,25 @@ type LocalServiceServer interface {
 	// it until it is over or StopJoin, whoever watches. The same link again
 	// changes nothing, its name and switches included; another one replaces it.
 	//
-	// In a space the machine stays there, connected or not, while the admin decides. Then the
-	// new space is in Status.spaces as SPACE_STATE_APPROVED, for ActivateSpace.
+	// A machine in a space stops there first, and the API is gone for a moment: it is in none
+	// until it has joined, and stays so if it doesn't. The space it was in stays in
+	// Status.spaces, for ActivateSpace. A kill switch that is on stays on. What is refused
+	// changes nothing.
 	//
 	// INVALID_ARGUMENT "bad_link", "nothing_asked" (neither lan nor tunnel) or "bad_name";
-	// FAILED_PRECONDITION "already_in_space" for a link to a space of Status.spaces that isn't
-	// only approved, "closed_off", "config_differs" (the machine's config.json lacks the
-	// link's transport), or "files_elsewhere" in a space, as ActivateSpace.
+	// FAILED_PRECONDITION "already_in_space" for a link to a space of Status.spaces,
+	// "closed_off", "config_differs" (the machine's config.json lacks the link's transport),
+	// or "files_elsewhere" in a space, as ActivateSpace.
 	Join(context.Context, *JoinRequest) (*JoinResponse, error)
 	// WatchJoin sends how the joining goes at once, then on every change; it
-	// ends after a state that is final, or when the service stops. For a machine that asked
-	// from within a space JOIN_STATE_APPROVED is final too.
-	// FAILED_PRECONDITION "not_joining" without a Join, or once the service has started again
-	// in the space, and "closed_off".
+	// ends after a state that is final, or when the service stops.
+	// FAILED_PRECONDITION "not_joining" without a Join, "closed_off"; a
+	// device in a space has joined.
 	WatchJoin(*WatchJoinRequest, grpc.ServerStreamingServer[WatchJoinResponse]) error
 	// StopJoin gives the joining up and forgets the link. The join request stays
 	// on the server until the link ends. Without a Join it does nothing.
-	// FAILED_PRECONDITION "already_in_space" once the space is in Status.spaces: Leave takes
-	// the machine out of it. "closed_off".
+	// The machine stays in no space. FAILED_PRECONDITION "already_in_space" once it is in one,
+	// "closed_off".
 	StopJoin(context.Context, *StopJoinRequest) (*StopJoinResponse, error)
 	// MakeKeys makes the keys of the computer that a space begins on
 	// (docs/design/control-plane.md "A new space") and returns the public ones; asked

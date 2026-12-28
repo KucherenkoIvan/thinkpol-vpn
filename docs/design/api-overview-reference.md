@@ -65,7 +65,7 @@ Signals. `up` owns SIGINT and SIGTERM: the go-kernel app shuts down gracefully, 
 | `quit` | `Quit` | root, group | one line | no |
 | `leave` | `Leave` | root, group | a question, one line | no |
 | `start` | the service manager | root, group | `ok` | no |
-| `spaces` | `GetStatus` | root, group | name, id, mode, state and which is active, a space per line | no |
+| `spaces` | `GetStatus` | root, group | name, id, mode and which is active, a space per line | no |
 | `split-tunnel` | `SetSplitTunnel` | root, group | status block | no |
 | `mode` | `SetMode` | root, group | status block | no |
 | `address` | `SetAddressRules` | root, group | one rule per line | no |
@@ -810,7 +810,7 @@ Refusals are domain errors, which go-kernel's grpckit sends: the code is the gRP
 
 - `isolation`: `supervisor` or `container` on a node that runs closed off, else empty;
 - `space_id`, `map_version`, `removed`;
-- `spaces`: a device's, active or not: `id`, `active`, `name`, `mode` and `state` (`member`, `approved`, `unreadable`);
+- `spaces`: a device's, active or not: `id`, `active`, `name`, `mode`, and `unreadable` for one whose files don't read;
 - `connection`: `stopped`, `starting`, `running`, `retrying`, `removed` or `serving`;
 - `reach`: how many of a device's entry nodes answer, of how many, and the one carrying the background traffic; null on a server and while the data plane is down;
 - `retrying`;
