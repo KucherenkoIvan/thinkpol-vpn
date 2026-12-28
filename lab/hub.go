@@ -116,7 +116,16 @@ func (h *Hub) Stop() error {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	_, err := run(ctx, nil, "docker", "kill", h.Name) // --rm does the rest
-	return errors.Join(err, os.RemoveAll(h.tmp))
+	rmErr := os.RemoveAll(h.tmp)
+	// Docker on a Mac lets go of a shared folder a moment after its container is gone.
+	for range 20 {
+		if rmErr == nil {
+			break
+		}
+		time.Sleep(250 * time.Millisecond)
+		rmErr = os.RemoveAll(h.tmp)
+	}
+	return errors.Join(err, rmErr)
 }
 
 // Down removes every hub of the checkout at root, and what runs left there.

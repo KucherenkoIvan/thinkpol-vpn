@@ -15,8 +15,9 @@ import (
 )
 
 const (
-	resting = 16 * time.Second     // path's keptResting
-	latency = 5 * time.Millisecond // of the phone's links
+	resting   = 16 * time.Second     // path's keptResting
+	restCheck = 5 * time.Second      // a quiet link is noticed at its next check message
+	latency   = 5 * time.Millisecond // of the phone's links
 )
 
 // phone is P with a link that suspends to each of two entry nodes, which relay to X.
@@ -283,7 +284,7 @@ func TestAMachineAtRestSuspendsSoonerButDoesNotFlap(t *testing.T) {
 		}
 		<-rested
 		synctest.Wait()
-		if took := time.Since(at); took > resting+4*time.Second || !p.suspended() {
+		if took := time.Since(at); took > resting+restCheck || !p.suspended() {
 			t.Fatalf("at rest after %v; suspended: %v", took, p.suspended())
 		}
 
@@ -299,7 +300,7 @@ func TestAMachineAtRestSuspendsSoonerButDoesNotFlap(t *testing.T) {
 		p.untilSuspended()
 		pass(time.Hour)
 		p.arrives("much later")
-		pass(resting + 4*time.Second)
+		pass(resting + restCheck)
 		if !p.suspended() {
 			t.Fatal("kept longer although it had been quiet for long")
 		}
