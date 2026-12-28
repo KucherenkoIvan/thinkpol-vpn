@@ -78,7 +78,7 @@ func (t *routeTable) wantOf(w dataplane.RouteTableWant) routetable.Want {
 	}
 	return routetable.Want{
 		TUN: w.TUN, Overlay: w.Overlay, Direct: w.Direct, Bypass: w.Bypass, IPv6: w.IPv6,
-		Upstreams: t.upstreams, Users: t.users, Learned: t.learned, ListArrived: w.ListArrived, Apps: w.Apps,
+		Upstreams: t.upstreams, Users: t.users, Learned: t.learned, ListArrived: w.ListArrived, Interim: w.Interim, Apps: w.Apps,
 	}
 }
 

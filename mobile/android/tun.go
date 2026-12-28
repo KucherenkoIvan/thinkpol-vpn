@@ -17,15 +17,28 @@ import (
 
 type device = wgtun.Device
 
+// vpnTUN is one VPN's. A packet that was read of it is judged by its own flows and direct,
+// though another has replaced it by then.
+type vpnTUN struct {
+	device
+	flows  *flows // nil where the VPN is for every app
+	direct *direct
+}
+
+// Close is after another has replaced it, if one has: apps' connections outlive a VPN, and
+// hear of their end by the TUN there is now.
+func (d *vpnTUN) Close() error {
+	d.direct.close()
+	return d.device.Close()
+}
+
 // tun is a node's TUN over whichever Android has now, or none yet. It hands the node's own
 // stack what is for it: what the phone sends to [Resolver], and what a peer answers.
 type tun struct {
 	take func(packet []byte)
 	own  func(netip.Addr) bool
 
-	now atomic.Pointer[device]
-	// flows are now's; nil where the VPN is for every app.
-	flows atomic.Pointer[flows]
+	now atomic.Pointer[vpnTUN]
 	// queue has the stack's packets for the overlay. A read that waits for the phone is
 	// woken for them by its deadline, and before the first swap by wake.
 	queue  chan []byte
@@ -56,16 +69,15 @@ func (t *tun) isClosed() bool {
 }
 
 // swap closes the TUN before d, whose VPN Android has replaced by now.
-func (t *tun) swap(d device, f *flows) {
+func (t *tun) swap(d *vpnTUN) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.isClosed() {
 		_ = d.Close()
 		return
 	}
-	t.flows.Store(f) // first, for no packet of d to be read without
-	if old := t.now.Swap(&d); old != nil {
-		_ = (*old).Close()
+	if old := t.now.Swap(d); old != nil {
+		_ = old.Close()
 	}
 	t.wakeUp()
 }
@@ -87,14 +99,14 @@ func (t *tun) Close() error {
 	close(t.events)
 	t.wakeUp()
 	if d := t.now.Load(); d != nil {
-		return (*d).Close()
+		return d.Close()
 	}
 	return nil
 }
 
 func (t *tun) send(packet []byte) {
 	if src, _, ok := addresses(packet); ok && src == Resolver {
-		_, _ = t.Write([][]byte{slices.Clone(packet)}, 0)
+		_ = t.toPhone([][]byte{packet}, 0)
 		return
 	}
 	select {
@@ -102,7 +114,7 @@ func (t *tun) send(packet []byte) {
 	default: // as a full network does
 	}
 	if d := t.now.Load(); d != nil {
-		_ = (*d).File().SetReadDeadline(time.Now())
+		_ = d.File().SetReadDeadline(time.Now())
 	} else {
 		t.wakeUp()
 	}
@@ -123,10 +135,10 @@ func (t *tun) Read(bufs [][]byte, sizes []int, offset int) (int, error) {
 			<-t.wake
 			continue
 		}
-		n, err := (*d).Read(bufs, sizes, offset)
+		n, err := d.Read(bufs, sizes, offset)
 		switch {
 		case errors.Is(err, os.ErrDeadlineExceeded):
-			_ = (*d).File().SetReadDeadline(time.Time{})
+			_ = d.File().SetReadDeadline(time.Time{})
 			continue
 		case err != nil && t.now.Load() != d:
 			continue
@@ -134,11 +146,16 @@ func (t *tun) Read(bufs [][]byte, sizes []int, offset int) (int, error) {
 			return n, err
 		}
 		p := bufs[0][offset : offset+sizes[0]]
-		if f := t.flows.Load(); f != nil && !f.pass(p) {
+		if d.flows != nil && !d.flows.pass(p) {
 			continue
 		}
-		if _, dst, ok := addresses(p); ok && dst == Resolver {
+		_, dst, _ := addresses(p)
+		if dst == Resolver {
 			t.take(p)
+			continue
+		}
+		// Not this phone itself, as an app that is bound to the TUN could ask for.
+		if dst.IsGlobalUnicast() && d.direct.take(p) {
 			continue
 		}
 		return n, nil
@@ -154,26 +171,32 @@ func (t *tun) Write(bufs [][]byte, offset int) (int, error) {
 			out = append(out, b)
 		}
 	}
-	for len(out) > 0 {
-		d := t.now.Load()
-		if d == nil {
-			break // nobody on the phone has asked for it
-		}
-		if _, err := (*d).Write(out, offset); err != nil && t.now.Load() == d {
-			return 0, err
-		} else if err == nil {
-			break
-		}
+	if err := t.toPhone(out, offset); err != nil {
+		return 0, err
 	}
 	return len(bufs), nil
 }
 
+func (t *tun) toPhone(packets [][]byte, offset int) error {
+	for len(packets) > 0 {
+		d := t.now.Load()
+		if d == nil {
+			break // nobody on the phone has asked for it
+		}
+		if _, err := d.Write(packets, offset); err != nil && t.now.Load() == d {
+			return err
+		} else if err == nil {
+			break
+		}
+	}
+	return nil
+}
+
 // forStack is whether the packet from the overlay is for the node and not for an app: an
-// answer to what the node asks peers, or somebody asking the node for a list. The resolver's
-// answers are the phone's, whose ports may be the stack's too.
+// answer to what the node asks peers, or somebody asking the node for a list.
 func (t *tun) forStack(p []byte) bool {
 	f, _, ok := flowOf(p)
-	if !ok || f.from.Addr() == Resolver {
+	if !ok {
 		return false
 	}
 	from, to, isTCP := f.from.Port(), f.to.Port(), f.protocol == tcpProtocol
