@@ -140,6 +140,14 @@ func (a *adminApp) do(t *testing.T, action any) (added string) {
 	return answer.Added
 }
 
+// publish waits until the app would take it: not while the last map is on its way, a minute
+// at most.
+func (a *adminApp) publish(t *testing.T) {
+	t.Helper()
+	a.see(t, 75*time.Second, "that no map is on its way", func(v adminView) bool { return !v.Publishing })
+	a.do(t, map[string]string{"do": "publish"})
+}
+
 // leavesBy wants the device's traffic to go through server. A path is chosen for a
 // packet, so there has to be one.
 func leavesBy(t *testing.T, device *lab.Node, server string) {
@@ -194,7 +202,7 @@ func TestTheAdminAppPublishes(t *testing.T) {
 	if v = app.see(t, 10*time.Second, "one change", func(v adminView) bool { return len(v.Changes) == 1 }); v.CantBuild != "" {
 		t.Fatal(v.CantBuild)
 	}
-	app.do(t, map[string]string{"do": "publish"})
+	app.publish(t)
 	published := func() string {
 		t.Helper()
 		out := space.mustTpolAdmin(t, "map", "inspect", "-keys", "keys", "map.bin").Stdout

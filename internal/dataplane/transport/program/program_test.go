@@ -14,7 +14,10 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/memory"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/program"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/program/programtest"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/transporttest"
 	pluginv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/plugin/v1"
 )
 
@@ -136,6 +139,92 @@ func attached(t *testing.T, server pluginv1.TransportServiceServer, opts ...grpc
 	}
 	t.Cleanup(func() { tr.Detach(errors.New("done")) })
 	return tr
+}
+
+// The programs of both machines hear that a link is suspended before their call ends, also
+// the one whose far end hangs up at once, and neither does of a link that is closed.
+func TestProgramsHearOfASuspension(t *testing.T) {
+	t.Parallel()
+	network := memory.NewNetwork(memory.Stream)
+	heard := make(chan bool, 4)
+	plugin := func() *programtest.Plugin {
+		return &programtest.Plugin{Over: network, OnSuspend: func(dialed bool) { heard <- dialed }}
+	}
+	listens, dials := attached(t, plugin()), attached(t, plugin())
+	peer := transporttest.SymmetricPeer()
+	ls, err := listens.Listen(t.Context(), transport.ListenConfig{Address: "here"}, transport.Admission{Peers: transport.NewPeerTable(peer.PeerLink)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ls.Close() }()
+	ends := func() (near, far transport.Link) {
+		near, err := dials.Dial(t.Context(), "here", transport.DialConfig{Credential: peer.Credential})
+		if err == nil {
+			far, _, err = ls.Accept(t.Context())
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		return near, far
+	}
+	near, far := ends()
+	_, _ = near.Close(), far.Close()
+	near, far = ends()
+	for _, end := range []struct {
+		dialed bool
+		transport.Link
+	}{{false, far}, {true, near}} {
+		end.Link.(transport.Suspender).Suspend()
+		if dialed := <-heard; dialed != end.dialed {
+			t.Fatalf("the program that dialed heard: %v, want %v", dialed, end.dialed)
+		}
+	}
+}
+
+// deaf is a program that reads nothing of a link, and says when its call ended.
+type deaf struct {
+	takesOne
+	ended chan struct{}
+}
+
+func (d deaf) Link(stream pluginv1.TransportService_LinkServer) error {
+	defer close(d.ended)
+	return d.takesOne.Link(stream)
+}
+
+// Suspending the link of a program that takes no packets waits for nothing, and its call ends.
+func TestSuspendingALinkNobodyReads(t *testing.T) {
+	t.Parallel()
+	d := deaf{ended: make(chan struct{})}
+	tr := attached(t, d, grpc.InitialWindowSize(64<<10))
+	l, err := tr.Dial(t.Context(), "", transport.DialConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	blocked, closed := make(chan struct{}, 1024), make(chan struct{})
+	go func() {
+		defer close(closed)
+		for l.WritePacket(make([]byte, transport.MaxPacketSize)) == nil {
+			blocked <- struct{}{}
+		}
+	}()
+	for wrote := true; wrote; {
+		select {
+		case <-blocked:
+		case <-time.After(300 * time.Millisecond):
+			wrote = false
+		}
+	}
+	start := time.Now()
+	l.(transport.Suspender).Suspend()
+	if took := time.Since(start); took > 500*time.Millisecond {
+		t.Errorf("it took %v", took)
+	}
+	if err := l.WritePacket([]byte("x")); !errors.Is(err, net.ErrClosed) {
+		t.Errorf("a write after it: %v", err)
+	}
+	<-closed
+	<-d.ended
 }
 
 func TestDialEndsWhenTheProgramTakesNoMoreCalls(t *testing.T) {

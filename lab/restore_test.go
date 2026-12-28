@@ -68,7 +68,7 @@ func TestASpaceIsRestoredFromABackup(t *testing.T) {
 		t.Fatalf("%+v, of the map of %d", v, of)
 	}
 	app.do(t, map[string]any{"do": "add-computer", "tunnel": true})
-	app.do(t, map[string]string{"do": "publish"})
+	app.publish(t)
 	app.see(t, 3*time.Minute, "this computer and the machine on the next map", func(v adminView) bool {
 		return v.Problem == "" && v.RestoredOf == 0 && v.Known == 2 && v.UpToDate == 2 && !v.Publishing && !v.Unsent && len(v.Changes) == 0
 	})

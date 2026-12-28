@@ -184,9 +184,9 @@ func TestANudge(t *testing.T) {
 
 func TestNothingAnswersAClosingLink(t *testing.T) {
 	l := answeredLink(timing, 0)
-	l.Retire(l.now, "first")
+	l.CloseWithin(CloseGrace, l.now, "first")
 	l.until(CloseGrace / 2)
-	l.Retire(l.now, "second")
+	l.CloseWithin(CloseGrace, l.now, "second")
 	if l.Answers(l.Latest, true) || l.Nudge(l.now, true) || !l.Doubted() {
 		t.Error("a closing link was answered or nudged")
 	}

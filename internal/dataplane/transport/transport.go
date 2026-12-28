@@ -109,6 +109,18 @@ func WriteControl(l Link, p []byte) error {
 	return l.WritePacket(p)
 }
 
+// Suspender is a Link that has a say in whether it is suspended: closed because nobody has
+// anything to say, until the next packet dials anew (package path, "Suspended links").
+type Suspender interface {
+	// MaySuspend is asked of a quiet link that was dialed, every 2 s for as long as it says
+	// no: the link then stays as it is. It must not block.
+	MaySuspend() bool
+	// Suspend comes in place of Close, at both ends, and closes the link as that does, but
+	// may leave a blocked read or write a moment longer. What was written before still goes
+	// out. It must not block.
+	Suspend()
+}
+
 type DialConfig struct {
 	Credential []byte
 	// Settings is the transport's own message, encoded by the admin app.

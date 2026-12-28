@@ -49,7 +49,7 @@ func TestASpaceOfTwoHomes(t *testing.T) {
 	// the public ones aren't in the lab
 	app.do(t, map[string]string{"do": "default", "option": "stun", "to": site + ":3478"})
 	app.do(t, map[string]string{"do": "default", "option": "nostr", "to": "wss://www.example.net"})
-	do("publish", "", "")
+	app.publish(t)
 	app.see(t, time.Minute, "the first map here, and what to run for ingress", func(v adminView) bool {
 		return v.Problem == "" && v.Version == 1 && v.UpToDate == 1 && !v.Unsent && v.Allow != ""
 	})

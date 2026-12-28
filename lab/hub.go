@@ -254,8 +254,9 @@ func buildTools(ctx context.Context, root, arch, dir string) error {
 		append(thinkpol, "./cmd/thinkpol"),
 		{"build", version, "-o", filepath.Join(dir, "real", "thinkpol"), "./cmd/thinkpol"},
 		{"build", "-o", dir, "./lab/labctl", "./lab/labdns", "./lab/labmeet"},
-		// Transports' programs: one that works, and one that doesn't.
-		{"build", "-o", dir, "./examples/transport-go", "./internal/dataplane/transport/program/testdata/bad"},
+		// Transports' programs: one that works, one that doesn't, and one that refuses to
+		// have its links suspended.
+		{"build", "-o", dir, "./examples/transport-go", "./internal/dataplane/transport/program/testdata/bad", "./lab/labplugin"},
 		// What makes the maps.
 		{"build", "-o", dir, "-modfile", "lab/tools/go.mod", "github.com/KucherenkoIvan/thinkpol-admin/cmd/tpol-admin"},
 		// What TestShapingCapture sends with.

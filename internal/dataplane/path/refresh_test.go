@@ -22,6 +22,7 @@ func (p *phone) up() bool { return p.isUp("P", "S1") && p.isUp("P", "S2") }
 func TestARefreshWakesALinkAtRest(t *testing.T) {
 	eachPhone(t, func(t *testing.T, p *phone) {
 		p.untilSuspended()
+		pass(time.Second) // the goodbyes are answered
 		frames, dialed := p.frames.Load(), p.dialed()
 		if took := p.refresh("S1"); took > atOnce || p.frames.Load() != frames || !p.suspended() {
 			t.Fatalf("at the end that can't dial it took %v and sent %d frames", took, p.frames.Load()-frames)

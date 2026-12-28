@@ -389,7 +389,7 @@ func (x *ListenResponse) GetLink() uint64 {
 }
 
 // The first message has dial or accept and says which link the call is; all others
-// have packets.
+// have packets, but for the last one of a link that is suspended.
 type LinkRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Types that are valid to be assigned to Link:
@@ -400,7 +400,11 @@ type LinkRequest struct {
 	// Packets to send to the other machine: up to 64, of 1 to 8192 bytes each. They
 	// are encrypted and authenticated already. When you can't keep up, stop reading or
 	// drop them: thinkpol copes with loss.
-	Packets       [][]byte `protobuf:"bytes,3,rep,name=packets,proto3" json:"packets,omitempty"`
+	Packets [][]byte `protobuf:"bytes,3,rep,name=packets,proto3" json:"packets,omitempty"`
+	// The link is suspended: nobody has anything to say, and the next packet opens another.
+	// This is the last message, and thinkpol ends the call a second later. Leave the
+	// connection open until then, or the other machine's program may not hear of it.
+	Suspended     bool `protobuf:"varint,4,opt,name=suspended,proto3" json:"suspended,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -465,6 +469,13 @@ func (x *LinkRequest) GetPackets() [][]byte {
 		return x.Packets
 	}
 	return nil
+}
+
+func (x *LinkRequest) GetSuspended() bool {
+	if x != nil {
+		return x.Suspended
+	}
+	return false
 }
 
 type isLinkRequest_Link interface {
@@ -562,7 +573,12 @@ type LinkResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Packets that came from the other machine, each exactly as it was sent: up to
 	// 256 KiB in one message. Send what you have, don't wait for more.
-	Packets       [][]byte `protobuf:"bytes,1,rep,name=packets,proto3" json:"packets,omitempty"`
+	Packets [][]byte `protobuf:"bytes,1,rep,name=packets,proto3" json:"packets,omitempty"`
+	// Whether the link may be suspended, from now on until you say otherwise: false if it
+	// can't be now, true once it can again. Left out, nothing changes; at first it may. Only
+	// the machine that dialed goes by it. The link may be suspended while your word is on its
+	// way, and it is closed all the same when the machine sleeps or thinkpol stops.
+	MaySuspend    *bool `protobuf:"varint,2,opt,name=may_suspend,json=maySuspend,proto3,oneof" json:"may_suspend,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -604,6 +620,13 @@ func (x *LinkResponse) GetPackets() [][]byte {
 	return nil
 }
 
+func (x *LinkResponse) GetMaySuspend() bool {
+	if x != nil && x.MaySuspend != nil {
+		return *x.MaySuspend
+	}
+	return false
+}
+
 var File_thinkpol_plugin_v1_plugin_proto protoreflect.FileDescriptor
 
 const file_thinkpol_plugin_v1_plugin_proto_rawDesc = "" +
@@ -634,11 +657,12 @@ const file_thinkpol_plugin_v1_plugin_proto_rawDesc = "" +
 	"credential\"8\n" +
 	"\x0eListenResponse\x12\x12\n" +
 	"\x04peer\x18\x01 \x01(\x04R\x04peer\x12\x12\n" +
-	"\x04link\x18\x02 \x01(\x04R\x04link\"y\n" +
+	"\x04link\x18\x02 \x01(\x04R\x04link\"\x97\x01\n" +
 	"\vLinkRequest\x12.\n" +
 	"\x04dial\x18\x01 \x01(\v2\x18.thinkpol.plugin.v1.DialH\x00R\x04dial\x12\x18\n" +
 	"\x06accept\x18\x02 \x01(\x04H\x00R\x06accept\x12\x18\n" +
-	"\apackets\x18\x03 \x03(\fR\apacketsB\x06\n" +
+	"\apackets\x18\x03 \x03(\fR\apackets\x12\x1c\n" +
+	"\tsuspended\x18\x04 \x01(\bR\tsuspendedB\x06\n" +
 	"\x04link\"\x7f\n" +
 	"\x04Dial\x12\x18\n" +
 	"\aaddress\x18\x01 \x01(\tR\aaddress\x12\x1e\n" +
@@ -646,9 +670,12 @@ const file_thinkpol_plugin_v1_plugin_proto_rawDesc = "" +
 	"credential\x18\x02 \x01(\fR\n" +
 	"credential\x12\x1a\n" +
 	"\bsettings\x18\x03 \x01(\fR\bsettings\x12!\n" +
-	"\foptions_json\x18\x04 \x01(\tR\voptionsJson\"(\n" +
+	"\foptions_json\x18\x04 \x01(\tR\voptionsJson\"^\n" +
 	"\fLinkResponse\x12\x18\n" +
-	"\apackets\x18\x01 \x03(\fR\apackets2\x8d\x02\n" +
+	"\apackets\x18\x01 \x03(\fR\apackets\x12$\n" +
+	"\vmay_suspend\x18\x02 \x01(\bH\x00R\n" +
+	"maySuspend\x88\x01\x01B\x0e\n" +
+	"\f_may_suspend2\x8d\x02\n" +
 	"\x10TransportService\x12U\n" +
 	"\bDescribe\x12#.thinkpol.plugin.v1.DescribeRequest\x1a$.thinkpol.plugin.v1.DescribeResponse\x12S\n" +
 	"\x06Listen\x12!.thinkpol.plugin.v1.ListenRequest\x1a\".thinkpol.plugin.v1.ListenResponse(\x010\x01\x12M\n" +
@@ -705,6 +732,7 @@ func file_thinkpol_plugin_v1_plugin_proto_init() {
 		(*LinkRequest_Dial)(nil),
 		(*LinkRequest_Accept)(nil),
 	}
+	file_thinkpol_plugin_v1_plugin_proto_msgTypes[8].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{

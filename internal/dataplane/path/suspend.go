@@ -8,18 +8,16 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path/decide"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 )
 
 // Suspended links: doc.go has the rules.
 const (
-	// A link without traffic is kept this long.
-	keptAwake = 3 * time.Minute
-	// While the machine rests, this long: WireGuard's own timers fire up to 15.3 s after
-	// the last packet, and would wake the link again.
-	keptResting = 16 * time.Second
-	// goodbyeFor is how long the far end has to close a link that is suspended.
-	goodbyeFor = 2 * time.Second
+	// goodbyeFor is how long the far end has to answer a goodbye, and goodbyeAgain how
+	// long before it is taken for lost, if the link's own answers don't take longer.
+	goodbyeFor   = 2 * time.Second
+	goodbyeAgain = 600 * time.Millisecond
 	// sleptFor is how far the wall clock runs ahead of the monotonic one, which stands
 	// still while the machine sleeps, before it counts as having slept.
 	sleptFor = 10 * time.Second
@@ -42,16 +40,18 @@ type suspending struct {
 	traffic   atomic.Int64  // when the latest was, by Node.sinceStart (0: none since it was quiet)
 	wake      chan struct{} // there was some
 	down      atomic.Bool   // the latest dial failed
-	suspended atomic.Bool   // it waits for traffic, with no link open
+	waits     atomic.Bool   // for traffic, with no link open, whatever became of the last
 	// kept is how long a link without traffic is kept while the machine rests.
 	kept atomic.Int64
+	// dialTakes is how long the latest dial may take until its link is answered.
+	dialTakes atomic.Int64
 }
 
 // begin counts a new link as wanted, so that connecting shows whether it can be had.
 func (s *suspending) begin(to Link, before *dialLoop, now int64) {
 	s.suspends, s.wake = to.Suspends, make(chan struct{}, 1)
 	s.viaTunnel = slices.ContainsFunc(to.Endpoints, func(e Endpoint) bool { _, ok := e.Dialer.(transport.SlowDialer); return ok })
-	s.kept.Store(int64(keptResting))
+	s.kept.Store(int64(decide.KeptResting))
 	if before != nil && before.suspends {
 		s.traffic.Store(before.traffic.Load())
 	} else if !s.viaTunnel || before != nil {
@@ -61,12 +61,9 @@ func (s *suspending) begin(to Link, before *dialLoop, now int64) {
 
 // quiet: there was no traffic for as long as a link is kept. Only new traffic ends that.
 func (d *dialLoop) quiet() bool {
-	kept := int64(keptAwake)
-	if d.node.rests.Load() {
-		kept = d.kept.Load()
-	}
 	at := d.traffic.Load()
-	return d.suspends && (at == 0 || d.node.sinceStart()-at >= kept && d.traffic.CompareAndSwap(at, 0))
+	return d.suspends && decide.Quiet(d.node.sinceStart(), at, d.node.rests.Load(), time.Duration(d.kept.Load())) &&
+		d.traffic.CompareAndSwap(at, 0)
 }
 
 // wanted waits until the link is; false once the loop is stopped.
@@ -77,20 +74,15 @@ func (d *dialLoop) wanted() bool {
 	since := d.node.sinceStart()
 	d.tell(d.last)
 	for d.ctx.Err() == nil && d.quiet() {
-		d.suspended.Store(true)
+		d.waits.Store(true)
 		d.node.checkRested()
 		select {
 		case <-d.ctx.Done():
 		case <-d.wake:
 		}
 	}
-	d.suspended.Store(false)
-	// A machine that sends often isn't to dial each time.
-	kept := int64(keptResting)
-	if before := d.kept.Load(); d.node.sinceStart()-since < before {
-		kept = min(2*before, int64(keptAwake))
-	}
-	d.kept.Store(kept)
+	d.waits.Store(false)
+	d.kept.Store(int64(decide.KeptNext(time.Duration(d.kept.Load()), time.Duration(d.node.sinceStart()-since))))
 	return d.ctx.Err() == nil
 }
 
@@ -118,10 +110,14 @@ func (d *dialLoop) dialFailed(err error) {
 }
 
 // suspend says goodbye on l and returns once it is closed, or there is traffic for a new
-// link; false, with l carrying on, if a packet was quicker. A packet's sender notes the
-// traffic, then looks whether l is up: so either this sees the traffic, or the sender sees
-// that l is leaving and the packet waits.
-func (d *dialLoop) suspend(l *link) bool {
+// link; false, with l carrying on, if its transport refuses or a packet was quicker. A
+// packet's sender notes the traffic, then looks whether l is up: so either this sees the
+// traffic, or the sender sees that l is leaving and the packet waits. again is carry's
+// timer, free meanwhile.
+func (d *dialLoop) suspend(l *link, again *time.Timer) bool {
+	if s, ok := l.tl.(transport.Suspender); ok && !s.MaySuspend() {
+		return false
+	}
 	if !l.leave() {
 		return true // noticeSleep closes it
 	}
@@ -131,13 +127,16 @@ func (d *dialLoop) suspend(l *link) bool {
 		d.node.release(l)
 		return false
 	}
-	now := l.node.now()
 	l.lmu.Lock()
-	l.lv.CloseWithin(goodbyeFor, now, "suspended: there was no traffic")
-	l.armLocked(now)
+	lost := max(goodbyeAgain, time.Duration(l.lv.R()))
 	l.lmu.Unlock()
+	l.closeWithin(goodbyeFor, "suspended: there was no traffic")
 	// Behind the packets that are still queued.
-	if !l.enqueue(l.queue, notice(flagClosing|flagSuspending), &l.queueFull, &l.node.counters.queueFull) {
+	bye := func() bool {
+		again.Reset(lost)
+		return l.enqueue(l.queue, notice(flagClosing|flagSuspending), &l.queueFull, &l.node.counters.queueFull)
+	}
+	if !bye() {
 		l.close(l.closeReason(), nil)
 	}
 	for d.ctx.Err() == nil && d.quiet() && !l.closed() {
@@ -145,9 +144,21 @@ func (d *dialLoop) suspend(l *link) bool {
 		case <-d.ctx.Done():
 		case <-l.done:
 		case <-d.wake:
+		case <-again.C:
+			bye()
 		}
 	}
 	return true
+}
+
+// farEndSuspends answers a goodbye, or the far end of a datagram link wouldn't know that
+// it came.
+func (l *link) farEndSuspends() {
+	l.leave()
+	l.closeWithin(decide.CloseGrace, "the far end suspended it")
+	if !l.enqueue(l.control, notice(flagClosing|flagSuspending), &l.queueFull, &l.node.counters.queueFull) {
+		l.close(l.closeReason(), nil)
+	}
 }
 
 // suspends reports whether a link that one of ps's packets may take does.
@@ -196,14 +207,24 @@ func (ps *peerState) hold(n *Node, b *[]byte) {
 	ps.mu.Lock()
 	defer ps.mu.Unlock()
 	now := n.now()
-	ps.dropLocked(n, func(q queuedFrame) bool {
-		return now-q.at > int64(n.opts.DialTimeout) || initiation(*b) && initiation(*q.b)
-	})
+	limit := n.waitLimit(ps)
+	ps.dropLocked(n, func(q queuedFrame) bool { return now-q.at > limit || initiation(*b) && initiation(*q.b) })
 	if len(ps.waiting) == maxWaiting {
 		oldest := ps.waiting[0]
 		ps.dropLocked(n, func(q queuedFrame) bool { return q == oldest })
 	}
 	ps.waiting = append(ps.waiting, queuedFrame{b: b, at: now})
+}
+
+// waitLimit is how long ps's packets wait: as long as the dial they wait for may take.
+func (n *Node) waitLimit(ps *peerState) int64 {
+	loops, limit := *n.loops.Load(), int64(n.opts.DialTimeout)
+	for _, h := range *ps.hops.Load() {
+		if d := loops[h]; d != nil {
+			limit = max(limit, d.dialTakes.Load())
+		}
+	}
+	return limit
 }
 
 func (ps *peerState) dropLocked(n *Node, which func(queuedFrame) bool) {
@@ -252,7 +273,8 @@ func (ps *peerState) release(n *Node, l *link) {
 	for _, h := range *ps.hops.Load() {
 		heard = max(heard, ps.heard(h))
 	}
-	ps.dropLocked(n, func(q queuedFrame) bool { return now-q.at > int64(n.opts.DialTimeout) })
+	limit := n.waitLimit(ps)
+	ps.dropLocked(n, func(q queuedFrame) bool { return now-q.at > limit })
 	ps.waiting = slices.DeleteFunc(ps.waiting, func(q queuedFrame) bool {
 		b := q.b
 		again := initiation(*b) && heard < q.at
@@ -296,6 +318,8 @@ func (n *Node) endSessions(d *dialLoop) {
 	}
 }
 
+const machineSlept = "the machine slept"
+
 // noticeSleep drops the links that may suspend once the machine has slept: the far end
 // has closed them, or a router on the way has forgotten them. The next packet dials.
 // What was queued on them is lost, as when a link breaks. A clock set forward does the
@@ -316,7 +340,7 @@ func (n *Node) noticeSleep() {
 			continue
 		}
 		l.leave()
-		n.spawn(func() { l.close("the machine slept", nil) })
+		n.spawn(func() { l.close(machineSlept, nil) })
 	}
 }
 
@@ -342,7 +366,7 @@ func (n *Node) Rest(rests bool) <-chan struct{} {
 	n.rested = rested
 	if n.rests.Swap(rests) != rests && rests {
 		for _, d := range *n.loops.Load() {
-			d.kept.Store(int64(keptResting))
+			d.kept.Store(int64(decide.KeptResting))
 		}
 	}
 	if !rests || n.ctx.Err() != nil {
@@ -362,7 +386,7 @@ func (n *Node) checkRested() {
 	}
 	online := n.network.Load().online // without a network there is nothing to wait for
 	for _, d := range *n.loops.Load() {
-		if online && d.suspends && !d.suspended.Load() {
+		if online && d.suspends && !d.waits.Load() {
 			return
 		}
 	}

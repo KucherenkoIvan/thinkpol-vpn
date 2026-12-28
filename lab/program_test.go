@@ -57,7 +57,7 @@ func addPlugin(t *testing.T, n *lab.Node, binary string) (transport string) {
 func (j *joinSpace) carry(device int, transport string, port uint16) netip.AddrPort {
 	server, dials := &j.recipients[0].Section, &j.recipients[device].Section
 	at := netip.AddrPortFrom(dials.Links[0].Endpoints[0].Address.Addr(), port)
-	credential := []byte("a credential of the space's")
+	credential := []byte("the space's credential, 32 bytes")
 	dials.Links[0].Endpoints = []netmap.Endpoint{{Transport: transport, Address: at, Credential: credential}}
 	server.Node.Listeners = append(server.Node.Listeners, netmap.Listener{Transport: transport, Address: at})
 	for i, in := range server.Inbound {
@@ -208,6 +208,58 @@ func TestContainerTransportPlugin(t *testing.T) {
 	if running := programProcesses(t, devA); len(running) > 0 {
 		t.Errorf("the removed plugin runs: %v", running)
 	}
+}
+
+// TestContainerPluginRefusesToSuspend: device-a suspends what is idle, and its link to
+// server-1, a real container, is a plugin's. While the plugin refuses, the link outlives the
+// time a quiet one is kept; once it agrees the link is suspended, the plugins of both ends
+// hear so, and the next packet opens another.
+func TestContainerPluginRefusesToSuspend(t *testing.T) {
+	l := containerLab(t, lab.Upstream().WithConfined(lab.Server1).Only(lab.Router, lab.DeviceA, lab.Server1, lab.Camouflage))
+	router, server, dev := l.Node(lab.Router), l.Node(lab.Server1), l.Node(lab.DeviceA)
+	space := newM0SpaceOn(t, router, server, lab.NetRelay)
+	space.spec = "/src/lab/maps/reality.yaml"
+	space.env = append(space.env, "CAMOUFLAGE_IPV4="+lab.StartCamouflage(t, l)[0].Addr().String())
+	plan := newJoinSpace(t, space, "server-1", "device-a")
+	plan.carry(1, "refuses", 7000)
+	blockAll(&plan.recipients[1].Section)
+	envelope := plan.build(t)
+	space.install(t, server, "server-1", envelope)
+	space.install(t, dev, "device-a", envelope)
+	configure(t, server, containerIsolation)
+	configure(t, dev, `{"suspend_idle_links": true}`)
+	for _, n := range []*lab.Node{server, dev} {
+		addPlugin(t, n, "labplugin")
+	}
+	far := startUp(t, server)
+	waitLog(t, far, workerApplied(plan.version()))
+	near := startUp(t, dev)
+	s4, _ := space.overlay(1)
+	waitStatusFor(t, dev, 90*time.Second, nil, tunnelRunning, mapApplied(plan.version()), linkUp)
+	tell := func(signal string) {
+		t.Helper()
+		running := programProcesses(t, dev)
+		if len(running) != 1 {
+			t.Fatalf("the plugin's processes: %q", running)
+		}
+		dev.MustExec(t, "kill", signal, strings.Fields(running[0])[1])
+	}
+	tell("-USR1")
+	waitLog(t, near, "refuses: true")
+	ping(t, dev, s4)
+	before := waitStatus(t, dev, linkUp).DataPlane.Neighbors[0]
+
+	time.Sleep(quietFor + 20*time.Second) //nolint:forbidigo // that nothing happens is what is judged
+	st := waitStatus(t, dev, linkUp, health("ok"))
+	if after := st.DataPlane.Neighbors[0]; !after.UpSince.Equal(before.UpSince) || strings.Contains(near.Output()+far.Output(), "suspended, dialed") {
+		t.Fatalf("refused, and the link up since %v is one since %v", before.UpSince, after.UpSince)
+	}
+	tell("-USR2")
+	waitStatus(t, dev, suspended(1), health("ok"))
+	waitLog(t, near, "suspended, dialed: true")
+	waitLog(t, far, "suspended, dialed: false")
+	ping(t, dev, s4)
+	waitStatus(t, dev, linkUp, health("ok"))
 }
 
 // TestBadTransportProgramsHurtOnlyThemselves runs programs that crash, freeze, grow,
