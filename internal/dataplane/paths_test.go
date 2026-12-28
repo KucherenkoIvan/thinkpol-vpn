@@ -2,7 +2,6 @@ package dataplane_test
 
 import (
 	"bytes"
-	"maps"
 	"net/netip"
 	"slices"
 	"strings"
@@ -38,23 +37,34 @@ func TestTheMapSaysWhoPicksTheFastestPath(t *testing.T) {
 	}
 }
 
-func TestLinksToWhatSleepsSuspend(t *testing.T) {
-	reg, err := transport.NewRegistry(udp.New(udp.Options{}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	eps := []netmap.Endpoint{{Transport: "udp", Address: netip.MustParseAddrPort("192.0.2.1:4500"), Credential: bytes.Repeat([]byte{7}, udp.MinSecretSize)}}
-	c := dataplane.PathConfigFrom(netmap.Section{
-		Node:  netmap.NodeSettings{ID: nid(1)},
-		Links: []netmap.Link{{Peer: nid(2), Endpoints: eps}, {Peer: nid(3), Endpoints: eps}, {Peer: nid(4), Endpoints: eps}},
-		Peers: []netmap.Peer{{ID: nid(2)}, {ID: nid(3), Sleeps: true}},
-	}, reg, false)
-	got := map[path.NodeID]bool{}
-	for _, l := range c.Table.Links {
-		got[l.Node] = l.Suspends
-	}
-	if want := map[path.NodeID]bool{pid(2): false, pid(3): true, pid(4): false}; !maps.Equal(got, want) {
-		t.Errorf("suspending: %v, want %v", got, want)
+// What the map says of a link goes ahead of what its ends do, but never between two nodes
+// that others get through.
+func TestWhichLinksSuspend(t *testing.T) {
+	yes, no := new(true), new(false)
+	for name, tc := range map[string]struct {
+		link                    *bool
+		idle, sleeps, closedOff bool
+		on                      netmap.Switches
+		want                    bool
+	}{
+		"nobody says so":                           {want: false},
+		"the node does":                            {idle: true, want: true},
+		"the far end sleeps":                       {sleeps: true, want: true},
+		"a node with ingress does":                 {idle: true, on: netmap.Switches{Ingress: true}, want: false},
+		"a relay does":                             {idle: true, on: netmap.Switches{Relay: true}, want: false},
+		"an exit node does":                        {idle: true, on: netmap.Switches{Egress: true}, want: false},
+		"one that runs closed off does":            {idle: true, closedOff: true, want: false},
+		"the link does, the node doesn't":          {link: yes, want: true},
+		"the node does, the link doesn't":          {link: no, idle: true, want: false},
+		"a link on demand doesn't":                 {link: no, sleeps: true, want: false},
+		"a link between two servers does":          {link: yes, closedOff: true, want: false},
+		"a link between two homes with ingress":    {link: yes, on: netmap.Switches{Ingress: true}, want: false},
+		"a link of a home with ingress to a phone": {link: yes, sleeps: true, on: netmap.Switches{Ingress: true}, want: true},
+	} {
+		s := netmap.Section{Node: netmap.NodeSettings{ID: nid(1), Switches: tc.on}, Peers: []netmap.Peer{{ID: nid(2), Sleeps: tc.sleeps}, {ID: nid(3), Sleeps: !tc.sleeps}}}
+		if got := dataplane.Suspends(s, netmap.Link{Peer: nid(2), Suspend: tc.link}, tc.idle, tc.closedOff); got != tc.want {
+			t.Errorf("%s: suspends %v", name, got)
+		}
 	}
 }
 

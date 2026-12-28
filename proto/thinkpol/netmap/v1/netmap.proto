@@ -326,6 +326,10 @@ message Link {
   bytes peer = 1;
   // Ways to reach the peer, in priority order.
   repeated Endpoint endpoints = 2;
+  // Whether the link is closed while nobody has anything to say. Absent: as the two
+  // nodes say (the peer's `sleeps`, this one's suspend_idle_links). True is ignored
+  // between two nodes that each run closed off or have ingress, relay or egress on.
+  optional bool suspend = 3;
 }
 
 message Endpoint {

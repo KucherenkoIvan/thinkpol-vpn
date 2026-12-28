@@ -341,6 +341,7 @@ func TestOnlyWhatNobodyDependsOnSuspendsItsLinks(t *testing.T) {
 		"closed off":   {func(a *node) { a.suspends, a.closedOff = true, true }, false},
 		"with ingress": {func(a *node) { a.suspends, a.section.Node.Ingress = true, true }, false},
 		"a relay":      {func(a *node) { a.suspends, a.section.Node.Relay = true, true }, false},
+		"by its map":   {func(a *node) { a.section.Links[0].Suspend = new(true) }, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {

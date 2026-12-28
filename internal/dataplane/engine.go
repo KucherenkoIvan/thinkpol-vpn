@@ -282,8 +282,8 @@ type OwnSettings struct {
 	Rules          rules.Local
 	Links          map[string]path.LinkOptions
 	RedialInterval time.Duration
-	// SuspendIdleLinks has every link suspend (path.Link.Suspends), but on a node that
-	// runs closed off, lets others in or relays.
+	// SuspendIdleLinks has every link suspend (path.Link.Suspends) of which the map says
+	// nothing, but on a node that others get through.
 	SuspendIdleLinks bool
 	// Picked is the node whose link's first endpoints are to be tried at once
 	// (path.Node.TryPreferred); zero is none.
@@ -388,8 +388,9 @@ func (e *Engine) apply(ctx context.Context, s netmap.Section, mtu int) (Step, er
 func (e *Engine) configsOf(s netmap.Section, mtu int) (PathConfig, InboundConfig, OverlayConfig, error) {
 	pc := PathConfigFrom(s, e.cfg.Registry, e.cfg.EgressInterface)
 	for i := range pc.Table.Links {
-		l := &pc.Table.Links[i]
-		l.Suspends = l.Suspends || e.suspendIdle && !e.cfg.ClosedOff && !s.Node.Ingress && !s.Node.Relay
+		to := &pc.Table.Links[i]
+		at := slices.IndexFunc(s.Links, func(l netmap.Link) bool { return l.Peer == netmap.NodeID(to.Node) })
+		to.Suspends = suspends(s, s.Links[at], e.suspendIdle, e.cfg.ClosedOff)
 	}
 	in, b := AcceptedInbound(s, e.cfg.Registry, e.cfg.Space)
 	b.budgetAndDropTooSmall(&pc, nil)

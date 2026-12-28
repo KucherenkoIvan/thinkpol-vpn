@@ -328,8 +328,8 @@
 // # Suspended links
 //
 // A link that suspends ([Link.Suspends]) is there only while there is something to say:
-// one to a machine that may sleep (a link on demand), or any link of a machine that has
-// it so. Its loop waits for traffic with a peer behind the neighbor, either way: a
+// one to a machine that may sleep (a link on demand), any link of a machine that has it
+// so, or one that the map says it of. Its loop waits for traffic with a peer behind the neighbor, either way: a
 // WireGuard message with a packet in it, or a handshake. Traffic with a peer counts for
 // the links to all its first hops, so the second entry node's stays warm too.
 //

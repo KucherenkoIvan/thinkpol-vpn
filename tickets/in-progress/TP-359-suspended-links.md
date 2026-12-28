@@ -25,8 +25,9 @@ After this, such a link is **suspended**: it says goodbye and closes, nobody loo
 - **The accepting end closes the connection** when it gets the notice, as a site does; the dialing end waits for that a moment.
 - **Suspended isn't dead:** no failover, no redial, no health problem at either end. The status says `suspended`.
 - **Nothing runs while all links are suspended:** no ticker of `path`, no check, no dial. The monotonic clock stands still while a phone sleeps, so a link or a session may be older than it looks: on waking, what is too old is dropped. A machine that slept with a link open dials anew at once, without waiting for a failure.
-- **A node that runs closed off, lets others in or relays never suspends its links.**
-- `suspend_idle_links` in `config.json`, which the space's defaults can preset: off by default on computers, on in Android's composition. The owner is asked whether it starts off.
+- **A node that runs closed off or has ingress, relay or egress on never suspends its links by itself.**
+- **An option per link, set by the admin in the map** (owner, 2026-12-28: "computers may suspend their links too. whether a given link could be suspended should be an option per link."): `suspend: true` or `false` in the spec's `links`, and `Link.suspend` in the map. It goes ahead of the node's setting and of links on demand; left out, those decide. A link between two nodes that each run closed off or have ingress, relay or egress on never suspends: the builder refuses it, and a node ignores it.
+- `suspend_idle_links` in `config.json`, which the space's defaults can preset: off by default on computers, on in Android's composition.
 
 ## Won't handle
 - **A machine whose links are suspended can't be reached** until it sends something. It learns of a new map then, too.

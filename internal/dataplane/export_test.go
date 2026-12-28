@@ -13,6 +13,8 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
+var Suspends = suspends
+
 // PutPeerOnDeviceForTest makes later Applies put peer on its own device,
 // as a chain's exit is.
 func PutPeerOnDeviceForTest(e *Engine, peer netmap.NodeID, device string) {

@@ -1885,7 +1885,11 @@ type Link struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Peer  []byte                 `protobuf:"bytes,1,opt,name=peer,proto3" json:"peer,omitempty"`
 	// Ways to reach the peer, in priority order.
-	Endpoints     []*Endpoint `protobuf:"bytes,2,rep,name=endpoints,proto3" json:"endpoints,omitempty"`
+	Endpoints []*Endpoint `protobuf:"bytes,2,rep,name=endpoints,proto3" json:"endpoints,omitempty"`
+	// Whether the link is closed while nobody has anything to say. Absent: as the two
+	// nodes say (the peer's `sleeps`, this one's suspend_idle_links). True is ignored
+	// between two nodes that each run closed off or have ingress, relay or egress on.
+	Suspend       *bool `protobuf:"varint,3,opt,name=suspend,proto3,oneof" json:"suspend,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1932,6 +1936,13 @@ func (x *Link) GetEndpoints() []*Endpoint {
 		return x.Endpoints
 	}
 	return nil
+}
+
+func (x *Link) GetSuspend() bool {
+	if x != nil && x.Suspend != nil {
+		return *x.Suspend
+	}
+	return false
 }
 
 type Endpoint struct {
@@ -2759,10 +2770,13 @@ const file_thinkpol_netmap_v1_netmap_proto_rawDesc = "" +
 	"\aFastest\"\b\n" +
 	"\x06Sleeps\"#\n" +
 	"\x04Path\x12\x1b\n" +
-	"\tfirst_hop\x18\x01 \x01(\fR\bfirstHop\"V\n" +
+	"\tfirst_hop\x18\x01 \x01(\fR\bfirstHop\"\x81\x01\n" +
 	"\x04Link\x12\x12\n" +
 	"\x04peer\x18\x01 \x01(\fR\x04peer\x12:\n" +
-	"\tendpoints\x18\x02 \x03(\v2\x1c.thinkpol.netmap.v1.EndpointR\tendpoints\"\xcc\x02\n" +
+	"\tendpoints\x18\x02 \x03(\v2\x1c.thinkpol.netmap.v1.EndpointR\tendpoints\x12\x1d\n" +
+	"\asuspend\x18\x03 \x01(\bH\x00R\asuspend\x88\x01\x01B\n" +
+	"\n" +
+	"\b_suspend\"\xcc\x02\n" +
 	"\bEndpoint\x12\x1c\n" +
 	"\ttransport\x18\x01 \x01(\tR\ttransport\x12\x18\n" +
 	"\aaddress\x18\x02 \x01(\tR\aaddress\x12\x1e\n" +
@@ -2949,6 +2963,7 @@ func file_thinkpol_netmap_v1_netmap_proto_init() {
 	}
 	file_thinkpol_netmap_v1_netmap_proto_msgTypes[17].OneofWrappers = []any{}
 	file_thinkpol_netmap_v1_netmap_proto_msgTypes[18].OneofWrappers = []any{}
+	file_thinkpol_netmap_v1_netmap_proto_msgTypes[25].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
