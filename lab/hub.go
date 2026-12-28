@@ -22,7 +22,7 @@ const (
 	BinDir = "/opt/thinkpol/bin"
 	// SrcDir holds the checkout, which is at its own path too.
 	SrcDir = "/src"
-	// RealTimersDir has a thinkpol with WireGuard's real timers.
+	// RealTimersDir has a thinkpol with WireGuard's real timers and the real quiet time.
 	RealTimersDir = BinDir + "/real"
 )
 
