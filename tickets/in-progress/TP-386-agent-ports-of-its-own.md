@@ -40,3 +40,11 @@ The agent's `logic-imports-adapter`, `port-bound-outside-root` and `logic-reache
 - 2026-12-27 plugins, the crash trace and the two ports with the supervisor's types added, the owner's yes
 - 2026-12-27 rewritten to the plan the owner approved (go-kernel's layout for the agent, step by step)
 - 2026-12-28 backlog → in-progress — owner: agent-tp-386, branch: tp-386-agent-ports
+- 2026-12-28 built. What the ticket left open:
+  - `agent.go` binds every port, as the composition root of `internal/agent`. Its neighbors still name an adapter's type where they hold one (`Platform`, a server's worker, the status), which the check allows a composition root. `diag` needs no exception for the same reason.
+  - What differed by `runtime.GOOS` are two capabilities of the platform: whether the kill switch and the routes know a link's socket by its mark, and whether a p2p link's address needs a route of its own first.
+  - The rules for p2p links and for what counts as the local network are `domain`'s now. `archcheck` already refuses a host package in `domain` and `application`, so lint got no new rule.
+  - `internal/dataplane/rules` is named in DESIGN.md as domain, but thinkpol-admin can't import it: it is internal. It imports `netmap` and `lists`.
+  - Status and diagnose stay beside the local API until TP-405: as a query they would be longer, since the status holds the engine's own.
+  - On the way a change of mode opened the kill switch for a moment, with the old engine still set: `TestAConnectedDeviceChangesItsMode` found it before any merge. The local network is laid out again only while the connection runs, as before.
+  - The code isn't shorter: three packages say in their own types what one file passed along.

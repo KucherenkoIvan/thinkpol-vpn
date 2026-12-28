@@ -34,3 +34,19 @@ func TestAWorkerMayDialWhoHelpsItsP2PLinks(t *testing.T) {
 		t.Errorf("with one: %+v, want %+v", got, want)
 	}
 }
+
+type oneWorker struct {
+	Supervisor
+	supervisor.WorkerInfo
+}
+
+func (o oneWorker) Workers() []supervisor.WorkerInfo     { return []supervisor.WorkerInfo{o.WorkerInfo} }
+func (oneWorker) Report(netmap.SpaceID) ([]byte, error) { return nil, nil }
+
+// The error's text may quote the map.
+func TestTheStatusSaysWhyAWorkerEndedByItsCode(t *testing.T) {
+	got := Reporter{Of: oneWorker{WorkerInfo: supervisor.WorkerInfo{LastExit: "start: no such file", LastExitReason: supervisor.ExitSpawnFailed}}}.Workers()
+	if len(got) != 1 || got[0].LastExit != string(supervisor.ExitSpawnFailed) {
+		t.Errorf("workers %+v", got)
+	}
+}
