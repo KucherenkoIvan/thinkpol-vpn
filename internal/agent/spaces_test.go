@@ -385,3 +385,35 @@ func TestASpaceThatDoesntRead(t *testing.T) {
 		}
 	})
 }
+
+// Its node would be gone before the start that refuses the files.
+func TestASwitchToASpaceThatNoLongerReads(t *testing.T) {
+	inJoinBubble(t, func(t *testing.T, home *joinSpace, m *joinMachine) {
+		ctx := t.Context()
+		office := newJoinSpace(t)
+		if _, err := m.member(home).Joins.Join(ctx, link(office)); err != nil {
+			t.Fatal(err)
+		}
+		m.goesOn()
+		m.near(office)
+		m.start()
+		n := m.approved(office)
+		if err := os.WriteFile(m.data(folder.SpacesDir, home.id.String(), folder.MapFileName), []byte("broken"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := n.Spaces.Activate(ctx, home.id); !errors.Is(err, domain.ErrSpaceUnreadable) {
+			t.Errorf("the switch: %v", err)
+		}
+		if o := others(n.Status()); !isOnly(o, home) || !o[0].Unreadable {
+			t.Errorf("the others: %+v", o)
+		}
+		if err := n.Spaces.Leave(ctx, home.id); err != nil {
+			t.Errorf("the node runs no more: %v", err)
+		}
+		select {
+		case err := <-m.done:
+			t.Errorf("the node ended: %v", err)
+		default:
+		}
+	})
+}

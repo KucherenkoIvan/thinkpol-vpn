@@ -2,6 +2,7 @@ package usecases
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"sync"
 
@@ -68,7 +69,15 @@ func (c *SpaceCommands) Activate(ctx context.Context, id netmap.SpaceID) error {
 	case s.Unreadable:
 		return domain.ErrSpaceUnreadable
 	}
-	return c.Restart(ctx, func() error { return c.Files.Activate(id) })
+	err := c.Restart(ctx, func() error { return c.Files.Activate(id) })
+	if errors.Is(err, domain.ErrSpaceUnreadable) {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if s := c.others.Find(id); s != nil {
+			*s = domain.Space{ID: id, Unreadable: true}
+		}
+	}
+	return err
 }
 
 // Leave takes the machine out of a space. Nothing stops for another
