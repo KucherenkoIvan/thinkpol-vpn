@@ -35,7 +35,10 @@ type ipStack struct {
 
 func newStack(out func(packet []byte)) (*ipStack, error) {
 	n := &ipStack{out: out, ep: channel.New(256, MTU, ""), s: stack.New(stack.Options{
-		NetworkProtocols:   []stack.NetworkProtocolFactory{ipv4.NewProtocol, ipv6.NewProtocol},
+		NetworkProtocols: []stack.NetworkProtocolFactory{ // loopback addresses are the tests': the TUN's reader keeps them out
+			ipv4.NewProtocolWithOptions(ipv4.Options{AllowExternalLoopbackTraffic: true}),
+			ipv6.NewProtocolWithOptions(ipv6.Options{AllowExternalLoopbackTraffic: true}),
+		},
 		TransportProtocols: []stack.TransportProtocolFactory{tcp.NewProtocol, udp.NewProtocol},
 	})}
 	n.ep.AddNotify(n)
@@ -100,6 +103,11 @@ func full(a netip.AddrPort) (tcpip.FullAddress, tcpip.NetworkProtocolNumber) {
 		proto = ipv6.ProtocolNumber
 	}
 	return tcpip.FullAddress{NIC: nic, Addr: tcpip.AddrFromSlice(a.Addr().AsSlice()), Port: a.Port()}, proto
+}
+
+func addrPort(a tcpip.Address, port uint16) netip.AddrPort {
+	addr, _ := netip.AddrFromSlice(a.AsSlice())
+	return netip.AddrPortFrom(addr, port)
 }
 
 var errNoAddress = errors.New("the node has no address to ask from")

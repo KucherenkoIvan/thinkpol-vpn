@@ -98,6 +98,13 @@ func (p *Phone) SetNetwork(n Network) {
 	}
 }
 
+// Moved ends what goes direct by the network before.
+func (p *Phone) Moved() {
+	if d := p.vpnNow(); d != nil {
+		d.direct.endAll()
+	}
+}
+
 func (p *Phone) now() Network {
 	p.mu.Lock()
 	defer p.mu.Unlock()

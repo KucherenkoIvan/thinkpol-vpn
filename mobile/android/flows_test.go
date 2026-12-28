@@ -26,12 +26,15 @@ func TestAnAppOutsideTheVPNSendsNothingIntoIt(t *testing.T) {
 	d := openTUN(t, p)
 	h.asked, h.covered = func(netip.AddrPort) {}, map[uint16]bool{40000: true}
 	phone := newFakeTUN(t)
-	d.swap(phone, &flows{covers: h.Covers})
+	made := madeOf(t, phone, "198.51.100.0/24")
+	made.flows = &flows{covers: h.Covers}
+	d.swap(made)
 	got := reads(t, d)
 	ping, fragment := datagram("100.64.0.7:40000", "192.0.2.1:9"), datagram("100.64.0.7:40000", "192.0.2.1:9")
 	ping[9], fragment[7] = 1, 1
 	for _, dropped := range [][]byte{
 		datagram("100.64.0.7:40001", "192.0.2.1:9"), segment("100.64.0.7:40001", "192.0.2.1:9", syn), segment("[fd00::7]:40001", "[2001:db8::1]:9", syn),
+		datagram("100.64.0.7:40001", "198.51.100.1:9"), segment("100.64.0.7:40001", "198.51.100.1:9", syn),
 		datagram("100.64.0.7:40001", "192.0.0.8:53"), ping, fragment, {0x45},
 	} {
 		if _, err := phone.phone.Write(dropped); err != nil {
@@ -47,6 +50,9 @@ func TestAnAppOutsideTheVPNSendsNothingIntoIt(t *testing.T) {
 		if read := next(t, got); string(read) != string(passed) {
 			t.Fatalf("read % x, want % x", read, passed)
 		}
+	}
+	if n := made.direct.stack.s.Stats().IP.PacketsReceived.Value(); n != 0 || len(made.direct.sockets) != 0 {
+		t.Errorf("%d packets and %d sockets went direct", n, len(made.direct.sockets))
 	}
 	if n := p.stack.s.Stats().IP.PacketsReceived.Value(); n != 0 {
 		t.Errorf("%d packets came to the node's own stack", n)

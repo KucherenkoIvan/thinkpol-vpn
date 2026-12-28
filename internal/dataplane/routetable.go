@@ -41,6 +41,8 @@ type RouteTableWant struct {
 	Nodes []netip.Addr
 	// ListArrived: only the content of a list the rules use has changed since the last one.
 	ListArrived bool
+	// Interim: Direct has shrunk, and the rest of the change follows at once.
+	Interim bool
 	// Apps are rules.Local's.
 	Apps []string
 }
@@ -122,10 +124,7 @@ func bypassOf(endpoints []DialedEndpoint) []netip.Addr {
 // leaves in the clear meanwhile. A nil table leaves the OS routing alone.
 type osRoutes struct {
 	table RouteTable
-	// carried is EngineConfig.CarryDirect: the router drops nothing for being direct, so
-	// the OS gets the final set alone.
-	carried bool
-	want    *RouteTableWant
+	want  *RouteTableWant
 	// mu is the engine's, let go while the table changes.
 	mu   *sync.Mutex
 	warn func(msg string, err error)
@@ -154,7 +153,7 @@ func (o *osRoutes) around(ctx context.Context, direct *lists.Set, change func() 
 // drops what it calls direct): fail closed. What is still wrong is returned,
 // for grow.
 func (o *osRoutes) shrink(ctx context.Context, direct *lists.Set) error {
-	if o.table == nil || o.want == nil || o.carried {
+	if o.table == nil || o.want == nil {
 		return nil
 	}
 	old := o.want.Direct
@@ -162,7 +161,7 @@ func (o *osRoutes) shrink(ctx context.Context, direct *lists.Set) error {
 		return nil
 	}
 	w := *o.want
-	w.Direct = old.Intersect(direct)
+	w.Direct, w.Interim = old.Intersect(direct), true
 	err := o.enforce(ctx, w)
 	if err == nil {
 		o.want = &w

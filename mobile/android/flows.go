@@ -77,12 +77,12 @@ func flowOf(p []byte) (f flow, flags byte, ok bool) {
 	if !ok {
 		return flow{}, 0, false
 	}
-	head, protocol := 40, p[6]
+	head, protocol := ipHead(p), p[6]
 	if dst.Is4() {
-		head, protocol = int(p[0]&15)*4, p[9]
-		if binary.BigEndian.Uint16(p[6:])&0x3fff != 0 {
-			return flow{}, 0, false // a fragment
+		if fragment(p) {
+			return flow{}, 0, false
 		}
+		protocol = p[9]
 	}
 	if protocol != tcpProtocol && protocol != udpProtocol || len(p) < head+4 {
 		return flow{}, 0, false
@@ -93,3 +93,14 @@ func flowOf(p []byte) (f flow, flags byte, ok bool) {
 	at := func(i int) uint16 { return binary.BigEndian.Uint16(p[head+i:]) }
 	return flow{protocol, netip.AddrPortFrom(src, at(0)), netip.AddrPortFrom(dst, at(2))}, flags, true
 }
+
+// ipHead is where the IP header ends.
+func ipHead(p []byte) int {
+	if p[0]>>4 == 4 {
+		return int(p[0]&15) * 4
+	}
+	return 40
+}
+
+// fragment is whether an IPv4 packet is one.
+func fragment(p []byte) bool { return binary.BigEndian.Uint16(p[6:])&0x3fff != 0 }

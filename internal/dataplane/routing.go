@@ -204,19 +204,15 @@ func (e *Engine) geoip(blobs []netmap.BlobRef, standIns map[[32]byte]bool) func(
 }
 
 // In route-table mode direct destinations never enter the TUN; one that does
-// anyway is dropped and counted rather than sent through an exit, but with
-// EngineConfig.CarryDirect. A chain's without an egress is blocked.
+// anyway is dropped and counted rather than sent through an exit. A chain's
+// without an egress is blocked.
 func (e *Engine) ruleRoutes(egresses map[string]*router.Egress) []router.Route {
 	if e.ruleTable == nil {
 		return nil
 	}
 	routes := e.ruleTable.Routes()
-	carrier := e.directCarrier()
 	out := make([]router.Route, 0, len(routes))
 	for _, r := range routes {
-		if r.Action.Kind == netmap.ActionDirect {
-			r.Action = carrier
-		}
 		rt := router.Route{Prefix: r.Prefix, Direct: r.Action.Kind == netmap.ActionDirect}
 		if exit, ok := e.chainExit[r.Action.Chain]; ok && r.Action.Kind == netmap.ActionChain {
 			rt.Egress = egresses[exitDevice(exit)]
@@ -224,19 +220,6 @@ func (e *Engine) ruleRoutes(egresses map[string]*router.Egress) []router.Route {
 		out = append(out, rt)
 	}
 	return out
-}
-
-// directCarrier is what the router does with a direct destination.
-func (e *Engine) directCarrier() netmap.Action {
-	t := e.ruleTable
-	switch {
-	case !e.cfg.CarryDirect:
-	case t.Default().Kind == netmap.ActionChain:
-		return t.Default()
-	case len(t.Chains()) > 0:
-		return netmap.Action{Kind: netmap.ActionChain, Chain: t.Chains()[0]}
-	}
-	return netmap.Direct
 }
 
 // SetRules enforces l at once, without waiting for a map. A preset the map
