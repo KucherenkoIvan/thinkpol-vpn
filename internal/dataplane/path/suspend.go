@@ -75,6 +75,7 @@ func (d *dialLoop) wanted() bool {
 		return d.ctx.Err() == nil
 	}
 	since := d.node.sinceStart()
+	d.tell(d.last)
 	for d.ctx.Err() == nil && d.quiet() {
 		d.suspended.Store(true)
 		d.node.checkRested()
@@ -93,6 +94,15 @@ func (d *dialLoop) wanted() bool {
 	return d.ctx.Err() == nil
 }
 
+// notDialed: the dial was given up, or waits for a network.
+func (d *dialLoop) notDialed() {
+	if d.last == Suspended {
+		d.tell(Suspended)
+	} else {
+		d.tell(Down)
+	}
+}
+
 func (d *dialLoop) dialFailed(err error) {
 	why := FailureUnreachable
 	switch {
@@ -101,11 +111,9 @@ func (d *dialLoop) dialFailed(err error) {
 	case errors.Is(err, errNotAnswered) || errors.Is(err, context.DeadlineExceeded):
 		why = FailureNoAnswer
 	}
-	d.failure.Store(&why)
 	d.down.Store(true)
-	if nb := d.node.lookupNeighbor(d.id); nb != nil {
-		nb.dialFailed(why)
-	}
+	d.last = Down
+	d.nb.dialFailed(d, why)
 	d.node.linksChanged()
 }
 
@@ -114,11 +122,12 @@ func (d *dialLoop) dialFailed(err error) {
 // traffic, then looks whether l is up: so either this sees the traffic, or the sender sees
 // that l is leaving and the packet waits.
 func (d *dialLoop) suspend(l *link) bool {
-	if !l.leaving.CompareAndSwap(false, true) {
+	if !l.leave() {
 		return true // noticeSleep closes it
 	}
 	if !d.quiet() {
 		l.leaving.Store(false)
+		l.nb.settle()
 		d.node.release(l)
 		return false
 	}
@@ -306,7 +315,7 @@ func (n *Node) noticeSleep() {
 		if d := loops[l.nb.id]; d == nil || !d.suspends || !l.up() {
 			continue
 		}
-		l.leaving.Store(true)
+		l.leave()
 		n.spawn(func() { l.close("the machine slept", nil) })
 	}
 }

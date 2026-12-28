@@ -171,7 +171,7 @@ func TestStatusDescribesLinks(t *testing.T) {
 		a.send(t, a.endpoint(t, "B"), "counted")
 		b.expect(t, "counted")
 		at, ok := f.neighbor("A", "R")
-		if !ok || !at.Up || !at.Dialed || len(at.Links) != 1 {
+		if !ok || at.State != path.Up || !at.Dialed || len(at.Links) != 1 {
 			t.Fatalf("A's view of R: %+v", at)
 		}
 		l := at.Links[0]
@@ -246,7 +246,7 @@ func TestProbeRepliesMustMatch(t *testing.T) {
 		}
 		rtt := func() (bool, time.Duration) {
 			s, _ := f.neighbor("A", "Z")
-			return s.Up, s.RTT
+			return s.State == path.Up, s.RTT
 		}
 
 		wrong := append([]byte(nil), probe[2:10]...)

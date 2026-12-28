@@ -23,6 +23,13 @@ service TransportService {
   // Its code means something in one case: UNAUTHENTICATED before a dialed link is open
   // says that the far end answered, and doesn't know the credential. A machine that joins
   // a space gives up after three of those in a row. Any other failure is tried again.
+  //
+  // A call can end though nothing is wrong. The machine that dialed may close a link once
+  // nobody has sent anything for a few minutes, on a phone at rest for some seconds, and the
+  // call for it ends on both machines. The next packet opens a new link: a new call, with
+  // the same credential, at any time and many times a day. The user's first packets wait for
+  // it, and are lost after a few seconds. So be quick to open a link, and keep nothing in it
+  // that the next one needs.
   rpc Link(stream LinkRequest) returns (stream LinkResponse);
 }
 
@@ -46,7 +53,8 @@ message DescribeResponse {
   IdleCheck idle_check = 5;
 }
 
-// Each wait is drawn at random between min and max: 5 seconds to 10 minutes.
+// Each wait is drawn at random between min and max: 5 seconds to 10 minutes. The checks
+// don't keep a link open that thinkpol closes because nobody sends anything (see Link).
 message IdleCheck {
   uint32 min_seconds = 1;
   uint32 max_seconds = 2;

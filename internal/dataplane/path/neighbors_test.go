@@ -63,7 +63,7 @@ func wantDownNoLinks(t *testing.T, f *fabric) {
 	switch {
 	case !ok:
 		t.Fatal("B, dialed with no link, isn't listed")
-	case s.Up || !s.Dialed || len(s.Links) != 0:
+	case s.State != path.Down || !s.Dialed || len(s.Links) != 0:
 		t.Fatalf("B = %+v, want dialed, down, no links", s)
 	}
 }
@@ -98,16 +98,16 @@ func TestNeighborsListAFailedDialAtOnce(t *testing.T) {
 	})
 }
 
-// A dial still waiting for an answer isn't listed until DialTimeout has
-// passed since it started; then it is, down; a link that comes up shows it up.
+// A first dial still waiting for an answer isn't down until DialTimeout has
+// passed since it started; a link that comes up shows it up.
 func TestNeighborsListAnUnansweredDialPastTheDialTimeout(t *testing.T) {
 	eachSemantics(t, func(t *testing.T, f *fabric) {
 		open := make(chan struct{})
 		a := dialB(f, unanswered{f: f, open: open})
 
 		pass(path.DefaultDialTimeout - step)
-		if s, ok := f.neighbor("A", "B"); ok {
-			t.Fatalf("B is listed before the dial timeout: %+v", s)
+		if s, _ := f.neighbor("A", "B"); s.State != path.Connecting {
+			t.Fatalf("before the dial timeout: %+v", s)
 		}
 		pass(step)
 		wantDownNoLinks(t, f)
@@ -155,7 +155,7 @@ func TestANeighborsUpSinceIsWhenItCameUp(t *testing.T) {
 		}
 		pass(3 * time.Second)
 		later, ok := f.neighbor("A", "B")
-		if !ok || !later.Up || !later.UpSince.Equal(first.UpSince) || later.UpFor < first.UpFor+3*time.Second {
+		if !ok || later.State != path.Up || !later.UpSince.Equal(first.UpSince) || later.UpFor < first.UpFor+3*time.Second {
 			t.Fatalf("3 s later: %+v, want up since %v", later, first.UpSince)
 		}
 	})

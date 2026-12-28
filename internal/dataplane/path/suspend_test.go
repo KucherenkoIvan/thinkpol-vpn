@@ -92,7 +92,7 @@ func (p *phone) count(lose func(from, to string, frame []byte) bool) {
 func (p *phone) suspended() bool {
 	for _, s := range servers {
 		for _, ends := range [][2]string{{"P", s}, {s, "P"}} {
-			if n, ok := p.neighbor(ends[0], ends[1]); !ok || n.Up || !n.Suspended {
+			if n, ok := p.neighbor(ends[0], ends[1]); !ok || n.State != path.Suspended {
 				return false
 			}
 		}
@@ -155,7 +155,7 @@ func TestALinkWithNothingToSayIsSuspended(t *testing.T) {
 				t.Fatalf("the first packets took %v", took)
 			}
 			p.until("both links are up", func() bool { return p.isUp("P", "S1") && p.isUp("P", "S2") })
-			if n, _ := p.neighbor("S1", "P"); n.Suspended {
+			if n, _ := p.neighbor("S1", "P"); n.State == path.Suspended {
 				t.Fatal("the far end calls a link that is up suspended")
 			}
 		}
@@ -213,7 +213,7 @@ func TestAWakingMachineSeesThatAServerIsDead(t *testing.T) {
 		p.p.send(t, p.toX, "hello")
 		pass(2 * path.DefaultDialTimeout)
 		for _, s := range servers {
-			if n, _ := p.neighbor("P", s); n.Up || n.Suspended {
+			if n, _ := p.neighbor("P", s); n.State != path.Down {
 				t.Errorf("%s: %+v, want it down", s, n)
 			}
 		}
@@ -434,7 +434,7 @@ func TestADialThroughTheTunnelComesAfterTheServers(t *testing.T) {
 			n.table.Links[i].Suspends = true
 		}
 		n.Update(n.table)
-		suspended := func() bool { s, _ := f.neighbor("A", "S"); return s.Suspended }
+		suspended := func() bool { s, _ := f.neighbor("A", "S"); return s.State == path.Suspended }
 		p.a.send(t, p.toB, "hello")
 		p.b.await(t, "hello")
 		f.until("the link is up", p.linked)

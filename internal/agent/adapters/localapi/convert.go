@@ -16,6 +16,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/rules"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
@@ -153,8 +154,8 @@ func dataPlaneProto(dp *dataplane.Status, listeners int, iface string) *localapi
 	}
 	for _, n := range dp.Neighbors {
 		np := &localapiv1.Neighbor{
-			NodeId: idString(netmap.NodeID(n.Node)), Up: n.Up, UpFor: duration(n.UpFor), UpSince: timestamp(n.UpSince), Rtt: duration(n.RTT), Dialed: n.Dialed,
-			Redials: n.Redials, Suspended: n.Suspended, DownSince: timestamp(n.DownSince), LastFailure: string(n.LastFailure),
+			NodeId: idString(netmap.NodeID(n.Node)), State: neighborState(n.State), UpFor: duration(n.UpFor), UpSince: timestamp(n.UpSince), Rtt: duration(n.RTT), Dialed: n.Dialed,
+			Redials: n.Redials, DownSince: timestamp(n.DownSince), LastFailure: string(n.LastFailure),
 		}
 		for _, l := range n.Links {
 			lp := &localapiv1.Link{
@@ -437,6 +438,22 @@ func healthProto(l agent.HealthLevel) localapiv1.HealthLevel {
 		return localapiv1.HealthLevel_HEALTH_LEVEL_DOWN
 	}
 	return localapiv1.HealthLevel_HEALTH_LEVEL_UNSPECIFIED
+}
+
+func neighborState(s path.State) localapiv1.NeighborState {
+	switch s {
+	case path.Down:
+		return localapiv1.NeighborState_NEIGHBOR_STATE_DOWN
+	case path.Up:
+		return localapiv1.NeighborState_NEIGHBOR_STATE_UP
+	case path.Connecting:
+		return localapiv1.NeighborState_NEIGHBOR_STATE_CONNECTING
+	case path.NeverUsed:
+		return localapiv1.NeighborState_NEIGHBOR_STATE_NEVER_USED
+	case path.Suspended:
+		return localapiv1.NeighborState_NEIGHBOR_STATE_SUSPENDED
+	}
+	return localapiv1.NeighborState_NEIGHBOR_STATE_UNSPECIFIED
 }
 
 func linkHealth(h transport.Health) localapiv1.LinkHealth {

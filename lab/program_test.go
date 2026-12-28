@@ -249,7 +249,7 @@ func TestBadTransportProgramsHurtOnlyThemselves(t *testing.T) {
 	}
 	goodUp := func(st nodeStatus) error {
 		if st.DataPlane != nil {
-			if n := link(st); n != nil && n.Up {
+			if n := link(st); n != nil && n.State == "up" {
 				return nil
 			}
 		}

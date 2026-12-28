@@ -192,17 +192,23 @@ func TestWhatIsAChangeOfALink(t *testing.T) {
 	}
 }
 
-func TestASuspendedLinkIsNotToldAsDown(t *testing.T) {
+func TestHowTheStatesOfALinkAreTold(t *testing.T) {
 	now := time.Now()
 	for _, tc := range []struct {
 		n    path.NeighborStatus
-		want telemetry.Link
+		want telemetry.Link // zero: none
 	}{
-		{path.NeighborStatus{Suspended: true, LastFailure: path.FailureClosed}, telemetry.Link{State: telemetry.Suspended, LastFailure: "closed"}},
+		{path.NeighborStatus{State: path.NeverUsed}, telemetry.Link{}},
+		{path.NeighborStatus{State: path.Suspended, LastFailure: path.FailureClosed}, telemetry.Link{State: telemetry.Suspended, LastFailure: "closed"}},
+		{path.NeighborStatus{State: path.Connecting}, telemetry.Link{}},
 		{path.NeighborStatus{DownSince: now, LastFailure: path.FailureNoAnswer}, telemetry.Link{State: telemetry.Down, Since: now, LastFailure: "no_answer"}},
-		{path.NeighborStatus{Up: true, UpSince: now, Links: []path.LinkStatus{{Transport: "a"}, {Transport: "udp", Active: true}}}, telemetry.Link{State: telemetry.Up, Since: now, Transport: "udp"}},
+		{path.NeighborStatus{State: path.Up, UpSince: now, Links: []path.LinkStatus{{Transport: "a"}, {Transport: "udp", Active: true}}}, telemetry.Link{State: telemetry.Up, Since: now, Transport: "udp"}},
 	} {
-		if got := linkTelemetry(tc.n, false); got != tc.want {
+		var want []telemetry.Link
+		if tc.want != (telemetry.Link{}) {
+			want = append(want, tc.want)
+		}
+		if got := linksTelemetry([]path.NeighborStatus{tc.n}, false); !slices.Equal(got, want) {
 			t.Errorf("%+v is told as %+v", tc.n, got)
 		}
 	}
@@ -330,7 +336,7 @@ func TestTheAppHearsOfAServersLinks(t *testing.T) {
 		b.stop()
 		bubble.Pass(10 * time.Second)
 		seen := server.report.status().DataPlane.Neighbors
-		if len(seen) != 1 || seen[0].Up || seen[0].DownSince.IsZero() {
+		if len(seen) != 1 || seen[0].State == path.Up || seen[0].DownSince.IsZero() {
 			t.Fatalf("the server says of the device that left: %+v", seen)
 		}
 		down := seen[0].DownSince

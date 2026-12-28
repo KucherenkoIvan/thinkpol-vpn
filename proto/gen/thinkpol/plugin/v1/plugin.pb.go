@@ -147,7 +147,8 @@ func (x *DescribeResponse) GetIdleCheck() *IdleCheck {
 	return nil
 }
 
-// Each wait is drawn at random between min and max: 5 seconds to 10 minutes.
+// Each wait is drawn at random between min and max: 5 seconds to 10 minutes. The checks
+// don't keep a link open that thinkpol closes because nobody sends anything (see Link).
 type IdleCheck struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	MinSeconds    uint32                 `protobuf:"varint,1,opt,name=min_seconds,json=minSeconds,proto3" json:"min_seconds,omitempty"`

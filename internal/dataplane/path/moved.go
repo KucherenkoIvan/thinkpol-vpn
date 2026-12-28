@@ -39,6 +39,7 @@ func (d *dialLoop) online() bool {
 		if on.online {
 			return true
 		}
+		d.notDialed()
 		select {
 		case <-d.ctx.Done():
 		case <-on.Done():

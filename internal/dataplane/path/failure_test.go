@@ -16,7 +16,7 @@ func (f *fabric) down(at, of string, want ...path.Failure) {
 	f.t.Helper()
 	f.until(at+" sees "+of+" down", func() bool { return !f.isUp(at, of) })
 	n, ok := f.neighbor(at, of)
-	if !ok || n.Suspended || n.DownSince.IsZero() || n.DownSince.After(time.Now()) {
+	if !ok || n.State == path.Suspended || n.DownSince.IsZero() || n.DownSince.After(time.Now()) {
 		f.t.Errorf("%s says of %s: %+v", at, of, n)
 	}
 	for _, w := range want {
@@ -55,7 +55,7 @@ func TestADialThatFailsSaysWhy(t *testing.T) {
 		f.cut("A", "B")
 		f.down("A", "B", path.FailureClosed, path.FailureUnreachable, path.FailureRefused)
 		pass(time.Minute)
-		if n, _ := f.neighbor("A", "B"); n.Up || n.LastFailure == "" || n.LastFailure == path.FailureClosed {
+		if n, _ := f.neighbor("A", "B"); n.State == path.Up || n.LastFailure == "" || n.LastFailure == path.FailureClosed {
 			t.Errorf("a minute of dials that failed: %+v", n)
 		}
 	})
@@ -103,7 +103,7 @@ func TestWhatIsNoFailure(t *testing.T) {
 			f.until("the traffic moved", func() bool { n, _ := f.neighbor("A", "B"); return n.Redials > 0 })
 			pass(time.Minute)
 			for _, ends := range [][2]string{{"A", "B"}, {"B", "A"}} {
-				if n, _ := f.neighbor(ends[0], ends[1]); !n.Up || len(n.Links) != 1 || n.LastFailure != "" || !n.DownSince.IsZero() {
+				if n, _ := f.neighbor(ends[0], ends[1]); n.State != path.Up || len(n.Links) != 1 || n.LastFailure != "" || !n.DownSince.IsZero() {
 					t.Errorf("%s says of %s: %+v", ends[0], ends[1], n)
 				}
 			}
@@ -120,7 +120,7 @@ func TestASuspendedLinkIsDownOnlyOnceADialFails(t *testing.T) {
 		p.silent(true)
 		p.p.send(t, p.toX, "wake")
 		p.until("a dial fails", func() bool { return !p.suspended() && !p.isUp("P", "S1") && !p.isUp("P", "S2") })
-		p.until("the link reads down", func() bool { n, _ := p.neighbor("P", "S1"); return !n.Suspended })
+		p.until("the link reads down", func() bool { n, _ := p.neighbor("P", "S1"); return n.State == path.Down })
 		if n, _ := p.neighbor("P", "S1"); n.LastFailure == "" || n.DownSince.Before(woken) {
 			t.Errorf("woken at %v: %+v", woken, n)
 		}

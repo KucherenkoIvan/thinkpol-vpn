@@ -262,7 +262,7 @@ func TestNeighborUpSinceReachesTheStatus(t *testing.T) {
 	since := time.Date(2026, 11, 19, 10, 0, 0, 123456789, time.UTC)
 	st := agent.Status{Connection: domain.ConnectionRunning, DataPlane: &dataplane.Status{
 		Neighbors: []path.NeighborStatus{
-			{Node: path.NodeID{1}, Up: true, UpFor: 3 * time.Second, UpSince: since},
+			{Node: path.NodeID{1}, State: path.Up, UpFor: 3 * time.Second, UpSince: since},
 			{Node: path.NodeID{2}},
 		},
 	}}
@@ -288,19 +288,21 @@ func TestNeighborUpSinceReachesTheStatus(t *testing.T) {
 	}
 }
 
-func TestASuspendedLinkIsNotShownAsDown(t *testing.T) {
-	out := statusProto(agent.Status{Connection: domain.ConnectionRunning, DataPlane: &dataplane.Status{
-		Neighbors: []path.NeighborStatus{{Node: path.NodeID{1}, Suspended: true}, {Node: path.NodeID{2}}},
-	}}, "")
-	if ns := out.GetDataPlane().GetNeighbors(); !ns[0].GetSuspended() || ns[1].GetSuspended() {
-		t.Errorf("neighbors %v", ns)
+func TestEachStateOfALinkIsShownAsItself(t *testing.T) {
+	states := []path.State{path.Down, path.Up, path.Connecting, path.NeverUsed, path.Suspended}
+	shown, said := map[localapiv1.NeighborState]bool{localapiv1.NeighborState_NEIGHBOR_STATE_UNSPECIFIED: true}, map[string]bool{}
+	for _, state := range states {
+		out := statusProto(agent.Status{Connection: domain.ConnectionRunning, DataPlane: &dataplane.Status{
+			Neighbors: []path.NeighborStatus{{State: state}},
+		}}, "")
+		var b strings.Builder
+		if err := WriteStatus(&b, out, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		shown[out.GetDataPlane().GetNeighbors()[0].GetState()], said[b.String()] = true, true
 	}
-	var b strings.Builder
-	if err := WriteStatus(&b, out, time.Now()); err != nil {
-		t.Fatal(err)
-	}
-	if got := b.String(); strings.Count(got, " suspended ") != 1 || strings.Count(got, " down ") != 1 {
-		t.Errorf("want one suspended and one down:\n%s", got)
+	if len(shown) != len(states)+1 || len(said) != len(states) {
+		t.Errorf("%d states are shown as %v, by %d texts", len(states), shown, len(said))
 	}
 }
 
@@ -345,7 +347,7 @@ func TestLinkDropsReachTheStatus(t *testing.T) {
 // no links a server's.
 func TestReachAndDataPlaneErrorReachTheStatus(t *testing.T) {
 	device := statusProto(agent.Status{Connection: domain.ConnectionRunning, DataPlane: &dataplane.Status{
-		Neighbors: []path.NeighborStatus{{Node: path.NodeID{1}}, {Node: path.NodeID{2}, Up: true}}}}, "")
+		Neighbors: []path.NeighborStatus{{Node: path.NodeID{1}}, {Node: path.NodeID{2}, State: path.Up}}}}, "")
 	if r := device.GetReach(); r.GetEntryNodesUp() != 1 || r.GetEntryNodes() != 2 {
 		t.Errorf("reach %v, want 1 of 2", r)
 	}
@@ -358,7 +360,7 @@ func TestReachAndDataPlaneErrorReachTheStatus(t *testing.T) {
 // A worker's report may hold any time; the status is still written.
 func TestATimeOutOfRangeDoesNotBreakTheJSON(t *testing.T) {
 	st := agent.Status{Isolation: supervisor.IsolationContainer, DataPlane: &dataplane.Status{
-		Neighbors: []path.NeighborStatus{{Up: true, UpSince: time.Date(20000, 1, 1, 0, 0, 0, 0, time.UTC), UpFor: -1 << 63}}}}
+		Neighbors: []path.NeighborStatus{{State: path.Up, UpSince: time.Date(20000, 1, 1, 0, 0, 0, 0, time.UTC), UpFor: -1 << 63}}}}
 	if err := WriteJSON(io.Discard, statusProto(st, "")); err != nil {
 		t.Error(err)
 	}
@@ -430,7 +432,7 @@ func TestTheStatusNamesWhatTheConfigDoesNotAllow(t *testing.T) {
 // diagnostics none.
 func TestRedialsHealthAndDiagReachTheStatus(t *testing.T) {
 	st := agent.Status{Connection: domain.ConnectionRunning, DataPlane: &dataplane.Status{
-		Neighbors: []path.NeighborStatus{{Node: path.NodeID{1}, Up: true, Dialed: true,
+		Neighbors: []path.NeighborStatus{{Node: path.NodeID{1}, State: path.Up, Dialed: true,
 			Redials: 3,
 			Links: []path.LinkStatus{
 				{Transport: "reality", Dialed: true, Active: true, Up: true, HealthPulled: true, RTT: 90 * time.Millisecond, MinRTT: 80 * time.Millisecond,

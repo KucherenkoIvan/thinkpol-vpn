@@ -531,8 +531,8 @@ func TestNothingIsLeftOfALinkStoppedMidMove(t *testing.T) {
 						want = 1
 					}
 					s, _ := f.neighbor("A", "B")
-					if s.Up != stop.up || len(s.Links) != want {
-						t.Errorf("a minute later up %v with %d links, want %v, %d", s.Up, len(s.Links), stop.up, want)
+					if (s.State == path.Up) != stop.up || len(s.Links) != want {
+						t.Errorf("a minute later up %v with %d links, want %v, %d", s.State == path.Up, len(s.Links), stop.up, want)
 					}
 				})
 			})
@@ -706,7 +706,7 @@ func TestTheRedialIntervalHoldsNothingElseBack(t *testing.T) {
 			t.Errorf("up again after %v, want within a second", took)
 		}
 		degraded.Store(true)
-		f.until("replaced", func() bool { s, _ := f.neighbor("A", "B"); return s.Redials == 1 && s.Up })
+		f.until("replaced", func() bool { s, _ := f.neighbor("A", "B"); return s.Redials == 1 && s.State == path.Up })
 	})
 }
 

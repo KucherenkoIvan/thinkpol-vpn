@@ -10,6 +10,7 @@ import (
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/bubble"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/memory"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
@@ -199,15 +200,15 @@ func TestADeviceRests(t *testing.T) {
 		rests := func() {
 			t.Helper()
 			st := b.node.Status()
-			if n := neighborsOf(st); len(n) != 1 || n[0].Up || !n[0].Suspended || st.Health().Level != HealthOK || st.Reach().Up != 1 {
+			if n := neighborsOf(st); len(n) != 1 || n[0].State != path.Suspended || st.Health().Level != HealthOK || st.Reach().Up != 1 {
 				t.Fatalf("neighbors %+v, health %+v, reach %+v", n, st.Health(), st.Reach())
 			}
 		}
 		rests()
-		if n := neighborsOf(a.status()); len(n) != 1 || !n[0].Suspended {
+		if n := neighborsOf(a.status()); len(n) != 1 || n[0].State != path.Suspended {
 			t.Fatalf("the far end sees %+v", n)
 		}
-		if err := b.node.Refresh(ctx); err != nil || !neighborsOf(b.node.Status())[0].Up {
+		if err := b.node.Refresh(ctx); err != nil || neighborsOf(b.node.Status())[0].State != path.Up {
 			t.Fatalf("a refresh doesn't wake the link: %v", err)
 		}
 		reaches()
@@ -222,7 +223,7 @@ func TestADeviceRests(t *testing.T) {
 		}
 		reaches()
 		bubble.Pass(time.Minute)
-		if n := neighborsOf(b.node.Status()); !n[0].Up {
+		if n := neighborsOf(b.node.Status()); n[0].State != path.Up {
 			t.Fatal("awake, the link was suspended within a minute")
 		}
 
@@ -230,10 +231,13 @@ func TestADeviceRests(t *testing.T) {
 		if err := b.node.Moved(ctx, true); err != nil {
 			t.Fatal(err)
 		}
-		soon(t, func() bool { n := neighborsOf(b.node.Status()); return n[0].Up && n[0].UpSince.After(since) })
+		soon(t, func() bool {
+			n := neighborsOf(b.node.Status())
+			return n[0].State == path.Up && n[0].UpSince.After(since)
+		})
 		if err := b.node.Moved(ctx, false); err != nil {
 			t.Fatal(err)
 		}
-		soon(t, func() bool { return !neighborsOf(b.node.Status())[0].Up })
+		soon(t, func() bool { return neighborsOf(b.node.Status())[0].State != path.Up })
 	})
 }
