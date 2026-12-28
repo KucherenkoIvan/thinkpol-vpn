@@ -321,6 +321,7 @@ func TestRealitySpacesShareAListener(t *testing.T) {
 	o := options([]string{envReality + "=1"})
 	o.Transports, o.TransportOptions = reg, tg.trusted(t)
 	o.CountersInterval = 200 * time.Millisecond
+	o.Log = slog.New(slog.NewTextHandler(io.MultiWriter(supervisor.Heard, os.Stdout), nil))
 	s, err := supervisor.New(o)
 	if err != nil {
 		t.Fatal(err)
@@ -360,6 +361,7 @@ func TestRealitySpacesShareAListener(t *testing.T) {
 	links := map[netmap.NodeID]transport.Link{}
 	for _, sp := range []sharedSpace{spA, spB} {
 		for _, d := range sp.Dialers {
+			o.Log.Warn("diag: test dials")
 			l, err := dial(public, d)
 			if err != nil {
 				_ = supervisor.Heard.Until(2*time.Second, func() error {
