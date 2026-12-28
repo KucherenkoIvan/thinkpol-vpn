@@ -236,9 +236,12 @@ func (v *Liveness) Nudge(now int64, siblings bool) bool {
 func (v *Liveness) Doubted() bool { return v.SuspectSince != 0 || v.closeAt != 0 }
 
 // Retire closes the link once its notice had CloseGrace to leave.
-func (v *Liveness) Retire(now int64, why string) {
+func (v *Liveness) Retire(now int64, why string) { v.CloseWithin(CloseGrace, now, why) }
+
+// CloseWithin closes the link d from now, if the far end doesn't before.
+func (v *Liveness) CloseWithin(d time.Duration, now int64, why string) {
 	if v.closeAt == 0 {
-		v.closeAt, v.CloseWhy = now+int64(CloseGrace), why
+		v.closeAt, v.CloseWhy = now+int64(d), why
 	}
 }
 

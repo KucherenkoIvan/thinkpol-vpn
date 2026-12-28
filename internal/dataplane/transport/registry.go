@@ -65,7 +65,8 @@ type SendMTULimiter interface {
 	MaxSendMTU() int
 }
 
-// SlowDialer is a Dialer whose dials may take longer than other transports' do.
+// SlowDialer is a Dialer that asks the far end through the tunnel, by the node's other
+// links, so its dials may take longer than other transports' do.
 type SlowDialer interface {
 	DialTimeout() time.Duration
 }
