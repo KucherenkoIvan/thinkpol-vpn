@@ -103,7 +103,8 @@ func test(ctx context.Context, args []string) (code int, err error) {
 		fmt.Printf("lab: %s\n", time.Since(start).Round(time.Second))
 	}()
 
-	flags := []string{"test", "-tags=lab", "-vet=off", fmt.Sprint("-count=", *count), fmt.Sprint("-timeout=", *timeout), fmt.Sprint("-v=", *verbose)}
+	// -w: some thirty test binaries link faster without debuggers' data.
+	flags := []string{"test", "-tags=lab", "-vet=off", "-ldflags=-w", fmt.Sprint("-count=", *count), fmt.Sprint("-timeout=", *timeout), fmt.Sprint("-v=", *verbose)}
 	env := append(os.Environ(), "GOOS=linux", "GOARCH="+hub.Arch, "CGO_ENABLED=0", "GOTMPDIR="+hub.WorkDir())
 	inHub := func(out io.Writer, match, skip string, parallel int, pkgs ...string) error {
 		cmd := command(ctx, root, append(append(flags, "-run="+match, "-skip="+skip, "-p=8", fmt.Sprint("-parallel=", parallel), "-exec="+self+" exec "+hub.Name), pkgs...)...)

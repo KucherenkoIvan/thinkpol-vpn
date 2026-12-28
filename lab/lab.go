@@ -46,6 +46,11 @@ func Start(t testing.TB, topo Topology) *Lab {
 			t.Error(err)
 		}
 	})
+	if os.Getenv(mountsEnv) != "" { // in the hub
+		if err := turn(); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if err := l.up(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -98,11 +103,6 @@ func (l *Lab) cgroup() string { return "/sys/fs/cgroup/lab/" + l.id }
 func (l *Lab) up(ctx context.Context) error {
 	if os.Getenv(HubEnv) == "" && os.Getenv(mountsEnv) == "" {
 		return errors.New("lab: this test runs through make lab-gotest or make lab-test")
-	}
-	if os.Getenv(HubEnv) == "" { // else this runs beside the hub
-		if err := turn(); err != nil {
-			return err
-		}
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()

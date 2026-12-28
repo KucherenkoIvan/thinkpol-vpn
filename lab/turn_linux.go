@@ -28,7 +28,7 @@ func turn() error {
 		if err != nil {
 			return err
 		}
-		if 100*(idleNow-idle) > 20*(allNow-all) {
+		if 100*(idleNow-idle) > 15*(allNow-all) {
 			return nil
 		}
 	}
