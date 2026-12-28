@@ -53,7 +53,7 @@ func TestWhatWasSavedIsLoaded(t *testing.T) {
 	if err := f.Save(s); err != nil {
 		t.Fatal(err)
 	}
-	m := LinkMemory{f, slog.New(slog.DiscardHandler)}
+	m := LinkMemory{f, s.Trust.SpaceID, slog.New(slog.DiscardHandler)}
 	if b := m.Load(); b != nil {
 		t.Errorf("a link memory of %q in no file", b)
 	}
@@ -89,7 +89,7 @@ func writePreferences(t *testing.T, f Folder, p *preferencesv1.Preferences) *Cho
 	if err != nil {
 		t.Fatal(err)
 	}
-	writeFile(t, filepath.Join(f.Data, PreferencesFile), data, 0o600)
+	writeFile(t, filepath.Join(f.space(), PreferencesFile), data, 0o600)
 	return storedChoices(t, f)
 }
 
@@ -168,11 +168,11 @@ func TestARewriteKeepsWhatANewerBinaryWrote(t *testing.T) {
 	f := newFolder(t)
 	newer := &preferencesv1.Preferences{SplitTunnel: preferencesv1.SplitTunnel(99).Enum()}
 	newer.ProtoReflect().SetUnknown(protowire.AppendString(protowire.AppendTag(nil, 1000, protowire.BytesType), "from later"))
-	if err := writePreferences(t, f, newer).Change(domain.Choices{ConnectOnBoot: new(true)}); err != nil {
+	if err := writePreferences(t, f, newer).Change(domain.Choices{Exit: new("nl")}); err != nil {
 		t.Fatal(err)
 	}
-	newer.ConnectOnBoot = proto.Bool(true)
-	if got := storedChoices(t, f).stored; !proto.Equal(got, newer) {
+	newer.Exit = new("nl")
+	if got := storedChoices(t, f).space.stored; !proto.Equal(got, newer) {
 		t.Errorf("stored %v, want %v", got, newer)
 	}
 }

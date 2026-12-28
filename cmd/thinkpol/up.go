@@ -59,7 +59,7 @@ func runUp(ctx context.Context, e env, args []string) error {
 	run := localapi.Run{Config: cfg, Logs: logs, Trace: trace, Version: resolveVersion()}
 	for {
 		if err := agent.PutInPlace(run.Config, logs.Logger); err != nil {
-			return err
+			return inputError{err}
 		}
 		if agent.OutsideSpace(run.Config) {
 			err = run.Newcomer(ctx, plat)

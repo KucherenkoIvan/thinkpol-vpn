@@ -111,7 +111,7 @@ func TestJoinRefusals(t *testing.T) {
 		"a transport that's listed": {domain.JoinRequest{Link: link, LAN: true, Name: "laptop"}, udp, nil},
 		"no config":                 {domain.JoinRequest{Link: link, Tunnel: true}, nil, nil},
 	} {
-		if j, err := (*domain.Joining)(nil).Join(tc.r, tc.transports, freshKeys()); !errors.Is(err, tc.want) || (j == nil) != (tc.want != nil) {
+		if j, err := (*domain.Joining)(nil).Join(tc.r, tc.transports, nil, freshKeys()); !errors.Is(err, tc.want) || (j == nil) != (tc.want != nil) {
 			t.Errorf("%s: %v, want %v", name, err, tc.want)
 		}
 	}
@@ -121,28 +121,28 @@ func TestJoinRefusals(t *testing.T) {
 // machine the server may know; another link is another machine's.
 func TestJoiningAgain(t *testing.T) {
 	r, keys := domain.JoinRequest{Link: joinLink(t, 1), LAN: true}, freshKeys()
-	first, err := (*domain.Joining)(nil).Join(r, nil, keys)
+	first, err := (*domain.Joining)(nil).Join(r, nil, nil, keys)
 	if err != nil {
 		t.Fatal(err)
 	}
 	first.Ask(linkUntil.Add(-time.Hour))
 	first.Answered(join.Kept)
 	r.Tunnel = true
-	if again, err := first.Join(r, nil, freshKeys()); err != nil || again != first {
+	if again, err := first.Join(r, nil, nil, freshKeys()); err != nil || again != first {
 		t.Errorf("under way, it isn't gone on with: %v", err)
 	}
 	for range 3 {
 		first.Dialed(true, linkUntil)
 	}
-	if again, err := first.Join(r, nil, freshKeys()); err != nil || again == first || again.Record() != (domain.JoinRecord{JoinRequest: r, JoinKeys: keys, Kept: true}) || again.Progress().State != domain.JoinConnecting {
+	if again, err := first.Join(r, nil, nil, freshKeys()); err != nil || again == first || again.Record() != (domain.JoinRecord{JoinRequest: r, JoinKeys: keys, Kept: true}) || again.Progress().State != domain.JoinConnecting {
 		t.Errorf("after its end: %v, %+v", err, again.Progress())
 	}
 	other := domain.JoinRequest{Link: joinLink(t, 2), LAN: true}
-	if j, err := first.Join(other, nil, freshKeys()); err != nil || j.Record().JoinKeys == keys || j.Record().Kept {
+	if j, err := first.Join(other, nil, nil, freshKeys()); err != nil || j.Record().JoinKeys == keys || j.Record().Kept {
 		t.Errorf("another link is asked by as the machine of the first: %v", err)
 	}
 	first.Joined()
-	if _, err := first.Join(other, nil, freshKeys()); !errors.Is(err, domain.ErrAlreadyInSpace) {
+	if _, err := first.Join(other, nil, nil, freshKeys()); !errors.Is(err, domain.ErrAlreadyInSpace) {
 		t.Errorf("joined: %v", err)
 	}
 }

@@ -115,6 +115,9 @@ func New(t *testing.T, st agent.Status) *Machine {
 	m.Spaces = &usecases.SpaceCommands{Member: member, Active: domain.Space{ID: trust.SpaceID, Active: true}, Files: on{m}, Restart: m.Device.Restart, LeaveActive: m.Device.Leave}
 	m.Spaces.Resume(m.others())
 	m.Join = &usecases.JoinCommands{Spaces: m.Spaces, Joins: on{m}, Log: log}
+	if err := m.Join.Resume(nil); err != nil {
+		t.Fatal(err)
+	}
 	return m
 }
 
@@ -244,15 +247,13 @@ func (m on) Start(_ context.Context, up func()) error {
 func (m on) Stop() { m.show(func(st *agent.Status) { st.DataPlane = nil }) }
 
 func (m on) Activate(id netmap.SpaceID) error {
-	m.Lock()
-	defer m.Unlock()
-	m.Next = id
+	m.show(func(st *agent.Status) { m.Next, st.Space = id, id })
 	return nil
 }
 
 func (m on) LeaveOther(id netmap.SpaceID) error {
 	m.show(func(st *agent.Status) {
-		st.Spaces = slices.DeleteFunc(st.Spaces, func(s domain.Space) bool { return s.ID == id })
+		st.Spaces = slices.DeleteFunc(slices.Clone(st.Spaces), func(s domain.Space) bool { return s.ID == id })
 	})
 	return nil
 }

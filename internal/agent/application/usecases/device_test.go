@@ -533,8 +533,8 @@ func TestAMachineThatCantLeaveStays(t *testing.T) {
 		t.Fatalf("connecting again: %v", err)
 	}
 	d.leaveErr = nil
-	if err := d.Leave(t.Context()); err != nil || !d.Conn.HasLeft() {
-		t.Errorf("%v, left %v", err, d.Conn.HasLeft())
+	if err := d.Leave(t.Context()); err != nil || !d.Conn.Restarts() {
+		t.Errorf("%v, left %v", err, d.Conn.Restarts())
 	}
 }
 

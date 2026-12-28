@@ -57,7 +57,7 @@ func TestTheDataPlaneFetchesAndKeepsBlobs(t *testing.T) {
 		dpA.Blobs, dpA.Worker = blobService(tn, seedStore{seeds}, dpA.Log, serverAnswers...), true
 		a.run(t, dpA)
 
-		cacheB := located(s.nodeDir(t, s.b, 1)).blobDir()
+		cacheB := located(s.nodeDir(t, s.b, 1)).listsOf(s.id)
 		b := newRunningNode()
 		dpB := b.dataPlane(t, reg, s.b, s.verified(t, 1))
 		dpB.Blobs = blobService(tn, folder.Cache{Dir: cacheB, Log: dpB.Log}, dpB.Log)
@@ -208,11 +208,11 @@ func TestADisconnectedDeviceKeepsItsLists(t *testing.T) {
 		_, reg := memoryRegistry(t)
 		startNode(t, reg, s.a, s.verified(t, 1))
 		b := startDevice(t, s, reg, true, deviceOpt{prepare: func(c *Config, _ *Platform) {
-			if err := (folder.Cache{Dir: c.blobDir(), Log: slog.New(slog.DiscardHandler)}).Save(ref, data); err != nil {
+			if err := (folder.Cache{Dir: c.listsOf(s.id), Log: slog.New(slog.DiscardHandler)}).Save(ref, data); err != nil {
 				t.Fatal(err)
 			}
 		}})
-		stored := filepath.Join(b.node.cfg.blobDir(), hex.EncodeToString(ref.SHA256[:]))
+		stored := filepath.Join(b.node.cfg.listsOf(s.id), hex.EncodeToString(ref.SHA256[:]))
 		b.tunnel(t, domain.ConnectionRunning)
 		soon(t, func() bool { return b.node.Status().DataPlane != nil })
 		if err := b.node.Disconnect(context.Background()); err != nil {
