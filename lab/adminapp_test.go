@@ -120,7 +120,9 @@ func letIn(t *testing.T, app *adminApp, machine *lab.Node, server string) {
 	id := app.do(t, map[string]string{"do": "add"})
 	app.do(t, map[string]string{"do": "rename", "on": id, "to": machine.Name})
 	app.do(t, map[string]string{"do": "pull", "layer": "network", "on": id, "to": server})
-	v := app.see(t, time.Minute, "a link", func(v adminView) bool { return v.named(machine.Name).InviteURL != "" })
+	v := app.see(t, time.Minute, "a link that the server knows", func(v adminView) bool {
+		return v.named(machine.Name).InviteURL != "" && v.UpToDate == v.Known && !v.Publishing
+	})
 	window := machine.Start(t, "thinkpol", "join", v.named(machine.Name).InviteURL)
 	code := shownCode(t, window)
 	app.see(t, 90*time.Second, "the join code "+code, func(v adminView) bool { return v.named(machine.Name).JoinCode == code })
