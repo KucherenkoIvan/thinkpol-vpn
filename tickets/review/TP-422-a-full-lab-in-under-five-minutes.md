@@ -37,3 +37,4 @@ Three full labs in a row pass in under five minutes each on a machine with twelv
 - 2026-12-28 two homes have four minutes to find each other, not two: about one first attempt in 25 is lost, and thinkpol makes the next a minute later and the one after that two minutes later. Why it is lost isn't known; the home relay test logs at debug level now. Downloads in the p2p tests no longer lose their end when the link stalls: socat waited half a second.
 - 2026-12-28 against TP-417's merge one name is gone, `TestDirectIsCarried`, which master removed itself (d69ba07c).
 - 2026-12-28 in-progress → review — branch: tp-422-lab-speed
+- 2026-12-28 with master merged once more a full lab passed on 8b8056cc, in 5m17s: the first run on new code compiles for about half a minute longer than the ones after it. The labs took as long as in the three runs under five minutes.
