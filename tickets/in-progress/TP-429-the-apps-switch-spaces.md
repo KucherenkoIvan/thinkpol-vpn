@@ -24,6 +24,8 @@ Owner, 2026-12-28.
 
 ## Won't handle
 - What goes on in a space that isn't active: nothing is known of it.
+- A switch that the CLI makes while the app is open: the app says "Not running" for the second that the service is away, as after any end that it didn't ask for.
+- On Windows, a window opened in the middle of a switch doesn't know of it, and says "Starting…" for that second.
 
 ## Done when
 On both systems a machine in two spaces goes from the one to the other and back, and joins a third by a link meanwhile.
