@@ -53,6 +53,7 @@ func TestOnlyANewerMapOfTheSpaceIsSaved(t *testing.T) {
 	other.b = s.b
 	forged := *s
 	forged.signing = other.signing
+	recovered := s.recovered(t, 1)
 	v2, v3, v4 := s.build(t, 2), s.build(t, 3), s.build(t, 4)
 	for name, tc := range map[string]struct {
 		inFile, offered []byte
@@ -70,6 +71,8 @@ func TestOnlyANewerMapOfTheSpaceIsSaved(t *testing.T) {
 		"another space's":                        {v2, other.build(t, 3), false},
 		"another signer's":                       {v2, forged.build(t, 3), false},
 		"from a release this one doesn't read":   {v2, s.buildNewerReader(t, 3, s.b), false},
+		"an older one of a recovered space":      {v2, recovered.build(t, 1), true},
+		"the old key's, after a recovery":        {recovered.build(t, 1), v4, false},
 		"no map":                                 {v2, []byte("no map"), false},
 		"empty":                                  {v2, nil, false},
 		"a newer one with something added to it": {v2, append(bytes.Clone(v3), 0), false},

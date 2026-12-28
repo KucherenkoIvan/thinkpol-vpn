@@ -66,7 +66,7 @@ func decodeNews(b []byte) (ServerNews, error) {
 func (s *Service) news() (news []byte, planned, waiting <-chan struct{}) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	n := ServerNews{MapVersion: s.maps.version}
+	n := ServerNews{MapVersion: s.plan.Map.Header().Version}
 	if s.plan.Waiting != nil {
 		n.Waiting, waiting = s.plan.Waiting()
 	}

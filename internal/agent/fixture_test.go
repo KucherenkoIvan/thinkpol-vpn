@@ -25,10 +25,12 @@ import (
 // testSpace is a two-node space: server a (ingress on) listens, device b
 // dials it, and each is the other's WireGuard peer.
 type testSpace struct {
-	signing  ed25519.PrivateKey
-	recovery ed25519.PublicKey
-	id       netmap.SpaceID
-	a, b     NodeKeys
+	signing     ed25519.PrivateKey
+	recovery    ed25519.PublicKey
+	recoveryKey ed25519.PrivateKey
+	record      []byte // the signing key's, nil for the first
+	id          netmap.SpaceID
+	a, b        NodeKeys
 	// listen is a's listener address on the memory network.
 	listen netip.AddrPort
 	secret []byte
@@ -60,7 +62,7 @@ func newTestSpace(t *testing.T) *testSpace {
 	if err != nil {
 		t.Fatal(err)
 	}
-	recovery, _, err := ed25519.GenerateKey(nil)
+	recovery, recoveryKey, err := ed25519.GenerateKey(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,11 +70,26 @@ func newTestSpace(t *testing.T) *testSpace {
 		return NodeKeys{ID: netmap.NodeID{0, 0, 0, 0, 0, 0, 0, n}, Map: netmap.GenerateNodeKey(), WireGuard: netmap.GenerateWireGuardKey()}
 	}
 	return &testSpace{
-		signing: signing, recovery: recovery, id: netmap.NewSpaceID(),
+		signing: signing, recovery: recovery, recoveryKey: recoveryKey, id: netmap.NewSpaceID(),
 		a: node(1), b: node(2),
 		listen: netip.MustParseAddrPort("192.0.2.1:4500"),
 		secret: []byte("a link secret of the test space"),
 	}
+}
+
+// recovered is the space once its recovery key named another signing key.
+func (s *testSpace) recovered(t *testing.T, epoch uint64) *testSpace {
+	t.Helper()
+	public, signing, err := ed25519.GenerateKey(nil)
+	next := *s
+	if err == nil {
+		next.signing = signing
+		next.record, err = netmap.SignRecovery(s.recoveryKey, netmap.Recovery{SpaceID: s.id, KeyEpoch: epoch, SigningKey: public})
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &next
 }
 
 func (s *testSpace) trust() netmap.Trust {
@@ -152,7 +169,7 @@ func (s *testSpace) buildBoth(t *testing.T, version uint64, edit func(a, b *netm
 	a, b := s.sections()
 	edit(&a, &b)
 	env, err := netmap.Build(s.signing, netmap.Contents{
-		SpaceID: s.id, Version: version, RecoveryKey: s.recovery, Blobs: s.blobs,
+		SpaceID: s.id, Version: version, RecoveryKey: s.recovery, Recovery: s.record, Blobs: s.blobs,
 		Recipients: []netmap.Recipient{{Key: s.a.Map.Public(), Section: a}, {Key: s.b.Map.Public(), Section: b}},
 	})
 	if err != nil {
@@ -241,7 +258,7 @@ func (s *testSpace) buildWithout(t *testing.T, version uint64, gone NodeKeys) []
 	}
 	stay.Peers, stay.Links, stay.Inbound = nil, nil, nil
 	env, err := netmap.Build(s.signing, netmap.Contents{
-		SpaceID: s.id, Version: version, RecoveryKey: s.recovery, Blobs: s.blobs,
+		SpaceID: s.id, Version: version, RecoveryKey: s.recovery, Recovery: s.record, Blobs: s.blobs,
 		Recipients: []netmap.Recipient{{Key: key.Public(), Section: stay}},
 	})
 	if err != nil {
