@@ -345,15 +345,20 @@ func TestAnotherCourierIsAskedWhereTheTunnelBringsNoAnswer(t *testing.T) {
 					return b.Answer(ctx, a.id, r)
 				})}
 				var la transport.Link
+				var took time.Duration
 				for start := time.Now(); la == nil && time.Since(start) < time.Minute; bubble.Pass(5 * time.Second) {
 					ctx, cancel := context.WithTimeout(context.Background(), a.DialTimeout())
 					la, _ = a.Dial(ctx, "", transport.DialConfig{Credential: make([]byte, 32), Settings: peerSettings})
 					cancel()
+					took = time.Since(start)
 				}
 				if asked != tc.asked || (la != nil) != (tc.asked > 0) {
 					t.Fatalf("asked %d times, want %d; link %v", asked, tc.asked, la)
 				}
 				if la != nil {
+					if took > tunnelFor+noTunnelFor+2*time.Second {
+						t.Errorf("open after %v: the time counts from the question without an answer", took)
+					}
 					lb := carries(t, la, l, a.id)
 					_, _ = la.Close(), lb.Close()
 				}

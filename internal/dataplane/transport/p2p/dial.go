@@ -64,7 +64,11 @@ func (t *Transport) Dial(ctx context.Context, endpoint string, cfg transport.Dia
 		switch {
 		case errors.Is(err, ErrNoTunnel):
 		case w.name == byTunnel && errors.Is(err, errAsking):
-			t.failures.add(at, n, maxUnansweredWait, errors.Is(err, errUnanswered))
+			unanswered := errors.Is(err, errUnanswered)
+			t.failures.add(at, n, maxUnansweredWait, unanswered)
+			if unanswered {
+				t.failures.tunnel(peer, n, false) // the others' time counts from here
+			}
 		default:
 			t.failures.add(at, n, maxWait, false)
 		}
