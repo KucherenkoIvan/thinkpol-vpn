@@ -50,6 +50,8 @@ type NameRoute struct {
 	Kind NameRouteKind
 	// The exit node's overlay address, for ResolveTunnel.
 	Via netip.Addr
+	// ByName: a rule for the name itself decided, not the default one.
+	ByName bool
 }
 
 func (e *Engine) updateDNS() {
@@ -138,7 +140,10 @@ func (e *Engine) nameRoutes(peers map[netmap.NodeID][]netip.Addr) (byName func(s
 		if names == nil {
 			return NameRoute{Kind: ResolveBlock}
 		}
-		return route(names.Lookup(name))
+		action, byRule := names.Lookup(name)
+		r := route(action)
+		r.ByName = byRule
+		return r
 	}
 	table := e.ruleTable
 	byAddr = func(a netip.Addr) NameRoute {

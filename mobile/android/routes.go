@@ -11,6 +11,7 @@ import (
 	"sync"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/lists"
 )
@@ -42,7 +43,8 @@ type routes struct {
 func (r *routes) Enforce(_ context.Context, w routetable.Want) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.p.setDirect(w.Direct)
+	r.p.sites.Remember(w.Sites != nil)
+	r.p.setDirect(ways{w.Direct, w.Sites})
 	if w.Interim {
 		return nil
 	}
@@ -99,9 +101,9 @@ func (r *routes) goesOn(v VPN, w routetable.Want) bool {
 	return w.ListArrived
 }
 
-func (p *Phone) setDirect(set *lists.Set) {
+func (p *Phone) setDirect(w ways) {
 	if d := p.vpnNow(); d != nil {
-		d.direct.change(set)
+		d.direct.change(w)
 	}
 }
 
@@ -118,7 +120,7 @@ func (p *Phone) swap(d device, w routetable.Want) error {
 	p.mu.Lock()
 	t := p.tun
 	p.mu.Unlock()
-	direct, err := newDirect(w.Direct, func(packet []byte) { _ = t.toPhone([][]byte{packet}, 0) })
+	direct, err := newDirect(ways{w.Direct, w.Sites}, p.sites, func(packet []byte) { _ = t.toPhone([][]byte{packet}, 0) })
 	if err != nil {
 		_ = d.Close()
 		return err
@@ -147,9 +149,19 @@ func (p *Phone) vpn(w routetable.Want) VPN {
 		return v
 	}
 	v.Routes = append(append(v.Routes, w.Overlay...), netip.PrefixFrom(netip.IPv4Unspecified(), 0), netip.PrefixFrom(netip.IPv6Unspecified(), 0))
-	v.Excluded = largest(w.Direct, maxExcluded)
+	// Always, so that the first rule by name needs no new VPN.
+	v.Excluded = largest(w.Direct.Minus(siteRanges()), maxExcluded)
 	return v
 }
+
+var siteRanges = sync.OnceValue(func() *lists.Set {
+	var b lists.Builder
+	for _, p := range dns.SiteRanges() {
+		_ = b.AddPrefix(p)
+	}
+	s, _ := b.Build()
+	return s
+})
 
 // largest are n of direct's ranges: the local networks', then the largest, IPv4's before
 // IPv6's.

@@ -1,0 +1,77 @@
+package dataplane_test
+
+import (
+	"context"
+	"net/netip"
+	"testing"
+	"testing/synctest"
+
+	"golang.zx2c4.com/wireguard/tun"
+
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/memory"
+	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
+)
+
+// siteTUN is a phone's.
+type siteTUN struct{ tun.Device }
+
+func (siteTUN) Way([]byte) (netmap.Action, bool) { return netmap.Action{}, false }
+
+// A phone's route table hears where each site goes, by the first rule that decides its name
+// or its address, and of a change before the router: a site that goes direct no more ends
+// there first. Any other device's isn't told, nor is a phone's without a rule by name.
+func TestTheRouteTableHearsWhereSitesGo(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		net := memory.NewNetwork(memory.Datagram)
+		a, s, b := m0()
+		at, blocked := netip.MustParseAddr("198.51.100.7"), netip.MustParseAddr("192.0.2.7")
+		named := []string{"cidr:192.0.2.0/24 -> block", "domain-suffix:a.example -> direct", "default -> chain:nl"}
+		withChain(t, a, s, named...)
+		rt, other := &fakeRouteTable{}, &fakeRouteTable{}
+		a.routes, b.routes, a.sites = rt, other, true
+		b.section.Rules, b.section.Chains = a.section.Rules, a.section.Chains
+		for _, nd := range []*node{s, a, b} {
+			nd.start(t, net)
+		}
+		if calls, _ := other.since(0); calls[0].Sites != nil {
+			t.Error("a computer's route table was told of sites")
+		}
+		calls, n := rt.since(0)
+		way := calls[0].Sites
+		for _, x := range []struct {
+			name string
+			at   netip.Addr
+			want netmap.ActionKind
+		}{{"www.a.example", at, netmap.ActionDirect}, {"www.a.example", blocked, netmap.ActionBlock}, {"b.example", at, netmap.ActionChain}} {
+			if got := way(x.name, x.at).Kind; got != x.want {
+				t.Errorf("%s at %v: %v, want %v", x.name, x.at, got, x.want)
+			}
+		}
+		if calls[0].Direct.Contains(at) {
+			t.Error("the site's address goes direct whatever its name")
+		}
+
+		withChain(t, a, s, "domain-suffix:b.example -> direct", "default -> chain:nl")
+		if err := a.engine.Apply(context.Background(), a.section); err != nil {
+			t.Fatal(err)
+		}
+		calls, n2 := rt.since(n)
+		if len(calls) != 2 || !calls[0].Interim {
+			t.Fatalf("%d Enforce calls for a site less, want the shrink and the new set", len(calls))
+		}
+		if got := calls[0].Sites("a.example", at).Kind; got != netmap.ActionChain {
+			t.Errorf("before the router changes, a.example goes %v", got)
+		}
+
+		withChain(t, a, s, "default -> chain:nl")
+		if err := a.engine.Apply(context.Background(), a.section); err != nil {
+			t.Fatal(err)
+		}
+		calls, _ = rt.since(n2)
+		for i, w := range calls {
+			if w.Sites != nil {
+				t.Errorf("Enforce %d of %d: no rule is by name, and the route table has sites", i+1, len(calls))
+			}
+		}
+	})
+}

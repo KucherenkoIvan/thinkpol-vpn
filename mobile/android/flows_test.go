@@ -24,7 +24,7 @@ func segment(from, to string, flags byte) []byte {
 func TestAnAppOutsideTheVPNSendsNothingIntoIt(t *testing.T) {
 	p, h := newPhone(t)
 	d := openTUN(t, p)
-	h.asked, h.covered = func(netip.AddrPort) {}, map[uint16]bool{40000: true}
+	h.asked, h.covered = func(_, _ netip.AddrPort) {}, map[uint16]bool{40000: true}
 	phone := newFakeTUN(t)
 	made := madeOf(t, phone, "198.51.100.0/24")
 	made.flows = &flows{covers: h.Covers}

@@ -18,6 +18,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/bubble"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/packettest"
 )
 
@@ -26,13 +27,14 @@ var own6 = netip.MustParseAddr("fd00::7")
 // app is the phone's side: a TCP/IP stack whose packets d gets, as the TUN's reader does it.
 type app struct {
 	*ipStack
+	t      *testing.T
 	d      *direct
 	engine chan []byte // what d leaves to the engine
 }
 
 func newApp(t *testing.T, direct ...string) *app {
 	t.Helper()
-	a := &app{engine: make(chan []byte, 1000)}
+	a := &app{t: t, engine: make(chan []byte, 1000)}
 	var err error
 	a.ipStack, err = newStack(func(p []byte) {
 		if !a.d.take(p) {
@@ -42,7 +44,7 @@ func newApp(t *testing.T, direct ...string) *app {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if a.d, err = newDirect(set(t, direct...), a.take); err != nil {
+	if a.d, err = newDirect(ways{set: set(t, direct...)}, &dns.Sites{}, a.take); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { a.d.close(); a.s.Destroy() })
@@ -265,7 +267,7 @@ func TestTheNumberOfDirectConnections(t *testing.T) {
 		seen[<-from] = true
 	}
 	a.d.mu.Lock()
-	n, first, last := len(a.d.sockets), a.d.sockets[port{udpProtocol, netip.AddrPortFrom(own4, 40000)}], a.d.sockets[port{udpProtocol, netip.AddrPortFrom(own4, 40000+maxSockets)}]
+	n, first, last := len(a.d.sockets), a.d.sockets[port{protocol: udpProtocol, AddrPort: netip.AddrPortFrom(own4, 40000)}], a.d.sockets[port{protocol: udpProtocol, AddrPort: netip.AddrPortFrom(own4, 40000+maxSockets)}]
 	a.d.mu.Unlock()
 	if n != maxSockets || first != nil || last == nil {
 		t.Errorf("%d sockets, the first is %v, the last %v", n, first, last)
@@ -289,7 +291,7 @@ func TestAnUnusedSocketEnds(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer func() { _ = r.Close(); _ = w.Close() }()
-		s, at := &socket{File: r, used: time.Now()}, port{udpProtocol, netip.AddrPortFrom(own4, 40000)}
+		s, at := &socket{File: r, used: time.Now()}, port{protocol: udpProtocol, AddrPort: netip.AddrPortFrom(own4, 40000)}
 		o := &direct{sockets: map[port]*socket{at: s}}
 		bubble.Pass(unusedFor - 1)
 		if !o.waits(at, s) {
@@ -311,7 +313,7 @@ func TestTheRulesChange(t *testing.T) {
 	c := a.port(t, netip.AddrPortFrom(own4, 40000))
 	ask(t, c, to)
 
-	a.d.change(set(t, "::1/128"))
+	a.d.change(ways{set: set(t, "::1/128")})
 	if _, err := far.Read(make([]byte, 1)); !errors.Is(err, unix.ECONNRESET) {
 		t.Errorf("the far end hears %v", err)
 	}
@@ -334,7 +336,7 @@ func TestTheRulesChange(t *testing.T) {
 		t.Errorf("the engine got a packet to %v", dst)
 	}
 
-	a.d.change(set(t, "127.0.0.0/8"))
+	a.d.change(ways{set: set(t, "127.0.0.0/8")})
 	ends(t, a, "127.0.0.1:0")
 	ask(t, c, to)
 }
@@ -407,7 +409,7 @@ func TestADirectPing(t *testing.T) {
 		t.Skip("another system's ping sockets")
 	}
 	answers := make(chan []byte, 1)
-	o, err := newDirect(set(t, "127.0.0.0/8", "::1/128"), func(p []byte) { answers <- bytes.Clone(p) })
+	o, err := newDirect(ways{set: set(t, "127.0.0.0/8", "::1/128")}, &dns.Sites{}, func(p []byte) { answers <- bytes.Clone(p) })
 	if err != nil {
 		t.Fatal(err)
 	}

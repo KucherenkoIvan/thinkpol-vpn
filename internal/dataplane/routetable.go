@@ -45,6 +45,17 @@ type RouteTableWant struct {
 	Interim bool
 	// Apps are rules.Local's.
 	Apps []string
+	// Sites is where a connection to a site at an address goes, which a phone alone asks.
+	// Nil: no rule is by name, and Direct says it all.
+	Sites func(name string, at netip.Addr) netmap.Action
+}
+
+// SiteTUN is a TUN that keeps the sites of [RouteTableWant.Sites] apart, as a phone's does:
+// it takes what goes direct out itself.
+type SiteTUN interface {
+	// Way is where a packet goes that it has just read for a site; false is for any other,
+	// which its address decides.
+	Way(packet []byte) (netmap.Action, bool)
 }
 
 // RouteTableStatus holds numbers and codes only.
@@ -130,9 +141,9 @@ type osRoutes struct {
 	warn func(msg string, err error)
 }
 
-// want is read once change is done.
-func (o *osRoutes) around(ctx context.Context, direct *lists.Set, change func() (Step, error), want func() RouteTableWant, trace *applyTrace) (Step, error) {
-	shrinkErr := o.shrink(ctx, direct)
+// want is read again once change is done.
+func (o *osRoutes) around(ctx context.Context, change func() (Step, error), want func() RouteTableWant, trace *applyTrace) (Step, error) {
+	shrinkErr := o.shrink(ctx, want())
 	if o.table != nil {
 		trace.mark(StepRouteTableShrink, shrinkErr)
 	}
@@ -152,16 +163,16 @@ func (o *osRoutes) around(ctx context.Context, direct *lists.Set, change func() 
 // shrink falls back to nothing direct when removing routes fails (the router
 // drops what it calls direct): fail closed. What is still wrong is returned,
 // for grow.
-func (o *osRoutes) shrink(ctx context.Context, direct *lists.Set) error {
+func (o *osRoutes) shrink(ctx context.Context, next RouteTableWant) error {
 	if o.table == nil || o.want == nil {
 		return nil
 	}
 	old := o.want.Direct
-	if old.Minus(direct).IsEmpty() {
+	if old.Minus(next.Direct).IsEmpty() && o.want.Sites == nil {
 		return nil
 	}
 	w := *o.want
-	w.Direct, w.Interim = old.Intersect(direct), true
+	w.Direct, w.Sites, w.Interim = old.Intersect(next.Direct), next.Sites, true
 	err := o.enforce(ctx, w)
 	if err == nil {
 		o.want = &w
@@ -208,7 +219,7 @@ func (o *osRoutes) enforce(ctx context.Context, w RouteTableWant) error {
 }
 
 func (e *Engine) routeTableWant() RouteTableWant {
-	return RouteTableWant{
+	w := RouteTableWant{
 		TUN:     e.tunName,
 		Overlay: e.networks,
 		Direct:  e.ruleTable.Direct(),
@@ -217,6 +228,10 @@ func (e *Engine) routeTableWant() RouteTableWant {
 		Nodes:   e.nodes,
 		Apps:    e.ownRules.Apps,
 	}
+	if table, names := e.ruleTable, e.nameRules; e.sites != nil && names.Any() {
+		w.Sites = func(name string, at netip.Addr) netmap.Action { return table.Way(names, name, at) }
+	}
+	return w
 }
 
 // nodesOf includes skipped peers' addresses (the router drops what it can't

@@ -1,8 +1,10 @@
 package rules
 
 import (
+	"net/netip"
 	"testing"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/lists"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
@@ -79,7 +81,7 @@ func TestNamesFollowTheRulesFirstMatchWins(t *testing.T) {
 			}
 			n := CompileNames(entries, Options{Chain: usable})
 			for name, want := range tt.want {
-				if got := n.Lookup(name); got != want {
+				if got, _ := n.Lookup(name); got != want {
 					t.Errorf("Lookup(%q) = %v, want %v", name, got, want)
 				}
 			}
@@ -95,10 +97,10 @@ func TestNamesBlockUnknownActionsAndKeepUnknownMatchersFailClosed(t *testing.T) 
 		{Rule: netmap.Rule{Match: netmap.Match{Kind: netmap.MatchDefault}, Action: netmap.ToChain("nl")}},
 	}
 	n := CompileNames(entries, Options{})
-	if got := n.Lookup("a.example"); got != netmap.Block {
+	if got, _ := n.Lookup("a.example"); got != netmap.Block {
 		t.Errorf("unknown action: %v, want block", got)
 	}
-	if got := n.Lookup("b.example"); got != netmap.ToChain("nl") {
+	if got, _ := n.Lookup("b.example"); got != netmap.ToChain("nl") {
 		t.Errorf("direct after an unknown matcher: %v, want the default's chain", got)
 	}
 }
@@ -116,10 +118,55 @@ func TestNamesFollowPresets(t *testing.T) {
 		t.Fatal(err)
 	}
 	n := CompileNames(entries, Options{})
-	if got := n.Lookup("www.example.ru"); got != netmap.Direct {
+	if got, _ := n.Lookup("www.example.ru"); got != netmap.Direct {
 		t.Errorf("own rule: %v", got)
 	}
-	if got := n.Lookup("example.com"); got != netmap.ToChain("nl") {
+	if got, _ := n.Lookup("example.com"); got != netmap.ToChain("nl") {
 		t.Errorf("preset: %v", got)
+	}
+}
+
+// The first rule that matches a site's name or its address decides, whichever it is by.
+func TestTheWayToASite(t *testing.T) {
+	nl, de := netmap.ToChain("nl"), netmap.ToChain("de")
+	xx := netip.MustParseAddr("192.0.2.1")      // on the list xx
+	other := netip.MustParseAddr("203.0.113.1") // on none
+	overlay := netip.MustParseAddr("100.64.0.9")
+	for _, tt := range []struct {
+		what  string
+		rules []string
+		name  string
+		at    netip.Addr
+		want  netmap.Action
+	}{
+		{"a name ahead", []string{"domain-suffix:a.example -> direct", "default -> chain:nl"}, "www.a.example", other, netmap.Direct},
+		{"another site there", []string{"domain-suffix:a.example -> direct", "default -> chain:nl"}, "b.example", other, nl},
+		{"a chain's name, whose address is direct", []string{"domain-suffix:a.example -> chain:de", "geoip:xx -> direct", "default -> chain:nl"}, "a.example", xx, de},
+		{"the address first", []string{"geoip:xx -> chain:de", "domain-suffix:a.example -> direct", "default -> chain:nl"}, "a.example", xx, de},
+		{"the address first, but of another list", []string{"geoip:xx -> chain:de", "domain-suffix:a.example -> direct", "default -> chain:nl"}, "a.example", other, netmap.Direct},
+		{"a direct address first", []string{"geoip:xx -> direct", "domain:a.example -> chain:de", "default -> chain:nl"}, "a.example", xx, netmap.Direct},
+		{"the default first", []string{"default -> chain:nl", "domain:a.example -> direct"}, "a.example", other, nl},
+		{"a list that hasn't come", []string{"geoip:late -> chain:de", "domain:a.example -> direct", "default -> chain:nl"}, "a.example", other, nl},
+		{"a direct one that hasn't come", []string{"geoip:late -> direct", "domain:a.example -> direct", "default -> chain:nl"}, "a.example", other, netmap.Direct},
+		{"a list that hasn't come, and a chain's name", []string{"geoip:late -> chain:nl", "domain:a.example -> chain:de", "default -> direct"}, "a.example", other, de},
+		{"a chain that carries nothing", []string{"domain:a.example -> chain:gone", "default -> direct"}, "a.example", other, netmap.Block},
+		{"no rule", []string{"domain:a.example -> direct"}, "b.example", other, netmap.Block},
+		{"the overlay is the peers'", []string{"domain:a.example -> direct", "default -> chain:nl"}, "a.example", overlay, netmap.Block},
+	} {
+		var entries []Entry
+		for i, text := range tt.rules {
+			r, err := netmap.ParseRule(text)
+			if err != nil {
+				t.Fatal(err)
+			}
+			entries = append(entries, Entry{Rule: r, Origin: OriginSpace, Index: i})
+		}
+		o := Options{Overlay: []netip.Prefix{netip.MustParsePrefix("100.64.0.0/10")}, Chain: func(name string) bool { return name != "gone" },
+			GeoIP: func(name string) (*lists.Set, bool) {
+				return setOf([]netip.Prefix{netip.MustParsePrefix("192.0.2.0/24")}), name == "xx"
+			}}
+		if got := Compile(entries, o).Way(CompileNames(entries, o), tt.name, tt.at); got != tt.want {
+			t.Errorf("%s: %v, want %v", tt.what, got, tt.want)
+		}
 	}
 }

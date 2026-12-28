@@ -8,8 +8,8 @@ import (
 )
 
 // Names is a rule list compiled for DNS names (docs/design/routing.md "DNS is
-// routing"). A name's action decides only which upstream answers it: the
-// addresses in the answer are routed by the address rules, like any other.
+// routing"). A name's action decides which upstream answers it; a connection to
+// the site goes by [Table.Way] on a phone, and elsewhere by the address rules alone.
 //
 // It fails closed as Compile does, seen from names:
 //
@@ -74,8 +74,17 @@ func CompileNames(entries []Entry, o Options) *Names {
 	return n
 }
 
-// Lookup takes the name lowercase and without the trailing dot.
-func (n *Names) Lookup(name string) netmap.Action {
+// Lookup takes the name lowercase and without the trailing dot. byName is false where
+// only the default rule matches.
+func (n *Names) Lookup(name string) (action netmap.Action, byName bool) {
+	r := n.first(name)
+	return r.action, r.index != n.rest.index
+}
+
+// Any is whether some rule is by name.
+func (n *Names) Any() bool { return len(n.exact)+len(n.suffix) > 0 }
+
+func (n *Names) first(name string) nameRule {
 	best := n.rest
 	if r, ok := n.exact[name]; ok && r.index < best.index {
 		best = r
@@ -90,5 +99,5 @@ func (n *Names) Lookup(name string) netmap.Action {
 		}
 		d = d[i+1:]
 	}
-	return best.action
+	return best
 }

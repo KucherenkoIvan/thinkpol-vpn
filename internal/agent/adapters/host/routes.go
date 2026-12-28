@@ -78,7 +78,7 @@ func (t *routeTable) wantOf(w dataplane.RouteTableWant) routetable.Want {
 	}
 	return routetable.Want{
 		TUN: w.TUN, Overlay: w.Overlay, Direct: w.Direct, Bypass: w.Bypass, IPv6: w.IPv6,
-		Upstreams: t.upstreams, Users: t.users, Learned: t.learned, ListArrived: w.ListArrived, Interim: w.Interim, Apps: w.Apps,
+		Upstreams: t.upstreams, Users: t.users, Learned: t.learned, ListArrived: w.ListArrived, Interim: w.Interim, Apps: w.Apps, Sites: w.Sites,
 	}
 }
 
@@ -201,7 +201,7 @@ func dnsConfig(c dataplane.ResolverConfig) dns.Config {
 func dnsRoute(r dataplane.NameRoute) dns.Route {
 	switch r.Kind {
 	case dataplane.ResolveDirect:
-		return dns.Route{Kind: dns.RouteDirect}
+		return dns.Route{Kind: dns.RouteDirect, ByName: r.ByName}
 	case dataplane.ResolveTunnel:
 		return dns.Route{Kind: dns.RouteTunnel, Via: r.Via}
 	}

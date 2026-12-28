@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"net/netip"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -15,7 +16,9 @@ import (
 	"gvisor.dev/gvisor/pkg/tcpip/transport/tcp"
 	"gvisor.dev/gvisor/pkg/waiter"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
 	"github.com/KucherenkoIvan/thinkpol-vpn/lists"
+	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
 const (
@@ -34,29 +37,43 @@ const (
 //
 // An app's connection is answered as the far end answers, or refused where there is no way to
 // it. A UDP port has one socket whatever it sends to, as behind a NAT that lets apps find each
-// other, and so has a ping.
+// other, and so has a ping; but each site it sends to has one of its own.
 type direct struct {
 	stack *ipStack
 	out   func(packet []byte)
+	sites *dns.Sites
 
-	mu      sync.Mutex
-	closed  bool
-	set     *lists.Set
+	mu     sync.Mutex
+	closed bool
+	ways
 	open    map[*connection]struct{}
 	sockets map[port]*socket
 }
 
-type connection struct {
-	flow flow
-	end  context.CancelFunc
+// ways are the rules: set is what goes direct by its address, and site where a connection to a
+// site goes, nil while no rule is by name.
+type ways struct {
+	set  *lists.Set
+	site func(name string, at netip.Addr) netmap.Action
 }
 
-func newDirect(set *lists.Set, out func(packet []byte)) (*direct, error) {
+// target is what an app's connection is for. name is a site's, and empty for an address.
+type target struct {
+	name string
+	at   netip.Addr
+}
+
+type connection struct {
+	target
+	end context.CancelFunc
+}
+
+func newDirect(w ways, sites *dns.Sites, out func(packet []byte)) (*direct, error) {
 	s, err := newStack(out)
 	if err != nil {
 		return nil, err
 	}
-	o := &direct{stack: s, out: out, set: set, open: map[*connection]struct{}{}, sockets: map[port]*socket{}}
+	o := &direct{stack: s, out: out, sites: sites, ways: w, open: map[*connection]struct{}{}, sockets: map[port]*socket{}}
 	send := tcpip.TCPSendBufferSizeRangeOption{Min: 4 << 10, Default: tcpBuffer, Max: tcpBuffer}
 	receive := tcpip.TCPReceiveBufferSizeRangeOption{Min: 4 << 10, Default: tcpBuffer, Max: tcpBuffer}
 	wait := tcpip.TCPTimeWaitTimeoutOption(time.Second) // no segment is late on the way to an app
@@ -68,19 +85,43 @@ func newDirect(set *lists.Set, out func(packet []byte)) (*direct, error) {
 }
 
 // goes is whether a connection goes direct. It holds mu.
-func (o *direct) goes(f flow) bool {
-	return !o.closed && !f.to.Addr().Is4In6() && o.set.Contains(f.to.Addr())
+func (o *direct) goes(t target) bool {
+	switch {
+	case o.closed || !t.at.IsValid() || t.at.Is4In6():
+		return false
+	case t.name != "":
+		return o.site != nil && o.site(t.name, t.at) == netmap.Direct
+	}
+	return o.set.Contains(t.at)
+}
+
+// targets are none for a site that isn't remembered.
+func (o *direct) targets(to netip.Addr) []target {
+	if !dns.IsSite(to) {
+		return []target{{at: to}}
+	}
+	name, real := o.sites.At(to)
+	out := make([]target, len(real))
+	for i, a := range real {
+		out[i] = target{name, a}
+	}
+	return out
 }
 
 // change ends the connections that go direct no more. A socket's packets are asked for one by
-// one.
-func (o *direct) change(set *lists.Set) {
+// one, but for a site's, which has the real address that it began with.
+func (o *direct) change(w ways) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	o.set = set
+	o.ways = w
 	for c := range o.open {
-		if !o.goes(c.flow) {
+		if !o.goes(c.target) {
 			c.end()
+		}
+	}
+	for at, s := range o.sockets {
+		if at.site.IsValid() && !o.goes(s.target) {
+			o.endSocket(at)
 		}
 	}
 }
@@ -106,51 +147,63 @@ func (o *direct) close() {
 }
 
 // take is false for what the engine gets: it drops what is direct and neither TCP, UDP nor a
-// ping, fragments included.
+// ping, fragments included. It keeps all that is for a site, whose address means nothing
+// elsewhere, and refuses what doesn't go direct.
 func (o *direct) take(packet []byte) bool {
+	_, to, _ := addresses(packet)
+	isSite := dns.IsSite(to)
 	f, _, ok := flowOf(packet)
 	if !ok {
 		f, ok = pingOf(packet)
 	}
-	if !ok {
-		return false
+	switch {
+	case !ok:
+		return isSite
+	case f.protocol != tcpProtocol:
+		return o.send(f, packet) || isSite
+	case !isSite:
+		o.mu.Lock()
+		goes := o.goes(target{at: to})
+		o.mu.Unlock()
+		if !goes {
+			return false
+		}
 	}
-	o.mu.Lock()
-	goes := o.goes(f)
-	if goes && f.protocol != tcpProtocol {
-		o.send(f, payloadOf(f.protocol, packet))
-	}
-	o.mu.Unlock()
-	if goes && f.protocol == tcpProtocol {
-		o.stack.take(packet)
-	}
-	return goes
+	o.stack.take(packet)
+	return true
 }
 
 func (o *direct) connect(r *tcp.ForwarderRequest) {
 	id := r.ID()
-	c := &connection{flow: flow{tcpProtocol, addrPort(id.RemoteAddress, id.RemotePort), addrPort(id.LocalAddress, id.LocalPort)}}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	c.end = cancel
-	o.mu.Lock()
-	ok := o.goes(c.flow) && len(o.open) < maxConnections
-	if ok {
-		o.open[c] = struct{}{}
-	}
-	o.mu.Unlock()
-	if !ok {
-		r.Complete(true)
-		return
-	}
+	c := &connection{end: cancel}
 	defer func() {
 		o.mu.Lock()
 		defer o.mu.Unlock()
 		delete(o.open, c)
 	}()
-	// Without keepalives: they are for an app to ask for, and wake the phone.
-	conn, err := (&net.Dialer{KeepAlive: -1}).DialContext(ctx, "tcp", c.flow.to.String())
-	if err != nil {
+	var conn net.Conn
+	var err error
+	to := addrPort(id.LocalAddress, id.LocalPort)
+	for i, t := range o.targets(to.Addr()) {
+		o.mu.Lock()
+		ok := o.goes(t) && (i > 0 || len(o.open) < maxConnections)
+		if ok {
+			c.target = t
+			o.open[c] = struct{}{}
+		}
+		o.mu.Unlock()
+		if !ok {
+			break
+		}
+		// Without keepalives: they are for an app to ask for, and wake the phone.
+		conn, err = (&net.Dialer{KeepAlive: -1}).DialContext(ctx, "tcp", netip.AddrPortFrom(t.at, to.Port()).String())
+		if err == nil || ctx.Err() != nil {
+			break
+		}
+	}
+	if conn == nil {
 		r.Complete(!errors.Is(err, unix.ETIMEDOUT)) // after so long the app has given up as well
 		return
 	}

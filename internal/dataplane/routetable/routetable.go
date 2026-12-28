@@ -15,6 +15,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/netcfg"
 	"github.com/KucherenkoIvan/thinkpol-vpn/lists"
+	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
 // The policy routing layout (Linux).
@@ -96,6 +97,9 @@ type Want struct {
 	// Apps are the only ones whose packets go into the tunnel; none is every app.
 	// Android alone has them.
 	Apps []string
+	// Sites is where a connection to a site at an address goes, by the rules for names and
+	// addresses together; nil without rules for names. Android alone asks it.
+	Sites func(name string, at netip.Addr) netmap.Action
 }
 
 func (w Want) Equal(o Want) bool {

@@ -13,6 +13,7 @@ import (
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/blobs"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
+	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
 type device = wgtun.Device
@@ -58,6 +59,9 @@ func (t *tun) MTU() (int, error)          { return MTU, nil }
 func (t *tun) Name() (string, error)      { return "android", nil }
 func (t *tun) Events() <-chan wgtun.Event { return t.events }
 func (t *tun) BatchSize() int             { return 1 }
+
+// Way makes the TUN a [dataplane.SiteTUN]. What it lets through goes by its address.
+func (t *tun) Way([]byte) (netmap.Action, bool) { return netmap.Action{}, false }
 
 func (t *tun) isClosed() bool {
 	select {

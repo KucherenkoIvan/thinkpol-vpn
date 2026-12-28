@@ -13,6 +13,8 @@ import (
 	"gvisor.dev/gvisor/pkg/tcpip"
 	"gvisor.dev/gvisor/pkg/tcpip/checksum"
 	"gvisor.dev/gvisor/pkg/tcpip/header"
+
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
 )
 
 const (
@@ -26,38 +28,58 @@ const (
 	room = header.IPv6MinimumSize + header.UDPMinimumSize
 )
 
-// port is an app's end; a ping's has its identifier.
+// port is an app's end; a ping's has its identifier. site is the site's address that it sends
+// to, if it is one.
 type port struct {
 	protocol byte
 	netip.AddrPort
+	site netip.Addr
 }
 
 type socket struct {
 	*os.File
-	raw  syscall.RawConn
-	used time.Time
+	target // a site's
+	raw    syscall.RawConn
+	used   time.Time
 }
 
-// send holds mu. What doesn't leave at once is dropped, as a full network does.
-func (o *direct) send(f flow, payload []byte) {
-	at := port{f.protocol, f.from}
+// send is false for what doesn't go direct. What doesn't leave at once is dropped, as a full
+// network does.
+func (o *direct) send(f flow, packet []byte) bool {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	at := port{protocol: f.protocol, AddrPort: f.from}
+	if dns.IsSite(f.to.Addr()) {
+		at.site = f.to.Addr()
+	}
 	s := o.sockets[at]
+	var to target
+	if s != nil && at.site.IsValid() {
+		to = s.target
+	} else if all := o.targets(f.to.Addr()); len(all) > 0 {
+		to = all[0]
+	}
+	if !o.goes(to) {
+		return false
+	}
 	if s == nil {
 		if len(o.sockets) >= maxSockets {
 			o.endUnused()
 		}
 		var err error
-		if s, err = openSocket(f.protocol, f.to.Addr().Is4()); err != nil {
-			return
+		if s, err = openSocket(f.protocol, to.at.Is4()); err != nil {
+			return true
 		}
+		s.target = to
 		o.sockets[at] = s
 		go o.answers(at, s)
 	}
 	s.used = time.Now()
 	_ = s.raw.Write(func(fd uintptr) bool {
-		_ = unix.Sendto(int(fd), payload, 0, sockaddr(f.to))
+		_ = unix.Sendto(int(fd), payloadOf(f.protocol, packet), 0, sockaddr(netip.AddrPortFrom(to.at, f.to.Port())))
 		return true
 	})
+	return true
 }
 
 func (o *direct) endUnused() {
@@ -109,8 +131,12 @@ func (o *direct) answers(at port, s *socket) {
 			return true
 		}
 		f := flow{at.protocol, at.AddrPort, fromSockaddr(from)}
+		of := target{at: f.to.Addr()}
+		if at.site.IsValid() && of.at == s.at {
+			of, f.to = s.target, netip.AddrPortFrom(at.site, f.to.Port())
+		}
 		o.mu.Lock()
-		goes := o.goes(f)
+		goes := o.goes(of)
 		s.used = time.Now()
 		o.mu.Unlock()
 		if goes {

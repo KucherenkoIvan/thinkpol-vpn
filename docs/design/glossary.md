@@ -39,6 +39,7 @@ A new business word enters this page in the commit that brings it into the code.
 | **Rule** | `match -> action`, for an address or a name. The actions are a chain, *direct* and *block* | policy |
 | **Direct** | around the space, by the ordinary internet | `p2p` |
 | **List** | a set of addresses or sites with a name, such as a country's | geo database |
+| **Site address** | an address of the phone's own that stands for one site there, so that a rule by name decides a connection | fake IP |
 
 ## Between two nodes
 

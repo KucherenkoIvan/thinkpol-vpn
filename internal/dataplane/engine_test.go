@@ -79,6 +79,7 @@ type node struct {
 	more      []transport.Transport // registered beside the network
 	engine    *dataplane.Engine
 	stack     *stack
+	sites     bool // its TUN is a SiteTUN
 }
 
 func newSpaceNode(name string, n byte, listen string) *node {
@@ -136,6 +137,9 @@ func (nd *node) start(t *testing.T, net *memory.Network) {
 		ID: nd.id, Space: testSpace, WireGuardKey: nd.key, Registry: reg, TUN: ch.TUN(), Path: fastPaths, Blobs: nd.blobs, StandIn: nd.standIn, DNS: nd.dns,
 		ClosedOff:  nd.closedOff,
 		RouteTable: nd.routes, SuspendIdleLinks: nd.suspends,
+	}
+	if nd.sites {
+		cfg.TUN = siteTUN{ch.TUN()}
 	}
 	if nd.ifc != nil {
 		cfg.Interface = nd.ifc

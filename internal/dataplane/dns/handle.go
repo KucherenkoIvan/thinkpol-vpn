@@ -50,7 +50,11 @@ func (s *Server) answer(cfg *Config, src netip.Addr, req *dns.Msg) *dns.Msg {
 	if !ok {
 		return reply(req, dns.RcodeServerFailure)
 	}
-	return s.forward(req, src, name, route, ups)
+	m = s.forward(req, src, name, route, ups)
+	if route.ByName && s.opts.Sites != nil {
+		m = s.siteAnswer(cfg, req, m, name)
+	}
+	return m
 }
 
 // refuse returns nil for a query the resolver takes.
