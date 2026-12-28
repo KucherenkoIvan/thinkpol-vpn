@@ -221,8 +221,11 @@ func (h vpns) SetUp(v android.VPN) (wgtun.Device, error) {
 	return d, nil
 }
 
+// TakeDown leaves the VPN to what comes after a node that ends for another space, so that
+// nothing goes around it meanwhile: the next node replaces it or, not to connect, takes it
+// down, as a machine in no space does.
 func (h vpns) TakeDown() error {
-	if h.c.joining.Load() {
+	if n := h.c.node.Load(); h.c.joining.Load() || n != nil && n.Conn.Restarts() {
 		return nil
 	}
 	return h.c.holder.TakeDown()

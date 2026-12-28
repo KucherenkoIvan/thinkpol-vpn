@@ -21,14 +21,22 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/mobile/android"
 )
 
-type fakeHolder struct{ vpns chan string }
+type fakeHolder struct {
+	vpns chan string
+	down func() // may be nil
+}
 
 func (h fakeHolder) SetUp(vpn string) (int, error) {
 	h.vpns <- vpn
 	return 0, errors.New("no VPN in this test")
 }
 
-func (fakeHolder) TakeDown() error { return nil }
+func (h fakeHolder) TakeDown() error {
+	if h.down != nil {
+		h.down()
+	}
+	return nil
+}
 
 func (fakeHolder) Covers(int, []byte, int, []byte, int) bool { return false }
 
@@ -62,10 +70,10 @@ func within[T any](t *testing.T, what string, c <-chan T) T {
 
 func startCore(t *testing.T) (*Core, fakeHolder, <-chan error) {
 	t.Helper()
-	return startCoreOn(t, func(string) {})
+	return startCoreOn(t, nil, func(string) {})
 }
 
-func startCoreOn(t *testing.T, prepare func(dir string)) (*Core, fakeHolder, <-chan error) {
+func startCoreOn(t *testing.T, down func(), prepare func(dir string)) (*Core, fakeHolder, <-chan error) {
 	t.Helper()
 	dir, err := os.MkdirTemp("", "tpcore") // short enough for a socket
 	if err != nil {
@@ -76,7 +84,7 @@ func startCoreOn(t *testing.T, prepare func(dir string)) (*Core, fakeHolder, <-c
 		t.Fatal(err)
 	}
 	prepare(dir)
-	h := fakeHolder{make(chan string, 1)}
+	h := fakeHolder{make(chan string, 1), down}
 	c, err := NewCore(dir, "test", h)
 	if err != nil {
 		t.Fatal(err)
@@ -156,7 +164,7 @@ func TestAMachineJoinsAndRuns(t *testing.T) {
 // starts disconnected, for there is no VPN to have here.
 func TestTheCoreLeavesAndJoinsAgain(t *testing.T) {
 	var list string
-	c, h, done := startCoreOn(t, func(dir string) {
+	c, h, done := startCoreOn(t, nil, func(dir string) {
 		keys := keyfile.NewNodeKeys()
 		trust, envelope := agenttest.New(t, agent.Status{NoSpace: true}).FirstMap(t, keys)
 		flags := flag.NewFlagSet("", flag.ContinueOnError)
@@ -216,6 +224,52 @@ func TestTheCoreLeavesAndJoinsAgain(t *testing.T) {
 	within(t, "the second space's VPN", h.vpns)
 	if err := within(t, "the core's end", done); err == nil || !strings.Contains(err.Error(), "no VPN in this test") {
 		t.Errorf("without a VPN the core ended with %v", err)
+	}
+}
+
+// The node that ends for another space leaves the VPN up. The next one takes it down here,
+// for it doesn't connect.
+func TestASwitchKeepsTheVPN(t *testing.T) {
+	var data string
+	var spaces []string
+	downIn := make(chan string, 10)
+	down := func() {
+		trust, err := os.ReadFile(filepath.Join(data, folder.SpaceDir, folder.TrustFile))
+		if err != nil {
+			t.Error(err)
+		}
+		downIn <- string(trust)
+	}
+	c, _, _ := startCoreOn(t, down, func(dir string) {
+		data = filepath.Join(dir, "data")
+		flags := flag.NewFlagSet("", flag.ContinueOnError)
+		config := agent.BindInitFlags(flags)
+		if err := errors.Join(
+			flags.Set("mode", "lan"), agent.InitConfig(filepath.Join(dir, agent.ConfigFile), config),
+			os.MkdirAll(filepath.Join(data, folder.SpacesDir), 0o700),
+			folder.ConnectRecord{Dir: filepath.Join(dir, "run"), Boot: trusteddir.BootSession}.Save(false),
+		); err != nil {
+			t.Fatal(err)
+		}
+		for i := range 2 {
+			keys := keyfile.NewNodeKeys()
+			trust, envelope := agenttest.New(t, agent.Status{NoSpace: true}).FirstMap(t, keys)
+			in := folder.In(data)
+			if i > 0 {
+				in = in.Other(trust.SpaceID)
+			}
+			if err := in.Save(folder.Space{Keys: keys, Trust: trust, Map: envelope}); err != nil {
+				t.Fatal(err)
+			}
+			spaces = append(spaces, trust.SpaceID.String())
+		}
+	})
+	first := within(t, "the first node, which doesn't connect", downIn)
+	if _, err := c.Call("ActivateSpace", `{"spaceId": "`+spaces[1]+`"}`); err != nil {
+		t.Fatal(err)
+	}
+	if within(t, "the second node, which doesn't either", downIn) == first {
+		t.Error("the VPN was down before the other space's node ran")
 	}
 }
 

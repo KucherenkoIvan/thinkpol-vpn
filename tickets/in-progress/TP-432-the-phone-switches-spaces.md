@@ -8,8 +8,8 @@ repo: thinkpol-vpn
 size: S
 depends_on: [TP-426]
 refs: [D9, docs/design/desktop-client.md#the-desktop-app]
-owner: ""
-branch: ""
+owner: agent-spaces-phone
+branch: tp-432-spaces
 ---
 
 ## Goal
@@ -29,3 +29,4 @@ A phone in two spaces goes from the one to the other and back, and joins a third
 
 ## Log
 - 2026-12-28 created in backlog, split from TP-429
+- 2026-12-28 backlog → in-progress — owner: agent-spaces-phone, branch: tp-432-spaces
