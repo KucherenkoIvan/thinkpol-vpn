@@ -115,6 +115,14 @@ func (c *Connection) MayLeave(k KillSwitchSettings, routed bool, entries []netip
 	return l
 }
 
+// JoiningMayLeave is MayLeave of a machine in no space: the links that it joins by, which the
+// host knows, and the way to its first map.
+func (k KillSwitchSettings) JoiningMayLeave(localNetwork []netip.Prefix) MayLeave {
+	l := new(Connection).MayLeave(k, false, nil, localNetwork)
+	l.Tunnel = true
+	return l
+}
+
 // KillSwitchStatus is where the kill switch stands.
 type KillSwitchStatus struct {
 	// On and AllowLocalNetwork are what stands (Settings).

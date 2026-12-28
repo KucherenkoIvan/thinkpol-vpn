@@ -181,17 +181,6 @@ func (s *Membership) Asked() error {
 	return nil
 }
 
-// AskedToJoin refuses all but a machine that is in no space.
-func (s *Membership) AskedToJoin() error {
-	if s == nil {
-		return nil
-	}
-	if err := s.Asked(); err != nil {
-		return err
-	}
-	return ErrAlreadyInSpace
-}
-
 // Section is the last one the node had, narrowed; with a mismatch, its defaults are those
 // of the last that had none.
 func (s *Membership) Section() netmap.Section { return s.section }

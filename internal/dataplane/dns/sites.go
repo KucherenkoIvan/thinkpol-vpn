@@ -62,6 +62,13 @@ func (s *Sites) At(a netip.Addr) (name string, real netip.Addr) {
 	return st.name, st.real6
 }
 
+// Forget has no address given so far mean a site, now or later.
+func (s *Sites) Forget() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.byName, s.byNumber = nil, nil
+}
+
 // Address is of real's family.
 func (s *Sites) Address(name string, real netip.Addr) netip.Addr {
 	s.mu.Lock()

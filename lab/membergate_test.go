@@ -5,6 +5,7 @@ package lab_test
 import (
 	"fmt"
 	"net/netip"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -19,8 +20,8 @@ const gateUser = "2000299999" // supervisor.GateUID
 // network, reaches server-1 through it by udp, device-c from elsewhere by reality; a
 // stranger gets the site. Junk, a killed gate and a frozen one cost device-a's own traffic
 // nothing. All that leaves device-a but its link are answers from its ports and the gate's
-// TCP to the site. Mode LAN lets them in too. Off, a crash, a quit and leaving the space
-// leave no gate, socket or rule.
+// TCP to the site. Mode LAN lets them in too. Off, a crash, a quit, another space and
+// leaving this one leave no gate, socket or rule.
 func TestAMembersMachineLetsOthersIn(t *testing.T) {
 	t.Parallel()
 	const devC = "device-c"
@@ -34,7 +35,7 @@ func TestAMembersMachineLetsOthersIn(t *testing.T) {
 	space := newM0Space(t, router, server)
 	router.MustExec(t, "sh", "-ec", "cd /tmp/m0 && thinkpol keygen -out keys "+devC)
 	space.spec = "/tmp/m0/spec.yaml"
-	router.WriteFile(t, space.spec, fmt.Appendf(nil, `space: {ipv4: 100.64.0.0/10} # the test knows the nodes' addresses
+	router.WriteFile(t, space.spec, fmt.Appendf(nil, `space: {name: home, ipv4: 100.64.0.0/10} # the test knows the nodes' addresses
 nodes:
   - name: device-a
     endpoints: ["udp://%[1]s:4500", "reality://%[1]s:443"]
@@ -146,14 +147,20 @@ paths:
 	member.MustExec(t, "thinkpol", "connect")
 	in("on again")
 
-	member.MustExec(t, "pkill", "-KILL", "-f", "^thinkpol up")
-	lab.Eventually(t, execTimeout, func() error {
-		if res, _ := execResult(member, execTimeout, "pgrep", "-f", "^thinkpol"); res.Stdout != "" {
-			return fmt.Errorf("still there: %s", res.Stdout)
-		}
-		return nil
-	})
-	if all := left(); len(all) != 2 || strings.HasPrefix(all[0], "the process") || strings.HasPrefix(all[0], "the sockets") {
+	crash := func() {
+		t.Helper()
+		member.MustExec(t, "pkill", "-KILL", "-f", "^thinkpol up")
+		lab.Eventually(t, execTimeout, func() error { // the gate goes once it sees that its parent is gone
+			for _, whose := range [][]string{{"-f", "^thinkpol"}, {"-u", gateUser}} {
+				if res, _ := execResult(member, execTimeout, append([]string{"pgrep"}, whose...)...); res.Stdout != "" {
+					return fmt.Errorf("still there: %s", res.Stdout)
+				}
+			}
+			return nil
+		})
+	}
+	crash()
+	if all := left(); len(all) != 2 || strings.HasPrefix(all[0], "the sockets") {
 		t.Errorf("killed, there is %q, want the table and the rules alone", all)
 	}
 	again := startUp(t, member)
@@ -165,8 +172,32 @@ paths:
 	member.MustExec(t, "thinkpol", "quit")
 	closed("quit")
 
+	// The machine is in another space too, whose map has it listen nowhere.
+	office := newM0Space(t, l.Node(lab.Internet), server)
+	office.nameHome(t, "m0.yaml")
+	office.builder.WriteFile(t, office.spec, []byte(moved(string(fileOf(t, office.builder, office.spec)))))
+	envelope, _ = office.build(t)
+	waits := func(s *m0Space) string { // where the space is while it isn't the active one
+		return dataDir + "/spaces/" + regexp.MustCompile(`[0-9a-f]{32}`).FindString(string(s.file(t, "keys/space.pub")))
+	}
+	member.MustExec(t, "install", "-d", "-m", "700", dataDir+"/spaces")
+	writePrivate(t, member, waits(office)+"/node.key", office.file(t, "keys/device-a.key"))
+	writePrivate(t, member, waits(office)+"/space.pub", office.file(t, "keys/space.pub"))
+	writePrivate(t, member, waits(office)+"/map.bin", envelope)
 	startUp(t, member)
 	in("started again")
+	member.MustExec(t, "thinkpol", "space", "office")
+	closed("in another space")
+	member.MustExec(t, "thinkpol", "space", "home")
+	in("back in the space")
+
+	crash()
+	member.MustExec(t, "mv", spaceDir, waits(space)) // as a start does once a link to another space was accepted
+	startUp(t, member)
+	waitStatus(t, member, problem("no_space"))
+	closed("in no space after a crash")
+	member.MustExec(t, "thinkpol", "space", "home")
+	in("back from no space")
 	member.MustExec(t, "thinkpol", "leave", "-yes")
 	closed("left")
 }

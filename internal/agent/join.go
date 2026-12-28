@@ -13,14 +13,17 @@ import (
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/engine"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/folder"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/host"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/application/usecases"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/blobs"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
-// ErrJoined ends a Newcomer's adapter: the machine is in a space now.
-var ErrJoined = errors.New("agent: joined a space")
+// ErrRestart ends a node's or a Newcomer's adapter for the service to go on from the files, as
+// at any start: joining, leaving or a switch changed the space, or the kill switch was set in
+// none.
+var ErrRestart = errors.New("agent: goes on from the files")
 
 // waitsOutsideSpace: with -no-config, or no local API to get a link by, the node must have
 // its space.
@@ -36,6 +39,25 @@ func OutsideSpace(cfg Config) bool {
 	return !cfg.ClosedOff() && cfg.outsideSpace()
 }
 
+// PutInPlace is a start's first step, before OutsideSpace says what to run.
+func PutInPlace(cfg Config, log *slog.Logger) error {
+	if cfg.ClosedOff() {
+		return nil
+	}
+	cfg.DataDir = filepath.Clean(cfg.DataDir)
+	if cfg.changesSpace() {
+		if err := cfg.folder().PutInPlace(); err != nil {
+			log.Error("putting another space in place failed: the service goes on in the one that is there", "err", err)
+		}
+	}
+	return cfg.folder().SeparateChoices()
+}
+
+// changesSpace: the service goes on after its space is left or changed.
+func (c Config) changesSpace() bool {
+	return c.waitsOutsideSpace() && c.folder() == folder.In(c.DataDir)
+}
+
 // AwaitsMap: cfg's node has its keys and no map yet, as a machine set up over SSH until
 // the admin first publishes it. Nothing of it listens or touches the host until then.
 func AwaitsMap(cfg Config) bool { return !OutsideSpace(cfg) && cfg.folder().AwaitsMap() }
@@ -44,6 +66,7 @@ func AwaitsMap(cfg Config) bool { return !OutsideSpace(cfg) && cfg.folder().Awai
 type Newcomer struct {
 	common
 	*usecases.JoinCommands
+	Spaces *usecases.SpaceCommands
 	server *engine.JoinServer
 }
 
@@ -61,8 +84,20 @@ func PrepareNewcomer(cfg Config, logs Logs, plat Platform, version string) (*New
 	}
 	n := &Newcomer{common: common{cfg: cfg, logs: logs, plat: plat, report: report{isolation: cfg.Isolation, mode: domain.Settle(domain.Choices{}, cfg.Defaults, domain.Choices{}).Mode,
 		killSwitch: domain.KillSwitchStatus{Error: domain.KillSwitchNotApplied}}}}
-	n.server = joinServer(cfg, logs.Logger, &n.plat, version)
-	n.JoinCommands = &usecases.JoinCommands{Joins: joinFiles{cfg.folder(), &n.common}, Server: n.server, Log: logs.Logger}
+	choices, err := cfg.folder().Choices()
+	if err != nil {
+		return nil, err
+	}
+	n.Spaces = &usecases.SpaceCommands{Files: spaceFiles{cfg.folder(), cfg.blobDir()}, LeaveActive: func(context.Context) error { return domain.ErrNoSpace }}
+	n.Spaces.Resume(cfg.otherSpaces(logs.Logger))
+	n.report.spaces = n.Spaces.Others
+	settings := &usecases.SettingsQuery{Choices: choices, Defaults: cfg.Defaults, LinksMarked: plat.LinksMarked}
+	network := host.NewNetwork(host.NetworkOptions{Namespace: plat.Namespace, Device: &n.plat.Device, Log: logs.Logger,
+		Followed: func() { _ = n.FollowKillSwitch() }}) // how it went is logged, and in the status
+	n.server = joinServer(cfg, logs.Logger, &n.plat, version, network, func() bool { return settings.KillSwitchInNoSpace().AllowsRouter() })
+	n.JoinCommands = &usecases.JoinCommands{Spaces: n.Spaces, Joins: joinFiles{cfg.folder(), &n.common}, Server: n.server, Log: logs.Logger,
+		KillSwitch: host.NewKillSwitch(&n.plat.Device, network, logs.Logger), Settings: settings, Subnets: plat.Subnets, Report: &n.report}
+	n.Spaces.Restart = n.Restart
 	n.report.joining = func() bool {
 		p, _, err := n.JoinProgress()
 		return err == nil && !p.State.Final()
@@ -79,7 +114,7 @@ func PrepareNewcomer(cfg Config, logs Logs, plat Platform, version string) (*New
 }
 
 // Adapters takes the host's agent lock, as [Node.Adapters] does. The adapter
-// returns ErrJoined once a [Node] can take over from the files.
+// returns ErrRestart once a [Node] can take over from the files, or another Newcomer.
 func (n *Newcomer) Adapters() ([]app.Adapter, error) {
 	if err := Supported(false); err != nil {
 		return nil, err
@@ -96,14 +131,25 @@ func (n *Newcomer) Adapters() ([]app.Adapter, error) {
 
 func (n *Newcomer) run(ctx context.Context) error {
 	n.logs.Info("this machine is in no space: `thinkpol join <join link>` joins one")
-	switch joined, quit := n.Run(ctx); {
+	_ = n.FollowKillSwitch()
+	if err := n.plat.PassUsers(nil, nil); err != nil {
+		n.logs.Warn("removing the way around the kill switch of a node that crashed failed", "err", err)
+	}
+	switch restarts, quit := n.Run(ctx); {
 	case quit:
 		return ErrQuit
-	case joined:
-		return ErrJoined
+	case restarts:
+		return ErrRestart
 	}
 	return nil
 }
+
+type spaceFiles struct {
+	folder.Folder
+	lists string
+}
+
+func (f spaceFiles) LeaveOther(id netmap.SpaceID) error { return f.Folder.LeaveOther(id, f.lists) }
 
 type joinFiles struct {
 	folder.Folder
@@ -124,11 +170,15 @@ func (f joinFiles) MakeNode(j *domain.Joining, node netmap.NodeID, m *netmap.Map
 	if err := writeJoinedConfig(cfg.ConfigPath, r.Tunnel); err != nil && !errors.Is(err, fs.ErrExist) {
 		return err
 	}
-	choices, err := f.Choices()
+	in := f.Folder
+	if !f.OutsideSpace() {
+		in = f.Other(m.Trust().SpaceID)
+	}
+	choices, err := in.Choices()
 	if err != nil {
 		return err
 	}
-	if err := choices.Change(r.Choices()); err != nil {
+	if err := choices.Change(r.Choices(choices.Get())); err != nil {
 		return err
 	}
 	if keepsConnect(cfg) {
@@ -136,7 +186,7 @@ func (f joinFiles) MakeNode(j *domain.Joining, node netmap.NodeID, m *netmap.Map
 			log.Error("this machine joins its space disconnected: thinkpol connect connects it", "err", err)
 		}
 	}
-	if err := f.Folder.Save(folder.Space{Keys: NodeKeys{ID: node, Map: r.Map, WireGuard: r.WireGuard}, Trust: m.Trust(), Map: m.Bytes()}); err != nil {
+	if err := in.Save(folder.Space{Keys: NodeKeys{ID: node, Map: r.Map, WireGuard: r.WireGuard}, Trust: m.Trust(), Map: m.Bytes()}); err != nil {
 		return err
 	}
 	if err := f.RemoveJoinRecord(); err != nil {
@@ -158,7 +208,12 @@ func writeJoinedConfig(path string, tunnel bool) error {
 	return InitConfig(path, init)
 }
 
-func (*Newcomer) HandInMap([]byte) (uint64, error) { return 0, domain.ErrNoSpace }
+func (n *Newcomer) HandInMap(envelope []byte) (uint64, error) {
+	if n.Spaces.Others().Find(netmap.SpaceOf(envelope)) != nil {
+		return 0, domain.ErrSpaceNotActive
+	}
+	return 0, domain.ErrNoSpace
+}
 
 func (*Newcomer) WatchServers(context.Context, []netmap.NodeID, bool, func(netmap.NodeID, blobs.ServerNews) error) error {
 	return domain.ErrNoSpace

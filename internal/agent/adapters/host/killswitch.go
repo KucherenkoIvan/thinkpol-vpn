@@ -80,6 +80,8 @@ func (k *KillSwitch) InPlace() bool { return k.inPlace }
 
 func (k *KillSwitch) rules(l domain.MayLeave) firewall.KillSwitchRules {
 	r := firewall.KillSwitchRules{Mark: routetable.Mark, Allow: l.Allow, NoDNS: l.NoDNS}
+	k.net.mu.Lock()
+	defer k.net.mu.Unlock()
 	if e, routed := k.net.exempt(); l.Tunnel && routed {
 		r.TUN, r.Direct, r.Upstreams, r.Learned = k.net.tun, e.Direct, slices.Clone(e.Upstreams), k.net.learned
 	}

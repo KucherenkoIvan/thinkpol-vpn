@@ -32,7 +32,7 @@ type newcomer struct {
 func newNewcomer(t *testing.T) *newcomer {
 	t.Helper()
 	n := &newcomer{answers: make(chan join.Answer), mapComes: make(chan struct{})}
-	n.JoinCommands = &usecases.JoinCommands{Joins: joins{n}, Server: server{n}, Log: slog.New(slog.DiscardHandler)}
+	n.JoinCommands = inNoSpace(joins{n}, server{n})
 	signing, _, _ := ed25519.GenerateKey(nil)
 	link, err := join.Link{
 		Server: netmap.Endpoint{Transport: linksettings.UDP, Address: netip.MustParseAddrPort("192.0.2.1:443"), Credential: []byte("the secret of the place, in a link")},
@@ -44,7 +44,7 @@ func newNewcomer(t *testing.T) *newcomer {
 	if err := n.Resume(nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := n.Join(domain.JoinRequest{Link: link, LAN: true}); err != nil {
+	if _, err := n.Join(t.Context(), domain.JoinRequest{Link: link, LAN: true}); err != nil {
 		t.Fatal(err)
 	}
 	ctx, stop := context.WithCancel(t.Context())
@@ -52,6 +52,24 @@ func newNewcomer(t *testing.T) *newcomer {
 	go n.Run(ctx)
 	return n
 }
+
+func inNoSpace(j ports.JoinRepository, s ports.JoinServer) *usecases.JoinCommands {
+	return &usecases.JoinCommands{Spaces: &usecases.SpaceCommands{Files: noSpaces{}}, Joins: j, Server: s, Log: slog.New(slog.DiscardHandler),
+		KillSwitch: heldOff{}, Settings: &usecases.SettingsQuery{Choices: new(chosen)}, Report: heldOff{}}
+}
+
+type noSpaces struct{ ports.SpacesRepository }
+
+type chosen struct{ domain.Choices }
+
+func (c *chosen) Get() domain.Choices                { return c.Choices }
+func (c *chosen) Change(change domain.Choices) error { c.Choices = change; return nil }
+
+type heldOff struct{ ports.Report }
+
+func (heldOff) Hold(context.Context, domain.MayLeave, bool) error { return nil }
+func (heldOff) Remove() error                                     { return nil }
+func (heldOff) KillSwitch(domain.KillSwitchStatus)                {}
 
 func (n *newcomer) state() domain.JoinState {
 	synctest.Wait()
@@ -157,10 +175,48 @@ func TestOnceJoinedThereIsNoTurningBack(t *testing.T) {
 	})
 }
 
+// blocked is a kill switch that can't be removed, and a status read at each of its reports.
+type blocked struct {
+	heldOff
+	c *usecases.JoinCommands
+}
+
+func (blocked) Remove() error { return errors.New("the firewall says no") }
+
+func (b blocked) KillSwitch(domain.KillSwitchStatus) { _, _, _ = b.c.JoinProgress() }
+
+// Whoever quits while the kill switch can't go keeps a service that can try again, for the
+// machine is blocked.
+func TestAQuitThatLeavesTheMachineBlockedFails(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := inNoSpace(nil, nil)
+		c.KillSwitch, c.Report = blocked{c: c}, blocked{c: c}
+		if err := c.Resume(nil); err != nil {
+			t.Fatal(err)
+		}
+		ctx, stop := context.WithCancel(t.Context())
+		ended := make(chan bool, 1)
+		go func() {
+			_, quit := c.Run(ctx)
+			ended <- quit
+		}()
+		var stuck *domain.KillSwitchNotEnforcedError
+		if err := c.Quit(t.Context()); !errors.As(err, &stuck) || stuck.Reason != domain.KillSwitchRemoveFailed {
+			t.Errorf("quit: %v", err)
+		}
+		if synctest.Wait(); len(ended) != 0 {
+			t.Error("the service has ended")
+		}
+		if stop(); <-ended {
+			t.Error("it has quit")
+		}
+	})
+}
+
 // A service that the system stops as the member quits has quit: it stays down.
 func TestQuitAsTheSystemStopsIt(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		c := &usecases.JoinCommands{}
+		c := inNoSpace(nil, nil)
 		if err := c.Resume(nil); err != nil {
 			t.Fatal(err)
 		}

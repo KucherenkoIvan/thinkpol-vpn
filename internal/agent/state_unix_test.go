@@ -34,7 +34,7 @@ func TestEveryPlaceIsChecked(t *testing.T) {
 		return func(c Config) string { return filepath.Dir(place(c)) }
 	}
 	files := map[string]func(Config) string{
-		"config.json": config, "node.key": inSpace(NodeKeyFile), "space.pub": inSpace(TrustFile), "map.bin": Config.MapPath, "preferences.pb": preferences,
+		"config.json": config, "node.key": inSpace(NodeKeyFile), "space.pub": inSpace(TrustFile), "map.bin": Config.MapPath, "preferences.pb": preferences, "the space's preferences.pb": inSpace(folder.PreferencesFile),
 	}
 	private := map[string]func(Config) string{"space": space, "the cache's blobs": blobs}
 	dirs := map[string]func(Config) string{
@@ -48,7 +48,7 @@ func TestEveryPlaceIsChecked(t *testing.T) {
 			}
 			s := newTestSpace(t)
 			c := located(withConfig(t, s.nodeDir(t, s.b, 1), deviceSample))
-			choose(t, c, domain.Choices{KillSwitch: new(true)})
+			choose(t, c, domain.Choices{KillSwitch: new(true), Exit: new("nl")})
 			if err := os.MkdirAll(c.blobDir(), 0o700); err != nil {
 				t.Fatal(err)
 			}

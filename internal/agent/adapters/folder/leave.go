@@ -26,19 +26,23 @@ func (f Folder) Leave() error {
 }
 
 // Forget removes what is left of the space after Leave: its keys, map and link memory, its
-// lists, and what its member chose, which names its nodes. LeftDir itself goes last, so
-// that after a crash the next start goes on.
+// lists, and with no other space left every list and what was chosen for the device. LeftDir
+// itself goes last, so that after a crash the next start goes on.
 func (f Folder) Forget(lists string) error {
 	left := filepath.Join(f.Data, LeftDir)
 	if _, err := os.Lstat(left); errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
-	// A crash in the middle of saving a join record leaves the one aside, with its keys.
-	asideJoin := filepath.Join(f.Data, "."+JoinFile+".new")
-	for _, path := range []string{filepath.Join(left, NodeKeyFile), filepath.Join(f.Data, PreferencesFile), f.joinPath(), asideJoin, lists, left} {
-		if err := os.RemoveAll(path); err != nil {
-			return err
-		}
+	others, err := f.Others()
+	if err != nil {
+		return err
 	}
-	return nil
+	// A crash in the middle of saving a join record leaves the one aside, with its keys.
+	paths := []string{filepath.Join(left, NodeKeyFile), f.joinPath(), filepath.Join(f.Data, "."+JoinFile+".new")}
+	if len(others) == 0 {
+		paths = append(paths, filepath.Join(f.Data, PreferencesFile), lists)
+	} else if trust, err := (Folder{Data: f.Data, other: LeftDir}).trust(); err == nil {
+		paths = append(paths, filepath.Join(lists, trust.SpaceID.String()))
+	}
+	return removeAll(append(paths, left)...)
 }

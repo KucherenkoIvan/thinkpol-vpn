@@ -137,7 +137,10 @@ func (p *Phone) Namespace() host.Namespace {
 	}
 }
 
+// Device is one run's: the next one may be in another space, where the addresses of this one's
+// sites mean nothing.
 func (p *Phone) Device() host.Device {
+	p.sites.Forget()
 	return host.Device{
 		NewGuard: func() routetable.Guard { return nil },
 		NewRouteTable: func(log *slog.Logger, _ routetable.Guard) (host.RouteTable, error) {

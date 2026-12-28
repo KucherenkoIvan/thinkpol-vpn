@@ -52,5 +52,12 @@ func (q *SettingsQuery) KillSwitchSettings() domain.KillSwitchSettings {
 	return k
 }
 
+// KillSwitchInNoSpace goes by what the member chose for the machine alone, whose mode no space
+// says.
+func (q *SettingsQuery) KillSwitchInNoSpace() domain.KillSwitchSettings {
+	on := q.member().KillSwitch
+	return domain.KillSwitchSettings{On: on != nil && *on, AllowLocalNetwork: q.Settings().AllowLocalNetwork, LinksMarked: q.LinksMarked}
+}
+
 // AsksRouter is whether a p2p link may have the router open a port.
 func (q *SettingsQuery) AsksRouter() bool { return q.KillSwitchSettings().AllowsRouter() }

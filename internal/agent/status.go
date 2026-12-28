@@ -90,6 +90,8 @@ type Status struct {
 	Apps []string
 	// SpaceName is empty where the map gives none.
 	SpaceName string
+	// Spaces are a device's, by name, then id.
+	Spaces []domain.Space
 	// LastRunCrashed: the previous run under the service left a trace on
 	// its stderr; Diagnostics has it.
 	LastRunCrashed bool
@@ -168,7 +170,8 @@ type report struct {
 	dnsUpstreamsRefused int
 	exitDeadline        time.Duration
 	programs            map[string]PluginStatus
-	joining             func() bool // nil but on a machine that is in no space
+	joining             func() bool          // nil but on a machine that is in no space
+	spaces              func() domain.Spaces // those that aren't active
 	// machineProblems are, in a worker, what the supervisor says is wrong with the server.
 	machineProblems []string
 	changed         chan struct{} // some of this did, coalesced; nil until changes
@@ -294,6 +297,15 @@ func (p *report) statusWith(dp *dataplane.Status) Status {
 		})
 	} else {
 		s.ConnectOnBoot, s.EntryNodes = p.connectOnBoot, entryNodes(section, p.transports)
+		if p.spaces != nil {
+			s.Spaces = p.spaces()
+		}
+		if !s.NoSpace {
+			s.Spaces = append(s.Spaces, domain.Space{ID: s.Space, Active: true, Name: s.SpaceName, Mode: p.mode})
+		}
+		slices.SortFunc(s.Spaces, func(a, b domain.Space) int {
+			return cmp.Or(cmp.Compare(a.Name, b.Name), cmp.Compare(a.ID.String(), b.ID.String()))
+		})
 		s.KillSwitch, s.Mode, s.AddressRules, s.Apps, s.sleepers = p.killSwitch, p.mode, p.addressRules, p.apps, sleepers(p.section)
 	}
 	if p.engine != nil {

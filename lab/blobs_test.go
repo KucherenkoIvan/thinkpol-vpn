@@ -74,7 +74,8 @@ func TestBlobDistribution(t *testing.T) {
 	}
 	// server-1's seed: the list, under its hash, where provisioning puts it.
 	hash := seedList(t, server1, list)
-	blobFile := blobDir + "/" + hash
+	lists := blobDir + "/" + regexp.MustCompile(`[0-9a-f]{32}`).FindString(string(file("keys/space.pub")))
+	blobFile := lists + "/" + hash
 
 	up1 := startUp(t, server1)
 	up2 := startUp(t, server2)
@@ -107,7 +108,7 @@ EOF`)
 	if got := devA.MustExec(t, "sha256sum", blobFile); !strings.HasPrefix(got, hash) {
 		t.Fatalf("device-a keeps %q", got)
 	}
-	if got := devA.MustExec(t, "stat", "-c", "%a", blobFile, blobDir); got != "600\n700\n" {
+	if got := devA.MustExec(t, "stat", "-c", "%a", blobFile, lists); got != "600\n700\n" {
 		t.Errorf("modes of the stored list and its directory: %q", got)
 	}
 	// A server keeps what it fetches in memory only: server-1's data

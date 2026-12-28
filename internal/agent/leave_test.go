@@ -34,7 +34,7 @@ func TestAMachineLeavesAndJoinsAnotherSpace(t *testing.T) {
 		if err := errors.Join(n.SetKillSwitch(t.Context(), true), n.SetAllowLocalNetwork(t.Context(), true), n.Leave(t.Context())); err != nil {
 			t.Fatal(err)
 		}
-		if err := <-ended; !errors.Is(err, ErrLeft) {
+		if err := <-ended; !errors.Is(err, ErrRestart) {
 			t.Fatalf("ended with %v", err)
 		}
 		stop()
@@ -56,7 +56,7 @@ func TestAMachineLeavesAndJoinsAnotherSpace(t *testing.T) {
 		if err := m.n.StopJoin(); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := m.n.Join(domain.JoinRequest{Link: other.text(), Name: "laptop", LAN: true}); err != nil {
+		if _, err := m.n.Join(context.Background(), domain.JoinRequest{Link: other.text(), Name: "laptop", LAN: true}); err != nil {
 			t.Fatal(err)
 		}
 		m.reaches(domain.JoinWaiting)
