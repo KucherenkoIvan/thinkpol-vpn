@@ -44,6 +44,28 @@ func (s *Supervisor) Report(space netmap.SpaceID) ([]byte, error) {
 	}
 }
 
+// TellProblems has each process of the space's worker told what is wrong with the server.
+func (s *Supervisor) TellProblems(space netmap.SpaceID, problems []byte) {
+	s.mu.Lock()
+	w := s.workers[space]
+	s.mu.Unlock()
+	if w == nil {
+		return
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if string(w.problems) != string(problems) {
+		w.problems = problems
+		signal(w.problemsChanged)
+	}
+}
+
+func (w *worker) currentProblems() []byte {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.problems
+}
+
 // askReport is nil while no process is ready.
 func (w *worker) askReport() *reportAsk {
 	w.mu.Lock()

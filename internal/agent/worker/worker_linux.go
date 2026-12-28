@@ -52,7 +52,7 @@ func Run(ctx context.Context, space netmap.SpaceID, serve Serve) error {
 	defer gate.close()
 	shared := newSharedListeners(gate)
 	defer shared.update(nil)
-	ch := channels{config: make(chan []byte, 1), listeners: make(chan []SharedListener, 1), counters: make(chan ipc.SharedCounters, 1), reports: make(chan struct{}, 1), programs: make(chan Program, 64)}
+	ch := channels{config: make(chan []byte, 1), listeners: make(chan []SharedListener, 1), counters: make(chan ipc.SharedCounters, 1), reports: make(chan struct{}, 1), problems: make(chan []byte, 1), programs: make(chan Program, 64)}
 	seeds := NewSeeds()
 	asks := &p2pAsks{control: control, waiting: map[uint64]chan string{}}
 	ch.p2p = asks.answered
@@ -71,6 +71,7 @@ func Run(ctx context.Context, space netmap.SpaceID, serve Serve) error {
 		SharedDrops:    shared.drops,
 		SharedCounters: ch.counters,
 		ReportAsked:    ch.reports,
+		Problems:       ch.problems,
 		Report:         func(b []byte) error { return control.Send(ipc.Message{Kind: ipc.KindReport, Payload: b}) },
 		HandMap:        func(envelope []byte) error { return handMap(control, envelope) },
 		AllowP2P:       asks.allow,
@@ -109,6 +110,7 @@ type channels struct {
 	listeners chan []SharedListener
 	counters  chan ipc.SharedCounters
 	reports   chan struct{}
+	problems  chan []byte
 	programs  chan Program
 	p2p       func(ipc.P2P)
 	kept      func([]byte)
@@ -184,6 +186,9 @@ func deliver(m ipc.Message, shared *sharedListeners, ch channels, seeds *Seeds) 
 	case ipc.KindReport:
 		m.CloseFiles()
 		latest(ch.reports, struct{}{})
+	case ipc.KindProblems:
+		m.CloseFiles()
+		latest(ch.problems, m.Payload)
 	default:
 		m.CloseFiles()
 		return fmt.Errorf("worker: unexpected %v message", m.Kind)
