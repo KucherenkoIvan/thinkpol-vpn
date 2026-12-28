@@ -26,6 +26,11 @@ The window says "at rest", with the green dot, only of a link that was up and ha
 ## Done when
 In a test on the fake clock, a direct link reads as never used after the start, as being dialed from its first packet on, then up, then at rest, then as being dialed again; one whose first dial fails reads as failed. Both apps and `tpol status` show each of these. The transport contract, the plugin contract and the guide say when a link is closed and dialed again.
 
+## Won't handle
+- A first dial that nobody answers reads as connecting until its time is over, which for a transport that is slow to dial is longer than the 6 s after which it read as down before.
+- A link that waits for its `link_redial_interval_ms` with a packet for it reads as what it was before: nothing is dialed yet.
+- With one entry node down and the other one's very first dial under way, health says "a neighbor is down" until that dial fails too, and only then "no link is up".
+
 ## Log
 - 2026-12-29 created in backlog
 - 2026-12-29 backlog → in-progress — owner: agent-link-states, branch: tp-435-link-states
