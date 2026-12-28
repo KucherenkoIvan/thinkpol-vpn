@@ -104,7 +104,7 @@ func test(ctx context.Context, args []string) (code int, err error) {
 	}()
 
 	flags := []string{"test", "-tags=lab", "-vet=off", fmt.Sprint("-count=", *count), fmt.Sprint("-timeout=", *timeout), "-skip=" + *skip, fmt.Sprint("-v=", *verbose)}
-	inHub := command(ctx, root, append(append(flags, "-run="+*match, "-p=8", "-parallel=12", "-exec="+self+" exec "+hub.Name), pkgs...)...)
+	inHub := command(ctx, root, append(append(flags, "-run="+*match, "-p=8", "-parallel=24", "-exec="+self+" exec "+hub.Name), pkgs...)...)
 	inHub.Env = append(os.Environ(), "GOOS=linux", "GOARCH="+hub.Arch, "CGO_ENABLED=0", "GOTMPDIR="+hub.WorkDir())
 	var said bytes.Buffer
 	inHub.Stdout, inHub.Stderr = io.MultiWriter(os.Stdout, &said), os.Stderr

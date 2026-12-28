@@ -66,13 +66,13 @@ func (a *adminApp) see(t *testing.T, timeout time.Duration, want string, is func
 	t.Helper()
 	var v adminView
 	lab.Eventually(t, timeout, func() error {
-		// The stream says all at once and again after a change; curl leaves it.
-		res, _ := execResult(a.node, pollTimeout, "curl", "-sSN", "-m", "1", "-b", a.jar, a.origin+"/api/view?key="+a.key)
-		views := regexp.MustCompile(`(?m)^data: ?(\{.*\})$`).FindAllStringSubmatch(res.Stdout, -1)
-		if views == nil {
+		// The stream says all at once, and stays open.
+		res, _ := execResult(a.node, pollTimeout, "bash", "-c", `exec 3< <(exec curl -sSN -m 5 "$@"); grep -m 1 '^data:' <&3; kill $!`,
+			"bash", "-b", a.jar, a.origin+"/api/view?key="+a.key)
+		last, ok := strings.CutPrefix(res.Stdout, "data:")
+		if !ok {
 			return fmt.Errorf("no view: %s%s", res.Stdout, res.Stderr)
 		}
-		last := views[len(views)-1][1]
 		v = adminView{}
 		if err := json.Unmarshal([]byte(last), &v); err != nil {
 			return err

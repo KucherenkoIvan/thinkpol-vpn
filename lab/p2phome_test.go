@@ -148,7 +148,7 @@ func homeRelay(t *testing.T, mode string) {
 	c.MustExec(t, "thinkpol", "disconnect")
 	waitStatus(t, c, tunnelStopped)
 	silent := c.Capture(t, "outbound and udp")
-	unreached(t, a, b4)
+	unreached(t, a, b4, 45) // longer than a neighbor takes to be found
 	if ps := silent.Stop(); len(ps) > 0 {
 		t.Errorf("disconnected device-c sent %d packets, the first %v", len(ps), ps[0])
 	}
@@ -171,7 +171,7 @@ func homeRelay(t *testing.T, mode string) {
 	for _, n := range []*lab.Node{a, b} {
 		reaches(t, n, c4, 2*time.Minute) // the links are there: it's device-c that doesn't relay
 	}
-	unreached(t, a, b4)
+	unreached(t, a, b4, 10)
 	if n := relayedBytes(t, c); n > 0 {
 		t.Errorf("%d bytes relayed without config.json's yes", n)
 	}
@@ -238,10 +238,10 @@ func relayedBytes(t *testing.T, n *lab.Node) uint64 {
 	return bytes
 }
 
-// unreached: for longer than a neighbor takes to be found, no ping comes back.
-func unreached(t *testing.T, from *lab.Node, to netip.Addr) {
+// unreached: of that many pings, one a second, none comes back.
+func unreached(t *testing.T, from *lab.Node, to netip.Addr, pings int) {
 	t.Helper()
-	res, err := execResult(from, 2*time.Minute, "ping", "-c", "45", "-W", "1", to.String())
+	res, err := execResult(from, 2*time.Minute, "ping", "-c", strconv.Itoa(pings), "-W", "1", to.String())
 	if err == nil || !pingNoReplyOrRoute(res) {
 		t.Errorf("%s still reaches %v: %v\n%s", from.Name, to, err, res.Stdout)
 	}
