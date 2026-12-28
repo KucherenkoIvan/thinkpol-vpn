@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/netip"
 	"reflect"
 	"slices"
 	"strings"
@@ -133,7 +134,7 @@ func TestTheUserThatListensIsConfinedBesideThePrograms(t *testing.T) {
 	if err := users.Pass(t.Context(), 9, true, log); err != nil {
 		t.Fatal(err)
 	}
-	reach := firewall.Reach{UDP: []uint16{4500}}
+	reach := firewall.Reach{UDP: []netip.AddrPort{netip.MustParseAddrPort("0.0.0.0:4500")}}
 	check := func(what string, users, routes []uint32, confined *firewall.Confined) {
 		t.Helper()
 		if !slices.Equal(last.users, users) || !slices.Equal(routed(), routes) || !reflect.DeepEqual(last.confined, confined) {

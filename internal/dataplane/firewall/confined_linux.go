@@ -35,13 +35,15 @@ func AddReach(c *nftables.Conn, table *nftables.Table, name string, user uint32,
 		&expr.Bitwise{SourceRegister: 1, DestRegister: 1, Len: 4, Mask: binaryutil.NativeEndian.PutUint32(expr.CtStateBitESTABLISHED), Xor: make([]byte, 4)},
 		&expr.Cmp{Op: expr.CmpOpNeq, Register: 1, Data: make([]byte, 4)})
 	for _, s := range r.Sites {
-		add(expr.VerdictAccept, toSite(s)...)
+		add(expr.VerdictAccept, at(unix.IPPROTO_TCP, s)...)
 	}
 	for _, p := range r.UDP {
-		add(expr.VerdictAccept, port(unix.IPPROTO_UDP, sourcePort, p)...)
+		add(expr.VerdictAccept, port(unix.IPPROTO_UDP, sourcePort, p.Port())...)
 	}
 	add(expr.VerdictDrop)
 }
+
+const confinedChain = "confined"
 
 // addConfined has h's connections to its sites marked, as its listeners' sockets are, and
 // nothing of h's pass the TUN. out comes before every chain that asks for the mark.
@@ -51,16 +53,17 @@ func addConfined(c *nftables.Conn, table *nftables.Table, out *nftables.Chain, h
 	}
 	add(out, append(append(skuid(h.User), oifname(h.TUN)...), verdict(expr.VerdictDrop)...)...)
 	for _, s := range h.Sites {
-		add(out, append(append(skuid(h.User), toSite(s)...), setMark()...)...)
+		add(out, append(append(skuid(h.User), at(unix.IPPROTO_TCP, s)...), setMark()...)...)
 	}
-	AddReach(c, table, "confined", h.User, h.Reach)
+	AddReach(c, table, confinedChain, h.User, h.Reach)
 	accept := nftables.ChainPolicyAccept
 	in := c.AddChain(&nftables.Chain{Name: "input", Table: table, Type: nftables.ChainTypeFilter,
 		Hooknum: nftables.ChainHookInput, Priority: nftables.ChainPriorityFilter, Policy: &accept})
-	add(in, append(append(iifname(h.TUN),
-		&expr.Socket{Key: expr.SocketKeyMark, Register: 1},
-		&expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: binaryutil.NativeEndian.PutUint32(routetable.Mark)},
-	), verdict(expr.VerdictDrop)...)...)
+	for proto, listeners := range map[byte][]netip.AddrPort{unix.IPPROTO_UDP: h.UDP, unix.IPPROTO_TCP: h.TCP} {
+		for _, l := range listeners {
+			add(in, append(append(iifname(h.TUN), at(proto, l)...), verdict(expr.VerdictDrop)...)...)
+		}
+	}
 }
 
 func skuid(user uint32) []expr.Any {
@@ -70,13 +73,17 @@ func skuid(user uint32) []expr.Any {
 	}
 }
 
-func toSite(s netip.AddrPort) []expr.Any {
-	a, family := s.Addr().Unmap(), byte(unix.NFPROTO_IPV6)
+// at is what goes to there, or if it has no address to that port by its family.
+func at(proto byte, there netip.AddrPort) []expr.Any {
+	a, family := there.Addr().Unmap(), byte(unix.NFPROTO_IPV6)
 	if a.Is4() {
 		family = unix.NFPROTO_IPV4
 	}
-	match := append(nfproto(family), daddr(!a.Is4()), &expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: a.AsSlice()})
-	return append(match, port(unix.IPPROTO_TCP, destinationPort, s.Port())...)
+	match := nfproto(family)
+	if !a.IsUnspecified() {
+		match = append(match, daddr(!a.Is4()), &expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: a.AsSlice()})
+	}
+	return append(match, port(proto, destinationPort, there.Port())...)
 }
 
 const sourcePort, destinationPort = 0, 2 // their offsets in UDP's header and TCP's

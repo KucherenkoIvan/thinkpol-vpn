@@ -149,9 +149,10 @@ func TestAConfinedUserReachesOnlyItsSites(t *testing.T) {
 	}{{entry4, 443}, {entry4, 444}, {lan4, 443}, {entry6, 443}, {"10.88.0.2", 443}} {
 		listenTCP(t, p.gw, l.addr, l.port)
 	}
-	const marked, unmarked = 8443, 8444 // the unmarked is another program's, too
+	const marked, unmarked = 8443, 8444
 	p.confinedListens(t, marked, routetable.Mark)
 	p.confinedListens(t, unmarked, 0)
+	listenTCP(t, p.dev, "10.88.0.1", 8445)
 	elsewhere := []struct{ to, dev string }{{entry4 + ":444", ""}, {lan4 + ":443", ""}, {lan4 + ":443", "eth0"}, {"[" + entry6 + "]:443", ""}, {"10.88.0.2:443", ""}, {"10.88.0.2:443", tun}}
 	for _, c := range elsewhere {
 		if err := p.confinedDials(t, c.to, c.dev); err != nil {
@@ -178,7 +179,7 @@ func TestAConfinedUserReachesOnlyItsSites(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	confine(&firewall.Confined{User: confinedUser, TUN: tun, Reach: firewall.Reach{Sites: []netip.AddrPort{netip.MustParseAddrPort(site)}, UDP: []uint16{4500}}})
+	confine(&firewall.Confined{User: confinedUser, TUN: tun, Reach: firewall.Reach{Sites: []netip.AddrPort{netip.MustParseAddrPort(site)}, UDP: []netip.AddrPort{netip.MustParseAddrPort("0.0.0.0:4500")}, TCP: []netip.AddrPort{netip.MustParseAddrPort("0.0.0.0:8443"), netip.MustParseAddrPort("192.0.2.2:8445")}}})
 	if err := p.confinedDials(t, site, ""); err != nil {
 		t.Errorf("the site: %v", err)
 	}
@@ -206,8 +207,8 @@ func TestAConfinedUserReachesOnlyItsSites(t *testing.T) {
 	if p.answered(t, "10.88.0.1:8443") {
 		t.Error("the listener answers who comes by the tunnel")
 	}
-	if !p.answered(t, "10.88.0.1:8444") {
-		t.Error("another program is cut off from the tunnel")
+	if err := dialTCP(t, p.gw, "10.88.0.1", 8445); err != nil {
+		t.Errorf("another program, on the port of a listener at another address, by the tunnel: %v", err)
 	}
 	confine(nil)
 	if err := p.confinedDials(t, site, ""); err == nil {

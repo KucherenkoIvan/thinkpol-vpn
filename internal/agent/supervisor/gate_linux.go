@@ -64,6 +64,7 @@ type gateHost struct {
 type publicListener struct {
 	Listener
 	id      uint32
+	unbound bool // the last gate didn't get its socket
 	serving bool
 	err     error // why not; nil too before the gate says
 	counts  gate.Counts
@@ -125,7 +126,9 @@ func (g *gateHost) confineUser() error {
 	g.mu.Lock()
 	var reach firewall.Reach
 	for _, l := range g.listeners {
-		_ = addReach(&reach, g.opts.Transports, l.Listener) // checked when it was taken
+		if !l.unbound { // else its port is another program's
+			_ = addReach(&reach, g.opts.Transports, l.Listener) // checked when it was taken
+		}
 	}
 	g.mu.Unlock()
 	return g.confine(&reach)
@@ -152,7 +155,7 @@ func (g *gateHost) renew() bool {
 	}
 	g.stale, g.asked = false, time.Time{}
 	for _, l := range g.listeners {
-		l.serving, l.err, l.counts = false, nil, gate.Counts{}
+		l.unbound, l.serving, l.err, l.counts = false, false, nil, gate.Counts{}
 	}
 	signal(g.heard)
 	return len(g.listeners) > 0
@@ -180,6 +183,9 @@ func (g *gateHost) run(ctx context.Context) error {
 		hearing.Wait()
 	}()
 	unbound, err := g.tellAll(p, conn)
+	if err == nil && len(unbound) > 0 {
+		err = g.confineUser()
+	}
 	if err != nil {
 		return err
 	}
@@ -271,6 +277,7 @@ func (g *gateHost) tellAll(p *process, conn *ipc.Conn) (unbound []Listener, err 
 	}
 	for _, l := range g.listeners {
 		if l.err = g.hand(l); l.err != nil {
+			l.unbound = true
 			unbound = append(unbound, l.Listener)
 		}
 	}
@@ -654,13 +661,13 @@ func addReach(reach *firewall.Reach, reg *transport.Registry, l Listener) error 
 	t, _ := reg.Get(l.Transport)
 	switch t := t.(type) {
 	case transport.PacketRoutable:
-		reach.UDP = append(reach.UDP, ap.Port())
+		reach.UDP = append(reach.UDP, ap)
 	case transport.StreamRoutable:
 		site, err := t.Target(l.Settings)
 		if err != nil {
 			return err
 		}
-		reach.Sites = append(reach.Sites, site)
+		reach.Sites, reach.TCP = append(reach.Sites, site), append(reach.TCP, ap)
 	default:
 		return errors.New("no transport for a shared listener")
 	}

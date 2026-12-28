@@ -80,7 +80,7 @@ func goldenState() tableState {
 		egressAllowed: []netip.Prefix{netip.MustParsePrefix("10.9.9.0/24")},
 		transit4:      DefaultTransitIPv4,
 		transit6:      DefaultTransitIPv6,
-		gate:          firewall.Reach{Sites: []netip.AddrPort{netip.MustParseAddrPort("192.0.2.80:443"), netip.MustParseAddrPort("[2001:db8:80::1]:443")}, UDP: []uint16{4500}},
+		gate:          firewall.Reach{Sites: []netip.AddrPort{netip.MustParseAddrPort("192.0.2.80:443"), netip.MustParseAddrPort("[2001:db8:80::1]:443")}, UDP: []netip.AddrPort{netip.MustParseAddrPort("0.0.0.0:4500")}},
 	}
 	slot := func(n int, egress [2]bool, dials ...Dial) {
 		t := transitOf(DefaultTransitIPv4, DefaultTransitIPv6, n)

@@ -10,18 +10,17 @@ import (
 type Reach struct {
 	// Sites it may connect to by TCP.
 	Sites []netip.AddrPort
-	// UDP are its datagram listeners' ports. From one it may send first: conntrack
+	// UDP and TCP are where it listens. From a UDP port it may send first: conntrack
 	// forgets a link that is idle for some minutes.
-	UDP []uint16
+	UDP, TCP []netip.AddrPort
 }
 
 func (r Reach) Equal(o Reach) bool {
-	return slices.Equal(r.Sites, o.Sites) && slices.Equal(r.UDP, o.UDP)
+	return slices.Equal(r.Sites, o.Sites) && slices.Equal(r.UDP, o.UDP) && slices.Equal(r.TCP, o.TCP)
 }
 
 // Confined is a user of a device that is confined to its Reach (PassUsers), by the physical
-// network alone: the TUN neither takes what it sends nor brings its listeners, whose sockets
-// have routetable.Mark, anything.
+// network alone: the TUN neither takes what it sends nor brings its listeners anything.
 type Confined struct {
 	User uint32
 	Reach

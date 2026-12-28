@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"os"
 	"os/exec"
 	"strconv"
@@ -51,7 +52,7 @@ func gatesOpen(t *testing.T) (open []string) {
 
 // The gate's user is confined to its reach before there is a socket or a process of it, with
 // each list of listeners, and until none is left.
-func TestADevicesGateIsHeldForAsLongAsItLives(t *testing.T) {
+func TestADevicesGateIsConfinedForAsLongAsItLives(t *testing.T) {
 	needsLab(t)
 	type confined struct {
 		reach *firewall.Reach
@@ -108,6 +109,31 @@ func TestADevicesGateIsHeldForAsLongAsItLives(t *testing.T) {
 	g.Close()
 	if h := next("closed", func(h confined) bool { return h.reach == nil }); len(h.open) != 0 {
 		t.Errorf("let go of with %v open", h.open)
+	}
+}
+
+// A port that another program has isn't shut to the tunnel for it, once that shows.
+func TestATakenPortStaysAnothersInTheRules(t *testing.T) {
+	needsLab(t)
+	taken, err := net.ListenPacket("udp4", "0.0.0.0:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = taken.Close() }()
+	ports := make(chan int, 64)
+	g, err := newDeviceGate(func(r *firewall.Reach) error {
+		if r != nil {
+			ports <- len(r.UDP)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer g.Close()
+	g.Set(append(deviceListeners(), supervisor.Listener{Transport: udp.Name, Address: taken.LocalAddr().String()}), nil)
+	if first, next := <-ports, <-ports; first != 2 || next != 1 {
+		t.Errorf("the rules have %d ports before the gate has its sockets and %d after", first, next)
 	}
 }
 
