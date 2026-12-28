@@ -103,7 +103,7 @@ func TestOnlyThePickedTransportsAreTried(t *testing.T) {
 		}
 		set := func(order ...string) {
 			t.Helper()
-			if err := b.node.SetTransports(ctx, relay, TransportChoice{Order: order}); err != nil {
+			if err := b.node.SetTransports(ctx, relay, domain.TransportChoice{Order: order}); err != nil {
 				t.Errorf("%v: %v", order, err)
 			}
 		}
@@ -177,7 +177,7 @@ func TestARelayIsTurnedOff(t *testing.T) {
 		b.maps <- s.withGone(t, 2)
 		b.applied(t, 2)
 		soon(t, func() bool { return len(neighborsOf(b.node.Status())) == 2 })
-		set := func(relay netmap.NodeID, choice TransportChoice) {
+		set := func(relay netmap.NodeID, choice domain.TransportChoice) {
 			t.Helper()
 			if err := b.node.SetTransports(ctx, relay, choice); err != nil {
 				t.Fatal(err)
@@ -196,15 +196,15 @@ func TestARelayIsTurnedOff(t *testing.T) {
 			}
 		}
 
-		set(gone, TransportChoice{Off: true})
+		set(gone, domain.TransportChoice{Off: true})
 		off(gone)
 		b.carries(t, memory.Name)
 		soon(t, func() bool { st := b.node.Status(); return len(neighborsOf(st)) == 1 && st.Health().Level == HealthOK })
 
-		set(s.a.ID, TransportChoice{Order: []string{memory.Name}})
-		set(s.a.ID, TransportChoice{Off: true})
+		set(s.a.ID, domain.TransportChoice{Order: []string{memory.Name}})
+		set(s.a.ID, domain.TransportChoice{Off: true})
 		off(gone)
-		if st := b.node.Status(); st.Connection != ConnectionStopped {
+		if st := b.node.Status(); st.Connection != domain.ConnectionStopped {
 			t.Errorf("without a relay the tunnel is %v", st.Connection)
 		}
 		if err := b.node.Connect(ctx); err != nil {
@@ -214,8 +214,8 @@ func TestARelayIsTurnedOff(t *testing.T) {
 
 		// Off isn't in force once it would leave no relay; turning the other off
 		// then is a choice of its own.
-		set(gone, TransportChoice{})
-		set(s.a.ID, TransportChoice{Off: true})
+		set(gone, domain.TransportChoice{})
+		set(s.a.ID, domain.TransportChoice{Off: true})
 		off(s.a.ID)
 		b.maps <- s.build(t, 3)
 		b.applied(t, 3)
@@ -238,7 +238,7 @@ func TestTheAddressesBehindARelayThatIsOffStayInTheTunnel(t *testing.T) {
 		b := startDevice(t, s, reg, true, lan.opt())
 		b.maps <- s.withGone(t, 2)
 		b.applied(t, 2)
-		if err := b.node.SetTransports(context.Background(), gone, TransportChoice{Off: true}); err != nil {
+		if err := b.node.SetTransports(context.Background(), gone, domain.TransportChoice{Off: true}); err != nil {
 			t.Fatal(err)
 		}
 		soon(t, func() bool { return len(neighborsOf(b.node.Status())) == 1 })
@@ -263,7 +263,7 @@ func TestAnExitBehindARelayThatIsOffDoesntAnswer(t *testing.T) {
 		s.deviceRules = []netmap.Rule{{Match: netmap.Match{Kind: netmap.MatchDefault}, Action: netmap.ToChain("us")}}
 		b.maps <- s.withGone(t, 2)
 		b.applied(t, 2)
-		if err := b.node.SetTransports(context.Background(), gone, TransportChoice{Off: true}); err != nil {
+		if err := b.node.SetTransports(context.Background(), gone, domain.TransportChoice{Off: true}); err != nil {
 			t.Fatal(err)
 		}
 		soon(t, func() bool { return len(neighborsOf(b.node.Status())) == 1 })
@@ -287,14 +287,14 @@ func TestAnotherDeviceIsNoRelay(t *testing.T) {
 		if got := b.node.Status().EntryNodes; len(got) != 1 || got[0].ID != s.a.ID {
 			t.Errorf("relays %+v", got)
 		}
-		off := TransportChoice{Off: true}
+		off := domain.TransportChoice{Off: true}
 		if err := b.node.SetTransports(context.Background(), gone, off); !errors.Is(err, domain.ErrUnknownNode) {
 			t.Errorf("a device turned off: %v", err)
 		}
 		if err := b.node.SetTransports(context.Background(), s.a.ID, off); err != nil {
 			t.Fatal(err)
 		}
-		if st := b.node.Status(); st.Connection != ConnectionStopped || st.EntryNodes[0].Choice.Off {
+		if st := b.node.Status(); st.Connection != domain.ConnectionStopped || st.EntryNodes[0].Choice.Off {
 			t.Errorf("without a relay the tunnel is %v, relays %+v", st.Connection, st.EntryNodes)
 		}
 	})
@@ -340,7 +340,7 @@ func TestAPickOfTheFirstTransportIsTriedAtOnce(t *testing.T) {
 				}
 				synctest.Wait()
 				first.refused.Store(false)
-				if err := b.node.SetTransports(context.Background(), s.a.ID, TransportChoice{Order: picked}); err != nil {
+				if err := b.node.SetTransports(context.Background(), s.a.ID, domain.TransportChoice{Order: picked}); err != nil {
 					t.Fatal(err)
 				}
 				b.carries(t, memory.Name)
@@ -385,7 +385,7 @@ func TestAPickedExitIsTheDevices(t *testing.T) {
 			}
 		}})
 		ctx := context.Background()
-		b.tunnel(t, ConnectionRunning)
+		b.tunnel(t, domain.ConnectionRunning)
 		if st := b.node.Status(); st.Exit != "" || len(st.Exits) != 0 {
 			t.Errorf("a space with no way out offers %v, in use %q", st.Exits, st.Exit)
 		}
@@ -446,7 +446,7 @@ func TestAPickedExitIsTheDevices(t *testing.T) {
 		uses("de", exitID("de"), "nl", "de")
 
 		b.maps <- s.buildWithout(t, 5, s.b)
-		b.tunnel(t, ConnectionRemoved)
+		b.tunnel(t, domain.ConnectionRemoved)
 		if st := b.node.Status(); len(st.Exits) != 0 || len(st.EntryNodes) != 0 {
 			t.Errorf("removed, but offers %v and links to %v", st.Exits, st.EntryNodes)
 		}

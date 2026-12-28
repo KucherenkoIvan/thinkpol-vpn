@@ -276,7 +276,7 @@
 //     its state, then its definition. The group gets it too, as any user may
 //     read it there;
 //   - `last_run`: what the previous run under a device's service left on
-//     its stderr ([agent.LastRun]: a panic's or a fatal error's trace, or
+//     its stderr ([domain.LastRun]: a panic's or a fatal error's trace, or
 //     the error it exited with), its head line by line, up to 64 KiB
 //     (`truncated` says there was more); empty after a clean stop and on a
 //     server. Root's, like the host parts: a panic's message may name a

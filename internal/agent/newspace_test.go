@@ -65,7 +65,7 @@ func TestASpaceBeginsOnAMachine(t *testing.T) {
 		if !errors.Is(errKeys, domain.ErrAlreadyInSpace) || !errors.Is(errMap, domain.ErrAlreadyInSpace) {
 			t.Errorf("once more: %v, %v", errKeys, errMap)
 		}
-		if _, err := m.n.Join(JoinRequest{Link: s.text(), LAN: true}); !errors.Is(err, domain.ErrAlreadyInSpace) {
+		if _, err := m.n.Join(domain.JoinRequest{Link: s.text(), LAN: true}); !errors.Is(err, domain.ErrAlreadyInSpace) {
 			t.Errorf("a join after it: %v", err)
 		}
 		if after := contentsOf(t, m.cfg); !bytes.Equal(before, after) {
@@ -165,7 +165,7 @@ func TestALinkAndABeginningReplaceEachOther(t *testing.T) {
 	inJoinBubble(t, func(t *testing.T, s *joinSpace, m *joinMachine) {
 		m.start()
 		m.join(s)
-		m.reaches(JoinWaiting)
+		m.reaches(domain.JoinWaiting)
 		if _, err := m.n.MakeKeys(); err != nil {
 			t.Fatal(err)
 		}
@@ -173,10 +173,10 @@ func TestALinkAndABeginningReplaceEachOther(t *testing.T) {
 			t.Errorf("the link is still under way: %v", err)
 		}
 		m.join(s)
-		m.reaches(JoinUsed) // by the machine it was before
+		m.reaches(domain.JoinUsed) // by the machine it was before
 		m.halt()
 		m.start()
-		m.reaches(JoinUsed)
+		m.reaches(domain.JoinUsed)
 	})
 }
 

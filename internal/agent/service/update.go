@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 )
 
 const (
@@ -50,7 +50,7 @@ type AgentState struct {
 	// Version is "" from an agent too old to report it.
 	Version    string
 	ClosedOff  bool
-	Connection agent.ConnectionState
+	Connection domain.ConnectionState
 	// ReadySpaces are the spaces whose worker is ready (closed off);
 	// WorkerStarts counts all their workers' starts.
 	ReadySpaces  []string
@@ -522,8 +522,8 @@ func notBackReason(before AgentState, known bool, now AgentState, version string
 	if now.ClosedOff != before.ClosedOff {
 		return fmt.Errorf("it runs closed off: %v, it was: %v", now.ClosedOff, before.ClosedOff)
 	}
-	up := before.Connection == agent.ConnectionRunning || before.Connection == agent.ConnectionServing
-	if now.Connection != before.Connection && (up || before.Connection == agent.ConnectionStopped || now.Connection == agent.ConnectionStopped) {
+	up := before.Connection == domain.ConnectionRunning || before.Connection == domain.ConnectionServing
+	if now.Connection != before.Connection && (up || before.Connection == domain.ConnectionStopped || now.Connection == domain.ConnectionStopped) {
 		return fmt.Errorf("its connection is %s, it was %s", now.Connection, before.Connection)
 	}
 	for _, s := range before.ReadySpaces {

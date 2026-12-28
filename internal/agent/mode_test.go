@@ -122,7 +122,7 @@ func TestAConnectedDeviceChangesItsMode(t *testing.T) {
 					},
 					tuning: func(tu *tuning) { tu.tableFault = func() error { host.see(); return nil } },
 				})
-				b.tunnel(t, ConnectionRunning)
+				b.tunnel(t, domain.ConnectionRunning)
 				inPlace(t, &host.memKillSwitches, tc.tunnel)
 				host.taken()
 				a4, _ := overlay(1)
@@ -132,7 +132,7 @@ func TestAConnectedDeviceChangesItsMode(t *testing.T) {
 						t.Fatal(err)
 					}
 					st := b.node.Status()
-					if st.Connection != ConnectionRunning || st.Mode != mode || st.KillSwitch.On != tc.on || !st.KillSwitch.Enforced {
+					if st.Connection != domain.ConnectionRunning || st.Mode != mode || st.KillSwitch.On != tc.on || !st.KillSwitch.Enforced {
 						t.Errorf("%s: status %+v", mode, st)
 					}
 					all := mode == domain.ModeTunnel
@@ -174,19 +174,19 @@ func TestAStartThatFailsInAChangeOfScopeIsRetried(t *testing.T) {
 		host := &breakHost{}
 		b := startDevice(t, s, reg, true, host.opt(func(c *Config) { c.Defaults.Mode = new(domain.ModeLAN) }),
 			deviceOpt{node: func(n *Node) { _ = n.state.choices.Change(domain.Choices{KillSwitch: new(true)}) }})
-		b.tunnel(t, ConnectionRunning)
+		b.tunnel(t, domain.ConnectionRunning)
 		b.failTUN <- struct{}{}
 		var se *domain.StartFailedError
 		if err := b.node.SetMode(t.Context(), domain.ModeTunnel); !errors.As(err, &se) || se.Step != string(engine.StepTUN) {
 			t.Fatalf("got %v, want a start failed at %s", err, engine.StepTUN)
 		}
-		if st := b.node.Status(); st.Connection != ConnectionRetrying || st.Mode != domain.ModeTunnel || !st.KillSwitch.Active {
+		if st := b.node.Status(); st.Connection != domain.ConnectionRetrying || st.Mode != domain.ModeTunnel || !st.KillSwitch.Active {
 			t.Errorf("after the failure: %+v", st)
 		}
 		if r := host.rules(); r == nil || r.TUN != "" {
 			t.Errorf("after the failure the kill switch holds %+v", r)
 		}
-		b.tunnel(t, ConnectionRunning)
+		b.tunnel(t, domain.ConnectionRunning)
 		inPlace(t, &host.memKillSwitches, "connected")
 		if host.want().Mode == routetable.ModeLAN {
 			t.Error("back with the overlay's routes alone")
@@ -203,11 +203,11 @@ func TestAModeChosenWhileDownIsTheNextStarts(t *testing.T) {
 		startNode(t, reg, s.a, s.verified(t, 1))
 		host := &breakHost{}
 		b := startDevice(t, s, reg, false, host.opt(nil))
-		b.tunnel(t, ConnectionStopped)
+		b.tunnel(t, domain.ConnectionStopped)
 		if err := b.node.SetMode(t.Context(), domain.ModeLAN); err != nil {
 			t.Fatal(err)
 		}
-		if st := b.node.Status(); st.Connection != ConnectionStopped || st.Mode != domain.ModeLAN || b.tuns.Load() != 0 || host.count() != 0 {
+		if st := b.node.Status(); st.Connection != domain.ConnectionStopped || st.Mode != domain.ModeLAN || b.tuns.Load() != 0 || host.count() != 0 {
 			t.Errorf("chosen while disconnected: %+v, %d TUNs, %d kill switches", st, b.tuns.Load(), host.count())
 		}
 		if err := b.node.Connect(t.Context()); err != nil {
@@ -226,12 +226,12 @@ func TestAModeChosenWhileDownIsTheNextStarts(t *testing.T) {
 
 		// Removed from the space it waits, and comes back with the last one chosen.
 		b.maps <- s.buildWithout(t, 2, s.b)
-		b.tunnel(t, ConnectionRemoved)
+		b.tunnel(t, domain.ConnectionRemoved)
 		if err := b.node.SetMode(t.Context(), domain.ModeTunnel); err != nil {
 			t.Fatal(err)
 		}
 		b.maps <- s.build(t, 3)
-		b.tunnel(t, ConnectionRunning)
+		b.tunnel(t, domain.ConnectionRunning)
 		if host.want().Mode == routetable.ModeLAN {
 			t.Error("back in the space with the overlay's routes alone")
 		}
@@ -280,7 +280,7 @@ func TestAMemberSendsAddressesTheirOwnWay(t *testing.T) {
 		b := startDevice(t, s, reg, true, host.opt(func(c *Config) {
 			c.Defaults.AddressRules = &[]netmap.Rule{addressRule("198.51.100.0/24", netmap.Direct)}
 		}), withSplitTunnel(rules.SplitTunnelOff))
-		b.tunnel(t, ConnectionRunning)
+		b.tunnel(t, domain.ConnectionRunning)
 		direct := func(address string) bool { return host.want().Direct.Contains(netip.MustParseAddr(address)) }
 		if !direct("198.51.100.7") || direct("192.0.2.7") {
 			t.Error("config.json's rules don't hold before the member has any")

@@ -260,13 +260,13 @@ func (m *joinMachine) halt() {
 
 func (m *joinMachine) join(s *joinSpace) {
 	m.t.Helper()
-	if _, err := m.n.Join(JoinRequest{Link: s.text(), Name: "laptop", LAN: true, Tunnel: true}); err != nil {
+	if _, err := m.n.Join(domain.JoinRequest{Link: s.text(), Name: "laptop", LAN: true, Tunnel: true}); err != nil {
 		m.t.Fatal(err)
 	}
 }
 
 // reaches waits for the state, within a minute of the bubble's.
-func (m *joinMachine) reaches(want JoinState) JoinProgress {
+func (m *joinMachine) reaches(want domain.JoinState) domain.JoinProgress {
 	m.t.Helper()
 	timeout := time.After(time.Minute)
 	for {
@@ -291,7 +291,7 @@ func (m *joinMachine) reaches(want JoinState) JoinProgress {
 // joined checks that the next start is a node's.
 func (m *joinMachine) joined(s *joinSpace) *Node {
 	m.t.Helper()
-	m.reaches(JoinJoined)
+	m.reaches(domain.JoinJoined)
 	if err := <-m.done; !errors.Is(err, ErrJoined) {
 		m.t.Fatalf("ended with %v", err)
 	}
@@ -337,7 +337,7 @@ func TestAMachineJoinsByALink(t *testing.T) {
 			t.Errorf("before a link: %+v", st)
 		}
 		m.join(s)
-		shown := m.reaches(JoinWaiting)
+		shown := m.reaches(domain.JoinWaiting)
 		r := s.request()
 		if host, _ := os.Hostname(); r.Host != host || r.Name != "laptop" || r.Version != "v1.2.3" || r.System == "" || !r.LAN || !r.Tunnel {
 			t.Errorf("the admin reads %+v", r)
@@ -371,21 +371,21 @@ func TestJoiningSurvivesARestart(t *testing.T) {
 	waiting := func(m *joinMachine, s *joinSpace) string {
 		m.start()
 		m.join(s)
-		return m.reaches(JoinWaiting).JoinCode
+		return m.reaches(domain.JoinWaiting).JoinCode
 	}
 	for name, steps := range map[string]func(t *testing.T, s *joinSpace, m *joinMachine){
 		"before anything was sent": func(_ *testing.T, s *joinSpace, m *joinMachine) {
 			m.prepare()
 			m.join(s)
 			m.start()
-			m.reaches(JoinWaiting)
+			m.reaches(domain.JoinWaiting)
 			s.publish(s.request())
 		},
 		"the machine, while it waits": func(t *testing.T, s *joinSpace, m *joinMachine) {
 			code := waiting(m, s)
 			m.halt()
 			m.start()
-			if again := m.reaches(JoinWaiting).JoinCode; again != code {
+			if again := m.reaches(domain.JoinWaiting).JoinCode; again != code {
 				t.Errorf("the code was %s, now %s", code, again)
 			}
 			s.publish(s.request())
@@ -395,7 +395,7 @@ func TestJoiningSurvivesARestart(t *testing.T) {
 			r := *s.request()
 			s.stopServer()
 			bubble.Pass(time.Hour)
-			if p := m.reaches(JoinWaiting); p.JoinCode == "" {
+			if p := m.reaches(domain.JoinWaiting); p.JoinCode == "" {
 				t.Error("the code went with the server")
 			}
 			s.serve()
@@ -412,7 +412,7 @@ func TestJoiningSurvivesARestart(t *testing.T) {
 			s.stopServer()
 			s.serve()
 			m.start()
-			if again := m.reaches(JoinWaiting).JoinCode; again != code {
+			if again := m.reaches(domain.JoinWaiting).JoinCode; again != code {
 				t.Errorf("the code was %s, now %s", code, again)
 			}
 			s.publish(s.request())
@@ -432,9 +432,9 @@ func TestJoiningSurvivesARestart(t *testing.T) {
 			m.blobs = blobs.Net{Listen: unreachable.Listen, Dial: unreachable.Dial}
 			waiting(m, s)
 			s.publish(s.request())
-			m.reaches(JoinApproved)
+			m.reaches(domain.JoinApproved)
 			bubble.Pass(10 * time.Minute)
-			m.reaches(JoinApproved)
+			m.reaches(domain.JoinApproved)
 			m.halt()
 			m.blobs = blobs.Net{Listen: s.overlay.Listen, Dial: s.overlay.Dial}
 			m.start()
@@ -455,7 +455,7 @@ func TestAJoinFileWithAnUnknownKeyIsRefused(t *testing.T) {
 	inJoinBubble(t, func(t *testing.T, s *joinSpace, m *joinMachine) {
 		m.start()
 		m.join(s)
-		m.reaches(JoinWaiting)
+		m.reaches(domain.JoinWaiting)
 		m.halt()
 		file := filepath.Join(m.cfg.DataDir, folder.JoinFile)
 		saved, err := os.ReadFile(file)
@@ -474,7 +474,7 @@ func TestJoiningSurvivesACrashWhileItSaves(t *testing.T) {
 	inJoinBubble(t, func(t *testing.T, s *joinSpace, m *joinMachine) {
 		m.start()
 		m.join(s)
-		m.reaches(JoinWaiting)
+		m.reaches(domain.JoinWaiting)
 		link := filepath.Join(m.cfg.DataDir, folder.JoinFile)
 		join, err := os.ReadFile(link)
 		if err != nil {
@@ -538,10 +538,10 @@ func TestTheSettingsFollowTheJoinsSwitches(t *testing.T) {
 				}
 				choose(t, m.cfg, domain.Choices{AllowLocalNetwork: new(true)})
 				m.start()
-				if _, err := m.n.Join(JoinRequest{Link: s.text(), LAN: true, Tunnel: tc.tunnel, KillSwitch: tc.killSwitch}); err != nil {
+				if _, err := m.n.Join(domain.JoinRequest{Link: s.text(), LAN: true, Tunnel: tc.tunnel, KillSwitch: tc.killSwitch}); err != nil {
 					t.Fatal(err)
 				}
-				m.reaches(JoinWaiting)
+				m.reaches(domain.JoinWaiting)
 				r := s.request()
 				if r.Tunnel != tc.tunnel || !r.LAN || r.Name != "" {
 					t.Errorf("asked %+v", r)
@@ -564,42 +564,42 @@ func TestALinkThatDoesntWorkSaysWhy(t *testing.T) {
 		m.reg = reg
 	}
 	for name, tc := range map[string]struct {
-		want  JoinState
+		want  domain.JoinState
 		steps func(s *joinSpace, m *joinMachine)
 	}{
-		"declined": {JoinDeclined, func(s *joinSpace, m *joinMachine) {
+		"declined": {domain.JoinDeclined, func(s *joinSpace, m *joinMachine) {
 			m.start()
 			m.join(s)
-			m.reaches(JoinWaiting)
+			m.reaches(domain.JoinWaiting)
 			s.place.Declined = true
 			s.publish(nil)
 		}},
-		"used by another machine": {JoinUsed, func(s *joinSpace, m *joinMachine) {
+		"used by another machine": {domain.JoinUsed, func(s *joinSpace, m *joinMachine) {
 			first := newJoinMachine(s.t, s)
 			first.start()
 			first.join(s)
-			first.reaches(JoinWaiting)
+			first.reaches(domain.JoinWaiting)
 			m.start()
 			m.join(s)
 		}},
-		"expired before it was opened": {JoinEnded, func(s *joinSpace, m *joinMachine) {
+		"expired before it was opened": {domain.JoinEnded, func(s *joinSpace, m *joinMachine) {
 			bubble.Pass(linkLife)
 			refuse(m)
 			m.start()
 			m.join(s)
 		}},
-		"expired while it waited": {JoinEnded, func(s *joinSpace, m *joinMachine) {
+		"expired while it waited": {domain.JoinEnded, func(s *joinSpace, m *joinMachine) {
 			m.start()
 			m.join(s)
-			m.reaches(JoinWaiting)
+			m.reaches(domain.JoinWaiting)
 			bubble.Pass(linkLife + time.Hour)
 		}},
-		"unknown to the server, or a wrong clock": {JoinEnded, func(s *joinSpace, m *joinMachine) {
+		"unknown to the server, or a wrong clock": {domain.JoinEnded, func(s *joinSpace, m *joinMachine) {
 			refuse(m)
 			m.start()
 			m.join(s)
 		}},
-		"the same, as a plugin says it": {JoinEnded, func(s *joinSpace, m *joinMachine) {
+		"the same, as a plugin says it": {domain.JoinEnded, func(s *joinSpace, m *joinMachine) {
 			reg, err := transport.NewRegistry(refusingPlugin(m.t))
 			if err != nil {
 				m.t.Fatal(err)
@@ -674,11 +674,11 @@ func TestAMapTheLinkDoesntVouchForIsNotTaken(t *testing.T) {
 		s.link.SigningKey = other
 		m.start()
 		m.join(s)
-		m.reaches(JoinWaiting)
+		m.reaches(domain.JoinWaiting)
 		s.publish(s.request())
-		m.reaches(JoinApproved)
+		m.reaches(domain.JoinApproved)
 		bubble.Pass(time.Hour)
-		m.reaches(JoinApproved)
+		m.reaches(domain.JoinApproved)
 		if m.tuns == 0 {
 			t.Error("no tunnel, so no map was looked at")
 		}
@@ -697,9 +697,9 @@ func TestAStopWhileItSavesIsAStop(t *testing.T) {
 		m.start()
 		m.record.saved = m.stop
 		m.join(s)
-		m.reaches(JoinWaiting)
+		m.reaches(domain.JoinWaiting)
 		s.publish(s.request())
-		m.reaches(JoinJoined)
+		m.reaches(domain.JoinJoined)
 		m.halt()
 		m.isMember(s)
 	})
@@ -709,8 +709,8 @@ func TestStopJoinForgetsTheLink(t *testing.T) {
 	inJoinBubble(t, func(t *testing.T, s *joinSpace, m *joinMachine) {
 		m.start()
 		m.join(s)
-		code := m.reaches(JoinWaiting).JoinCode
-		if p, err := m.n.Join(JoinRequest{Link: s.text(), LAN: true}); err != nil || p.State != JoinWaiting || p.JoinCode != code {
+		code := m.reaches(domain.JoinWaiting).JoinCode
+		if p, err := m.n.Join(domain.JoinRequest{Link: s.text(), LAN: true}); err != nil || p.State != domain.JoinWaiting || p.JoinCode != code {
 			t.Errorf("the same link again: %+v, %v", p, err)
 		}
 		// What a crash before the map was saved leaves.
@@ -749,9 +749,9 @@ func TestAnotherLinkReplacesTheFirst(t *testing.T) {
 		dead.link.Server.Address = netip.MustParseAddrPort("192.0.2.9:443")
 		m.join(&dead)
 		bubble.Pass(time.Hour)
-		m.reaches(JoinConnecting)
+		m.reaches(domain.JoinConnecting)
 		m.join(s)
-		m.reaches(JoinWaiting)
+		m.reaches(domain.JoinWaiting)
 		s.publish(s.request())
 		m.joined(s)
 	})
@@ -774,7 +774,7 @@ func TestALinkOverATransportTheConfigDoesntList(t *testing.T) {
 				withConfig(t, filepath.Dir(m.cfg.DataDir), tc.config)
 			}
 			m.prepare()
-			if _, err := m.n.Join(JoinRequest{Link: s.text(), LAN: true, Tunnel: true}); !errors.Is(err, tc.want) || m.hasJoinFile() != (tc.want == nil) {
+			if _, err := m.n.Join(domain.JoinRequest{Link: s.text(), LAN: true, Tunnel: true}); !errors.Is(err, tc.want) || m.hasJoinFile() != (tc.want == nil) {
 				t.Errorf("%s: %v, want %v; on disk: %v", name, err, tc.want, m.hasJoinFile())
 			}
 		}

@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/crashtrace"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/firewall"
@@ -34,7 +35,7 @@ type Diagnostics struct {
 	Service []string
 	// LastRun is taken only for root: a panic's message or the error a run
 	// exited with may name a public address.
-	LastRun LastRun
+	LastRun domain.LastRun
 }
 
 // DropInReport lists drop-ins for the service's systemd unit
@@ -151,7 +152,7 @@ func (n *common) Diagnose(ctx context.Context, withHostParts bool) Diagnostics {
 		d.KillSwitch = firewall.KillSwitchReport{Unreadable: UnreadableRootOnly}
 		d.DNS = dns.HostReport{Unreadable: UnreadableRootOnly}
 		if d.Status.LastRunCrashed || d.Status.LastRunUnreadable {
-			d.LastRun = LastRun{Unreadable: UnreadableRootOnly}
+			d.LastRun = domain.LastRun{Unreadable: UnreadableRootOnly}
 		}
 		return d
 	}

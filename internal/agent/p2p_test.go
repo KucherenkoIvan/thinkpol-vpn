@@ -44,7 +44,7 @@ func TestADevicesLearnedAddressesComeAndGo(t *testing.T) {
 		host := &breakHost{}
 		on := true
 		b := startDevice(t, s, reg, true, host.opt(nil), deviceOpt{node: func(n *Node) { _ = n.state.choices.Change(domain.Choices{KillSwitch: &on}) }})
-		b.tunnel(t, ConnectionRunning)
+		b.tunnel(t, domain.ConnectionRunning)
 		holds := func() (routes []netip.Addr, rules []firewall.LearnedWay) {
 			synctest.Wait()
 			return host.want().Learned, host.rules().Learned

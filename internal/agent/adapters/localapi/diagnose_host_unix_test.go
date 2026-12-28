@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/firewall"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/netcfg"
@@ -59,7 +60,7 @@ func (h *hostReader) read(_ context.Context, presence agent.AgentPresence) (agen
 			Rules: []routetable.GuardRuleReport{{Text: "block return out quick all"}},
 			PF:    &firewall.KillSwitchPFReport{Enabled: true, Reference: ref}},
 		DNS:     dns.HostReport{Sources: []dns.HostSource{{Name: "scutil --dns", Present: true}}},
-		LastRun: agent.LastRun{Trace: "panic: boom\n"},
+		LastRun: domain.LastRun{Trace: "panic: boom\n"},
 	}, nil
 }
 

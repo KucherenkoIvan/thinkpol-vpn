@@ -201,7 +201,7 @@ func (s *server) ListSpaces(context.Context, *localapiv1.ListSpacesRequest) (*lo
 }
 
 func (s *server) Join(_ context.Context, req *localapiv1.JoinRequest) (*localapiv1.JoinResponse, error) {
-	p, err := s.o.Join.Join(agent.JoinRequest{Link: req.GetLink(), Name: req.GetName(), LAN: req.GetLan(), Tunnel: req.GetTunnel(), KillSwitch: req.GetKillSwitch()})
+	p, err := s.o.Join.Join(domain.JoinRequest{Link: req.GetLink(), Name: req.GetName(), LAN: req.GetLan(), Tunnel: req.GetTunnel(), KillSwitch: req.GetKillSwitch()})
 	if err != nil {
 		return nil, err
 	}
@@ -272,7 +272,7 @@ func (s *server) SetExit(ctx context.Context, req *localapiv1.SetExitRequest) (*
 func (s *server) SetTransports(ctx context.Context, req *localapiv1.SetTransportsRequest) (*localapiv1.SetTransportsResponse, error) {
 	// An id that doesn't parse is the zero one, no node's.
 	entry, _ := netmap.ParseNodeID(req.GetNodeId())
-	choice := agent.TransportChoice{Off: req.GetChoice().GetOff(), Order: req.GetChoice().GetOrder()}
+	choice := domain.TransportChoice{Off: req.GetChoice().GetOff(), Order: req.GetChoice().GetOrder()}
 	if err := s.o.Device.SetTransports(ctx, entry, choice); err != nil {
 		return nil, err
 	}

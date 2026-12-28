@@ -28,6 +28,7 @@ import (
 	"github.com/KucherenkoIvan/go-kernel/grpckit"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/agenttest"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/application/ports"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/logring"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/supervisor"
@@ -287,7 +288,7 @@ func TestTheCLIControlsTheNode(t *testing.T) {
 	// A toggle kept while the kill switch isn't enforced is refused with
 	// the reason, for every client to see.
 	s.node.Lock()
-	s.node.Fail = &domain.KillSwitchNotEnforcedError{Reason: agent.KillSwitchApplyFailed}
+	s.node.Fail = &domain.KillSwitchNotEnforcedError{Reason: domain.KillSwitchApplyFailed}
 	s.node.Unlock()
 	for name, set := range map[string]func(context.Context, bool) (*localapiv1.Status, error){"kill switch": c.SetKillSwitch, "local-network": c.SetAllowLocalNetwork} {
 		if _, err := set(ctx, true); RefusalIn(err).Code != "kill_switch_not_enforced" || RefusalIn(err).Details["reason"] != "apply_failed" {
@@ -466,8 +467,8 @@ func TestStreamsFollowAndEndOnShutdown(t *testing.T) {
 func TestEverythingTheServiceSaysIsSanitized(t *testing.T) {
 	s := serve(t, me())
 	c := dial(t, s.socket)
-	s.node.Shown.Workers = []agent.WorkerStatus{{Space: netmap.SpaceID{1}, Ready: true, Starts: 1}}
-	s.node.Shown.PublicListeners = []agent.PublicListenerStatus{{Transport: "udp\x1b]0;pwned\x07\u202e"}}
+	s.node.Shown.Workers = []ports.WorkerStatus{{Space: netmap.SpaceID{1}, Ready: true, Starts: 1}}
+	s.node.Shown.PublicListeners = []ports.PublicListenerStatus{{Transport: "udp\x1b]0;pwned\x07\u202e"}}
 	st, err := c.Status(context.Background())
 	if err != nil {
 		t.Fatal(err)

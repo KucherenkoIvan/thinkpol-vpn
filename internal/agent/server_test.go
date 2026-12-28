@@ -19,6 +19,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/application/ports"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/application/usecases"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/ipc"
@@ -297,7 +298,7 @@ func TestTheWorkerConfigCarriesTheLinksSettings(t *testing.T) {
 		"transports.reality.idle_check": domain.FromConfig, "transports.udp.idle_check": domain.FromSpace}); !maps.Equal(st.Sources, want) {
 		t.Errorf("sources %v, want %v", st.Sources, want)
 	}
-	if want := []Rejected{{What: "split_tunnel", Why: domain.DefaultNotUsable}}; !slices.Equal(st.Rejected, want) || !slices.Contains(st.Health().Problems, ProblemDefaultNotUsable) {
+	if want := []domain.Rejected{{What: "split_tunnel", Why: domain.DefaultNotUsable}}; !slices.Equal(st.Rejected, want) || !slices.Contains(st.Health().Problems, ProblemDefaultNotUsable) {
 		t.Errorf("rejected %v, health %v", st.Rejected, st.Health())
 	}
 }
@@ -340,14 +341,14 @@ func TestServerSaysAppliedOnceItsListenersServe(t *testing.T) {
 		}
 		<-sup.holding
 		bubble.Pass(time.Second) // nothing may show it meanwhile
-		if st := r.report.status(); st.Connection != ConnectionStarting || applied(1) {
-			t.Fatalf("while the listeners open: tunnel %v, want %v, and no map applied line; log:\n%s", st.Connection, ConnectionStarting, r.log)
+		if st := r.report.status(); st.Connection != domain.ConnectionStarting || applied(1) {
+			t.Fatalf("while the listeners open: tunnel %v, want %v, and no map applied line; log:\n%s", st.Connection, domain.ConnectionStarting, r.log)
 		}
 		if h := r.report.status().Health(); !slices.Contains(h.Problems, ProblemStarting) {
 			t.Fatalf("health while the listeners open: %+v, want %q among its problems", h, ProblemStarting)
 		}
 		sup.hold <- struct{}{}
-		soon(t, func() bool { st := r.report.status(); return st.Connection == ConnectionServing && !st.Retrying })
+		soon(t, func() bool { st := r.report.status(); return st.Connection == domain.ConnectionServing && !st.Retrying })
 		if !applied(1) {
 			t.Fatalf("no map applied line for version 1 once served; log:\n%s", r.log)
 		}
@@ -405,29 +406,29 @@ func TestServerConnectionSaysWhetherItsListenersServe(t *testing.T) {
 			defer sup.mu.Unlock()
 			sup.failLists, sup.servedOnFailure = 1, served
 		}
-		r.statusReads(t, "every listener failed at the start", Status{Connection: ConnectionRetrying, Retrying: true, MapVersion: 1}, HealthDown, ProblemRetrying)
+		r.statusReads(t, "every listener failed at the start", Status{Connection: domain.ConnectionRetrying, Retrying: true, MapVersion: 1}, HealthDown, ProblemRetrying)
 		retry <- time.Now()
-		r.statusReads(t, "retried, all serving", Status{Connection: ConnectionServing, MapVersion: 1}, HealthOK)
+		r.statusReads(t, "retried, all serving", Status{Connection: domain.ConnectionServing, MapVersion: 1}, HealthOK)
 
 		failNext(1)
 		r.maps <- s.buildEditing(t, 2, s.a, second)
-		r.statusReads(t, "one of map 2's listeners failed", Status{Connection: ConnectionServing, Retrying: true, MapVersion: 2}, HealthDegraded, ProblemRetrying)
+		r.statusReads(t, "one of map 2's listeners failed", Status{Connection: domain.ConnectionServing, Retrying: true, MapVersion: 2}, HealthDegraded, ProblemRetrying)
 		retry <- time.Now()
-		r.statusReads(t, "map 2 retried", Status{Connection: ConnectionServing, MapVersion: 2}, HealthOK)
+		r.statusReads(t, "map 2 retried", Status{Connection: domain.ConnectionServing, MapVersion: 2}, HealthOK)
 
 		failNext(0)
 		r.maps <- s.buildEditing(t, 3, s.a, second)
-		r.statusReads(t, "every listener of map 3 failed", Status{Connection: ConnectionRetrying, Retrying: true, MapVersion: 3}, HealthDown, ProblemRetrying)
+		r.statusReads(t, "every listener of map 3 failed", Status{Connection: domain.ConnectionRetrying, Retrying: true, MapVersion: 3}, HealthDown, ProblemRetrying)
 		retry <- time.Now()
-		r.statusReads(t, "map 3 retried", Status{Connection: ConnectionServing, MapVersion: 3}, HealthOK)
+		r.statusReads(t, "map 3 retried", Status{Connection: domain.ConnectionServing, MapVersion: 3}, HealthOK)
 
 		r.maps <- s.buildWithout(t, 4, s.a)
-		r.statusReads(t, "out of its space", Status{Connection: ConnectionRemoved, MapVersion: 4, Removed: true}, HealthDown, ProblemRemoved)
+		r.statusReads(t, "out of its space", Status{Connection: domain.ConnectionRemoved, MapVersion: 4, Removed: true}, HealthDown, ProblemRemoved)
 
 		r.stop()
 		err := <-r.done
 		r.done <- err // for the cleanup
-		r.statusReads(t, "stopped", Status{Connection: ConnectionStopped, MapVersion: 4, Removed: true}, HealthDown, ProblemRemoved, ProblemStopped)
+		r.statusReads(t, "stopped", Status{Connection: domain.ConnectionStopped, MapVersion: 4, Removed: true}, HealthDown, ProblemRemoved, ProblemStopped)
 	})
 }
 
@@ -664,7 +665,7 @@ func TestServeSpace(t *testing.T) {
 			n, wait := serve(t, sess)
 			n.applied(t, 1)
 			asked <- struct{}{}
-			sup := stubWorkers{has: []WorkerStatus{{Space: s.id, Ready: true}}, reports: map[netmap.SpaceID][]byte{s.id: <-reports}}
+			sup := stubWorkers{has: []ports.WorkerStatus{{Space: s.id, Ready: true}}, reports: map[netmap.SpaceID][]byte{s.id: <-reports}}
 			st := (&report{isolation: supervisor.IsolationContainer, space: s.id, workers: sup}).status()
 			if st.DataPlane == nil || st.DataPlane.MTU == 0 || len(st.DataPlane.Peers) != 1 || st.DataPlane.Peers[0].ID != s.b.ID {
 				t.Errorf("status %+v, data plane %+v", st, st.DataPlane)
@@ -947,8 +948,8 @@ func TestServerWithoutListenersServesUntilRemoved(t *testing.T) {
 		s := newTestSpace(t)
 		none := func(sec *netmap.Section) { sec.Node.Listeners = nil }
 		r := runServerSpaces(t, s, &fakeSupervisor{}, none)
-		r.statusReads(t, "no listener listed", Status{Connection: ConnectionServing, MapVersion: 1}, HealthOK)
+		r.statusReads(t, "no listener listed", Status{Connection: domain.ConnectionServing, MapVersion: 1}, HealthOK)
 		r.maps <- s.buildWithout(t, 2, s.a)
-		r.statusReads(t, "out of its space", Status{Connection: ConnectionRemoved, MapVersion: 2, Removed: true}, HealthDown, ProblemRemoved)
+		r.statusReads(t, "out of its space", Status{Connection: domain.ConnectionRemoved, MapVersion: 2, Removed: true}, HealthDown, ProblemRemoved)
 	})
 }

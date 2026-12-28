@@ -25,6 +25,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/localapi"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/agenttest"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/logring"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
@@ -76,7 +77,7 @@ func serveAPI(t *testing.T, m *agenttest.Machine, p localapi.Policy) string {
 // (no handshake yet, nothing skipped, no split tunnel problem).
 func connectedDevice() agent.Status {
 	return agent.Status{
-		Space: netmap.SpaceID{0xab, 1}, MapVersion: 7, Connection: agent.ConnectionRunning,
+		Space: netmap.SpaceID{0xab, 1}, MapVersion: 7, Connection: domain.ConnectionRunning,
 		SplitTunnel: "space", RulesEnforced: true, Interface: "tun0",
 		DataPlane: &dataplane.Status{MTU: 1328, IPv6: true,
 			Peers:     []dataplane.PeerStatus{{ID: netmap.NodeID{0, 0, 0, 0, 0, 0, 0, 1}, Device: "overlay"}},

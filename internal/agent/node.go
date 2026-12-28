@@ -96,11 +96,11 @@ func Prepare(cfg Config, logs Logs, plat Platform) (*Node, error) {
 	}
 	n.report = report{isolation: cfg.Isolation, space: st.Trust.SpaceID}
 	if !cfg.ClosedOff() {
-		n.report.killSwitch.Error = KillSwitchNotApplied
+		n.report.killSwitch.Error = domain.KillSwitchNotApplied
 	}
 	n.TakeDefaults()
 	n.report.show(n.Member, n.Conn)
-	n.report.conn = ConnectionStopped // nothing runs yet
+	n.report.conn = domain.ConnectionStopped // nothing runs yet
 	n.report.Took(n.Settings())
 	return n, nil
 }

@@ -24,7 +24,7 @@ import (
 
 // config.json's lists are what the node allows.
 func TestTheConfigsListsAreWhatIsAllowed(t *testing.T) {
-	for file, want := range map[string]Allowed{
+	for file, want := range map[string]domain.Allowed{
 		`{"mode": "tunnel", "transports": {"udp": {}}}`:                                                 {Transports: []string{"udp"}},
 		`{"mode": "lan", "transports": {"udp": {}, "reality": {}}}`:                                     {Transports: []string{"reality", "udp"}},
 		`{"isolation": "container", "ingress": {}, "transports": {"reality": {}}}`:                      {Transports: []string{"reality"}, Ingress: true},
@@ -112,7 +112,7 @@ func TestAWorkerForwardsOnlyWithRelayAllowed(t *testing.T) {
 }
 
 // startServer runs a's server in dir on a stand-in supervisor, as up does.
-func startServer(t *testing.T, s *testSpace, dir string, allowed Allowed) (*Node, *fakeSupervisor, chan<- []byte, func()) {
+func startServer(t *testing.T, s *testSpace, dir string, allowed domain.Allowed) (*Node, *fakeSupervisor, chan<- []byte, func()) {
 	t.Helper()
 	_, reg := memoryRegistry(t)
 	cfg := serverConfig(dir)
@@ -145,10 +145,13 @@ func TestAServerRunsOnlyWhatItsConfigAllows(t *testing.T) {
 			sec.Node.Listeners = append(sec.Node.Listeners, netmap.Listener{Transport: "udp", Address: s.listen})
 		}
 		dir := s.nodeDir(t, s.a, 1)
-		allowed := Allowed{Transports: []string{memory.Name}, Ingress: true}
+		allowed := domain.Allowed{Transports: []string{memory.Name}, Ingress: true}
 		check := func(n *Node, sup *fakeSupervisor, version uint64, inbound int) {
 			t.Helper()
-			soon(t, func() bool { st := n.Status(); return st.MapVersion == version && st.Connection == ConnectionServing })
+			soon(t, func() bool {
+				st := n.Status()
+				return st.MapVersion == version && st.Connection == domain.ConnectionServing
+			})
 			sp, ls, _ := sup.last()
 			if len(sp) != 1 || sp[0].Egress != (supervisor.EgressGrant{}) || len(sp[0].Inbound[memory.Name]) != inbound {
 				t.Errorf("version %d: spaces %+v, want no egress and %d inbound links", version, sp, inbound)
@@ -160,7 +163,7 @@ func TestAServerRunsOnlyWhatItsConfigAllows(t *testing.T) {
 				t.Errorf("version %d: the worker is allowed %+v, %v", version, c.Allowed, err)
 			}
 			st := n.Status()
-			if want := []Rejected{{What: "egress", Why: domain.SwitchNotAllowed}, {What: "udp listener", Why: domain.TransportNotAllowed}}; !slices.Equal(st.Rejected, want) {
+			if want := []domain.Rejected{{What: "egress", Why: domain.SwitchNotAllowed}, {What: "udp listener", Why: domain.TransportNotAllowed}}; !slices.Equal(st.Rejected, want) {
 				t.Errorf("version %d: rejected %v, want %v", version, st.Rejected, want)
 			}
 			if h := st.Health(); h.Level != HealthDegraded || !slices.Equal(h.Problems, []Problem{ProblemSwitchNotAllowed, ProblemTransportNotAllowed}) {
@@ -169,7 +172,7 @@ func TestAServerRunsOnlyWhatItsConfigAllows(t *testing.T) {
 		}
 
 		n, sup, maps, stop := startServer(t, s, dir, allowed)
-		soon(t, func() bool { return n.Status().Connection == ConnectionServing })
+		soon(t, func() bool { return n.Status().Connection == domain.ConnectionServing })
 		if st := n.Status(); len(st.Rejected) != 0 || st.Health().Level != HealthOK {
 			t.Fatalf("on a map that asks for nothing more: %+v", st)
 		}
@@ -203,7 +206,7 @@ func TestANodeClosedOffRunsNothingOfAMapWithLANAndTunnel(t *testing.T) {
 			var st Status
 			soon(t, func() bool {
 				st = n.Status()
-				return st.IsolationMismatch && st.MapVersion == version && st.Connection == ConnectionRemoved
+				return st.IsolationMismatch && st.MapVersion == version && st.Connection == domain.ConnectionRemoved
 			})
 			if h := st.Health(); h.Level != HealthDown || !slices.Equal(h.Problems, []Problem{ProblemIsolationMismatch}) {
 				t.Errorf("version %d: health %+v", version, h)
@@ -214,7 +217,10 @@ func TestANodeClosedOffRunsNothingOfAMapWithLANAndTunnel(t *testing.T) {
 		}
 		idle(1)
 		maps <- s.build(t, 2)
-		soon(t, func() bool { st := n.Status(); return st.Connection == ConnectionServing && !st.IsolationMismatch })
+		soon(t, func() bool {
+			st := n.Status()
+			return st.Connection == domain.ConnectionServing && !st.IsolationMismatch
+		})
 		maps <- s.buildBoth(t, 3, lanAndTunnel)
 		idle(3)
 	})
@@ -228,8 +234,8 @@ func TestADeviceWithNoAllowedTransportHasNoLink(t *testing.T) {
 		_, reg := memoryRegistry(t)
 		startNode(t, reg, s.a, s.verified(t, 1))
 		b := startDevice(t, s, reg, true, deviceOpt{prepare: func(c *Config, _ *Platform) { c.Allowed.Transports = []string{"udp"} }})
-		st := b.tunnel(t, ConnectionRunning)
-		if want := []Rejected{{What: "link to " + s.a.ID.String() + " over " + memory.Name, Why: domain.TransportNotAllowed}}; !slices.Equal(st.Rejected, want) {
+		st := b.tunnel(t, domain.ConnectionRunning)
+		if want := []domain.Rejected{{What: "link to " + s.a.ID.String() + " over " + memory.Name, Why: domain.TransportNotAllowed}}; !slices.Equal(st.Rejected, want) {
 			t.Errorf("rejected %v, want %v", st.Rejected, want)
 		}
 		h := st.Health()

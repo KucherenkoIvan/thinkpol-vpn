@@ -484,7 +484,7 @@ func TestAShutdownDuringTheFirstApplyIsNoFailure(t *testing.T) {
 		}
 		// Its connection is down with it.
 		n.noRefusals(t)
-		if n.conn.State() != ConnectionStopped {
+		if n.conn.State() != domain.ConnectionStopped {
 			t.Errorf("connection %s after a shutdown during the first start", n.conn.State())
 		}
 	})
@@ -619,7 +619,7 @@ func TestAFailedStartClearsACrashedRunsRouteTable(t *testing.T) {
 			t.Fatal("it started without a TUN")
 		}
 		n.noRefusals(t)
-		if n.conn.State() != ConnectionStopped {
+		if n.conn.State() != domain.ConnectionStopped {
 			t.Errorf("connection %s after a failed first start", n.conn.State())
 		}
 		if cleared.Load() == 0 {

@@ -53,7 +53,7 @@ type exitRow struct {
 type partial struct {
 	err    error
 	code   string
-	st     *agent.KillSwitchStatus
+	st     *domain.KillSwitchStatus
 	stdout string
 }
 
@@ -119,9 +119,9 @@ func TestEveryCommandExitsBySysexits(t *testing.T) {
 	membershipFailed := group(failingMembership{errors.New("dsmemberutil: exit status 1")})
 	const down = "/nonexistent/thinkpol-api/api.sock"
 	const status = `connection: +running`
-	applyFailed := &agent.KillSwitchStatus{On: true, Active: true, Error: agent.KillSwitchApplyFailed}
-	removeFailed := &agent.KillSwitchStatus{Error: agent.KillSwitchRemoveFailed}
-	notEnforced := func(reason agent.KillSwitchError, st *agent.KillSwitchStatus) partial {
+	applyFailed := &domain.KillSwitchStatus{On: true, Active: true, Error: domain.KillSwitchApplyFailed}
+	removeFailed := &domain.KillSwitchStatus{Error: domain.KillSwitchRemoveFailed}
+	notEnforced := func(reason domain.KillSwitchError, st *domain.KillSwitchStatus) partial {
 		return partial{&domain.KillSwitchNotEnforcedError{Reason: reason}, "kill_switch_not_enforced", st, `kill switch: .*\(not enforced: ` + string(reason)}
 	}
 	serverMode := partial{err: domain.ErrClosedOff, code: "closed_off"}
@@ -142,13 +142,13 @@ func TestEveryCommandExitsBySysexits(t *testing.T) {
 		{path: []string{"address"}},
 		{path: []string{"address"}, values: []string{"192.0.2.0/24", "block"}, partials: []partial{serverMode,
 			{err: fmt.Errorf("%w: laying out failed", domain.ErrSplitTunnelNotEnforced), code: "split_tunnel_not_enforced"}}},
-		{path: []string{"quit"}, partials: []partial{serverMode, notEnforced(agent.KillSwitchRemoveFailed, removeFailed),
+		{path: []string{"quit"}, partials: []partial{serverMode, notEnforced(domain.KillSwitchRemoveFailed, removeFailed),
 			{err: &domain.HostNotRestoredError{Left: []string{"dns"}}, code: "host_not_restored"}}},
 		{path: []string{"join"}},
 		{path: []string{"join"}, values: []string{agenttest.Link(t)}, inNoSpace: true, partials: []partial{serverMode, {err: domain.ErrAlreadyInSpace, code: "already_in_space"}, {err: domain.ErrConfigDiffers, code: "config_differs"}}},
-		{path: []string{"kill-switch"}, values: []string{"on"}, partials: []partial{serverMode, notEnforced(agent.KillSwitchApplyFailed, applyFailed)}},
-		{path: []string{"kill-switch"}, values: []string{"off"}, partials: []partial{notEnforced(agent.KillSwitchRemoveFailed, removeFailed)}},
-		{path: []string{"local-network"}, values: []string{"off"}, partials: []partial{serverMode, notEnforced(agent.KillSwitchApplyFailed, applyFailed)}},
+		{path: []string{"kill-switch"}, values: []string{"on"}, partials: []partial{serverMode, notEnforced(domain.KillSwitchApplyFailed, applyFailed)}},
+		{path: []string{"kill-switch"}, values: []string{"off"}, partials: []partial{notEnforced(domain.KillSwitchRemoveFailed, removeFailed)}},
+		{path: []string{"local-network"}, values: []string{"off"}, partials: []partial{serverMode, notEnforced(domain.KillSwitchApplyFailed, applyFailed)}},
 		{path: []string{"connect-on-boot"}, values: []string{"on"}, partials: []partial{serverMode}},
 		{path: []string{"exit"}},
 		{path: []string{"exit"}, values: []string{"de"}, partials: []partial{{err: fmt.Errorf("%w: laying out failed", domain.ErrSplitTunnelNotEnforced), code: "split_tunnel_not_enforced"}}},

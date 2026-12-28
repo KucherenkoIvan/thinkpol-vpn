@@ -59,7 +59,7 @@ func TestThePreviousRunsTraceIsServed(t *testing.T) {
 
 	s.node.Lock()
 	s.node.Shown.LastRunCrashed = true
-	s.node.Diag.LastRun = agent.LastRun{Trace: "panic: boom\n\ngoroutine 1 [running]:\n", Truncated: true}
+	s.node.Diag.LastRun = domain.LastRun{Trace: "panic: boom\n\ngoroutine 1 [running]:\n", Truncated: true}
 	s.node.Unlock()
 	if d, err = c.Diagnose(ctx); err != nil {
 		t.Fatal(err)

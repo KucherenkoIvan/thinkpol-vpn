@@ -39,7 +39,7 @@ type Status struct {
 	IsolationMismatch bool
 	// Rejected is what the map asks of the node and its config.json doesn't
 	// allow, and the defaults it has for it that the node can't use.
-	Rejected []Rejected
+	Rejected []domain.Rejected
 	// NoEndpoint: the map gives a node that doesn't run closed off links, and none of them has an endpoint
 	// left to dial.
 	NoEndpoint bool
@@ -50,7 +50,7 @@ type Status struct {
 	// so the data plane's neighbors have them only while they are up. A node that runs
 	// closed off has none.
 	sleepers   []path.NodeID
-	Connection ConnectionState
+	Connection domain.ConnectionState
 	// Retrying: a start, an Apply or (closed off) serving the map failed and
 	// waits to be retried.
 	Retrying bool
@@ -63,8 +63,8 @@ type Status struct {
 	Listeners int
 	// Interface is a device's TUN while its data plane runs.
 	Interface       string
-	Workers         []WorkerStatus
-	PublicListeners []PublicListenerStatus
+	Workers         []ports.WorkerStatus
+	PublicListeners []ports.PublicListenerStatus
 	Egress          *ports.Egress
 	// SplitTunnel is the device's choice; while the data plane switches,
 	// the new one as soon as the router enforces it. RulesEnforced: the
@@ -82,7 +82,7 @@ type Status struct {
 	// EntryNodes are the nodes whose links' transports the member picks, connected or not.
 	EntryNodes    []EntryNodeStatus
 	ConnectOnBoot bool
-	KillSwitch    KillSwitchStatus
+	KillSwitch    domain.KillSwitchStatus
 	// Mode is empty on a node that runs closed off.
 	Mode domain.Mode
 	// AddressRules are the member's own (Node.SetAddressRules), not config.json's.
@@ -121,18 +121,13 @@ type EntryNodeStatus struct {
 	// Transports are in the space's order.
 	Transports []EntryNodeTransport
 	// Choice is the member's as far as it is in force.
-	Choice TransportChoice
+	Choice domain.TransportChoice
 }
 
 type EntryNodeTransport struct {
 	Name         string
 	FallbackOnly bool
 }
-
-type (
-	WorkerStatus         = ports.WorkerStatus
-	PublicListenerStatus = ports.PublicListenerStatus
-)
 
 // report keeps a node's status: written by the goroutines that run the node, read
 // from any.
@@ -144,9 +139,9 @@ type report struct {
 	mapsRefused uint64
 	removed     bool
 	mismatch    bool
-	rejected    []Rejected
+	rejected    []domain.Rejected
 	noEndpoint  bool
-	conn        ConnectionState
+	conn        domain.ConnectionState
 	retrying    bool
 	// engine is cleared before the engine closes, and Status calls it under
 	// mu, so it is never used closed.
@@ -158,7 +153,7 @@ type report struct {
 	// plane is laying out (zero when none); layoutFailed is about chosen.
 	chosen, switching ruleChoice
 	layoutFailed      bool
-	killSwitch        KillSwitchStatus
+	killSwitch        domain.KillSwitchStatus
 	mode              domain.Mode
 	addressRules      []netmap.Rule
 	sources           map[string]domain.Source
@@ -166,7 +161,7 @@ type report struct {
 	// domain.Settings.Transports.
 	section             netmap.Section
 	transports          domain.TransportChoices
-	lastRun             LastRun
+	lastRun             domain.LastRun
 	names               func() ports.Names // nil while down
 	dnsUpstreamsRefused int
 	exitDeadline        time.Duration
@@ -251,7 +246,7 @@ func (p *report) forDiagnostics() (Status, string, *dataplane.ApplyTrace) {
 	return s, tun, last
 }
 
-func (p *report) lastRunTrace() LastRun {
+func (p *report) lastRunTrace() domain.LastRun {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.lastRun
@@ -576,13 +571,13 @@ func (s Status) Health() Health {
 		add(HealthDown, ProblemIsolationMismatch)
 	}
 	switch s.Connection {
-	case ConnectionStopped:
+	case domain.ConnectionStopped:
 		add(HealthDown, ProblemStopped)
-	case ConnectionStarting:
+	case domain.ConnectionStarting:
 		add(HealthDown, ProblemStarting)
-	case ConnectionRetrying:
+	case domain.ConnectionRetrying:
 		add(HealthDown, ProblemRetrying)
-	case ConnectionServing:
+	case domain.ConnectionServing:
 		s.serverProblems(add)
 	}
 	switch {
@@ -598,8 +593,8 @@ func (s Status) Health() Health {
 		add(HealthDegraded, ProblemDNSNoAnswer)
 	}
 	switch s.KillSwitch.Error {
-	case "", KillSwitchNotApplied:
-	case KillSwitchUnsupported:
+	case "", domain.KillSwitchNotApplied:
+	case domain.KillSwitchUnsupported:
 		add(HealthDegraded, ProblemKillSwitchUnsupported)
 	default:
 		add(HealthDegraded, ProblemKillSwitch)

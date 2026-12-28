@@ -181,7 +181,7 @@
 // The host of a node that runs closed off is its own, so what a run without an
 // isolation left there is cleared at start, mismatch or not.
 //
-// What config.json allows of a map ([Allowed]) cuts every section before anything reads
+// What config.json allows of a map ([domain.Allowed]) cuts every section before anything reads
 // it, in the supervisor, in a worker and in a node that isn't closed
 // off. What was cut is worked out each time, never stored: Status.Rejected (health
 // problems transport_not_allowed and switch_not_allowed) and the log name it.
