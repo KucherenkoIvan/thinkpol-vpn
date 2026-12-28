@@ -31,9 +31,9 @@ import (
 // Diagnose leaves out the host's parts, which name public addresses, for the group.
 func (s *server) Diagnose(ctx context.Context, _ *localapiv1.DiagnoseRequest) (*localapiv1.DiagnoseResponse, error) {
 	c, ok := callerFrom(ctx)
-	d := s.node.Diagnose(ctx, ok && s.policy.isAdmin(c))
+	d := s.o.Diagnose(ctx, ok && s.policy.isAdmin(c))
 	d.Agent = agent.AgentRunning
-	return &localapiv1.DiagnoseResponse{Diagnostics: diagnosticsProto(d, time.Now(), s.version)}, nil
+	return &localapiv1.DiagnoseResponse{Diagnostics: diagnosticsProto(d, time.Now(), s.o.Version)}, nil
 }
 
 func diagnosticsProto(d agent.Diagnostics, now time.Time, version string) *localapiv1.Diagnostics {

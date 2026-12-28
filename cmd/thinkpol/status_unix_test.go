@@ -24,6 +24,7 @@ import (
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/localapi"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/agenttest"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/logring"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
@@ -31,76 +32,17 @@ import (
 	localapiv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/localapi/v1"
 )
 
-// statusNode is a connected device whose status the test sets. It
-// serves only the status: anything else fails the test, so `status` is
-// seen to read the service's state and nothing more.
-type statusNode struct {
-	localapi.Node // the calls no command makes
-	t             *testing.T
-	st            agent.Status
-}
-
-func (n *statusNode) Status() agent.Status { return n.st }
-func (n *statusNode) Connect(context.Context) error {
-	n.t.Error("status called Connect")
-	return nil
-}
-func (n *statusNode) Disconnect(context.Context) error {
-	n.t.Error("status called Disconnect")
-	return nil
-}
-func (n *statusNode) SetSplitTunnel(context.Context, string) error {
-	n.t.Error("status called SetSplitTunnel")
-	return nil
-}
-func (n *statusNode) SetExit(context.Context, string) error {
-	n.t.Error("status called SetExit")
-	return nil
-}
-func (n *statusNode) SetTransports(context.Context, netmap.NodeID, agent.TransportChoice) error {
-	n.t.Error("status called SetTransports")
-	return nil
-}
-func (n *statusNode) SetConnectOnBoot(bool) error {
-	n.t.Error("status called SetConnectOnBoot")
-	return nil
-}
-func (n *statusNode) SetKillSwitch(context.Context, bool) error {
-	n.t.Error("status called SetKillSwitch")
-	return nil
-}
-func (n *statusNode) SetAllowLocalNetwork(context.Context, bool) error {
-	n.t.Error("status called SetAllowLocalNetwork")
-	return nil
-}
-func (n *statusNode) Join(agent.JoinRequest) (agent.JoinProgress, error) {
-	n.t.Error("status called Join")
-	return agent.JoinProgress{}, nil
-}
-func (n *statusNode) JoinProgress() (agent.JoinProgress, <-chan struct{}, error) {
-	n.t.Error("status called JoinProgress")
-	return agent.JoinProgress{}, nil, nil
-}
-func (n *statusNode) StopJoin() error {
-	n.t.Error("status called StopJoin")
-	return nil
-}
-func (n *statusNode) Diagnose(context.Context, bool) agent.Diagnostics {
-	n.t.Error("status called Diagnose, which reads the host")
-	return agent.Diagnostics{}
-}
-
-// serveStatus serves the local API for node on a socket of its own and
+// serveStatus serves the local API for m on a socket of its own and
 // returns the socket's path.
-func serveStatus(t *testing.T, node localapi.Node) string {
+func serveStatus(t *testing.T, m *agenttest.Machine) string {
 	t.Helper()
-	return serveAPI(t, node, localapi.Policy{Service: strconv.Itoa(os.Geteuid())})
+	return serveAPI(t, m, localapi.Policy{Service: strconv.Itoa(os.Geteuid())})
 }
 
 // serveAPI is serveStatus deciding who may call by p; the socket is this
 // process's either way, so a caller reaches the service, and p alone
 // refuses it.
-func serveAPI(t *testing.T, node localapi.Node, p localapi.Policy) string {
+func serveAPI(t *testing.T, m *agenttest.Machine, p localapi.Policy) string {
 	t.Helper()
 	// Not t.TempDir: its long path would pass the unix socket path's
 	// limit (104 bytes on macOS).
@@ -115,7 +57,8 @@ func serveAPI(t *testing.T, node localapi.Node, p localapi.Policy) string {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	srv := localapi.NewGRPCServer(ctx, localapi.Options{Node: node, Logs: logring.New(1 << 10), Log: slog.New(slog.DiscardHandler)}, p)
+	srv := localapi.NewGRPCServer(ctx, localapi.Options{Device: m.Device, Join: m.Join, Quit: m.Device.Quit, Status: m.Status, Diagnose: m.Diagnose,
+		Logs: logring.New(1 << 10), Log: slog.New(slog.DiscardHandler)}, p)
 	done := make(chan error, 1)
 	go func() { done <- grpckit.Serve(ctx, srv, l) }()
 	t.Cleanup(func() {
@@ -131,15 +74,15 @@ func serveAPI(t *testing.T, node localapi.Node, p localapi.Policy) string {
 
 // connectedDevice is a connected device with a link, and its zero values
 // (no handshake yet, nothing skipped, no split tunnel problem).
-func connectedDevice(t *testing.T) *statusNode {
-	return &statusNode{t: t, st: agent.Status{
+func connectedDevice() agent.Status {
+	return agent.Status{
 		Space: netmap.SpaceID{0xab, 1}, MapVersion: 7, Connection: agent.ConnectionRunning,
 		SplitTunnel: "space", RulesEnforced: true, Interface: "tun0",
 		DataPlane: &dataplane.Status{MTU: 1328, IPv6: true,
 			Peers:     []dataplane.PeerStatus{{ID: netmap.NodeID{0, 0, 0, 0, 0, 0, 0, 1}, Device: "overlay"}},
 			Neighbors: []path.NeighborStatus{{Node: path.NodeID{0, 0, 0, 0, 0, 0, 0, 1}, Links: []path.LinkStatus{{Transport: "udp", Dialed: true}}}},
 		},
-	}}
+	}
 }
 
 // runStatusCLI runs `thinkpol status args...` against socket.
@@ -195,8 +138,12 @@ func checkFields(t *testing.T, md protoreflect.MessageDescriptor, obj map[string
 }
 
 func TestStatusJSONHasEveryFieldBySchemaName(t *testing.T) {
-	socket := serveStatus(t, connectedDevice(t))
+	m := agenttest.New(t, connectedDevice())
+	socket := serveStatus(t, m)
 	out := runStatusCLI(t, socket, "-json")
+	if m.Changes != 0 || m.HostParts != nil {
+		t.Errorf("status asked for %d changes, or read the host (%v)", m.Changes, m.HostParts != nil)
+	}
 	var obj map[string]any
 	if err := json.Unmarshal([]byte(out), &obj); err != nil {
 		t.Fatalf("%v:\n%s", err, out)
@@ -243,7 +190,7 @@ func (w *linesWriter) Write(p []byte) (int, error) {
 // `status -watch -json` is NDJSON: one whole object per line, so a line
 // reader (a `while read` loop, the lab's harness) gets one status a line.
 func TestStatusWatchJSONIsOneObjectPerLine(t *testing.T) {
-	socket := serveStatus(t, connectedDevice(t))
+	socket := serveStatus(t, agenttest.New(t, connectedDevice()))
 	out := &linesWriter{after: 3}
 	e := env{stdin: strings.NewReader(""), stdout: out, stderr: io.Discard}
 	if err := runStatus(context.Background(), e, []string{"-socket", socket, "-watch", "-interval", "10ms", "-json"}); !errors.Is(err, errEnough) {

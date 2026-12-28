@@ -151,13 +151,13 @@ func (f Folder) Load(lists string, others ...string) (Contents, error) {
 	if err != nil {
 		return c, err
 	}
-	if c.Keys, err = parseNodeKeys(filepath.Join(space.path, NodeKeyFile), b); err != nil {
+	if c.Keys, err = keyfile.ParseNodeKeys(filepath.Join(space.path, NodeKeyFile), b); err != nil {
 		return c, err
 	}
 	if b, _, err = space.Read(TrustFile, keyFileLimit); err != nil {
 		return c, err
 	}
-	if c.Trust, err = parseTrust(filepath.Join(space.path, TrustFile), b); err != nil {
+	if c.Trust, err = keyfile.ParseTrust(filepath.Join(space.path, TrustFile), b); err != nil {
 		return c, err
 	}
 	own := In(f.Data).Map
@@ -199,7 +199,7 @@ func (f Folder) Save(s Space) error {
 		path string
 		data []byte
 	}{
-		{filepath.Join(f.space(), NodeKeyFile), nodeKeyText(s.Keys)}, {filepath.Join(f.space(), TrustFile), trustText(s.Trust)}, {f.Map, s.Map},
+		{filepath.Join(f.space(), NodeKeyFile), s.Keys.Text()}, {filepath.Join(f.space(), TrustFile), keyfile.TrustText(s.Trust)}, {f.Map, s.Map},
 	} {
 		if err := write(file.path, file.data); err != nil {
 			return err
@@ -239,14 +239,14 @@ func ReadHanded(dir string) (Space, error) {
 	if err != nil {
 		return s, err
 	}
-	if s.Keys, err = parseNodeKeys(filepath.Join(dir, NodeKeyFile), key); err != nil {
+	if s.Keys, err = keyfile.ParseNodeKeys(filepath.Join(dir, NodeKeyFile), key); err != nil {
 		return s, err
 	}
 	trust, err := os.ReadFile(filepath.Join(dir, TrustFile))
 	if err != nil {
 		return s, err
 	}
-	if s.Trust, err = parseTrust(filepath.Join(dir, TrustFile), trust); err != nil {
+	if s.Trust, err = keyfile.ParseTrust(filepath.Join(dir, TrustFile), trust); err != nil {
 		return s, err
 	}
 	s.Map, err = os.ReadFile(filepath.Join(dir, MapFileName))

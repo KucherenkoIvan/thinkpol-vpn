@@ -2,6 +2,7 @@ package usecases
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"math/rand/v2"
@@ -17,6 +18,8 @@ import (
 // JoinCommands is a machine that is in no space and may be on its way into one. Resume
 // comes first; the others are for any goroutine.
 type JoinCommands struct {
+	// Member is nil but on a node, which only refuses.
+	Member *domain.Membership
 	Joins  ports.JoinRepository
 	Server ports.JoinServer
 	Log    *slog.Logger
@@ -48,6 +51,9 @@ func (c *JoinCommands) Resume(r *domain.JoinRecord) (err error) {
 // Join returns at once; the work goes on, over restarts too, until a final state
 // or StopJoin.
 func (c *JoinCommands) Join(r domain.JoinRequest) (domain.JoinProgress, error) {
+	if err := c.Member.AskedToJoin(); err != nil {
+		return domain.JoinProgress{}, err
+	}
 	fresh := domain.JoinKeys{Map: netmap.GenerateNodeKey(), WireGuard: netmap.GenerateWireGuardKey()}
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -78,6 +84,12 @@ func (c *JoinCommands) changedLocked() {
 
 // JoinProgress's channel is closed once it has changed.
 func (c *JoinCommands) JoinProgress() (domain.JoinProgress, <-chan struct{}, error) {
+	switch err := c.Member.AskedToJoin(); {
+	case errors.Is(err, domain.ErrAlreadyInSpace):
+		return domain.JoinProgress{State: domain.JoinJoined}, nil, nil
+	case err != nil:
+		return domain.JoinProgress{}, nil, err
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.joining == nil {
@@ -87,6 +99,9 @@ func (c *JoinCommands) JoinProgress() (domain.JoinProgress, <-chan struct{}, err
 }
 
 func (c *JoinCommands) StopJoin() error {
+	if err := c.Member.AskedToJoin(); err != nil {
+		return err
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	switch {

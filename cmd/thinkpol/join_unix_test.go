@@ -3,77 +3,70 @@
 package main
 
 import (
+	"bytes"
+	"context"
 	"strings"
-	"sync"
 	"testing"
-	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/agenttest"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
+	"github.com/KucherenkoIvan/thinkpol-vpn/join"
 )
 
-// joiningNode goes through states, one each time it is asked, and stays at the
-// last one.
-type joiningNode struct {
-	exitNode
-	mu      sync.Mutex
-	states  []agent.JoinProgress
-	asked   agent.JoinRequest
-	stopped bool
+// onceShown has then happen once text is in what is printed.
+type onceShown struct {
+	bytes.Buffer
+	text string
+	then func()
 }
 
-func (n *joiningNode) Join(r agent.JoinRequest) (agent.JoinProgress, error) {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	n.asked = r
-	return n.states[0], nil
-}
-
-func (n *joiningNode) JoinProgress() (agent.JoinProgress, <-chan struct{}, error) {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	p := n.states[0]
-	if len(n.states) == 1 {
-		return p, nil, nil
+func (w *onceShown) Write(b []byte) (int, error) {
+	shown := strings.Contains(w.String(), w.text)
+	n, err := w.Buffer.Write(b)
+	if !shown && strings.Contains(w.String(), w.text) {
+		w.then()
 	}
-	n.states = n.states[1:]
-	next := make(chan struct{})
-	close(next)
-	return p, next, nil
+	return n, err
 }
-
-func (n *joiningNode) StopJoin() error { n.stopped = true; return nil }
 
 // join takes its flags on either side of the link, shows the code, and exits by
 // how it ended; without a link it shows the same.
 func TestJoinShowsTheCodeAndExitsByTheEnd(t *testing.T) {
-	waiting := agent.JoinProgress{State: agent.JoinWaiting, JoinCode: "417 702", Until: time.Now().Add(time.Hour)}
-	both := agent.JoinRequest{Link: "thinkpol://join/x", LAN: true, Tunnel: true, KillSwitch: true}
-	ends := map[agent.JoinState]string{}
+	both := domain.JoinRequest{Link: agenttest.Link(t), LAN: true, Tunnel: true, KillSwitch: true}
+	ends := map[join.Outcome]string{}
 	for _, tc := range []struct {
 		name string
 		args []string
-		end  agent.JoinState
+		end  join.Outcome
 		code int
-		want agent.JoinRequest
+		want domain.JoinRequest
 	}{
-		{"joined", []string{both.Link}, agent.JoinJoined, exitOK, both},
-		{"flags before the link", []string{"-name", "laptop", "-tunnel=false", both.Link}, agent.JoinJoined, exitOK, agent.JoinRequest{Link: both.Link, Name: "laptop", LAN: true, KillSwitch: true}},
-		{"flags after the link", []string{both.Link, "-lan=false", "-name", "laptop"}, agent.JoinJoined, exitOK, agent.JoinRequest{Link: both.Link, Name: "laptop", Tunnel: true, KillSwitch: true}},
-		{"without the kill switch", []string{both.Link, "-kill-switch=false"}, agent.JoinJoined, exitOK, agent.JoinRequest{Link: both.Link, LAN: true, Tunnel: true}},
-		{"watching", nil, agent.JoinJoined, exitOK, agent.JoinRequest{}},
-		{"used", []string{both.Link}, agent.JoinUsed, exitFailure, both},
-		{"declined", []string{both.Link}, agent.JoinDeclined, exitFailure, both},
-		{"ended", []string{both.Link}, agent.JoinEnded, exitFailure, both},
+		{"joined", []string{both.Link}, join.Approved, exitOK, both},
+		{"flags before the link", []string{"-name", "laptop", "-tunnel=false", both.Link}, join.Approved, exitOK, domain.JoinRequest{Link: both.Link, Name: "laptop", LAN: true, KillSwitch: true}},
+		{"flags after the link", []string{both.Link, "-lan=false", "-name", "laptop"}, join.Approved, exitOK, domain.JoinRequest{Link: both.Link, Name: "laptop", Tunnel: true, KillSwitch: true}},
+		{"without the kill switch", []string{both.Link, "-kill-switch=false"}, join.Approved, exitOK, domain.JoinRequest{Link: both.Link, LAN: true, Tunnel: true}},
+		{"watching", nil, join.Approved, exitOK, both},
+		{"used", []string{both.Link}, join.Used, exitFailure, both},
+		{"declined", []string{both.Link}, join.Declined, exitFailure, both},
+		{"ended", []string{both.Link}, join.Ended, exitFailure, both},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			n := &joiningNode{states: []agent.JoinProgress{{State: agent.JoinConnecting}, waiting, {State: tc.end}}}
-			code, stdout, stderr := runCLI(t, append([]string{"join", "-socket", serveStatus(t, n)}, tc.args...)...)
-			if code != tc.code || n.asked != tc.want {
-				t.Errorf("exit %d, asked %+v; want %d, %+v\n%s%s", code, n.asked, tc.code, tc.want, stdout, stderr)
+			m := agenttest.New(t, agent.Status{NoSpace: true})
+			if tc.args == nil {
+				if _, err := m.Join.Join(both); err != nil {
+					t.Fatal(err)
+				}
 			}
-			_, end, shown := strings.Cut(stdout, waiting.JoinCode)
+			m.Server <- join.Kept
+			stdout, stderr := onceShown{text: agenttest.JoinCode, then: func() { m.Server <- tc.end }}, bytes.Buffer{}
+			code := run(context.Background(), env{stdin: strings.NewReader(""), stdout: &stdout, stderr: &stderr}, append([]string{"join", "-socket", serveStatus(t, m)}, tc.args...))
+			if code != tc.code || m.Joining.JoinRequest != tc.want {
+				t.Errorf("exit %d, asked %+v; want %d, %+v\n%s%s", code, m.Joining.JoinRequest, tc.code, tc.want, stdout.String(), stderr.String())
+			}
+			_, end, shown := strings.Cut(stdout.String(), agenttest.JoinCode)
 			if !shown {
-				t.Errorf("no code in %q", stdout)
+				t.Errorf("no code in %q", stdout.String())
 			}
 			_, end, _ = strings.Cut(end, "\n\n")
 			ends[tc.end] = end
@@ -89,12 +82,15 @@ func TestJoinShowsTheCodeAndExitsByTheEnd(t *testing.T) {
 }
 
 func TestJoinCancelAsksNothingElse(t *testing.T) {
-	n := &joiningNode{states: []agent.JoinProgress{{State: agent.JoinWaiting}}}
-	socket := serveStatus(t, n)
-	if code, _, _ := runCLI(t, "join", "-socket", socket, "-cancel", "thinkpol://join/x"); code != exitUsage || n.stopped {
-		t.Errorf("-cancel with a link: exit %d, stopped %v", code, n.stopped)
+	m := agenttest.New(t, agent.Status{NoSpace: true})
+	socket, link := serveStatus(t, m), agenttest.Link(t)
+	if _, err := m.Join.Join(domain.JoinRequest{Link: link, LAN: true}); err != nil {
+		t.Fatal(err)
 	}
-	if code, _, stderr := runCLI(t, "join", "-socket", socket, "-cancel"); code != exitOK || !n.stopped || n.asked != (agent.JoinRequest{}) {
-		t.Errorf("-cancel: exit %d, stopped %v, asked %+v\n%s", code, n.stopped, n.asked, stderr)
+	if code, _, _ := runCLI(t, "join", "-socket", socket, "-cancel", link); code != exitUsage || m.Joining == nil {
+		t.Errorf("-cancel with a link: exit %d, joining %v", code, m.Joining)
+	}
+	if code, _, stderr := runCLI(t, "join", "-socket", socket, "-cancel"); code != exitOK || m.Joining != nil {
+		t.Errorf("-cancel: exit %d, joining %v\n%s", code, m.Joining, stderr)
 	}
 }

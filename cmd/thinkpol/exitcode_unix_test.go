@@ -15,57 +15,17 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/localapi"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/agenttest"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/trusteddir/trusteddirtest"
-	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
+	"github.com/KucherenkoIvan/thinkpol-vpn/join"
 )
-
-// exitNode is a device with status st whose every change fails with err
-// (nil: succeeds). Each change it is asked for counts in exitNodeChanges.
-type exitNode struct {
-	localapi.Node // the calls no command makes
-	st            agent.Status
-	err           error
-}
-
-// exitNodeChanges counts the changes any exitNode was asked for: a row
-// that moves it ran a command that changes the node.
-var exitNodeChanges atomic.Int64
-
-func (n *exitNode) change() error { exitNodeChanges.Add(1); return n.err }
-
-func (n *exitNode) Status() agent.Status                             { return n.st }
-func (n *exitNode) Connect(context.Context) error                    { return n.change() }
-func (n *exitNode) Disconnect(context.Context) error                 { return n.change() }
-func (n *exitNode) Quit(context.Context) error                       { return n.change() }
-func (n *exitNode) SetSplitTunnel(context.Context, string) error     { return n.change() }
-func (n *exitNode) SetExit(context.Context, string) error            { return n.change() }
-func (n *exitNode) SetConnectOnBoot(bool) error                      { return n.change() }
-func (n *exitNode) SetKillSwitch(context.Context, bool) error        { return n.change() }
-func (n *exitNode) SetAllowLocalNetwork(context.Context, bool) error { return n.change() }
-func (n *exitNode) SetMode(context.Context, domain.Mode) error {
-	return n.change()
-}
-func (n *exitNode) SetAddressRules(context.Context, []netmap.Rule) error { return n.change() }
-func (n *exitNode) Join(agent.JoinRequest) (agent.JoinProgress, error) {
-	return agent.JoinProgress{}, n.change()
-}
-func (n *exitNode) JoinProgress() (agent.JoinProgress, <-chan struct{}, error) {
-	return agent.JoinProgress{State: agent.JoinJoined}, nil, nil
-}
-func (n *exitNode) StopJoin() error                               { return n.change() }
-func (n *exitNode) MakeKeys() ([]byte, error)                     { return nil, n.change() }
-func (n *exitNode) HandInFirstMap([]byte, []byte) (uint64, error) { return 0, n.change() }
-func (n *exitNode) Diagnose(context.Context, bool) agent.Diagnostics {
-	return agent.Diagnostics{Status: n.st}
-}
 
 // failingMembership is an OS whose group lookups fail with err.
 type failingMembership struct{ err error }
@@ -107,6 +67,8 @@ type apiCommandLine struct {
 	// readsTheHostWhenDown: with the service down, root's reads the host
 	// itself (diag, TP-133), and anyone else's is refused for it.
 	readsTheHostWhenDown bool
+	// inNoSpace is where it is asked.
+	inNoSpace bool
 }
 
 // Every command exits by sysexits (docs/design/api-overview.md,
@@ -121,20 +83,37 @@ func TestEveryCommandExitsBySysexits(t *testing.T) {
 	keepUpGlobals(t)
 	root := os.Geteuid() == 0
 	me, other := strconv.Itoa(os.Geteuid()), strconv.Itoa(os.Geteuid()+1)
-	device := connectedDevice(t).st
-	socket := func(err error, ks *agent.KillSwitchStatus) string {
-		st := device
-		if ks != nil {
-			st.KillSwitch = *ks
+	// changed counts the changes asked of any machine since the last call: a row that has some
+	// ran a command that changes the machine.
+	var machines []*agenttest.Machine
+	counted := 0
+	changed := func() bool {
+		before := counted
+		counted = 0
+		for _, m := range machines {
+			m.Lock()
+			counted += m.Changes
+			m.Unlock()
 		}
-		return serveAPI(t, &exitNode{st: st, err: err}, localapi.Policy{Service: me})
+		return counted != before
 	}
-	ok := socket(nil, nil)
-	denied := serveAPI(t, &exitNode{st: device}, localapi.Policy{Service: other})
+	device := connectedDevice()
+	device.Exits = []string{"nl", "de"}
+	socket := func(st agent.Status, err error) string {
+		m := agenttest.New(t, st)
+		m.Fail = err
+		machines = append(machines, m)
+		if err == nil && st.NoSpace {
+			m.Server <- join.Approved
+		}
+		return serveAPI(t, m, localapi.Policy{Service: me})
+	}
+	ok := socket(device, nil)
+	denied := serveAPI(t, agenttest.New(t, device), localapi.Policy{Service: other})
 	// A group none of this process's groups is: the OS is asked, and
 	// doesn't answer in time, or fails.
 	group := func(m localapi.Membership) string {
-		return serveAPI(t, &exitNode{st: device}, localapi.Policy{Service: other, Group: "4242", Membership: m})
+		return serveAPI(t, agenttest.New(t, device), localapi.Policy{Service: other, Group: "4242", Membership: m})
 	}
 	membershipTimedOut := group(failingMembership{fmt.Errorf("no answer within 3s: %w", context.DeadlineExceeded)})
 	membershipFailed := group(failingMembership{errors.New("dsmemberutil: exit status 1")})
@@ -166,7 +145,7 @@ func TestEveryCommandExitsBySysexits(t *testing.T) {
 		{path: []string{"quit"}, partials: []partial{serverMode, notEnforced(agent.KillSwitchRemoveFailed, removeFailed),
 			{err: &domain.HostNotRestoredError{Left: []string{"dns"}}, code: "host_not_restored"}}},
 		{path: []string{"join"}},
-		{path: []string{"join"}, values: []string{"thinkpol://join/x"}, partials: []partial{serverMode, {err: domain.ErrAlreadyInSpace, code: "already_in_space"}, {err: domain.ErrConfigDiffers, code: "config_differs"}}},
+		{path: []string{"join"}, values: []string{agenttest.Link(t)}, inNoSpace: true, partials: []partial{serverMode, {err: domain.ErrAlreadyInSpace, code: "already_in_space"}, {err: domain.ErrConfigDiffers, code: "config_differs"}}},
 		{path: []string{"kill-switch"}, values: []string{"on"}, partials: []partial{serverMode, notEnforced(agent.KillSwitchApplyFailed, applyFailed)}},
 		{path: []string{"kill-switch"}, values: []string{"off"}, partials: []partial{notEnforced(agent.KillSwitchRemoveFailed, removeFailed)}},
 		{path: []string{"local-network"}, values: []string{"off"}, partials: []partial{serverMode, notEnforced(agent.KillSwitchApplyFailed, applyFailed)}},
@@ -182,6 +161,8 @@ func TestEveryCommandExitsBySysexits(t *testing.T) {
 	} {
 		line := func(flags ...string) []string { return slices.Concat(c.path, flags, c.values) }
 		name := strings.Join(line(), " ")
+		at := device
+		at.NoSpace = c.inNoSpace
 		serviceDown := exitRow{name: name + ": service down", args: line("-socket", down), code: exitUnavailable, stderr: `\[service_down\]`}
 		switch {
 		case c.readsTheHostWhenDown && root:
@@ -190,7 +171,7 @@ func TestEveryCommandExitsBySysexits(t *testing.T) {
 			serviceDown = exitRow{name: name + ": service down, not root", args: line("-socket", down), code: exitNoPerm, stderr: "as root"}
 		}
 		rows = append(rows,
-			exitRow{name: name + ": success", args: line("-socket", ok), code: exitOK},
+			exitRow{name: name + ": success", args: line("-socket", socket(at, nil)), code: exitOK},
 			exitRow{name: name + ": bad arguments", args: line("-socket", ok, "-bogus"), code: exitUsage, stderr: "flag provided but not defined"},
 			serviceDown,
 		)
@@ -208,17 +189,20 @@ func TestEveryCommandExitsBySysexits(t *testing.T) {
 			rows = append(rows, exitRow{name: name + ": permission denied", args: line("-socket", denied), code: exitNoPerm, stderr: `\[` + refused + `\]`})
 		}
 		if len(c.partials) > 0 {
-			rows = append(rows, exitRow{name: name + ": node not running", args: line("-socket", socket(domain.ErrNotRunning, nil)), code: exitUnavailable, stderr: `\[not_running\]`})
+			rows = append(rows, exitRow{name: name + ": node not running", args: line("-socket", socket(at, domain.ErrNotRunning)), code: exitUnavailable, stderr: `\[not_running\]`})
 		}
 		for _, p := range c.partials {
 			out := status
 			if p.stdout != "" {
 				out = p.stdout
 			}
-			rows = append(rows, exitRow{name: name + ": not reached, or in part: " + p.code, args: line("-socket", socket(p.err, p.st)), code: exitFailure, stdout: out, stderr: `\[` + p.code + `\]`, outcome: true})
+			if p.st != nil {
+				at.KillSwitch = *p.st
+			}
+			rows = append(rows, exitRow{name: name + ": not reached, or in part: " + p.code, args: line("-socket", socket(at, p.err)), code: exitFailure, stdout: out, stderr: `\[` + p.code + `\]`, outcome: true})
 		}
 	}
-	rows = append(rows, exitRow{name: "split-tunnel: no such value", args: []string{"split-tunnel", "-socket", socket(domain.ErrUnknownSplitTunnel, nil), "sometimes"}, code: exitUsage, stderr: `\[unknown_split_tunnel\]`})
+	rows = append(rows, exitRow{name: "split-tunnel: no such value", args: []string{"split-tunnel", "-socket", socket(device, domain.ErrUnknownSplitTunnel), "sometimes"}, code: exitUsage, stderr: `\[unknown_split_tunnel\]`})
 
 	rows = append(rows,
 		exitRow{name: "mode: no such mode", args: []string{"mode", "-socket", ok, "vpn"}, code: exitUsage},
@@ -321,7 +305,6 @@ func TestEveryCommandExitsBySysexits(t *testing.T) {
 	tested, changes, outcomes := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	for _, r := range rows {
 		c, _, ok := matchCommand(r.args)
-		before := exitNodeChanges.Load()
 		t.Run(r.name, func(t *testing.T) {
 			code, stdout, stderr := runCLI(t, r.args...)
 			var broke []string
@@ -345,7 +328,7 @@ func TestEveryCommandExitsBySysexits(t *testing.T) {
 		})
 		if ok {
 			tested[c.path] = true
-			changes[c.path] = changes[c.path] || exitNodeChanges.Load() != before
+			changes[c.path] = changed() || changes[c.path]
 			outcomes[c.path] = outcomes[c.path] || r.outcome
 		}
 	}
@@ -372,7 +355,9 @@ func (brokenWriter) Write([]byte) (int, error) { return 0, errors.New("stdout is
 // A change that ends in 1 returns the status's printing error with its
 // own: neither hides the other.
 func TestAFailedChangeKeepsTheStatusWriteError(t *testing.T) {
-	socket := serveStatus(t, &exitNode{st: connectedDevice(t).st, err: &domain.DNSUnprotectedError{}})
+	m := agenttest.New(t, connectedDevice())
+	m.Fail = &domain.DNSUnprotectedError{}
+	socket := serveStatus(t, m)
 	err := runConnect(context.Background(), env{stdin: strings.NewReader(""), stdout: brokenWriter{}, stderr: io.Discard}, []string{"-socket", socket})
 	if localapi.RefusalIn(err).Code != "dns_not_protected" || !strings.Contains(err.Error(), "stdout is gone") {
 		t.Fatalf("got %v; want dns_not_protected and the write's error", err)
@@ -432,7 +417,7 @@ func TestDiagWithoutAnAgentExitsBySysexits(t *testing.T) {
 		}
 	}()
 	// An agent comes up at later while the host is read.
-	agentUp := serveAPI(t, &exitNode{st: connectedDevice(t).st}, localapi.Policy{Service: strconv.Itoa(os.Geteuid())})
+	agentUp := serveAPI(t, agenttest.New(t, connectedDevice()), localapi.Policy{Service: strconv.Itoa(os.Geteuid())})
 	restarts := func(ctx context.Context, p agent.AgentPresence) (agent.Diagnostics, error) {
 		if err := os.Rename(agentUp, later); err != nil {
 			return agent.Diagnostics{}, err
@@ -485,10 +470,12 @@ func TestDiagWithoutAnAgentExitsBySysexits(t *testing.T) {
 // its code and exits 1, and prints the status with the causes beside the
 // problem.
 func TestConnectNamesWhyDNSIsNotProtected(t *testing.T) {
-	st := connectedDevice(t).st
+	st := connectedDevice()
 	st.Names.Unprotected = true
 	st.Names.Causes = []string{"pointing the system's DNS at the node failed"}
-	socket := serveStatus(t, &exitNode{st: st, err: &domain.DNSUnprotectedError{Causes: dns.Causes(dns.PointingFailed(errors.New("detail for the log only")))}})
+	m := agenttest.New(t, st)
+	m.Fail = &domain.DNSUnprotectedError{Causes: dns.Causes(dns.PointingFailed(errors.New("detail for the log only")))}
+	socket := serveStatus(t, m)
 	code, stdout, stderr := runCLI(t, "connect", "-socket", socket)
 	if code != exitFailure {
 		t.Errorf("exit %d, want %d", code, exitFailure)

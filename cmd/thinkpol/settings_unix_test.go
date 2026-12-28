@@ -3,66 +3,23 @@
 package main
 
 import (
-	"cmp"
-	"context"
 	"regexp"
-	"sync"
 	"testing"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/agenttest"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
-
-// settingNode is a device that keeps the kill switch and connect-on-boot
-// it is set to.
-type settingNode struct {
-	exitNode
-	mu sync.Mutex
-}
-
-func (n *settingNode) Status() agent.Status {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	return n.st
-}
-
-func (n *settingNode) SetKillSwitch(_ context.Context, on bool) error {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	n.st.KillSwitch.On, n.st.KillSwitch.Active = on, on
-	return nil
-}
-
-func (n *settingNode) SetMode(_ context.Context, mode domain.Mode) error {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	n.st.Mode = domain.Mode(mode)
-	return nil
-}
-
-func (n *settingNode) SetAddressRules(_ context.Context, own []netmap.Rule) error {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	n.st.AddressRules = own
-	return nil
-}
-
-func (n *settingNode) SetConnectOnBoot(on bool) error {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	n.st.ConnectOnBoot = on
-	return nil
-}
 
 // A setting is `<setting> [value]` (docs/design/api-overview.md,
 // "Verdicts"): with no value the command prints the setting alone, and whose word it is if the agent says, with
 // one it sets it and prints the status that shows it.
 func TestASettingIsShownWithNoValueAndSetWithOne(t *testing.T) {
-	node := &settingNode{exitNode: exitNode{st: connectedDevice(t).st}}
-	node.st.KillSwitch.Enforced = true
-	node.st.Sources = map[string]domain.Source{"connect_on_boot": domain.FromSpace}
-	socket := serveStatus(t, node)
+	st := connectedDevice()
+	st.KillSwitch.Enforced = true
+	st.Sources = map[string]domain.Source{"connect_on_boot": domain.FromSpace}
+	socket := serveStatus(t, agenttest.New(t, st))
 	for _, c := range []struct {
 		setting    string
 		shown      map[string]string // by value: what the bare command prints
@@ -83,7 +40,7 @@ func TestASettingIsShownWithNoValueAndSetWithOne(t *testing.T) {
 }
 
 func TestTheModeIsShownAndSet(t *testing.T) {
-	node := &settingNode{exitNode: exitNode{st: connectedDevice(t).st}}
+	node := agenttest.New(t, connectedDevice())
 	socket := serveStatus(t, node)
 	for arg, mode := range map[string]domain.Mode{"tunnel": domain.ModeTunnel, "lan": domain.ModeLAN} {
 		if code, _, stderr := runCLI(t, "mode", "-socket", socket, arg); code != exitOK || node.Status().Mode != domain.Mode(mode) {
@@ -96,7 +53,7 @@ func TestTheModeIsShownAndSet(t *testing.T) {
 }
 
 func TestAddressRulesAreChangedOneAtATimeAndListed(t *testing.T) {
-	socket := serveStatus(t, &settingNode{exitNode: exitNode{st: connectedDevice(t).st}})
+	socket := serveStatus(t, agenttest.New(t, connectedDevice()))
 	for _, step := range []struct {
 		args []string
 		want string
@@ -115,33 +72,14 @@ func TestAddressRulesAreChangedOneAtATimeAndListed(t *testing.T) {
 	}
 }
 
-func (n *settingNode) SetExit(_ context.Context, exit string) error {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	n.st.Exit = cmp.Or(exit, n.st.Exits[0])
-	return nil
-}
-
-func (n *settingNode) SetTransports(_ context.Context, relay netmap.NodeID, choice agent.TransportChoice) error {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	for i, r := range n.st.EntryNodes {
-		if r.ID == relay {
-			n.st.EntryNodes[i].Choice = choice
-			return nil
-		}
-	}
-	return domain.ErrUnknownNode
-}
-
 func TestTheExitAndTheTransportsArePickedByName(t *testing.T) {
-	node := &settingNode{exitNode: exitNode{st: connectedDevice(t).st}}
-	node.st.Exits, node.st.Exit = []string{"nl", "de"}, "nl"
-	node.st.EntryNodes = []agent.EntryNodeStatus{
+	st := connectedDevice()
+	st.Exits, st.Exit = []string{"nl", "de"}, "nl"
+	st.EntryNodes = []agent.EntryNodeStatus{
 		{ID: netmap.NodeID{1}, Name: "entry", Transports: []agent.EntryNodeTransport{{Name: "reality"}, {Name: "udp"}, {Name: "xhttp", FallbackOnly: true}}},
 		{ID: netmap.NodeID{2}, Name: "other", Transports: []agent.EntryNodeTransport{{Name: "udp"}}},
 	}
-	socket := serveStatus(t, node)
+	socket := serveStatus(t, agenttest.New(t, st))
 	const offered = "; the space's order: reality, udp, xhttp (fallback only)\nother: automatic; the space's order: udp\n"
 	for _, c := range []struct {
 		set  []string

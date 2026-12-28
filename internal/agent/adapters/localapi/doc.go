@@ -19,12 +19,12 @@
 //     worker reports them); on a server, its workers, its uplink and its
 //     public listeners.
 //   - Connect and Disconnect, and Quit, which ends the service
-//     ([agent.Node.Quit]).
+//     ([usecases.DeviceCommands.Quit]).
 //   - ListSpaces: the enrolled spaces (one per node until a device enrolls
 //     in several, TP-049).
 //   - SetSplitTunnel, SetMode, SetExit, SetAddressRules and SetTransports:
-//     what goes into the tunnel, and by what ([agent.Node.SetMode],
-//     [agent.Node.SetAddressRules]).
+//     what goes into the tunnel, and by what ([usecases.DeviceCommands.SetMode],
+//     [usecases.DeviceCommands.SetAddressRules]).
 //   - TailLogs: the agent's in-memory log, its last lines and then, if
 //     asked, what follows.
 //   - Diagnose: a snapshot of what the node changed on the host and what
@@ -35,7 +35,7 @@
 //
 // Connect and Disconnect bring a device's data plane up and down while the
 // service keeps running and keeps following its space's maps
-// ([agent.Node.Connect]). Connect returns once the data plane is up, or
+// ([usecases.DeviceCommands.Connect]). Connect returns once the data plane is up, or
 // the step its start failed at; a device connected while its OS may
 // resolve names outside the node's resolver hears `dns_not_protected`.
 // `thinkpol up -connect=false` starts a device disconnected; under the
@@ -210,7 +210,7 @@
 //
 // A split tunnel chosen through SetSplitTunnel is stored by the service in
 // preferences.pb, then handed to the engine (see
-// [agent.Node.SetSplitTunnel]). One the map can't build is kept
+// [usecases.DeviceCommands.SetSplitTunnel]). One the map can't build is kept
 // and enforced failing closed, and the API says so
 // (`split_tunnel_unavailable`, and the status). One whose layout fails is
 // kept and retried, refused by where the failure left the router

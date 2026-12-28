@@ -171,6 +171,7 @@ type report struct {
 	dnsUpstreamsRefused int
 	exitDeadline        time.Duration
 	programs            map[string]PluginStatus
+	joining             func() bool // nil but on a machine that is in no space
 }
 
 type ruleChoice struct{ splitTunnel, exit string }
@@ -260,6 +261,9 @@ func (p *report) lastRunTrace() LastRun {
 func (p *report) statusWith(dp *dataplane.Status) Status {
 	s := Status{Isolation: p.isolation, Space: p.space, MapVersion: p.version, MapsRefused: p.mapsRefused, Removed: p.removed, IsolationMismatch: p.mismatch, Rejected: p.rejected, Plugins: p.allPlugins(), NoEndpoint: p.noEndpoint, Retrying: p.retrying, Listeners: p.listeners, DNSUpstreamsRefused: p.dnsUpstreamsRefused,
 		LastRunCrashed: p.lastRun.Crashed(), LastRunUnreadable: p.lastRun.Unreadable != "", SpaceName: p.section.SpaceName, onlyP2P: onlyP2PPeers(p.transports.Dialed(p.section).Links)}
+	if p.joining != nil {
+		s.NoSpace, s.Joining = true, p.joining()
+	}
 	shown, section := p.chosen, p.inUse()
 	s.Connection, s.Sources = p.conn, p.sources
 	if p.closedOff() {

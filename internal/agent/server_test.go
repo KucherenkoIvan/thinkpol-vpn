@@ -151,7 +151,7 @@ func runServerSpacesIn(t *testing.T, s *testSpace, sup *fakeSupervisor, tweak fu
 	t.Helper()
 	_, reg := memoryRegistry(t)
 	r := &runningServer{sup: sup, log: logring.New(1 << 20), maps: make(chan []byte, 1), done: make(chan error, 1)}
-	n := &Node{state: State{Keys: s.a, Trust: s.trust()}, cfg: Config{Allowed: everything}, logs: Logs{Logger: slog.New(slog.NewTextHandler(r.log, nil))}}
+	n := &Node{state: State{Keys: s.a, Trust: s.trust()}, common: common{cfg: Config{Allowed: everything}, logs: Logs{Logger: slog.New(slog.NewTextHandler(r.log, nil))}}}
 	r.report = &n.report
 	r.report.isolation = supervisor.IsolationContainer
 	n.DeviceCommands = &usecases.DeviceCommands{MapCommands: usecases.MapCommands{

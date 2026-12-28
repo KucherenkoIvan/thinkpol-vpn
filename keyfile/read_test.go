@@ -1,36 +1,35 @@
-package folder
+package keyfile
 
 import (
 	"encoding/hex"
 	"strings"
 	"testing"
 
-	"github.com/KucherenkoIvan/thinkpol-vpn/keyfile"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
 func TestKeyFilesParse(t *testing.T) {
-	k := keyfile.NodeKeys{ID: netmap.NodeID{1, 2, 3}, Map: netmap.GenerateNodeKey(), WireGuard: netmap.GenerateWireGuardKey()}
-	got, err := parseNodeKeys("node.key", nodeKeyText(k))
+	k := NodeKeys{ID: netmap.NodeID{1, 2, 3}, Map: netmap.GenerateNodeKey(), WireGuard: netmap.GenerateWireGuardKey()}
+	got, err := ParseNodeKeys("node.key", k.Text())
 	if err != nil || got != k {
 		t.Fatalf("got %v, %v", got, err)
 	}
 	// Unquoted values read the same.
-	plain := strings.ReplaceAll(string(nodeKeyText(k)), `"`, "")
-	if got, err := parseNodeKeys("node.key", []byte(plain)); err != nil || got != k {
+	plain := strings.ReplaceAll(string(k.Text()), `"`, "")
+	if got, err := ParseNodeKeys("node.key", []byte(plain)); err != nil || got != k {
 		t.Fatalf("unquoted: %v, %v", got, err)
 	}
 	mapHex := hex.EncodeToString(k.Map[:])
 	for _, tc := range []struct{ name, file, want string }{
-		{"unknown field", string(nodeKeyText(k)) + "extra: \"" + mapHex + "\"\n", `node.key:5: unknown field "extra"`},
-		{"twice", string(nodeKeyText(k)) + "node-id: \"tpnid:01\"\n", "node.key:5: node-id given twice"},
-		{"missing", strings.Replace(string(nodeKeyText(k)), "map-private-key", "# map-private-key", 1), "map-private-key is missing"},
-		{"not a field", string(nodeKeyText(k)) + "junk\n", "node.key:5: not a `field: value` line"},
-		{"bad key", strings.Replace(string(nodeKeyText(k)), mapHex, mapHex[2:], 1), "map-private-key: must be 32 hex bytes"},
-		{"zero id", strings.Replace(string(nodeKeyText(k)), k.ID.String(), netmap.NodeID{}.String(), 1), "node-id is zero"},
+		{"unknown field", string(k.Text()) + "extra: \"" + mapHex + "\"\n", `node.key:5: unknown field "extra"`},
+		{"twice", string(k.Text()) + "node-id: \"tpnid:01\"\n", "node.key:5: node-id given twice"},
+		{"missing", strings.Replace(string(k.Text()), "map-private-key", "# map-private-key", 1), "map-private-key is missing"},
+		{"not a field", string(k.Text()) + "junk\n", "node.key:5: not a `field: value` line"},
+		{"bad key", strings.Replace(string(k.Text()), mapHex, mapHex[2:], 1), "map-private-key: must be 32 hex bytes"},
+		{"zero id", strings.Replace(string(k.Text()), k.ID.String(), netmap.NodeID{}.String(), 1), "node-id is zero"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := parseNodeKeys("node.key", []byte(tc.file))
+			_, err := ParseNodeKeys("node.key", []byte(tc.file))
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("got %v, want %q", err, tc.want)
 			}
@@ -41,25 +40,25 @@ func TestKeyFilesParse(t *testing.T) {
 	}
 }
 
-// The node's own reader takes node.key and space.pub only with their
+// The reader takes node.key and space.pub only with their
 // fields' typed values: a value of any other kind, or an untyped one, is
 // refused naming the field, and never quoted.
 func TestKeyFilesRefuseAValueOfAnotherKind(t *testing.T) {
-	k := keyfile.NodeKeys{ID: netmap.NodeID{1, 2, 3}, Map: netmap.GenerateNodeKey(), WireGuard: netmap.GenerateWireGuardKey()}
-	tr := newSpace(t).Trust
+	k := NodeKeys{ID: netmap.NodeID{1, 2, 3}, Map: netmap.GenerateNodeKey(), WireGuard: netmap.GenerateWireGuardKey()}
+	tr := netmap.Trust{SpaceID: netmap.NewSpaceID(), SigningKey: make([]byte, 32), RecoveryKey: make([]byte, 32)}
 	prefixes := []string{""} // untyped
-	for _, f := range keyfile.Fields() {
+	for _, f := range Fields() {
 		if f.Prefix != "" {
 			prefixes = append(prefixes, f.Prefix)
 		}
 	}
 	for _, file := range []struct {
-		layout keyfile.File
+		layout File
 		text   string
 		parse  func([]byte) error
 	}{
-		{keyfile.NodeKey(), string(nodeKeyText(k)), func(b []byte) error { _, err := parseNodeKeys("node.key", b); return err }},
-		{keyfile.SpacePublic(), string(trustText(tr)), func(b []byte) error { _, err := parseTrust("space.pub", b); return err }},
+		{NodeKey(), string(k.Text()), func(b []byte) error { _, err := ParseNodeKeys("node.key", b); return err }},
+		{SpacePublic(), string(TrustText(tr)), func(b []byte) error { _, err := ParseTrust("space.pub", b); return err }},
 	} {
 		if err := file.parse([]byte(file.text)); err != nil {
 			t.Fatalf("%s as written: %v", file.layout.Name, err)

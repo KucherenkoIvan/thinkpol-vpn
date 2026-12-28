@@ -13,36 +13,14 @@ import (
 	"github.com/KucherenkoIvan/go-kernel/grpckit"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/application/usecases"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/logring"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/blobs"
+	"github.com/KucherenkoIvan/thinkpol-vpn/keyfile"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 	localapiv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/localapi/v1"
 )
-
-type Node interface {
-	Status() agent.Status
-	Connect(ctx context.Context) error
-	Disconnect(ctx context.Context) error
-	SetSplitTunnel(ctx context.Context, splitTunnel string) error
-	SetExit(ctx context.Context, exit string) error
-	SetTransports(ctx context.Context, entry netmap.NodeID, choice agent.TransportChoice) error
-	SetConnectOnBoot(on bool) error
-	SetKillSwitch(ctx context.Context, on bool) error
-	SetAllowLocalNetwork(ctx context.Context, on bool) error
-	SetMode(ctx context.Context, mode domain.Mode) error
-	SetAddressRules(ctx context.Context, own []netmap.Rule) error
-	Diagnose(ctx context.Context, host bool) agent.Diagnostics
-	Join(r agent.JoinRequest) (agent.JoinProgress, error)
-	JoinProgress() (p agent.JoinProgress, changed <-chan struct{}, err error)
-	StopJoin() error
-	MakeKeys() (publicFile []byte, err error)
-	HandInFirstMap(trustFile, envelope []byte) (version uint64, err error)
-	HandInMap(envelope []byte) (uint64, error)
-	WatchServers(ctx context.Context, servers []netmap.NodeID, got func(netmap.NodeID, blobs.ServerNews) error) error
-	// Quit returns once the node has ended, which stops this API.
-	Quit(ctx context.Context) error
-}
 
 type Options struct {
 	// Socket is an absolute path, in a directory of its own, or a pipe's.
@@ -50,9 +28,18 @@ type Options struct {
 	// Group's members may control the node; empty, or a group that doesn't
 	// exist, leaves the API to administrators.
 	Group string
-	Node  Node
-	Logs  *logring.Ring
-	Log   *slog.Logger
+	// Device has no Member on a machine that is in no space, and Join has one on a node:
+	// each refuses there.
+	Device *usecases.DeviceCommands
+	Join   *usecases.JoinCommands
+	// Quit returns once the node or the joining has ended, which stops this API.
+	Quit         func(ctx context.Context) error
+	Status       func() agent.Status
+	Diagnose     func(ctx context.Context, withHostParts bool) agent.Diagnostics
+	HandInMap    func(envelope []byte) (version uint64, err error)
+	WatchServers func(ctx context.Context, servers []netmap.NodeID, got func(netmap.NodeID, blobs.ServerNews) error) error
+	Logs         *logring.Ring
+	Log          *slog.Logger
 	// RetryAfter is how long to wait before serving again after the API
 	// failed; 0 is DefaultRetryAfter.
 	RetryAfter time.Duration
@@ -123,15 +110,13 @@ func NewGRPCServer(shutdown context.Context, o Options, p Policy) *grpc.Server {
 		}
 	}
 	srv := grpckit.NewServer(opts...)
-	localapiv1.RegisterLocalServiceServer(srv, &server{node: o.Node, logs: o.Logs, version: o.Version, policy: p, shutdown: shutdown.Done()})
+	localapiv1.RegisterLocalServiceServer(srv, &server{o: o, policy: p, shutdown: shutdown.Done()})
 	return srv
 }
 
 type server struct {
 	localapiv1.UnimplementedLocalServiceServer
-	node     Node
-	logs     *logring.Ring
-	version  string
+	o        Options
 	policy   Policy
 	shutdown <-chan struct{}
 
@@ -142,7 +127,7 @@ type server struct {
 	sharedAt time.Time
 }
 
-func (s *server) status() *localapiv1.Status { return statusProto(s.node.Status(), s.version) }
+func (s *server) status() *localapiv1.Status { return statusProto(s.o.Status(), s.o.Version) }
 
 // sharedStatus's message is shared: nobody may change it.
 func (s *server) sharedStatus() *localapiv1.Status {
@@ -187,28 +172,28 @@ func (s *server) WatchStatus(req *localapiv1.WatchStatusRequest, stream grpc.Ser
 }
 
 func (s *server) Connect(ctx context.Context, _ *localapiv1.ConnectRequest) (*localapiv1.ConnectResponse, error) {
-	if err := s.node.Connect(ctx); err != nil {
+	if err := s.o.Device.Connect(ctx); err != nil {
 		return nil, err
 	}
 	return &localapiv1.ConnectResponse{Status: s.status()}, nil
 }
 
 func (s *server) Disconnect(ctx context.Context, _ *localapiv1.DisconnectRequest) (*localapiv1.DisconnectResponse, error) {
-	if err := s.node.Disconnect(ctx); err != nil {
+	if err := s.o.Device.Disconnect(ctx); err != nil {
 		return nil, err
 	}
 	return &localapiv1.DisconnectResponse{Status: s.status()}, nil
 }
 
 func (s *server) Quit(ctx context.Context, _ *localapiv1.QuitRequest) (*localapiv1.QuitResponse, error) {
-	if err := s.node.Quit(ctx); err != nil {
+	if err := s.o.Quit(ctx); err != nil {
 		return nil, err
 	}
 	return &localapiv1.QuitResponse{}, nil
 }
 
 func (s *server) ListSpaces(context.Context, *localapiv1.ListSpacesRequest) (*localapiv1.ListSpacesResponse, error) {
-	st := s.node.Status()
+	st := s.o.Status()
 	if st.NoSpace {
 		return &localapiv1.ListSpacesResponse{}, nil
 	}
@@ -216,7 +201,7 @@ func (s *server) ListSpaces(context.Context, *localapiv1.ListSpacesRequest) (*lo
 }
 
 func (s *server) Join(_ context.Context, req *localapiv1.JoinRequest) (*localapiv1.JoinResponse, error) {
-	p, err := s.node.Join(agent.JoinRequest{Link: req.GetLink(), Name: req.GetName(), LAN: req.GetLan(), Tunnel: req.GetTunnel(), KillSwitch: req.GetKillSwitch()})
+	p, err := s.o.Join.Join(agent.JoinRequest{Link: req.GetLink(), Name: req.GetName(), LAN: req.GetLan(), Tunnel: req.GetTunnel(), KillSwitch: req.GetKillSwitch()})
 	if err != nil {
 		return nil, err
 	}
@@ -226,7 +211,7 @@ func (s *server) Join(_ context.Context, req *localapiv1.JoinRequest) (*localapi
 func (s *server) WatchJoin(_ *localapiv1.WatchJoinRequest, stream grpc.ServerStreamingServer[localapiv1.WatchJoinResponse]) error {
 	stopping := false
 	for {
-		p, changed, err := s.node.JoinProgress()
+		p, changed, err := s.o.Join.JoinProgress()
 		if err != nil {
 			return err
 		}
@@ -246,22 +231,24 @@ func (s *server) WatchJoin(_ *localapiv1.WatchJoinRequest, stream grpc.ServerStr
 }
 
 func (s *server) StopJoin(context.Context, *localapiv1.StopJoinRequest) (*localapiv1.StopJoinResponse, error) {
-	if err := s.node.StopJoin(); err != nil {
+	if err := s.o.Join.StopJoin(); err != nil {
 		return nil, err
 	}
 	return &localapiv1.StopJoinResponse{}, nil
 }
 
 func (s *server) MakeKeys(context.Context, *localapiv1.MakeKeysRequest) (*localapiv1.MakeKeysResponse, error) {
-	public, err := s.node.MakeKeys()
+	r, err := s.o.Join.MakeKeys()
 	if err != nil {
 		return nil, err
 	}
-	return &localapiv1.MakeKeysResponse{NodePublic: public}, nil
+	return &localapiv1.MakeKeysResponse{NodePublic: keyfile.NodeKeys{ID: r.Node, Map: r.Map, WireGuard: r.WireGuard}.PublicText()}, nil
 }
 
 func (s *server) HandInFirstMap(_ context.Context, req *localapiv1.HandInFirstMapRequest) (*localapiv1.HandInFirstMapResponse, error) {
-	version, err := s.node.HandInFirstMap(req.GetSpacePublic(), req.GetMap())
+	// One that doesn't parse trusts nobody, and no map opens with it.
+	trust, _ := keyfile.ParseTrust("", req.GetSpacePublic())
+	version, err := s.o.Join.HandInFirstMap(trust, req.GetMap())
 	if err != nil {
 		return nil, err
 	}
@@ -269,14 +256,14 @@ func (s *server) HandInFirstMap(_ context.Context, req *localapiv1.HandInFirstMa
 }
 
 func (s *server) SetSplitTunnel(ctx context.Context, req *localapiv1.SetSplitTunnelRequest) (*localapiv1.SetSplitTunnelResponse, error) {
-	if err := s.node.SetSplitTunnel(ctx, req.GetSplitTunnel()); err != nil {
+	if err := s.o.Device.SetSplitTunnel(ctx, req.GetSplitTunnel()); err != nil {
 		return nil, err
 	}
 	return &localapiv1.SetSplitTunnelResponse{Status: s.status()}, nil
 }
 
 func (s *server) SetExit(ctx context.Context, req *localapiv1.SetExitRequest) (*localapiv1.SetExitResponse, error) {
-	if err := s.node.SetExit(ctx, req.GetExit()); err != nil {
+	if err := s.o.Device.SetExit(ctx, req.GetExit()); err != nil {
 		return nil, err
 	}
 	return &localapiv1.SetExitResponse{Status: s.status()}, nil
@@ -286,28 +273,28 @@ func (s *server) SetTransports(ctx context.Context, req *localapiv1.SetTransport
 	// An id that doesn't parse is the zero one, no node's.
 	entry, _ := netmap.ParseNodeID(req.GetNodeId())
 	choice := agent.TransportChoice{Off: req.GetChoice().GetOff(), Order: req.GetChoice().GetOrder()}
-	if err := s.node.SetTransports(ctx, entry, choice); err != nil {
+	if err := s.o.Device.SetTransports(ctx, entry, choice); err != nil {
 		return nil, err
 	}
 	return &localapiv1.SetTransportsResponse{Status: s.status()}, nil
 }
 
 func (s *server) SetConnectOnBoot(_ context.Context, req *localapiv1.SetConnectOnBootRequest) (*localapiv1.SetConnectOnBootResponse, error) {
-	if err := s.node.SetConnectOnBoot(req.GetOn()); err != nil {
+	if err := s.o.Device.SetConnectOnBoot(req.GetOn()); err != nil {
 		return nil, err
 	}
 	return &localapiv1.SetConnectOnBootResponse{Status: s.status()}, nil
 }
 
 func (s *server) SetKillSwitch(ctx context.Context, req *localapiv1.SetKillSwitchRequest) (*localapiv1.SetKillSwitchResponse, error) {
-	if err := s.node.SetKillSwitch(ctx, req.GetOn()); err != nil {
+	if err := s.o.Device.SetKillSwitch(ctx, req.GetOn()); err != nil {
 		return nil, err
 	}
 	return &localapiv1.SetKillSwitchResponse{Status: s.status()}, nil
 }
 
 func (s *server) SetAllowLocalNetwork(ctx context.Context, req *localapiv1.SetAllowLocalNetworkRequest) (*localapiv1.SetAllowLocalNetworkResponse, error) {
-	if err := s.node.SetAllowLocalNetwork(ctx, req.GetOn()); err != nil {
+	if err := s.o.Device.SetAllowLocalNetwork(ctx, req.GetOn()); err != nil {
 		return nil, err
 	}
 	return &localapiv1.SetAllowLocalNetworkResponse{Status: s.status()}, nil
@@ -321,7 +308,7 @@ func (s *server) SetMode(ctx context.Context, req *localapiv1.SetModeRequest) (*
 	case localapiv1.Mode_MODE_LAN:
 		mode = domain.ModeLAN
 	}
-	if err := s.node.SetMode(ctx, mode); err != nil {
+	if err := s.o.Device.SetMode(ctx, mode); err != nil {
 		return nil, err
 	}
 	return &localapiv1.SetModeResponse{Status: s.status()}, nil
@@ -332,14 +319,14 @@ func (s *server) SetAddressRules(ctx context.Context, req *localapiv1.SetAddress
 	if err != nil {
 		return nil, err
 	}
-	if err := s.node.SetAddressRules(ctx, own); err != nil {
+	if err := s.o.Device.SetAddressRules(ctx, own); err != nil {
 		return nil, err
 	}
 	return &localapiv1.SetAddressRulesResponse{Status: s.status()}, nil
 }
 
 func (s *server) HandInMap(_ context.Context, req *localapiv1.HandInMapRequest) (*localapiv1.HandInMapResponse, error) {
-	version, err := s.node.HandInMap(req.GetMap())
+	version, err := s.o.HandInMap(req.GetMap())
 	if err != nil {
 		return nil, err
 	}
@@ -361,7 +348,7 @@ func (s *server) WatchServers(req *localapiv1.WatchServersRequest, stream grpc.S
 		case <-ctx.Done():
 		}
 	}()
-	err := s.node.WatchServers(ctx, servers, func(id netmap.NodeID, news blobs.ServerNews) error {
+	err := s.o.WatchServers(ctx, servers, func(id netmap.NodeID, news blobs.ServerNews) error {
 		resp := &localapiv1.WatchServersResponse{Server: id.String(), MapVersion: news.MapVersion}
 		for place, sealed := range news.Waiting {
 			resp.Waiting = append(resp.Waiting, &localapiv1.WaitingJoinRequest{Place: place.String(), Sealed: sealed[:]})
@@ -380,7 +367,7 @@ func (s *server) TailLogs(req *localapiv1.TailLogsRequest, stream grpc.ServerStr
 	if n == 0 {
 		n = 100
 	}
-	lines, next, _ := s.logs.Since(0)
+	lines, next, _ := s.o.Logs.Since(0)
 	lines = lines[len(lines)-min(n, len(lines)):]
 	if err := stream.Send(&localapiv1.TailLogsResponse{Lines: lines}); err != nil {
 		return err
@@ -399,7 +386,7 @@ func (s *server) TailLogs(req *localapiv1.TailLogsRequest, stream grpc.ServerStr
 		case <-tick.C:
 		}
 		var missed uint64
-		lines, next, missed = s.logs.Since(next)
+		lines, next, missed = s.o.Logs.Since(next)
 		if len(lines) == 0 && missed == 0 {
 			continue
 		}

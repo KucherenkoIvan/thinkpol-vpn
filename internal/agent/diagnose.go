@@ -132,7 +132,7 @@ type Inspector struct {
 // Diagnose reads the status, the data plane's TUN name and its last Apply at
 // once, and the TUN itself from the host after it: a data plane stopping in
 // between shows as a TUN that can't be read.
-func (n *Node) Diagnose(ctx context.Context, withHostParts bool) Diagnostics {
+func (n *common) Diagnose(ctx context.Context, withHostParts bool) Diagnostics {
 	st, tun, last := n.report.forDiagnostics()
 	d := Diagnostics{Status: st, TUN: netcfg.InterfaceReport{Unreadable: UnreadableNoTUN}, LastApply: ApplyReport{Unreadable: UnreadableNoApply},
 		DropIns: n.plat.Inspect.DropIns(), Service: n.plat.Inspect.Service()}

@@ -362,13 +362,6 @@ func TestAMachineJoinsByALink(t *testing.T) {
 		if connect, ok, _ := m.record.Load(); !ok || !connect {
 			t.Error("a machine that has just joined starts disconnected")
 		}
-		if err := n.StopJoin(); !errors.Is(err, domain.ErrAlreadyInSpace) {
-			t.Errorf("a member's join: %v", err)
-		}
-		// Whoever closed the window and asks again reads how it ended.
-		if p, _, err := n.JoinProgress(); err != nil || p.State != JoinJoined {
-			t.Errorf("a member's progress: %+v, %v", p, err)
-		}
 	})
 }
 

@@ -57,10 +57,10 @@ func TestThePreviousRunsTraceIsServed(t *testing.T) {
 		t.Fatalf("a clean stop: %v", d)
 	}
 
-	s.node.mu.Lock()
-	s.node.st.LastRunCrashed = true
-	s.node.diag.LastRun = agent.LastRun{Trace: "panic: boom\n\ngoroutine 1 [running]:\n", Truncated: true}
-	s.node.mu.Unlock()
+	s.node.Lock()
+	s.node.Shown.LastRunCrashed = true
+	s.node.Diag.LastRun = agent.LastRun{Trace: "panic: boom\n\ngoroutine 1 [running]:\n", Truncated: true}
+	s.node.Unlock()
 	if d, err = c.Diagnose(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -96,10 +96,10 @@ func TestATraceOfAnyBytesIsServed(t *testing.T) {
 	s := serve(t, me())
 	c := dial(t, s.socket)
 	ctx := context.Background()
-	s.node.mu.Lock()
-	s.node.st.LastRunCrashed = true
-	s.node.diag.LastRun = domain.LastRunOf([]byte("panic: \xff\xfe raw\n"))
-	s.node.mu.Unlock()
+	s.node.Lock()
+	s.node.Shown.LastRunCrashed = true
+	s.node.Diag.LastRun = domain.LastRunOf([]byte("panic: \xff\xfe raw\n"))
+	s.node.Unlock()
 	d, err := c.Diagnose(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -115,9 +115,9 @@ func TestATraceOfAnyBytesIsServed(t *testing.T) {
 		t.Fatalf("JSON:\n%s", out.String())
 	}
 
-	s.node.mu.Lock()
-	s.node.st.LastRunCrashed, s.node.st.LastRunUnreadable = false, true
-	s.node.mu.Unlock()
+	s.node.Lock()
+	s.node.Shown.LastRunCrashed, s.node.Shown.LastRunUnreadable = false, true
+	s.node.Unlock()
 	st, err := c.Status(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -135,7 +135,7 @@ func TestDiagnoseServesAVersionedSnapshot(t *testing.T) {
 	s := serve(t, me())
 	c := dial(t, s.socket)
 	ctx := context.Background()
-	s.node.diag.TUN = netcfg.InterfaceReport{Name: "utun9", Index: 21, MTU: 1328, Up: true, Running: true,
+	s.node.Diag.TUN = netcfg.InterfaceReport{Name: "utun9", Index: 21, MTU: 1328, Up: true, Running: true,
 		Addrs: []netip.Prefix{netip.MustParsePrefix("100.64.0.2/10"), netip.MustParsePrefix("fd00:1:2::2/48")}}
 	before := time.Now()
 	d, err := c.Diagnose(ctx)
@@ -206,10 +206,10 @@ func TestDiagnoseServesAVersionedSnapshot(t *testing.T) {
 
 	// The last Apply: its steps with their timings.
 	started := time.Date(2026, 10, 22, 12, 0, 0, 0, time.UTC)
-	s.node.mu.Lock()
-	s.node.diag.LastApply = agent.ApplyReport{Trace: dataplane.ApplyTrace{Started: started, Took: 30 * time.Millisecond, Failed: dataplane.StepRouteTable,
+	s.node.Lock()
+	s.node.Diag.LastApply = agent.ApplyReport{Trace: dataplane.ApplyTrace{Started: started, Took: 30 * time.Millisecond, Failed: dataplane.StepRouteTable,
 		Steps: []dataplane.ApplyStep{{Step: dataplane.StepSection, Took: time.Millisecond}, {Step: dataplane.StepRouteTable, Took: 29 * time.Millisecond, Failed: true}}}}
-	s.node.mu.Unlock()
+	s.node.Unlock()
 	if d, err = c.Diagnose(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -220,10 +220,10 @@ func TestDiagnoseServesAVersionedSnapshot(t *testing.T) {
 	}
 
 	// A part the agent couldn't read says why, and holds nothing else.
-	s.node.mu.Lock()
-	s.node.diag.LastApply = agent.ApplyReport{Unreadable: agent.UnreadableNoApply, Trace: s.node.diag.LastApply.Trace}
-	s.node.diag.TUN = netcfg.InterfaceReport{Unreadable: agent.UnreadableNoTUN, Name: "stale", MTU: 1}
-	s.node.mu.Unlock()
+	s.node.Lock()
+	s.node.Diag.LastApply = agent.ApplyReport{Unreadable: agent.UnreadableNoApply, Trace: s.node.Diag.LastApply.Trace}
+	s.node.Diag.TUN = netcfg.InterfaceReport{Unreadable: agent.UnreadableNoTUN, Name: "stale", MTU: 1}
+	s.node.Unlock()
 	if d, err = c.Diagnose(ctx); err != nil || !proto.Equal(d.GetTun(), &localapiv1.DiagInterface{Unreadable: agent.UnreadableNoTUN}) ||
 		!proto.Equal(d.GetLastApply(), &localapiv1.DiagApply{Unreadable: agent.UnreadableNoApply}) {
 		t.Fatalf("an unreadable TUN and Apply: %v, %v, %v", d.GetTun(), d.GetLastApply(), err)
@@ -353,8 +353,8 @@ func TestDiagnoseCarriesTheHostParts(t *testing.T) {
 	c := dial(t, s.socket)
 	ctx := context.Background()
 	pfx := netip.MustParsePrefix
-	s.node.mu.Lock()
-	s.node.diag.Routes = netcfg.Inspection{
+	s.node.Lock()
+	s.node.Diag.Routes = netcfg.Inspection{
 		Routes: []netcfg.HostRoute{
 			{Owner: netcfg.OwnerRouteTable, Family: netcfg.IPv4, Dst: pfx("198.51.100.0/24"), Type: "throw", Table: 29808},
 			{Owner: netcfg.OwnerOverlay, Family: netcfg.IPv6, Dst: pfx("fd00:1:2::/48"), Type: "unicast", Interface: "thinkpol0", Metric: 1024, Table: 254,
@@ -363,25 +363,25 @@ func TestDiagnoseCarriesTheHostParts(t *testing.T) {
 		Rules: []netcfg.HostRule{{Owner: netcfg.OwnerRouteTable, Family: netcfg.IPv4, Priority: 5301, Table: 29808, Mark: 0x7470, Mask: 0xffffffff,
 			Invert: true, SuppressPrefixlen: -1}},
 	}
-	s.node.diag.DNS = dns.HostReport{Sources: []dns.HostSource{
+	s.node.Diag.DNS = dns.HostReport{Sources: []dns.HostSource{
 		{Name: "resolv.conf", Present: true, Resolvers: []dns.HostResolver{{Servers: []string{"100.64.0.2"}, Search: []string{"lab.internal"}, Options: []string{"edns0"}, NodeWritten: true}}},
 		{Name: "systemd-resolved", Unreadable: "the system bus: refused", Present: true, Resolvers: []dns.HostResolver{{Servers: []string{"192.0.2.53"}}}},
 		{Name: "scutil --dns", Present: true, Resolvers: []dns.HostResolver{{Interface: "en0", Scoped: true, Servers: []string{"192.0.2.1"}, Domains: []string{"local"},
 			Order: 300000, Flags: "Scoped", Reach: "0x00000002 (Reachable)"}}},
 	}}
-	s.node.diag.Guard = routetable.GuardReport{
+	s.node.Diag.Guard = routetable.GuardReport{
 		Where: "nftables table inet thinkpol-guard", Present: true,
 		Rules:    []routetable.GuardRuleReport{{Chain: "output", Text: "counter reject with icmpx admin-prohibited", Counted: true, Packets: 3, Bytes: 312}},
 		Exempt:   []netip.Prefix{pfx("2001:db8:d0::/48")},
 		NFTables: &routetable.NFTablesReport{Chains: []routetable.NFTChainReport{{Name: "output", Hook: "output", Priority: 2147483647, Policy: "accept"}}},
 	}
-	s.node.mu.Unlock()
+	s.node.Unlock()
 
 	d, err := c.Diagnose(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if h := s.node.askedHost(); h == nil || !*h {
+	if h := s.node.HostParts; h == nil || !*h {
 		t.Fatal("the service's own user wasn't given the host parts")
 	}
 	wantRoutes := &localapiv1.DiagRoutes{Routes: []*localapiv1.DiagRoute{
@@ -413,10 +413,10 @@ func TestDiagnoseCarriesTheHostParts(t *testing.T) {
 
 	// Parts that couldn't be read say why and hold nothing else; a guard
 	// the host doesn't hold is only where it would be.
-	s.node.mu.Lock()
-	s.node.diag.Routes.RoutesUnreadable, s.node.diag.Routes.RulesUnreadable = "netlink: permission denied", "netlink: permission denied"
-	s.node.diag.Guard.RulesUnreadable, s.node.diag.Guard.ExemptUnreadable = "nftables rules: EPERM", "nftables set: EPERM"
-	s.node.mu.Unlock()
+	s.node.Lock()
+	s.node.Diag.Routes.RoutesUnreadable, s.node.Diag.Routes.RulesUnreadable = "netlink: permission denied", "netlink: permission denied"
+	s.node.Diag.Guard.RulesUnreadable, s.node.Diag.Guard.ExemptUnreadable = "nftables rules: EPERM", "nftables set: EPERM"
+	s.node.Unlock()
 	if d, err = c.Diagnose(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -426,22 +426,22 @@ func TestDiagnoseCarriesTheHostParts(t *testing.T) {
 		!proto.Equal(d.GetGuard().GetExempt(), &localapiv1.DiagPrefixes{Unreadable: "nftables set: EPERM"}) {
 		t.Fatalf("unreadable parts: %v", d)
 	}
-	s.node.mu.Lock()
-	s.node.diag.Guard = routetable.GuardReport{Where: "nftables table inet thinkpol-guard"}
-	s.node.mu.Unlock()
+	s.node.Lock()
+	s.node.Diag.Guard = routetable.GuardReport{Where: "nftables table inet thinkpol-guard"}
+	s.node.Unlock()
 	if d, err = c.Diagnose(ctx); err != nil || !proto.Equal(d.GetGuard(), &localapiv1.DiagGuard{Where: "nftables table inet thinkpol-guard",
 		Present: proto.Bool(false), Rules: &localapiv1.DiagGuardRules{}, Exempt: &localapiv1.DiagPrefixes{}}) {
 		t.Fatalf("no guard: %v, %v", d.GetGuard(), err)
 	}
 	// macOS after a stop: no rules, but pf's state and a reference that
 	// pf no longer lists (unreadable listing: held not claimed).
-	s.node.mu.Lock()
-	s.node.diag.Guard = routetable.GuardReport{Where: "pf anchor com.apple/000.thinkpol", RulesUnreadable: "pfctl: odd", PresentUnknown: true, PF: &routetable.PFReport{
+	s.node.Lock()
+	s.node.Diag.Guard = routetable.GuardReport{Where: "pf anchor com.apple/000.thinkpol", RulesUnreadable: "pfctl: odd", PresentUnknown: true, PF: &routetable.PFReport{
 		Enabled: true, GuardCheck: "bypassed", MainRules: []string{"pass out quick all", `anchor "com.apple/*" all`},
 		Skipped: []string{"en0"}, AnchorsBefore: []string{"com.apple/0.other"},
 		Reference: &routetable.PFReferenceReport{Recorded: true, Pid: 4130, Held: true, HeldUnreadable: "pfctl -s References: odd"},
 	}}
-	s.node.mu.Unlock()
+	s.node.Unlock()
 	wantPf := &localapiv1.DiagGuard{Where: "pf anchor com.apple/000.thinkpol", Rules: &localapiv1.DiagGuardRules{Unreadable: "pfctl: odd"},
 		Exempt: &localapiv1.DiagPrefixes{}, Pf: &localapiv1.DiagPf{
 			Enabled: &localapiv1.DiagPfEnabled{Enabled: true},
@@ -468,15 +468,15 @@ func TestDiagnoseCarriesTheHostParts(t *testing.T) {
 		t.Fatalf("present: %q\n%s", parsed.Guard["present"], out.String())
 	}
 	// A record that can't be read: unreadable, and nothing else.
-	s.node.mu.Lock()
-	s.node.diag.Guard.PF.ReferenceUnreadable = "trusteddir: permission denied"
-	s.node.mu.Unlock()
+	s.node.Lock()
+	s.node.Diag.Guard.PF.ReferenceUnreadable = "trusteddir: permission denied"
+	s.node.Unlock()
 	if d, err = c.Diagnose(ctx); err != nil || !proto.Equal(d.GetGuard().GetPf().GetReference(), &localapiv1.DiagPfReference{Unreadable: "trusteddir: permission denied"}) {
 		t.Fatalf("an unreadable record: %v, %v", d.GetGuard().GetPf(), err)
 	}
-	s.node.mu.Lock()
-	s.node.diag.Guard = routetable.GuardReport{Where: "pf anchor com.apple/000.thinkpol", Unreadable: "no pfctl", Present: true}
-	s.node.mu.Unlock()
+	s.node.Lock()
+	s.node.Diag.Guard = routetable.GuardReport{Where: "pf anchor com.apple/000.thinkpol", Unreadable: "no pfctl", Present: true}
+	s.node.Unlock()
 	if d, err = c.Diagnose(ctx); err != nil || !proto.Equal(d.GetGuard(), &localapiv1.DiagGuard{Where: "pf anchor com.apple/000.thinkpol", Unreadable: "no pfctl"}) {
 		t.Fatalf("an unreadable guard: %v, %v", d.GetGuard(), err)
 	}
@@ -493,9 +493,9 @@ func TestDiagnoseCarriesTheKillSwitch(t *testing.T) {
 	ctx := context.Background()
 	set := func(k firewall.KillSwitchReport) *localapiv1.DiagKillSwitch {
 		t.Helper()
-		s.node.mu.Lock()
-		s.node.diag.KillSwitch = k
-		s.node.mu.Unlock()
+		s.node.Lock()
+		s.node.Diag.KillSwitch = k
+		s.node.Unlock()
 		d, err := c.Diagnose(ctx)
 		if err != nil {
 			t.Fatal(err)
@@ -545,9 +545,9 @@ func TestDiagnoseCarriesTheKillSwitch(t *testing.T) {
 	if !proto.Equal(got, want) {
 		t.Fatalf("macOS: %v, want %v", got, want)
 	}
-	s.node.mu.Lock()
-	d := diagnosticsProto(s.node.diag, time.Now(), testVersion)
-	s.node.mu.Unlock()
+	s.node.Lock()
+	d := diagnosticsProto(s.node.Diag, time.Now(), testVersion)
+	s.node.Unlock()
 	var out bytes.Buffer
 	if err := WriteDiagnostics(&out, d); err != nil {
 		t.Fatal(err)

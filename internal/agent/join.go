@@ -39,9 +39,8 @@ func AwaitsMap(cfg Config) bool { return !OutsideSpace(cfg) && cfg.folder().Awai
 
 // Newcomer runs a machine that is in no space (doc.go, "Joining a space").
 type Newcomer struct {
+	common
 	*usecases.JoinCommands
-	// none answers what a node without a data plane answers.
-	none   *Node
 	server *engine.JoinServer
 }
 
@@ -54,11 +53,15 @@ func PrepareNewcomer(cfg Config, logs Logs, plat Platform, version string) (*New
 	if logs.Logger == nil {
 		logs.Logger = slog.New(slog.DiscardHandler)
 	}
-	none := &Node{cfg: cfg, logs: logs, plat: plat, report: report{isolation: cfg.Isolation, mode: domain.Settle(domain.Choices{}, cfg.Defaults, domain.Choices{}).Mode,
-		killSwitch: KillSwitchStatus{Error: KillSwitchNotApplied}}}
-	server := joinServer(cfg, logs.Logger, &none.plat, version)
-	n := &Newcomer{none: none, server: server, JoinCommands: &usecases.JoinCommands{Joins: joinFiles{cfg.folder(), none}, Server: server, Log: logs.Logger}}
-	n.none.report.programsIdle(cfg.Programs)
+	n := &Newcomer{common: common{cfg: cfg, logs: logs, plat: plat, report: report{isolation: cfg.Isolation, mode: domain.Settle(domain.Choices{}, cfg.Defaults, domain.Choices{}).Mode,
+		killSwitch: domain.KillSwitchStatus{Error: domain.KillSwitchNotApplied}}}}
+	n.server = joinServer(cfg, logs.Logger, &n.plat, version)
+	n.JoinCommands = &usecases.JoinCommands{Joins: joinFiles{cfg.folder(), &n.common}, Server: n.server, Log: logs.Logger}
+	n.report.joining = func() bool {
+		p, _, err := n.JoinProgress()
+		return err == nil && !p.State.Final()
+	}
+	n.report.programsIdle(cfg.Programs)
 	r, err := cfg.folder().JoinRecord()
 	if err == nil || errors.Is(err, fs.ErrNotExist) {
 		err = n.Resume(r)
@@ -75,7 +78,7 @@ func (n *Newcomer) Adapters() ([]app.Adapter, error) {
 	if err := Supported(false); err != nil {
 		return nil, err
 	}
-	unlock, err := n.none.plat.LockHost()
+	unlock, err := n.plat.LockHost()
 	if err != nil {
 		return nil, err
 	}
@@ -86,7 +89,7 @@ func (n *Newcomer) Adapters() ([]app.Adapter, error) {
 }
 
 func (n *Newcomer) run(ctx context.Context) error {
-	n.none.logs.Info("this machine is in no space: `thinkpol join <join link>` joins one")
+	n.logs.Info("this machine is in no space: `thinkpol join <join link>` joins one")
 	switch joined, quit := n.Run(ctx); {
 	case quit:
 		return ErrQuit
@@ -98,20 +101,20 @@ func (n *Newcomer) run(ctx context.Context) error {
 
 type joinFiles struct {
 	folder.Folder
-	none *Node
+	of *common
 }
 
 func (f joinFiles) Transports() []string {
-	if f.none.cfg.builtin {
+	if f.of.cfg.builtin {
 		return nil
 	}
-	return append([]string{}, f.none.cfg.Allowed.Transports...) // a config.json that is there stays as its owner wrote it
+	return append([]string{}, f.of.cfg.Allowed.Transports...) // a config.json that is there stays as its owner wrote it
 }
 
 func (f joinFiles) Save(j *domain.Joining) error { return f.SaveJoinRecord(j.Record()) }
 
 func (f joinFiles) MakeNode(j *domain.Joining, node netmap.NodeID, m *netmap.Map) error {
-	cfg, log, r := f.none.cfg, f.none.logs, j.Record()
+	cfg, log, r := f.of.cfg, f.of.logs, j.Record()
 	if err := writeJoinedConfig(cfg.ConfigPath, r.Tunnel); err != nil && !errors.Is(err, fs.ErrExist) {
 		return err
 	}
@@ -123,7 +126,7 @@ func (f joinFiles) MakeNode(j *domain.Joining, node netmap.NodeID, m *netmap.Map
 		return err
 	}
 	if keepsConnect(cfg) {
-		if err := f.none.plat.ConnectRecord.Save(true); err != nil {
+		if err := f.of.plat.ConnectRecord.Save(true); err != nil {
 			log.Error("this machine joins its space disconnected: thinkpol connect connects it", "err", err)
 		}
 	}
@@ -149,54 +152,8 @@ func writeJoinedConfig(path string, tunnel bool) error {
 	return InitConfig(path, init)
 }
 
-func (n *Newcomer) KeepLastRun(ct *CrashTrace) error { return n.none.KeepLastRun(ct) }
-
-func (n *Newcomer) Status() Status { return n.inNoSpace(n.none.Status()) }
-
-func (n *Newcomer) inNoSpace(st Status) Status {
-	p, _, err := n.JoinProgress()
-	st.NoSpace, st.Joining = true, err == nil && !p.State.Final()
-	return st
-}
-
-func (n *Newcomer) Diagnose(ctx context.Context, withHostParts bool) Diagnostics {
-	d := n.none.Diagnose(ctx, withHostParts)
-	d.Status = n.inNoSpace(d.Status)
-	return d
-}
-
-func (*Newcomer) Connect(context.Context) error                { return domain.ErrNoSpace }
-func (*Newcomer) Disconnect(context.Context) error             { return domain.ErrNoSpace }
-func (*Newcomer) SetSplitTunnel(context.Context, string) error { return domain.ErrNoSpace }
-func (*Newcomer) SetExit(context.Context, string) error        { return domain.ErrNoSpace }
-func (*Newcomer) SetTransports(context.Context, netmap.NodeID, TransportChoice) error {
-	return domain.ErrNoSpace
-}
-func (*Newcomer) SetConnectOnBoot(bool) error                          { return domain.ErrNoSpace }
-func (*Newcomer) SetKillSwitch(context.Context, bool) error            { return domain.ErrNoSpace }
-func (*Newcomer) SetAllowLocalNetwork(context.Context, bool) error     { return domain.ErrNoSpace }
-func (*Newcomer) SetMode(context.Context, domain.Mode) error           { return domain.ErrNoSpace }
-func (*Newcomer) SetAddressRules(context.Context, []netmap.Rule) error { return domain.ErrNoSpace }
-func (*Newcomer) HandInMap([]byte) (uint64, error)                     { return 0, domain.ErrNoSpace }
+func (*Newcomer) HandInMap([]byte) (uint64, error) { return 0, domain.ErrNoSpace }
 
 func (*Newcomer) WatchServers(context.Context, []netmap.NodeID, func(netmap.NodeID, blobs.ServerNews) error) error {
 	return domain.ErrNoSpace
-}
-
-// A node is in its space.
-
-func (n *Node) Join(JoinRequest) (JoinProgress, error) { return JoinProgress{}, n.StopJoin() }
-
-func (n *Node) JoinProgress() (JoinProgress, <-chan struct{}, error) {
-	if n.closedOff() {
-		return JoinProgress{}, nil, domain.ErrClosedOff
-	}
-	return JoinProgress{State: JoinJoined}, nil, nil
-}
-
-func (n *Node) StopJoin() error {
-	if n.closedOff() {
-		return domain.ErrClosedOff
-	}
-	return domain.ErrAlreadyInSpace
 }

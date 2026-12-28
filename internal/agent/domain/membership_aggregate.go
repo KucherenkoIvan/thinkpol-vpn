@@ -167,12 +167,27 @@ func (s *Membership) Map() *netmap.Map { return s.current }
 
 func (s *Membership) ClosedOff() bool { return s.closedOff }
 
-// Asked is ErrClosedOff for a node that a member has nothing to ask of.
+// Asked refuses what a member asks of a node that runs closed off, and of a machine that is
+// in no space: it has no Membership.
 func (s *Membership) Asked() error {
-	if s.closedOff {
+	switch {
+	case s == nil:
+		return ErrNoSpace
+	case s.closedOff:
 		return ErrClosedOff
 	}
 	return nil
+}
+
+// AskedToJoin refuses all but a machine that is in no space.
+func (s *Membership) AskedToJoin() error {
+	if s == nil {
+		return nil
+	}
+	if err := s.Asked(); err != nil {
+		return err
+	}
+	return ErrAlreadyInSpace
 }
 
 // Section is the last one the node had, narrowed; with a mismatch, its defaults are those
