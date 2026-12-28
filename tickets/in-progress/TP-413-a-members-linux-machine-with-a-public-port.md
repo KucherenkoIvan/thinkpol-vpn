@@ -8,8 +8,8 @@ repo: thinkpol-vpn
 size: M
 depends_on: [TP-063]
 refs: [N8, C2, docs/design/nodes.md#processes]
-owner: ""
-branch: ""
+owner: "agent-tp-413"
+branch: "tp-413-member-gate"
 ---
 
 ## Goal
@@ -31,3 +31,4 @@ In the lab, a device reaches the space through a member's Linux machine by `real
 ## Log
 - 2026-12-28 created in backlog: the second half of TP-063
 - 2026-12-28 "Done when": a test of the firewall's rule in place of one with the gate taken over (owner). To be built after TP-419, which changes the same code
+- 2026-12-28 backlog → in-progress — owner: agent-tp-413, branch: tp-413-member-gate
