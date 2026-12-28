@@ -4,6 +4,7 @@ package lab_test
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"path"
 	"regexp"
@@ -271,6 +272,8 @@ func TestAMachineLeavesItsSpace(t *testing.T) {
 		t.Fatalf("no kill switch to leave with:\n%s", tables)
 	}
 	_ = serving.Stop()
+	list := []byte("example.net\n")
+	writePrivate(t, machine, fmt.Sprintf("%s/%x", blobDir, sha256.Sum256(list)), list)
 
 	machine.MustExec(t, "thinkpol", "leave", "-yes")
 	machine.MustExec(t, "ping", "-c", "3", "-W", "2", l.Node(lab.Internet).IPv4(lab.NetServers).String())
