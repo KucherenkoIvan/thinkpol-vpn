@@ -58,6 +58,8 @@ type DataPlane interface {
 	// Rest has it send as little as it can while the machine rests, over a new Start too.
 	// suspended is closed once no link is open that may be closed, or it rests no more.
 	Rest(resting bool) (suspended <-chan struct{})
+	// Moved has it open its links anew at once, or as soon as there is a network.
+	Moved(online bool)
 	// Entries are the addresses at which it may dial its entry nodes, on Apply's map.
 	// routed is whether the OS sends it traffic now.
 	Entries() (entries []netip.AddrPort, routed bool)

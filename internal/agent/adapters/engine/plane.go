@@ -510,6 +510,13 @@ func (r *Plane) Rest(resting bool) <-chan struct{} {
 	return none
 }
 
+// Moved while there is no engine says nothing: the next one's links are dialed anew anyway.
+func (r *Plane) Moved(online bool) {
+	if r.engine != nil {
+		r.engine.Moved(online)
+	}
+}
+
 func (r *Plane) Use(s domain.Settings) {
 	s.Rules.LocalNetwork = r.settings.Rules.LocalNetwork
 	r.settings = s

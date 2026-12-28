@@ -40,6 +40,8 @@ type Platform struct {
 	Inspect       Inspector
 	// Ways is how a device's p2p links leave.
 	Ways engine.DeviceWays
+	// SuspendIdleLinks: a machine that runs on a battery, where nobody chose otherwise.
+	SuspendIdleLinks bool
 	// MapPoll zero, as in production, is mapPoll; the lab sets it.
 	MapPoll time.Duration
 }
