@@ -1,7 +1,6 @@
 package android
 
 import (
-	"encoding/binary"
 	"errors"
 	"net/netip"
 	"os"
@@ -25,6 +24,8 @@ type tun struct {
 	own  func(netip.Addr) bool
 
 	now atomic.Pointer[device]
+	// flows are now's; nil where the VPN is for every app.
+	flows atomic.Pointer[flows]
 	// queue has the stack's packets for the overlay. A read that waits for the phone is
 	// woken for them by its deadline, and before the first swap by wake.
 	queue  chan []byte
@@ -55,13 +56,14 @@ func (t *tun) isClosed() bool {
 }
 
 // swap closes the TUN before d, whose VPN Android has replaced by now.
-func (t *tun) swap(d device) {
+func (t *tun) swap(d device, f *flows) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.isClosed() {
 		_ = d.Close()
 		return
 	}
+	t.flows.Store(f) // first, for no packet of d to be read without
 	if old := t.now.Swap(&d); old != nil {
 		_ = (*old).Close()
 	}
@@ -131,8 +133,12 @@ func (t *tun) Read(bufs [][]byte, sizes []int, offset int) (int, error) {
 		case err != nil || n == 0:
 			return n, err
 		}
-		if _, dst, ok := addresses(bufs[0][offset : offset+sizes[0]]); ok && dst == Resolver {
-			t.take(bufs[0][offset : offset+sizes[0]])
+		p := bufs[0][offset : offset+sizes[0]]
+		if f := t.flows.Load(); f != nil && !f.pass(p) {
+			continue
+		}
+		if _, dst, ok := addresses(p); ok && dst == Resolver {
+			t.take(p)
 			continue
 		}
 		return n, nil
@@ -166,23 +172,13 @@ func (t *tun) Write(bufs [][]byte, offset int) (int, error) {
 // answer to what the node asks peers, or somebody asking the node for a list. The resolver's
 // answers are the phone's, whose ports may be the stack's too.
 func (t *tun) forStack(p []byte) bool {
-	src, dst, ok := addresses(p)
-	if !ok || src == Resolver {
+	f, _, ok := flowOf(p)
+	if !ok || f.from.Addr() == Resolver {
 		return false
 	}
-	head, proto := 40, p[6]
-	if dst.Is4() {
-		head, proto = int(p[0]&15)*4, p[9]
-		if binary.BigEndian.Uint16(p[6:])&0x3fff != 0 {
-			return false // a fragment, which neither protocol makes
-		}
-	}
-	if proto != 6 && proto != 17 || len(p) < head+4 {
-		return false
-	}
-	from, to := binary.BigEndian.Uint16(p[head:]), binary.BigEndian.Uint16(p[head+2:])
-	asked := (from == dns.Port || proto == 6 && from == blobs.Port) && to >= firstPort && to <= lastPort
-	return (asked || proto == 6 && to == blobs.Port) && t.own(dst)
+	from, to, isTCP := f.from.Port(), f.to.Port(), f.protocol == tcpProtocol
+	asked := (from == dns.Port || isTCP && from == blobs.Port) && to >= firstPort && to <= lastPort
+	return (asked || isTCP && to == blobs.Port) && t.own(f.to.Addr())
 }
 
 func addresses(p []byte) (src, dst netip.Addr, ok bool) {

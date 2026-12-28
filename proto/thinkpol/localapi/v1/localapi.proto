@@ -95,6 +95,10 @@ service LocalService {
   // prefix, an unspecified action, or more than 1024); FAILED_PRECONDITION
   // "closed_off" on a node that runs closed off.
   rpc SetAddressRules(SetAddressRulesRequest) returns (SetAddressRulesResponse);
+  // SetApps sets which apps of a phone use the tunnel; none is every app. Stored and in
+  // effect as SetSplitTunnel. INVALID_ARGUMENT "bad_app" for what is no package name;
+  // FAILED_PRECONDITION "apps_unsupported" on a computer.
+  rpc SetApps(SetAppsRequest) returns (SetAppsResponse);
   // Quit turns the kill switch off, takes the data plane down and ends the
   // service, which then stays down until someone starts it or the machine
   // restarts. It returns once traffic goes direct, just before the end; when
@@ -384,6 +388,15 @@ message SetAddressRulesRequest {
 }
 
 message SetAddressRulesResponse {
+  Status status = 1;
+}
+
+message SetAppsRequest {
+  // Package names.
+  repeated string apps = 1;
+}
+
+message SetAppsResponse {
   Status status = 1;
 }
 
@@ -869,6 +882,9 @@ message Status {
   // transport's timings, "transports.udp.idle_check", are left out while built in,
   // and a node that runs closed off has only what is about its links.
   map<string, string> sources = 33;
+  // The apps of a phone that use the tunnel, by package name, on the phone or not;
+  // empty: every app. Their source is "apps", which a computer doesn't have.
+  repeated string apps = 34;
 
   reserved 1, 21, 29;
 }

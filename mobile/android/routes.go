@@ -51,7 +51,7 @@ func (r *routes) Enforce(_ context.Context, w routetable.Want) error {
 		return fmt.Errorf("android's VPN: %w", err)
 	}
 	if tun != nil {
-		r.p.swap(tun)
+		r.p.swap(tun, v.Apps)
 	}
 	r.asked, r.made, r.status = v, v, dataplane.RouteTableStatus{Enforced: true, Routes: len(v.Routes) + len(v.Excluded)}
 	r.log.Info("the VPN is set up", "routes", len(v.Routes), "excluded", len(v.Excluded))
@@ -68,11 +68,15 @@ func (*routes) Changed() <-chan struct{} { return nil }
 
 func (r *routes) Close() error { return r.p.holder.TakeDown() }
 
-func (p *Phone) swap(d device) {
+func (p *Phone) swap(d device, apps []string) {
 	p.mu.Lock()
 	t := p.tun
 	p.mu.Unlock()
-	t.swap(d)
+	var f *flows
+	if len(apps) > 0 {
+		f = &flows{covers: p.holder.Covers}
+	}
+	t.swap(d, f)
 }
 
 // vpn takes IPv6 in whether the overlay carries it or not: outside it would leave in the
@@ -80,7 +84,7 @@ func (p *Phone) swap(d device) {
 func (p *Phone) vpn(w routetable.Want) VPN {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	v := VPN{Addresses: p.addresses, Resolver: Resolver, MTU: MTU, Routes: []netip.Prefix{netip.PrefixFrom(Resolver, 32)}}
+	v := VPN{Addresses: p.addresses, Resolver: Resolver, MTU: MTU, Apps: w.Apps, Routes: []netip.Prefix{netip.PrefixFrom(Resolver, 32)}}
 	if len(p.search) > 0 {
 		v.Search = p.search[:1]
 	}

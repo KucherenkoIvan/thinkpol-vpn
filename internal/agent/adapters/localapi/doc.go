@@ -46,7 +46,7 @@
 // ([agent.ConnectRecord]). A server
 // serves its spaces whenever it runs: it reports its workers and public
 // listeners and refuses Connect, Disconnect, Quit, Leave, SetSplitTunnel,
-// SetMode, SetExit, SetAddressRules, SetTransports, SetConnectOnBoot,
+// SetMode, SetExit, SetAddressRules, SetApps, SetTransports, SetConnectOnBoot,
 // SetKillSwitch and SetAllowLocalNetwork.
 //
 // SetKillSwitch and SetAllowLocalNetwork set a device's kill switch toggles
@@ -118,7 +118,7 @@
 // the service's own user may do everything; members of the group see the
 // status and the spaces, control the node (Connect, Disconnect, Quit), join a space where
 // the machine is in none (Join, WatchJoin, StopJoin), leave it, set the member's toggles
-// (SetSplitTunnel, SetMode, SetExit, SetAddressRules, SetTransports,
+// (SetSplitTunnel, SetMode, SetExit, SetAddressRules, SetApps, SetTransports,
 // SetConnectOnBoot, SetKillSwitch, SetAllowLocalNetwork), hand in a map,
 // watch servers and take the diagnostics without their host parts; the
 // log is root's only, because its debug lines may quote the map. A call

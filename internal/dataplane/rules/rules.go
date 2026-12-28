@@ -88,6 +88,9 @@ type Local struct {
 	Rules []netmap.Rule
 	// LocalNetwork are the subnets allow_local_network sends direct, ahead of every rule.
 	LocalNetwork []netip.Prefix
+	// Apps are the only ones that use the tunnel, by package name; none is every app.
+	// Android alone has them.
+	Apps []string
 }
 
 // WithExit puts the exit a device picked in place of the usual one, in the default

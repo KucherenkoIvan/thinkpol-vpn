@@ -8,8 +8,8 @@ repo: thinkpol-vpn
 size: L
 depends_on: [TP-414, TP-415]
 refs: [R10, docs/design/configuration.md#defaults-from-the-space]
-owner: ""
-branch: ""
+owner: agent-apps
+branch: tp-420-apps
 ---
 
 ## Goal
@@ -26,9 +26,18 @@ On Android only the apps on a list use the tunnel. The space sets the list, and 
 ## Won't handle
 - Rules per app beyond "through the tunnel or not".
 - That an app sees that a VPN is on.
+- What Android names no owner for, while there is a list: an app's pings, datagrams larger than the MTU, the last datagram of a socket that is closed at once, TCP bound to the interface by its name, and names with a private DNS provider set by name (package `mobile/android`, `flows`).
+- A key in `config.json`: nobody can write that file on a phone.
+- One phone that gets every app from the space while the space has a list.
+- An app outside the list that shares a UDP port with one on it on purpose (RR112).
+- An app of the list that is installed in the 0.1 s in which a VPN is made: it stays outside until the next one.
+- Hundreds of UDP ports in use at once: each is asked for once a second, 0.3 to 0.6 ms on the goroutine that reads the TUN.
 
 ## Done when
 In the emulator, with a list of one app: this app comes out at the exit, another one directly, and the other one bound to the tunnel's interface gets nothing. The list set in the admin app arrives with the map, and the phone's own list goes ahead of it.
 
 ## Log
 - 2026-12-28 created in backlog
+- 2026-12-28 backlog → in-progress — owner: agent-apps, branch: tp-420-apps
+- 2026-12-28 in-progress → review. Every line of "Done when" seen in the emulator. Reviewed by two: the Apps page now sends the picked apps once, as it closes, and not at every tap; what Android downloads for an app goes that app's way; UDP is asked for by port, not by destination. Asking Android costs 0.3 to 0.6 ms a flow. `config.json` got no key for it. Not checked: a real phone
+- 2026-12-28 review → done. Merged as reviewed: thinkpol-admin and thinkpol-android have their parts under the same branch name.

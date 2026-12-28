@@ -332,6 +332,13 @@ func (s *server) SetAddressRules(ctx context.Context, req *localapiv1.SetAddress
 	return &localapiv1.SetAddressRulesResponse{Status: s.status()}, nil
 }
 
+func (s *server) SetApps(ctx context.Context, req *localapiv1.SetAppsRequest) (*localapiv1.SetAppsResponse, error) {
+	if err := s.o.Device.SetApps(ctx, req.GetApps()); err != nil {
+		return nil, err
+	}
+	return &localapiv1.SetAppsResponse{Status: s.status()}, nil
+}
+
 func (s *server) HandInMap(_ context.Context, req *localapiv1.HandInMapRequest) (*localapiv1.HandInMapResponse, error) {
 	version, err := s.o.HandInMap(req.GetMap())
 	if err != nil {

@@ -69,6 +69,7 @@ A new business word enters this page in the commit that brings it into the code.
 | **Mode** | what the service takes into the space: `tunnel`, the internet too, or `lan`, only what goes to the space's nodes | network, overlay |
 | **Local network** | the network around the machine: printer, router | LAN |
 | **Split tunnel** | which internet traffic goes into the space in mode `tunnel`: what the space's rules say, everything, or all but domestic | |
+| **Apps** | on a phone, the only ones that use the tunnel; the others stay outside | |
 | **Kill switch** | while it is on and the node isn't connected, nothing leaves the machine but thinkpol's own traffic | leak guard |
 | **Leak guard** | while the node is connected, no program gets around the tunnel | kill switch |
 | **Crash trace** | what the last run wrote as it crashed, or the error it ended with; only a member's node keeps one | log |
