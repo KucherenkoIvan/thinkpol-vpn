@@ -153,8 +153,7 @@
 //
 // [InspectIPv6Guard] reads the table as the kernel holds it, for
 // diagnostics, whether or not a guard runs: its flags (a dormant table
-// guards nothing; the kernel sends the flags big-endian, which nftables
-// decodes in the host's order), its chains as hooked (unreadable on their
+// guards nothing), its chains as hooked (unreadable on their
 // own if they can't be listed), each rule's expressions rendered nft-like
 // (raw payloads in nft's `@base,offset,length` bits; an expression the
 // renderer doesn't know shows as its type, so the text is no nft input)

@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/nftables"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/firewall"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/netcfg"
 )
 
@@ -76,7 +77,7 @@ func ClearLeftovers(opts Options) ([]string, error) {
 }
 
 func isolationTables() ([]*nftables.Table, error) {
-	c, err := nftables.New()
+	c, err := firewall.NFTConn(-1)
 	if err != nil {
 		return nil, err
 	}
@@ -100,14 +101,14 @@ func removeTables(tables []*nftables.Table) error {
 	if len(tables) == 0 {
 		return nil
 	}
-	c, err := nftables.New()
+	c, err := firewall.NFTConn(-1)
 	if err != nil {
-		return fmt.Errorf("nftables: %w", err)
+		return err
 	}
 	for _, t := range tables {
 		c.DelTable(t)
 	}
-	if err := c.Flush(); err != nil {
+	if err := flush(c); err != nil {
 		return fmt.Errorf("nftables: remove the isolation tables: %w", err)
 	}
 	return nil
