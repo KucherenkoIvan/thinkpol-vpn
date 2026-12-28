@@ -8,8 +8,8 @@ repo: thinkpol-vpn
 size: M
 depends_on: [TP-426, TP-427]
 refs: [D9, docs/design/desktop-client.md#the-desktop-app]
-owner: ""
-branch: ""
+owner: "agent-tray"
+branch: "tp-429-spaces"
 ---
 
 ## Goal
@@ -24,6 +24,9 @@ Owner, 2026-12-28.
 
 ## Won't handle
 - What goes on in a space that isn't active: nothing is known of it.
+- A switch that the CLI makes while the app is open: the app says "Not running" for the second that the service is away, as after any end that it didn't ask for.
+- On Windows, a window opened in the middle of a switch doesn't know of it, and says "Starting…" for that second.
+- A Leave of another space that the CLI has made the active one within the last second: the question doesn't say yet that the kill switch goes off with it.
 
 ## Done when
 On both systems a machine in two spaces goes from the one to the other and back, and joins a third by a link meanwhile.
@@ -31,3 +34,6 @@ On both systems a machine in two spaces goes from the one to the other and back,
 ## Log
 - 2026-12-28 created in backlog
 - 2026-12-28 the phone is a ticket of its own, TP-432: the two apps share no code
+- 2026-12-28 backlog → in-progress — owner: agent-tray, branch: tp-429-spaces, in thinkpol-tray too, there from TP-427's branch
+- 2026-12-28 in-progress → review — built in thinkpol-tray, reviewed, the findings answered
+- 2026-12-28 review → done — merged into thinkpol-tray master; the switch ran against the real service in the lab. Not seen by anyone yet: the window on Windows, dark menus there
