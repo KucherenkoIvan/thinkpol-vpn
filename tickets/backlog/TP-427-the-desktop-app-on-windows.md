@@ -1,0 +1,36 @@
+---
+id: TP-427
+title: "The desktop app on Windows"
+milestone: M5
+area: thinkpol-tray
+stream: clients
+repo: thinkpol-vpn
+size: L
+depends_on: [TP-330, TP-331]
+refs: [D2, D3, D4, D7, docs/design/desktop-client.md#the-desktop-app, docs/design/windows.md]
+needs_human: windows
+owner: ""
+branch: ""
+---
+
+## Goal
+A person with a Windows 11 PC uses thinkpol without a terminal, from the first click on. The owner wants to let a friend into a test space this way.
+
+## Decisions
+- Owner, 2026-12-28: the port starts now, beside TP-426.
+- [The desktop app](../../docs/design/desktop-client.md#the-desktop-app), with the content and the actions of the Mac's: the eye in the tray, its menu, one window, the join window. Its controls are Windows 11's own, light and dark. Native, in Rust, no web view, lighter than the service under it.
+- One program for both systems: the calls, the model and the menu's contents are shared, and only the drawing is each system's.
+- It takes `thinkpol://` links.
+- Where the service isn't installed the app offers to install it: one question, Windows asks for an administrator, and the member may use it at once. So a folder with the app, `thinkpol.exe` and `wintun.dll` is all that somebody needs.
+
+## Won't handle
+- Windows 10, and Windows on ARM.
+- A signed download: Windows warns about it when a browser brought it. Updates, and opening with the system: with the releases (TP-360).
+- Several spaces: TP-429.
+- Split tunnel by site or by app: shown as on the Mac.
+
+## Done when
+On a Windows 11 PC that never had thinkpol: the folder is copied, the app opened and Install pressed; a click on a join link shows the six digits and ends connected after the admin approved. Every scene of the design can be reached by hand and looks right in light and dark and at 150 %. Quit ends the service, and opening the app starts it.
+
+## Log
+- 2026-12-28 created in backlog
