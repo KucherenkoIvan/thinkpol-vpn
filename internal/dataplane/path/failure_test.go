@@ -1,6 +1,7 @@
 package path_test
 
 import (
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -62,16 +63,16 @@ func TestADialThatFailsSaysWhy(t *testing.T) {
 
 func TestALinkThatItsTransportGivesUp(t *testing.T) {
 	inBubble(t, memory.Datagram, func(t *testing.T, f *fabric) {
-		var bad bool
+		var bad atomic.Bool
 		f.verdict = func(string, string, int) transport.Report {
-			if bad {
+			if bad.Load() {
 				return transport.Report{Health: transport.Down}
 			}
 			return transport.Report{}
 		}
 		f.add("A", "B")
 		f.dial("A", "B")
-		bad = true
+		bad.Store(true)
 		f.down("A", "B", path.FailureGivenUp)
 	})
 }
