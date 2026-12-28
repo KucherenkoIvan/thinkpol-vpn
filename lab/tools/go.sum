@@ -1,7 +1,7 @@
 github.com/KucherenkoIvan/go-kernel v0.24.0 h1:IQdvyixIpYEyfFyCeuaO+LBDg0HFRiX/F1kaXIjkYLs=
 github.com/KucherenkoIvan/go-kernel v0.24.0/go.mod h1:YFYS+J1KEzzoicsUHYGWXG1q3d13+EPfDtT7XsMO8Qs=
-github.com/KucherenkoIvan/thinkpol-admin v0.0.0-20261228140249-b85c6622eaab h1:q3HQZl7URGp8DtJCWM9NkVDogRzwn5kMORi9rtGuXL0=
-github.com/KucherenkoIvan/thinkpol-admin v0.0.0-20261228140249-b85c6622eaab/go.mod h1:vUJofIAEp+H0EgfHORaVkYHJXtAM6tx/t2N3nq0ZbzU=
+github.com/KucherenkoIvan/thinkpol-admin v0.0.0-20261228141851-55fdcd4de666 h1:D5dJzx6QEEvCA2Lf71XERR64oOQdPjmH/rM3H1SIE40=
+github.com/KucherenkoIvan/thinkpol-admin v0.0.0-20261228141851-55fdcd4de666/go.mod h1:vUJofIAEp+H0EgfHORaVkYHJXtAM6tx/t2N3nq0ZbzU=
 github.com/KucherenkoIvan/thinkpol-vpn v0.4.1-0.20261228121824-99dacbe5a919 h1:1SLrziOk06RDqRqCXkxoXn1xk26pvt+rYe9XG5n1BYA=
 github.com/KucherenkoIvan/thinkpol-vpn v0.4.1-0.20261228121824-99dacbe5a919/go.mod h1:GN/ub9dm9njv16aZo7SLiuO13TEdanhvczuVJZkfyW8=
 github.com/Microsoft/go-winio v0.6.2 h1:F2VQgta7ecxGYO8k3ZZz3RS8fVIXVxONVUPlNERoyfY=
