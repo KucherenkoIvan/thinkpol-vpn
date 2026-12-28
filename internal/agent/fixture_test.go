@@ -45,6 +45,7 @@ type testSpace struct {
 	// devicePresets are what b's split tunnels are built from.
 	devicePresets netmap.RulePresets
 	// deviceSpaceName is b's section's space name: its resolver's zone.
+	telemetryKey    netmap.NodePublicKey // a's section's
 	deviceSpaceName string
 }
 
@@ -117,6 +118,7 @@ func (s *testSpace) sections() (a, b netmap.Section) {
 	b.Presets = s.devicePresets
 	b.SpaceName = s.deviceSpaceName
 	a.Node.Egress = s.serverEgress
+	a.TelemetryKey = s.telemetryKey
 	return a, b
 }
 

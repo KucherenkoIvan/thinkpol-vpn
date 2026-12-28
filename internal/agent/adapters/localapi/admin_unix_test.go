@@ -49,7 +49,10 @@ func TestTheAdminAppWatchesServers(t *testing.T) {
 	news := make(chan blobs.ServerNews)
 	// It knows server 1 alone.
 	s := serveMachine(t, me(), me(), agent.Status{}, func(o *Options) {
-		o.WatchServers = func(ctx context.Context, servers []netmap.NodeID, got func(netmap.NodeID, blobs.ServerNews) error) error {
+		o.WatchServers = func(ctx context.Context, servers []netmap.NodeID, now bool, got func(netmap.NodeID, blobs.ServerNews) error) error {
+			if !now {
+				t.Error("the flag was lost")
+			}
 			if len(servers) != 1 || servers[0] != (netmap.NodeID{1}) {
 				return domain.ErrUnknownNode
 			}
@@ -69,7 +72,7 @@ func TestTheAdminAppWatchesServers(t *testing.T) {
 	ctx := context.Background()
 
 	for name, servers := range map[string][]string{"none": nil, "no id": {"server one"}, "not in the map": {netmap.NodeID{2}.String()}} {
-		stream, err := c.api.WatchServers(ctx, &localapiv1.WatchServersRequest{Servers: servers})
+		stream, err := c.api.WatchServers(ctx, &localapiv1.WatchServersRequest{Servers: servers, Now: true})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -78,15 +81,16 @@ func TestTheAdminAppWatchesServers(t *testing.T) {
 		}
 	}
 
-	stream, err := c.api.WatchServers(ctx, &localapiv1.WatchServersRequest{Servers: []string{netmap.NodeID{1}.String()}})
+	stream, err := c.api.WatchServers(ctx, &localapiv1.WatchServersRequest{Servers: []string{netmap.NodeID{1}.String()}, Now: true})
 	if err != nil {
 		t.Fatal(err)
 	}
 	sealed := blobs.SealedRequest{1, 2, 0xff}
-	news <- blobs.ServerNews{MapVersion: 7}
+	records, now := [][]byte{{1}, {2, 0xff}}, []byte{3}
+	news <- blobs.ServerNews{MapVersion: 7, Records: records, Now: now}
 	news <- blobs.ServerNews{MapVersion: 8, Waiting: map[netmap.NodeID]blobs.SealedRequest{{5}: sealed}}
 	for _, want := range []*localapiv1.WatchServersResponse{
-		{Server: netmap.NodeID{1}.String(), MapVersion: 7},
+		{Server: netmap.NodeID{1}.String(), MapVersion: 7, Records: records, Now: now},
 		{Server: netmap.NodeID{1}.String(), MapVersion: 8, Waiting: []*localapiv1.WaitingJoinRequest{{Place: netmap.NodeID{5}.String(), Sealed: sealed[:]}}},
 	} {
 		if got, err := stream.Recv(); err != nil || !proto.Equal(got, want) {

@@ -777,7 +777,7 @@ Limits: 32 connections and 16 calls per connection. All watchers share one statu
 | `TailLogs` | server stream | admin | `{ lines: uint32 (0: 100), follow: bool }` | stream of `{ lines: [string], missed: uint64 }` | — |
 | `Diagnose` | unary | control (host parts: admin) | `{}` | `{ diagnostics: Diagnostics }` | — |
 | `HandInMap` | unary | control | `{ map: bytes }`, the signed envelope | `{ version }` once saved; the node runs it seconds later | `map_refused`, `map_not_newer` |
-| `WatchServers` | server stream | control | `{ servers: [node id] }` | stream of `{ server, map_version, waiting: [ { place, sealed } ] }`, one server's at a time, when it first answers and on each change | `unknown_node`, `closed_off` |
+| `WatchServers` | server stream | control | `{ servers: [node id], now }` | stream of `{ server, map_version, waiting: [ { place, sealed } ], records: [sealed], now }`, one server's at a time, when it first answers and on each change; with `now` set also every 10 s | `unknown_node`, `closed_off` |
 
 Any call can also fail with `permission_denied`.
 
