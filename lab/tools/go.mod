@@ -6,8 +6,8 @@ tool github.com/KucherenkoIvan/thinkpol-admin/cmd/tpol-admin
 
 require (
 	github.com/KucherenkoIvan/go-kernel v0.24.0 // indirect
-	github.com/KucherenkoIvan/thinkpol-admin v0.0.0-20261228181601-6ba6b7710fae // indirect
-	github.com/KucherenkoIvan/thinkpol-vpn v0.4.1-0.20261228180326-a15d400df966 // indirect
+	github.com/KucherenkoIvan/thinkpol-admin v0.0.0-20261228184220-c38075e312e7 // indirect
+	github.com/KucherenkoIvan/thinkpol-vpn v0.4.1-0.20261228183834-fa2da5fd1556 // indirect
 	github.com/Microsoft/go-winio v0.6.2 // indirect
 	github.com/bytedance/gopkg v0.1.3 // indirect
 	github.com/bytedance/sonic v1.15.0 // indirect
