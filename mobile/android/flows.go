@@ -25,8 +25,16 @@ type flow struct {
 // knows whose a socket is but takes long to say it, so each flow is asked for once: a TCP one
 // as it opens, for its ports may have been another app's before, and one of UDP, which
 // doesn't open, once in askAgain. A refusal holds no longer: Android may not know of the VPN
-// yet when its first packets come. Nobody can be asked for anything but TCP and UDP, such as
-// a ping, nor for a fragment, so none passes. One goroutine reads the TUN.
+// yet when its first packets come. One goroutine reads the TUN.
+//
+// Android names nobody for some traffic that is on the list's side. The answer to a
+// connection made to the phone has nothing of an app's in it: it passes, and what follows is
+// asked for. The rest is dropped:
+//   - pings, and whatever else isn't TCP or UDP;
+//   - a datagram larger than the MTU, which comes in fragments;
+//   - TCP of a socket bound to the interface by its name;
+//   - Android's own lookups with a private DNS provider set by name in its settings: with it,
+//     the apps on the list resolve nothing. Its "Automatic" works.
 type flows struct {
 	covers func(protocol byte, from, to netip.AddrPort) bool
 	known  map[flow]verdict
@@ -38,12 +46,15 @@ type verdict struct {
 }
 
 func (f *flows) pass(packet []byte) bool {
-	of, opens, ok := flowOf(packet)
+	of, flags, ok := flowOf(packet)
 	if !ok {
 		return false
 	}
+	if flags == syn|ack {
+		return true
+	}
 	v, known := f.known[of]
-	if known && !opens && (of.protocol == tcpProtocol && v.pass || time.Since(v.asked) < askAgain) {
+	if known && flags != syn && (of.protocol == tcpProtocol && v.pass || time.Since(v.asked) < askAgain) {
 		return v.pass
 	}
 	if f.known == nil || len(f.known) >= maxFlows {
@@ -54,24 +65,27 @@ func (f *flows) pass(packet []byte) bool {
 	return v.pass
 }
 
-// flowOf is not ok for what has no ports. opens is a TCP connection's first packet.
-func flowOf(p []byte) (f flow, opens, ok bool) {
+const syn, ack = 0x02, 0x10
+
+// flowOf is not ok for what has no ports. flags are TCP's syn and ack.
+func flowOf(p []byte) (f flow, flags byte, ok bool) {
 	src, dst, ok := addresses(p)
 	if !ok {
-		return flow{}, false, false
+		return flow{}, 0, false
 	}
 	head, protocol := 40, p[6]
 	if dst.Is4() {
 		head, protocol = int(p[0]&15)*4, p[9]
 		if binary.BigEndian.Uint16(p[6:])&0x3fff != 0 {
-			return flow{}, false, false // a fragment
+			return flow{}, 0, false // a fragment
 		}
 	}
 	if protocol != tcpProtocol && protocol != udpProtocol || len(p) < head+4 {
-		return flow{}, false, false
+		return flow{}, 0, false
 	}
-	const syn, ack = 0x02, 0x10
-	opens = protocol == tcpProtocol && len(p) > head+13 && p[head+13]&(syn|ack) == syn
+	if protocol == tcpProtocol && len(p) > head+13 {
+		flags = p[head+13] & (syn | ack)
+	}
 	at := func(i int) uint16 { return binary.BigEndian.Uint16(p[head+i:]) }
-	return flow{protocol, netip.AddrPortFrom(src, at(0)), netip.AddrPortFrom(dst, at(2))}, opens, true
+	return flow{protocol, netip.AddrPortFrom(src, at(0)), netip.AddrPortFrom(dst, at(2))}, flags, true
 }

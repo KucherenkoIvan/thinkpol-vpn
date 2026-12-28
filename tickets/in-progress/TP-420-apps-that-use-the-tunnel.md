@@ -26,6 +26,9 @@ On Android only the apps on a list use the tunnel. The space sets the list, and 
 ## Won't handle
 - Rules per app beyond "through the tunnel or not".
 - That an app sees that a VPN is on.
+- What Android names no owner for, while there is a list: an app's pings, datagrams larger than the MTU, TCP bound to the interface by its name, and names with a private DNS provider set by name (package `mobile/android`, `flows`).
+- A key in `config.json`: nobody can write that file on a phone.
+- One phone that gets every app from the space while the space has a list.
 
 ## Done when
 In the emulator, with a list of one app: this app comes out at the exit, another one directly, and the other one bound to the tunnel's interface gets nothing. The list set in the admin app arrives with the map, and the phone's own list goes ahead of it.

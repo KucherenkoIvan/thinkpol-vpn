@@ -6,10 +6,9 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/bubble"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/packettest"
 )
-
-const syn, ack = 0x02, 0x10
 
 func segment(from, to string, flags byte) []byte {
 	b := packettest.UDPDatagram(netip.MustParseAddrPort(from), netip.MustParseAddrPort(to), make([]byte, 12))
@@ -68,19 +67,24 @@ func TestAFlowIsAskedForOnce(t *testing.T) {
 		const from, to = "100.64.0.7:40000", "192.0.2.1:443"
 		step("a connection opens", segment(from, to, syn), true, 1)
 		covered = false // the app has closed its socket, and the rest is still to go
-		time.Sleep(time.Hour)
+		bubble.Pass(time.Hour)
 		step("goes on", segment(from, to, ack), true, 0)
 		step("another app's on the same ports", segment(from, to, syn), false, 1)
 		step("goes on", segment(from, to, ack), false, 0)
 		covered = true // Android didn't know of the VPN yet
-		time.Sleep(askAgain)
+		bubble.Pass(askAgain)
 		step("asked again", segment(from, to, ack), true, 1)
+
+		covered = false
+		step("the phone's answer to a connection", segment("100.64.0.7:80", to, syn|ack), true, 0)
+		step("goes on without an owner", segment("100.64.0.7:80", to, ack), false, 1)
+		covered = true
 
 		step("a datagram", datagram(from, to), true, 1)
 		step("the next", datagram(from, to), true, 0)
 		step("to another", datagram(from, "192.0.2.2:443"), true, 1)
 		covered = false
-		time.Sleep(askAgain)
+		bubble.Pass(askAgain)
 		step("another app's from the same port", datagram(from, to), false, 1)
 		step("its next", datagram(from, to), false, 0)
 	})
