@@ -171,6 +171,8 @@ type joinMachine struct {
 	// asking is what the host routes while the machine asks (macOS).
 	asking breakHost
 	blobs  blobs.Net
+	// firewall is nil where a test doesn't ask about the kill switch.
+	firewall *memKillSwitches
 	// tuns counts the TUNs made: nothing else touches the host before one.
 	tuns int
 	// code is the real one's stand-in, which takes a second and 64 MiB.
@@ -209,6 +211,9 @@ func (m *joinMachine) platform() Platform {
 	p.Transports = func(TransportOptions) (*transport.Registry, error) { return m.reg, nil }
 	p.NewRouteTable = func(*slog.Logger, routetable.Guard) (host.RouteTable, error) {
 		return &breakTable{host: &m.asking}, nil
+	}
+	if m.firewall != nil {
+		p.NewKillSwitch = m.firewall.new
 	}
 	p.NewConfigurator = func(netcfg.Owner) (netcfg.Configurator, error) { return nil, nil }
 	p.NewTUN = func(name string, mtu int) (wgtun.Device, error) {

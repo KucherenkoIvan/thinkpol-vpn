@@ -114,18 +114,17 @@ func (c *JoinCommands) JoinProgress() (domain.JoinProgress, <-chan struct{}, err
 		return c.joining.Progress(), c.changed, nil
 	case c.Spaces.Member == nil:
 		return domain.JoinProgress{}, nil, domain.ErrNotJoining
-	case c.Spaces.Member.ClosedOff():
-		return domain.JoinProgress{}, nil, domain.ErrClosedOff
 	}
-	return domain.JoinProgress{State: domain.JoinJoined}, nil, nil
+	return domain.JoinProgress{State: domain.JoinJoined}, nil, c.Spaces.Member.Asked()
 }
 
 func (c *JoinCommands) StopJoin() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if m := c.Spaces.Member; m != nil && m.Asked() != nil {
+		return m.Asked()
+	}
 	switch {
-	case c.Spaces.Member != nil && c.Spaces.Member.ClosedOff():
-		return domain.ErrClosedOff
 	case c.Spaces.Member != nil, c.joinedLocked():
 		return domain.ErrAlreadyInSpace
 	case c.joining == nil:

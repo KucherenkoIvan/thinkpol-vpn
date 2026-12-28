@@ -27,8 +27,7 @@ func (c *DeviceCommands) followKillSwitch(ctx context.Context, due bool) error {
 	k, localNetwork := c.sendLocalNetworkDirect()
 	st := domain.KillSwitchStatus{On: k.On, AllowLocalNetwork: k.AllowLocalNetwork, Error: domain.KillSwitchNotApplied}
 	if c.Member.KeepsHostAsFound() {
-		c.Report.KillSwitch(st)
-		return &domain.KillSwitchNotEnforcedError{Reason: st.Error}
+		return show(c.Report, st)
 	}
 	st.LocalNetwork, st.Active = localNetwork, c.Conn.Holds(k)
 	entries, routed := c.Plane.Entries()
@@ -49,6 +48,10 @@ func put(ctx context.Context, to ports.KillSwitch, r ports.Report, st domain.Kil
 	case errors.Is(err, ports.ErrKillSwitchUnsupported):
 		st.Error = domain.KillSwitchUnsupported
 	}
+	return show(r, st)
+}
+
+func show(r ports.Report, st domain.KillSwitchStatus) error {
 	r.KillSwitch(st)
 	if st.Error != "" {
 		return &domain.KillSwitchNotEnforcedError{Reason: st.Error}
@@ -58,6 +61,8 @@ func put(ctx context.Context, to ports.KillSwitch, r ports.Report, st domain.Kil
 
 // FollowKillSwitch puts the kill switch of a machine in no space as the member chose. While it
 // holds, what the joining sends passes, and nothing that a node let by.
+//
+//archcheck:ignore command-without-aggregate a machine in no space has none
 func (c *JoinCommands) FollowKillSwitch() error {
 	c.following.Lock()
 	defer c.following.Unlock()

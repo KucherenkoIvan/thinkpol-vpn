@@ -45,10 +45,10 @@ func (c *SpaceCommands) All() domain.Spaces {
 }
 
 func (c *SpaceCommands) asked() error {
-	switch {
-	case c.Member != nil && c.Member.ClosedOff():
-		return domain.ErrClosedOff
-	case c.Files == nil:
+	if c.Member != nil && c.Member.Asked() != nil {
+		return c.Member.Asked()
+	}
+	if c.Files == nil {
 		return domain.ErrFilesElsewhere
 	}
 	return nil
@@ -71,10 +71,10 @@ func (c *SpaceCommands) Activate(ctx context.Context, id netmap.SpaceID) error {
 	return c.Restart(ctx, func() error { return c.Files.Activate(id) })
 }
 
-// Leave takes the machine out of a space, the active one for zero. Nothing stops for another
+// Leave takes the machine out of a space. Nothing stops for another
 // one, whose files are gone when it returns.
 func (c *SpaceCommands) Leave(ctx context.Context, id netmap.SpaceID) error {
-	if id == (netmap.SpaceID{}) || id == c.Active.ID {
+	if c.Member != nil && id == c.Active.ID {
 		return c.LeaveActive(ctx)
 	}
 	if err := c.asked(); err != nil {

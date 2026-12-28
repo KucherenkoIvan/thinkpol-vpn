@@ -195,11 +195,13 @@ func (s *server) Quit(ctx context.Context, _ *localapiv1.QuitRequest) (*localapi
 }
 
 func (s *server) Leave(ctx context.Context, req *localapiv1.LeaveRequest) (*localapiv1.LeaveResponse, error) {
-	id, err := netmap.ParseSpaceID(req.GetSpaceId())
-	if err != nil && req.GetSpaceId() != "" {
-		return nil, domain.ErrUnknownSpace
+	var err error
+	if id, _ := netmap.ParseSpaceID(req.GetSpaceId()); req.GetSpaceId() == "" {
+		err = s.o.Spaces.LeaveActive(ctx)
+	} else {
+		err = s.o.Spaces.Leave(ctx, id) // the zero one is no space's
 	}
-	if err := s.o.Spaces.Leave(ctx, id); err != nil {
+	if err != nil {
 		return nil, err
 	}
 	return &localapiv1.LeaveResponse{}, nil
