@@ -29,10 +29,10 @@ const badLink = "delay 5ms loss 0.25% rate 20mbit"
 // ranks are the tests whose labs start before all others', the longest first: those over
 // 100 s, then those over 55 s. Last, they would have the whole run wait for them.
 var ranks = []*regexp.Regexp{
-	regexp.MustCompile("^(TestAChainSwitchesUnderATransfer|TestAHomeComputerRelays|TestAMachineIsSetUpOverSSH|TestANewMapSpreadsByItself|" +
-		"TestAP2PLink.*|TestASpaceIsRestoredFromABackup|TestAServersLinkLeavesByTheEgressInterface|TestLinksStayUpAtProductionTimings|" +
+	regexp.MustCompile("^(TestAChainSwitchesUnderATransfer|TestAHomeComputerRelays|TestAMachineIsSetUpOverSSH|TestAMachineJoins.*|" +
+		"TestANewMapSpreadsByItself|TestAP2PLink.*|TestASpaceIsRestoredFromABackup|TestAServersLinkLeavesByTheEgressInterface|TestLinksStayUpAtProductionTimings|" +
 		"TestOutsideTools|TestServiceUnderSystemd|TestTwoHomeRelaysFindAThirdNode)(/|$)"),
-	regexp.MustCompile("^(TestADeviceStartsOnTheFastestEntry|TestALinkThatFailsSaysWhy|TestAMachineJoinsByALink|TestAMachineLeavesItsSpace|" +
+	regexp.MustCompile("^(TestADeviceStartsOnTheFastestEntry|TestALinkThatFailsSaysWhy|TestAMachineLeavesItsSpace|" +
 		"TestAQuietDeviceHasNoLink|TestASaturatedCleanUplinkDoesNotRedial|TestASpaceBeginsInTheAdminApp|TestAStrangerGetsTheSitesAnswer|" +
 		"TestBadTransportProgramsHurtOnlyThemselves|TestConnectionsSwitchOnABadNetwork|TestDevicesFollowTheSpacesDefaults|" +
 		"TestIdleLinksProbeWithinTheirRange|TestLinksUnderTraffic|TestMembersLeaveByTheEgressInterface|TestNobodyOutsideTheSpaceIsAsked|" +
