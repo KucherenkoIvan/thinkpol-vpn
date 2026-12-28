@@ -32,7 +32,6 @@ In each the far end sees its connection end, and a member's device dials again, 
 - A connection that comes before the gate has its space's worker: at a server's start, after a worker's restart, or for a moment with a new gate. Counted (`streams_refused`). Holding it would need a queue with a bound and a timer.
 - A connection that a gate is still routing, or that waits unread in a worker's socket, when that gate ends or its list of listeners changes.
 - A connection of a member that a running server has just been told of: the gate knows the new links before the worker does, by the time that the firewall's tables take. The worker sends it to the site, or, if it is the space's first link of that transport, closes it and counts it (`shared_unknown_listener`).
-- More than 64 connections to one listener that wait for a restarted worker's first map: the rest are closed and counted (`shared_queue_full`).
 
 ## Done when
 - The place where the connection is closed is known and has a test that fails without the fix.
@@ -40,3 +39,4 @@ In each the far end sees its connection end, and a member's device dials again, 
 ## Log
 - 2026-12-29 created in backlog, from TP-435's full lab
 - 2026-12-29 backlog → in-progress — owner: agent-first-connection, branch: tp-437-first-connection
+- 2026-12-29 in-progress → review — two reviewers, no fault found; the test was made smaller and a worker is told its listeners in one place. Not run: the full lab
