@@ -8,7 +8,7 @@ require (
 	github.com/KucherenkoIvan/go-kernel v0.24.0
 	github.com/Microsoft/go-winio v0.6.2
 	github.com/godbus/dbus/v5 v5.2.3
-	github.com/google/nftables v0.3.1-0.20261118114458-97a5c85e1ae2
+	github.com/google/nftables v0.3.1-0.20261118114458-97a5c85e1ae2 // a commit, for no release yet reports every rule the kernel refused (v0.3.0 misses the last)
 	github.com/hashicorp/go-hclog v1.6.3
 	github.com/hashicorp/go-plugin v1.8.0
 	github.com/mdlayher/netlink v1.11.2

@@ -22,7 +22,7 @@ branch: tp-431-refused-rules
 
 ## Won't handle
 - Working without the missing module: the machine's owner gets the error.
-- A process with 1024 or more files open: the library's `Flush` would panic there (it waits with `pselect`; its pull request 352), so writing or reading rules is an error until files are closed. What is in place stays, but the kill switch's direct destinations, which expire unrenewed.
+- A process with 1024 or more files open: the library's `Flush` would panic there (it waits with `pselect`; its pull request 352), so writing or reading rules is an error until files are closed. As at any failed renewal, the tables in place stay and the status says that the kill switch or the guard isn't enforced; the kill switch's direct destinations expire after 30 s, and a member's gate ends and is started again until its rules go in.
 
 ## Done when
 With a rule the kernel refuses in silence, turning the kill switch on ends in an error, the status doesn't say it is in place, and the same holds for the guard and the supervisor's tables; a test shows it for each place that writes rules.
