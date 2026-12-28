@@ -1,0 +1,30 @@
+---
+id: TP-415
+title: "The phone app's screens"
+milestone: later
+area: the Android app
+stream: clients
+repo: thinkpol-vpn
+size: M
+depends_on: [TP-359, TP-414]
+refs: [PRD.md#release-plan]
+owner: ""
+branch: ""
+---
+
+## Goal
+The app shows what the desktop app's window shows, in Android's own style: joining, waiting for approval with the code, the space with its switch, mode, exit, split tunnel, the links with their transports, and Android's Always-on VPN.
+
+## Decisions
+- The owner, 2026-12-28, on a drawing of four screens. Labels only, no explaining sentences. What can't be picked is shown greyed out.
+- Everything shown and changed goes through the local API.
+- A join link is opened, pasted or scanned.
+
+## Won't handle
+- The list of apps, until the map has it.
+
+## Done when
+On an emulator every screen shows each state the service can be in, light and dark, and every choice takes effect and survives a restart.
+
+## Log
+- 2026-12-28 created in backlog, at the owner's go

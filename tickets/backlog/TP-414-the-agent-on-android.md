@@ -1,0 +1,40 @@
+---
+id: TP-414
+title: "The agent runs on Android"
+milestone: later
+area: agent, mobile
+stream: clients
+repo: thinkpol-vpn
+size: L
+depends_on: [TP-405]
+refs: [PRD.md#release-plan, docs/design/overlay.md#node-agent]
+owner: ""
+branch: ""
+---
+
+## Goal
+A phone runs the same agent as a computer: it joins by a link, takes new maps, and has the modes, exits, transports and defaults the computers have. The app has a window with a field for the link, one button and the status; the real screens are TP-415.
+
+## Decisions
+- The owner, 2026-12-27 and 2026-12-28: React Native for the window, in a process of its own; Android only.
+- **Three processes in one app.** The *window* (React Native) shows and asks, and holds no key. The *holder* (Kotlin) keeps Android's VPN open, tells the core about networks and the screen, and shows the notification. The *core* (Go) is the agent. If the core dies, the VPN stays open and the phone's traffic waits until the holder has started it again.
+- **The window speaks the local API**, as the desktop app does.
+- **Android's side of the agent's ports is adapters of its own.** The TUN comes from the holder as a file descriptor, its routes and what goes around it are Android's to set, names are answered from the TUN's packets, and the MTU is fixed when the TUN is made.
+- **No kill switch**: Android has its own ("Block connections without VPN"), which also cuts off the apps that are left out.
+- **Google's push service is left out of the VPN**, so it wakes a phone whose links are suspended (TP-359).
+- **The binding is a Go module of its own in this repo** (`mobile/`), so `golang.org/x/mobile` isn't a dependency of thinkpol. The app has a repository of its own.
+- A changed network: links are dialed anew at once, and none while there is no network (TP-179).
+
+## Won't handle
+- Letting others in, relaying, being an exit. Several spaces.
+- The list of apps, plugins as apps, the real screens: later tickets.
+- Android's "Private DNS" set to a provider's name goes past the space's names.
+
+## Done when
+On an emulator, against containers: the app joins by a link and is approved, opens a page through the exit, reaches another machine by name, follows a new map, and is back after its core is killed with nothing sent in the clear meanwhile, and after the whole app is killed. Wi-Fi to mobile data and back costs about a second. The window closed, its process is gone and the tunnel goes on.
+
+## Notes
+- The test app of TP-364 showed what the packet path needs on Android; its notes list it.
+
+## Log
+- 2026-12-28 created in backlog, at the owner's go
