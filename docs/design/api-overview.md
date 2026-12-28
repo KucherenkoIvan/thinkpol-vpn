@@ -176,7 +176,7 @@ The node writes no log file. The log goes to stderr and into an in-memory ring, 
 
 | Surface | Behaviour |
 |---|---|
-| health | a node the device dials is a neighbor from the start, in one of the states of [`path`](../../internal/dataplane/path/doc.go), "The state of a neighbor"; only `down` is a problem. With no other neighbor up it is `no_link_up` (down), else `neighbor_down` (degraded). The code is reused: the case reads the same, no adjacent node answers |
+| health | a node the device dials is a neighbor from the start, in one of the states of [`path`](../../internal/dataplane/path/doc.go), "The state of a neighbor"; only `down` is a problem. With every neighbor down it is `no_link_up` (down), else `neighbor_down` (degraded). The code is reused: the case reads the same, no adjacent node answers |
 | health | a device's resolver with no direct upstream to ask, or an OS that names no DNS server now (its previous upstreams are still asked): `dns_no_upstream` (degraded). Not raised beside `dns_upstreams_stale`: unknown upstreams aren't absent ones |
 | `status`, `diag` | show them with the existing rendering; the never-linked node is listed under neighbors with no links |
 

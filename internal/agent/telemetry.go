@@ -117,7 +117,7 @@ func (p *report) telemetry(figures bool) (telemetry.Record, netmap.NodePublicKey
 
 func linksTelemetry(neighbors []path.NeighborStatus, figures bool) (out []telemetry.Link) {
 	for _, n := range neighbors {
-		if n.State != path.NeverUsed { // a record has no word for it
+		if n.State != path.NeverUsed && n.State != path.Connecting { // a record has no words for them
 			out = append(out, linkTelemetry(n, figures))
 		}
 	}
@@ -129,7 +129,7 @@ func linkTelemetry(n path.NeighborStatus, figures bool) telemetry.Link {
 	switch n.State {
 	case path.Up:
 		l.State, l.Since = telemetry.Up, n.UpSince
-	case path.Suspended, path.Connecting: // so a link that wakes is no change
+	case path.Suspended:
 		l.State, l.Since = telemetry.Suspended, time.Time{}
 	}
 	i := slices.IndexFunc(n.Links, func(l path.LinkStatus) bool { return l.Active })

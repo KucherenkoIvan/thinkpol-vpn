@@ -139,6 +139,7 @@ func (n *Node) SetPeers(set map[*Bind][]Peer) error {
 		b.peers.Store(&next)
 	}
 	n.indexPeersLocked()
+	n.pruneLocked()
 	return nil
 }
 

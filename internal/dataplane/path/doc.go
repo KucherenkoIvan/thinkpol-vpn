@@ -334,12 +334,13 @@
 //	Up          a link was answered                     no traffic: Suspended
 //	                                                    the last link closed: Down
 //	Suspended   closed for want of traffic              traffic, or a refresh: Connecting
-//	Down        a link or a dial failed; it is dialed   an answer: Up
-//	            again and again, or at the next traffic
+//	Down        a link or a dial failed, or there is no an answer: Up
+//	            network for the first dial; dialed      after another network, if no dial
+//	            again and again, or at the next traffic failed yet: Connecting or NeverUsed
 //
-// A link that comes up, from either end, ends every other state. New endpoints in the map,
-// or transports picked by hand, start a neighbor without a link over, at NeverUsed or
-// Connecting, but a link on demand that is quiet stays Suspended or Down. The end that only
+// A link that comes up, from either end, ends every other state. New endpoints in the map
+// start a neighbor over, at NeverUsed or Connecting. So do transports picked by hand if there
+// is no link, unless there is nothing to say: then it stays what it was. The end that only
 // accepts knows Up, Suspended and Down. What sends packets goes by the links
 // themselves, never by the state.
 //

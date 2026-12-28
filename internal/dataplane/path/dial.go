@@ -90,6 +90,7 @@ func (d *dialLoop) takeOver(before *dialLoop) *link {
 	used := before.endpoints[l.endpoint.Load()]
 	i := slices.IndexFunc(d.endpoints, func(e Endpoint) bool { return sameEndpoint(e, used) })
 	if i < 0 {
+		d.last = NeverUsed
 		l.close(noLongerDialed, nil)
 		return nil
 	}

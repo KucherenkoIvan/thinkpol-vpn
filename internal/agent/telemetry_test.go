@@ -200,7 +200,7 @@ func TestHowTheStatesOfALinkAreTold(t *testing.T) {
 	}{
 		{path.NeighborStatus{State: path.NeverUsed}, telemetry.Link{}},
 		{path.NeighborStatus{State: path.Suspended, LastFailure: path.FailureClosed}, telemetry.Link{State: telemetry.Suspended, LastFailure: "closed"}},
-		{path.NeighborStatus{State: path.Connecting}, telemetry.Link{State: telemetry.Suspended}},
+		{path.NeighborStatus{State: path.Connecting}, telemetry.Link{}},
 		{path.NeighborStatus{DownSince: now, LastFailure: path.FailureNoAnswer}, telemetry.Link{State: telemetry.Down, Since: now, LastFailure: "no_answer"}},
 		{path.NeighborStatus{State: path.Up, UpSince: now, Links: []path.LinkStatus{{Transport: "a"}, {Transport: "udp", Active: true}}}, telemetry.Link{State: telemetry.Up, Since: now, Transport: "udp"}},
 	} {

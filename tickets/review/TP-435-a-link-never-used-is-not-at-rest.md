@@ -20,7 +20,7 @@ The window says "at rest", with the green dot, only of a link that was up and ha
 - **The core keeps the state** (Owner, 2026-12-29). The links and their dial loops report each change, and the core keeps one state per neighbor: up, connecting, never used, at rest, down. Health, `Reach`, telemetry and the local API read that one; the local API has it as one enum in place of `up` and `suspended`. Both apps and `tpol status` only put it into words, the same ones, and work nothing out themselves.
 - **The documented life of a link says so too** (Owner, 2026-12-29: "Suspend logic also changed the documented transport lifecycle."). Written once, in `internal/dataplane/path/doc.go`, "The state of a neighbor"; the transport contract, the plugin contract and the guide for authors agree with it.
 - When links are dialed doesn't change: a direct link still waits for its first traffic (`internal/dataplane/path/doc.go`, "Suspended links").
-- Neither a link never used nor one being dialed for the first time is a problem to health, as today. Health and `Reach` count both as they count one at rest, so that a link that wakes is no news. A server's record leaves out a link never used, for which it has no word, and tells one being dialed as suspended.
+- Neither a link never used nor one being dialed for the first time is a problem to health, as today. Health and `Reach` count both as they count one at rest, so that a link that wakes is no news. A server's record leaves both out: it has no words for them.
 - In both apps: "connecting…" for one being dialed and "not used yet" for one never used, both with a grey dot.
 
 ## Done when
@@ -31,6 +31,11 @@ In a test on the fake clock, a direct link reads as never used after the start, 
 - A link that waits for its `link_redial_interval_ms` with a packet for it reads as what it was before: nothing is dialed yet.
 - With one entry node down and the other one's very first dial under way, health says "a neighbor is down" until that dial fails too, and only then "no link is up".
 
+- Of transports picked in an order, a first one that fails reads as "no answer" until the next one answers, about a second later. Waiting for all of them would hold back a real problem too.
+- A link that closes reads as up until its transport has closed it, at most about a second later.
+- An app newer than the service it talks to says "no answer" of every link until the service is updated too: they are built together.
+
 ## Log
 - 2026-12-29 created in backlog
 - 2026-12-29 backlog → in-progress — owner: agent-link-states, branch: tp-435-link-states
+- 2026-12-29 in-progress → review — the core keeps the state, the docs of a link's life agree; one review, its findings answered; apps on their own branches `tp-435-link-states`

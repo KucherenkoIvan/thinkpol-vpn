@@ -25,7 +25,7 @@
 // datagram link whose peer went away simply stops delivering, and the path
 // layer above notices and redials.
 //
-// The path layer also closes links that work, once nobody has anything to say: at
+// Many links the path layer closes though they work, once nobody has anything to say: at
 // either end that is no failure. The next packet dials anew and waits for that dial, so a
 // dial is an everyday thing that a user waits for (package path, "The state of a neighbor"
 // and "Suspended links").

@@ -270,6 +270,50 @@ func TestNoLinkIsConnectingWithoutADial(t *testing.T) {
 	})
 }
 
+// What was suspended when the map dropped it is no problem to anybody.
+func TestASuspendedLinkNoLongerDialedIsGone(t *testing.T) {
+	eachSemantics(t, func(t *testing.T, f *fabric) {
+		p := newPairOnDemand(t, f)
+		p.a.send(t, p.toB, "hello")
+		f.until("the link is up", p.linked)
+		pass(quietAfter)
+		f.until("the link is closed", func() bool { n, _ := p.neighbor("A", "B"); return n.State == path.Suspended && len(n.Links) == 0 })
+		n := f.node("A")
+		n.table.Links = n.table.Links[:1]
+		n.Update(n.table)
+		if err := p.a.SetPeers([]path.Peer{peer("B", "S")}); err != nil {
+			t.Fatal(err)
+		}
+		if s, ok := f.neighbor("A", "B"); ok {
+			t.Fatalf("still listed: %+v", s)
+		}
+	})
+}
+
+func TestAQuietLinkWhoseEndpointIsGoneHasNotFailed(t *testing.T) {
+	eachSemantics(t, func(t *testing.T, f *fabric) {
+		p := newPairOnDemand(t, f)
+		p.a.send(t, p.toB, "hello")
+		f.until("the link is up", p.linked)
+		p.a.send(t, p.toB, "more")
+		pass(quietAfter)
+		if !p.linked() {
+			t.Fatal("the link was closed before the pick")
+		}
+		n := f.node("A")
+		n.table.Links = slices.Clone(n.table.Links)
+		b := &n.table.Links[1]
+		b.Endpoints = slices.Clone(b.Endpoints)
+		b.Endpoints[0].Address = "elsewhere"
+		n.TryPreferred(id("B"))
+		n.Update(n.table)
+		synctest.Wait()
+		if s, _ := f.neighbor("A", "B"); s.State != path.NeverUsed {
+			t.Fatalf("%+v", s)
+		}
+	})
+}
+
 func TestALinkThatFailedIsNotNew(t *testing.T) {
 	eachSemantics(t, func(t *testing.T, f *fabric) {
 		p := newPairOnDemand(t, f)
