@@ -93,9 +93,9 @@ func NewIPv6GuardInNamespace(path string) (*IPv6Guard, error) {
 const sockbuf = 8 << 20
 
 // elementsPerMessage keeps each message's element list under a netlink
-// attribute's 64 KiB limit (an IPv6 element takes up to 36 bytes):
-// google/nftables doesn't check, and the kernel answers an overlong list with
-// ENOENT.
+// attribute's 64 KiB limit (an IPv6 element takes up to 36 bytes).
+// google/nftables would split a longer list too, but numbers its elements in the
+// attributes' 16-bit types, whose top two bits are flags.
 const elementsPerMessage = 1024
 
 // forceBuffers goes past the sysctl limits (SO_*BUFFORCE needs CAP_NET_ADMIN,
@@ -122,7 +122,8 @@ func (g *IPv6Guard) conn() (*nftables.Conn, error) { return NFTConn(g.netns) }
 var flush = (*nftables.Conn).Flush
 
 // refuseHighDescriptor: past FD_SETSIZE google/nftables panics, for it waits with pselect.
-// It goes with the version that has the library's pull request 352.
+// It goes with the version that has the library's pull request 352. The library doesn't
+// close the connection that an option refuses.
 func refuseHighDescriptor(c *netlink.Conn) error {
 	raw, err := c.SyscallConn()
 	if err != nil {
@@ -135,6 +136,9 @@ func refuseHighDescriptor(c *netlink.Conn) error {
 		}
 	}); err != nil {
 		return err
+	}
+	if high != nil {
+		_ = c.Close()
 	}
 	return high
 }

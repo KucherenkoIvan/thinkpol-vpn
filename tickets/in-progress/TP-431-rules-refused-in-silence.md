@@ -16,13 +16,11 @@ branch: tp-431-refused-rules
 `Flush` of the nftables library (v0.3.0) can return no error although the kernel refused the whole batch. TP-413's author saw it on a kernel without the module one rule needed: no error and no table. The kill switch, the IPv6 guard and the supervisor's tables take that for success, so the status can say "in place" with nothing there.
 
 ## Decisions
-- What was written is read back before it counts as in place, as TP-413 does with its own rules. A table that isn't there, or isn't whole, is an error, and it goes the way a refused rule goes today.
-- One way to do it for all of them: the kill switch and the guard have `wholeTable`; the supervisor's tables need no more than that.
-- If a newer version of the library reports the refusal by itself, taking that version is the fix, and nothing is read back.
+- A newer version of the library reports the refusal by itself, so taking that version is the fix, and nothing is read back. A refusal goes the way a refused rule goes today.
 
 ## Won't handle
 - Working without the missing module: the machine's owner gets the error.
-- A process with 1024 or more files open: the library's `Flush` would panic there (it waits with `pselect`; its pull request 352), so writing or reading rules is an error until files are closed. As at any failed renewal, the tables in place stay and the status says that the kill switch or the guard isn't enforced; the kill switch's direct destinations expire after 30 s, and a member's gate ends and is started again until its rules go in.
+- A process with 1024 or more files open: the library's `Flush` would panic there (it waits with `pselect`; its pull request 352), so writing or reading rules is an error until files are closed. As at any failed renewal, the tables in place stay and the status says that the kill switch or the guard isn't enforced; the kill switch's direct destinations expire after 30 s, and a member's gate ends and is started again until its rules go in. What that can let out: RR114.
 
 ## Done when
 With a rule the kernel refuses in silence, turning the kill switch on ends in an error, the status doesn't say it is in place, and the same holds for the guard and the supervisor's tables; a test shows it for each place that writes rules.
