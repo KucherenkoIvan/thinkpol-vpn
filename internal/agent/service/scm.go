@@ -68,7 +68,9 @@ const (
 //
 // The group and each of its members may also start the service, never stop it: a quit
 // goes through the agent, which leaves nothing on the host. The members are named
-// because their tokens have the group only from the next time they sign in.
+// because their tokens have the group only from the next time they sign in. Somebody
+// taken out of the group may start the service until the next install, and nothing
+// else: the agent looks at the group at each call.
 const serviceRights = "D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;CCLCSWLORC;;;IU)(A;;CCLCSWLORC;;;SU)"
 
 func (s SCM) setRights(ctx context.Context, run Runner, groupSID string) error {
@@ -82,29 +84,6 @@ func (s SCM) setRights(ctx context.Context, run Runner, groupSID string) error {
 	}
 	_, err = run(ctx, "sc.exe", "sdset", ServiceName, rights)
 	return err
-}
-
-func (s SCM) refreshRights(ctx context.Context, run Runner) error {
-	id, err := s.GroupSID(Group)
-	if err != nil {
-		return err
-	}
-	return s.setRights(ctx, run, id)
-}
-
-// Allow lets one more user use the service, which goes on meanwhile.
-func (s SCM) Allow(ctx context.Context, run Runner, user string) error {
-	if _, err := s.Query(); errors.Is(err, fs.ErrNotExist) {
-		return ErrNotInstalled
-	}
-	id, err := s.EnsureGroup(ctx, run, Group)
-	if err != nil {
-		return err
-	}
-	if err := s.AddToGroup(ctx, run, user, Group); err != nil {
-		return err
-	}
-	return s.setRights(ctx, run, id)
 }
 
 func scmService(d Definition) SCMService {

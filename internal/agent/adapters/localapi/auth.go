@@ -140,7 +140,8 @@ func (p Policy) access(ctx context.Context, c Caller) (Access, error) {
 		return AccessNone, nil
 	case p.Members != nil:
 		members, err := p.Members.Members()
-		if err != nil || !slices.ContainsFunc(append(c.Groups, c.User), func(id string) bool { return slices.Contains(members, id) }) {
+		in := func(id string) bool { return slices.Contains(members, id) }
+		if err != nil || !in(c.User) && !slices.ContainsFunc(c.Groups, in) {
 			return AccessNone, err
 		}
 		return AccessControl, nil

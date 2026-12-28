@@ -36,11 +36,7 @@ func Listen(path string, p Policy) (net.Listener, error) {
 // dialSocket checks on every connection that an administrator or SYSTEM made the
 // pipe. The server may learn who the client is, not act as it.
 func dialSocket(ctx context.Context, path string) (net.Conn, error) {
-	return dialPipe(ctx, path, pipeClientRights)
-}
-
-func dialPipe(ctx context.Context, path string, rights uint32) (net.Conn, error) {
-	conn, err := winio.DialPipeAccessImpLevel(ctx, path, rights, winio.PipeImpLevelIdentification)
+	conn, err := winio.DialPipeAccessImpLevel(ctx, path, pipeClientRights, winio.PipeImpLevelIdentification)
 	if err != nil {
 		return nil, err
 	}
@@ -49,42 +45,6 @@ func dialPipe(ctx context.Context, path string, rights uint32) (net.Conn, error)
 		return nil, err
 	}
 	return conn, nil
-}
-
-// AdmitMembers lets who is in the group now open the pipe of an agent that runs on;
-// one that doesn't run reads the group when it starts. As an administrator.
-func AdmitMembers(ctx context.Context, path, group string) error {
-	id, err := findGroup(group)
-	if err != nil {
-		return err
-	}
-	members, err := winhost.GroupMembers(group)
-	if err != nil {
-		return err
-	}
-	sd, err := windows.SecurityDescriptorFromString(pipeSDDL(id, members))
-	if err != nil {
-		return err
-	}
-	dacl, _, err := sd.DACL()
-	if err != nil {
-		return err
-	}
-	conn, err := dialPipe(ctx, path, pipeClientRights|windows.WRITE_DAC)
-	if errors.Is(err, windows.ERROR_FILE_NOT_FOUND) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	defer func() { _ = conn.Close() }()
-	h, err := pipeHandle(conn)
-	if err != nil {
-		return err
-	}
-	// The rights are the pipe's, whichever end of it they are set through.
-	return winhost.Err("SetSecurityInfo", windows.SetSecurityInfo(h, windows.SE_KERNEL_OBJECT,
-		windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, dacl, nil))
 }
 
 func checkPipeOwner(conn net.Conn) error {

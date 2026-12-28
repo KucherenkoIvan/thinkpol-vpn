@@ -80,8 +80,8 @@ type Options struct {
 	User string
 	// Config is the config.json to write if the node has none.
 	Config *agent.ConfigInit
-	// App is the desktop app to install too.
-	App *App
+	// App is the desktop app to install too, if it has a Dir.
+	App App
 }
 
 var (
@@ -148,8 +148,8 @@ func (in Installer) Install(ctx context.Context, opts Options) error {
 		}
 		in.say("%s is in group %s: the local API is theirs%s", opts.User, Group, onceInGroup)
 	}
-	if opts.App != nil {
-		if err := in.installApp(*opts.App); err != nil {
+	if opts.App.Dir != "" {
+		if err := in.installApp(opts.App); err != nil {
 			return fmt.Errorf("the app: %w", err)
 		}
 	}

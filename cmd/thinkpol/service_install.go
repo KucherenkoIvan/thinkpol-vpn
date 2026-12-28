@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"flag"
+	"runtime"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/service"
@@ -22,7 +23,12 @@ func runServiceInstall(ctx context.Context, e env, args []string) error {
 	connect := fs.String("connect-on-boot", "", "removed: thinkpol connect-on-boot on|off, once the service runs")
 	user := fs.String("user", service.InstallingUser(), "added to the thinkpol group, which may use the local API; empty: no one")
 	config := agent.BindInitFlags(fs)
-	app := bindAppFlags(fs)
+	var app service.App
+	if runtime.GOOS == "windows" {
+		fs.StringVar(&app.Dir, "app", "", "the desktop app's folder, to install it too")
+		fs.StringVar(&app.List, "app-files", "", "the SHA-256 of its files.sha256")
+		fs.StringVar(&app.Program, "app-program", "", "the SHA-256 of its thinkpol-tray.exe")
+	}
 	if err := parseFlags(fs, e, args); err != nil {
 		return err
 	}
@@ -39,5 +45,5 @@ func runServiceInstall(ctx context.Context, e env, args []string) error {
 	if err != nil {
 		return err
 	}
-	return in.Install(ctx, service.Options{User: *user, Config: config, App: app()})
+	return in.Install(ctx, service.Options{User: *user, Config: config, App: app})
 }

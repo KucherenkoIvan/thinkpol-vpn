@@ -24,17 +24,12 @@ const hostRoot = ""
 
 func runtimeDirs() []string { return []string{filepath.Join(agent.DefaultDataDir, "run")} }
 
-func hostSystem() System { return hostSCM() }
-
-func hostSCM() SCM {
+func hostSystem() System {
 	return SCM{
 		Query: queryService, WaitExit: waitExit, GroupSID: groupSID, Members: winhost.GroupMembers, Account: accountName,
 		Poll: 100 * time.Millisecond,
 	}
 }
-
-// Allow is SCM's, on this machine.
-func Allow(ctx context.Context, user string) error { return hostSCM().Allow(ctx, runTool, user) }
 
 func accountName(sid string) (string, error) {
 	u, err := user.LookupId(sid)

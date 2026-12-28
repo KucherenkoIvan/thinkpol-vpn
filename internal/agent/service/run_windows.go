@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"fmt"
 	"io"
 	"os"
 	"time"
@@ -29,13 +28,7 @@ func RunByManager(tracePath string, agent func(context.Context, *os.File) int) (
 	// Without its console: through it Windows also tells a service of every user who
 	// signs out, which Go takes for a SIGTERM.
 	_, _, _ = windows.NewLazySystemDLL("kernel32.dll").NewProc("FreeConsole").Call()
-	return true, svc.Run(ServiceName, handler(func(ctx context.Context) int {
-		// Who was taken out of the group since the last start may start it no more.
-		if err := hostSCM().refreshRights(ctx, runTool); err != nil {
-			_, _ = fmt.Fprintln(os.Stderr, "the right to start the service stays as it was:", err)
-		}
-		return agent(ctx, os.Stderr)
-	}))
+	return true, svc.Run(ServiceName, handler(func(ctx context.Context) int { return agent(ctx, os.Stderr) }))
 }
 
 type handler func(context.Context) int

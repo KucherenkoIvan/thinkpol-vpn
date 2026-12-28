@@ -36,11 +36,16 @@ func (in Installer) installApp(a App) error {
 		sums[name] = sum
 	}
 	delete(sums, filepath.Base(BinaryPath)) // installed as the service
+	files := map[string][]byte{}
 	for name, sum := range sums {
-		data, err := a.read(name, sum)
-		if err != nil {
+		if files[name], err = a.read(name, sum); err != nil {
 			return err
 		}
+	}
+	if err := in.clearApp(files); err != nil {
+		return err
+	}
+	for name, data := range files {
 		to := filepath.Join(in.path(appDir), filepath.FromSlash(name))
 		if err := makeBinaryDir(filepath.Dir(to)); err != nil {
 			return err
@@ -64,16 +69,13 @@ func (a App) read(name, sum string) ([]byte, error) {
 	return data, nil
 }
 
-// removeApp goes on with the files that run, which Windows then removes at a restart.
-func (in Installer) removeApp() error {
-	if _, err := os.Lstat(in.path(appDir)); appDir == "" || errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
-	if err := unregisterApp(); err != nil {
-		in.say("warning: the app's place in the Start menu or its links stay: %v", err)
-	}
+// clearApp removes every file but those to keep: the app loads libraries from its
+// folder, and an older version's may be there. One that runs gets a name that nothing
+// loads, and Windows removes it at a restart.
+func (in Installer) clearApp(keep map[string][]byte) error {
+	root := in.path(appDir)
 	var dirs []string
-	err := filepath.WalkDir(in.path(appDir), func(path string, d fs.DirEntry, err error) error {
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -81,10 +83,26 @@ func (in Installer) removeApp() error {
 			dirs = append(dirs, path)
 			return nil
 		}
+		if name, err := filepath.Rel(root, path); err != nil || keep[filepath.ToSlash(name)] != nil {
+			return err
+		}
 		return in.eraseOrLater(path)
 	})
-	for i := len(dirs) - 1; i >= 0 && err == nil; i-- {
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	for i := len(dirs) - 1; i >= 0 && err == nil && keep == nil; i-- {
 		err = removeBinaryDir(dirs[i])
 	}
 	return err
+}
+
+func (in Installer) removeApp() error {
+	if _, err := os.Lstat(in.path(appDir)); appDir == "" || errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err := unregisterApp(); err != nil {
+		in.say("warning: the app's place in the Start menu or its links stay: %v", err)
+	}
+	return in.clearApp(nil)
 }
