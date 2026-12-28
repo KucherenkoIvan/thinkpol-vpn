@@ -89,8 +89,10 @@ func refresh(ctx context.Context, n int) error {
 	next := time.NewTicker(time.Second / time.Duration(n))
 	defer next.Stop()
 	for i := range n {
+		if i > 0 {
+			<-next.C
+		}
 		all.Go(func() { _, failed[i] = c.Refresh(ctx) })
-		<-next.C
 	}
 	all.Wait()
 	return errors.Join(failed...)
