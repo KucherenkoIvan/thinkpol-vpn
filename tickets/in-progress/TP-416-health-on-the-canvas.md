@@ -8,8 +8,8 @@ repo: thinkpol-admin
 size: M
 depends_on: [TP-041]
 refs: [A8]
-owner: ""
-branch: ""
+owner: claude
+branch: tp-416-canvas
 ---
 
 ## Goal
@@ -29,3 +29,4 @@ In the app on the lab's space, a cut link between two servers turns wrong on the
 
 ## Log
 - 2026-12-28 created in backlog, at the owner's yes to the design
+- 2026-12-28 backlog → in-progress — owner: claude, branch: tp-416-canvas (here and in thinkpol-admin)
