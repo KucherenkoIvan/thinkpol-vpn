@@ -6,16 +6,21 @@ import (
 	"testing/synctest"
 	"time"
 
+	"golang.zx2c4.com/wireguard/tun/tuntest"
+
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/bubble"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/jointest"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/memory"
 	"github.com/KucherenkoIvan/thinkpol-vpn/join"
+	"github.com/KucherenkoIvan/thinkpol-vpn/linksettings"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
 // machine asks to join s until the test ends.
 type machine struct {
+	key     netmap.WireGuardPrivateKey
 	request join.Request
 	answers chan join.Answer
 	links   chan struct{} // a connection came up or closed
@@ -25,9 +30,11 @@ type machine struct {
 
 func askToJoin(t *testing.T, s *jointest.Space, host string) *machine {
 	t.Helper()
+	key := netmap.GenerateWireGuardKey()
 	m := &machine{
+		key: key,
 		request: join.Request{
-			WireGuardKey: netmap.GenerateWireGuardKey().Public(), MapKey: netmap.GenerateNodeKey().Public(), Host: host, LAN: true,
+			WireGuardKey: key.Public(), MapKey: netmap.GenerateNodeKey().Public(), Host: host, LAN: true,
 		},
 		answers: make(chan join.Answer, 100), links: make(chan struct{}, 100), stopped: make(chan struct{}),
 	}
@@ -92,6 +99,90 @@ func TestAMachineIsApproved(t *testing.T) {
 	first.stop()
 	<-first.stopped
 	askToJoin(t, s, "another with the link").hears(t, join.Used)
+}
+
+// comesIn runs the approved machine as a node, with a map of the given version.
+func (m *machine) comesIn(t *testing.T, s *jointest.Space, a *join.Approval, version uint64) {
+	t.Helper()
+	secret, err := a.Credential(m.key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts, up := jointest.FastPaths, make(chan struct{}, 1)
+	opts.OnUp = func() {
+		select {
+		case up <- struct{}{}:
+		default:
+		}
+	}
+	e, err := dataplane.NewEngine(dataplane.EngineConfig{
+		ID: a.Node, Space: transport.SpaceID(s.Link.Space), WireGuardKey: m.key,
+		Registry: s.Registry, TUN: tuntest.NewChannelTUN().TUN(), Path: opts,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = e.Close() })
+	e.SetMapVersion(version)
+	server := s.Link.Server
+	server.Credential = secret
+	if err := e.Apply(context.Background(), netmap.Section{
+		Node: netmap.NodeSettings{
+			ID: a.Node, Switches: netmap.Switches{LAN: true}, IPv4: a.IPv4.Addr(), IPv6: a.IPv6.Addr(),
+			IPv4Network: a.IPv4.Masked(), IPv6Network: a.IPv6.Masked(),
+		},
+		Links: []netmap.Link{{Peer: a.Server, Endpoints: []netmap.Endpoint{server}}},
+		Peers: []netmap.Peer{{ID: a.Server, WireGuardKey: a.ServerKey, Addresses: a.ServerAddresses, Paths: []netmap.Path{{FirstHop: a.Server}}}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-up:
+	case <-time.After(20 * time.Second):
+		t.Fatal("the approved machine didn't come in")
+	}
+}
+
+// The link counts until the approved machine runs its own map, and not a moment after.
+func TestAPlaceEndsWhenItsMachineHasComeIn(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := jointest.NewSpace(t)
+		first := askToJoin(t, s, "laptop")
+		first.hears(t, join.Kept)
+		s.Approve(first.request)
+		a := first.hears(t, join.Approved).Approval
+		first.stop()
+		<-first.stopped
+
+		first.comesIn(t, s, a, 0) // for its first map
+		bubble.Pass(time.Minute)
+		s.Server.DropExpired()
+		second := askToJoin(t, s, "another with the link")
+		second.hears(t, join.Used)
+		second.stop()
+		<-second.stopped
+
+		first.comesIn(t, s, a, 1)
+		bubble.Pass(time.Minute)
+		before := s.Server.Inbound(linksettings.UDP)
+		if links, _ := before.Snapshot(); len(links) != 2 {
+			t.Errorf("%d secrets count, want the machine's and the place's", len(links))
+		}
+		asker := askToJoin(t, s, "another with the link")
+		bubble.Pass(time.Minute)
+		s.Server.DropExpired()
+		if links, _ := before.Snapshot(); len(links) != 1 || links[0].Peer.Place {
+			t.Errorf("the link's secret still counts: %d", len(links))
+		}
+		s.Reapply()
+		if links, _ := before.Snapshot(); len(links) != 1 || links[0].Peer.Place {
+			t.Error("the next map brought the place back")
+		}
+		bubble.Pass(time.Minute)
+		if len(asker.answers) != 0 {
+			t.Errorf("the place still answers: %v", (<-asker.answers).Outcome)
+		}
+	})
 }
 
 func TestTheSecondMachineIsToldTheLinkIsUsed(t *testing.T) {

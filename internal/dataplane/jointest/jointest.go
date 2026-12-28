@@ -168,6 +168,9 @@ func (s *Space) Approve(r join.Request) {
 	s.apply()
 }
 
+// Reapply gives the server its map again, as any change elsewhere in the space does.
+func (s *Space) Reapply() { s.t.Helper(); s.apply() }
+
 func (s *Space) Decline() {
 	s.t.Helper()
 	places := []netmap.Place{s.section.Places[0]}
