@@ -17,6 +17,10 @@
 // Who may call what is the service's: the socket's directory admits root
 // and the `thinkpol` group; every call checks the caller's credentials
 // again, and TailLogs is root's only.
+//
+// A call that is refused fails with the refusal's code as the status's message;
+// the status's details have a google.rpc.ErrorInfo with the code as its reason
+// and what the refusal says besides as its metadata.
 
 package localapiv1
 
@@ -70,9 +74,10 @@ type LocalServiceClient interface {
 	// Connect brings a device's data plane up on its latest map and returns
 	// once it is up. A device removed from its space connects once a map
 	// includes it again. Fails with FAILED_PRECONDITION "closed_off" on a
-	// node that runs closed off, UNAVAILABLE when the start failed (the message is
-	// "start_failed:" and the step's code: "tun", "engine", or an Apply
-	// step as in DataPlane.last_apply_error).
+	// node that runs closed off, "start_failed" when the start failed (its
+	// detail "step": "tun", "engine", or an Apply step as in
+	// DataPlane.last_apply_error), "dns_not_protected" (its detail "causes")
+	// with the device connected.
 	Connect(ctx context.Context, in *ConnectRequest, opts ...grpc.CallOption) (*ConnectResponse, error)
 	// Disconnect takes a device's data plane down and returns once it is
 	// down; the device goes on following its space's maps.
@@ -109,7 +114,7 @@ type LocalServiceClient interface {
 	// connected stays so, with a short break, in which the kill switch holds
 	// whatever its toggle. INVALID_ARGUMENT "unknown_mode";
 	// FAILED_PRECONDITION "no_exit" for MODE_TUNNEL where Status.exits is
-	// empty, "closed_off" on a node that runs closed off, "start_failed:" and Connect's step when
+	// empty, "closed_off" on a node that runs closed off, "start_failed" as Connect when
 	// the data plane didn't come back: the choice is kept and the start retried.
 	SetMode(ctx context.Context, in *SetModeRequest, opts ...grpc.CallOption) (*SetModeResponse, error)
 	// SetExit picks one of Status.exits to stand in for the device's usual exit:
@@ -139,7 +144,7 @@ type LocalServiceClient interface {
 	// it fails the service runs on. Started again in the same boot, the service
 	// doesn't connect. FAILED_PRECONDITION "closed_off" on a node that runs closed off,
 	// "kill_switch_not_enforced" with the kill switch still in place and the
-	// connection as it was, "host_not_restored" (its detail: what is left) with
+	// connection as it was, "host_not_restored" (its detail "left") with
 	// the device disconnected.
 	//
 	// Starting it needs no root either. On macOS and Linux the system keeps a
@@ -487,9 +492,10 @@ type LocalServiceServer interface {
 	// Connect brings a device's data plane up on its latest map and returns
 	// once it is up. A device removed from its space connects once a map
 	// includes it again. Fails with FAILED_PRECONDITION "closed_off" on a
-	// node that runs closed off, UNAVAILABLE when the start failed (the message is
-	// "start_failed:" and the step's code: "tun", "engine", or an Apply
-	// step as in DataPlane.last_apply_error).
+	// node that runs closed off, "start_failed" when the start failed (its
+	// detail "step": "tun", "engine", or an Apply step as in
+	// DataPlane.last_apply_error), "dns_not_protected" (its detail "causes")
+	// with the device connected.
 	Connect(context.Context, *ConnectRequest) (*ConnectResponse, error)
 	// Disconnect takes a device's data plane down and returns once it is
 	// down; the device goes on following its space's maps.
@@ -526,7 +532,7 @@ type LocalServiceServer interface {
 	// connected stays so, with a short break, in which the kill switch holds
 	// whatever its toggle. INVALID_ARGUMENT "unknown_mode";
 	// FAILED_PRECONDITION "no_exit" for MODE_TUNNEL where Status.exits is
-	// empty, "closed_off" on a node that runs closed off, "start_failed:" and Connect's step when
+	// empty, "closed_off" on a node that runs closed off, "start_failed" as Connect when
 	// the data plane didn't come back: the choice is kept and the start retried.
 	SetMode(context.Context, *SetModeRequest) (*SetModeResponse, error)
 	// SetExit picks one of Status.exits to stand in for the device's usual exit:
@@ -556,7 +562,7 @@ type LocalServiceServer interface {
 	// it fails the service runs on. Started again in the same boot, the service
 	// doesn't connect. FAILED_PRECONDITION "closed_off" on a node that runs closed off,
 	// "kill_switch_not_enforced" with the kill switch still in place and the
-	// connection as it was, "host_not_restored" (its detail: what is left) with
+	// connection as it was, "host_not_restored" (its detail "left") with
 	// the device disconnected.
 	//
 	// Starting it needs no root either. On macOS and Linux the system keeps a

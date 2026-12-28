@@ -111,7 +111,7 @@ func (c *JoinCommands) Quit(context.Context) error {
 	c.mu.Lock()
 	if c.joinedLocked() {
 		c.mu.Unlock()
-		return ports.ErrNotRunning // a node takes over
+		return domain.ErrNotRunning // a node takes over
 	}
 	c.quit = true
 	c.cancel()

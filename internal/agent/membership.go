@@ -3,8 +3,6 @@ package agent
 import (
 	"log/slog"
 
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/application/ports"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/application/usecases"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
@@ -17,10 +15,8 @@ type (
 	Allowed         = domain.Allowed
 	TransportChoice = domain.TransportChoice
 
-	KillSwitchStatus           = domain.KillSwitchStatus
-	KillSwitchError            = domain.KillSwitchError
-	KillSwitchNotEnforcedError = usecases.KillSwitchNotEnforcedError
-	HostNotRestoredError       = ports.HostNotRestoredError
+	KillSwitchStatus = domain.KillSwitchStatus
+	KillSwitchError  = domain.KillSwitchError
 
 	JoinRequest  = domain.JoinRequest
 	JoinState    = domain.JoinState
@@ -47,22 +43,6 @@ const (
 	JoinUsed       = domain.JoinUsed
 	JoinDeclined   = domain.JoinDeclined
 	JoinEnded      = domain.JoinEnded
-)
-
-var (
-	ErrNoExit           = domain.ErrNoExit
-	ErrUnknownExit      = domain.ErrUnknownExit
-	ErrUnknownNode      = domain.ErrUnknownNode
-	ErrUnknownTransport = domain.ErrUnknownTransport
-	ErrFallbackOnly     = domain.ErrFallbackOnly
-	ErrAlreadyInSpace   = domain.ErrAlreadyInSpace
-	ErrBadJoinName      = domain.ErrBadJoinName
-	ErrConfigDiffers    = domain.ErrConfigDiffers
-
-	ErrKillSwitchNotEnforced  = usecases.ErrKillSwitchNotEnforced
-	ErrDNSUnprotected         = ports.ErrDNSUnprotected
-	ErrSplitTunnelNotEnforced = ports.ErrSplitTunnelNotEnforced
-	ErrSplitTunnelIncomplete  = ports.ErrSplitTunnelIncomplete
 )
 
 const (

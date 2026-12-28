@@ -92,7 +92,7 @@ func Fits(closedOff bool, s netmap.Section) bool {
 }
 
 // TakeMap takes a newer map of the space. Its error leaves the current one:
-// netmap.ErrNotNewer for one merely not newer.
+// ErrMapNotNewer for one merely not newer.
 func (s *Membership) TakeMap(envelope []byte) error {
 	m, section, err := NextMap(s.current, envelope, s.key, s.node)
 	if err != nil {
@@ -107,6 +107,9 @@ func (s *Membership) TakeMap(envelope []byte) error {
 // error comes with the map if it is one of the space.
 func NextMap(current *netmap.Map, envelope []byte, key netmap.NodePrivateKey, node netmap.NodeID) (*netmap.Map, *netmap.Section, error) {
 	m, err := current.Next(envelope)
+	if errors.Is(err, netmap.ErrNotNewer) {
+		return nil, nil, ErrMapNotNewer
+	}
 	if err != nil {
 		return nil, nil, err
 	}

@@ -21,6 +21,7 @@ import (
 
 	wgtun "golang.zx2c4.com/wireguard/tun"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/engine"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/folder"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/application/ports"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
@@ -182,9 +183,9 @@ func TestADeviceConnectsAndDisconnects(t *testing.T) {
 
 		// A start that fails is Connect's error, and the device stays down.
 		b.failTUN <- struct{}{}
-		var se *StartError
-		if err := b.node.Connect(ctx); !errors.As(err, &se) || se.Step != StepTUN {
-			t.Fatalf("got %v, want a StartError at %s", err, StepTUN)
+		var se *domain.StartFailedError
+		if err := b.node.Connect(ctx); !errors.As(err, &se) || se.Step != string(engine.StepTUN) {
+			t.Fatalf("got %v, want a start failed at %s", err, engine.StepTUN)
 		}
 		b.tunnel(t, ConnectionStopped)
 
@@ -217,7 +218,7 @@ func TestADeviceConnectsAndDisconnects(t *testing.T) {
 			t.Fatalf("stopped: %+v", st)
 		}
 		b.done <- nil // for the cleanup
-		if err := b.node.Disconnect(ctx); !errors.Is(err, ports.ErrNotRunning) {
+		if err := b.node.Disconnect(ctx); !errors.Is(err, domain.ErrNotRunning) {
 			t.Fatalf("got %v, want ErrNotRunning", err)
 		}
 	})
@@ -626,7 +627,7 @@ func TestSplitTunnelIsStoredByTheService(t *testing.T) {
 		}
 		// The test space has no chain to build "off" from: the choice
 		// is kept and enforced failing closed, and said so.
-		if err := b.node.SetSplitTunnel(ctx, "off"); !errors.Is(err, rules.ErrSplitTunnelUnavailable) {
+		if err := b.node.SetSplitTunnel(ctx, "off"); !errors.Is(err, domain.ErrSplitTunnelUnavailable) {
 			t.Fatalf("got %v, want ErrSplitTunnelUnavailable", err)
 		}
 		st = b.node.Status()
@@ -680,7 +681,7 @@ func TestASplitTunnelSetBeforeTheNodeRunsIsTaken(t *testing.T) {
 		}})
 		select {
 		case err := <-set:
-			if err != nil && !errors.Is(err, rules.ErrSplitTunnelUnavailable) {
+			if err != nil && !errors.Is(err, domain.ErrSplitTunnelUnavailable) {
 				t.Fatalf("SetSplitTunnel: %v", err)
 			}
 		case <-time.After(15 * time.Second):
@@ -729,7 +730,7 @@ func TestASplitTunnelSetWhileDisconnectedIsTakenByTheConnect(t *testing.T) {
 			t.Fatal(err)
 		}
 		wantSplitTunnel(t, b.node, "domestic-direct")
-		if err := b.node.Connect(ctx); err != nil && !errors.Is(err, rules.ErrSplitTunnelUnavailable) {
+		if err := b.node.Connect(ctx); err != nil && !errors.Is(err, domain.ErrSplitTunnelUnavailable) {
 			t.Fatal(err)
 		}
 		if st := b.tunnel(t, ConnectionRunning); st.DataPlane == nil {
@@ -765,7 +766,7 @@ func TestASplitTunnelWhoseLayoutFailsIsRetried(t *testing.T) {
 		}})
 		b.tunnel(t, ConnectionRunning)
 		failing.Store(true)
-		if err := b.node.SetSplitTunnel(context.Background(), "domestic-direct"); !errors.Is(err, ErrSplitTunnelNotEnforced) || !errors.Is(err, errLayout) {
+		if err := b.node.SetSplitTunnel(context.Background(), "domestic-direct"); !errors.Is(err, domain.ErrSplitTunnelNotEnforced) || !errors.Is(err, errLayout) {
 			t.Fatalf("got %v, want ErrSplitTunnelNotEnforced wrapping the layout's error", err)
 		}
 		notEnforced := func() {
@@ -858,7 +859,7 @@ func TestASplitTunnelWhoseRouteTableFailsIsInPlace(t *testing.T) {
 		b.tunnel(t, ConnectionRunning)
 		h.fail.Store(true)
 		err := b.node.SetSplitTunnel(context.Background(), "domestic-direct")
-		if !errors.Is(err, ErrSplitTunnelIncomplete) || !errors.Is(err, errLayout) || errors.Is(err, ErrSplitTunnelNotEnforced) {
+		if !errors.Is(err, domain.ErrSplitTunnelIncomplete) || !errors.Is(err, errLayout) || errors.Is(err, domain.ErrSplitTunnelNotEnforced) {
 			t.Fatalf("got %v, want ErrSplitTunnelIncomplete wrapping the route table's error", err)
 		}
 		inPlace := func() {
@@ -907,14 +908,14 @@ func TestALaterSplitTunnelEndsTheFailedLayoutsRetry(t *testing.T) {
 		b.tunnel(t, ConnectionRunning)
 		ctx := context.Background()
 		failing.Store(true)
-		if err := b.node.SetSplitTunnel(ctx, "domestic-direct"); !errors.Is(err, ErrSplitTunnelNotEnforced) {
+		if err := b.node.SetSplitTunnel(ctx, "domestic-direct"); !errors.Is(err, domain.ErrSplitTunnelNotEnforced) {
 			t.Fatalf("got %v, want ErrSplitTunnelNotEnforced", err)
 		}
 		if st := b.node.Status(); !st.Retrying {
 			t.Fatalf("status %+v", st)
 		}
 		failing.Store(false)
-		if err := b.node.SetSplitTunnel(ctx, "off"); err != nil && !errors.Is(err, rules.ErrSplitTunnelUnavailable) {
+		if err := b.node.SetSplitTunnel(ctx, "off"); err != nil && !errors.Is(err, domain.ErrSplitTunnelUnavailable) {
 			t.Fatal(err)
 		}
 		st := b.node.Status()
@@ -947,7 +948,7 @@ func TestAFailedMapApplyIsRetriedAfterAPresetSwitch(t *testing.T) {
 		b.tunnel(t, ConnectionRunning)
 		ctx := context.Background()
 		failing.Store(true)
-		if err := b.node.SetSplitTunnel(ctx, "domestic-direct"); !errors.Is(err, ErrSplitTunnelNotEnforced) {
+		if err := b.node.SetSplitTunnel(ctx, "domestic-direct"); !errors.Is(err, domain.ErrSplitTunnelNotEnforced) {
 			t.Fatalf("got %v, want ErrSplitTunnelNotEnforced", err)
 		}
 		b.maps <- s.build(t, 2)
@@ -956,7 +957,7 @@ func TestAFailedMapApplyIsRetriedAfterAPresetSwitch(t *testing.T) {
 			return st.MapVersion == 2 && st.DataPlane.LastApplyError != "" && slices.Contains(st.Health().Problems, ProblemApplyFailed)
 		})
 		failing.Store(false)
-		if err := b.node.SetSplitTunnel(ctx, "off"); err != nil && !errors.Is(err, rules.ErrSplitTunnelUnavailable) {
+		if err := b.node.SetSplitTunnel(ctx, "off"); err != nil && !errors.Is(err, domain.ErrSplitTunnelUnavailable) {
 			t.Fatal(err)
 		}
 		soon(t, func() bool { st := b.node.Status(); return st.DataPlane.LastApplyError == "" && !st.Retrying })
@@ -978,11 +979,11 @@ func TestASplitTunnelChosenAgainStaysIncompleteWhileLaidOut(t *testing.T) {
 		b := startDevice(t, s, reg, true, h.opt())
 		b.tunnel(t, ConnectionRunning)
 		h.fail.Store(true)
-		if err := b.node.SetSplitTunnel(context.Background(), "domestic-direct"); !errors.Is(err, ErrSplitTunnelIncomplete) {
+		if err := b.node.SetSplitTunnel(context.Background(), "domestic-direct"); !errors.Is(err, domain.ErrSplitTunnelIncomplete) {
 			t.Fatalf("got %v, want ErrSplitTunnelIncomplete", err)
 		}
 		shown, err := switchHeld(t, b, h, "domestic-direct")
-		if !errors.Is(err, ErrSplitTunnelIncomplete) {
+		if !errors.Is(err, domain.ErrSplitTunnelIncomplete) {
 			t.Fatalf("again: got %v, want ErrSplitTunnelIncomplete", err)
 		}
 		for _, st := range shown {
@@ -1009,7 +1010,7 @@ func TestASplitTunnelSetOnAStoppedNodeIsStoredForItsNextStart(t *testing.T) {
 			t.Fatal("the node didn't stop")
 		}
 		b.done <- nil // for the cleanup
-		if err := b.node.SetSplitTunnel(context.Background(), "domestic-direct"); !errors.Is(err, ports.ErrNotRunning) {
+		if err := b.node.SetSplitTunnel(context.Background(), "domestic-direct"); !errors.Is(err, domain.ErrNotRunning) {
 			t.Fatalf("got %v, want ErrNotRunning", err)
 		}
 		wantSplitTunnel(t, b.node, "domestic-direct")
@@ -1045,13 +1046,13 @@ func TestASplitTunnelStoreThatFailsChangesNothing(t *testing.T) {
 		b := startDevice(t, s, reg, true)
 		b.tunnel(t, ConnectionRunning)
 		ctx := context.Background()
-		if err := b.node.SetSplitTunnel(ctx, "domestic-direct"); err != nil && !errors.Is(err, rules.ErrSplitTunnelUnavailable) {
+		if err := b.node.SetSplitTunnel(ctx, "domestic-direct"); err != nil && !errors.Is(err, domain.ErrSplitTunnelUnavailable) {
 			t.Fatal(err)
 		}
 		unblock := blockPreferences(t, b.node.cfg)
 		err := b.node.SetSplitTunnel(ctx, "off")
 		unblock()
-		if err == nil || errors.Is(err, ErrSplitTunnelNotEnforced) || errors.Is(err, rules.ErrSplitTunnelUnavailable) {
+		if err == nil || errors.Is(err, domain.ErrSplitTunnelNotEnforced) || errors.Is(err, domain.ErrSplitTunnelUnavailable) {
 			t.Fatalf("got %v, want the store's error", err)
 		}
 		wantSplitTunnel(t, b.node, "domestic-direct")
@@ -1071,13 +1072,13 @@ func TestASplitTunnelStoreThatFailsWhileStoppedChangesNothing(t *testing.T) {
 	}
 	close(n.turns.stopped)
 	ctx := context.Background()
-	if err := n.SetSplitTunnel(ctx, "off"); !errors.Is(err, ports.ErrNotRunning) {
+	if err := n.SetSplitTunnel(ctx, "off"); !errors.Is(err, domain.ErrNotRunning) {
 		t.Fatalf("got %v, want ErrNotRunning", err)
 	}
 	unblock := blockPreferences(t, n.cfg)
 	err = n.SetSplitTunnel(ctx, "domestic-direct")
 	unblock()
-	if err == nil || errors.Is(err, ports.ErrNotRunning) {
+	if err == nil || errors.Is(err, domain.ErrNotRunning) {
 		t.Fatalf("got %v, want the store's error", err)
 	}
 	wantSplitTunnel(t, n, "off")
@@ -1134,7 +1135,7 @@ func TestASplitTunnelIsShownOnceTheRouterHasIt(t *testing.T) {
 				t.Errorf("enforce %d: status shows %q (enforced %v, health %+v) while the router enforces %q", i, st.SplitTunnel, st.RulesEnforced, st.Health(), p)
 			}
 		}
-		if err != nil && !errors.Is(err, rules.ErrSplitTunnelUnavailable) {
+		if err != nil && !errors.Is(err, domain.ErrSplitTunnelUnavailable) {
 			t.Fatal(err)
 		}
 		wantSplitTunnel(t, b.node, "domestic-direct")
@@ -1154,7 +1155,7 @@ func TestASplitTunnelSwitchIsntShownWithAnEarlierFailedLayout(t *testing.T) {
 		b := startDevice(t, s, reg, true, opt)
 		b.tunnel(t, ConnectionRunning)
 		h.fail.Store(true)
-		if err := b.node.SetSplitTunnel(context.Background(), "domestic-direct"); !errors.Is(err, ErrSplitTunnelIncomplete) {
+		if err := b.node.SetSplitTunnel(context.Background(), "domestic-direct"); !errors.Is(err, domain.ErrSplitTunnelIncomplete) {
 			t.Fatalf("got %v, want ErrSplitTunnelIncomplete", err)
 		}
 		h.fail.Store(false)
@@ -1164,7 +1165,7 @@ func TestASplitTunnelSwitchIsntShownWithAnEarlierFailedLayout(t *testing.T) {
 				t.Errorf("enforce %d: the switch shown incomplete: status %+v, health %+v", i, st, st.Health())
 			}
 		}
-		if err != nil && !errors.Is(err, rules.ErrSplitTunnelUnavailable) {
+		if err != nil && !errors.Is(err, domain.ErrSplitTunnelUnavailable) {
 			t.Fatal(err)
 		}
 		wantSplitTunnel(t, b.node, "off")
@@ -1196,7 +1197,7 @@ func TestASplitTunnelCallerThatGivesUpAfterTheTakeHearsTheOutcome(t *testing.T) 
 		bubble.Pass(time.Second)
 		h.hold.Store(false)
 		h.release <- struct{}{}
-		if err := <-set; err != nil && !errors.Is(err, rules.ErrSplitTunnelUnavailable) {
+		if err := <-set; err != nil && !errors.Is(err, domain.ErrSplitTunnelUnavailable) {
 			t.Fatalf("got %v, want the outcome", err)
 		}
 		wantSplitTunnel(t, b.node, "domestic-direct")
@@ -1234,7 +1235,7 @@ func TestASecondSplitTunnelCallGivesUpOnItsCtx(t *testing.T) {
 		}
 		h.hold.Store(false)
 		h.release <- struct{}{}
-		if err := <-first; err != nil && !errors.Is(err, rules.ErrSplitTunnelUnavailable) {
+		if err := <-first; err != nil && !errors.Is(err, domain.ErrSplitTunnelUnavailable) {
 			t.Fatal(err)
 		}
 		wantSplitTunnel(t, b.node, "domestic-direct")
@@ -1328,7 +1329,7 @@ func TestANodeAskedToServeWithoutIsolationRunsNothing(t *testing.T) {
 		if dp := b.status().DataPlane; dp == nil || len(dp.Neighbors) != 1 || dp.Neighbors[0].Up {
 			t.Fatalf("the device's links: %+v", dp)
 		}
-		if err := a.node.SetKillSwitch(t.Context(), true); !errors.Is(err, ErrKillSwitchNotEnforced) {
+		if err := a.node.SetKillSwitch(t.Context(), true); !errors.As(err, new(*domain.KillSwitchNotEnforcedError)) {
 			t.Errorf("the kill switch chosen: %v", err)
 		}
 		if err := a.node.Disconnect(t.Context()); err != nil {

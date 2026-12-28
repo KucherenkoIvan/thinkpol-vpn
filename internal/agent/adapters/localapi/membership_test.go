@@ -5,13 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"go/ast"
-	"go/parser"
-	"go/token"
 	"log/slog"
-	"net"
-	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -22,7 +16,6 @@ import (
 
 	"google.golang.org/grpc/peer"
 
-	"github.com/KucherenkoIvan/go-kernel/grpckit"
 	localapiv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/localapi/v1"
 )
 
@@ -325,7 +318,7 @@ func TestARefusalIsLoggedWithTheUIDAndTheGroup(t *testing.T) {
 	var buf bytes.Buffer
 	p := Policy{Service: "990", Group: "4242", Membership: &fakeMembership{}}
 	ctx := callerCtx(Caller{User: "1001", Groups: sixteenGroups})
-	if err := p.allow(ctx, refusalLog(&buf), localapiv1.LocalService_GetStatus_FullMethodName); !errors.Is(err, ErrPermissionDenied) {
+	if err := p.allow(ctx, refusalLog(&buf), localapiv1.LocalService_GetStatus_FullMethodName); RefusalIn(err).Code != PermissionDenied {
 		t.Fatalf("got %v", err)
 	}
 	out := buf.String()
@@ -350,7 +343,7 @@ func TestAnAllowedCallIsNotLogged(t *testing.T) {
 func TestACallWithoutCredentialsIsRefused(t *testing.T) {
 	var buf bytes.Buffer
 	p := Policy{Service: "990", Group: "4242", Membership: &fakeMembership{members: map[string]bool{"1001": true}}}
-	if err := p.allow(context.Background(), refusalLog(&buf), localapiv1.LocalService_GetStatus_FullMethodName); !errors.Is(err, ErrPermissionDenied) || !strings.Contains(buf.String(), "no peer credentials") {
+	if err := p.allow(context.Background(), refusalLog(&buf), localapiv1.LocalService_GetStatus_FullMethodName); RefusalIn(err).Code != PermissionDenied || !strings.Contains(buf.String(), "no peer credentials") {
 		t.Errorf("no credentials: %v, logged %q", err, buf.String())
 	}
 }
@@ -367,23 +360,20 @@ func TestRefusalsSayWhy(t *testing.T) {
 		members Membership
 		gids    []string
 		method  string
-		want    Error
+		want    string
 		inLog   []string
 	}{
-		{"a member asks for the log", ok, []string{"4242"}, localapiv1.LocalService_TailLogs_FullMethodName, ErrRootOnly, []string{"level=INFO", "refusal=root_only", "needs=admin"}},
-		{"a stranger asks for the status", &fakeMembership{}, sixteenGroups, status, ErrPermissionDenied, []string{"level=INFO", "refusal=permission_denied", "has=none"}},
-		{"asking the OS fails, for the status", down, sixteenGroups, status, ErrMembershipCheckFailed, []string{"level=WARN", "refusal=membership_check_failed", "opendirectoryd is down"}},
-		{"the OS doesn't answer in time", timedOut, sixteenGroups, status, ErrMembershipUnknown, []string{"level=WARN", "refusal=membership_unknown", "no answer within"}},
+		{"a member asks for the log", ok, []string{"4242"}, localapiv1.LocalService_TailLogs_FullMethodName, RootOnly, []string{"level=INFO", "refusal=root_only", "needs=admin"}},
+		{"a stranger asks for the status", &fakeMembership{}, sixteenGroups, status, PermissionDenied, []string{"level=INFO", "refusal=permission_denied", "has=none"}},
+		{"asking the OS fails, for the status", down, sixteenGroups, status, MembershipCheckFailed, []string{"level=WARN", "refusal=membership_check_failed", "opendirectoryd is down"}},
+		{"the OS doesn't answer in time", timedOut, sixteenGroups, status, MembershipUnknown, []string{"level=WARN", "refusal=membership_unknown", "no answer within"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var buf bytes.Buffer
 			p := Policy{Service: "990", Group: "4242", Membership: tc.members}
 			err := p.allow(callerCtx(Caller{User: "1001", Groups: tc.gids}), refusalLog(&buf), tc.method)
-			if !errors.Is(err, tc.want) {
+			if RefusalIn(err).Code != tc.want {
 				t.Fatalf("got %v, want %v", err, tc.want)
-			}
-			if wantPerm := tc.want != ErrMembershipUnknown && tc.want != ErrMembershipCheckFailed; IsPermission(err) != wantPerm {
-				t.Errorf("IsPermission(%v) = %v", err, !wantPerm)
 			}
 			for _, want := range tc.inLog {
 				if !strings.Contains(buf.String(), want) {
@@ -401,7 +391,7 @@ func TestARootCallIsRefusedWithoutAskingTheOS(t *testing.T) {
 		var buf bytes.Buffer
 		p := Policy{Service: "990", Group: "4242", Membership: members}
 		err := p.allow(callerCtx(Caller{User: "1001", Groups: sixteenGroups}), refusalLog(&buf), localapiv1.LocalService_TailLogs_FullMethodName)
-		if !errors.Is(err, ErrRootOnly) || members.asked != 0 {
+		if RefusalIn(err).Code != RootOnly || members.asked != 0 {
 			t.Errorf("%+v: %v, asked %d times; want root_only, not asked", members, err, members.asked)
 		}
 		if out := buf.String(); !strings.Contains(out, "refusal=root_only") || strings.Contains(out, "has=") {
@@ -448,7 +438,7 @@ func TestACallerThatLeftIsNotRefused(t *testing.T) {
 			ctx, cancel := tc.leave(callerCtx(Caller{User: "1001", Groups: sixteenGroups}), asked)
 			defer cancel()
 			err := p.allow(ctx, refusalLog(&buf), localapiv1.LocalService_GetStatus_FullMethodName)
-			if !errors.Is(err, tc.want) || errors.Is(err, ErrMembershipUnknown) || errors.Is(err, ErrMembershipCheckFailed) {
+			if !errors.Is(err, tc.want) || RefusalIn(err).Code != "" {
 				t.Errorf("got %v; want %v, no refusal", err, tc.want)
 			}
 			if strings.Contains(buf.String(), "level=WARN") || strings.Contains(buf.String(), "refused") {
@@ -456,225 +446,4 @@ func TestACallerThatLeftIsNotRefused(t *testing.T) {
 			}
 		})
 	}
-}
-
-// Every refusal has its wording, a detailed one with the verb its detail
-// fills, and none of the wording points at the log, which only root may
-// read. The permission refusals and service_down keep their prefixes;
-// the dial-time refusal says what the per-call one says.
-func TestRefusalWording(t *testing.T) {
-	seen := map[string]bool{}
-	for _, r := range refusals {
-		if r.err.code == "" || seen[r.err.code] {
-			t.Errorf("refusal %q: empty or listed twice", r.err.code)
-		}
-		seen[r.err.code] = true
-		if r.msg == "" || r.detailed != strings.Contains(r.msg, "%") {
-			t.Errorf("%s: wording %q, detailed %v", r.err.code, r.msg, r.detailed)
-		}
-		if strings.Contains(r.msg, "log") {
-			t.Errorf("points at root's log: %q", r.msg)
-		}
-	}
-	for _, e := range []Error{ErrPermissionDenied, ErrRootOnly} {
-		if !strings.HasPrefix(refusalMsg(e, ""), "permission denied") {
-			t.Errorf("%s: %q", e.code, refusalMsg(e, ""))
-		}
-	}
-	if msg := refusalMsg(ErrServiceDown, ""); !strings.HasPrefix(msg, "the thinkpol service") {
-		t.Errorf("service_down: %q", msg)
-	}
-	err := dialError("x.sock", &net.OpError{Op: "dial", Err: os.ErrPermission})
-	if !errors.Is(err, ErrPermissionDenied) || !strings.HasPrefix(err.Error(), refusalMsg(ErrPermissionDenied, "")) || !strings.Contains(err.Error(), "x.sock") {
-		t.Errorf("dial: %v", err)
-	}
-}
-
-// No refusal code exists outside the list: every Error literal in the
-// package is a value declared at the top of errors.go, each of them a
-// row of refusals (Refusals), or the one withDetail builds from one of
-// them; and nothing outside errors.go sets a code. An Error built or
-// changed anywhere else would reach a client, and the CLI's exit table,
-// as a code nothing names. An Error literal is one of any type whose
-// underlying type is Error (an alias, or a type defined from it), and
-// any literal with a code key (an element whose type is elided).
-func TestEveryRefusalIsDeclaredInTheList(t *testing.T) {
-	names, err := filepath.Glob("*.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	fset := token.NewFileSet()
-	files := map[string]*ast.File{}
-	for _, name := range names {
-		if strings.HasSuffix(name, "_test.go") {
-			continue
-		}
-		f, err := parser.ParseFile(fset, name, nil, 0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		files[name] = f
-	}
-	errorTypes := errorTypeNames(files)
-	isError := func(lit *ast.CompositeLit) bool {
-		if id, ok := lit.Type.(*ast.Ident); ok && errorTypes[id.Name] {
-			return true
-		}
-		for _, el := range lit.Elts {
-			if kv, ok := el.(*ast.KeyValueExpr); ok {
-				if id, ok := kv.Key.(*ast.Ident); ok && id.Name == "code" {
-					return true
-				}
-			}
-		}
-		return false
-	}
-	declared := map[string]bool{}
-	for name, f := range files {
-		allowed := map[*ast.CompositeLit]bool{}
-		for _, d := range f.Decls {
-			switch d := d.(type) {
-			case *ast.GenDecl:
-				if name != "errors.go" || d.Tok != token.VAR {
-					continue
-				}
-				for _, spec := range d.Specs {
-					for _, v := range spec.(*ast.ValueSpec).Values {
-						if lit, ok := v.(*ast.CompositeLit); ok && isError(lit) {
-							allowed[lit] = true
-							declared[literalCode(t, fset, lit)] = true
-						}
-					}
-				}
-			case *ast.FuncDecl:
-				if name == "errors.go" && d.Name.Name == "withDetail" && d.Recv != nil {
-					ast.Inspect(d, func(n ast.Node) bool {
-						if lit, ok := n.(*ast.CompositeLit); ok && isError(lit) {
-							allowed[lit] = true
-						}
-						return true
-					})
-				}
-			}
-		}
-		ast.Inspect(f, func(n ast.Node) bool {
-			switch n := n.(type) {
-			case *ast.CompositeLit:
-				if isError(n) && !allowed[n] {
-					t.Errorf("%s: an Error built outside the refusals declared in errors.go", fset.Position(n.Pos()))
-				}
-			case *ast.AssignStmt:
-				for _, lhs := range n.Lhs {
-					if isCodeField(lhs) && name != "errors.go" {
-						t.Errorf("%s: a code set outside errors.go", fset.Position(lhs.Pos()))
-					}
-				}
-			case *ast.UnaryExpr:
-				if n.Op == token.AND && isCodeField(n.X) && name != "errors.go" {
-					t.Errorf("%s: a code's address taken outside errors.go", fset.Position(n.Pos()))
-				}
-			}
-			return true
-		})
-	}
-	listed := map[string]bool{}
-	for _, e := range Refusals() {
-		listed[e.code] = true
-		if !declared[e.code] {
-			t.Errorf("Refusals has %s, which errors.go doesn't declare", e.code)
-		}
-	}
-	for code := range declared {
-		if !listed[code] {
-			t.Errorf("refusal %s is declared but not in refusals", code)
-		}
-	}
-}
-
-// errorTypeNames are Error and every type in files, at any scope, whose
-// underlying type is Error: an alias of it or a type defined from it,
-// directly or through another such type.
-func errorTypeNames(files map[string]*ast.File) map[string]bool {
-	var specs []*ast.TypeSpec
-	for _, f := range files {
-		ast.Inspect(f, func(n ast.Node) bool {
-			if s, ok := n.(*ast.TypeSpec); ok {
-				specs = append(specs, s)
-			}
-			return true
-		})
-	}
-	names := map[string]bool{"Error": true}
-	for grew := true; grew; {
-		grew = false
-		for _, s := range specs {
-			typ := s.Type
-			for {
-				p, ok := typ.(*ast.ParenExpr)
-				if !ok {
-					break
-				}
-				typ = p.X
-			}
-			if id, ok := typ.(*ast.Ident); ok && names[id.Name] && !names[s.Name.Name] {
-				names[s.Name.Name] = true
-				grew = true
-			}
-		}
-	}
-	return names
-}
-
-// isCodeField reports whether x is a selector of a field named code
-// (e.code). Only errors.go may set one: Error's and the refusals rows'
-// are the package's only code fields.
-func isCodeField(x ast.Expr) bool {
-	for {
-		p, ok := x.(*ast.ParenExpr)
-		if !ok {
-			break
-		}
-		x = p.X
-	}
-	sel, ok := x.(*ast.SelectorExpr)
-	return ok && sel.Sel.Name == "code"
-}
-
-// The client finds each refusal in what the server sends, with a detail
-// or without, so none reaches a caller as a bare code; a code that isn't
-// a refusal stays no refusal.
-func TestTheClientFindsEveryRefusalInItsCode(t *testing.T) {
-	c := &Client{}
-	for _, e := range Refusals() {
-		for _, code := range []string{e.code, e.code + ":tun"} {
-			err := c.explain(&grpckit.RemoteDomainError{Code: code})
-			var got Error
-			if !errors.As(err, &got) || got != e {
-				t.Errorf("%s: %v, want %s", code, err, e.code)
-			}
-		}
-	}
-	if err := c.explain(&grpckit.RemoteDomainError{Code: "start_failed:tun"}); !strings.Contains(err.Error(), `step "tun"`) {
-		t.Errorf("start_failed:tun says %q", err)
-	}
-	var e Error
-	if err := c.explain(&grpckit.RemoteDomainError{Code: "made_up"}); errors.As(err, &e) {
-		t.Errorf("made_up is the refusal %s", e.code)
-	}
-}
-
-// literalCode is a declared refusal's code: Error{code: "..."}.
-func literalCode(t *testing.T, fset *token.FileSet, lit *ast.CompositeLit) string {
-	t.Helper()
-	for _, el := range lit.Elts {
-		if kv, ok := el.(*ast.KeyValueExpr); ok {
-			if b, ok := kv.Value.(*ast.BasicLit); ok && b.Kind == token.STRING {
-				if code, err := strconv.Unquote(b.Value); err == nil {
-					return code
-				}
-			}
-		}
-	}
-	t.Errorf("%s: a declared refusal without a literal code", fset.Position(lit.Pos()))
-	return ""
 }

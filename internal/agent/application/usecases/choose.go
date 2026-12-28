@@ -13,10 +13,8 @@ import (
 
 // The errors of a choice are the domain's, for one that isn't to be had, the store's, which
 // changed nothing, and the data plane's: the choice is stored, and in force once a retry
-// succeeds. ports.ErrNotRunning is a stopped node, whose next start uses the choice.
+// succeeds. domain.ErrNotRunning is a stopped node, whose next start uses the choice.
 
-// SetSplitTunnel's error may be rules.ErrSplitTunnelUnavailable, one the space's map can't
-// build (no chain, or no domestic list): it is kept and enforced failing closed.
 func (c *DeviceCommands) SetSplitTunnel(ctx context.Context, splitTunnel string) error {
 	return c.choose(ctx, func() (domain.Choices, error) { return domain.PickSplitTunnel(splitTunnel) }, c.layOut, "split_tunnel", splitTunnel)
 }
@@ -83,7 +81,7 @@ func (c *DeviceCommands) SetConnectOnBoot(on bool) error {
 
 // ignoreUnavailable: a split tunnel the space can't build is news only to who picks it.
 func ignoreUnavailable(err error) error {
-	if errors.Is(err, rules.ErrSplitTunnelUnavailable) {
+	if errors.Is(err, domain.ErrSplitTunnelUnavailable) {
 		return nil
 	}
 	return err
@@ -101,7 +99,7 @@ func (c *DeviceCommands) choose(ctx context.Context, pick func() (domain.Choices
 	if err := c.Member.Asked(); err != nil {
 		return err
 	}
-	done, err := c.Turns.Take(ctx, func(ctx context.Context) error {
+	done, err := c.take(ctx, func(ctx context.Context) error {
 		before := c.Settings()
 		after, err := c.store(pick, said...)
 		if err != nil {
@@ -119,7 +117,7 @@ func (c *DeviceCommands) choose(ctx context.Context, pick func() (domain.Choices
 	switch {
 	case err == nil:
 		return <-done
-	case !errors.Is(err, ports.ErrNotRunning):
+	case !errors.Is(err, domain.ErrNotRunning):
 		return err
 	}
 	// No loop is left to take a turn, and the member's choice waits for the next start.
@@ -151,7 +149,16 @@ func (c *DeviceCommands) store(pick func() (domain.Choices, error), said ...any)
 
 func (c *DeviceCommands) layOut(_ context.Context, _, after domain.Settings) error {
 	c.Plane.Use(after)
-	return c.Plane.LayOut()
+	err := c.Plane.LayOut()
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, rules.ErrSplitTunnelUnavailable):
+		return domain.ErrSplitTunnelUnavailable
+	case errors.Is(err, ports.ErrSplitTunnelIncomplete):
+		return fmt.Errorf("%w: %w", domain.ErrSplitTunnelIncomplete, err)
+	}
+	return fmt.Errorf("%w: %w", domain.ErrSplitTunnelNotEnforced, err)
 }
 
 // changeMode leaves the kill switch as meant for the new mode after a start that fails.

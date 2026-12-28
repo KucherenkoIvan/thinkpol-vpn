@@ -32,11 +32,8 @@ type mapWatcher struct {
 	newest *netmap.Map
 }
 
-var (
-	ErrMapRefused = domain.ErrMapRefused
-	// errForeignMap is a map the space didn't sign, or no map.
-	errForeignMap = fmt.Errorf("%w: not a map of this space", ErrMapRefused)
-)
+// errForeignMap is a map the space didn't sign, or no map.
+var errForeignMap = fmt.Errorf("%w: not a map of this space", domain.ErrMapRefused)
 
 // take replaces the file with a map a peer or a local caller handed over, for run
 // to find as one copied there. It trusts nobody's word for what the envelope is: a
@@ -51,12 +48,12 @@ func (w *mapWatcher) take(envelope []byte) (*netmap.Map, error) {
 	}
 	m, _, err := domain.NextMap(newest, envelope, w.keys.Map, w.keys.ID)
 	switch {
-	case errors.Is(err, netmap.ErrNotNewer):
+	case errors.Is(err, domain.ErrMapNotNewer):
 		return nil, err
 	case m == nil:
 		return nil, fmt.Errorf("%w: %w", errForeignMap, err)
 	case err != nil:
-		return nil, fmt.Errorf("%w: %w", ErrMapRefused, err)
+		return nil, fmt.Errorf("%w: %w", domain.ErrMapRefused, err)
 	}
 	if err := w.file.Write(envelope); err != nil {
 		return nil, err

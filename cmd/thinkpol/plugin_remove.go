@@ -28,7 +28,7 @@ func init() {
 func runPluginRemove(ctx context.Context, e env, args []string) error {
 	cmd := newAPICommand("plugin remove")
 	st, err := pluginStatus(ctx, cmd, e, args, func(fs *flag.FlagSet) bool { return fs.NArg() == 1 })
-	if err != nil && !errors.Is(err, localapi.ErrServiceDown) {
+	if err != nil && localapi.RefusalIn(err).Code != localapi.ServiceDown {
 		return err
 	}
 	name := cmd.Arg(0)

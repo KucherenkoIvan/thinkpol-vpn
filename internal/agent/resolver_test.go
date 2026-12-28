@@ -19,6 +19,7 @@ import (
 
 	mdns "github.com/miekg/dns"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
@@ -174,12 +175,9 @@ func TestUnprotectedDNSIsReportedAndRetried(t *testing.T) {
 			tuning: func(t *tuning) { t.dnsPort = 5353 },
 		})
 		err := b.node.Connect(context.Background())
-		if !errors.Is(err, ErrDNSUnprotected) {
-			t.Fatalf("Connect: %v, want ErrDNSUnprotected", err)
-		}
 		pointing := []string{"pointing the system's DNS at the node failed"}
-		if got := dns.Causes(err); !slices.Equal(got, pointing) {
-			t.Errorf("Connect's causes %q, want %q", got, pointing)
+		if u := new(domain.DNSUnprotectedError); !errors.As(err, &u) || !slices.Equal(u.Causes, pointing) {
+			t.Fatalf("Connect: %v for %q, want DNS unprotected for %q", err, u.Causes, pointing)
 		}
 		st := b.tunnel(t, ConnectionRunning)
 		if !st.Names.Unprotected || !slices.Contains(st.Health().Problems, ProblemDNSUnprotected) {
@@ -234,12 +232,9 @@ func TestAFailedSetsTypedNilSystemIsNeverCalled(t *testing.T) {
 			tuning: func(t *tuning) { t.dnsPort = 5353 },
 		})
 		err := b.node.Connect(context.Background())
-		if !errors.Is(err, ErrDNSUnprotected) {
-			t.Fatalf("Connect: %v, want ErrDNSUnprotected", err)
-		}
 		pointing := []string{"pointing the system's DNS at the node failed"}
-		if got := dns.Causes(err); !slices.Equal(got, pointing) {
-			t.Errorf("Connect's causes %q, want %q", got, pointing)
+		if u := new(domain.DNSUnprotectedError); !errors.As(err, &u) || !slices.Equal(u.Causes, pointing) {
+			t.Fatalf("Connect: %v for %q, want DNS unprotected for %q", err, u.Causes, pointing)
 		}
 		st := b.tunnel(t, ConnectionRunning)
 		if !st.Names.Unprotected || !slices.Equal(st.Names.Causes, pointing) {
@@ -347,7 +342,7 @@ func TestAnUntaggedProblemIsUnprotected(t *testing.T) {
 		sys.mu.Lock()
 		sys.problem = errors.New("the store is unreadable")
 		sys.mu.Unlock()
-		if err := b.node.Connect(context.Background()); !errors.Is(err, ErrDNSUnprotected) {
+		if err := b.node.Connect(context.Background()); !errors.As(err, new(*domain.DNSUnprotectedError)) {
 			t.Errorf("Connect with an untagged problem: %v", err)
 		}
 		if st := b.node.Status(); !st.Names.Unprotected || st.Names.UpstreamsStale || !slices.Contains(st.Health().Problems, ProblemDNSUnprotected) {

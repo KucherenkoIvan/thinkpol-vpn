@@ -111,7 +111,7 @@ func TestAFailedConnectIsRecordedDown(t *testing.T) {
 		}})
 		b.tunnel(t, ConnectionStopped)
 		b.failTUN <- struct{}{}
-		var se *StartError
+		var se *domain.StartFailedError
 		if err := b.node.Connect(context.Background()); !errors.As(err, &se) {
 			t.Fatalf("got %v, want a StartError", err)
 		}

@@ -362,7 +362,7 @@ func TestAMachineJoinsByALink(t *testing.T) {
 		if connect, ok, _ := m.record.Load(); !ok || !connect {
 			t.Error("a machine that has just joined starts disconnected")
 		}
-		if err := n.StopJoin(); !errors.Is(err, ErrAlreadyInSpace) {
+		if err := n.StopJoin(); !errors.Is(err, domain.ErrAlreadyInSpace) {
 			t.Errorf("a member's join: %v", err)
 		}
 		// Whoever closed the window and asks again reads how it ended.
@@ -772,7 +772,7 @@ func TestALinkOverATransportTheConfigDoesntList(t *testing.T) {
 			config string
 			want   error
 		}{
-			"not listed": {`{"mode": "lan", "transports": {"reality": {}}}`, ErrConfigDiffers},
+			"not listed": {`{"mode": "lan", "transports": {"reality": {}}}`, domain.ErrConfigDiffers},
 			"listed":     {`{"mode": "lan", "transports": {"udp": {}}}`, nil},
 			"no config":  {"", nil},
 		} {

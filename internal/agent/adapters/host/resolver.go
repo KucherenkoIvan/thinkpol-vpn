@@ -119,14 +119,6 @@ func (n *Network) Names() func() ports.Names {
 	}
 }
 
-// Unprotected is ports.DataPlane's.
-func (n *Network) Unprotected() error {
-	if err := n.guard.problem(); dns.Unprotected(err) {
-		return fmt.Errorf("%w: %w", ports.ErrDNSUnprotected, err)
-	}
-	return nil
-}
-
 // dnsGuard is a device's OS resolver configuration while it should resolve through
 // the node, and why it may not. The status reads it from any goroutine.
 type dnsGuard struct {

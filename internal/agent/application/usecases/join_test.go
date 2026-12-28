@@ -150,7 +150,7 @@ func TestOnceJoinedThereIsNoTurningBack(t *testing.T) {
 		if err := n.StopJoin(); !errors.Is(err, domain.ErrAlreadyInSpace) {
 			t.Errorf("stopped: %v", err)
 		}
-		if err := n.Quit(t.Context()); !errors.Is(err, ports.ErrNotRunning) {
+		if err := n.Quit(t.Context()); !errors.Is(err, domain.ErrNotRunning) {
 			t.Errorf("quit: %v", err)
 		}
 	})

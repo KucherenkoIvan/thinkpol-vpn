@@ -407,16 +407,6 @@ func TestTheStatusNamesWhatTheConfigDoesNotAllow(t *testing.T) {
 	}
 }
 
-// The Connect refusal's causes leave the service sanitized, as the
-// status's do: a service name may hold anything.
-func TestTheDNSRefusalsCausesAreSanitized(t *testing.T) {
-	got := dnsUnprotected([]string{`DNS set by hand on "Wi-Fi"`, "DNS set by hand on \"Evil\x1b[2J\""})
-	want := ErrDNSUnprotected.withDetail(`DNS set by hand on "Wi-Fi"; DNS set by hand on "Evil\x1b[2J"`)
-	if got != want {
-		t.Errorf("refusal %q, want %q", got.Code(), want.Code())
-	}
-}
-
 // A dialed neighbor's redials, each link's health as its
 // transport last reported it and its transport's diagnostics reach the
 // status; a link never asked has no health, one with no

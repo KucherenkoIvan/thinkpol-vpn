@@ -278,13 +278,13 @@ var addressActions = map[netmap.Action]localapiv1.AddressAction{
 
 func addressRules(in []*localapiv1.AddressRule) ([]netmap.Rule, error) {
 	if len(in) > rules.MaxLocalRules {
-		return nil, ErrBadAddressRule
+		return nil, &Refusal{Code: BadAddressRule}
 	}
 	var out []netmap.Rule
 	for _, r := range in {
 		p, err := parsePrefix(r.GetPrefix())
 		if err != nil {
-			return nil, ErrBadAddressRule
+			return nil, &Refusal{Code: BadAddressRule}
 		}
 		rule := netmap.Rule{Match: netmap.Match{Kind: netmap.MatchCIDR, Prefix: p}}
 		for a, v := range addressActions {
@@ -293,7 +293,7 @@ func addressRules(in []*localapiv1.AddressRule) ([]netmap.Rule, error) {
 			}
 		}
 		if rule.Action == (netmap.Action{}) {
-			return nil, ErrBadAddressRule
+			return nil, &Refusal{Code: BadAddressRule}
 		}
 		out = append(out, rule)
 	}

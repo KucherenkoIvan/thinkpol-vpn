@@ -19,11 +19,8 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
-var (
-	// ErrJoined ends a Newcomer's adapter: the machine is in a space now.
-	ErrJoined  = errors.New("agent: joined a space")
-	ErrNoSpace = errors.New("agent: this machine is in no space")
-)
+// ErrJoined ends a Newcomer's adapter: the machine is in a space now.
+var ErrJoined = errors.New("agent: joined a space")
 
 // outsideSpace goes by the files. With -no-config, or no local API to get a link by, the
 // node must have its space.
@@ -168,22 +165,22 @@ func (n *Newcomer) Diagnose(ctx context.Context, withHostParts bool) Diagnostics
 	return d
 }
 
-func (*Newcomer) Connect(context.Context) error                { return ErrNoSpace }
-func (*Newcomer) Disconnect(context.Context) error             { return ErrNoSpace }
-func (*Newcomer) SetSplitTunnel(context.Context, string) error { return ErrNoSpace }
-func (*Newcomer) SetExit(context.Context, string) error        { return ErrNoSpace }
+func (*Newcomer) Connect(context.Context) error                { return domain.ErrNoSpace }
+func (*Newcomer) Disconnect(context.Context) error             { return domain.ErrNoSpace }
+func (*Newcomer) SetSplitTunnel(context.Context, string) error { return domain.ErrNoSpace }
+func (*Newcomer) SetExit(context.Context, string) error        { return domain.ErrNoSpace }
 func (*Newcomer) SetTransports(context.Context, netmap.NodeID, TransportChoice) error {
-	return ErrNoSpace
+	return domain.ErrNoSpace
 }
-func (*Newcomer) SetConnectOnBoot(bool) error                          { return ErrNoSpace }
-func (*Newcomer) SetKillSwitch(context.Context, bool) error            { return ErrNoSpace }
-func (*Newcomer) SetAllowLocalNetwork(context.Context, bool) error     { return ErrNoSpace }
-func (*Newcomer) SetMode(context.Context, domain.Mode) error           { return ErrNoSpace }
-func (*Newcomer) SetAddressRules(context.Context, []netmap.Rule) error { return ErrNoSpace }
-func (*Newcomer) HandInMap([]byte) (uint64, error)                     { return 0, ErrNoSpace }
+func (*Newcomer) SetConnectOnBoot(bool) error                          { return domain.ErrNoSpace }
+func (*Newcomer) SetKillSwitch(context.Context, bool) error            { return domain.ErrNoSpace }
+func (*Newcomer) SetAllowLocalNetwork(context.Context, bool) error     { return domain.ErrNoSpace }
+func (*Newcomer) SetMode(context.Context, domain.Mode) error           { return domain.ErrNoSpace }
+func (*Newcomer) SetAddressRules(context.Context, []netmap.Rule) error { return domain.ErrNoSpace }
+func (*Newcomer) HandInMap([]byte) (uint64, error)                     { return 0, domain.ErrNoSpace }
 
 func (*Newcomer) WatchServers(context.Context, []netmap.NodeID, func(netmap.NodeID, blobs.ServerNews) error) error {
-	return ErrNoSpace
+	return domain.ErrNoSpace
 }
 
 // A node is in its space.
@@ -201,5 +198,5 @@ func (n *Node) StopJoin() error {
 	if n.closedOff() {
 		return domain.ErrClosedOff
 	}
-	return ErrAlreadyInSpace
+	return domain.ErrAlreadyInSpace
 }

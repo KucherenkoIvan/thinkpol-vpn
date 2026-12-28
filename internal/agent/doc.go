@@ -176,7 +176,7 @@
 // `thinkpol kill-switch off` in that state clear none of it: the
 // disconnect reports success (the connection down, as asked, the host
 // left alone); a kill switch toggle is stored and refused as not applied
-// ([KillSwitchNotEnforcedError], `not_applied`).
+// ([domain.KillSwitchNotEnforcedError], `not_applied`).
 //
 // The host of a node that runs closed off is its own, so what a run without an
 // isolation left there is cleared at start, mismatch or not.
@@ -242,9 +242,9 @@
 // ([dataplane.RuleStatus.SplitTunnel]). When laying it out fails, the engine keeps
 // it all the same, its next Apply lays it out again, and the failure is told by where it
 // left the router. Before the router took it, the router keeps the preset
-// it had ([ProblemSplitTunnelNotEnforced], [ErrSplitTunnelNotEnforced]). After (an exit
+// it had ([ProblemSplitTunnelNotEnforced], [domain.ErrSplitTunnelNotEnforced]). After (an exit
 // node's device, or the OS routing table), it enforces the new one with the rest missing:
-// enforced and incomplete ([ProblemSplitTunnelIncomplete], [ErrSplitTunnelIncomplete]; a
+// enforced and incomplete ([ProblemSplitTunnelIncomplete], [domain.ErrSplitTunnelIncomplete]; a
 // chain's exit without its device drops that chain's traffic).
 //
 // # Joining a space

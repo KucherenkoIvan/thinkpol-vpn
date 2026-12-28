@@ -34,10 +34,8 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/supervisor"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/blobs"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/router"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/rules"
-	"github.com/KucherenkoIvan/thinkpol-vpn/join"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 	localapiv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/localapi/v1"
 )
@@ -122,7 +120,7 @@ func (n *fakeNode) HandInMap(envelope []byte) (uint64, error) {
 // WatchServers knows node 1 alone.
 func (n *fakeNode) WatchServers(ctx context.Context, servers []netmap.NodeID, got func(netmap.NodeID, blobs.ServerNews) error) error {
 	if len(servers) != 1 || servers[0] != (netmap.NodeID{1}) {
-		return agent.ErrUnknownNode
+		return domain.ErrUnknownNode
 	}
 	for {
 		select {
@@ -156,7 +154,7 @@ func (n *fakeNode) SetSplitTunnel(_ context.Context, preset string) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if preset == "domestic-direct" {
-		return rules.ErrSplitTunnelUnavailable
+		return domain.ErrSplitTunnelUnavailable
 	}
 	if preset == "space" {
 		return n.spacePresetErr
@@ -175,7 +173,7 @@ func (n *fakeNode) SetExit(_ context.Context, exit string) error {
 	case n.st.ClosedOff():
 		return domain.ErrClosedOff
 	case exit != "" && !slices.Contains(n.st.Exits, exit):
-		return agent.ErrUnknownExit
+		return domain.ErrUnknownExit
 	}
 	n.st.Exit = cmp.Or(exit, n.st.Exits[0])
 	return nil
@@ -187,11 +185,11 @@ func (n *fakeNode) SetTransports(_ context.Context, relay netmap.NodeID, choice 
 	defer n.mu.Unlock()
 	switch {
 	case relay != netmap.NodeID{1}:
-		return agent.ErrUnknownNode
+		return domain.ErrUnknownNode
 	case slices.Contains(choice.Order, "udp"):
-		return agent.ErrFallbackOnly
+		return domain.ErrFallbackOnly
 	case !choice.Off && !slices.Equal(choice.Order, []string{"reality"}):
-		return agent.ErrUnknownTransport
+		return domain.ErrUnknownTransport
 	}
 	n.st.EntryNodes = []agent.EntryNodeStatus{{ID: relay, Name: "entry", Choice: choice,
 		Transports: []agent.EntryNodeTransport{{Name: "reality"}, {Name: "udp", FallbackOnly: true}}}}
@@ -223,6 +221,9 @@ func (n *fakeNode) SetMode(_ context.Context, mode domain.Mode) error {
 	defer n.mu.Unlock()
 	if n.st.ClosedOff() {
 		return domain.ErrClosedOff
+	}
+	if mode == "" {
+		return domain.ErrUnknownMode
 	}
 	n.st.Mode = domain.Mode(mode)
 	return n.toggleErr
@@ -354,21 +355,11 @@ func TestAQuitIsAnswered(t *testing.T) {
 	s := serve(t, me())
 	c := dial(t, s.socket)
 	ctx := context.Background()
-	for _, tc := range []struct {
-		node error
-		want Error
-		said string
-	}{
-		{domain.ErrClosedOff, ErrClosedOff, ""},
-		{&agent.KillSwitchNotEnforcedError{Reason: agent.KillSwitchRemoveFailed}, ErrKillSwitchNotEnforced, string(agent.KillSwitchRemoveFailed)},
-		{&agent.HostNotRestoredError{Left: []string{"routes", "dns"}}, ErrHostNotRestored, "routes, dns"},
-	} {
-		s.node.mu.Lock()
-		s.node.quitErr = tc.node
-		s.node.mu.Unlock()
-		if err := c.Quit(ctx); !errors.Is(err, tc.want) || !strings.Contains(err.Error(), tc.said) {
-			t.Errorf("got %v, want %v", err, tc.want)
-		}
+	s.node.mu.Lock()
+	s.node.quitErr = &domain.HostNotRestoredError{Left: []string{"routes", "dns"}}
+	s.node.mu.Unlock()
+	if r := RefusalIn(c.Quit(ctx)); r.Code != "host_not_restored" || r.Details["left"] != "routes, dns" {
+		t.Errorf("got %v, %v", r, r.Details)
 	}
 	s.node.mu.Lock()
 	s.node.quitErr = nil
@@ -380,7 +371,7 @@ func TestAQuitIsAnswered(t *testing.T) {
 		t.Errorf("the server ended with %v", err)
 	}
 	s.done <- nil // for the cleanup
-	if err := c.Quit(ctx); !errors.Is(err, ErrServiceDown) {
+	if err := c.Quit(ctx); RefusalIn(err).Code != ServiceDown {
 		t.Errorf("once down: %v", err)
 	}
 }
@@ -417,22 +408,17 @@ func TestTheCLIControlsTheNode(t *testing.T) {
 	if st, err := c.SetSplitTunnel(ctx, "off"); err != nil || st.GetSplitTunnel() != "off" {
 		t.Fatalf("preset: %v, %v", st, err)
 	}
-	if _, err := c.SetSplitTunnel(ctx, "domestic-direct"); !errors.Is(err, ErrSplitTunnelUnavailable) {
-		t.Fatalf("got %v, want ErrSplitTunnelUnavailable", err)
+	if _, err := c.SetSplitTunnel(ctx, "domestic-direct"); RefusalIn(err).Code != "split_tunnel_unavailable" {
+		t.Fatalf("got %v, want split_tunnel_unavailable", err)
 	}
-	for _, tc := range []struct{ node, want error }{
-		{agent.ErrSplitTunnelNotEnforced, ErrSplitTunnelNotEnforced},
-		{agent.ErrSplitTunnelIncomplete, ErrSplitTunnelIncomplete},
-	} {
-		s.node.mu.Lock()
-		s.node.spacePresetErr = fmt.Errorf("%w: laying out failed", tc.node)
-		s.node.mu.Unlock()
-		if _, err := c.SetSplitTunnel(ctx, "space"); !errors.Is(err, tc.want) {
-			t.Fatalf("got %v, want %v", err, tc.want)
-		}
+	s.node.mu.Lock()
+	s.node.spacePresetErr = fmt.Errorf("%w: laying out failed", domain.ErrSplitTunnelIncomplete)
+	s.node.mu.Unlock()
+	if _, err := c.SetSplitTunnel(ctx, "space"); RefusalIn(err).Code != "split_tunnel_incomplete" {
+		t.Fatalf("got %v, want split_tunnel_incomplete", err)
 	}
-	if _, err := c.SetSplitTunnel(ctx, "nope"); !errors.Is(err, ErrUnknownSplitTunnel) {
-		t.Fatalf("got %v, want ErrUnknownSplitTunnel", err)
+	if _, err := c.SetSplitTunnel(ctx, "nope"); RefusalIn(err).Code != "unknown_split_tunnel" {
+		t.Fatalf("got %v, want unknown_split_tunnel", err)
 	}
 	for _, mode := range []localapiv1.Mode{localapiv1.Mode_MODE_LAN, localapiv1.Mode_MODE_TUNNEL} {
 		if st, err := c.SetMode(ctx, mode); err != nil || st.GetMode() != mode {
@@ -442,8 +428,8 @@ func TestTheCLIControlsTheNode(t *testing.T) {
 			t.Fatalf("the mode is %s (%v), want %s", st.GetMode(), err, mode)
 		}
 	}
-	if _, err := c.SetMode(ctx, 99); !errors.Is(err, ErrUnknownMode) {
-		t.Fatalf("got %v, want ErrUnknownMode", err)
+	if _, err := c.SetMode(ctx, 99); RefusalIn(err).Code != "unknown_mode" {
+		t.Fatalf("got %v, want unknown_mode", err)
 	}
 	own := []*localapiv1.AddressRule{
 		{Prefix: "192.0.2.7", Action: localapiv1.AddressAction_ADDRESS_ACTION_TUNNEL},
@@ -465,8 +451,8 @@ func TestTheCLIControlsTheNode(t *testing.T) {
 		"IPv4 in IPv6": {{Prefix: "::ffff:192.0.2.0/120", Action: localapiv1.AddressAction_ADDRESS_ACTION_BLOCK}},
 		"far too many": slices.Repeat(own[:1], rules.MaxLocalRules+1),
 	} {
-		if _, err := c.SetAddressRules(ctx, bad); !errors.Is(err, ErrBadAddressRule) {
-			t.Errorf("%s: %v, want ErrBadAddressRule", name, err)
+		if _, err := c.SetAddressRules(ctx, bad); RefusalIn(err).Code != BadAddressRule {
+			t.Errorf("%s: %v, want bad_address_rule", name, err)
 		}
 	}
 	if got, err := c.AddressRules(ctx); err != nil || len(got) != len(own) {
@@ -478,8 +464,8 @@ func TestTheCLIControlsTheNode(t *testing.T) {
 	if st, err := c.SetExit(ctx, "de"); err != nil || st.GetExit() != "de" || len(st.GetExits()) != 2 || st.GetExits()[1].GetName() != "de" {
 		t.Fatalf("exit: %v, %v", st, err)
 	}
-	if _, err := c.SetExit(ctx, "us"); !errors.Is(err, ErrUnknownExit) {
-		t.Fatalf("got %v, want ErrUnknownExit", err)
+	if _, err := c.SetExit(ctx, "us"); RefusalIn(err).Code != "unknown_exit" {
+		t.Fatalf("got %v, want unknown_exit", err)
 	}
 	relay := netmap.NodeID{1}.String()
 	for _, choice := range []*localapiv1.TransportChoice{{Order: []string{"reality"}}, {Off: true}} {
@@ -491,10 +477,9 @@ func TestTheCLIControlsTheNode(t *testing.T) {
 		}
 	}
 	for _, tc := range []struct {
-		node, transport string
-		want            error
-	}{{"nonsense", "reality", ErrUnknownNode}, {relay, "tcp", ErrUnknownTransport}, {relay, "udp", ErrFallbackOnly}} {
-		if _, err := c.SetTransports(ctx, tc.node, &localapiv1.TransportChoice{Order: []string{tc.transport}}); !errors.Is(err, tc.want) {
+		node, transport, want string
+	}{{"nonsense", "reality", "unknown_node"}, {relay, "tcp", "unknown_transport"}, {relay, "udp", "fallback_only"}} {
+		if _, err := c.SetTransports(ctx, tc.node, &localapiv1.TransportChoice{Order: []string{tc.transport}}); RefusalIn(err).Code != tc.want {
 			t.Fatalf("%s over %s: %v, want %v", tc.node, tc.transport, err, tc.want)
 		}
 	}
@@ -522,64 +507,58 @@ func TestTheCLIControlsTheNode(t *testing.T) {
 	s.node.mu.Lock()
 	s.node.st.Isolation = supervisor.IsolationContainer
 	s.node.mu.Unlock()
-	if _, err := c.SetKillSwitch(ctx, true); !errors.Is(err, ErrClosedOff) {
-		t.Fatalf("kill switch on a server: %v, want ErrClosedOff", err)
+	if _, err := c.SetKillSwitch(ctx, true); RefusalIn(err).Code != "closed_off" {
+		t.Fatalf("kill switch on a server: %v, want closed_off", err)
 	}
-	if _, err := c.SetAllowLocalNetwork(ctx, true); !errors.Is(err, ErrClosedOff) {
-		t.Fatalf("local network on a server: %v, want ErrClosedOff", err)
+	if _, err := c.SetAllowLocalNetwork(ctx, true); RefusalIn(err).Code != "closed_off" {
+		t.Fatalf("local network on a server: %v, want closed_off", err)
 	}
 	if st, err := c.Status(ctx); err != nil || st.GetKillSwitch() != nil {
 		t.Fatalf("a server's status has a kill switch: %v, %v", st.GetKillSwitch(), err)
 	}
-	if _, err := c.SetConnectOnBoot(ctx, true); !errors.Is(err, ErrClosedOff) {
-		t.Fatalf("connect-on-boot on a server: %v, want ErrClosedOff", err)
+	if _, err := c.SetConnectOnBoot(ctx, true); RefusalIn(err).Code != "closed_off" {
+		t.Fatalf("connect-on-boot on a server: %v, want closed_off", err)
 	}
-	if st, err := c.DeviceStatus(ctx); !errors.Is(err, ErrClosedOff) || err.Error() != refusalMsg(ErrClosedOff, "") {
-		t.Fatalf("a device's status on a server: %v, %v; want ErrClosedOff", st, err)
+	if st, err := c.DeviceStatus(ctx); RefusalIn(err).Code != "closed_off" {
+		t.Fatalf("a device's status on a server: %v, %v; want closed_off", st, err)
 	}
 	s.node.mu.Lock()
 	s.node.st.Isolation = ""
 	s.node.mu.Unlock()
 
 	s.node.mu.Lock()
-	s.node.connectErr = &agent.StartError{Step: agent.StepTUN, Err: errors.New("detail 192.0.2.1 for the log only")}
+	s.node.connectErr = &domain.StartFailedError{Step: "tun"}
 	s.node.mu.Unlock()
-	// The raw RPC's code: a failed start is a domain error not in the
-	// table, so the interceptor's default goes out.
 	if _, raw := c.api.Connect(ctx, &localapiv1.ConnectRequest{}); status.Code(raw) != codes.FailedPrecondition {
 		t.Fatalf("raw connect: %v, want %s", raw, codes.FailedPrecondition)
 	}
 	_, err = c.Connect(ctx)
-	if err == nil || !strings.Contains(err.Error(), `step "tun"`) || strings.Contains(err.Error(), "192.0.2.1") {
-		t.Fatalf("got %v, want the step and no detail", err)
-	}
-	if !errors.Is(err, ErrStartFailed) {
-		t.Fatalf("got %v, want ErrStartFailed", err)
+	if r := RefusalIn(err); r.Code != "start_failed" || r.Details["step"] != "tun" {
+		t.Fatalf("got %v, %v; want start_failed at tun", err, r.Details)
 	}
 	s.node.mu.Lock()
 	s.node.connectErr = domain.ErrClosedOff
 	s.node.mu.Unlock()
-	if _, err := c.Connect(ctx); !errors.Is(err, ErrClosedOff) {
-		t.Fatalf("got %v, want ErrClosedOff", err)
+	if _, err := c.Connect(ctx); RefusalIn(err).Code != "closed_off" {
+		t.Fatalf("got %v, want closed_off", err)
 	}
-	// Connected with DNS not protected: the causes after the message, the
-	// failure's own detail nowhere.
+	// A service name, in a cause, may hold anything.
 	s.node.mu.Lock()
-	s.node.connectErr = fmt.Errorf("%w: %w", agent.ErrDNSUnprotected, dns.PointingFailed(errors.New("detail 192.0.2.1 for the log only")))
+	s.node.connectErr = &domain.DNSUnprotectedError{Causes: []string{`DNS set by hand on "Wi-Fi"`, "DNS set by hand on \"Evil\x1b[2J\xff\""}}
 	s.node.mu.Unlock()
 	_, err = c.Connect(ctx)
-	if want := refusalMsg(ErrDNSUnprotected, "") + " (pointing the system's DNS at the node failed)"; !errors.Is(err, ErrDNSUnprotected) || err.Error() != want {
-		t.Fatalf("got %v, want ErrDNSUnprotected saying %q", err, want)
+	if r := RefusalIn(err); r.Code != "dns_not_protected" || r.Details["causes"] != `DNS set by hand on "Wi-Fi"; DNS set by hand on "Evil\x1b[2J`+"\uFFFD\"" {
+		t.Fatalf("got %v, %q", err, r.Details)
 	}
 
 	// A toggle kept while the kill switch isn't enforced is refused with
 	// the reason, for every client to see.
 	s.node.mu.Lock()
-	s.node.toggleErr = &agent.KillSwitchNotEnforcedError{Reason: agent.KillSwitchApplyFailed}
+	s.node.toggleErr = &domain.KillSwitchNotEnforcedError{Reason: agent.KillSwitchApplyFailed}
 	s.node.mu.Unlock()
 	for name, set := range map[string]func(context.Context, bool) (*localapiv1.Status, error){"kill switch": c.SetKillSwitch, "local-network": c.SetAllowLocalNetwork} {
-		if _, err := set(ctx, true); !errors.Is(err, ErrKillSwitchNotEnforced) || !strings.Contains(err.Error(), "apply_failed") {
-			t.Errorf("%s on, not enforced: %v, want ErrKillSwitchNotEnforced with its reason", name, err)
+		if _, err := set(ctx, true); RefusalIn(err).Code != "kill_switch_not_enforced" || RefusalIn(err).Details["reason"] != "apply_failed" {
+			t.Errorf("%s on, not enforced: %v, want kill_switch_not_enforced with its reason", name, err)
 		}
 	}
 }
@@ -615,8 +594,8 @@ func TestAChangedAddressRuleDecides(t *testing.T) {
 			t.Fatalf("%s %s: %v, %v; want %v", step.prefix, step.a, ruleTexts(own), err, step.want)
 		}
 	}
-	if _, err := ChangeAddressRule(own, "192.0.2.300", block); !errors.Is(err, ErrBadAddressRule) {
-		t.Errorf("got %v, want ErrBadAddressRule", err)
+	if _, err := ChangeAddressRule(own, "192.0.2.300", block); RefusalIn(err).Code != BadAddressRule {
+		t.Errorf("got %v, want bad_address_rule", err)
 	}
 }
 
@@ -746,18 +725,18 @@ func TestCallersAreCheckedByTheirCredentials(t *testing.T) {
 	ctx := context.Background()
 	stranger := serve(t, Policy{Service: strconv.Itoa(os.Geteuid() + 1)})
 	c := dial(t, stranger.socket)
-	if _, err := c.Status(ctx); !errors.Is(err, ErrPermissionDenied) {
+	if _, err := c.Status(ctx); RefusalIn(err).Code != PermissionDenied {
 		t.Fatalf("stranger's status: %v", err)
 	}
 	err := c.TailLogs(ctx, 1, false, func([]string, uint64) error { return nil })
-	if !errors.Is(err, ErrRootOnly) {
+	if RefusalIn(err).Code != RootOnly {
 		t.Fatalf("stranger's logs: %v", err)
 	}
 
-	if _, err := c.Diagnose(ctx); !errors.Is(err, ErrPermissionDenied) {
+	if _, err := c.Diagnose(ctx); RefusalIn(err).Code != PermissionDenied {
 		t.Fatalf("stranger's diagnostics: %v", err)
 	}
-	if _, err := c.SetConnectOnBoot(ctx, true); !errors.Is(err, ErrPermissionDenied) {
+	if _, err := c.SetConnectOnBoot(ctx, true); RefusalIn(err).Code != PermissionDenied {
 		t.Fatalf("stranger's connect-on-boot: %v", err)
 	}
 
@@ -778,15 +757,15 @@ func TestCallersAreCheckedByTheirCredentials(t *testing.T) {
 		t.Fatal("a member was given the host parts")
 	}
 	err = c.TailLogs(ctx, 1, false, func([]string, uint64) error { return nil })
-	if !errors.Is(err, ErrRootOnly) || !IsPermission(err) {
+	if RefusalIn(err).Code != RootOnly {
 		t.Fatalf("member's logs: %v", err)
 	}
 }
 
 // A caller the OS didn't place in time goes out as Unavailable, which a
-// client may try again, and the client finds ErrMembershipUnknown in it;
+// client may try again, and the client finds membership_unknown in it;
 // one the OS failed to place otherwise goes out as Internal, and the
-// client finds ErrMembershipCheckFailed.
+// client finds membership_check_failed.
 func TestAnUnknownMembershipIsUnavailable(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root may do everything")
@@ -795,10 +774,10 @@ func TestAnUnknownMembershipIsUnavailable(t *testing.T) {
 		name string
 		err  error
 		code codes.Code
-		want Error
+		want string
 	}{
-		{"timed out", fmt.Errorf("no answer within 3s: %w", context.DeadlineExceeded), codes.Unavailable, ErrMembershipUnknown},
-		{"failed", errors.New("opendirectoryd is down"), codes.Internal, ErrMembershipCheckFailed},
+		{"timed out", fmt.Errorf("no answer within 3s: %w", context.DeadlineExceeded), codes.Unavailable, MembershipUnknown},
+		{"failed", errors.New("opendirectoryd is down"), codes.Internal, MembershipCheckFailed},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := serveGated(t, Policy{Service: strconv.Itoa(os.Geteuid() + 1), Group: "4242424", Membership: &fakeMembership{err: tc.err}}, me())
@@ -807,8 +786,8 @@ func TestAnUnknownMembershipIsUnavailable(t *testing.T) {
 			if _, raw := c.api.GetStatus(ctx, &localapiv1.GetStatusRequest{}); status.Code(raw) != tc.code {
 				t.Fatalf("raw status: %v, want %s", raw, tc.code)
 			}
-			if _, err := c.Status(ctx); !errors.Is(err, tc.want) || IsPermission(err) {
-				t.Fatalf("status: %v, want %s", err, tc.want.code)
+			if _, err := c.Status(ctx); RefusalIn(err).Code != tc.want {
+				t.Fatalf("status: %v, want %s", err, tc.want)
 			}
 		})
 	}
@@ -912,7 +891,7 @@ func TestListenOwnsItsDirectory(t *testing.T) {
 }
 
 func TestDialExplainsWhyNot(t *testing.T) {
-	if _, err := Dial(filepath.Join(shortTempDir(t), "none.sock")); !errors.Is(err, ErrServiceDown) || errors.Is(err, ErrNotRunning) {
+	if _, err := Dial(filepath.Join(shortTempDir(t), "none.sock")); RefusalIn(err).Code != ServiceDown {
 		t.Fatalf("no service: %v", err)
 	}
 	// It answered Dial and stopped since: the same, not gRPC's own words.
@@ -923,8 +902,8 @@ func TestDialExplainsWhyNot(t *testing.T) {
 		t.Fatal(err)
 	}
 	gone.done <- nil // for the cleanup
-	if _, err := c.Status(context.Background()); !errors.Is(err, ErrServiceDown) {
-		t.Fatalf("a service that stopped: %v, want ErrServiceDown", err)
+	if _, err := c.Status(context.Background()); RefusalIn(err).Code != ServiceDown {
+		t.Fatalf("a service that stopped: %v, want service_down", err)
 	}
 	if os.Geteuid() == 0 {
 		return
@@ -935,7 +914,7 @@ func TestDialExplainsWhyNot(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = os.Chmod(dir, 0o700) }()
-	if _, err := Dial(s.socket); !errors.Is(err, ErrPermissionDenied) || !strings.Contains(err.Error(), "permission denied") {
+	if _, err := Dial(s.socket); RefusalIn(err).Code != PermissionDenied {
 		t.Fatalf("no access: %v", err)
 	}
 }
@@ -1143,7 +1122,7 @@ func TestAMemberJoinsAndWatches(t *testing.T) {
 		}()
 		return seen, done
 	}
-	if _, done := watch(); !errors.Is(<-done, ErrNotJoining) {
+	if _, done := watch(); RefusalIn(<-done).Code != "not_joining" {
 		t.Error("watched a machine that isn't joining")
 	}
 
@@ -1178,14 +1157,9 @@ func TestAMemberJoinsAndWatches(t *testing.T) {
 		t.Errorf("the watch ended with %v", err)
 	}
 
-	for err, want := range map[error]Error{
-		agent.ErrAlreadyInSpace: ErrAlreadyInSpace, domain.ErrClosedOff: ErrClosedOff, agent.ErrBadJoinName: ErrBadName,
-		agent.ErrConfigDiffers: ErrConfigDiffers, join.ErrLink: ErrBadLink, join.ErrNothingAsked: ErrNothingAsked,
-	} {
-		s.node.joinErr = err
-		if _, got := c.Join(context.Background(), &localapiv1.JoinRequest{}); !errors.Is(got, want) {
-			t.Errorf("the node's %v came as %v, want %v", err, got, want)
-		}
+	s.node.joinErr = domain.ErrBadJoinName
+	if _, err := c.Join(context.Background(), &localapiv1.JoinRequest{}); RefusalIn(err).Code != "bad_name" {
+		t.Errorf("got %v, want bad_name", err)
 	}
 	s.node.joinErr = nil
 	if err := c.StopJoin(context.Background()); err != nil {

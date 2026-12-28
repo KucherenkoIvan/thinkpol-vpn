@@ -288,7 +288,7 @@ func TestAnotherDeviceIsNoRelay(t *testing.T) {
 			t.Errorf("relays %+v", got)
 		}
 		off := TransportChoice{Off: true}
-		if err := b.node.SetTransports(context.Background(), gone, off); !errors.Is(err, ErrUnknownNode) {
+		if err := b.node.SetTransports(context.Background(), gone, off); !errors.Is(err, domain.ErrUnknownNode) {
 			t.Errorf("a device turned off: %v", err)
 		}
 		if err := b.node.SetTransports(context.Background(), s.a.ID, off); err != nil {
@@ -406,7 +406,7 @@ func TestAPickedExitIsTheDevices(t *testing.T) {
 		}
 		follow(2, "nl", "de")
 		uses("nl", s.a.ID, "nl", "de")
-		if err := b.node.SetExit(ctx, "us"); !errors.Is(err, ErrUnknownExit) {
+		if err := b.node.SetExit(ctx, "us"); !errors.Is(err, domain.ErrUnknownExit) {
 			t.Errorf("a chain not offered as an exit: %v", err)
 		}
 		if err := b.node.SetExit(ctx, "de"); err != nil {
@@ -421,7 +421,7 @@ func TestAPickedExitIsTheDevices(t *testing.T) {
 		// The router keeps the exit it had: the status doesn't call the new one
 		// enforced.
 		failing.Store(true)
-		if err := b.node.SetExit(ctx, ""); !errors.Is(err, ErrSplitTunnelNotEnforced) {
+		if err := b.node.SetExit(ctx, ""); !errors.Is(err, domain.ErrSplitTunnelNotEnforced) {
 			t.Errorf("got %v, want ErrSplitTunnelNotEnforced", err)
 		}
 		if st := b.node.Status(); st.Exit != "nl" || st.RulesEnforced {

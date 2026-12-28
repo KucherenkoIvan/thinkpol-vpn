@@ -1,7 +1,6 @@
 package usecases
 
 import (
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/application/ports"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
@@ -39,7 +38,7 @@ func (c *JoinCommands) HandInFirstMap(trust netmap.Trust, envelope []byte) (vers
 	case c.joinedLocked():
 		return 0, domain.ErrAlreadyInSpace
 	case c.quit:
-		return 0, ports.ErrNotRunning
+		return 0, domain.ErrNotRunning
 	}
 	first := c.first
 	m, err := first.TakeFirstMap(trust, envelope, c.Joins.Transports())

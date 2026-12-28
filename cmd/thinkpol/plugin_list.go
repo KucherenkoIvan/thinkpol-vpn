@@ -22,7 +22,7 @@ func init() {
 
 func runPluginList(ctx context.Context, e env, args []string) error {
 	st, serviceErr := pluginStatus(ctx, newAPICommand("plugin list"), e, args, noArgs)
-	if serviceErr != nil && !errors.Is(serviceErr, localapi.ErrServiceDown) {
+	if serviceErr != nil && localapi.RefusalIn(serviceErr).Code != localapi.ServiceDown {
 		return serviceErr
 	}
 	installed, err := agent.InstalledPlugins()

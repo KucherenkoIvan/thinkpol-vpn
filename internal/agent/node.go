@@ -285,7 +285,7 @@ func (n *Node) takeWorkersMap(space netmap.SpaceID, envelope []byte) error {
 	switch {
 	case errors.Is(err, errForeignMap):
 		return err
-	case errors.Is(err, netmap.ErrNotNewer):
+	case errors.Is(err, domain.ErrMapNotNewer):
 	case err != nil:
 		n.logs.Error("a newer map from a peer wasn't saved: this node keeps its map", "err", err)
 	}

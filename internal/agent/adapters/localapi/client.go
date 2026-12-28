@@ -23,8 +23,8 @@ import (
 	localapiv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/localapi/v1"
 )
 
-// Client is a local API client. What it returns is sanitized for a terminal, and
-// its errors are explained for a person; errors.Is finds the [Refusals] in them.
+// Client is a local API client. What it returns is sanitized for a terminal, a [Refusal]
+// too, whose words are for who shows it to find.
 type Client struct {
 	conn *grpc.ClientConn
 	api  localapiv1.LocalServiceClient
@@ -175,14 +175,14 @@ func (c *Client) SetTransports(ctx context.Context, nodeID string, choice *local
 	return sanitized(resp).GetStatus(), nil
 }
 
-// DeviceStatus fails with ErrClosedOff on a node that runs closed off.
+// DeviceStatus is refused (domain.ErrClosedOff) on a node that runs closed off.
 func (c *Client) DeviceStatus(ctx context.Context) (*localapiv1.Status, error) {
 	st, err := c.Status(ctx)
 	if err != nil {
 		return nil, err
 	}
 	if st.GetIsolation() != "" {
-		return nil, &clientError{refusalMsg(ErrClosedOff, ""), ErrClosedOff}
+		return nil, &Refusal{Code: "closed_off"}
 	}
 	return st, nil
 }
@@ -219,7 +219,7 @@ func (c *Client) SetMode(ctx context.Context, mode localapiv1.Mode) (*localapiv1
 	return sanitized(resp).GetStatus(), nil
 }
 
-// AddressRules fails with ErrClosedOff on a node that runs closed off.
+// AddressRules is refused as DeviceStatus is on a node that runs closed off.
 func (c *Client) AddressRules(ctx context.Context) ([]*localapiv1.AddressRule, error) {
 	st, err := c.DeviceStatus(ctx)
 	return st.GetAddressRules(), err
@@ -238,7 +238,7 @@ func (c *Client) SetAddressRules(ctx context.Context, own []*localapiv1.AddressR
 func ChangeAddressRule(own []*localapiv1.AddressRule, prefix string, a localapiv1.AddressAction) ([]*localapiv1.AddressRule, error) {
 	p, err := parsePrefix(prefix)
 	if err != nil {
-		return nil, &clientError{refusalMsg(ErrBadAddressRule, ""), ErrBadAddressRule}
+		return nil, &Refusal{Code: BadAddressRule}
 	}
 	own = slices.DeleteFunc(slices.Clone(own), func(r *localapiv1.AddressRule) bool { return r.GetPrefix() == p.String() })
 	if a == localapiv1.AddressAction_ADDRESS_ACTION_UNSPECIFIED {
@@ -281,45 +281,32 @@ func (c *Client) streamEnd(ctx context.Context, err error) error {
 	return c.explain(err)
 }
 
-type clientError struct {
-	msg string
-	err error
-}
-
-func (e *clientError) Error() string { return e.msg }
-func (e *clientError) Unwrap() error { return e.err }
-
-const downHint = "`thinkpol start` starts it; if it doesn't stay up, " + agent.ConfigCheckHint
-
 func dialError(path string, err error) error {
+	socket := map[string]string{"socket": path}
 	switch {
 	case errors.Is(err, fs.ErrPermission):
-		return &clientError{fmt.Sprintf("%s (%s)", refusalMsg(ErrPermissionDenied, ""), path), ErrPermissionDenied}
+		return &Refusal{Code: PermissionDenied, Details: socket}
 	case errors.Is(err, fs.ErrNotExist), errors.Is(err, syscall.ECONNREFUSED):
-		return &clientError{fmt.Sprintf("%s (nothing listens at %s): %s", refusalMsg(ErrServiceDown, ""), path, downHint), ErrServiceDown}
+		return &Refusal{Code: ServiceDown, Details: socket}
 	}
 	return fmt.Errorf("connecting to the local API at %s: %w", path, err)
 }
 
 func (c *Client) explain(err error) error {
-	if err == nil {
-		return nil
-	}
-	var remote *grpckit.RemoteDomainError
-	if errors.As(err, &remote) {
-		for _, r := range refusals {
-			if detail, ok := r.err.detail(remote.Code); ok || remote.Code == r.err.code {
-				return &clientError{refusalMsg(r.err, detail), r.err}
-			}
+	if r := RefusalIn(err); r.Code != "" {
+		r.Code = agent.Sanitize(r.Code)
+		for k, v := range r.Details {
+			r.Details[k] = agent.Sanitize(v)
 		}
-		return fmt.Errorf("refused: %s", agent.Sanitize(remote.Code))
+		return r
 	}
-	if st, ok := status.FromError(err); ok {
-		if st.Code() == codes.Unavailable {
-			// It answered Dial and is gone now.
-			return &clientError{refusalMsg(ErrServiceDown, "") + ": " + downHint, ErrServiceDown}
-		}
-		return fmt.Errorf("%s: %s", st.Code(), agent.Sanitize(st.Message()))
+	st, ok := status.FromError(err)
+	switch {
+	case err == nil || !ok:
+		return err
+	case st.Code() == codes.Unavailable:
+		// It answered Dial and is gone now.
+		return &Refusal{Code: ServiceDown}
 	}
-	return err
+	return fmt.Errorf("%s: %s", st.Code(), agent.Sanitize(st.Message()))
 }

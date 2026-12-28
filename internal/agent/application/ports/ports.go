@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"net/netip"
-	"strings"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
@@ -26,7 +25,7 @@ type ConnectRecord interface {
 	Save(connect bool) error
 }
 
-// ErrNotRunning: the node has ended. What was chosen is stored for its next start.
+// ErrNotRunning: the node has ended.
 var ErrNotRunning = errors.New("agent: the node is not running")
 
 // Turns has the node do one thing at a time, on the goroutine that runs it.
@@ -44,13 +43,14 @@ type DataPlane interface {
 	// Use has it go by s from then on; Apply, LayOut or a new Start puts it in force.
 	Use(s domain.Settings)
 	// Start calls up once the tunnel runs, before the kill switch and the system's
-	// resolvers follow it. Its error leaves nothing of the data plane.
+	// resolvers follow it. Its error, a *StartError, leaves nothing of the data plane.
 	Start(ctx context.Context, up func()) error
 	// Apply puts the newest map in force, and tries again itself if that fails. picked
 	// is the entry node whose transports were just picked, if any.
 	Apply(ctx context.Context, picked netmap.NodeID)
-	// LayOut puts the rules in force. Its error may be ErrSplitTunnelNotEnforced or
-	// ErrSplitTunnelIncomplete.
+	// LayOut puts the rules in force. Its error is rules.ErrSplitTunnelUnavailable for a
+	// split tunnel in force failing closed, or ErrSplitTunnelIncomplete, or the router
+	// keeps the rules it had.
 	LayOut() error
 	// SendDirect has the local network go around the tunnel, whatever the rules say.
 	SendDirect(localNetwork []netip.Prefix)
@@ -58,21 +58,23 @@ type DataPlane interface {
 	// Entries are the addresses at which it may dial its entry nodes, on Apply's map.
 	// routed is whether the OS sends it traffic now.
 	Entries() (entries []netip.AddrPort, routed bool)
-	// Unprotected is an ErrDNSUnprotected with why, or nil.
-	Unprotected() error
+	// Names is how names resolve now.
+	Names() Names
 }
 
-var (
-	// ErrDNSUnprotected: the device is up, but its OS may resolve names outside the
-	// tunnel (Names.Unprotected).
-	ErrDNSUnprotected = errors.New("agent: connected, but the system may resolve names outside the tunnel")
-	// ErrSplitTunnelNotEnforced is a choice whose layout failed before the router took
-	// it: the router keeps the one it had until a retry lays the new one out.
-	ErrSplitTunnelNotEnforced = errors.New("agent: split tunnel stored, but not enforced yet")
-	// ErrSplitTunnelIncomplete is a choice the router enforces, the rest of whose
-	// layout (an exit node's device, the OS routing table) failed and is retried.
-	ErrSplitTunnelIncomplete = errors.New("agent: split tunnel enforced, but laying out the rest of it failed")
-)
+// StartError is a data plane that failed to start. Step is safe to show anyone; Err is the
+// detail, for the node's own log.
+type StartError struct {
+	Step string
+	Err  error
+}
+
+func (e *StartError) Error() string { return e.Err.Error() }
+func (e *StartError) Unwrap() error { return e.Err }
+
+// ErrSplitTunnelIncomplete: the router enforces the rules, but the rest of the layout
+// failed.
+var ErrSplitTunnelIncomplete = errors.New("agent: split tunnel enforced, but laying out the rest of it failed")
 
 // Names is how a connected device's OS resolves names.
 type Names struct {
@@ -116,16 +118,9 @@ type Host interface {
 	RunPrograms(ctx context.Context)
 	// Subnets are the networks it is on.
 	Subnets() []netip.Prefix
-	// Leave takes away everything of the node that is on it, or returns a
-	// *HostNotRestoredError.
-	Leave() error
-}
-
-// HostNotRestoredError has what is left on the host, by name.
-type HostNotRestoredError struct{ Left []string }
-
-func (e *HostNotRestoredError) Error() string {
-	return "agent: still on the host: " + strings.Join(e.Left, ", ")
+	// Leave takes away everything of the node that is on it. left is what it couldn't, by
+	// name.
+	Leave() (left []string)
 }
 
 // Report is what the status says of the choices and of maps. Any goroutine may call it.

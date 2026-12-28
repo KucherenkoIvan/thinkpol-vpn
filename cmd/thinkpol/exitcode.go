@@ -49,43 +49,6 @@ var exitCodes = []struct {
 	{exitNoPerm, func(err error) bool { return errors.As(err, new(inputError)) && errors.Is(err, fs.ErrPermission) }},
 }
 
-// A test fails on a localapi refusal with no row here.
-var refusalExits = map[string]int{
-	localapi.ErrPermissionDenied.Code():       exitNoPerm,
-	localapi.ErrRootOnly.Code():               exitNoPerm,
-	localapi.ErrMembershipUnknown.Code():      exitTempFail,
-	localapi.ErrMembershipCheckFailed.Code():  exitFailure,
-	localapi.ErrClosedOff.Code():              exitFailure,
-	localapi.ErrNotRunning.Code():             exitUnavailable,
-	localapi.ErrSplitTunnelUnavailable.Code(): exitFailure,
-	localapi.ErrSplitTunnelNotEnforced.Code(): exitFailure,
-	localapi.ErrSplitTunnelIncomplete.Code():  exitFailure,
-	localapi.ErrUnknownSplitTunnel.Code():     exitUsage,
-	localapi.ErrDNSUnprotected.Code():         exitFailure,
-	localapi.ErrHostNotRestored.Code():        exitFailure,
-	localapi.ErrNoSpace.Code():                exitFailure,
-	localapi.ErrAlreadyInSpace.Code():         exitFailure,
-	localapi.ErrNotJoining.Code():             exitFailure,
-	localapi.ErrBadLink.Code():                exitUsage,
-	localapi.ErrNothingAsked.Code():           exitUsage,
-	localapi.ErrBadName.Code():                exitUsage,
-	localapi.ErrConfigDiffers.Code():          exitFailure,
-	localapi.ErrServiceDown.Code():            exitUnavailable,
-	localapi.ErrServiceNotAnswering.Code():    exitUnavailable,
-	localapi.ErrServiceRestarted.Code():       exitUnavailable,
-	localapi.ErrStartFailed.Code():            exitFailure,
-	localapi.ErrKillSwitchNotEnforced.Code():  exitFailure,
-	localapi.ErrMapRefused.Code():             exitFailure,
-	localapi.ErrMapNotNewer.Code():            exitFailure,
-	localapi.ErrUnknownNode.Code():            exitUsage,
-	localapi.ErrUnknownMode.Code():            exitUsage,
-	localapi.ErrNoExit.Code():                 exitFailure,
-	localapi.ErrBadAddressRule.Code():         exitUsage,
-	localapi.ErrFallbackOnly.Code():           exitFailure,
-	localapi.ErrUnknownExit.Code():            exitUsage,
-	localapi.ErrUnknownTransport.Code():       exitUsage,
-}
-
 func exitCode(err error) int {
 	if err == nil {
 		return exitOK
@@ -95,11 +58,8 @@ func exitCode(err error) int {
 			return c.code
 		}
 	}
-	var refusal localapi.Error
-	if errors.As(err, &refusal) {
-		if code, ok := refusalExits[refusal.Code()]; ok {
-			return code
-		}
+	if r, ok := refusals[localapi.RefusalIn(err).Code]; ok {
+		return r.exit
 	}
 	return exitFailure
 }

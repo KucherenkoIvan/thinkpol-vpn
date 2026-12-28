@@ -11,6 +11,7 @@ import (
 	"testing"
 	"testing/synctest"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/engine"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/firewall"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
@@ -175,9 +176,9 @@ func TestAStartThatFailsInAChangeOfScopeIsRetried(t *testing.T) {
 			deviceOpt{node: func(n *Node) { _ = n.state.choices.Change(domain.Choices{KillSwitch: new(true)}) }})
 		b.tunnel(t, ConnectionRunning)
 		b.failTUN <- struct{}{}
-		var se *StartError
-		if err := b.node.SetMode(t.Context(), domain.ModeTunnel); !errors.As(err, &se) || se.Step != StepTUN {
-			t.Fatalf("got %v, want a StartError at %s", err, StepTUN)
+		var se *domain.StartFailedError
+		if err := b.node.SetMode(t.Context(), domain.ModeTunnel); !errors.As(err, &se) || se.Step != string(engine.StepTUN) {
+			t.Fatalf("got %v, want a start failed at %s", err, engine.StepTUN)
 		}
 		if st := b.node.Status(); st.Connection != ConnectionRetrying || st.Mode != domain.ModeTunnel || !st.KillSwitch.Active {
 			t.Errorf("after the failure: %+v", st)
@@ -243,7 +244,7 @@ func TestEverythingNeedsAWayOut(t *testing.T) {
 		s := newTestSpace(t)
 		_, reg := memoryRegistry(t)
 		n := startDevice(t, s, reg, false, deviceOpt{prepare: func(c *Config, _ *Platform) { c.Defaults.Mode = new(domain.ModeLAN) }}).node
-		if err := n.SetMode(t.Context(), domain.ModeTunnel); !errors.Is(err, ErrNoExit) {
+		if err := n.SetMode(t.Context(), domain.ModeTunnel); !errors.Is(err, domain.ErrNoExit) {
 			t.Errorf("got %v, want ErrNoExit", err)
 		}
 		if n.Settings().Mode != domain.ModeLAN {

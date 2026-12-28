@@ -19,6 +19,7 @@ import (
 	wgtun "golang.zx2c4.com/wireguard/tun"
 	"golang.zx2c4.com/wireguard/tun/tuntest"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/application/ports"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/logring"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/bubble"
@@ -680,8 +681,8 @@ func TestAFailedStartUndoesWhatItOpened(t *testing.T) {
 					return table, nil
 				}
 				ifc.failing.Store(tc.applyFails)
-				var se *StartError
-				if err := dp.run(n.ctx); !errors.As(err, &se) || se.Step != tc.step {
+				var se *ports.StartError
+				if err := dp.run(n.ctx); !errors.As(err, &se) || se.Step != string(tc.step) {
 					t.Fatalf("got %v, want a StartError at %s", err, tc.step)
 				}
 				if tunCloses.Load() != 1 || ifc.closes.Load() != 1 {

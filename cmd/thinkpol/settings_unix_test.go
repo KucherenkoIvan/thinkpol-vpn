@@ -131,7 +131,7 @@ func (n *settingNode) SetTransports(_ context.Context, relay netmap.NodeID, choi
 			return nil
 		}
 	}
-	return agent.ErrUnknownNode
+	return domain.ErrUnknownNode
 }
 
 func TestTheExitAndTheTransportsArePickedByName(t *testing.T) {

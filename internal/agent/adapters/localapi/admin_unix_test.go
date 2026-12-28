@@ -6,15 +6,17 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"testing"
 
 	"google.golang.org/protobuf/proto"
 
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/blobs"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 	localapiv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/localapi/v1"
+
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 )
 
 func TestTheAdminAppHandsInAMap(t *testing.T) {
@@ -32,13 +34,13 @@ func TestTheAdminAppHandsInAMap(t *testing.T) {
 	if !bytes.Equal(s.node.handedIn, largest) {
 		t.Errorf("the node got %d bytes", len(s.node.handedIn))
 	}
-	for _, tc := range []struct{ node, want error }{{agent.ErrMapRefused, ErrMapRefused}, {netmap.ErrNotNewer, ErrMapNotNewer}} {
-		s.node.handInErr = tc.node
+	for _, want := range []error{domain.ErrMapRefused, domain.ErrMapNotNewer} {
+		s.node.handInErr = fmt.Errorf("%w: and why", want)
 		s.node.mu.Unlock()
 		_, err := c.api.HandInMap(ctx, &localapiv1.HandInMapRequest{Map: largest[:9]})
 		s.node.mu.Lock()
-		if !errors.Is(c.explain(err), tc.want) {
-			t.Errorf("%v: got %v, want %v", tc.node, err, tc.want)
+		if RefusalIn(c.explain(err)).Code != want.Error() {
+			t.Errorf("got %v, want %v", err, want)
 		}
 	}
 }
@@ -54,7 +56,7 @@ func TestTheAdminAppWatchesServers(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := stream.Recv(); !errors.Is(c.explain(err), ErrUnknownNode) {
+		if _, err := stream.Recv(); RefusalIn(c.explain(err)).Code != "unknown_node" {
 			t.Errorf("%s: %v, want ErrUnknownNode", name, err)
 		}
 	}
@@ -99,12 +101,12 @@ func TestTheAdminAppBeginsASpaceHere(t *testing.T) {
 	if !bytes.Equal(s.node.trustFile, first.GetSpacePublic()) || !bytes.Equal(s.node.handedIn, first.GetMap()) {
 		t.Errorf("the node got %q and a map of %d bytes", s.node.trustFile, len(s.node.handedIn))
 	}
-	s.node.joinErr = agent.ErrAlreadyInSpace
+	s.node.joinErr = domain.ErrAlreadyInSpace
 	s.node.mu.Unlock()
 	_, errKeys := c.api.MakeKeys(ctx, &localapiv1.MakeKeysRequest{})
 	_, errMap := c.api.HandInFirstMap(ctx, first)
 	s.node.mu.Lock()
-	if !errors.Is(c.explain(errKeys), ErrAlreadyInSpace) || !errors.Is(c.explain(errMap), ErrAlreadyInSpace) {
+	if RefusalIn(c.explain(errKeys)).Code != "already_in_space" || RefusalIn(c.explain(errMap)).Code != "already_in_space" {
 		t.Errorf("in a space: %v, %v", errKeys, errMap)
 	}
 }

@@ -21,10 +21,8 @@ import (
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/localapi"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/application/ports"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/rules"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/trusteddir/trusteddirtest"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
@@ -145,7 +143,7 @@ func TestEveryCommandExitsBySysexits(t *testing.T) {
 	applyFailed := &agent.KillSwitchStatus{On: true, Active: true, Error: agent.KillSwitchApplyFailed}
 	removeFailed := &agent.KillSwitchStatus{Error: agent.KillSwitchRemoveFailed}
 	notEnforced := func(reason agent.KillSwitchError, st *agent.KillSwitchStatus) partial {
-		return partial{&agent.KillSwitchNotEnforcedError{Reason: reason}, "kill_switch_not_enforced", st, `kill switch: .*\(not enforced: ` + string(reason)}
+		return partial{&domain.KillSwitchNotEnforcedError{Reason: reason}, "kill_switch_not_enforced", st, `kill switch: .*\(not enforced: ` + string(reason)}
 	}
 	serverMode := partial{err: domain.ErrClosedOff, code: "closed_off"}
 
@@ -158,28 +156,28 @@ func TestEveryCommandExitsBySysexits(t *testing.T) {
 		{path: []string{"kill-switch"}},
 		{path: []string{"local-network"}},
 		{path: []string{"connect-on-boot"}},
-		{path: []string{"connect"}, partials: []partial{{err: agent.ErrDNSUnprotected, code: "dns_not_protected"}}},
+		{path: []string{"connect"}, partials: []partial{{err: &domain.DNSUnprotectedError{}, code: "dns_not_protected"}}},
 		{path: []string{"disconnect"}, partials: []partial{serverMode}},
 		{path: []string{"mode"}},
-		{path: []string{"mode"}, values: []string{"tunnel"}, partials: []partial{serverMode, {err: agent.ErrNoExit, code: "no_exit"}}},
+		{path: []string{"mode"}, values: []string{"tunnel"}, partials: []partial{serverMode, {err: domain.ErrNoExit, code: "no_exit"}}},
 		{path: []string{"address"}},
 		{path: []string{"address"}, values: []string{"192.0.2.0/24", "block"}, partials: []partial{serverMode,
-			{err: fmt.Errorf("%w: laying out failed", agent.ErrSplitTunnelNotEnforced), code: "split_tunnel_not_enforced"}}},
+			{err: fmt.Errorf("%w: laying out failed", domain.ErrSplitTunnelNotEnforced), code: "split_tunnel_not_enforced"}}},
 		{path: []string{"quit"}, partials: []partial{serverMode, notEnforced(agent.KillSwitchRemoveFailed, removeFailed),
-			{err: &agent.HostNotRestoredError{Left: []string{"dns"}}, code: "host_not_restored"}}},
+			{err: &domain.HostNotRestoredError{Left: []string{"dns"}}, code: "host_not_restored"}}},
 		{path: []string{"join"}},
-		{path: []string{"join"}, values: []string{"thinkpol://join/x"}, partials: []partial{serverMode, {err: agent.ErrAlreadyInSpace, code: "already_in_space"}, {err: agent.ErrConfigDiffers, code: "config_differs"}}},
+		{path: []string{"join"}, values: []string{"thinkpol://join/x"}, partials: []partial{serverMode, {err: domain.ErrAlreadyInSpace, code: "already_in_space"}, {err: domain.ErrConfigDiffers, code: "config_differs"}}},
 		{path: []string{"kill-switch"}, values: []string{"on"}, partials: []partial{serverMode, notEnforced(agent.KillSwitchApplyFailed, applyFailed)}},
 		{path: []string{"kill-switch"}, values: []string{"off"}, partials: []partial{notEnforced(agent.KillSwitchRemoveFailed, removeFailed)}},
 		{path: []string{"local-network"}, values: []string{"off"}, partials: []partial{serverMode, notEnforced(agent.KillSwitchApplyFailed, applyFailed)}},
 		{path: []string{"connect-on-boot"}, values: []string{"on"}, partials: []partial{serverMode}},
 		{path: []string{"exit"}},
-		{path: []string{"exit"}, values: []string{"de"}, partials: []partial{{err: fmt.Errorf("%w: laying out failed", agent.ErrSplitTunnelNotEnforced), code: "split_tunnel_not_enforced"}}},
+		{path: []string{"exit"}, values: []string{"de"}, partials: []partial{{err: fmt.Errorf("%w: laying out failed", domain.ErrSplitTunnelNotEnforced), code: "split_tunnel_not_enforced"}}},
 		{path: []string{"transport"}},
 		{path: []string{"split-tunnel"}, values: []string{"off"}, partials: []partial{
-			{err: rules.ErrSplitTunnelUnavailable, code: "split_tunnel_unavailable"},
-			{err: fmt.Errorf("%w: laying out failed", agent.ErrSplitTunnelNotEnforced), code: "split_tunnel_not_enforced"},
-			{err: fmt.Errorf("%w: laying out failed", agent.ErrSplitTunnelIncomplete), code: "split_tunnel_incomplete"},
+			{err: domain.ErrSplitTunnelUnavailable, code: "split_tunnel_unavailable"},
+			{err: fmt.Errorf("%w: laying out failed", domain.ErrSplitTunnelNotEnforced), code: "split_tunnel_not_enforced"},
+			{err: fmt.Errorf("%w: laying out failed", domain.ErrSplitTunnelIncomplete), code: "split_tunnel_incomplete"},
 		}},
 	} {
 		line := func(flags ...string) []string { return slices.Concat(c.path, flags, c.values) }
@@ -210,7 +208,7 @@ func TestEveryCommandExitsBySysexits(t *testing.T) {
 			rows = append(rows, exitRow{name: name + ": permission denied", args: line("-socket", denied), code: exitNoPerm, stderr: `\[` + refused + `\]`})
 		}
 		if len(c.partials) > 0 {
-			rows = append(rows, exitRow{name: name + ": node not running", args: line("-socket", socket(ports.ErrNotRunning, nil)), code: exitUnavailable, stderr: `\[not_running\]`})
+			rows = append(rows, exitRow{name: name + ": node not running", args: line("-socket", socket(domain.ErrNotRunning, nil)), code: exitUnavailable, stderr: `\[not_running\]`})
 		}
 		for _, p := range c.partials {
 			out := status
@@ -374,9 +372,9 @@ func (brokenWriter) Write([]byte) (int, error) { return 0, errors.New("stdout is
 // A change that ends in 1 returns the status's printing error with its
 // own: neither hides the other.
 func TestAFailedChangeKeepsTheStatusWriteError(t *testing.T) {
-	socket := serveStatus(t, &exitNode{st: connectedDevice(t).st, err: agent.ErrDNSUnprotected})
+	socket := serveStatus(t, &exitNode{st: connectedDevice(t).st, err: &domain.DNSUnprotectedError{}})
 	err := runConnect(context.Background(), env{stdin: strings.NewReader(""), stdout: brokenWriter{}, stderr: io.Discard}, []string{"-socket", socket})
-	if !errors.Is(err, localapi.ErrDNSUnprotected) || err == nil || !strings.Contains(err.Error(), "stdout is gone") {
+	if localapi.RefusalIn(err).Code != "dns_not_protected" || !strings.Contains(err.Error(), "stdout is gone") {
 		t.Fatalf("got %v; want dns_not_protected and the write's error", err)
 	}
 	if code := exitCode(err); code != exitFailure {
@@ -490,7 +488,7 @@ func TestConnectNamesWhyDNSIsNotProtected(t *testing.T) {
 	st := connectedDevice(t).st
 	st.Names.Unprotected = true
 	st.Names.Causes = []string{"pointing the system's DNS at the node failed"}
-	socket := serveStatus(t, &exitNode{st: st, err: fmt.Errorf("%w: %w", agent.ErrDNSUnprotected, dns.PointingFailed(errors.New("detail for the log only")))})
+	socket := serveStatus(t, &exitNode{st: st, err: &domain.DNSUnprotectedError{Causes: dns.Causes(dns.PointingFailed(errors.New("detail for the log only")))}})
 	code, stdout, stderr := runCLI(t, "connect", "-socket", socket)
 	if code != exitFailure {
 		t.Errorf("exit %d, want %d", code, exitFailure)

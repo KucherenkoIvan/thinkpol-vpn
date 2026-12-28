@@ -148,12 +148,11 @@ func (p Policy) allow(ctx context.Context, log *slog.Logger, method string) erro
 	}
 	c, ok := callerFrom(ctx)
 	if !ok {
-		log.Info("local API call refused: no peer credentials", "method", method, "refusal", ErrPermissionDenied.code)
-		return ErrPermissionDenied
+		log.Info("local API call refused: no peer credentials", "method", method, "refusal", PermissionDenied)
+		return &Refusal{Code: PermissionDenied}
 	}
 	if need == AccessAdmin && !p.isAdmin(c) {
-		p.logRefusal(ctx, log, ErrRootOnly, method, c, need)
-		return ErrRootOnly
+		return p.refuse(ctx, log, RootOnly, method, c, need)
 	}
 	got, err := p.access(ctx, c)
 	if got >= need {
@@ -166,28 +165,27 @@ func (p Policy) allow(ctx context.Context, log *slog.Logger, method string) erro
 		return ctx.Err()
 	}
 	if err != nil {
-		refusal := ErrMembershipCheckFailed
+		code := MembershipCheckFailed
 		if errors.Is(err, context.DeadlineExceeded) {
-			refusal = ErrMembershipUnknown
+			code = MembershipUnknown
 		}
-		p.logRefusal(ctx, log, refusal, method, c, need, "has", got.String(), "membership_err", err)
-		return refusal
+		return p.refuse(ctx, log, code, method, c, need, "has", got.String(), "membership_err", err)
 	}
-	p.logRefusal(ctx, log, ErrPermissionDenied, method, c, need, "has", got.String())
-	return ErrPermissionDenied
+	return p.refuse(ctx, log, PermissionDenied, method, c, need, "has", got.String())
 }
 
-func (p Policy) logRefusal(ctx context.Context, log *slog.Logger, refusal Error, method string, c Caller, need Access, extra ...any) {
-	attrs := []any{"method", method, "refusal", refusal.code, "uid", c.User, "needs", need.String(), "recorded_groups", len(c.Groups)}
+func (p Policy) refuse(ctx context.Context, log *slog.Logger, code, method string, c Caller, need Access, extra ...any) error {
+	attrs := []any{"method", method, "refusal", code, "uid", c.User, "needs", need.String(), "recorded_groups", len(c.Groups)}
 	if p.Group != "" {
 		attrs = append(attrs, "group", p.Group)
 	}
 	attrs = append(attrs, extra...)
 	level := slog.LevelInfo
-	if refusal == ErrMembershipUnknown || refusal == ErrMembershipCheckFailed {
+	if code == MembershipUnknown || code == MembershipCheckFailed {
 		level = slog.LevelWarn
 	}
 	log.Log(ctx, level, "local API call refused", attrs...)
+	return &Refusal{Code: code}
 }
 
 func callerFrom(ctx context.Context) (Caller, bool) {

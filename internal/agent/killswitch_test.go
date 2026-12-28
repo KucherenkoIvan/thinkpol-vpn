@@ -14,7 +14,6 @@ import (
 
 	wgtun "golang.zx2c4.com/wireguard/tun"
 
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/application/ports"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/bubble"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/firewall"
@@ -189,7 +188,7 @@ func TestTheCrashPostureFollowsAFailedStart(t *testing.T) {
 		host := &memKillSwitches{}
 		b := startDevice(t, s, reg, false, withKillSwitch(host, nil), withSplitTunnel(rules.SplitTunnelOff))
 		b.failTUN <- struct{}{}
-		if err := b.node.Connect(t.Context()); !errors.As(err, new(*StartError)) {
+		if err := b.node.Connect(t.Context()); !errors.As(err, new(*domain.StartFailedError)) {
 			t.Fatalf("got %v, want a StartError", err)
 		}
 		if st := b.node.Status(); st.Connection != ConnectionStopped || st.KillSwitch.Active || host.rules() != nil {
@@ -239,7 +238,7 @@ func TestAChangeReturnsWithTheKillSwitchItLeaves(t *testing.T) {
 	}
 	preset := func(t *testing.T, n *Node, p string) {
 		t.Helper()
-		if err := n.SetSplitTunnel(ctx, p); err != nil && !errors.Is(err, rules.ErrSplitTunnelUnavailable) {
+		if err := n.SetSplitTunnel(ctx, p); err != nil && !errors.Is(err, domain.ErrSplitTunnelUnavailable) {
 			t.Fatal(err)
 		}
 	}
@@ -259,7 +258,7 @@ func TestAChangeReturnsWithTheKillSwitchItLeaves(t *testing.T) {
 				t.Fatal(err)
 			}
 			held(t, "disconnect", host, b.node, false, "none")
-			if err := b.node.Connect(ctx); err != nil && !errors.Is(err, rules.ErrSplitTunnelUnavailable) {
+			if err := b.node.Connect(ctx); err != nil && !errors.Is(err, domain.ErrSplitTunnelUnavailable) {
 				t.Fatal(err)
 			}
 			held(t, "connect", host, b.node, true, "connected")
@@ -487,8 +486,8 @@ func TestAToggleSaysWhetherTheKillSwitchIsEnforced(t *testing.T) {
 		b.tunnel(t, ConnectionStopped)
 
 		notEnforced := func(err error, want KillSwitchError) bool {
-			var ne *KillSwitchNotEnforcedError
-			return errors.As(err, &ne) && ne.Reason == want && errors.Is(err, ErrKillSwitchNotEnforced)
+			var ne *domain.KillSwitchNotEnforcedError
+			return errors.As(err, &ne) && ne.Reason == want
 		}
 		host.failWith(errors.New("nftables says no"))
 		if err := b.node.SetKillSwitch(ctx, true); !notEnforced(err, KillSwitchApplyFailed) {
@@ -519,7 +518,7 @@ func TestAToggleSaysWhetherTheKillSwitchIsEnforced(t *testing.T) {
 			t.Fatal("the node didn't stop")
 		}
 		b.done <- nil // for the cleanup
-		if err := b.node.SetKillSwitch(ctx, true); !errors.Is(err, ports.ErrNotRunning) {
+		if err := b.node.SetKillSwitch(ctx, true); !errors.Is(err, domain.ErrNotRunning) {
 			t.Fatalf("on with the node stopped: %v, want ErrNotRunning", err)
 		}
 		if p := domain.Settle(storedChoices(t, b.node.cfg), domain.Choices{}, domain.Choices{}); !p.KillSwitch {
@@ -557,7 +556,7 @@ func TestTheKillSwitchOnAMapThatAsksADeviceToServe(t *testing.T) {
 					err := b.node.SetKillSwitch(t.Context(), on)
 					st, r := b.node.Status().KillSwitch, host.rules()
 					if tc.left {
-						var ne *KillSwitchNotEnforcedError
+						var ne *domain.KillSwitchNotEnforcedError
 						if !errors.As(err, &ne) || ne.Reason != KillSwitchNotApplied || st.On != on || st.Enforced || st.Error != KillSwitchNotApplied || r == nil || r.TUN == "" {
 							t.Fatalf("on %v: %v, status %+v, on the host %+v; want the crashed run's left", on, err, st, r)
 						}
@@ -654,7 +653,7 @@ func TestADisconnectWaitedOutThroughAFailingStartIsHonouredAtTheNextStart(t *tes
 		case <-time.After(10 * time.Second):
 			t.Fatal("the start didn't return")
 		}
-		if err := <-disconnected; !errors.Is(err, ports.ErrNotRunning) {
+		if err := <-disconnected; !errors.Is(err, domain.ErrNotRunning) {
 			t.Errorf("Disconnect: %v, want ErrNotRunning", err)
 		}
 		inPlace(t, host, "down") // the crash posture holds while the agent is down

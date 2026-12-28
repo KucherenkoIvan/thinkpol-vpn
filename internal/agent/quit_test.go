@@ -11,7 +11,6 @@ import (
 
 	wgtun "golang.zx2c4.com/wireguard/tun"
 
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/application/ports"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/bubble"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/rules"
@@ -103,7 +102,7 @@ func TestQuitLeavesTheHostAsItWas(t *testing.T) {
 				if p := domain.Settle(storedChoices(t, b.node.cfg), domain.Choices{KillSwitch: new(true)}, domain.Choices{}); p.KillSwitch {
 					t.Errorf("the next start's preferences: %v", p)
 				}
-				if err := b.node.Quit(gone); !errors.Is(err, ports.ErrNotRunning) {
+				if err := b.node.Quit(gone); !errors.Is(err, domain.ErrNotRunning) {
 					t.Errorf("a second quit: %v", err)
 				}
 			})
@@ -141,7 +140,7 @@ func quitCantLeaveTheHost(t *testing.T, split rules.SplitTunnel) {
 		b.tunnel(t, ConnectionRunning)
 
 		host.failCloseWith(errors.New("nftables says no"))
-		var stuck *KillSwitchNotEnforcedError
+		var stuck *domain.KillSwitchNotEnforcedError
 		if err := b.node.Quit(ctx); !errors.As(err, &stuck) || stuck.Reason != KillSwitchRemoveFailed {
 			t.Fatalf("with a kill switch that stays: %v", err)
 		}
@@ -152,7 +151,7 @@ func quitCantLeaveTheHost(t *testing.T, split rules.SplitTunnel) {
 
 		host.failCloseWith(nil)
 		failDNS = errors.New("resolved says no")
-		var left *HostNotRestoredError
+		var left *domain.HostNotRestoredError
 		if err := b.node.Quit(ctx); !errors.As(err, &left) || !slices.Equal(left.Left, []string{"dns"}) {
 			t.Fatalf("with a resolver configuration that stays: %v", err)
 		}
@@ -191,7 +190,7 @@ func TestAQuitDuringAStartThatFailsHoldsForTheNext(t *testing.T) {
 				return nil, errors.New("no TUN")
 			}
 		}})
-		if err := <-quit; !errors.Is(err, ports.ErrNotRunning) {
+		if err := <-quit; !errors.Is(err, domain.ErrNotRunning) {
 			t.Fatalf("the quit: %v", err)
 		}
 		if err := b.ended(t); err == nil || errors.Is(err, ErrQuit) {
@@ -226,7 +225,7 @@ func TestAToggleDuringAQuitPutsNothingBack(t *testing.T) {
 		if err := b.node.Quit(context.Background()); err != nil {
 			t.Fatal(err)
 		}
-		if err := <-toggled; !errors.Is(err, ports.ErrNotRunning) {
+		if err := <-toggled; !errors.Is(err, domain.ErrNotRunning) {
 			t.Errorf("the toggle: %v", err)
 		}
 		if host.rules() != nil {
@@ -259,7 +258,7 @@ func TestQuitWhileJoining(t *testing.T) {
 		}
 		s.publish(s.request())
 		m.reaches(JoinJoined)
-		if err := m.n.Quit(context.Background()); !errors.Is(err, ports.ErrNotRunning) {
+		if err := m.n.Quit(context.Background()); !errors.Is(err, domain.ErrNotRunning) {
 			t.Errorf("once joined: %v", err)
 		}
 		m.joined(s)
