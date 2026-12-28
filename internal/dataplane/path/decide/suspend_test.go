@@ -6,7 +6,7 @@ import (
 )
 
 func TestQuiet(t *testing.T) {
-	const traffic = int64(time.Hour)
+	const traffic = int64(time.Second)
 	for name, tc := range map[string]struct {
 		traffic int64
 		ago     time.Duration

@@ -66,14 +66,14 @@ func TestConformance(t *testing.T) {
 
 // hangsUp is a network whose listeners hang up on strangers, as a stream transport's do.
 type hangsUp struct {
-	*memory.Network
+	transport.Transport
 	dialed sync.Map // links, by their address
 }
 
 func (n *hangsUp) Dialer() transport.Dialer { return n }
 
 func (n *hangsUp) Dial(ctx context.Context, endpoint string, cfg transport.DialConfig) (transport.Link, error) {
-	l, err := n.Network.Dial(ctx, endpoint, cfg)
+	l, err := n.Transport.Dialer().Dial(ctx, endpoint, cfg)
 	if err == nil {
 		n.dialed.Store(l.LocalAddr(), l)
 	}
@@ -81,7 +81,7 @@ func (n *hangsUp) Dial(ctx context.Context, endpoint string, cfg transport.DialC
 }
 
 func (n *hangsUp) Listen(ctx context.Context, cfg transport.ListenConfig, a transport.Admission) (transport.Listener, error) {
-	return n.Network.Listen(ctx, cfg, transport.Admission{Peers: a.Peers, Camouflage: n})
+	return n.Transport.Listen(ctx, cfg, transport.Admission{Peers: a.Peers, Camouflage: n})
 }
 
 func (n *hangsUp) Datagram(_ []byte, from net.Addr) {
@@ -95,7 +95,7 @@ func (n *hangsUp) Stream(net.Conn, []byte) {}
 // TestConformanceInProcess is the suite over a plugin of this process, whose links refuse to
 // be suspended when they are told to.
 func TestConformanceInProcess(t *testing.T) {
-	network := &hangsUp{Network: memory.NewNetwork(memory.Stream)}
+	network := &hangsUp{Transport: memory.NewNetwork(memory.Stream)}
 	dialing := &programtest.Plugin{Over: network}
 	listens, dials := attached(t, &programtest.Plugin{Over: network}), attached(t, dialing)
 	var last atomic.Int64
