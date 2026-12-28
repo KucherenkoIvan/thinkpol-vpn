@@ -60,6 +60,7 @@ func TestANodeFollowsTheRecoveryKey(t *testing.T) {
 		"another key in the same epoch":        f.recovered(t, 5, 2, third),
 		"a higher version of an earlier epoch": f.recovered(t, 4, MaxVersion, third),
 		"the old key named by an older record": f.recovered(t, 4, MaxVersion, f.signing),
+		"the same key in an earlier epoch":     f.recovered(t, 4, MaxVersion, second),
 	} {
 		if _, err := now.Next(env); err == nil {
 			t.Errorf("%s was taken", name)
