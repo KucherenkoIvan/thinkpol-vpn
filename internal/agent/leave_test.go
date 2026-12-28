@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"sync"
 	"testing"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
@@ -26,21 +25,21 @@ func TestAMachineLeavesAndJoinsAnotherSpace(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		ctx, stop := context.WithCancelCause(t.Context())
-		var node sync.WaitGroup
+		ctx, stop := context.WithCancel(t.Context())
+		defer stop()
+		ended := make(chan error, len(adapters))
 		for _, a := range adapters {
-			node.Go(func() {
-				if err := errors.Join(a.Run(ctx), a.Close(context.Background())); err != nil {
-					stop(err)
-				}
-			})
+			go func() { ended <- a.Run(ctx) }()
 		}
 		if err := errors.Join(n.SetKillSwitch(t.Context(), true), n.SetAllowLocalNetwork(t.Context(), true), n.Leave(t.Context())); err != nil {
 			t.Fatal(err)
 		}
-		node.Wait()
-		if err := context.Cause(ctx); !errors.Is(err, ErrLeft) {
+		if err := <-ended; !errors.Is(err, ErrLeft) {
 			t.Fatalf("ended with %v", err)
+		}
+		stop()
+		for range adapters[1:] {
+			<-ended
 		}
 
 		other := newJoinSpace(t)

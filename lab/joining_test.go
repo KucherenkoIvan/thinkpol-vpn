@@ -273,7 +273,7 @@ func TestAMachineLeavesItsSpace(t *testing.T) {
 	_ = serving.Stop()
 
 	machine.MustExec(t, "thinkpol", "leave", "-yes")
-	machine.MustExec(t, "ping", "-c", "3", "-W", "2", l.Node(lab.Internet).IPv4(lab.NetWorld).String())
+	machine.MustExec(t, "ping", "-c", "3", "-W", "2", l.Node(lab.Internet).IPv4(lab.NetServers).String())
 	if tables := machine.MustExec(t, "nft", "list", "tables"); strings.Contains(tables, "thinkpol") {
 		t.Errorf("firewall tables left:\n%s", tables)
 	}
