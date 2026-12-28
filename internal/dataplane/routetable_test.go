@@ -134,11 +134,11 @@ func TestRouteTableFollowsTheRules(t *testing.T) {
 		}
 
 		// Back to the space's rules: growing needs no removal first.
-		if err := a.engine.SetRules(rules.Local{}); err != nil {
+		if err := a.engine.SetRules(rules.Local{Apps: []string{"org.example.a"}}); err != nil {
 			t.Fatal(err)
 		}
 		calls, n = rt.since(n)
-		if len(calls) != 1 || !calls[0].Direct.Equal(spaceDirect) {
+		if len(calls) != 1 || !calls[0].Direct.Equal(spaceDirect) || !slices.Equal(calls[0].Apps, []string{"org.example.a"}) {
 			t.Fatalf("switching back enforced %v", calls)
 		}
 

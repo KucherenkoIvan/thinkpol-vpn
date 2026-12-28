@@ -817,7 +817,7 @@ Refusals are domain errors, which go-kernel's grpckit sends: the code is the gRP
 - `sources`: whose word each setting is (a member's, and those the space can have a default for), by its key in `config.json`; `dns.upstream` is what the next connect takes: chosen here, this machine's file, the space, built in (TP-409);
 - `maps_refused`, `last_run_crashed`, `last_run_unreadable`;
 - `agent_version`: the running agent's `thinkpol version` (TP-298), empty from an older agent;
-- `space_name`; `address_rules`: the member's own (TP-371);
+- `space_name`; `address_rules`: the member's own (TP-371); `apps`: a phone's that use the tunnel, empty for every app;
 - `mode`: `tunnel` or `lan`, a device's mode: the member's choice over `config.json`'s (TP-296: in `lan` the route table takes the other nodes' overlay addresses alone, the rules and the split tunnel route nothing, names outside the space resolve direct, the kill switch isn't applied and there is no IPv6 leak guard); `unspecified` on a server;
 - no `schema_version` on the wire: the CLI's JSON adds its own (the localapi package doc's "JSON").
 

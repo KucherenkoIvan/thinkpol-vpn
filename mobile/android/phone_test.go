@@ -94,6 +94,14 @@ type fakeHolder struct {
 	tuns []*fakeTUN
 	down int
 	err  error
+	// asked is told the phone's ends of the flows it is asked about; covered are the VPN's.
+	asked   func(from netip.AddrPort)
+	covered map[uint16]bool
+}
+
+func (h *fakeHolder) Covers(_ byte, from, _ netip.AddrPort) bool {
+	h.asked(from)
+	return h.covered[from.Port()]
 }
 
 func (h *fakeHolder) SetUp(v VPN) (wgtun.Device, error) {
@@ -183,11 +191,11 @@ func TestTheEngineReadsThePhoneAndTheNode(t *testing.T) {
 	}
 	ask("without a VPN")
 	first := newFakeTUN(t)
-	d.swap(first)
+	d.swap(first, nil)
 	ask("with one")
 	ask("again")
 	second := newFakeTUN(t)
-	d.swap(second)
+	d.swap(second, nil)
 	ask("with the next")
 	if _, err := second.phone.Write(datagram("100.64.0.7:40000", "192.0.2.1:80")); err != nil {
 		t.Fatal(err)
@@ -397,13 +405,24 @@ func TestWhenTheVPNIsMadeAnew(t *testing.T) {
 	enforce("a newer list", 2)
 	want.ListArrived = false
 	enforce("the same with a new map", 2)
+	want.Apps = []string{"org.example.a"}
+	enforce("a list of apps", 3)
+	enforce("the same", 3)
+	if got := h.vpns[2]; !slices.Equal(got.Apps, want.Apps) || p.tun.flows.Load() == nil {
+		t.Errorf("made for %v", got.Apps)
+	}
+	want.Apps = nil
+	enforce("every app", 4)
+	if p.tun.flows.Load() != nil {
+		t.Error("every app's flows are asked for")
+	}
 	h.err = errors.New("no consent")
 	want.Direct = lists.Local() // another split tunnel
 	if err := rt.Enforce(t.Context(), want); err == nil || rt.Status().Enforced {
 		t.Errorf("Android refused: %v, %+v", err, rt.Status())
 	}
 	h.err, want.ListArrived = nil, true
-	enforce("again, as a list arrives", 3)
+	enforce("again, as a list arrives", 5)
 	if err := rt.Close(); err != nil || h.down != 1 {
 		t.Errorf("closed: %v, taken down %d times", err, h.down)
 	}
@@ -418,8 +437,8 @@ func TestWhatTheVPNTakes(t *testing.T) {
 	if !slices.Equal(v.Routes, append([]netip.Prefix{resolver, overlay}, all...)) || !slices.Equal(v.Excluded, []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")}) {
 		t.Errorf("mode tunnel: %+v", v)
 	}
-	v = p.vpn(routetable.Want{Mode: routetable.ModeLAN, Nodes: []netip.Addr{peer}, Direct: set(t, "10.0.0.0/8")})
-	if !slices.Equal(v.Routes, []netip.Prefix{resolver, netip.PrefixFrom(peer, 32)}) || len(v.Excluded) != 0 {
+	v = p.vpn(routetable.Want{Mode: routetable.ModeLAN, Nodes: []netip.Addr{peer}, Direct: set(t, "10.0.0.0/8"), Apps: []string{"org.example.a"}})
+	if !slices.Equal(v.Routes, []netip.Prefix{resolver, netip.PrefixFrom(peer, 32)}) || len(v.Excluded) != 0 || len(v.Apps) != 1 {
 		t.Errorf("mode lan: %+v", v)
 	}
 	got := largest(set(t, "2400::/12", "198.51.100.0/24", "20.0.0.0/8", "192.168.0.0/16"), 3)

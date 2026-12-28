@@ -15,6 +15,8 @@ type SettingsQuery struct {
 	FailClosed, LinksMarked bool
 	// SuspendIdleLinks is the built-in choice of it.
 	SuspendIdleLinks bool
+	// PicksApps: some of the machine's apps can stay outside the tunnel.
+	PicksApps bool
 
 	space atomic.Pointer[domain.Choices] // TakeDefaults's
 }
@@ -34,6 +36,10 @@ func (q *SettingsQuery) Settings() domain.Settings {
 	s := domain.Settle(q.member(), q.Defaults, space)
 	if s.Sources["suspend_idle_links"] == domain.BuiltIn {
 		s.SuspendIdleLinks = q.SuspendIdleLinks
+	}
+	if !q.PicksApps {
+		s.Rules.Apps = nil
+		delete(s.Sources, "apps")
 	}
 	return s
 }
