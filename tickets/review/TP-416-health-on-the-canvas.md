@@ -25,6 +25,7 @@ A broken link between two servers, or a server nobody hears from, shows on the c
 - A button that reads a machine's log: later.
 - The admin's computer and the servers may get a smaller MTU, as they are peers now and a path over several links has the smallest of theirs.
 - A space from before has no telemetry until its next map; Publish without a change says that there is nothing to publish.
+- A link that was down for less than half a minute may be missing from the last minutes: a server writes its record 5 to 30 s after a change. The link's row says since when it is up.
 - A map built by hand (`tpol-admin map build`) in a folder that the app never published from: this computer hears only the servers it has a path to. The app's next map adds the others.
 - A member's machine that lets others in and isn't a peer of this computer: its Health tab has the servers' word on it, not its own. A path would open it to the admin's computer.
 - A server that no other server is linked to and this app has no path to: its Health tab knows nothing, and the canvas doesn't mark it.
@@ -37,3 +38,5 @@ In the app on the lab's space, a cut link between two servers turns wrong on the
 ## Log
 - 2026-12-28 created in backlog, at the owner's yes to the design
 - 2026-12-28 backlog → in-progress — owner: claude, branch: tp-416-canvas (here and in thinkpol-admin)
+- 2026-12-28 reviewed by two models. Fixed: a worker's restart that is over kept a server wrong, a member's machine that is off was wrong on its link with this computer, the last minutes missed the first event after a quiet time
+- 2026-12-28 in-progress → review

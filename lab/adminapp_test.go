@@ -291,7 +291,7 @@ func TestTheAdminAppShowsWhatIsWrong(t *testing.T) {
 	look := app.page(t, "&look=1")
 	v = app.see(t, time.Minute, "device-b's link by the word of server-1", func(v adminView) bool {
 		told := v.between(lab.DeviceB, lab.Server1).Told
-		return len(told) == 1 && told[0].State == "up" && told[0].Transport == "udp" && told[0].Delay > 0 && len(v.named(lab.Server1).Health.Happened) > 0
+		return len(told) == 1 && told[0].State == "up" && told[0].Transport == "udp" && told[0].Delay > 0
 	})
 	if by := v.between(lab.DeviceB, lab.Server1).Told[0].By; by != v.named(lab.Server1).ID {
 		t.Errorf("by the word of %s", by)
@@ -308,4 +308,5 @@ func TestTheAdminAppShowsWhatIsWrong(t *testing.T) {
 		return n.Wrong == "nobody hears it"
 	})
 	t.Logf("nobody hears it %v after it stopped", time.Since(began).Round(time.Second))
+	app.see(t, time.Minute, "the last minutes of server-1", func(v adminView) bool { return len(v.named(lab.Server1).Health.Happened) > 0 })
 }
