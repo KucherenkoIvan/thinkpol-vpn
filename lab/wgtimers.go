@@ -14,6 +14,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -52,6 +53,34 @@ func CheckWGTimerScale(n int) error {
 		return fmt.Errorf("lab: WireGuard timer scale %d: want 1 to %d", n, maxWGTimerScale)
 	}
 	return nil
+}
+
+// quietTime is thinkpol's own timer that runs sped up with WireGuard's: how
+// long a link without traffic is kept.
+var quietTime = regexp.MustCompile(`(?m)^\tkeptAwake = (.+)$`)
+
+// quietTimeOverlay writes into dir a go build -overlay that divides quietTime
+// by scale, and returns its path. The scaled time has to stay over the 16 s of a
+// machine at rest (path's keptResting), which runs in real time.
+func quietTimeOverlay(root, dir string, scale int) (string, error) {
+	orig := filepath.Join(root, "internal", "dataplane", "path", "suspend.go")
+	src, err := os.ReadFile(orig)
+	if err != nil {
+		return "", err
+	}
+	if n := len(quietTime.FindAll(src, -1)); n != 1 {
+		return "", fmt.Errorf("lab: %d lines of %s set keptAwake, want one", n, orig)
+	}
+	scaled := filepath.Join(dir, "suspend.go")
+	if err := os.WriteFile(scaled, quietTime.ReplaceAll(src, fmt.Appendf(nil, "\tkeptAwake = ($1) / %d", scale)), 0o644); err != nil {
+		return "", err
+	}
+	overlay, err := json.Marshal(map[string]map[string]string{"Replace": {orig: scaled}})
+	if err != nil {
+		return "", err
+	}
+	path := filepath.Join(dir, "overlay.json")
+	return path, os.WriteFile(path, overlay, 0o644)
 }
 
 const wireGuardModule = "golang.zx2c4.com/wireguard"

@@ -11,8 +11,8 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/lab"
 )
 
-// quietFor is how long a link without traffic is kept (path's keptAwake).
-const quietFor = 3 * time.Minute
+// quietFor is how long a link without traffic is kept (path's keptAwake) in the lab's build.
+var quietFor = 3 * time.Minute / time.Duration(wgTimerScale)
 
 // suspended: n of the node's neighbors have a link that is suspended.
 func suspended(n int) statusCheck {

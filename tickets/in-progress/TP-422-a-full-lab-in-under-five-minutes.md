@@ -8,8 +8,8 @@ repo: thinkpol-vpn
 size: M
 depends_on: [TP-359]
 refs: [docs/design/lab.md#censor-lab]
-owner: ""
-branch: ""
+owner: agent-lab-speed
+branch: tp-422-lab-speed
 ---
 
 ## Goal
@@ -30,3 +30,4 @@ Three full labs in a row pass in under five minutes each on a machine with twelv
 
 ## Log
 - 2026-12-28 created in backlog
+- 2026-12-28 backlog → in-progress — owner: agent-lab-speed, branch: tp-422-lab-speed
