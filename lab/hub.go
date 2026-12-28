@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -247,7 +248,9 @@ func buildTools(ctx context.Context, root, arch, dir string) error {
 	if modfile != "" {
 		thinkpol = append(thinkpol, "-modfile", modfile)
 	}
-	for _, args := range [][]string{
+	var builds sync.WaitGroup
+	var failed [6]error
+	for i, args := range [len(failed)][]string{
 		append(thinkpol, "./cmd/thinkpol"),
 		{"build", version, "-o", filepath.Join(dir, "real", "thinkpol"), "./cmd/thinkpol"},
 		{"build", "-o", dir, "./lab/labctl", "./lab/labdns", "./lab/labmeet"},
@@ -259,9 +262,11 @@ func buildTools(ctx context.Context, root, arch, dir string) error {
 		{"test", "-c", "-o", filepath.Join(dir, "udp.test"), "./internal/dataplane/transport/udp"},
 	} {
 		cmd := append([]string{"GOOS=linux", "GOARCH=" + arch, "CGO_ENABLED=0", "go", "-C", root, args[0], "-trimpath", "-buildvcs=false"}, args[1:]...)
-		if _, err := run(ctx, nil, "env", cmd...); err != nil {
-			return fmt.Errorf("lab: %w", err)
-		}
+		builds.Go(func() { _, failed[i] = run(ctx, nil, "env", cmd...) })
+	}
+	builds.Wait()
+	if err := errors.Join(failed[:]...); err != nil {
+		return fmt.Errorf("lab: %w", err)
 	}
 	// What tpol-admin sets a machine up with, where it looks for it.
 	return os.Link(filepath.Join(dir, "thinkpol"), filepath.Join(dir, "thinkpol-linux-"+arch))

@@ -35,7 +35,8 @@ func turn() error {
 	return nil
 }
 
-// cpuTime is how long the machine's CPUs have been idle, and all their time.
+// cpuTime is how long the machine's CPUs have been idle or at what gives way (a program
+// that spins on purpose, a build under nice), and all their time.
 func cpuTime() (idle, all int64, err error) {
 	b, err := os.ReadFile("/proc/stat")
 	if err != nil {
@@ -43,6 +44,6 @@ func cpuTime() (idle, all int64, err error) {
 	}
 	var user, nice, system, iowait, irq, softirq, steal int64
 	_, err = fmt.Sscanf(string(b), "cpu %d %d %d %d %d %d %d %d", &user, &nice, &system, &idle, &iowait, &irq, &softirq, &steal)
-	idle += iowait
-	return idle, idle + user + nice + system + irq + softirq + steal, err
+	idle += iowait + nice
+	return idle, idle + user + system + irq + softirq + steal, err
 }
