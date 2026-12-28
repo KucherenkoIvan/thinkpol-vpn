@@ -25,11 +25,13 @@ type pairOnDemand struct {
 // asking is a dialer that asks the far end through the Bind first, as p2p does.
 type asking struct {
 	silenceable
-	ask func()
+	ask func() error
 }
 
 func (d *asking) Dial(ctx context.Context, endpoint string, cfg transport.DialConfig) (transport.Link, error) {
-	d.ask()
+	if err := d.ask(); err != nil {
+		return nil, err
+	}
 	return d.silenceable.Dial(ctx, endpoint, cfg)
 }
 
@@ -45,7 +47,7 @@ func newPairOnDemand(t *testing.T, f *fabric) *pairOnDemand {
 	secret := f.accept("B", "A", transport.SpaceID{})
 	n := f.node("A")
 	n.table.Links = append(n.table.Links, path.Link{Node: id("B"), Suspends: true, Endpoints: []path.Endpoint{{
-		Transport: memory.Name, Dialer: &asking{silenceable{f: f, from: "A", to: "B"}, func() { _ = p.a.Send([][]byte{wgMsg("asked")}, p.toB) }}, Address: "B",
+		Transport: memory.Name, Dialer: &asking{silenceable{f: f, from: "A", to: "B"}, func() error { return p.a.Send([][]byte{wgMsg("asked")}, p.toB) }}, Address: "B",
 		Config: transport.DialConfig{Credential: secret},
 	}}})
 	n.Update(n.table)

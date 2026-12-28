@@ -89,7 +89,8 @@ type LocalServiceClient interface {
 	// failed is dialed without its wait, and one at rest is woken, where this end dials it.
 	// It returns once each has answered or failed, after 10 s at the latest. A call while one
 	// is under way, or within 2 s of its end, asks nothing new. A device that is disconnected
-	// or in no space does nothing. FAILED_PRECONDITION "closed_off" on a node that runs closed
+	// or in no space does nothing. A direct link's ways that failed lately keep their wait,
+	// which spares the other device. FAILED_PRECONDITION "closed_off" on a node that runs closed
 	// off.
 	Refresh(ctx context.Context, in *RefreshRequest, opts ...grpc.CallOption) (*RefreshResponse, error)
 	// ActivateSpace has a device run another space of Status.spaces in place of the active
@@ -583,7 +584,8 @@ type LocalServiceServer interface {
 	// failed is dialed without its wait, and one at rest is woken, where this end dials it.
 	// It returns once each has answered or failed, after 10 s at the latest. A call while one
 	// is under way, or within 2 s of its end, asks nothing new. A device that is disconnected
-	// or in no space does nothing. FAILED_PRECONDITION "closed_off" on a node that runs closed
+	// or in no space does nothing. A direct link's ways that failed lately keep their wait,
+	// which spares the other device. FAILED_PRECONDITION "closed_off" on a node that runs closed
 	// off.
 	Refresh(context.Context, *RefreshRequest) (*RefreshResponse, error)
 	// ActivateSpace has a device run another space of Status.spaces in place of the active

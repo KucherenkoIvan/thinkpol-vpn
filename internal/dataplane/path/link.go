@@ -274,7 +274,7 @@ type link struct {
 	lastAnswer atomic.Int64
 	lastIn     atomic.Int64
 	upSince    atomic.Int64
-	rtt        atomic.Int64 // smoothed probe round trip
+	rtt        atomic.Int64 // probe round trip: smoothed, or a refresh's own
 
 	lmu    sync.Mutex
 	lv     decide.Liveness

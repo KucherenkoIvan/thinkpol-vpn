@@ -1,6 +1,7 @@
 package path_test
 
 import (
+	"errors"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -163,6 +164,14 @@ func TestARefreshWakesALinkOnDemand(t *testing.T) {
 		p := newPairOnDemand(t, f)
 		n := f.node("A")
 		n.table.Links[0].Suspends = true
+		dialer := n.table.Links[1].Endpoints[0].Dialer.(*asking)
+		ask := dialer.ask
+		dialer.ask = func() error { // as p2p does
+			if !f.isUp("A", "S") {
+				return errors.New("no server to ask through")
+			}
+			return ask()
+		}
 		n.Update(n.table)
 		pass(quietAfter)
 		f.until("the server's link rests", func() bool { return !f.isUp("A", "S") })

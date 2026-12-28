@@ -43,7 +43,8 @@ service LocalService {
   // failed is dialed without its wait, and one at rest is woken, where this end dials it.
   // It returns once each has answered or failed, after 10 s at the latest. A call while one
   // is under way, or within 2 s of its end, asks nothing new. A device that is disconnected
-  // or in no space does nothing. FAILED_PRECONDITION "closed_off" on a node that runs closed
+  // or in no space does nothing. A direct link's ways that failed lately keep their wait,
+  // which spares the other device. FAILED_PRECONDITION "closed_off" on a node that runs closed
   // off.
   rpc Refresh(RefreshRequest) returns (RefreshResponse);
   // ActivateSpace has a device run another space of Status.spaces in place of the active
@@ -1219,7 +1220,7 @@ message Link {
   reserved "resent_share", "unsent_bound";
   // The shortest round trip of its latest few seconds of samples, zero
   // before one: tens of seconds old on an idle link. rtt is the probes'
-  // smoothed one, which a link busy both ways doesn't send.
+  // smoothed one, or a refresh's own; a link busy both ways sends none by itself.
   google.protobuf.Duration min_rtt = 17;
   // Its transport's verdict on it as the node last asked
   // (docs/design/link-health.md): only a dialed link that carries the

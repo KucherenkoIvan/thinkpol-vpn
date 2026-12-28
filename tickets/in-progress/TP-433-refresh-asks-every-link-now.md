@@ -25,6 +25,7 @@ Whoever looks at the window can ask how things are this second. The window is re
 ## Won't handle
 - Refreshing by itself while the window is open: more traffic, and a steady beat is what links avoid (path-liveness.md).
 - A device that waits for its approval doesn't ask for it sooner: it is in no space yet, so there is nothing to refresh.
+- A direct link to another device whose ways all failed lately isn't tried before their wait is over (1 to 30 min): the wait keeps the other device from being asked too often. The refresh ends at once and the link stays down.
 
 ## Done when
 In the lab, a refresh gives a new delay for a link busy both ways and for one at rest within 2 s, and a link whose far end came back is up without its wait. Twenty refreshes in a second send one probe over each open link (a neighbor may have two for a moment, while one takes over from the other).

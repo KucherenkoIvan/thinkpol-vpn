@@ -368,8 +368,9 @@
 // neighbor without a link is dialed at once, whatever its wait or its
 // [Options.RedialInterval], at its first endpoint, or in a row of refreshes at the one after
 // the last; if that fails, the waits go on as after any other dial. A dial under way will
-// do. A suspended link wakes as for a packet, at the endpoint that carried last. What a dial
-// asks through the tunnel waits in the [Bind] for a server's link, as any packet does. The
+// do. A suspended link wakes as for a packet, at the endpoint that carried last. A dial that
+// asks through the tunnel comes after the others, which may bring the link it asks by; what
+// its transport doesn't try again yet, it doesn't try for a refresh either. The
 // refresh is over when each has answered, closed or failed, after 10 s at the latest; until
 // 2 s later another one sends nothing.
 //

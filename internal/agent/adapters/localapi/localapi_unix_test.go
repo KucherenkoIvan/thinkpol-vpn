@@ -326,8 +326,9 @@ func TestWhatIsNoDevicesIsRefused(t *testing.T) {
 				}
 			}
 			// With no links there is nothing to refresh, and nothing wrong.
-			if _, err := c.Refresh(ctx); want == "closed_off" && RefusalIn(err).Code != want || want == "no_space" && err != nil {
-				t.Errorf("a refresh: %v", err)
+			wantRefresh := map[string]string{"closed_off": want}[want]
+			if _, err := c.Refresh(ctx); RefusalIn(err).Code != wantRefresh {
+				t.Errorf("a refresh: %v, want %q", err, wantRefresh)
 			}
 			if errSwitch := c.ActivateSpace(ctx, ""); RefusalIn(errSwitch).Code != map[string]string{"closed_off": want, "no_space": "unknown_space"}[want] {
 				t.Errorf("a switch: %v", errSwitch)

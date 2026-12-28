@@ -6622,7 +6622,7 @@ type Link struct {
 	QueueExpired       uint64 `protobuf:"varint,14,opt,name=queue_expired,json=queueExpired,proto3" json:"queue_expired,omitempty"`
 	// The shortest round trip of its latest few seconds of samples, zero
 	// before one: tens of seconds old on an idle link. rtt is the probes'
-	// smoothed one, which a link busy both ways doesn't send.
+	// smoothed one, or a refresh's own; a link busy both ways sends none by itself.
 	MinRtt *durationpb.Duration `protobuf:"bytes,17,opt,name=min_rtt,json=minRtt,proto3" json:"min_rtt,omitempty"`
 	// Its transport's verdict on it as the node last asked
 	// (docs/design/link-health.md): only a dialed link that carries the

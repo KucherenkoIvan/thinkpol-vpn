@@ -52,12 +52,23 @@ func (n *Node) refresh() {
 			known = append(known, l.measure())
 		}
 	}
-	for _, d := range *n.loops.Load() {
-		known = append(known, d.dialNow())
+	// A dial that asks the far end through the tunnel needs a server's link for it.
+	for _, viaTunnel := range []bool{false, true} {
+		var dialed []<-chan struct{}
+		for _, d := range *n.loops.Load() {
+			if d.viaTunnel == viaTunnel {
+				dialed = append(dialed, d.dialNow())
+			}
+		}
+		await(ctx, dialed)
 	}
-	for _, k := range known {
+	await(ctx, known)
+}
+
+func await(ctx context.Context, all []<-chan struct{}) {
+	for _, one := range all {
 		select {
-		case <-k:
+		case <-one:
 		case <-ctx.Done():
 			return
 		}

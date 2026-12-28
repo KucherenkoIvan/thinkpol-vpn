@@ -51,9 +51,9 @@ func TestARefreshAsksEveryLinkNow(t *testing.T) {
 		t.Errorf("the refresh took %v", took)
 	}
 
-	time.Sleep(3 * time.Second) //nolint:forbidigo // a refresh rests, and nothing says when it has
 	probes := c.router.Capture(t, fmt.Sprintf("inbound and udp port 4500 and src host %s and ip[2:2] = %d",
 		c.dev.IPv4(lab.NetDevices), 20+8+probeFrame+udp.Overhead))
+	time.Sleep(2100 * time.Millisecond) //nolint:forbidigo // a refresh rests, and nothing says when it has
 	refresh("20")
 	sent := map[netip.Addr]int{}
 	for _, p := range probes.Packets() {

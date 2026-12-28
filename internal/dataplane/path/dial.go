@@ -299,7 +299,6 @@ func (d *dialLoop) move(old *link, i int, why string) *link {
 		}
 	})
 	l, err := d.open(ctx, i)
-	d.dialEnded()
 	if err != nil {
 		// Also when old's death ended the dial: one still under way then mostly
 		// hangs, and with no wait it could be the next dial.
@@ -307,6 +306,7 @@ func (d *dialLoop) move(old *link, i int, why string) *link {
 		n.opts.Log.Debug("link kept: no new connection", append(old.logAttrs(n.now()), "to_endpoint", i, "why", why, "err", redact.Error(err))...)
 		return old
 	}
+	d.dialEnded()
 	old.nb.moveTo(l, old)
 	n.opts.Log.Info("link moved", append(l.logAttrs(n.now()), "from_transport", old.transport, "from_endpoint", old.endpoint.Load(), "from_local_port", old.localPort, "why", why)...)
 	t := time.NewTimer(overlap + n.wakeupLimit(l.transport))
