@@ -26,6 +26,8 @@ Whoever looks at the window can ask how things are this second. The window is re
 - Refreshing by itself while the window is open: more traffic, and a steady beat is what links avoid (path-liveness.md).
 - A device that waits for its approval doesn't ask for it sooner: it is in no space yet, so there is nothing to refresh.
 - A direct link to another device whose ways all failed lately isn't tried before their wait is over (1 to 30 min): the wait keeps the other device from being asked too often. The refresh ends at once and the link stays down.
+- A reply that was already on its way when the refresh came stands for the refresh's own: the delay it gives is a round trip old at most.
+- A refresh in the very moment a link goes to rest may show its sign up to 10 s, though the link is woken by the next one.
 
 ## Done when
 In the lab, a refresh gives a new delay for a link busy both ways and for one at rest within 2 s, and a link whose far end came back is up without its wait. Twenty refreshes in a second send one probe over each open link (a neighbor may have two for a moment, while one takes over from the other).
@@ -33,3 +35,4 @@ In the lab, a refresh gives a new delay for a link busy both ways and for one at
 ## Log
 - 2026-12-28 created in backlog
 - 2026-12-28 backlog → in-progress — owner: agent-tp-433, branch: tp-433-refresh, on top of TP-432, which is in review
+- 2026-12-28 in-progress → review. The lab: new delays 0.25 s after a refresh over a link with 200 ms more, a server that came back is up in 0.26 s with a redial interval of 10 min, twenty refreshes send one probe over each link; the test fails without the probe, without the hurry and without the shared answer. The phone app pulled on an emulator: connected, disconnected, with a server that doesn't answer, on a short page. One review by two families, answered; it found that a direct link was dialed before the server's link it asks through. Not tried: the Windows window on a PC, a real phone.
