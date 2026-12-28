@@ -25,6 +25,7 @@ A computer at home, Linux, macOS or Windows, lets other nodes of its space in an
 
 ## Won't handle
 - Egress on such a node: set aside until the owner asks (step 4).
+- Joining a space without a public node by a link: the first map of a second machine comes as a file.
 - A laptop that sleeps: its neighbors use another way, or wait.
 
 ## Done when
@@ -33,3 +34,10 @@ In the lab, two nodes behind home routers of two providers reach each other thro
 ## Log
 - 2026-12-27 created in backlog, the owner approved the design
 - 2026-12-28 backlog → in-progress — owner: claude, branch: tp-396-ingress-by-p2p
+- 2026-12-28 built in both repositories. In the lab (three homes, two providers, delay, loss, 20 Mbit/s): the two reach each other 14 to 17 s after the start, 24 to 29 s after the third one's Connect; of a full link the third one's own traffic gets 54 to 70 %. Decided on the way:
+  - Relay on a member's computer needs LAN or tunnel on; with both off it is still a mismatch. Egress and public ports stay refused there.
+  - A `config.json` that refuses ingress refuses relay too on such a node: its `p2p` links to those it talks to need no ingress and would carry others' traffic.
+  - A computer with ingress on is treated as one that is always there: its links stay, others look for it at the meeting place and ask it for the map, and it listens at the meeting place while one of them is missing. It hands on maps, not lists.
+  - In the builder a `p2p` link is enough by itself where STUN and Nostr are on, one end has ingress on or runs closed off, and the two have a path to each other. Such ways don't count in the check that a new map cuts nobody off.
+  - Its own packets and others' share each link's one queue, with nothing new to order them: measured, it gets its share.
+  - `thinkpol status` has a line `relayed:`, and `status -json` the counter `path.forwarded_bytes`.
