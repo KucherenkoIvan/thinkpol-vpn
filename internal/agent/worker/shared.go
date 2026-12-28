@@ -11,15 +11,15 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 )
 
-// SharedListener is one of the supervisor's public listeners; it brings only
-// what the supervisor authenticated as this space's.
+// SharedListener is one of the node's public listeners; it brings only what the gate
+// authenticated as this space's.
 type SharedListener struct {
 	// ID is never reused for another listener.
 	ID        uint32
 	Transport string
 	Stream    bool
 	Address   string
-	Handoff   []byte
+	Settings  []byte
 	// Done is closed when the supervisor no longer has the listener.
 	Done <-chan struct{}
 
@@ -45,7 +45,7 @@ func (l SharedListener) Listen(reg *transport.Registry, admission transport.Admi
 	if !ok {
 		return nil, fmt.Errorf("worker: shared listener %d: %s isn't a stream transport behind a shared listener", l.ID, l.Transport)
 	}
-	hl, err := st.Handoff(l.Address, l.Handoff, admission)
+	hl, err := st.Handoff(l.Address, l.Settings, admission)
 	if err != nil {
 		return nil, err
 	}
@@ -129,7 +129,7 @@ func (s *sharedListeners) update(ls []ipc.Listener) []SharedListener {
 
 func newSharedEntry(l ipc.Listener, send replySender, queueFull *atomic.Uint64) *sharedEntry {
 	e := &sharedEntry{done: make(chan struct{})}
-	e.l = SharedListener{ID: l.ID, Transport: l.Transport, Stream: l.Stream, Address: l.Address, Handoff: l.Handoff, Done: e.done}
+	e.l = SharedListener{ID: l.ID, Transport: l.Transport, Stream: l.Stream, Address: l.Address, Settings: l.Settings, Done: e.done}
 	if l.Stream {
 		e.streams = make(chan transport.StreamHandoff, streamQueue)
 		e.l.streams = e.streams
@@ -181,7 +181,7 @@ func (s *sharedListeners) stream(listener uint32, h transport.StreamHandoff) {
 }
 
 // forwardedConn is a worker's view of one public datagram socket: replies go
-// back to the supervisor, out through the public socket.
+// back to the gate, out through the public socket.
 type forwardedConn struct {
 	id        uint32
 	local     net.Addr

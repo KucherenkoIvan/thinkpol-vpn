@@ -5,45 +5,49 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
+	"net/netip"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 )
 
-// This file is the supervisor's side of reality behind a shared listener.
+// This file is the gate's side of reality behind a shared listener.
 
 var _ transport.StreamRoutable = (*Transport)(nil)
 
+func (t *Transport) Target(settings []byte) (netip.AddrPort, error) {
+	ls, err := parseListen(settings)
+	return ls.target, err
+}
+
 // ListenStream checks the target as Listen does and keeps what REALITY learned
-// of its records for the workers' handoff settings: a worker's sandbox can neither
-// verify the target nor, in a guest space, reach it.
-func (t *Transport) ListenStream(ctx context.Context, cfg transport.ListenConfig, sr transport.StreamRouter) (transport.StreamListener, error) {
+// of its records for the workers: a worker's sandbox can neither verify the target
+// nor, in a guest space, reach it.
+func (t *Transport) ListenStream(ctx context.Context, settings []byte, listen func() (net.Listener, error), sr transport.StreamRouter) (transport.StreamListener, error) {
 	r, ok := sr.(*router)
 	if !ok || r.t != t {
 		return nil, fmt.Errorf("reality: a public listener routes with this transport's own router, not a %T", sr)
 	}
-	ln, ls, err := t.openListener(ctx, cfg)
+	ls, err := parseListen(settings)
 	if err != nil {
+		return nil, err
+	}
+	if err := t.checkTarget(ctx, ls); err != nil {
 		return nil, err
 	}
 	records, err := learnedRecords(upstreamRecords{}, ls.target.String(), ls.names)
 	if err != nil {
-		_ = ln.Close()
 		return nil, err
 	}
-	handoff, err := json.Marshal(handoffSettings{Listener: cfg.Settings, Records: records})
+	// The gate and the workers are one binary, so plain JSON does.
+	learned, err := json.Marshal(records)
 	if err != nil {
-		_ = ln.Close()
-		return nil, fmt.Errorf("reality: handoff settings: %w", err)
+		return nil, fmt.Errorf("reality: the target's records: %w", err)
 	}
-	return &publicListener{Listener: ln, r: r, settings: ls, handoff: handoff, gate: newGate(t, ls.target)}, nil
-}
-
-// handoffSettings never leaves the node, and the supervisor and its workers are
-// one binary (the IPC version says so), so the encoding is plain JSON. Records are
-// by REALITY's key.
-type handoffSettings struct {
-	Listener []byte           `json:"listener"`
-	Records  map[string][]int `json:"records"`
+	ln, err := listen()
+	if err != nil {
+		return nil, fmt.Errorf("reality: %w", err)
+	}
+	return &publicListener{Listener: ln, r: r, settings: ls, learned: learned, doorway: newDoorway(t, ls.target)}, nil
 }
 
 // learnedRecords may be called only once detect succeeded.
@@ -54,8 +58,8 @@ func learnedRecords(store recordsStore, dest string, names map[string]bool) (map
 			key := recordsKey(dest, name, alpn)
 			v, _ := store.load(key)
 			lens, ok := v.([]int)
-			if !ok {
-				return nil, fmt.Errorf("reality: target %s: no records learned under %q", dest, key)
+			if !ok || !validRecords(lens) {
+				return nil, fmt.Errorf("reality: target %s: the records learned under %q: %v", dest, key, v)
 			}
 			out[key] = lens
 		}
@@ -67,32 +71,30 @@ type publicListener struct {
 	net.Listener
 	r        *router
 	settings listenSettings
-	handoff  []byte
-	gate     *gate
+	learned  []byte // learnedRecords
+	doorway  *doorway
 }
 
 var _ transport.StreamListener = (*publicListener)(nil)
 
-func (pl *publicListener) HandoffSettings() []byte { return pl.handoff }
-
-func (pl *publicListener) Camouflage() transport.Camouflage { return targetSplice{pl.gate} }
+func (pl *publicListener) Camouflage() transport.Camouflage { return targetSplice{pl.doorway} }
 
 func (pl *publicListener) Close() error {
 	err := pl.Listener.Close()
-	pl.gate.close()
+	pl.doorway.close()
 	return err
 }
 
 // RouteStream decides a connection as a standalone listener does, then hands over
 // what authenticates with the target connection dialled at accept. A read deadline
-// on conn (the supervisor's bound) passing before the hello was whole leaves the
+// on conn (the gate's bound) passing before the hello was whole leaves the
 // connection spliced to the target, which can then end it as the site would.
 func (pl *publicListener) RouteStream(conn net.Conn, serves func(transport.Identity) bool, waiting func()) (transport.StreamHandoff, transport.StreamVerdict) {
 	var (
 		peer    transport.Identity
 		verdict = transport.StreamUnknown
 	)
-	p, d := pl.gate.decide(conn, func(record []byte) bool {
+	p, d := pl.doorway.decide(conn, func(record []byte) bool {
 		_, peer, verdict = pl.r.check.check(pl.settings, record, pl.r.lookup, serves)
 		return verdict == transport.StreamRouted
 	}, waiting)
@@ -105,11 +107,11 @@ func (pl *publicListener) RouteStream(conn net.Conn, serves func(transport.Ident
 		}
 		return transport.StreamHandoff{Peer: peer}, verdict
 	}
-	pl.gate.live.untrack(conn, p.target)
-	return transport.StreamHandoff{Peer: peer, Conn: conn, Consumed: p.record, Target: p.target, TargetRead: p.held}, transport.StreamRouted
+	pl.doorway.live.untrack(conn, p.target)
+	return transport.StreamHandoff{Peer: peer, Conn: conn, Consumed: p.record, Target: p.target, TargetRead: p.held, Learned: pl.learned}, transport.StreamRouted
 }
 
-type targetSplice struct{ g *gate }
+type targetSplice struct{ g *doorway }
 
 func (targetSplice) Datagram([]byte, net.Addr) {}
 

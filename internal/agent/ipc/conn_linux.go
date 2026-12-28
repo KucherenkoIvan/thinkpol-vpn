@@ -10,19 +10,17 @@ import (
 	"os"
 	"runtime"
 	"sync"
-	"sync/atomic"
 	"syscall"
 	"time"
 
 	"golang.org/x/sys/unix"
 )
 
-// Conn is one end of a supervisor–worker socket. Send and TrySend are safe
+// Conn is one end of a socket between a server's processes. Send and TrySend are safe
 // for concurrent use; Receive is for one reader at a time.
 type Conn struct {
-	c     *net.UnixConn
-	raw   syscall.RawConn
-	drops atomic.Uint64
+	c   *net.UnixConn
+	raw syscall.RawConn
 
 	rmu sync.Mutex
 	buf []byte
@@ -35,44 +33,43 @@ type Conn struct {
 // a burst rides out a worker's scheduling delay instead of being dropped.
 const SocketBuffer = 2 << 20
 
-func pairFor() (*Conn, *os.File, error) {
+// NewPair makes both ends of a socket.
+func NewPair() (ends [2]*os.File, err error) {
 	fds, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_SEQPACKET|unix.SOCK_CLOEXEC, 0)
 	if err != nil {
-		return nil, nil, fmt.Errorf("ipc: socketpair: %w", err)
+		return ends, fmt.Errorf("ipc: socketpair: %w", err)
 	}
-	for _, fd := range fds {
+	for i, fd := range fds {
 		setBuffers(fd, SocketBuffer)
+		ends[i] = os.NewFile(uintptr(fd), "ipc")
 	}
-	local := os.NewFile(uintptr(fds[0]), "ipc-supervisor")
-	remote := os.NewFile(uintptr(fds[1]), "ipc-worker")
-	c, err := FromFile(local)
-	_ = local.Close()
+	return ends, nil
+}
+
+// NewChild makes a child's control socket. Pass the file as its first
+// exec.Cmd.ExtraFiles (ControlFD) and close it once the child started.
+func NewChild() (*Conn, *os.File, error) {
+	ends, err := NewPair()
 	if err != nil {
-		_ = remote.Close()
 		return nil, nil, err
 	}
-	return c, remote, nil
+	c, err := FromFile(ends[0])
+	_ = ends[0].Close()
+	if err != nil {
+		_ = ends[1].Close()
+		return nil, nil, err
+	}
+	return c, ends[1], nil
 }
 
-type Ends struct {
-	Control, Data *Conn
-}
-
-// NewPair makes a worker's control and data socket pairs. Pass the files as
-// exec.Cmd.ExtraFiles in the order returned (they become ControlFD and
-// DataFD) and close them once the worker started.
-func NewPair() (Ends, [2]*os.File, error) {
-	ctrl, ctrlChild, err := pairFor()
-	if err != nil {
-		return Ends{}, [2]*os.File{}, err
+// FromFD takes the descriptor over.
+func FromFD(fd int, name string) (*Conn, error) {
+	f := os.NewFile(uintptr(fd), name)
+	if f == nil {
+		return nil, fmt.Errorf("ipc: no %s socket", name)
 	}
-	data, dataChild, err := pairFor()
-	if err != nil {
-		_ = ctrl.Close()
-		_ = ctrlChild.Close()
-		return Ends{}, [2]*os.File{}, err
-	}
-	return Ends{Control: ctrl, Data: data}, [2]*os.File{ctrlChild, dataChild}, nil
+	defer func() { _ = f.Close() }()
+	return FromFile(f)
 }
 
 // FromFile duplicates the descriptor; the caller closes f.
@@ -161,8 +158,8 @@ func (c *Conn) Send(m Message) error {
 	return nil
 }
 
-// TrySend never blocks, because a stuck worker must not block the supervisor:
-// a full send buffer is ErrFull and a counted drop.
+// TrySend never blocks, because a stuck reader must not block the sender:
+// a full send buffer is ErrFull.
 func (c *Conn) TrySend(m Message) error {
 	b, oob, err := m.marshal()
 	if err != nil {
@@ -178,7 +175,6 @@ func (c *Conn) TrySend(m Message) error {
 		return fmt.Errorf("ipc: send %v: %w", m.Kind, ctrlErr)
 	}
 	if errors.Is(sendErr, unix.EAGAIN) || errors.Is(sendErr, unix.EWOULDBLOCK) {
-		c.drops.Add(1)
 		return ErrFull
 	}
 	if sendErr != nil {
@@ -203,7 +199,6 @@ func (c *Conn) sendDatagrams(m *Datagrams, block bool) error {
 		return fmt.Errorf("ipc: send %v: %w", KindDatagrams, ctrlErr)
 	}
 	if errors.Is(sendErr, unix.EAGAIN) {
-		c.drops.Add(1)
 		return ErrFull
 	}
 	if sendErr != nil {
@@ -212,8 +207,10 @@ func (c *Conn) sendDatagrams(m *Datagrams, block bool) error {
 	return nil
 }
 
-// Drops counts the messages dropped because the send buffer was full.
-func (c *Conn) Drops() uint64 { return c.drops.Load() }
+// SendOnly has the kernel refuse whatever the other end sends from now on. A received
+// descriptor can be a trap: closing a TCP connection's last one waits as long as its
+// SO_LINGER says, and so does closing a socket with such a message unread.
+func (c *Conn) SendOnly() error { return c.c.CloseRead() }
 
 // Receive returns io.EOF when the other end is gone. Received descriptors are
 // close-on-exec: ReadMsgUnix passes MSG_CMSG_CLOEXEC.
@@ -239,14 +236,28 @@ func (c *Conn) Receive() (Message, error) {
 		return Message{}, io.EOF
 	case flags&unix.MSG_TRUNC != 0 || n > MaxMessageSize:
 		m.CloseFiles()
-		return Message{}, fmt.Errorf("ipc: message over %d bytes", MaxMessageSize)
+		return Message{}, fmt.Errorf("%w: over %d bytes", ErrMalformed, MaxMessageSize)
 	case flags&unix.MSG_CTRUNC != 0:
 		m.CloseFiles()
-		return Message{}, fmt.Errorf("ipc: more than %d files attached", MaxFiles)
+		return Message{}, fmt.Errorf("%w: more than %d files attached", ErrMalformed, MaxFiles)
 	}
 	m.Kind = Kind(c.buf[0])
 	m.Payload = append([]byte(nil), c.buf[1:n]...)
 	return m, nil
+}
+
+// Each calls f with each message until the socket closes. It skips what is malformed:
+// the other end may be taken over. f owns the message's files.
+func (c *Conn) Each(f func(Message)) {
+	for {
+		m, err := c.Receive()
+		switch {
+		case err == nil:
+			f(m)
+		case !errors.Is(err, ErrMalformed):
+			return
+		}
+	}
 }
 
 func parseRights(oob []byte) ([]*os.File, error) {
@@ -255,14 +266,14 @@ func parseRights(oob []byte) ([]*os.File, error) {
 	}
 	msgs, err := unix.ParseSocketControlMessage(oob)
 	if err != nil {
-		return nil, fmt.Errorf("ipc: control message: %w", err)
+		return nil, fmt.Errorf("%w: control message: %w", ErrMalformed, err)
 	}
 	var files []*os.File
 	var bad error
 	for _, msg := range msgs {
 		fds, err := unix.ParseUnixRights(&msg)
 		if err != nil {
-			bad = fmt.Errorf("ipc: unexpected control message: %w", err)
+			bad = fmt.Errorf("%w: unexpected control message: %w", ErrMalformed, err)
 			continue
 		}
 		for _, fd := range fds {

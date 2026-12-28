@@ -7,7 +7,9 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"crypto/x509"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -33,12 +35,16 @@ import (
 	"github.com/vishvananda/netns"
 	"golang.org/x/sys/unix"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/gate"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/ipc"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/logring"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/supervisor"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/worker"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/netcfg"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/reality"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/udp"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
@@ -56,14 +62,14 @@ const probePort = 7000
 
 func TestMain(m *testing.M) {
 	switch {
+	case len(os.Args) == 2 && os.Args[1] == "gate":
+		os.Exit(runTestGate())
 	case os.Getenv("SUPERVISOR_TEST_ESCAPE") != "":
 		os.Exit(runEscapeControl())
 	case os.Getenv("SUPERVISOR_TEST_BAD_KIND") != "":
 		os.Exit(runBadKindWorker())
 	case os.Getenv("SUPERVISOR_TEST_DEAF") != "":
 		os.Exit(runDeafWorker())
-	case os.Getenv(envAnswers) != "":
-		os.Exit(runAnsweringWorker(os.Getenv(envAnswers)))
 	case os.Getenv(envWorker) != "":
 		os.Exit(runTestWorker())
 	case os.Getenv(envSupervisor) != "":
@@ -72,6 +78,35 @@ func TestMain(m *testing.M) {
 		os.Exit(runSharedSupervisor())
 	}
 	os.Exit(m.Run())
+}
+
+// optionRoots is the option that carries a test target's certificate to the gate, as JSON
+// of its DER bytes: its environment is empty, and it gets its listeners' options alone.
+const optionRoots = reality.Name
+
+func runTestGate() int {
+	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	err := gate.Run(log, func(options map[string]json.RawMessage) (*transport.Registry, error) {
+		var o reality.Options
+		if der := options[optionRoots]; der != nil {
+			var b []byte
+			if err := json.Unmarshal(der, &b); err != nil {
+				return nil, err
+			}
+			cert, err := x509.ParseCertificate(b)
+			if err != nil {
+				return nil, err
+			}
+			o.TrustTargetRoots = x509.NewCertPool()
+			o.TrustTargetRoots.AddCert(cert)
+		}
+		return transport.NewRegistry(udp.New(udp.Options{}), reality.New(o))
+	})
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	return 0
 }
 
 func runTestWorker() int {
@@ -541,9 +576,8 @@ func runBadKindWorker() int {
 	return 0
 }
 
-// runDeafWorker is a worker that reports Ready, answers its first
-// Listeners message (so only a stuck send ends it, not an unanswered
-// Listeners) and then never reads its control socket again.
+// runDeafWorker is a worker that reports Ready and then never reads its control
+// socket again.
 func runDeafWorker() int {
 	cf := os.NewFile(uintptr(ipc.ControlFD), "control")
 	c, err := ipc.FromFile(cf)
@@ -558,114 +592,12 @@ func runDeafWorker() int {
 	if err := c.Send(ipc.Message{Kind: ipc.KindReady}); err != nil {
 		return 1
 	}
-	m, err := c.Receive()
-	if err != nil {
-		return 1
-	}
-	m.CloseFiles()
-	if err := answerListeners(c, m, 1); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		return 1
-	}
 	// Alive, reading nothing, until it is killed. A bare select would be a
 	// deadlock to the runtime.
 	term := make(chan os.Signal, 1)
 	signal.Notify(term, syscall.SIGTERM)
 	<-term
 	return 0
-}
-
-// envAnswers makes the test worker runAnsweringWorker, answering its
-// Listeners messages as the value says: answerFirst, answerTwice or
-// answerSlow.
-const envAnswers = "SUPERVISOR_TEST_ANSWERS"
-
-const (
-	// answerFirst answers its first Listeners message and every one of
-	// at most one listener; later ones of more are read and never
-	// answered.
-	answerFirst = "first"
-	// answerTwice answers each Listeners message twice.
-	answerTwice = "twice"
-	// answerSlow answers each Listeners message slowAnswer late.
-	answerSlow = "slow"
-	// slowAnswer: two answers in a row (a first Listeners sent before the
-	// listener opened, then the new set) fit in the StopTimeout
-	// TestWorkerIsReadyOnceRoutedTo sets, with 9 s to spare each.
-	slowAnswer = 300 * time.Millisecond
-)
-
-// answerListeners answers the Listeners message m times times, as a
-// worker does once.
-func answerListeners(c *ipc.Conn, m ipc.Message, times int) error {
-	ls, err := ipc.DecodeListeners(m)
-	if err != nil {
-		return err
-	}
-	ids := make([]uint32, len(ls))
-	for i, l := range ls {
-		ids[i] = l.ID
-	}
-	known, err := ipc.ListenersKnownMessage(ids)
-	if err != nil {
-		return err
-	}
-	for range times {
-		if err := c.Send(known); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// runAnsweringWorker is a worker that reports Ready at once (it does not
-// sandbox), then answers its Listeners messages as mode says.
-func runAnsweringWorker(mode string) int {
-	cf := os.NewFile(uintptr(ipc.ControlFD), "control")
-	c, err := ipc.FromFile(cf)
-	_ = cf.Close()
-	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		return 1
-	}
-	if _, err := c.Receive(); err != nil { // Init
-		return 1
-	}
-	if err := c.Send(ipc.Message{Kind: ipc.KindReady}); err != nil {
-		return 1
-	}
-	for answered := 0; ; {
-		m, err := c.Receive()
-		if err != nil {
-			return 0
-		}
-		m.CloseFiles()
-		switch m.Kind {
-		case ipc.KindStop:
-			return 0
-		case ipc.KindListeners:
-			if mode == answerFirst && answered > 0 {
-				ls, err := ipc.DecodeListeners(m)
-				if err != nil {
-					return 1
-				}
-				if len(ls) > 1 {
-					continue
-				}
-			}
-			times := 1
-			switch mode {
-			case answerTwice:
-				times = 2
-			case answerSlow:
-				time.Sleep(slowAnswer) //nolint:forbidigo // the slowness played
-			}
-			if err := answerListeners(c, m, times); err != nil {
-				return 1
-			}
-			answered++
-		}
-	}
 }
 
 // A worker that stops reading its control socket is killed once a control
@@ -693,7 +625,7 @@ func TestDeafWorkerHoldsNothingUp(t *testing.T) {
 			t.Fatal(err)
 		}
 		w, _ := info(s, space)
-		if strings.Contains(w.LastExit, "sending config") && strings.Contains(w.LastExit, "timeout") {
+		if strings.Contains(w.LastExit, "sending ") && strings.Contains(w.LastExit, "timeout") {
 			t.Logf("killed after %v: %s", time.Since(begin), w.LastExit)
 			break
 		}

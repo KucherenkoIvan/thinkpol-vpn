@@ -128,7 +128,7 @@ func (t *Transport) ListenPacket(ctx context.Context, cfg transport.ListenConfig
 	return pc.(*net.UDPConn), nil
 }
 
-// ListenForwarded has no start rule: the supervisor's Router started before it
+// ListenForwarded has no start rule: the gate's Router started before it
 // and refuses what was sealed before then. The rule here would refuse no replay
 // the Router lets through, only a dialer whose clock runs behind and the datagrams
 // queued before it started.

@@ -11,7 +11,6 @@ import (
 	"os"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/ipc"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
@@ -23,17 +22,11 @@ var (
 // Run returns nil only when the supervisor says Stop. serve returning on its
 // own is an error.
 func Run(ctx context.Context, space netmap.SpaceID, serve Serve) error {
-	control, err := connFromFD(ipc.ControlFD, "control")
+	control, err := ipc.FromFD(ipc.ControlFD, "control")
 	if err != nil {
-		return err
+		return fmt.Errorf("worker: %w", err)
 	}
 	defer func() { _ = control.Close() }()
-	data, err := connFromFD(ipc.DataFD, "data")
-	if err != nil {
-		return err
-	}
-	defer func() { _ = data.Close() }()
-
 	m, err := control.Receive()
 	if err != nil {
 		return fmt.Errorf("worker: waiting for init: %w", err)
@@ -55,7 +48,9 @@ func Run(ctx context.Context, space netmap.SpaceID, serve Serve) error {
 
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
-	shared := newSharedListeners(data)
+	gate := &gateLink{}
+	defer gate.close()
+	shared := newSharedListeners(gate)
 	defer shared.update(nil)
 	ch := channels{config: make(chan []byte, 1), listeners: make(chan []SharedListener, 1), counters: make(chan ipc.SharedCounters, 1), reports: make(chan struct{}, 1), programs: make(chan Program, 64)}
 	seeds := NewSeeds()
@@ -63,8 +58,8 @@ func Run(ctx context.Context, space netmap.SpaceID, serve Serve) error {
 	ch.p2p = asks.answered
 	kept := &Kept{save: func(b []byte) { _ = control.Send(ipc.Message{Kind: ipc.KindKept, Payload: b}) }} // lost with the supervisor
 	ch.kept = kept.set
+	ch.gate = func(m ipc.Message) error { return gate.connect(m, shared, ch.counters) }
 	go readControl(control, shared, ch, seeds, cancel)
-	go readData(data, shared, cancel)
 
 	err = serve(ctx, Session{
 		Space:          space,
@@ -103,19 +98,6 @@ func handMap(control *ipc.Conn, envelope []byte) error {
 	return control.Send(ipc.Message{Kind: ipc.KindMap, Files: []*os.File{f}})
 }
 
-func connFromFD(fd int, name string) (*ipc.Conn, error) {
-	f := os.NewFile(uintptr(fd), name)
-	if f == nil {
-		return nil, fmt.Errorf("worker: no %s socket", name)
-	}
-	conn, err := ipc.FromFile(f)
-	_ = f.Close()
-	if err != nil {
-		return nil, fmt.Errorf("worker: %s socket: %w", name, err)
-	}
-	return conn, nil
-}
-
 func (k *Kept) set(b []byte) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
@@ -130,37 +112,18 @@ type channels struct {
 	programs  chan Program
 	p2p       func(ipc.P2P)
 	kept      func([]byte)
+	gate      func(ipc.Message) error
 }
 
-// latest replaces a pending value the serve loop hasn't taken. Only the
-// control reader sends, so it never blocks.
+// latest replaces a pending value the serve loop hasn't taken. It never blocks.
 func latest[T any](ch chan T, v T) {
 	select {
 	case <-ch:
 	default:
 	}
-	ch <- v
-}
-
-// readData leaves EOF to the control socket; anything malformed ends the worker.
-func readData(data *ipc.Conn, shared *sharedListeners, cancel context.CancelCauseFunc) {
-	for {
-		m, err := data.Receive()
-		if err != nil {
-			if !errors.Is(err, io.EOF) {
-				cancel(fmt.Errorf("worker: data socket: %w", err))
-			}
-			return
-		}
-		m.CloseFiles()
-		if m.Kind != ipc.KindDatagrams {
-			cancel(fmt.Errorf("worker: unexpected %v message on the data socket", m.Kind))
-			return
-		}
-		if err := shared.datagrams(m.Payload); err != nil {
-			cancel(fmt.Errorf("worker: %w", err))
-			return
-		}
+	select {
+	case ch <- v:
+	default: // another sender was first
 	}
 }
 
@@ -175,7 +138,7 @@ func readControl(control *ipc.Conn, shared *sharedListeners, ch channels, seeds 
 			cancel(err)
 			return
 		}
-		if err := deliver(m, control, shared, ch, seeds); err != nil {
+		if err := deliver(m, shared, ch, seeds); err != nil {
 			cancel(err)
 			return
 		}
@@ -183,7 +146,7 @@ func readControl(control *ipc.Conn, shared *sharedListeners, ch channels, seeds 
 }
 
 // An error from deliver ends the worker, with it as the cause.
-func deliver(m ipc.Message, control *ipc.Conn, shared *sharedListeners, ch channels, seeds *Seeds) error {
+func deliver(m ipc.Message, shared *sharedListeners, ch channels, seeds *Seeds) error {
 	switch m.Kind {
 	case ipc.KindStop:
 		m.CloseFiles()
@@ -207,15 +170,9 @@ func deliver(m ipc.Message, control *ipc.Conn, shared *sharedListeners, ch chann
 		if err != nil {
 			return fmt.Errorf("worker: %w", err)
 		}
-		known := shared.update(ls)
-		latest(ch.listeners, known)
-		return answerListeners(control, known)
-	case ipc.KindCounters:
-		c, err := ipc.DecodeCounters(m)
-		if err != nil {
-			return fmt.Errorf("worker: %w", err)
-		}
-		latest(ch.counters, c)
+		latest(ch.listeners, shared.update(ls))
+	case ipc.KindGate:
+		return ch.gate(m)
 	case ipc.KindProgram:
 		return deliverProgram(m, ch.programs)
 	case ipc.KindP2P:
@@ -227,36 +184,9 @@ func deliver(m ipc.Message, control *ipc.Conn, shared *sharedListeners, ch chann
 	case ipc.KindReport:
 		m.CloseFiles()
 		latest(ch.reports, struct{}{})
-	case ipc.KindStream:
-		st, f, tf, err := ipc.DecodeStream(m)
-		if err != nil {
-			return fmt.Errorf("worker: %w", err)
-		}
-		h, err := streamHandoff(st, f, tf)
-		if err != nil {
-			return nil // that connection is lost, the rest goes on
-		}
-		shared.stream(st.Listener, h)
 	default:
 		m.CloseFiles()
 		return fmt.Errorf("worker: unexpected %v message", m.Kind)
-	}
-	return nil
-}
-
-// answerListeners: the supervisor routes to this process, and serves a new listener,
-// only once it has the answer (or, for the listener, StopTimeout passed).
-func answerListeners(control *ipc.Conn, known []SharedListener) error {
-	ids := make([]uint32, len(known))
-	for i, l := range known {
-		ids[i] = l.ID
-	}
-	ack, err := ipc.ListenersKnownMessage(ids)
-	if err == nil {
-		err = control.Send(ack)
-	}
-	if err != nil {
-		return fmt.Errorf("worker: %w", err)
 	}
 	return nil
 }
@@ -301,23 +231,4 @@ func readConfig(m ipc.Message) ([]byte, error) {
 		return nil, err
 	}
 	return io.ReadAll(io.NewSectionReader(f, 0, fi.Size()))
-}
-
-// streamHandoff closes the files either way.
-func streamHandoff(st ipc.Stream, f, tf *os.File) (transport.StreamHandoff, error) {
-	h := transport.StreamHandoff{Consumed: st.Consumed, TargetRead: st.TargetRead}
-	conn, err := net.FileConn(f)
-	_ = f.Close()
-	if tf != nil {
-		var terr error
-		h.Target, terr = net.FileConn(tf)
-		_ = tf.Close()
-		err = errors.Join(err, terr)
-	}
-	h.Conn = conn
-	if err != nil {
-		h.Close()
-		return transport.StreamHandoff{}, err
-	}
-	return h, nil
 }

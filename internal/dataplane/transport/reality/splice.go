@@ -338,7 +338,7 @@ func (m *mirror) closeBoth() {
 
 // abortClient resets the client, as the site's own reset would reach it.
 func (m *mirror) abortClient() {
-	if tc, ok := m.client.Conn.(*net.TCPConn); ok {
+	if tc, ok := m.client.Conn.(interface{ SetLinger(sec int) error }); ok {
 		_ = tc.SetLinger(0)
 	}
 	_ = m.client.Close()
