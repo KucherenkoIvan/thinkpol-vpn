@@ -8,8 +8,8 @@ repo: thinkpol-vpn
 size: S
 depends_on: [TP-433]
 refs: [docs/design/path-liveness.md#idle-and-double-failure, docs/design/desktop-client.md#the-desktop-app]
-owner: ""
-branch: ""
+owner: agent-link-states
+branch: tp-435-link-states
 ---
 
 ## Goal
@@ -27,3 +27,4 @@ In a test on the fake clock, a direct link reads as never used after the start, 
 
 ## Log
 - 2026-12-29 created in backlog
+- 2026-12-29 backlog → in-progress — owner: agent-link-states, branch: tp-435-link-states
