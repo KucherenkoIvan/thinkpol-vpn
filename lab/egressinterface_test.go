@@ -342,7 +342,9 @@ func linkLeavesByTheEgressInterface(t *testing.T, isolation string) {
 		if !exits {
 			return
 		}
-		s1.Capture(t, fmt.Sprintf("host %s and port %d", seen4, port)).WaitFor(t, 60*time.Second, func(p lab.Packet) bool { return p.Src == seen4 })
+		link := s1.Capture(t, fmt.Sprintf("host %s and port %d", seen4, port))
+		link.WaitFor(t, 60*time.Second, func(p lab.Packet) bool { return p.Src == seen4 })
+		link.Stop()
 		url := "http://" + site4.String() + "/"
 		lab.Eventually(t, 60*time.Second, func() error {
 			_, out, err := curlFrom(devA, 5*time.Second, url)

@@ -124,7 +124,7 @@ func p2pLinkBetweenHomes(t *testing.T, oneProvider bool) {
 		settings = `{"defaults": {"kill_switch": true, "allow_local_network": true}}`
 	}
 	const size = 1_000_000
-	inet.Start(t, "socat", "TCP-LISTEN:5001,reuseaddr,fork", fmt.Sprintf("SYSTEM:head -c %d /dev/zero", size))
+	inet.Start(t, "socat", "-t", "30", "TCP-LISTEN:5001,reuseaddr,fork", fmt.Sprintf("SYSTEM:head -c %d /dev/zero", size))
 	waitListeners(t, inet, 5001, 1)
 
 	space := &m0Space{builder: inet, spec: "/src/lab/maps/p2p.yaml", env: []string{"SERVER_1_IPV4=" + relay4.String()}}
@@ -314,7 +314,7 @@ func (k *twoDevices) run(t *testing.T) {
 	}
 
 	const size = 1_000_000
-	k.b.Start(t, "socat", "TCP-LISTEN:5001,reuseaddr,fork", fmt.Sprintf("SYSTEM:head -c %d /dev/zero", size))
+	k.b.Start(t, "socat", "-t", "30", "TCP-LISTEN:5001,reuseaddr,fork", fmt.Sprintf("SYSTEM:head -c %d /dev/zero", size))
 	waitListeners(t, k.b, 5001, 1)
 	// device-a is the one that dials: device-b's traffic wakes it.
 	k.answersAtOnce(t, k.b, a4)
@@ -405,13 +405,13 @@ func (k *twoDevices) fallsSilent(t *testing.T, past string) {
 			t.Errorf("%s shows more than the server: %+v, %+v", n.Name, st.DataPlane.Neighbors, st.EntryNodes)
 		}
 	}
-	time.Sleep(15 * time.Second) //nolint:forbidigo // nothing says that the last ACKs and probes are over
+	time.Sleep(5 * time.Second) //nolint:forbidigo // nothing says that the link is closed on both sides
 	var direct, server []*lab.Capture
 	for _, n := range []*lab.Node{k.a, k.b} {
 		direct = append(direct, n.Capture(t, past))
 		server = append(server, n.Capture(t, "outbound and udp port 4500"))
 	}
-	time.Sleep(45 * time.Second) //nolint:forbidigo // silence is what is judged
+	time.Sleep(20 * time.Second) //nolint:forbidigo // silence is what is judged: a link left open is checked every 14 s or sooner
 	for i, n := range []*lab.Node{k.a, k.b} {
 		if got := len(direct[i].Stop()); got > 0 {
 			t.Errorf("%s sent %d packets past the server with nothing to say", n.Name, got)

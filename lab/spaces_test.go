@@ -140,9 +140,9 @@ func (s *switching) run() {
 	var inOffice [2][2]time.Time
 	inOffice[0][0] = time.Now()
 	s.approve(s.office, code)
-	reaches(s.T, s.machine, s.inOffice, 3*time.Minute)
+	reaches(s.T, s.machine, s.inOffice, homesMeet)
 	s.has("office", "home", "office")
-	unreached(s.T, s.machine, s.inHome)
+	unreached(s.T, s.machine, s.inHome, 10) // it was up until the switch
 	if s.lan {
 		reaches(s.T, s.machine, site, time.Minute)
 	}
@@ -150,12 +150,12 @@ func (s *switching) run() {
 	s.machine.MustExec(s, "thinkpol", "space", "home")
 	inOffice[0][1] = time.Now()
 	reaches(s.T, s.machine, s.inHome, time.Minute)
-	unreached(s.T, s.machine, s.inOffice)
+	unreached(s.T, s.machine, s.inOffice, 45) // longer than a neighbor takes to be found
 	inOffice[1][0] = time.Now()
 	s.machine.Start(s, "thinkpol", "space", "office")
 	s.kill()
 	s.machine.MustExec(s, "thinkpol", "space", "office")
-	reaches(s.T, s.machine, s.inOffice, 3*time.Minute)
+	reaches(s.T, s.machine, s.inOffice, homesMeet)
 	s.machine.MustExec(s, "thinkpol", "space", "home")
 	inOffice[1][1] = time.Now()
 	s.machine.MustExec(s, "thinkpol", "leave", "-yes", "office")

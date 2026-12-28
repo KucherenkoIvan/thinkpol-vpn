@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -21,7 +22,7 @@ const (
 	BinDir = "/opt/thinkpol/bin"
 	// SrcDir holds the checkout, which is at its own path too.
 	SrcDir = "/src"
-	// RealTimersDir has a thinkpol with WireGuard's real timers.
+	// RealTimersDir has a thinkpol with WireGuard's real timers and the real quiet time.
 	RealTimersDir = BinDir + "/real"
 )
 
@@ -221,9 +222,9 @@ func buildImage(ctx context.Context, root, platform string) (string, error) {
 	return ref, nil
 }
 
-// buildTools builds what the nodes run into dir. thinkpol's WireGuard runs
-// its timers sped up by WGTimerScale, so the lab sees rekeys without
-// waiting them out in real time.
+// buildTools builds what the nodes run into dir. thinkpol runs WireGuard's
+// timers and the quiet time of a link sped up by WGTimerScale, so the lab sees
+// rekeys and suspended links without waiting them out in real time.
 func buildTools(ctx context.Context, root, arch, dir string) error {
 	scale, err := WGTimerScale()
 	if err != nil {
@@ -238,12 +239,18 @@ func buildTools(ctx context.Context, root, arch, dir string) error {
 	if err != nil {
 		return err
 	}
+	overlay, err := quietTimeOverlay(root, tmp, scale)
+	if err != nil {
+		return err
+	}
 	version := "-ldflags=-X main.version=" + ThinkpolVersion
-	thinkpol := []string{"build", version, "-o", filepath.Join(dir, "thinkpol")}
+	thinkpol := []string{"build", version, "-overlay", overlay, "-o", filepath.Join(dir, "thinkpol")}
 	if modfile != "" {
 		thinkpol = append(thinkpol, "-modfile", modfile)
 	}
-	for _, args := range [][]string{
+	var builds sync.WaitGroup
+	var failed [6]error
+	for i, args := range [len(failed)][]string{
 		append(thinkpol, "./cmd/thinkpol"),
 		{"build", version, "-o", filepath.Join(dir, "real", "thinkpol"), "./cmd/thinkpol"},
 		{"build", "-o", dir, "./lab/labctl", "./lab/labdns", "./lab/labmeet"},
@@ -255,9 +262,11 @@ func buildTools(ctx context.Context, root, arch, dir string) error {
 		{"test", "-c", "-o", filepath.Join(dir, "udp.test"), "./internal/dataplane/transport/udp"},
 	} {
 		cmd := append([]string{"GOOS=linux", "GOARCH=" + arch, "CGO_ENABLED=0", "go", "-C", root, args[0], "-trimpath", "-buildvcs=false"}, args[1:]...)
-		if _, err := run(ctx, nil, "env", cmd...); err != nil {
-			return fmt.Errorf("lab: %w", err)
-		}
+		builds.Go(func() { _, failed[i] = run(ctx, nil, "env", cmd...) })
+	}
+	builds.Wait()
+	if err := errors.Join(failed[:]...); err != nil {
+		return fmt.Errorf("lab: %w", err)
 	}
 	// What tpol-admin sets a machine up with, where it looks for it.
 	return os.Link(filepath.Join(dir, "thinkpol"), filepath.Join(dir, "thinkpol-linux-"+arch))
