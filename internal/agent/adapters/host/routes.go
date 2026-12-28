@@ -1,4 +1,4 @@
-package agent
+package host
 
 import (
 	"context"
@@ -8,25 +8,24 @@ import (
 	"slices"
 	"sync"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/netcfg"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 )
 
-// The engine's ports over the host's adapters, which know nothing of the engine.
-
-// overlayInterface, with ModeLAN, makes the TUN's addresses host
+// overlayInterface, with domain.ModeLAN, makes the TUN's addresses host
 // routes (/32, /128): otherwise a network of theirs is routed into it (on macOS
 // the utun's halves, on Linux the kernel's prefix route).
 type overlayInterface struct {
 	c    netcfg.Configurator
-	mode routetable.Mode
+	mode domain.Mode
 }
 
 func (o overlayInterface) Apply(ctx context.Context, c dataplane.InterfaceConfig) error {
 	addrs := c.Addrs
-	if o.mode == routetable.ModeLAN {
+	if o.mode == domain.ModeLAN {
 		addrs = make([]netip.Prefix, len(c.Addrs))
 		for i, p := range c.Addrs {
 			addrs[i] = netip.PrefixFrom(p.Addr(), p.Addr().BitLen())
@@ -41,8 +40,8 @@ func (o overlayInterface) Close() error { return o.c.Close() }
 // routeTable adds what the engine doesn't know: the resolver's direct upstreams
 // (macOS's scoped routes, and the leak guard's exemption).
 type routeTable struct {
-	rt   RouteEnforcer
-	mode routetable.Mode
+	rt   RouteTable
+	mode domain.Mode
 
 	// mu orders Enforce, SetDirectUpstreams and Close: every Enforce
 	// carries the upstreams of its time.
@@ -59,7 +58,7 @@ type routeTable struct {
 
 var errRouteTableClosed = errors.New("route table closed")
 
-func newRouteTable(rt RouteEnforcer, mode routetable.Mode) *routeTable {
+func newRouteTable(rt RouteTable, mode domain.Mode) *routeTable {
 	return &routeTable{rt: rt, mode: mode}
 }
 
@@ -74,8 +73,8 @@ func (t *routeTable) Enforce(ctx context.Context, w dataplane.RouteTableWant) er
 }
 
 func (t *routeTable) wantOf(w dataplane.RouteTableWant) routetable.Want {
-	if t.mode == routetable.ModeLAN {
-		return routetable.Want{Mode: t.mode, TUN: w.TUN, Nodes: w.Nodes, IPv6: w.IPv6, Bypass: w.Bypass, Learned: t.learned}
+	if t.mode == domain.ModeLAN {
+		return routetable.Want{Mode: routetable.ModeLAN, TUN: w.TUN, Nodes: w.Nodes, IPv6: w.IPv6, Bypass: w.Bypass, Learned: t.learned}
 	}
 	return routetable.Want{
 		TUN: w.TUN, Overlay: w.Overlay, Direct: w.Direct, Bypass: w.Bypass, IPv6: w.IPv6,
@@ -83,14 +82,7 @@ func (t *routeTable) wantOf(w dataplane.RouteTableWant) routetable.Want {
 	}
 }
 
-// SetUsers has the users' packets go around the tunnel, from the first Enforce on.
-func (t *routeTable) SetUsers(ctx context.Context, users []uint32) error {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if t.closed || t.mode == routetable.ModeLAN || slices.Equal(users, t.users) {
-		return nil
-	}
-	t.users = users
+func (t *routeTable) again(ctx context.Context) error {
 	if t.want == nil {
 		return nil
 	}
@@ -98,6 +90,17 @@ func (t *routeTable) SetUsers(ctx context.Context, users []uint32) error {
 		return fmt.Errorf("route table: %w", err)
 	}
 	return nil
+}
+
+// SetUsers has the users' packets go around the tunnel, from the first Enforce on.
+func (t *routeTable) SetUsers(ctx context.Context, users []uint32) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.closed || t.mode == domain.ModeLAN || slices.Equal(users, t.users) {
+		return nil
+	}
+	t.users = users
+	return t.again(ctx)
 }
 
 // SetLearned has the p2p links' addresses reached by the physical network.
@@ -108,13 +111,7 @@ func (t *routeTable) SetLearned(ctx context.Context, addrs []netip.Addr) error {
 		return nil
 	}
 	t.learned = addrs
-	if t.want == nil {
-		return nil
-	}
-	if err := t.rt.Enforce(ctx, t.wantOf(*t.want)); err != nil {
-		return fmt.Errorf("route table: %w", err)
-	}
-	return nil
+	return t.again(ctx)
 }
 
 // SetDirectUpstreams keeps the direct DNS upstreams reachable from the sockets
@@ -133,21 +130,15 @@ func (t *routeTable) SetDirectUpstreams(ctx context.Context, addrs []netip.AddrP
 		return nil
 	}
 	t.upstreams, t.exempted = addrs, nil
-	if t.want == nil {
-		return nil
-	}
-	if err := t.rt.Enforce(ctx, t.wantOf(*t.want)); err != nil {
-		return fmt.Errorf("route table: %w", err)
-	}
-	return nil
+	return t.again(ctx)
 }
 
 // exempt is what the leak guard exempts, which is also the kill switch's
-// connected shape. False before the first Enforce.
+// connected shape. False before the first Enforce, and once closed.
 func (t *routeTable) exempt() (routetable.Exempt, bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.want == nil {
+	if t.want == nil || t.closed {
 		return routetable.Exempt{}, false
 	}
 	if t.exempted == nil {
@@ -157,38 +148,8 @@ func (t *routeTable) exempt() (routetable.Exempt, bool) {
 	return *t.exempted, true
 }
 
-func (t *routeTable) Status() dataplane.RouteTableStatus {
-	st := t.rt.Status()
-	return dataplane.RouteTableStatus{
-		Enforced: st.Enforced, Error: routeTableError(st.Error), GuardEnforced: st.GuardEnforced, GuardError: routeTableError(st.GuardError),
-		Routes: st.Routes, LastApply: st.LastApply,
-		Reapplies: st.Reapplies, RulesAhead: st.RulesAhead, OverlayAhead: st.OverlayAhead,
-		CorruptRecords: st.CorruptRecords, UnownedRoutes: st.UnownedRoutes,
-		ReappliesBy: dataplane.RouteTableTriggers(st.ReappliesBy),
-		Events:      dataplane.RouteTableEvents(st.Events),
-	}
-}
-
-// routeTableError reports a code it doesn't know as a failed apply, so a
-// problem is never lost.
-func routeTableError(p routetable.ErrorCode) dataplane.RouteTableError {
-	if p == "" {
-		return ""
-	}
-	if e, ok := routeTableErrors[p]; ok {
-		return e
-	}
-	return dataplane.RouteTableApplyFailed
-}
-
-var routeTableErrors = map[routetable.ErrorCode]dataplane.RouteTableError{
-	routetable.ErrorApply:            dataplane.RouteTableApplyFailed,
-	routetable.ErrorReapply:          dataplane.RouteTableReapplyFailed,
-	routetable.ErrorUnsupported:      dataplane.RouteTableUnsupported,
-	routetable.ErrorTUNDown:          dataplane.RouteTableTUNDown,
-	routetable.ErrorGuard:            dataplane.RouteTableGuardFailed,
-	routetable.ErrorGuardUnsupported: dataplane.RouteTableGuardUnsupported,
-}
+func (t *routeTable) Changed() <-chan struct{}           { return t.rt.Changed() }
+func (t *routeTable) Status() dataplane.RouteTableStatus { return t.rt.Status() }
 
 func (t *routeTable) Close() error {
 	t.mu.Lock()
@@ -198,20 +159,20 @@ func (t *routeTable) Close() error {
 }
 
 // dnsResolver is the engine's Resolver; a valid listen replaces where it listens
-// and whom it answers. With ModeLAN every name outside the space
+// and whom it answers. With domain.ModeLAN every name outside the space
 // resolves direct, whatever the rules say: they route nothing there, so a name
 // they send to an exit node or block would only fail.
 type dnsResolver struct {
 	s      *dns.Server
 	listen netip.Addr
-	mode   routetable.Mode
+	mode   domain.Mode
 }
 
 func (r dnsResolver) Update(c dataplane.ResolverConfig) { r.s.Update(r.config(c)) }
 func (r dnsResolver) Unanswered() bool                  { return r.s.Unanswered() }
 
 func (r dnsResolver) config(c dataplane.ResolverConfig) dns.Config {
-	if r.mode == routetable.ModeLAN {
+	if r.mode == domain.ModeLAN {
 		c.Route, c.RouteAddr = nil, nil // nil: direct
 	}
 	d := dnsConfig(c)

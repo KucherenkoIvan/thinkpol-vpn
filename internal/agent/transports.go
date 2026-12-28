@@ -5,13 +5,10 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
-	"net/netip"
 	"slices"
 	"syscall"
 
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/ifbind"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/netcfg"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/host"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/p2p"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/program"
@@ -32,42 +29,15 @@ type TransportOptions struct {
 	Log *slog.Logger
 }
 
-// physicalControl has a device's links leave by the physical network, around the TUN
-// and another VPN. With no way there the socket doesn't open. The mark is what Linux's
-// kill switch and routes know a link by. What Linux dials at this computer's own address
-// isn't bound: a container's published port is one, and a bound socket's packets would
-// go out of the network card instead of to the container.
-func physicalControl(network, address string, c syscall.RawConn) error {
-	if linksMarked {
-		if err := routetable.SocketControl()(network, address, c); err != nil {
-			return err
-		}
-		if to, err := netip.ParseAddrPort(address); err == nil && netcfg.OnThisComputer(to.Addr()) {
-			return nil
-		}
-	}
-	return ifbind.Control(func(to netip.Addr) (ifbind.Interface, error) {
-		r, index, err := netcfg.PhysicalRoute(to)
-		return ifbind.Interface{Name: r.Interface, Index: index}, err
-	})(network, address, c)
-}
-
 // Transports is the node's transport registry: every transport a map may name.
-// Programs' transports dial by themselves. Where the TUN takes everything, Linux's mark
-// alone takes a link around it, by whichever interface main has now; a server's
-// listeners are on all of them.
+// Programs' transports dial by themselves.
 func Transports(o TransportOptions) (*transport.Registry, error) {
 	if o.P2P == nil {
 		o.P2P = p2p.New(p2p.Options{})
 	}
 	var control func(network, address string, c syscall.RawConn) error
 	if o.RoutesAll != nil {
-		control = func(network, address string, c syscall.RawConn) error {
-			if linksMarked && o.RoutesAll() {
-				return routetable.SocketControl()(network, address, c)
-			}
-			return physicalControl(network, address, c)
-		}
+		control = host.LinkControl(o.RoutesAll)
 	}
 	all := []transport.Transport{udp.New(udp.Options{Control: control}), reality.New(reality.Options{Control: control, NotSentAuto: true, Log: o.Log}), o.P2P}
 	names := slices.Sorted(maps.Keys(o.Options))

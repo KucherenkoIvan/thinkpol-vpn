@@ -9,9 +9,12 @@ import (
 
 // SettingsQuery is what the node runs with. Any goroutine may ask.
 type SettingsQuery struct {
-	Choices  ports.Choices                  // nil in a server's worker
-	Defaults domain.Choices                 // config.json's
-	space    atomic.Pointer[domain.Choices] // TakeDefaults's
+	Choices  ports.Choices  // nil in a server's worker
+	Defaults domain.Choices // config.json's
+	// FailClosed and LinksMarked are domain.KillSwitchSettings'.
+	FailClosed, LinksMarked bool
+
+	space atomic.Pointer[domain.Choices] // TakeDefaults's
 }
 
 func (q *SettingsQuery) member() domain.Choices {
@@ -28,3 +31,12 @@ func (q *SettingsQuery) Settings() domain.Settings {
 	}
 	return domain.Settle(q.member(), q.Defaults, space)
 }
+
+func (q *SettingsQuery) KillSwitchSettings() domain.KillSwitchSettings {
+	k := q.Settings().KillSwitchSettings()
+	k.FailClosed, k.LinksMarked = q.FailClosed, q.LinksMarked
+	return k
+}
+
+// AsksRouter is whether a p2p link may have the router open a port.
+func (q *SettingsQuery) AsksRouter() bool { return q.KillSwitchSettings().AllowsRouter() }

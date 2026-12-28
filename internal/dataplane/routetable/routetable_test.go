@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/bubble"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/netcfg"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/lists"
@@ -438,7 +439,7 @@ func TestEnforcerAppliesChangesAndReappliesOnEvents(t *testing.T) {
 		f.events <- struct{}{}
 		after(t, settled, "a failed re-Apply in the status", func() bool {
 			st := e.Status()
-			return !st.Enforced && st.Error == routetable.ErrorReapply
+			return !st.Enforced && st.Error == dataplane.RouteTableReapplyFailed
 		})
 		f.setFail(false)
 		after(t, routetable.RetryAfter, "a retry RetryAfter after the failed re-Apply", func() bool { return e.Status().Enforced })
@@ -451,7 +452,7 @@ func TestEnforcerAppliesChangesAndReappliesOnEvents(t *testing.T) {
 		if err := e.Enforce(ctx, w2); err == nil {
 			t.Fatal("Enforce succeeded on a failing configurator")
 		}
-		if st := e.Status(); st.Enforced || st.Error != routetable.ErrorApply {
+		if st := e.Status(); st.Enforced || st.Error != dataplane.RouteTableApplyFailed {
 			t.Errorf("status after a failed Enforce: %+v", st)
 		}
 		f.setFail(false)
@@ -557,7 +558,7 @@ func TestGuardEventsDontPushTheRoutesRetryBack(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		e, f, g := failingRig(t, routetable.Want{TUN: "thinkpol0"})
 		f.events <- struct{}{}
-		after(t, settled, "a failed re-Apply", func() bool { return e.Status().Error == routetable.ErrorReapply })
+		after(t, settled, "a failed re-Apply", func() bool { return e.Status().Error == dataplane.RouteTableReapplyFailed })
 		n, k := len(f.attemptTimes()), g.count()
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
@@ -581,7 +582,7 @@ func TestEnforcerStopsOnAnUnsupportedKernel(t *testing.T) {
 		if err := e.Enforce(context.Background(), w); !errors.Is(err, errors.ErrUnsupported) {
 			t.Fatalf("Enforce: %v", err)
 		}
-		if st := e.Status(); st.Enforced || st.Error != routetable.ErrorUnsupported {
+		if st := e.Status(); st.Enforced || st.Error != dataplane.RouteTableUnsupported {
 			t.Errorf("status %+v", st)
 		}
 		f.setFail(false)
@@ -671,7 +672,7 @@ func TestStatusSaysWhatTriggeredEachReapply(t *testing.T) {
 		if err := e.Enforce(t.Context(), routetable.Want{TUN: "thinkpol0"}); err != nil {
 			t.Fatal(err)
 		}
-		by := func() routetable.Triggers { return e.Status().ReappliesBy }
+		by := func() dataplane.RouteTableTriggers { return e.Status().ReappliesBy }
 		after(t, settled, "the check after Enforce", func() bool { return by().Resume == 1 })
 		f.events <- struct{}{}
 		after(t, settled, "a re-apply on an event", func() bool { return by().Change == 1 })
@@ -679,18 +680,18 @@ func TestStatusSaysWhatTriggeredEachReapply(t *testing.T) {
 		after(t, settled, "the guard put back on its event", func() bool { return by().Guard == 1 })
 		f.setFail(true)
 		f.events <- struct{}{}
-		after(t, settled, "a failed re-apply", func() bool { return e.Status().Error == routetable.ErrorReapply })
+		after(t, settled, "a failed re-apply", func() bool { return e.Status().Error == dataplane.RouteTableReapplyFailed })
 		f.setFail(false)
 		after(t, retried, "the retry", func() bool { return e.Status().Enforced })
 
 		st := e.Status()
-		if want := (routetable.Triggers{Change: 2, Retry: 1, Resume: 1, Guard: 1}); st.ReappliesBy != want {
+		if want := (dataplane.RouteTableTriggers{Change: 2, Retry: 1, Resume: 1, Guard: 1}); st.ReappliesBy != want {
 			t.Errorf("re-applies by trigger %+v, want %+v", st.ReappliesBy, want)
 		}
 		if b := st.ReappliesBy; b.Change+b.Backstop+b.Retry+b.Resume+b.Guard != st.Reapplies || st.Reapplies == 0 {
 			t.Errorf("the triggers %+v don't add up to the %d re-applies", b, st.Reapplies)
 		}
-		if st.Events != c.events {
+		if st.Events != dataplane.RouteTableEvents(c.events) {
 			t.Errorf("events %+v, want the configurator's %+v", st.Events, c.events)
 		}
 
@@ -698,7 +699,7 @@ func TestStatusSaysWhatTriggeredEachReapply(t *testing.T) {
 		if err := e.Close(); err != nil {
 			t.Fatal(err)
 		}
-		if st := e.Status(); st != (routetable.Status{}) {
+		if st := e.Status(); st != (dataplane.RouteTableStatus{}) {
 			t.Errorf("status after Close: %+v", st)
 		}
 	})

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/hex"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/servers"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -52,7 +53,7 @@ func TestTheDataPlaneFetchesAndKeepsBlobs(t *testing.T) {
 		seeds.Add(data)
 		a := newRunningNode()
 		dpA := a.dataPlane(t, reg, s.a, s.verified(t, 1))
-		dpA.Blobs, dpA.ServeBlobs = blobService(tn, seedStore{seeds}, dpA.Log, serverAnswers...), true
+		dpA.Blobs, dpA.Worker = blobService(tn, seedStore{seeds}, dpA.Log, serverAnswers...), true
 		a.run(t, dpA)
 
 		cacheB := located(s.nodeDir(t, s.b, 1)).blobDir()
@@ -122,7 +123,7 @@ func TestServerSeedsItsWorker(t *testing.T) {
 		writeFile(t, filepath.Join(dir, hex.EncodeToString(ref.SHA256[:])), ru, 0o600)
 
 		sup := &fakeSupervisor{}
-		runServerSpacesIn(t, s, sup, func(ss *serverSpaces) { ss.seeds = at.ReadSeeds })
+		runServerSpacesIn(t, s, sup, func(ss *servers.Spaces) { ss.Seeds = at.ReadSeeds })
 		soon(t, func() bool { _, _, n := sup.last(); return n >= 1 })
 		sp, _, _ := sup.last()
 		if sp[0].Seeds == nil {
@@ -142,7 +143,7 @@ func TestServerSeedsItsWorker(t *testing.T) {
 		w := newRunningNode()
 		base := w.dataPlane(t, reg, NodeKeys{}, nil)
 		base.tuning.blobOptions = blobs.Options{Limits: fastBlobs}
-		base.Namespace.BlobNet = blobs.Net{Listen: tn.Listen, Dial: tn.Dial}
+		base.On.BlobNet = blobs.Net{Listen: tn.Listen, Dial: tn.Dial}
 		sess := newFakeSession(s.id)
 		sess.Seeds = worker.NewSeeds()
 		sess.Seeds.Add(ru)

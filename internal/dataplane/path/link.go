@@ -13,13 +13,13 @@ import (
 	"log/slog"
 	"net"
 	"net/netip"
-	"regexp"
 	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path/decide"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/redact"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 )
 
@@ -386,7 +386,7 @@ func (l *link) close(why string, err error) {
 		attrs := append([]any{"reason", why}, l.logAttrs(now)...)
 		attrs = append(attrs, rules...)
 		if err != nil {
-			attrs = append(attrs, "err", redact(err))
+			attrs = append(attrs, "err", redact.Error(err))
 		}
 		if up := l.upSince.Load(); up != 0 {
 			// From its first answer to its last: not the silence before
@@ -404,7 +404,7 @@ func (l *link) failed(op string, count *atomic.Uint64, err error) {
 	if count.Add(1) == 1 {
 		level = slog.LevelInfo
 	}
-	l.node.opts.Log.Log(context.Background(), level, "link "+op+" failed", append(l.logAttrs(0), "err", redact(err))...)
+	l.node.opts.Log.Log(context.Background(), level, "link "+op+" failed", append(l.logAttrs(0), "err", redact.Error(err))...)
 }
 
 // refusedTooLong warns once: what the overlay sends at that size is lost until
@@ -416,7 +416,7 @@ func (l *link) refusedTooLong(size int, err error) {
 		level = slog.LevelWarn
 	}
 	l.node.opts.Log.Log(context.Background(), level, "link refused a packet as too long for its network",
-		append(l.logAttrs(0), "frame_bytes", size, "err", redact(err))...)
+		append(l.logAttrs(0), "frame_bytes", size, "err", redact.Error(err))...)
 }
 
 // watchRemote logs a NAT rebind the listener follows. Only the node's watcher
@@ -460,22 +460,6 @@ func portOf(a net.Addr) int {
 		return int(ap.Port())
 	}
 	return 0
-}
-
-// addrPattern errs on matching too much (a clock reading), never too little.
-var addrPattern = regexp.MustCompile(`\[[0-9A-Za-z:.%_-]+\](:\d+)?|` +
-	`(?i)::ffff:\d{1,3}(?:\.\d{1,3}){3}(?:%[0-9A-Za-z_-]+)?|` +
-	`\b\d{1,3}(?:\.\d{1,3}){3}(:\d+)?\b|` +
-	`[0-9A-Fa-f]{0,4}(?::[0-9A-Fa-f]{0,4}){2,7}(?:%[0-9A-Za-z_-]+)?`)
-
-// A *net.OpError quotes both ends' addresses, and logs may leave the device.
-func redact(err error) string { return addrPattern.ReplaceAllString(err.Error(), "<addr>") }
-
-func RedactError(err error) string {
-	if err == nil {
-		return ""
-	}
-	return redact(err)
 }
 
 type queuedFrame struct {

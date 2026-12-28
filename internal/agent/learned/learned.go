@@ -1,6 +1,8 @@
 // Package learned is where a node may send to that it knows of only from a peer: the
 // rule for such an address, and how many a device or a server's worker process may have
 // open at once (transport p2p).
+//
+//archcheck:ports-only a device's p2p links and a server's supervisor hold to one rule
 package learned
 
 import (
@@ -96,9 +98,11 @@ func Attached() ([]netip.Prefix, error) {
 	return out, nil
 }
 
-// Way is from a UDP port of this machine's to an address learned from a peer.
+// Way is from a port of this machine's to an address learned from a peer, by UDP, or to
+// one that the map has outside the space.
 type Way struct {
-	From uint16
+	TCP  bool
+	From uint16 // 0 is any
 	To   netip.AddrPort
 }
 

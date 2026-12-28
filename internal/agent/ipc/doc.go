@@ -51,4 +51,6 @@
 // EOF on the control socket means the other side is gone. Kinds a side
 // doesn't know are errors, not ignored: both ends are always the same
 // binary, which the version in Init confirms.
+//
+//archcheck:ports-only a server's processes talk over it (DESIGN.md "Repository layout")
 package ipc

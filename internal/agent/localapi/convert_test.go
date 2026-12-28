@@ -3,6 +3,7 @@ package localapi
 import (
 	"bytes"
 	"errors"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"io"
 	"net/netip"
 	"reflect"
@@ -20,7 +21,6 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/packettest"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/router"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/rules"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/program"
@@ -110,7 +110,7 @@ func TestWorkerLastExitReachesStatusAndCLI(t *testing.T) {
 	st := agent.Status{
 		Connection: agent.ConnectionServing,
 		Workers: []agent.WorkerStatus{{
-			Space: netmap.SpaceID{0xab}, Ready: false, Starts: 1, LastExit: supervisor.ExitSpawnFailed,
+			Space: netmap.SpaceID{0xab}, Ready: false, Starts: 1, LastExit: string(supervisor.ExitSpawnFailed),
 		}},
 	}
 	out := statusProto(st, "")
@@ -243,8 +243,8 @@ func TestKillSwitchText(t *testing.T) {
 
 // A node's mode reaches the status; one that runs closed off has none.
 func TestTheModeReachesTheStatus(t *testing.T) {
-	for mode, want := range map[routetable.Mode]localapiv1.Mode{
-		routetable.ModeTunnel: localapiv1.Mode_MODE_TUNNEL, routetable.ModeLAN: localapiv1.Mode_MODE_LAN,
+	for mode, want := range map[domain.Mode]localapiv1.Mode{
+		domain.ModeTunnel: localapiv1.Mode_MODE_TUNNEL, domain.ModeLAN: localapiv1.Mode_MODE_LAN,
 	} {
 		if got := statusProto(agent.Status{Mode: mode}, "").GetMode(); got != want {
 			t.Errorf("mode %s: %v, want %v", mode, got, want)
@@ -352,8 +352,8 @@ func TestATimeOutOfRangeDoesNotBreakTheJSON(t *testing.T) {
 // while DNS is protected.
 func TestDNSCausesReachStatusDiagAndCLI(t *testing.T) {
 	causes := []string{`DNS set by hand on "Wi-Fi"`, "another resolver takes names under example.net (/etc/resolver)", `systemd-resolved link eth1\x1b has domain ~example.net`}
-	st := agent.Status{Connection: agent.ConnectionRunning, DataPlane: &dataplane.Status{}, DNSUnprotected: true,
-		DNSCauses: []string{causes[0], causes[1], "systemd-resolved link eth1\x1b has domain ~example.net"}}
+	st := agent.Status{Connection: agent.ConnectionRunning, DataPlane: &dataplane.Status{}}
+	st.Names.Unprotected, st.Names.Causes = true, []string{causes[0], causes[1], "systemd-resolved link eth1\x1b has domain ~example.net"}
 	out := statusProto(st, "")
 	if got := out.GetHealth().GetDnsCauses(); !slices.Equal(got, causes) {
 		t.Errorf("dns_causes %q, want %q", got, causes)
@@ -381,7 +381,7 @@ func TestDNSCausesReachStatusDiagAndCLI(t *testing.T) {
 		t.Errorf("diag without the causes:\n%s", diag.String())
 	}
 
-	st.DNSUnprotected = false
+	st.Names.Unprotected = false
 	if got := statusProto(st, "").GetHealth().GetDnsCauses(); len(got) != 0 {
 		t.Errorf("causes while protected: %q", got)
 	}
@@ -461,7 +461,7 @@ func TestRulesNotAppliedReachStatus(t *testing.T) {
 	if len(s) != 2 || s[0].GetItem() != "local rule 2" || s[0].GetReason() != rules.ReasonNoChain.String() || s[1].GetItem() != "space rule 1" {
 		t.Errorf("skipped %v", s)
 	}
-	st.Mode = routetable.ModeLAN
+	st.Mode = domain.ModeLAN
 	if s := statusProto(st, "").GetDataPlane().GetSkipped(); len(s) != 0 {
 		t.Errorf("with only the overlay routed: skipped %v", s)
 	}

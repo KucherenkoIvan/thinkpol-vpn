@@ -72,7 +72,8 @@ func rollback(p Platform, cfg Config) (*RollbackReport, error) {
 	}
 	defer unlock()
 	r := &RollbackReport{RecordErr: p.ConnectRecord.Save(false), next: readNextStart(cfg)}
-	r.Parts = p.clearHost()
+	server, device := p.clearHost()
+	r.Parts = append(server, device...)
 	return r, r.err()
 }
 

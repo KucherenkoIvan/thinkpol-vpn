@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/engine"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/servers"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -150,7 +152,7 @@ func TestTheSupervisorsNodeChecksAWorkersMap(t *testing.T) {
 // idle zero is fastPaths'.
 func startWorkerNode(t *testing.T, s *testSpace, reg *transport.Registry, tn *blobstest.Net, version uint64, idle path.Range, handed chan []byte) *runningNode {
 	t.Helper()
-	config, err := DecodeWorkerConfig(s.workerConfig(t, s.a, version))
+	config, err := servers.DecodeWorkerConfig(s.workerConfig(t, s.a, version))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -160,10 +162,10 @@ func startWorkerNode(t *testing.T, s *testSpace, reg *transport.Registry, tn *bl
 	if idle != (path.Range{}) {
 		base.tuning.path.Idle = idle
 	}
-	base.Namespace.BlobNet = blobs.Net{Listen: tn.Listen, Dial: tn.Dial}
+	base.On.BlobNet = blobs.Net{Listen: tn.Listen, Dial: tn.Dial}
 	dp := workerDataPlane(base, config, base.Log, worker.NewSeeds(), func(b []byte) error { handed <- b; return nil }, testWays())
-	dp.membership = membershipOf(t, s.verified(t, version), config.Keys, true, config.Allowed)
-	dp.Maps, dp.Inbound = a.maps, DirectInbound(reg)
+	dp.Member = membershipOf(t, s.verified(t, version), config.Keys, true, config.Allowed)
+	dp.Maps, dp.Inbound = a.maps, engine.DirectInbound(reg)
 	a.run(t, dp)
 	return a
 }
@@ -254,7 +256,7 @@ func TestADeviceBusyFromItsStartTakesTheNewerMap(t *testing.T) {
 		dp.Blobs = blobs.NewOnNet(blobs.Options{Log: dp.Log, Limits: fastBlobs, TakeMap: func(b []byte) error { taken <- b; return nil }},
 			blobs.Net{Listen: tn.Listen, Dial: tn.Dial})
 		l := &linkedFirst{Handler: dp.Log.Handler(), up: make(chan struct{})}
-		dp.Namespace.NewConfigurator = func(netcfg.Owner) (netcfg.Configurator, error) { return l, nil }
+		dp.On.NewConfigurator = func(netcfg.Owner) (netcfg.Configurator, error) { return l, nil }
 		dp.Log = slog.New(l)
 		b.run(t, dp)
 		a4, _ := overlay(1)

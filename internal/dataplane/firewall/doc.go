@@ -591,9 +591,7 @@
 //
 // [KillSwitch] lets nothing out of any interface but loopback except
 // what [KillSwitchRules] allows, both families, a socket bound to an
-// interface or not: the entry nodes and, where it is allowed, the local network (the
-// private subnets the device is on, the agent's to say, and [LocalNetworkScoped])
-// in Allow;
+// interface or not: the entry nodes and, where it is allowed, the local network, in Allow;
 // while connected the TUN, the direct destinations (Direct) and, on
 // macOS, DNS to the direct upstreams; on Linux the links' marked
 // sockets; and always DHCP (v4 and v6) and the link's neighbour
@@ -604,7 +602,7 @@
 // port 53 or 853 (RESIDUAL-RISKS.md RR62).
 // Everything else is refused (a reset, an ICMP error).
 // What is allowed, and when it is in place, is the agent's choice (the
-// agent package doc, "The kill switch"; on a device that routes the
+// agent/adapters/host package doc, "The kill switch"; on a device that routes the
 // overlay alone, never: it would refuse everything outside the overlay);
 // the firewall applies it, checks it is whole, and removes it. It is an
 // owner of its own, apart from the guard: the guard is the connection's

@@ -112,6 +112,7 @@ type counters struct {
 type Server struct {
 	opts      Options
 	upstreams atomic.Pointer[[]netip.AddrPort]
+	cfg       atomic.Pointer[Config]
 	cache     *cache
 	inflight  chan struct{}
 	n         counters
@@ -121,9 +122,9 @@ type Server struct {
 	clientsMu sync.Mutex
 	perClient map[netip.Addr]int
 
+	// mu is held while a listener waits for its queries to end: answering one never takes it.
 	mu      sync.Mutex
 	closed  bool
-	cfg     *Config
 	serving map[netip.Addr]*listening
 	retry   *time.Timer
 	// failing are the addresses it couldn't listen on, said once each.
@@ -150,7 +151,7 @@ func New(o Options) *Server {
 	}
 	s := &Server{opts: o, cache: newCache(max(o.CacheSize, 0)), inflight: make(chan struct{}, maxInflight), exchange: exchangeWith,
 		perClient: map[netip.Addr]int{}, serving: map[netip.Addr]*listening{}, failing: map[netip.Addr]bool{}}
-	s.cfg = &Config{}
+	s.cfg.Store(&Config{})
 	s.SetUpstreams(o.Upstreams)
 	return s
 }
@@ -196,22 +197,16 @@ func (s *Server) Update(c Config) {
 	if s.closed {
 		return
 	}
-	cc := c
-	s.cfg = &cc
+	s.cfg.Store(&c)
 	s.cache.flush()
 	s.reconcile()
 }
 
-func (s *Server) config() *Config {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.cfg
-}
-
 // s.mu is held.
 func (s *Server) reconcile() {
-	want := make(map[netip.Addr]bool, len(s.cfg.Listen))
-	for _, a := range s.cfg.Listen {
+	listen := s.cfg.Load().Listen
+	want := make(map[netip.Addr]bool, len(listen))
+	for _, a := range listen {
 		want[a.Unmap()] = true
 	}
 	for a, l := range s.serving {

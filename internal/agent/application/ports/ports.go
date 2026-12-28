@@ -4,6 +4,8 @@ package ports
 import (
 	"context"
 	"errors"
+	"net/netip"
+	"strings"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
@@ -47,22 +49,62 @@ type DataPlane interface {
 	// Apply puts the newest map in force, and tries again itself if that fails. picked
 	// is the entry node whose transports were just picked, if any.
 	Apply(ctx context.Context, picked netmap.NodeID)
-	// LayOut puts the rules in force.
+	// LayOut puts the rules in force. Its error may be ErrSplitTunnelNotEnforced or
+	// ErrSplitTunnelIncomplete.
 	LayOut() error
+	// SendDirect has the local network go around the tunnel, whatever the rules say.
+	SendDirect(localNetwork []netip.Prefix)
 	Stop()
-	// Unprotected is why the system may resolve names outside the tunnel, nil if it
-	// doesn't.
+	// Entries are the addresses at which it may dial its entry nodes, on Apply's map.
+	// routed is whether the OS sends it traffic now.
+	Entries() (entries []netip.AddrPort, routed bool)
+	// Unprotected is an ErrDNSUnprotected with why, or nil.
 	Unprotected() error
 }
 
-// KillSwitch is the host's.
-type KillSwitch interface {
-	// Follow puts it as the connection, the choices and the data plane have it. due:
-	// also if it was only just put so. An error is one it tries again after.
-	Follow(ctx context.Context, due bool) error
-	// Drop removes it, whatever holds it.
-	Drop(ctx context.Context) error
+var (
+	// ErrDNSUnprotected: the device is up, but its OS may resolve names outside the
+	// tunnel (Names.Unprotected).
+	ErrDNSUnprotected = errors.New("agent: connected, but the system may resolve names outside the tunnel")
+	// ErrSplitTunnelNotEnforced is a choice whose layout failed before the router took
+	// it: the router keeps the one it had until a retry lays the new one out.
+	ErrSplitTunnelNotEnforced = errors.New("agent: split tunnel stored, but not enforced yet")
+	// ErrSplitTunnelIncomplete is a choice the router enforces, the rest of whose
+	// layout (an exit node's device, the OS routing table) failed and is retried.
+	ErrSplitTunnelIncomplete = errors.New("agent: split tunnel enforced, but laying out the rest of it failed")
+)
+
+// Names is how a connected device's OS resolves names.
+type Names struct {
+	// Unprotected: maybe outside the node's resolver (pointing it failed, or another
+	// link's domains in systemd-resolved), so names may leave outside the tunnel.
+	Unprotected bool
+	// Causes are for people, and name no server address, only a service or link and match
+	// domains.
+	Causes []string
+	// SpaceUnresolved: in mode lan the OS couldn't be given the node's resolver for the
+	// space's names, or ignores it (Windows, under Group Policy's own name rules).
+	SpaceUnresolved bool
+	// UpstreamsStale: the last read of the OS's own resolvers failed, so the direct
+	// upstreams are the ones read before and `direct` names may not resolve. The OS still
+	// resolves through the node: on its own it is not Unprotected.
+	UpstreamsStale bool
+	// NoUpstream: the resolver has no direct upstream to ask, or the OS names none now
+	// (its previous ones are still asked): `direct` names may not resolve. Not set with
+	// UpstreamsStale: those upstreams are unknown, not absent.
+	NoUpstream bool
 }
+
+// KillSwitch is the host's. What was put in place stays when the process ends.
+type KillSwitch interface {
+	// Hold has nothing leave but l. due: also if it was only just put so. The error of one
+	// that isn't in place, or not whole, may be ErrKillSwitchUnsupported.
+	Hold(ctx context.Context, l domain.MayLeave, due bool) error
+	// Remove takes away what any run left.
+	Remove() error
+}
+
+var ErrKillSwitchUnsupported = errors.New("agent: the host has no kill switch")
 
 // Host is the machine.
 type Host interface {
@@ -72,8 +114,18 @@ type Host interface {
 	// RunPrograms starts the programs of transports, if they don't run yet: not before a
 	// map has a place for the node, as the kill switch lets them out.
 	RunPrograms(ctx context.Context)
-	// Leave takes away everything of the node that is on it.
+	// Subnets are the networks it is on.
+	Subnets() []netip.Prefix
+	// Leave takes away everything of the node that is on it, or returns a
+	// *HostNotRestoredError.
 	Leave() error
+}
+
+// HostNotRestoredError has what is left on the host, by name.
+type HostNotRestoredError struct{ Left []string }
+
+func (e *HostNotRestoredError) Error() string {
+	return "agent: still on the host: " + strings.Join(e.Left, ", ")
 }
 
 // Report is what the status says of the choices and of maps. Any goroutine may call it.
@@ -82,6 +134,7 @@ type Report interface {
 	Chose(own domain.Choices, s domain.Settings)
 	Took(s domain.Settings)
 	MapRefused()
+	KillSwitch(domain.KillSwitchStatus)
 }
 
 // View shows where the node stands now, and tells what has just happened.

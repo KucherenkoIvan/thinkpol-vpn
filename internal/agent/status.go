@@ -2,19 +2,17 @@ package agent
 
 import (
 	"cmp"
-	"errors"
 	"maps"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/application/ports"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/supervisor"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/rules"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
@@ -67,7 +65,7 @@ type Status struct {
 	Interface       string
 	Workers         []WorkerStatus
 	PublicListeners []PublicListenerStatus
-	Egress          *supervisor.EgressInfo
+	Egress          *ports.Egress
 	// SplitTunnel is the device's choice; while the data plane switches,
 	// the new one as soon as the router enforces it. RulesEnforced: the
 	// router enforces it. SplitTunnelUnavailable: the map can't build it, so it is
@@ -86,7 +84,7 @@ type Status struct {
 	ConnectOnBoot bool
 	KillSwitch    KillSwitchStatus
 	// Mode is empty on a node that runs closed off.
-	Mode routetable.Mode
+	Mode domain.Mode
 	// AddressRules are the member's own (Node.SetAddressRules), not config.json's.
 	AddressRules []netmap.Rule
 	// SpaceName is empty where the map gives none.
@@ -97,27 +95,8 @@ type Status struct {
 	// LastRunUnreadable: the crash trace file was there but wasn't read;
 	// Diagnostics says why.
 	LastRunUnreadable bool
-	// DNSUnprotected: a connected device's OS may resolve names outside the
-	// node's resolver (pointing it failed, or another link's domains in
-	// systemd-resolved), so names may leave outside the tunnel.
-	DNSUnprotected bool
-	// DNSCauses are for people, and name no server address, only a service or
-	// link and match domains.
-	DNSCauses []string
-	// DNSUpstreamsStale: the last read of the OS's own resolvers failed, so
-	// the direct upstreams are the ones read before and `direct` names may not
-	// resolve. The OS still resolves through the node: on its own it is not
-	// DNSUnprotected.
-	DNSUpstreamsStale bool
-	// DNSNoUpstream: a connected device's resolver has no direct upstream to
-	// ask, or the OS names none now (its previous ones are still asked):
-	// `direct` names may not resolve. Not set with DNSUpstreamsStale: those
-	// upstreams are unknown, not absent.
-	DNSNoUpstream bool
-	// SpaceNamesUnresolved: in mode lan the OS couldn't be given the node's
-	// resolver for the space's names, or ignores it (Windows, under Group
-	// Policy's own name rules).
-	SpaceNamesUnresolved bool
+	// Names are a connected device's.
+	Names ports.Names
 	// DNSUpstreamsRefused is an exit node's: how many of the resolver's upstreams
 	// the worker's egress refuses (each is logged with its address).
 	DNSUpstreamsRefused int
@@ -150,48 +129,10 @@ type EntryNodeTransport struct {
 	FallbackOnly bool
 }
 
-type WorkerStatus struct {
-	Space  netmap.SpaceID
-	Ready  bool
-	Starts int
-	// RestartAt is when a restart after a crash is due.
-	ReadySince, RestartAt time.Time
-	// LastExit is a code; the supervisor's log has the detail.
-	LastExit supervisor.ExitReason
-}
-
-// PublicListenerStatus leaves out the listener's address.
-type PublicListenerStatus struct {
-	Transport                        string
-	Routed, Unauthenticated, NoSpace uint64
-	StreamsOverloaded                uint64
-	// StreamsBoundClosed counts connections the transport closed past its
-	// own bounds.
-	StreamsBoundClosed uint64
-	// SocketDrops is supervisor.ListenerInfo's.
-	SocketDrops uint64
-	// Refused counts the peer links the transport refused to route.
-	Refused int
-}
-
-// ErrDNSUnprotected: the device is up, but its OS may resolve names outside the
-// tunnel (Status.DNSUnprotected).
-var ErrDNSUnprotected = errors.New("agent: connected, but the system may resolve names outside the tunnel")
-
-// StartError is a data plane that failed to start. Step is safe to show anyone; Err
-// is the detail, for the node's own log.
-type StartError struct {
-	Step dataplane.Step
-	Err  error
-}
-
-const (
-	StepTUN    dataplane.Step = "tun" // creating the TUN or taking the overlay's network configuration
-	StepEngine dataplane.Step = "engine"
+type (
+	WorkerStatus         = ports.WorkerStatus
+	PublicListenerStatus = ports.PublicListenerStatus
 )
-
-func (e *StartError) Error() string { return e.Err.Error() }
-func (e *StartError) Unwrap() error { return e.Err }
 
 // report keeps a node's status: written by the goroutines that run the node, read
 // from any.
@@ -211,35 +152,25 @@ type report struct {
 	// mu, so it is never used closed.
 	engine        *dataplane.Engine
 	listeners     int
-	workers       workerReporter
+	workers       ports.Workers
 	connectOnBoot bool
 	// chosen is the member's choice of rules, and switching the one the data
 	// plane is laying out (zero when none); layoutFailed is about chosen.
 	chosen, switching ruleChoice
 	layoutFailed      bool
 	killSwitch        KillSwitchStatus
-	mode              routetable.Mode
+	mode              domain.Mode
 	addressRules      []netmap.Rule
 	sources           map[string]domain.Source
 	// section is the last one the node had, and transports are
 	// domain.Settings.Transports.
-	section    netmap.Section
-	transports domain.TransportChoices
-	lastRun    LastRun
-	// dns says why a device's OS may resolve outside its resolver.
-	dns func() error
-	// dnsNoUpstream is nil while no resolver runs.
-	dnsNoUpstream       func() bool
+	section             netmap.Section
+	transports          domain.TransportChoices
+	lastRun             LastRun
+	names               func() ports.Names // nil while down
 	dnsUpstreamsRefused int
 	exitDeadline        time.Duration
 	programs            map[string]PluginStatus
-}
-
-type workerReporter interface {
-	Workers() []supervisor.WorkerInfo
-	Report(netmap.SpaceID) ([]byte, error)
-	Listeners() []supervisor.ListenerInfo
-	Egress() supervisor.EgressInfo
 }
 
 type ruleChoice struct{ splitTunnel, exit string }
@@ -256,12 +187,16 @@ func (p *report) Took(s domain.Settings) {
 
 func (p *report) Chose(own domain.Choices, s domain.Settings) {
 	p.set(func(p *report) {
-		p.connectOnBoot, p.mode, p.addressRules, p.sources = s.ConnectOnBoot, routetable.Mode(s.Mode), nil, s.Sources
+		p.connectOnBoot, p.mode, p.addressRules, p.sources = s.ConnectOnBoot, s.Mode, nil, s.Sources
 		if own.AddressRules != nil {
 			p.addressRules = *own.AddressRules
 		}
 		p.killSwitch.On, p.killSwitch.AllowLocalNetwork = s.KillSwitch, s.AllowLocalNetwork
 	})
+}
+
+func (p *report) KillSwitch(st domain.KillSwitchStatus) {
+	p.set(func(p *report) { p.killSwitch = st })
 }
 
 func (p *report) MapRefused() { p.set(func(p *report) { p.mapsRefused++ }) }
@@ -358,38 +293,15 @@ func (p *report) statusWith(dp *dataplane.Status) Status {
 		// A switch the router took is being laid out: an earlier
 		// one's failed layout isn't its.
 		s.RulesIncomplete = s.RulesEnforced && p.layoutFailed && !switched
-		var problem error
-		if p.dns != nil {
-			problem = p.dns()
-		}
-		s.DNSUnprotected = dns.Unprotected(problem)
-		s.DNSCauses = dns.Causes(problem)
-		s.SpaceNamesUnresolved = errors.Is(problem, dns.ErrNamesUnresolved)
-		s.DNSUpstreamsStale = errors.Is(problem, dns.ErrUpstreamsStale)
-		// Unknown upstreams (stale) aren't absent ones: one cause, one code.
-		s.DNSNoUpstream = !s.DNSUpstreamsStale &&
-			(errors.Is(problem, dns.ErrNoSystemUpstream) || p.dnsNoUpstream != nil && p.dnsNoUpstream())
+		s.Names = p.names()
 		s.ExitNodesUnanswered, s.DefaultExitNodeUnanswered = exitNodeHandshakes(&st, p.transports.Dialed(p.section).Peers, p.exitDeadline)
 	}
 	if !p.closedOff() {
 		s.SplitTunnel, s.Exits, s.Exit = shown.splitTunnel, section.Presets.Exits, exitOf(section, shown)
 	}
 	if p.workers != nil {
-		for _, w := range p.workers.Workers() {
-			s.Workers = append(s.Workers, WorkerStatus{
-				Space: w.Space, Ready: w.Ready, Starts: w.Starts, ReadySince: w.ReadyAt, RestartAt: w.NextStart,
-				LastExit: w.LastExitReason,
-			})
-		}
 		e := p.workers.Egress()
-		s.Egress = &e
-		for _, l := range p.workers.Listeners() {
-			s.PublicListeners = append(s.PublicListeners, PublicListenerStatus{
-				Transport: l.Transport, Routed: l.Routed, Unauthenticated: l.Unauthenticated, NoSpace: l.NoSpace,
-				StreamsOverloaded: l.StreamsOverloaded, StreamsBoundClosed: l.StreamsBoundClosed,
-				SocketDrops: l.SocketDrops, Refused: len(l.Rejected),
-			})
-		}
+		s.Workers, s.Egress, s.PublicListeners = p.workers.Workers(), &e, p.workers.Listeners()
 	}
 	return s
 }
@@ -474,7 +386,7 @@ func (s Status) Reach() *Reach {
 	for _, p := range s.DataPlane.Peers {
 		names[p.ID] = p.Name
 	}
-	if s.Mode == routetable.ModeLAN {
+	if s.Mode == domain.ModeLAN {
 		return r
 	}
 	for _, p := range s.DataPlane.Peers {
@@ -750,7 +662,7 @@ func (s Status) dataPlaneProblems(add func(HealthLevel, Problem)) {
 	}
 	// The node addresses alone route nothing to an exit or by the
 	// split tunnel: none of their problems is the device's.
-	routesAll := s.Mode != routetable.ModeLAN
+	routesAll := s.Mode != domain.ModeLAN
 	if routesAll {
 		s.exitProblems(add)
 	}
@@ -764,16 +676,16 @@ func (s Status) dataPlaneProblems(add func(HealthLevel, Problem)) {
 		}
 	}
 	routeTableProblems(dp.RouteTable, add)
-	if s.DNSUnprotected {
+	if s.Names.Unprotected {
 		add(HealthDegraded, ProblemDNSUnprotected)
 	}
-	if s.DNSUpstreamsStale {
+	if s.Names.UpstreamsStale {
 		add(HealthDegraded, ProblemDNSUpstreamsStale)
 	}
-	if s.DNSNoUpstream {
+	if s.Names.NoUpstream {
 		add(HealthDegraded, ProblemDNSNoUpstream)
 	}
-	if s.SpaceNamesUnresolved {
+	if s.Names.SpaceUnresolved {
 		add(HealthDegraded, ProblemSpaceNames)
 	}
 }
@@ -818,4 +730,13 @@ func routeTableProblems(rt dataplane.RouteTableStatus, add func(HealthLevel, Pro
 	default:
 		add(HealthDegraded, ProblemGuard)
 	}
+}
+
+func onlyP2PPeers(links []netmap.Link) (out []path.NodeID) {
+	for _, l := range links {
+		if domain.OnlyP2P(l) {
+			out = append(out, path.NodeID(l.Peer))
+		}
+	}
+	return out
 }

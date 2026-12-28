@@ -87,7 +87,7 @@
 // and rule 5301 keeps it in the tunnel.
 //
 // [Layout.Ahead] counts other software's policy rules ahead of rule 5301
-// ([Status.RulesAhead]; health `policy_rules_ahead`): they may route
+// ([dataplane.RouteTableStatus.RulesAhead]; health `policy_rules_ahead`): they may route
 // around the tunnel.
 //
 // # Mode lan
@@ -221,10 +221,10 @@
 // and direct traffic via it enters the utun, dropped.
 //
 // A foreign host route can't be outranked. Over a tunneled destination it
-// is counted ([Layout.Ahead], [Status.RulesAhead], health
+// is counted ([Layout.Ahead], [dataplane.RouteTableStatus.RulesAhead], health
 // `policy_rules_ahead`); over an overlay address it takes a peer's traffic
 // out of the tunnel in the clear ([Layout.OverlayAhead],
-// [Status.OverlayAhead], health `overlay_routes_ahead`, down). Unlike
+// [dataplane.RouteTableStatus.OverlayAhead], health `overlay_routes_ahead`, down). Unlike
 // Linux, where unknown routes never come before the tunnel, a new on-link
 // subnet or classless route wins on macOS until the watcher re-applies (a
 // debounce after the routing socket's event). Blocking a foreign host
@@ -245,8 +245,8 @@
 // corrupted in place) are still its own to remove. The overlay's routes
 // are no host routes, so seen as foreign they count as nothing ahead. The
 // enforcer counts this boot's corrupt records and the routes with
-// thinkpol's flag that no record names ([Status.CorruptRecords],
-// [Status.UnownedRoutes]; health `route_records_corrupt`, degraded, while
+// thinkpol's flag that no record names ([dataplane.RouteTableStatus.CorruptRecords],
+// [dataplane.RouteTableStatus.UnownedRoutes]; health `route_records_corrupt`, degraded, while
 // both are nonzero) and warns of each record, naming it and saying why it
 // is corrupt: once while surveys find it unchanged, again when it comes
 // back after a survey without it, or with a new reason or mtime.
@@ -328,11 +328,11 @@
 // that fails waits for [RetryAfter] after that Apply ends). A failing
 // guard alone doesn't hold events back. A re-apply that finds everything
 // in place changes nothing: no route or rule is removed and put back.
-// [Status] says when the table isn't enforced (the TUN down included: [ErrorTUNDown]) and the agent's health then
+// [dataplane.RouteTableStatus] says when the table isn't enforced (the TUN down included: [dataplane.RouteTableTUNDown]) and the agent's health then
 // says `route_table_not_enforced` (down). It counts the re-applies, and
-// splits them by trigger ([Status.ReappliesBy]: a burst of events, the
+// splits them by trigger ([dataplane.RouteTableStatus.ReappliesBy]: a burst of events, the
 // backstop, a retry, the check after an Enforce, the guard's own event),
-// with the configurator's routing events by kind ([Status.Events]); the
+// with the configurator's routing events by kind ([dataplane.RouteTableStatus.Events]); the
 // agent's status shows both (`route_table.reapplies.*`,
 // `route_table.events.*`), and a re-apply that changes the number of
 // routes logs its trigger.
@@ -380,7 +380,7 @@
 // direct set both hold.
 //
 // Until a Want's routes first go in, no guard is applied and
-// [Status.GuardEnforced] stays false: there are no routes to guard yet,
+// [dataplane.RouteTableStatus.GuardEnforced] stays false: there are no routes to guard yet,
 // and a guard for nothing direct would refuse IPv6 to the links'
 // endpoints too, which macOS, with no socket marks, exempts only by
 // address. After a crash, the crashed run's routes and guard (its
@@ -392,13 +392,13 @@
 // applied them (TP-157). The start is then retried with nothing of ours
 // in place (RR20).
 //
-// The guard has a status of its own ([Status.GuardEnforced],
-// [Status.GuardError]): its failure never fails the routes or an Enforce.
-// A failing guard says [ErrorGuard] (health `ipv6_guard_not_enforced`) and
+// The guard has a status of its own ([dataplane.RouteTableStatus.GuardEnforced],
+// [dataplane.RouteTableStatus.GuardError]): its failure never fails the routes or an Enforce.
+// A failing guard says [dataplane.RouteTableGuardFailed] (health `ipv6_guard_not_enforced`) and
 // is retried every [RetryAfter], logged at most once a minute with the
 // count of failures since. An error wrapping [ErrGuardUnsupported] is
 // terminal: the Enforcer stops applying and watching the guard and says
-// [ErrorGuardUnsupported] (health `ipv6_guard_unsupported`), so the CLI
+// [dataplane.RouteTableGuardUnsupported] (health `ipv6_guard_unsupported`), so the CLI
 // and the tray can say that IPv6 from interface-bound apps isn't
 // confined. A device still connects: not failing closed where the OS
 // can't hold the guard is a decision.
@@ -416,7 +416,7 @@
 // protocol 86 on the routes and the rules (rules need Linux 4.17 to keep
 // a protocol: netcfg checks the rules it added came back with it, and on
 // an older kernel deletes them and fails with errors.ErrUnsupported, which
-// the Enforcer takes as final, [ErrorUnsupported], rather than leave rules
+// the Enforcer takes as final, [dataplane.RouteTableUnsupported], rather than leave rules
 // it can't tell from others); on macOS RTF_PROTO2 and the owner's record
 // (package netcfg). So a restart after a crash takes the table over, a
 // stop removes it, and a device that starts without connecting, or fails

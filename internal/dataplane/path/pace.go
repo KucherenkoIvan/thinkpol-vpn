@@ -3,6 +3,7 @@ package path
 import (
 	"time"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/redact"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 )
 
@@ -133,6 +134,6 @@ func (l *link) observe() {
 	l.pace.bound(unsent)
 	if err != nil {
 		l.node.counters.unsentBoundRefused.Add(1)
-		l.node.opts.Log.Warn("a link's socket refused its unsent bound: the link keeps the bound it had", append(l.logAttrs(now), "unsent_bound", unsent, "err", redact(err))...)
+		l.node.opts.Log.Warn("a link's socket refused its unsent bound: the link keeps the bound it had", append(l.logAttrs(now), "unsent_bound", unsent, "err", redact.Error(err))...)
 	}
 }

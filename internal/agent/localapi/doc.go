@@ -442,4 +442,6 @@
 // sanitized before they leave ([agent.Sanitize]), and clients sanitize
 // every string they receive before showing it ([Client]): worker output
 // and anything else from the service is never trusted with a terminal.
+//
+//archcheck:ignore package-outside-layers until TP-405 moves it: it turns the status and what a member asks into the local API
 package localapi

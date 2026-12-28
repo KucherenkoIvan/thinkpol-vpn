@@ -10,17 +10,17 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
-// DeviceCommands is what a device does. Those in connect.go, quit.go and choose.go are the
-// member's, for any goroutine; those here are for the one that runs the node.
+// DeviceCommands is what a member asks of a device, from any goroutine.
 type DeviceCommands struct {
 	MapCommands
 	Turns ports.Turns
 	// Record is nil where a restart goes by the configuration.
-	Record     ports.ConnectRecord
-	Plane      ports.DataPlane
+	Record ports.ConnectRecord
+	Plane  ports.DataPlane
+	View   ports.View
+	// KillSwitch and Host are nil in a server's worker.
 	KillSwitch ports.KillSwitch
-	Host       ports.Host // nil in a server's worker
-	View       ports.View
+	Host       ports.Host
 
 	// recording is held over the record's writes; taken is the connect choice that the
 	// node last took.
@@ -29,15 +29,20 @@ type DeviceCommands struct {
 	entered   bool
 }
 
+// LoopCommands is a device's commands for the goroutine that runs the node, which no member
+// asks for.
+type LoopCommands DeviceCommands
+
 // Begin starts a device that is meant to be up and has a place in its map. Its error ends
 // the node: one that can't carry its first map shouldn't look up. Any later start that
 // fails is tried again.
-func (c *DeviceCommands) Begin(ctx context.Context) error {
+func (l *LoopCommands) Begin(ctx context.Context) error {
+	c := (*DeviceCommands)(l)
 	c.enterHost(ctx)
 	if c.Conn.State() != domain.ConnectionStarting {
 		return nil
 	}
-	err := c.Plane.Start(ctx, c.up)
+	err := c.start(ctx)
 	if err != nil {
 		c.Conn.End()
 		c.View.Show()
@@ -45,11 +50,17 @@ func (c *DeviceCommands) Begin(ctx context.Context) error {
 	return err
 }
 
+func (c *DeviceCommands) start(ctx context.Context) error {
+	c.sendLocalNetworkDirect()
+	return c.Plane.Start(ctx, c.up)
+}
+
 func (c *DeviceCommands) up() { c.refused(c.Conn.Started()) }
 
 // TakeMap and Retry leave the status and the kill switch, but one that the map turns on, to
 // the loop, which has both follow before it takes anything else.
-func (c *DeviceCommands) TakeMap(ctx context.Context, envelope []byte) {
+func (l *LoopCommands) TakeMap(ctx context.Context, envelope []byte) {
+	c := (*DeviceCommands)(l)
 	before := c.Settings()
 	step, taken := c.Take(envelope)
 	if !taken {
@@ -57,7 +68,7 @@ func (c *DeviceCommands) TakeMap(ctx context.Context, envelope []byte) {
 	}
 	after := c.Settings()
 	if after.KillSwitch && !before.KillSwitch {
-		_ = c.KillSwitch.Follow(ctx, true) // before anything else that the map changes
+		_ = c.followKillSwitch(ctx, true) // before anything else that the map changes
 	}
 	c.enterHost(ctx)
 	c.Plane.Use(after)
@@ -65,19 +76,27 @@ func (c *DeviceCommands) TakeMap(ctx context.Context, envelope []byte) {
 	_ = c.follow(ctx, step) // logged, retried and in the status
 }
 
-func (c *DeviceCommands) Retry(ctx context.Context) {
+func (l *LoopCommands) Retry(ctx context.Context) {
+	c := (*DeviceCommands)(l)
 	_ = c.follow(ctx, c.Conn.RetryDue()) // as above
 }
 
 // End is the node stopping, which is no disconnect. The kill switch is narrowed to what it
 // lets out while the device is down, so an update that fails to start leaks nothing. It
 // has all of within for it, however long the data plane took to stop.
-func (c *DeviceCommands) End(within time.Duration) {
+func (l *LoopCommands) End(within time.Duration) {
+	c := (*DeviceCommands)(l)
 	c.Conn.End()
 	c.Plane.Stop()
 	ctx, cancel := context.WithTimeout(context.Background(), within)
 	defer cancel()
 	_ = c.settle(ctx, true)
+}
+
+// FollowKillSwitch puts the kill switch as the connection, the choices and the data plane
+// have it. The status says if that failed.
+func (l *LoopCommands) FollowKillSwitch(ctx context.Context) {
+	_ = (*DeviceCommands)(l).followKillSwitch(ctx, false)
 }
 
 // enterHost comes before anything is done to the machine: as the node begins, or with the
@@ -90,7 +109,7 @@ func (c *DeviceCommands) enterHost(ctx context.Context) {
 	}
 	if !c.entered {
 		c.entered = true
-		_ = c.KillSwitch.Follow(ctx, false)
+		_ = c.followKillSwitch(ctx, false)
 		c.Host.Enter(c.Conn.State() == domain.ConnectionStarting)
 	}
 	if !c.Member.Out() {
@@ -102,7 +121,7 @@ func (c *DeviceCommands) enterHost(ctx context.Context) {
 func (c *DeviceCommands) follow(ctx context.Context, step domain.Step) error {
 	switch step {
 	case domain.Start:
-		err := c.Plane.Start(ctx, c.up)
+		err := c.start(ctx)
 		if err != nil {
 			c.refused(c.Conn.StartFailed())
 			if c.Conn.State() != domain.ConnectionRetrying {
@@ -121,7 +140,7 @@ func (c *DeviceCommands) follow(ctx context.Context, step domain.Step) error {
 // settle comes before the answer to a request, which carries the status. Its error is the
 // kill switch's.
 func (c *DeviceCommands) settle(ctx context.Context, due bool) error {
-	err := c.KillSwitch.Follow(ctx, due)
+	err := c.followKillSwitch(ctx, due)
 	c.View.Show()
 	return err
 }

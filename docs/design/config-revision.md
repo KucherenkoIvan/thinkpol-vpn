@@ -22,7 +22,7 @@ A node applies the intersection of its map and its `config.json`, at start and w
 
 The rest of the map (peers, keys, revocations, chains) is taken as usual. The status names each rejected thing beside its code: `switch_not_allowed (relay)`, `transport_not_allowed (link to server-1 over udp; reality listener)`.
 
-**One function applies it** (`Allowed.narrow` in `agent`), to the map's section before anything reads it. A worker verifies and runs the signed map itself, so `WorkerConfig` carries the allowed transports and switches and the worker narrows the section too.
+**One function applies it** (`Allowed.Narrow` in `agent/domain`), to the map's section before anything reads it. A worker verifies and runs the signed map itself, so `WorkerConfig` carries the allowed transports and switches and the worker narrows the section too.
 
 ## Still to build
 

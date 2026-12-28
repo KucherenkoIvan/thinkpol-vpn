@@ -790,11 +790,8 @@ func TestKillSwitchAndGuardAreSeparateOwners(t *testing.T) {
 
 // lanPrefixes is a local network that holds the rig's private addresses.
 func lanPrefixes() []string {
-	out := []string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7"}
-	for _, p := range firewall.LocalNetworkScoped {
-		out = append(out, p.String())
-	}
-	return out
+	return []string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7",
+		"224.0.0.0/24", "239.255.0.0/16", "255.255.255.255/32", "169.254.0.0/16", "fe80::/10", "ff02::/16", "ff05::/16"}
 }
 
 // bridged adds a bridge to the device with a client namespace on each of

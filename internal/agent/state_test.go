@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/servers"
 	"log/slog"
 	"net/netip"
 	"os"
@@ -136,7 +137,7 @@ func remove(t *testing.T, dir, name string) {
 
 func TestNodeKeysNeverPrint(t *testing.T) {
 	k := NodeKeys{ID: netmap.NodeID{1}, Map: netmap.GenerateNodeKey(), WireGuard: netmap.GenerateWireGuardKey()}
-	c := WorkerConfig{Keys: k, Map: []byte("map")}
+	c := servers.WorkerConfig{Keys: k, Map: []byte("map")}
 	for _, s := range []string{fmt.Sprint(k), fmt.Sprintf("%v %+v %#v", k, k, k), fmt.Sprint(c), fmt.Sprintf("%+v", c)} {
 		for _, secret := range [][]byte{k.Map[:], k.WireGuard[:]} {
 			if strings.Contains(s, hex.EncodeToString(secret)) || bytes.Contains([]byte(s), secret) {
@@ -151,33 +152,33 @@ func TestWorkerConfigRoundTrip(t *testing.T) {
 	redial := map[string]path.LossRedial{"reality": {Off: true, MinWait: 5 * time.Minute, MaxPerHour: 2}}
 	defaults := domain.Choices{RedialInterval: new(time.Minute), Links: map[string]netmap.LinkTiming{
 		"reality": {WakeupLimit: new(8 * time.Second), IdleCheck: &netmap.IdleCheck{Min: time.Minute, Max: 2 * time.Minute}}}}
-	c := WorkerConfig{Keys: s.a, Trust: s.trust(), Map: s.build(t, 3), Interface: "tp0",
+	c := servers.WorkerConfig{Keys: s.a, Trust: s.trust(), Map: s.build(t, 3), Interface: "tp0",
 		LossRedial: redial, Defaults: defaults,
 		TransportOptions: map[string]json.RawMessage{"reality": json.RawMessage(`{"connect_timeout":"3s"}`), "udp": json.RawMessage(`{}`)}, DNS: true, DNSUpstreams: []netip.AddrPort{netip.MustParseAddrPort("192.0.2.53:53"), netip.MustParseAddrPort("[2001:db8::53]:5353")}, EgressInterface: true}
 	b, err := c.Encode()
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := DecodeWorkerConfig(b)
+	got, err := servers.DecodeWorkerConfig(b)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !got.sameNode(c) || !bytes.Equal(got.Map, c.Map) || got.Interface != "tp0" ||
+	if !got.SameNode(c) || !bytes.Equal(got.Map, c.Map) || got.Interface != "tp0" ||
 		!reflect.DeepEqual(got.LossRedial, redial) || !reflect.DeepEqual(got.Defaults, defaults) || !got.DNS || !got.EgressInterface || !slices.Equal(got.DNSUpstreams, c.DNSUpstreams) ||
 		!reflect.DeepEqual(got.TransportOptions, c.TransportOptions) {
 		t.Fatalf("round trip: %v", got)
 	}
 	other := c
 	other.Keys = s.b
-	if other.sameNode(c) {
+	if other.SameNode(c) {
 		t.Fatal("another node's keys count as the same node")
 	}
 	for _, bad := range []string{`{"version":1}`, `{"version":2,"node-id":"00"}`, `not json`} {
-		if _, err := DecodeWorkerConfig([]byte(bad)); err == nil {
+		if _, err := servers.DecodeWorkerConfig([]byte(bad)); err == nil {
 			t.Fatalf("decoded %s", bad)
 		}
 	}
-	if _, err := DecodeWorkerConfig(bytes.Replace(b, []byte(hex.EncodeToString(s.a.Map[:])), []byte("zz"), 1)); err == nil ||
+	if _, err := servers.DecodeWorkerConfig(bytes.Replace(b, []byte(hex.EncodeToString(s.a.Map[:])), []byte("zz"), 1)); err == nil ||
 		!strings.Contains(err.Error(), "map-key") {
 		t.Fatalf("a bad map key: %v", err)
 	}

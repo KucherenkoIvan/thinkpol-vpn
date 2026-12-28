@@ -50,7 +50,7 @@ func startWithBoth(t *testing.T, s *testSpace, first transport.Transport, prepar
 	}
 	a = newRunningNode()
 	dp := a.dataPlane(t, reg, s.a, m)
-	dp.membership = membershipOf(t, m, s.a, true, both)
+	dp.Member = membershipOf(t, m, s.a, true, both)
 	a.run(t, dp)
 	synctest.Wait() // it listens
 	return a, startDevice(t, s, reg, true, deviceOpt{prepare: func(c *Config, _ *Platform) {

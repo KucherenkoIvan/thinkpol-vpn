@@ -3,7 +3,7 @@ package routetable
 import (
 	"time"
 
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/redact"
 )
 
 const (
@@ -81,7 +81,7 @@ func (l *warnLimit) reset() int {
 
 // warnRetry redacts err's addresses: logs may leave the device.
 func (e *Enforcer) warnRetry(l *warnLimit, msg string, err error) {
-	text := path.RedactError(err)
+	text := redact.Error(err)
 	ok, heldBack, others := l.allow(e.now(), text)
 	if !ok {
 		return
@@ -98,7 +98,7 @@ func (e *Enforcer) warnRetry(l *warnLimit, msg string, err error) {
 
 // warnTerminal warns a failure nothing retries.
 func (e *Enforcer) warnTerminal(l *warnLimit, msg string, err error) {
-	args := []any{"err", path.RedactError(err)}
+	args := []any{"err", redact.Error(err)}
 	if n := l.reset(); n > 0 {
 		args = append(args, "suppressed", n)
 	}
