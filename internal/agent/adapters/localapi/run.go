@@ -21,9 +21,8 @@ type Run struct {
 	Version string
 }
 
-// Node runs n until ctx ends, the member quits (agent.ErrQuit), leaves (agent.ErrLeft) or
-// switches the space (agent.ErrSwitched), or it fails. reload makes it
-// read the map file at once.
+// Node runs n until ctx ends, the member quits (agent.ErrQuit) or has the service go on from
+// the files (agent.ErrRestart), or it fails. reload makes it read the map file at once.
 func (r Run) Node(ctx context.Context, n *agent.Node, reload <-chan os.Signal) error {
 	if err := n.KeepLastRun(r.Trace); err != nil {
 		return err
@@ -32,13 +31,13 @@ func (r Run) Node(ctx context.Context, n *agent.Node, reload <-chan os.Signal) e
 	if err != nil {
 		return err
 	}
-	return n.Ended(ctx, r.run(ctx, adapters, Options{
+	return r.run(ctx, adapters, Options{
 		Device: n.DeviceCommands, Join: n.Joins, Spaces: n.Spaces, Quit: n.Quit, SetKillSwitch: n.SetKillSwitch,
 		Status: n.Status, Diagnose: n.Diagnose, HandInMap: n.HandInMap, WatchServers: n.WatchServers,
-	}))
+	})
 }
 
-// Newcomer ends with agent.ErrJoined once the machine is in a space, or agent.ErrSwitched.
+// Newcomer ends as Node does, and with agent.ErrRestart once the machine is in a space.
 func (r Run) Newcomer(ctx context.Context, plat agent.Platform) error {
 	n, err := agent.PrepareNewcomer(r.Config, r.Logs, plat, r.Version)
 	if err != nil {
@@ -51,10 +50,10 @@ func (r Run) Newcomer(ctx context.Context, plat agent.Platform) error {
 	if err != nil {
 		return err
 	}
-	return n.Ended(ctx, r.run(ctx, adapters, Options{
+	return r.run(ctx, adapters, Options{
 		Device: &usecases.DeviceCommands{}, Join: n.JoinCommands, Spaces: n.Spaces, Quit: n.Quit, SetKillSwitch: n.SetKillSwitch,
 		Status: n.Status, Diagnose: n.Diagnose, HandInMap: n.HandInMap, WatchServers: n.WatchServers,
-	}))
+	})
 }
 
 func (r Run) run(ctx context.Context, adapters []app.Adapter, o Options) error {

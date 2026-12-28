@@ -11,7 +11,9 @@
 //	  p2p.json        how p2p links were last reached, used for a day ([LinkMemory])
 //	  seeds/          a server's lists as provisioned, named as the cache's
 //	  preferences.pb  the member's choices for this space on a device ([Choices])
-//	<data>/spaces/<space id>/  the same of a space that isn't active ([Folder.Switch])
+//	<data>/spaces/<space id>/  the same of a space that isn't active
+//	<data>/active          the id of the space to go on in, until the next start did
+//	                       ([Folder.PutInPlace])
 //	<data>/preferences.pb  the member's choices for the device: kill switch, allow local
 //	                       network, connect on boot
 //	<data>/join.json       a link this machine joins its space by, or the keys it was
@@ -72,6 +74,7 @@ const (
 
 	PreferencesFile = "preferences.pb"
 	JoinFile        = "join.json"
+	ActiveFile      = "active"
 	P2PFile         = "p2p.json"
 	SeedDir         = "seeds"
 )
@@ -125,18 +128,25 @@ type Contents struct {
 	OwnMapUnused bool
 }
 
-// Load changes nothing. others are the names of what else belongs in the data directory.
-func (f Folder) Load(others ...string) (Contents, error) {
+// Load changes nothing. lists is the directory the node's lists are in, checked here for the
+// node's owner to hear of it: a running node only logs a list it can't read or store.
+// others are the names of what else belongs in the data directory.
+func (f Folder) Load(lists string, others ...string) (Contents, error) {
 	var c Contents
 	data, err := OpenDir(f.Data)
 	if err != nil {
 		return c, fmt.Errorf("data directory: %w", err)
 	}
 	defer func() { _ = data.Close() }()
-	if err := c.checkNames(data, append(others, SpaceDir, SpacesDir, PreferencesFile, JoinFile)...); err != nil {
+	if err := c.checkNames(data, append(others, SpaceDir, SpacesDir, PreferencesFile, JoinFile, ActiveFile)...); err != nil {
 		return c, err
 	}
 	if c.Choices, err = f.readChoices(); err != nil {
+		return c, err
+	}
+	if d, err := OpenPrivateDir(lists); err == nil {
+		_ = d.Close()
+	} else if !errors.Is(err, fs.ErrNotExist) {
 		return c, err
 	}
 
@@ -173,19 +183,6 @@ func (d *Dir) trust() (netmap.Trust, error) {
 		return netmap.Trust{}, err
 	}
 	return keyfile.ParseTrust(filepath.Join(d.path, TrustFile), b)
-}
-
-// CheckPrivate is for a directory that a running node only logs its trouble with, for the
-// node's owner to hear of it. A missing one is fine.
-func CheckPrivate(path string) error {
-	d, err := OpenPrivateDir(path)
-	if err == nil {
-		return d.Close()
-	}
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
-	return err
 }
 
 func (c *Contents) checkNames(d *Dir, known ...string) error {

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 	"net/netip"
+	"os"
 	"path/filepath"
 	"sync"
 
@@ -21,11 +22,14 @@ const preferencesLimit = 64 << 10
 // Choices keeps what the member chose on this device (docs/design/configuration.md
 // "preferences.pb"): for the device in the data directory, for the active space in its own.
 type Choices struct {
-	folder Folder
-	mu     sync.Mutex
-	// device and space are the files as they were decoded. A space without a file has what
-	// the device's has for it, from when the device was in one space.
-	device, space *preferencesv1.Preferences
+	mu            sync.Mutex
+	device, space preferences
+}
+
+// preferences is one file, as it was decoded.
+type preferences struct {
+	dir    string
+	stored *preferencesv1.Preferences
 }
 
 // Choices are those of a machine without a space too. It makes the data directory if there
@@ -40,113 +44,100 @@ func (f Folder) Choices() (*Choices, error) {
 }
 
 func (f Folder) readChoices() (*Choices, error) {
-	c := &Choices{folder: f}
-	var err error
-	if c.device, err = readPreferences(f.Data); err != nil {
-		return nil, err
-	}
-	if c.space, err = readPreferences(f.space()); err != nil {
-		return nil, err
-	}
-	if c.device == nil {
-		c.device = &preferencesv1.Preferences{}
-	}
-	if c.space == nil {
-		c.space = proto.CloneOf(c.device)
-		c.space.KillSwitch, c.space.AllowLocalNetwork, c.space.ConnectOnBoot = nil, nil, nil
-	}
-	return c, nil
-}
-
-// readPreferences is nil where there are none. It refuses a file it can't read or decode:
-// read as no choices, it could turn the kill switch off.
-func readPreferences(dir string) (*preferencesv1.Preferences, error) {
-	d, err := OpenDir(dir)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
+	device, err := readPreferences(f.Data)
 	if err != nil {
 		return nil, err
+	}
+	space, err := readPreferences(f.space())
+	return &Choices{device: device, space: space}, err
+}
+
+// readPreferences refuses a file it can't read or decode: read as no choices, it
+// could turn the kill switch off.
+func readPreferences(dir string) (preferences, error) {
+	p := preferences{dir, &preferencesv1.Preferences{}}
+	d, err := OpenDir(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return p, nil
+	}
+	if err != nil {
+		return p, err
 	}
 	defer func() { _ = d.Close() }()
 	data, _, err := d.Read(PreferencesFile, preferencesLimit)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
+		return p, nil
 	}
 	if err != nil {
-		return nil, err
+		return p, err
 	}
-	p := &preferencesv1.Preferences{}
-	err = proto.Unmarshal(data, p)
+	err = proto.Unmarshal(data, p.stored)
 	if err == nil && len(data) == 0 {
 		err = errors.New("empty, and the service writes none so")
 	}
 	if err != nil {
-		return nil, &ConfigError{fmt.Errorf("%s: %w; remove it (every choice is then at its default)", filepath.Join(dir, PreferencesFile), err)}
+		return p, &ConfigError{fmt.Errorf("%s: %w; remove it (every choice is then at its default)", filepath.Join(dir, PreferencesFile), err)}
 	}
 	return p, nil
 }
 
-func writePreferences(dir string, p *preferencesv1.Preferences) error {
-	data, err := proto.Marshal(p)
+func (p *preferences) replace(next *preferencesv1.Preferences) error {
+	if proto.Equal(next, p.stored) {
+		return nil
+	}
+	data, err := proto.Marshal(next)
 	if err != nil {
 		return err
 	}
-	switch path := filepath.Join(dir, PreferencesFile); {
+	path := filepath.Join(p.dir, PreferencesFile)
+	switch {
 	case len(data) > preferencesLimit:
 		return errors.New("more than the preferences hold")
 	case len(data) == 0:
-		return remove(path)
+		err = remove(path)
 	default:
-		return write(path, data)
+		err = write(path, data)
 	}
+	if err == nil {
+		p.stored = next
+	}
+	return err
 }
 
-// Change stores the choices that are in change, and changes nothing on an error, but that one
-// for the device and its space at once may change the space's alone. It edits the message as
-// it was decoded, so what a newer binary wrote stays in the file.
+// Change stores the choices that are in change. It edits the messages as they were decoded,
+// so what a newer binary wrote stays in the files. On an error it has changed nothing, but
+// for the space's where change has some for the device too.
 func (c *Choices) Change(change domain.Choices) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	device := domain.Choices{KillSwitch: change.KillSwitch, AllowLocalNetwork: change.AllowLocalNetwork, ConnectOnBoot: change.ConnectOnBoot}
-	change.KillSwitch, change.AllowLocalNetwork, change.ConnectOnBoot = nil, nil, nil
-	for _, file := range []struct {
-		dir    string
-		stored **preferencesv1.Preferences
-		change domain.Choices
-	}{{c.folder.space(), &c.space, change}, {c.folder.Data, &c.device, device}} {
-		next := proto.CloneOf(*file.stored)
-		edit(next, file.change)
-		if proto.Equal(next, *file.stored) {
-			continue
-		}
-		if err := writePreferences(file.dir, next); err != nil {
-			return err
-		}
-		*file.stored = next
+	space, device := proto.CloneOf(c.space.stored), proto.CloneOf(c.device.stored)
+	edit(space, change)
+	space.ConnectOnBoot, space.KillSwitch, space.AllowLocalNetwork = nil, nil, nil
+	edit(device, domain.Choices{ConnectOnBoot: change.ConnectOnBoot, KillSwitch: change.KillSwitch, AllowLocalNetwork: change.AllowLocalNetwork})
+	if err := c.space.replace(space); err != nil {
+		return err
 	}
-	return nil
+	return c.device.replace(device)
 }
 
-// separateChoices gives the active space its own file, before another one is active.
-func (f Folder) separateChoices() error {
+// SeparateChoices gives the space its own file on a device whose one file has it all, as
+// before a device could be in several spaces.
+func (f Folder) SeparateChoices() error {
+	if f.OutsideSpace() {
+		return nil
+	}
 	c, err := f.readChoices()
 	if err != nil {
 		return err
 	}
-	if err := writePreferences(f.space(), c.space); err != nil {
-		return err
+	all := c.device.stored
+	own := &preferencesv1.Preferences{ConnectOnBoot: all.ConnectOnBoot, KillSwitch: all.KillSwitch, AllowLocalNetwork: all.AllowLocalNetwork}
+	if _, err := os.Lstat(filepath.Join(f.space(), PreferencesFile)); errors.Is(err, fs.ErrNotExist) && !proto.Equal(own, all) {
+		if err := c.space.replace(all); err != nil {
+			return err
+		}
 	}
-	return f.stripChoices()
-}
-
-// stripChoices leaves the device's own in its file.
-func (f Folder) stripChoices() error {
-	p, err := readPreferences(f.Data)
-	if err != nil || p == nil {
-		return err
-	}
-	return writePreferences(f.Data, &preferencesv1.Preferences{KillSwitch: p.KillSwitch, AllowLocalNetwork: p.AllowLocalNetwork, ConnectOnBoot: p.ConnectOnBoot})
+	return c.device.replace(own) // after a crash too
 }
 
 var splitTunnels = map[rules.SplitTunnel]preferencesv1.SplitTunnel{
@@ -208,7 +199,7 @@ func edit(p *preferencesv1.Preferences, c domain.Choices) {
 // goes around the tunnel, everything into it, and an address is blocked.
 func (c *Choices) Get() domain.Choices {
 	c.mu.Lock()
-	p, device := c.space, c.device // replaced, never changed
+	p, device := c.space.stored, c.device.stored // replaced, never changed
 	c.mu.Unlock()
 	out := domain.Choices{ConnectOnBoot: device.ConnectOnBoot, Exit: p.Exit, KillSwitch: device.KillSwitch, AllowLocalNetwork: device.AllowLocalNetwork}
 	if p.SplitTunnel != nil {

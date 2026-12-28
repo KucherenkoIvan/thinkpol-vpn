@@ -491,7 +491,7 @@ func (r *Plane) loop(ctx context.Context) error {
 		case <-networkChanged:
 		case do := <-r.dp.Turns:
 			do(ctx)
-			if r.dp.Conn.Over() {
+			if r.dp.Conn.HasQuit() || r.dp.Conn.Restarts() {
 				return nil
 			}
 		case r.dp.Upstreams = <-r.dp.NewUpstreams:

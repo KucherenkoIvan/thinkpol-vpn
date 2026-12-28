@@ -26,9 +26,8 @@ func (f Folder) Leave() error {
 }
 
 // Forget removes what is left of the space after Leave: its keys, map and link memory, its
-// lists, and what its member chose for it, which names its nodes. With no other space left
-// that is all that was chosen and every list. LeftDir itself goes last, so that after a crash
-// the next start goes on.
+// lists, and with no other space left every list and what was chosen for the device. LeftDir
+// itself goes last, so that after a crash the next start goes on.
 func (f Folder) Forget(lists string) error {
 	left := filepath.Join(f.Data, LeftDir)
 	if _, err := os.Lstat(left); errors.Is(err, fs.ErrNotExist) {
@@ -42,16 +41,8 @@ func (f Folder) Forget(lists string) error {
 	paths := []string{filepath.Join(left, NodeKeyFile), f.joinPath(), filepath.Join(f.Data, "."+JoinFile+".new")}
 	if len(others) == 0 {
 		paths = append(paths, filepath.Join(f.Data, PreferencesFile), lists)
-	} else {
-		if err := f.stripChoices(); err != nil {
-			return err
-		}
-		if d, err := OpenDir(left); err == nil {
-			if trust, err := d.trust(); err == nil {
-				paths = append(paths, filepath.Join(lists, trust.SpaceID.String()))
-			}
-			_ = d.Close()
-		}
+	} else if trust, err := (Folder{Data: f.Data, other: LeftDir}).trust(); err == nil {
+		paths = append(paths, filepath.Join(lists, trust.SpaceID.String()))
 	}
 	return removeAll(append(paths, left)...)
 }

@@ -130,9 +130,9 @@ func BeginSpace(r JoinRecord) *Joining { return &Joining{record: r} }
 
 // TakeFirstMap opens the map that makes the machine a node; nil j is one without keys.
 // What the map has it do is as if the member had asked for that by a link. in are the spaces
-// it is in.
+// it is in; one that a crash left unreadable is written anew.
 func (j *Joining) TakeFirstMap(trust netmap.Trust, envelope []byte, transports []string, in Spaces) (*netmap.Map, error) {
-	if in.Find(trust.SpaceID) != nil {
+	if s := in.Find(trust.SpaceID); s != nil && !s.Unreadable {
 		return nil, ErrAlreadyInSpace
 	}
 	if j == nil {

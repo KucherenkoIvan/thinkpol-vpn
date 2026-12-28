@@ -2,11 +2,8 @@ package agent
 
 import (
 	"context"
-	"errors"
-	"slices"
 	"sync"
 
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/application/usecases"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/blobs"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
@@ -16,25 +13,14 @@ import (
 // watcher), and returns its version. [domain.ErrMapNotNewer] and [domain.ErrMapRefused] are
 // refusals; the map the node has is none.
 func (n *Node) HandInMap(envelope []byte) (uint64, error) {
-	m, err := n.watcher.take(envelope)
-	switch {
-	case errors.Is(err, errForeignMap) && n.ofOther(n.Spaces, envelope):
+	if n.Spaces.Others().Find(netmap.SpaceOf(envelope)) != nil {
 		return 0, domain.ErrSpaceNotActive
-	case err != nil:
+	}
+	m, err := n.watcher.take(envelope)
+	if err != nil {
 		return 0, err
 	}
 	return m.Header().Version, nil
-}
-
-// ofOther is whether a space that isn't active signed envelope.
-func (n *common) ofOther(in *usecases.SpaceCommands, envelope []byte) bool {
-	return slices.ContainsFunc(in.Others(), func(s domain.Space) bool {
-		trust, err := n.cfg.folder().Other(s.ID).Trust()
-		if err == nil {
-			_, err = netmap.Verify(envelope, trust)
-		}
-		return err == nil
-	})
 }
 
 // WatchServers calls got, one call at a time, with each server's news when it first

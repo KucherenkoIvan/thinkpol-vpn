@@ -17,9 +17,9 @@ type SpaceCommands struct {
 	Active domain.Space
 	// Files is nil where the service wouldn't go on from them.
 	Files ports.SpacesRepository
-	// GoOnIn ends what runs for the service to go on in another space, and LeaveActive for it
-	// to go on in none.
-	GoOnIn      func(ctx context.Context, space netmap.SpaceID) error
+	// Restart writes and ends what runs, for the service to go on from the files. LeaveActive
+	// has it go on in no space.
+	Restart     func(ctx context.Context, write func() error) error
 	LeaveActive func(ctx context.Context) error
 
 	mu     sync.Mutex
@@ -54,8 +54,7 @@ func (c *SpaceCommands) asked() error {
 	return nil
 }
 
-// Activate returns once the space that was active has stopped. The service then goes on in the
-// other one.
+// Activate returns once what ran has ended. The service then goes on in that space.
 func (c *SpaceCommands) Activate(ctx context.Context, id netmap.SpaceID) error {
 	if err := c.asked(); err != nil {
 		return err
@@ -69,7 +68,7 @@ func (c *SpaceCommands) Activate(ctx context.Context, id netmap.SpaceID) error {
 	case s.Unreadable:
 		return domain.ErrSpaceUnreadable
 	}
-	return c.GoOnIn(ctx, id)
+	return c.Restart(ctx, func() error { return c.Files.Activate(id) })
 }
 
 // Leave takes the machine out of a space, the active one for zero. Nothing stops for another

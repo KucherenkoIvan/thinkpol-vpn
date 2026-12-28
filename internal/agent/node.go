@@ -99,12 +99,11 @@ func Prepare(cfg Config, logs Logs, plat Platform) (*Node, error) {
 	if keepsConnect(cfg) {
 		n.Record = plat.ConnectRecord
 	}
-	n.Spaces = &usecases.SpaceCommands{Member: member, Active: domain.Space{ID: st.Trust.SpaceID, Node: st.Keys.ID, Active: true}, GoOnIn: n.GoOnIn, LeaveActive: n.Leave}
-	n.Joins = &usecases.JoinCommands{Member: member, In: n.Spaces.All, Joins: joinFiles{cfg.folder(), &n.common}, Log: logs.Logger}
-	if own := folder.In(cfg.DataDir); cfg.waitsOutsideSpace() && cfg.folder() == own {
-		n.Space = own
+	n.Spaces = &usecases.SpaceCommands{Member: member, Active: domain.Space{ID: st.Trust.SpaceID, Node: st.Keys.ID, Active: true}, Restart: n.Restart, LeaveActive: n.Leave}
+	n.Joins = &usecases.JoinCommands{Spaces: n.Spaces, Joins: joinFiles{cfg.folder(), &n.common}, Log: logs.Logger}
+	if cfg.changesSpace() {
+		n.Space, n.Spaces.Files = cfg.folder(), spaceFiles{cfg.folder(), cfg.blobDir()}
 		if !cfg.ClosedOff() {
-			n.Spaces.Files, n.Joins.Leave = spaceFiles{cfg}, n.GoOnIn
 			n.Spaces.Resume(cfg.otherSpaces(logs.Logger))
 		}
 	}
@@ -179,9 +178,6 @@ func knownNotClosedOff(cfg Config) bool {
 
 func (n *common) Status() Status { return n.report.status() }
 
-// ErrLeft ends a node's adapter: the machine is in no space now.
-var ErrLeft = errors.New("agent: left the space")
-
 // ErrQuit ends a node's or a Newcomer's adapter: the member quit, and the service
 // stays down.
 var ErrQuit = errors.New("agent: the member quit")
@@ -250,9 +246,8 @@ func (n *Node) Adapters(reload <-chan os.Signal) ([]app.Adapter, error) {
 	}, nil
 }
 
-// resumeJoins goes on with the keys made to begin another space with. A link is done with: the
-// machine joined by it, or a crash came before it had left this space, and the link is opened
-// again. So are the keys of a space that the machine is in by now.
+// resumeJoins goes on with the keys made to begin another space with, unless the machine is in
+// that by now. A link is done with.
 func (n *Node) resumeJoins() {
 	r, err := n.cfg.folder().JoinRecord()
 	if err != nil || r.Link != "" || slices.ContainsFunc(n.Spaces.All(), func(s domain.Space) bool { return s.Node == r.Node }) {
@@ -262,17 +257,6 @@ func (n *Node) resumeJoins() {
 		}
 	}
 	_ = n.Joins.Resume(r) // fails for a link alone
-}
-
-// Ended comes once every adapter returned, err the first one's error, as they write to the
-// space's files until then. For a member's switch to another space it puts that one's in
-// place; what it returns ends the service or has it go on from the files.
-func (n *Node) Ended(ctx context.Context, err error) error {
-	var next netmap.SpaceID
-	if to := n.Conn.Next(); to != nil {
-		next = *to
-	}
-	return n.switched(ctx, err, next, n.Joins.Begin)
 }
 
 // openMaps sets the watcher and a device's blobs and p2p links: a server's are its

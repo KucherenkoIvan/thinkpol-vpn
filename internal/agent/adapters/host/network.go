@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/netip"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -36,7 +37,10 @@ type NetworkOptions struct {
 	// takes queries from. Tests set them.
 	DNSPort   uint16
 	DNSListen netip.Addr
-	Log       *slog.Logger
+	// Followed, if set, is called, by any goroutine, once what passes the kill switch may be
+	// another: a route table was enforced or closed, or ways were learned.
+	Followed func()
+	Log      *slog.Logger
 }
 
 // Network is what a data plane runs on: the TUN and its addresses, the OS routing table,
@@ -48,9 +52,10 @@ type Network struct {
 	// mode is as of the last Begin.
 	mode domain.Mode
 	// tun is the last TUN's name; routes and learned are as of its start.
-	tun     string
-	routes  *routeTable
-	learned []firewall.LearnedWay
+	tun       string
+	routes    *routeTable
+	learned   []firewall.LearnedWay
+	learnedMu sync.Mutex // Learn may come while an engine enforces its routes
 
 	resolver  *dns.Server // nil while closed
 	upstreams []netip.AddrPort
@@ -67,7 +72,12 @@ type Network struct {
 	dnsRetryAt time.Time
 }
 
-func NewNetwork(o NetworkOptions) *Network { return &Network{o: o, guard: &dnsGuard{}} }
+func NewNetwork(o NetworkOptions) *Network {
+	if o.Followed == nil {
+		o.Followed = func() {}
+	}
+	return &Network{o: o, guard: &dnsGuard{}}
+}
 
 func (n *Network) inWorker() bool { return n.o.Device == nil }
 
@@ -126,7 +136,7 @@ func (n *Network) OpenRoutes() (dataplane.RouteTable, error) {
 			n.o.Log.Warn("removing a previous run's IPv6 leak guard failed", "err", err)
 		}
 	}
-	n.routes = newRouteTable(rt, n.mode)
+	n.routes = newRouteTable(rt, n.mode, n.o.Followed)
 	n.o.Users.follow(n.routes, n.o.Log)
 	return n.routes, nil
 }
@@ -163,12 +173,16 @@ func (n *Network) Changed() <-chan struct{} {
 // Learn has ways reached by the physical network, and past the kill switch from its next
 // Hold on.
 func (n *Network) Learn(ctx context.Context, ways []learned.Way) {
-	n.learned = nil
+	defer n.o.Followed()
+	var pass []firewall.LearnedWay
 	var addrs []netip.Addr
 	for _, w := range ways {
-		n.learned = append(n.learned, firewall.LearnedWay(w))
+		pass = append(pass, firewall.LearnedWay(w))
 		addrs = append(addrs, w.To.Addr())
 	}
+	n.learnedMu.Lock()
+	n.learned = pass
+	n.learnedMu.Unlock()
 	if n.routes == nil {
 		return
 	}
@@ -182,16 +196,16 @@ func (n *Network) Learn(ctx context.Context, ways []learned.Way) {
 // forget, Learn adds others.
 func (n *Network) RouteTo(ctx context.Context, server netip.Addr) (forget func(), err error) {
 	if !n.o.Device.LinksNeedRoutes {
+		n.o.Followed()
 		return func() {}, nil
 	}
 	rt, err := n.o.Device.NewRouteTable(n.o.Log, nil)
 	if err != nil {
 		return nil, err
 	}
-	n.routes = newRouteTable(rt, domain.ModeLAN)
-	// Nothing of an earlier tunnel or link passes the kill switch.
-	n.tun, n.learned = "", nil
-	forget = func() { _ = n.routes.Close(); n.routes, n.learned = nil, nil }
+	n.routes = newRouteTable(rt, domain.ModeLAN, n.o.Followed)
+	n.tun, n.learned = "", nil // nothing of an earlier tunnel or link passes the kill switch
+	forget = func() { _ = n.routes.Close(); n.routes = nil }
 	want := dataplane.RouteTableWant{TUN: tun.DefaultName}
 	if server.IsValid() {
 		want.Bypass = []netip.Addr{server}

@@ -158,7 +158,7 @@ func (n *Node) runDevice(ctx context.Context, reg *transport.Registry, maps <-ch
 	}.open()
 	killSwitch := host.NewKillSwitch(&n.plat.Device, network, n.logs.Logger)
 	defer func() {
-		if killSwitch.InPlace() && n.Conn.Next() == nil {
+		if killSwitch.InPlace() && !n.Conn.Restarts() {
 			n.logs.Warn("the agent stops; " + KillSwitchStopNote)
 		}
 	}()
@@ -175,12 +175,10 @@ func (n *Node) runDevice(ctx context.Context, reg *transport.Registry, maps <-ch
 		return err
 	}
 	switch {
-	case n.Conn.Next() != nil:
-		return ErrSwitched // Ended has the rest to do, told to stop or not
-	case n.Conn.HasLeft() && ctx.Err() != nil:
-		return nil // the service was told to stop: its next start is in no space
-	case n.Conn.HasLeft():
-		return ErrLeft
+	case n.Conn.Restarts() && ctx.Err() != nil:
+		return nil // the service was told to stop: its next start goes on from the files
+	case n.Conn.Restarts():
+		return ErrRestart
 	case n.Conn.HasQuit():
 		return ErrQuit
 	}
@@ -203,14 +201,14 @@ func nostrBoard(r netmap.NostrRelay, dial func(ctx context.Context, network, add
 	return nostr.Relay{URL: r.URL, Address: r.Address, Dial: dial}
 }
 
-// joinServer leaves its Network to the caller.
-func joinServer(cfg Config, log *slog.Logger, plat *Platform, version string, asksRouter func() bool) *engine.JoinServer {
+func joinServer(cfg Config, log *slog.Logger, plat *Platform, version string, network engine.JoinNetwork, asksRouter func() bool) *engine.JoinServer {
 	return &engine.JoinServer{
 		Open: func(own netmap.WireGuardPrivateKey) (*engine.P2P, *transport.Registry, error) {
 			ways := engine.NewDeviceP2P(own, log, nostrBoard, plat.Ways, asksRouter, nil)
 			reg, err := plat.Transports(TransportOptions{RoutesAll: func() bool { return false }, Options: cfg.TransportOptions, P2P: ways.Transport(), Log: log})
 			return ways, reg, err
 		},
+		Network:   network,
 		BlobNet:   plat.BlobNet,
 		Interface: cfg.Interface, LossRedial: cfg.LossRedial, Links: cfg.Defaults.Links,
 		Version: version, MakeCode: join.Code, Log: log,

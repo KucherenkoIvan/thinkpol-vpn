@@ -105,12 +105,15 @@ func (c *Core) run() error {
 		if run.Config, err = c.config(); err != nil {
 			return err
 		}
+		if err := agent.PutInPlace(run.Config, c.logs.Logger); err != nil {
+			return err
+		}
 		if agent.OutsideSpace(run.Config) {
 			err = c.runNewcomer(run)
 		} else {
 			err = c.runNode(run)
 		}
-		if !errors.Is(err, agent.ErrJoined) && !errors.Is(err, agent.ErrLeft) && !errors.Is(err, agent.ErrSwitched) {
+		if !errors.Is(err, agent.ErrRestart) {
 			return agent.CleanStop(err)
 		}
 	}

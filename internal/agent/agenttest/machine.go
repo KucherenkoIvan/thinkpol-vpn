@@ -8,6 +8,7 @@ import (
 	"crypto/ed25519"
 	"log/slog"
 	"net/netip"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -31,9 +32,10 @@ const JoinCode = "417 702"
 type Machine struct {
 	Device *usecases.DeviceCommands
 	Join   *usecases.JoinCommands
+	Spaces *usecases.SpaceCommands
 	// Server is what it answers a machine that joins.
 	Server chan join.Outcome
-	// WhenEnded may be nil. It is called as the node has quit or left.
+	// WhenEnded may be nil. It is called as the node has ended for the member.
 	WhenEnded func()
 
 	sync.Mutex // over the rest
@@ -48,6 +50,8 @@ type Machine struct {
 	Changes int
 	// Joining is what was last recorded of it, nil for nothing.
 	Joining *domain.JoinRecord
+	// Next is the space to go on in, zero without a switch.
+	Next netmap.SpaceID
 
 	choices ports.Choices
 	signing ed25519.PrivateKey
@@ -66,7 +70,11 @@ func New(t *testing.T, st agent.Status) *Machine {
 	}
 	log := slog.New(slog.DiscardHandler)
 	if st.NoSpace {
-		m.Device, m.Join = &usecases.DeviceCommands{}, &usecases.JoinCommands{Joins: on{m}, Server: on{m}, Log: log}
+		m.Spaces = &usecases.SpaceCommands{Files: on{m}, LeaveActive: func(context.Context) error { return domain.ErrNoSpace }}
+		m.Device, m.Join = &usecases.DeviceCommands{}, &usecases.JoinCommands{Spaces: m.Spaces, Joins: on{m}, Server: on{m}, Log: log,
+			KillSwitch: on{m}, Settings: &usecases.SettingsQuery{Choices: on{m}}, Subnets: on{m}.Subnets, Report: on{m}}
+		m.Spaces.Restart = m.Join.Restart
+		m.Spaces.Resume(m.others())
 		if err := m.Join.Resume(nil); err != nil {
 			t.Fatal(err)
 		}
@@ -96,7 +104,6 @@ func New(t *testing.T, st agent.Status) *Machine {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m.Join = &usecases.JoinCommands{Member: member}
 	m.Device = &usecases.DeviceCommands{
 		MapCommands: usecases.MapCommands{Member: member, Conn: domain.NewConnection(st.Connection == domain.ConnectionRunning, false),
 			SettingsQuery: usecases.SettingsQuery{Choices: on{m}}, Report: on{m}, Log: log},
@@ -105,7 +112,14 @@ func New(t *testing.T, st agent.Status) *Machine {
 	if st.Connection == domain.ConnectionRunning {
 		_ = m.Device.Conn.Started()
 	}
+	m.Spaces = &usecases.SpaceCommands{Member: member, Active: domain.Space{ID: trust.SpaceID, Active: true}, Files: on{m}, Restart: m.Device.Restart, LeaveActive: m.Device.Leave}
+	m.Spaces.Resume(m.others())
+	m.Join = &usecases.JoinCommands{Spaces: m.Spaces, Joins: on{m}, Log: log}
 	return m
+}
+
+func (m *Machine) others() domain.Spaces {
+	return slices.DeleteFunc(slices.Clone(m.Shown.Spaces), func(s domain.Space) bool { return s.Active })
 }
 
 // FirstMap is one that has a place for keys' node.
@@ -228,6 +242,20 @@ func (m on) Start(_ context.Context, up func()) error {
 }
 
 func (m on) Stop() { m.show(func(st *agent.Status) { st.DataPlane = nil }) }
+
+func (m on) Activate(id netmap.SpaceID) error {
+	m.Lock()
+	defer m.Unlock()
+	m.Next = id
+	return nil
+}
+
+func (m on) LeaveOther(id netmap.SpaceID) error {
+	m.show(func(st *agent.Status) {
+		st.Spaces = slices.DeleteFunc(st.Spaces, func(s domain.Space) bool { return s.ID == id })
+	})
+	return nil
+}
 
 func (on) Use(domain.Settings)                                        {}
 func (on) Apply(context.Context, netmap.NodeID)                       {}

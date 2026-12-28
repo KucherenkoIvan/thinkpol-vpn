@@ -61,18 +61,13 @@ type State struct {
 func LoadState(cfg Config) (State, error) { return cfg.loadSpace(cfg.folder()) }
 
 func (c Config) loadSpace(f folder.Folder) (State, error) {
-	loaded, err := f.Load(c.othersIn(filepath.Clean(c.DataDir))...)
+	lists := f.Seeds()
+	if !c.ClosedOff() {
+		lists = c.blobDir()
+	}
+	loaded, err := f.Load(lists, c.othersIn(filepath.Clean(c.DataDir))...)
 	if err != nil {
 		return State{}, err
-	}
-	lists := []string{f.Seeds()}
-	if !c.ClosedOff() {
-		lists = []string{c.blobDir(), c.listsOf(loaded.Trust.SpaceID)}
-	}
-	for _, dir := range lists {
-		if err := folder.CheckPrivate(dir); err != nil {
-			return State{}, err
-		}
 	}
 	st := State{Keys: loaded.Keys, Trust: loaded.Trust, Unexpected: loaded.Unexpected, OwnMapUnused: loaded.OwnMapUnused, mapFile: loaded.MapFile, choices: loaded.Choices}
 	st.Map, st.Section, err = domain.OpenMap(loaded.Map, loaded.Trust, loaded.Keys.Map, loaded.Keys.ID)

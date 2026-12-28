@@ -58,26 +58,24 @@ func runUp(ctx context.Context, e env, args []string) error {
 	}
 	run := localapi.Run{Config: cfg, Logs: logs, Trace: trace, Version: resolveVersion()}
 	for {
+		if err := agent.PutInPlace(run.Config, logs.Logger); err != nil {
+			return err
+		}
 		if agent.OutsideSpace(run.Config) {
 			err = run.Newcomer(ctx, plat)
 		} else {
 			err = runNode(ctx, run, plat)
 		}
-		switch {
-		case errors.Is(err, agent.ErrLeft), errors.Is(err, agent.ErrSwitched):
-			trace.LastRun = domain.LastRun{} // it was in the space before
-		case !errors.Is(err, agent.ErrJoined):
+		if !errors.Is(err, agent.ErrRestart) {
 			return upEnded(run.Config, err)
 		}
-		// A start from the files, as any other: joining wrote them, leaving removed them, a
-		// switch moved them.
+		trace.LastRun = domain.LastRun{} // it may have been in another space
 		if run.Config, err = configOfStart(e, args, trace); err != nil {
 			return err
 		}
 	}
 }
 
-// runNode ends with agent.ErrLeft or agent.ErrSwitched for the service to go on.
 func runNode(ctx context.Context, run localapi.Run, plat agent.Platform) error {
 	cfg := run.Config
 	reload := make(chan os.Signal, 1)

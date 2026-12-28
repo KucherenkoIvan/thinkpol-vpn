@@ -2,7 +2,6 @@ package usecases
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"math/rand/v2"
@@ -16,42 +15,33 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
-// JoinCommands is a machine that is in no space and may be on its way into one; or a node,
-// which ends for that. Resume comes first; the others are for any goroutine.
+// JoinCommands is a machine that is in no space and may be on its way into one. Resume
+// comes first; the others are for any goroutine.
 type JoinCommands struct {
-	// Member is nil but on a node, which has no Server, KillSwitch or Run.
-	Member *domain.Membership
-	// Leave is SpaceCommands.GoOnIn on a node, nil where the service wouldn't go on.
-	Leave func(ctx context.Context, space netmap.SpaceID) error
-	// In are the spaces the machine is in.
-	In     func() domain.Spaces
+	// Spaces has a Member on a node, which joins or begins another space by a restart, and has
+	// neither Run nor what is below Joins.
+	Spaces *SpaceCommands
 	Joins  ports.JoinRepository
 	Server ports.JoinServer
 	Log    *slog.Logger
 
-	// KillSwitch is nil where nothing holds one, and then the rest isn't used.
 	KillSwitch ports.KillSwitch
 	Settings   *SettingsQuery
 	Subnets    func() []netip.Prefix
 	Report     ports.Report
+	following  sync.Mutex
 
 	mu      sync.Mutex
 	joining *domain.Joining // nil: no link
 	// first is the way into the space that begins here, nil without one.
 	first *domain.Joining
-	// firstMap is Begin's.
-	firstMap *netmap.Map
-	// next is GoOnIn's, zero while the machine stays.
-	next netmap.SpaceID
-	// left: this machine was a node, whose space has ended for joining or beginning another.
-	left bool
-	// toggled wait for Run to have followed the kill switch.
-	toggled []chan error
 	// cancel stops the work on joining.
 	cancel  context.CancelFunc
 	changed chan struct{} // closed at the next change of joining, or at a Quit
 	quit    bool
-	stopped chan struct{} // closed once Run returned
+	// restarts: Run ends for the service to go on from the files.
+	restarts bool
+	stopped  chan struct{} // closed once Run returned
 }
 
 // Resume goes on from what an earlier run recorded, nil for nothing.
@@ -67,49 +57,36 @@ func (c *JoinCommands) Resume(r *domain.JoinRecord) (err error) {
 	return err
 }
 
-func (c *JoinCommands) askedLocked() error {
-	switch {
-	case c.left, c.next != (netmap.SpaceID{}):
-		return domain.ErrNotRunning // the service goes on from the files
-	case c.Member == nil:
-		return nil
-	case c.Member.ClosedOff():
-		return domain.ErrClosedOff
-	case c.Leave == nil:
-		return domain.ErrFilesElsewhere
+// asked refuses on a node that can't join or begin another space, or is about to.
+func (c *JoinCommands) asked() error {
+	if c.Spaces.Member != nil && c.joining != nil {
+		return domain.ErrNotRunning
 	}
-	return nil
+	return c.Spaces.asked()
 }
 
-// leaveLocked has a node end first, its space to wait among the others.
-func (c *JoinCommands) leaveLocked(ctx context.Context) error {
-	if c.Member == nil {
-		return nil
-	}
-	err := c.Leave(ctx, netmap.SpaceID{})
-	c.left = err == nil
-	return err
-}
-
-// Join returns at once, or once the node has ended; the work goes on, over restarts too,
+// Join returns at once, on a node once it has ended; the work goes on, over restarts too,
 // until a final state or StopJoin.
 func (c *JoinCommands) Join(ctx context.Context, r domain.JoinRequest) (domain.JoinProgress, error) {
 	fresh := domain.JoinKeys{Map: netmap.GenerateNodeKey(), WireGuard: netmap.GenerateWireGuardKey()}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if err := c.askedLocked(); err != nil {
+	if err := c.asked(); err != nil {
 		return domain.JoinProgress{}, err
 	}
-	j, err := c.joining.Join(r, c.Joins.Transports(), c.In(), fresh)
+	j, err := c.joining.Join(r, c.Joins.Transports(), c.Spaces.All(), fresh)
 	if err != nil {
 		return domain.JoinProgress{}, err
 	}
 	if j != c.joining {
-		if err := c.Joins.Save(j); err != nil {
-			return domain.JoinProgress{}, err
+		save := func() error { return c.Joins.Save(j) }
+		if c.Spaces.Member != nil {
+			err = c.Spaces.Restart(ctx, save)
+		} else {
+			err = save()
 		}
-		if err := c.leaveLocked(ctx); err != nil {
-			return domain.JoinProgress{}, errors.Join(err, c.Joins.StopJoin())
+		if err != nil {
+			return domain.JoinProgress{}, err
 		}
 		c.replaceLocked(j)
 	}
@@ -135,9 +112,9 @@ func (c *JoinCommands) JoinProgress() (domain.JoinProgress, <-chan struct{}, err
 	switch {
 	case c.joining != nil:
 		return c.joining.Progress(), c.changed, nil
-	case c.Member == nil:
+	case c.Spaces.Member == nil:
 		return domain.JoinProgress{}, nil, domain.ErrNotJoining
-	case c.Member.ClosedOff():
+	case c.Spaces.Member.ClosedOff():
 		return domain.JoinProgress{}, nil, domain.ErrClosedOff
 	}
 	return domain.JoinProgress{State: domain.JoinJoined}, nil, nil
@@ -146,21 +123,13 @@ func (c *JoinCommands) JoinProgress() (domain.JoinProgress, <-chan struct{}, err
 func (c *JoinCommands) StopJoin() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	switch err := c.askedLocked(); {
-	case errors.Is(err, domain.ErrClosedOff), errors.Is(err, domain.ErrNotRunning):
-		return err
-	case c.Member != nil:
-		return domain.ErrAlreadyInSpace
-	}
-	return c.stopLocked()
-}
-
-func (c *JoinCommands) stopLocked() error {
 	switch {
+	case c.Spaces.Member != nil && c.Spaces.Member.ClosedOff():
+		return domain.ErrClosedOff
+	case c.Spaces.Member != nil, c.joinedLocked():
+		return domain.ErrAlreadyInSpace
 	case c.joining == nil:
 		return nil
-	case c.joinedLocked():
-		return domain.ErrAlreadyInSpace
 	}
 	if err := c.Joins.StopJoin(); err != nil {
 		return err
@@ -169,49 +138,34 @@ func (c *JoinCommands) stopLocked() error {
 	return nil
 }
 
-// GoOnIn gives a joining up and ends Run, for the service to go on in a space that the machine
-// is in. What it made to begin one with is kept.
-func (c *JoinCommands) GoOnIn(_ context.Context, space netmap.SpaceID) error {
-	c.mu.Lock()
-	if c.quit || c.joinedLocked() || c.next != (netmap.SpaceID{}) {
-		c.mu.Unlock()
-		return domain.ErrNotRunning
-	}
-	if err := c.stopLocked(); err != nil {
-		c.mu.Unlock()
-		return err
-	}
-	c.next = space
-	c.changedLocked()
-	c.mu.Unlock()
-	<-c.stopped
-	return nil
-}
-
-// Next is the space that Run returned for, zero for none.
-func (c *JoinCommands) Next() netmap.SpaceID {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.next
-}
-
 func (c *JoinCommands) joinedLocked() bool {
 	return c.joining != nil && c.joining.Progress().State == domain.JoinJoined
 }
 
 // Quit turns the kill switch off and ends the service; a joining goes on at the next start.
-func (c *JoinCommands) Quit(ctx context.Context) error {
-	if c.KillSwitch != nil && c.Settings.KillSwitchInNoSpace().On {
-		if err := c.SetKillSwitch(ctx, false); err != nil {
-			return err
-		}
+func (c *JoinCommands) Quit(context.Context) error {
+	if err := c.end(&c.quit, func() error { return c.chooseKillSwitch(false) }); err != nil {
+		return err
 	}
+	return c.FollowKillSwitch()
+}
+
+// Restart writes and ends Run, for the service to go on from the files.
+func (c *JoinCommands) Restart(_ context.Context, write func() error) error {
+	return c.end(&c.restarts, write)
+}
+
+func (c *JoinCommands) end(how *bool, write func() error) error {
 	c.mu.Lock()
-	if c.joinedLocked() || c.next != (netmap.SpaceID{}) {
+	if c.quit || c.restarts || c.joinedLocked() {
 		c.mu.Unlock()
 		return domain.ErrNotRunning // a node takes over
 	}
-	c.quit = true
+	if err := write(); err != nil {
+		c.mu.Unlock()
+		return err
+	}
+	*how = true
 	c.cancel()
 	c.changedLocked()
 	c.mu.Unlock()
@@ -219,31 +173,17 @@ func (c *JoinCommands) Quit(ctx context.Context) error {
 	return nil
 }
 
-// Run returns once the machine has joined or goes on in another space, the member quit or ctx
-// ends.
-func (c *JoinCommands) Run(ctx context.Context) (joined, quit bool) {
+// Run returns once the machine has joined, the member had it end or ctx ends. The service
+// goes on from the files if it restarts.
+func (c *JoinCommands) Run(ctx context.Context) (restarts, quit bool) {
 	defer close(c.stopped)
 	for {
 		c.mu.Lock()
-		toggled := c.toggled
-		c.toggled = nil
-		c.mu.Unlock()
-		if ctx.Err() == nil {
-			err := c.FollowKillSwitch(ctx) // logged, and in the status
-			for _, told := range toggled {
-				told <- err
-			}
-		}
-		c.mu.Lock()
 		j, changed := c.joining, c.changed
 		// Even if it has just joined, once ctx ended: the next start is a node's.
-		if c.quit || ctx.Err() != nil || c.joinedLocked() || c.next != (netmap.SpaceID{}) {
+		if c.quit || c.restarts || ctx.Err() != nil || c.joinedLocked() {
 			defer c.mu.Unlock()
-			return ctx.Err() == nil && c.joinedLocked(), c.quit
-		}
-		if len(c.toggled) > 0 {
-			c.mu.Unlock()
-			continue
+			return ctx.Err() == nil && (c.restarts || c.joinedLocked()), c.quit
 		}
 		if j == nil || j.Progress().State.Final() {
 			c.mu.Unlock()
@@ -314,7 +254,7 @@ func (c *JoinCommands) attempt(ctx context.Context, j *domain.Joining) error {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.joining != j || c.quit {
+	if c.joining != j || c.quit || c.restarts {
 		return context.Canceled
 	}
 	if err := c.Joins.MakeNode(j, approval.Node, m); err != nil {
