@@ -82,6 +82,7 @@ Each package's `doc.go` holds its mechanism; this table is the way in.
 | [`keyfile`](keyfile/doc.go) | the key files: field names, typed values, reading and writing them |
 | [`linksettings`](linksettings/doc.go) | what the map says about a `udp` or `reality` link: sizes, checks, the overlay's MTU |
 | [`join`](join/doc.go) | joining by a link: its text, the sealed join request, the server's answers, the join code |
+| [`apisocket`](apisocket/doc.go) | where the local API is, and its client's connection; on Windows the check of the pipe's owner |
 | `proto` | the buf module; `gen/` is generated |
 | [`lab`](lab/doc.go), [lab/README.md](lab/README.md) | the lab |
 | [`lab/devicetest`](lab/devicetest/doc.go), [`lab/devicetest/safety`](lab/devicetest/safety/doc.go) | the device-test harness: what a run guarantees, how a plan is written, and its frozen safety core |

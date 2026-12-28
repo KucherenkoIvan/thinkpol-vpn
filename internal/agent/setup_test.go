@@ -114,6 +114,12 @@ func TestAllowInConfigChangesNothingElse(t *testing.T) {
 		t.Error("lan was allowed")
 	}
 	member := located(withConfig(t, trusteddirtest.TempDir(t), `{"mode": "lan", "transports": {"udp": {}}}`))
+	if got, err := AllowInConfig(member.ConfigPath, "ingress,relay"); err != nil || got != "ingress,relay" {
+		t.Errorf("a member's node: %q, %v", got, err)
+	}
+	if now, err := readOwnerSettings(member); err != nil || !now.Allowed.Ingress || !now.Allowed.Relay {
+		t.Errorf("a member's node after it: %+v, %v", now, err)
+	}
 	if got, err := AllowInConfig(member.ConfigPath, ""); err != nil || got != "lan" {
 		t.Errorf("a member's node: %q, %v", got, err)
 	}

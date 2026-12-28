@@ -21,8 +21,8 @@ func MakeNodeKeys(cfg Config, trustFile []byte) ([]byte, error) {
 const allowNone = "none"
 
 // AllowInConfig has the ConfigFile at path let the map turn on the switches listed and
-// no others, or with an empty list changes nothing. It returns those allowed then, or
-// the mode of a node that doesn't run closed off: the map turns none of them on there.
+// no others, or with an empty list changes nothing. It returns those allowed then, or for an
+// empty list the mode of a node that doesn't run closed off, which never has egress.
 func AllowInConfig(path, list string) (string, error) {
 	d, err := folder.OpenDir(filepath.Dir(path))
 	if err != nil {
@@ -49,8 +49,8 @@ func AllowInConfig(path, list string) (string, error) {
 			}
 			want[name] = true
 		}
-		if c.Isolation == "" {
-			return "", fmt.Errorf("%s: this node doesn't run closed off, so the map turns none of them on", path)
+		if c.Isolation == "" && want["egress"] {
+			return "", fmt.Errorf("%s: this node doesn't run closed off, so it can't have egress", path)
 		}
 		// The file's own keys stay as they are, and none is added.
 		file, err := jsonObject(data)

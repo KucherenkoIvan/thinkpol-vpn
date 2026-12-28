@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"net/netip"
 	"path/filepath"
-	"runtime"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/apisocket"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/folder"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/supervisor"
@@ -101,21 +101,8 @@ func parseEgressPrefix(s string) (netip.Prefix, error) {
 	return p.Masked(), nil
 }
 
-// DefaultAPISocket is a pipe on Windows, under a prefix where only administrators
-// may create one, so no one else can take its name while the agent is down.
-// On macOS not under /var/run, which is group-writable (root:daemon 0775) and
-// so fails the API's parent check, and not under /var, a symlink:
-// /private/var/db is root's alone all the way up. Not inside netcfg.StateDir
-// either, which is 0700: the API group couldn't reach the socket.
-func DefaultAPISocket() string {
-	switch runtime.GOOS {
-	case "windows":
-		return `\\.\pipe\ProtectedPrefix\Administrators\thinkpol\api`
-	case "darwin":
-		return "/private/var/db/thinkpol-api/api.sock"
-	}
-	return "/run/thinkpol-api/api.sock"
-}
+// DefaultAPISocket is where the service listens unless a flag says otherwise.
+func DefaultAPISocket() string { return apisocket.Default() }
 
 func (c Config) folder() folder.Folder {
 	f := folder.In(c.DataDir)

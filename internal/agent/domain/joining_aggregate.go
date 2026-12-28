@@ -5,6 +5,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/rules"
 	"github.com/KucherenkoIvan/thinkpol-vpn/join"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
@@ -128,7 +129,8 @@ func ResumeJoining(r JoinRecord) (*Joining, error) {
 func BeginSpace(r JoinRecord) *Joining { return &Joining{record: r} }
 
 // TakeFirstMap opens the map that makes the machine a node; nil j is one without keys.
-// What the map has it do is as if the member had asked for that by a link.
+// What the map has it do is as if the member had asked for that by a link, but for a tunnel
+// that the space has no way out for: this machine's internet traffic stays outside of it.
 func (j *Joining) TakeFirstMap(trust netmap.Trust, envelope []byte, transports []string) (*netmap.Map, error) {
 	if j == nil {
 		return nil, fmt.Errorf("%w: this machine made no keys for it", ErrMapRefused)
@@ -140,12 +142,13 @@ func (j *Joining) TakeFirstMap(trust netmap.Trust, envelope []byte, transports [
 	if !Fits(false, section) {
 		return nil, fmt.Errorf("%w: it asks this machine to serve", ErrMapRefused)
 	}
-	if transports != nil && !slices.ContainsFunc(section.Links, func(l netmap.Link) bool {
+	// without a link it is the first of a space that begins with this machine alone
+	if transports != nil && len(section.Links) > 0 && !slices.ContainsFunc(section.Links, func(l netmap.Link) bool {
 		return slices.ContainsFunc(l.Endpoints, func(e netmap.Endpoint) bool { return slices.Contains(transports, e.Transport) })
 	}) {
 		return nil, ErrConfigDiffers
 	}
-	j.record.JoinRequest = JoinRequest{LAN: section.Node.LAN, Tunnel: section.Node.Tunnel, KillSwitch: true}
+	j.record.JoinRequest = JoinRequest{LAN: section.Node.LAN, Tunnel: section.Node.Tunnel && rules.Exit(section.Rules, section.Presets) != "", KillSwitch: true}
 	return m, nil
 }
 

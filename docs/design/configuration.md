@@ -49,7 +49,7 @@ A setting comes from the first of these that has it: a flag on `up`, `config.jso
 
 **`thinkpol config init -mode tunnel|lan`**, or **`-isolation container|supervisor`** for a node that runs closed off, writes a file with every key that has a default, but those the space can have one for, which it would go ahead of, and never over a file. Joining writes the same. It allows ingress, relay and egress only by `-allow`. With `-isolation` it needs `-transports`, and a bare host takes only `supervisor`. `service install` takes the same flags and passes them on when there is no file. **`thinkpol config check`** exits 78 on what `up` would refuse in the file and the flags; it doesn't check the other places or the rest of the host.
 
-**`thinkpol config allow <list>|none`** makes `ingress`, `relay` and `egress` what is listed of them and leaves the rest of the file as it is; without a list it prints what is allowed, or the mode of a node that has one. Such a node is refused a list.
+**`thinkpol config allow <list>|none`** makes `ingress`, `relay` and `egress` what is listed of them and leaves the rest of the file as it is; without a list it prints what is allowed, or the mode of a node that has one. Such a node is refused `egress`.
 
 **`thinkpol plugin add <program>` and `plugin remove <name>`** change one transport's entry and leave the rest of the file as it is ([plugins](transports.md#transport-plugins)). A file that `up` would refuse isn't written: the last transport can't be removed, and a node with isolation `supervisor` gets no plugin.
 

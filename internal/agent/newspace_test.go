@@ -94,6 +94,23 @@ func TestAFirstMapMakesNoMachineServe(t *testing.T) {
 	})
 }
 
+// A space without a server begins with one machine and no link, whatever transports its
+// config.json lists.
+func TestAFirstMapWithoutLinks(t *testing.T) {
+	inJoinBubble(t, func(t *testing.T, s *joinSpace, m *joinMachine) {
+		withConfig(t, filepath.Dir(m.cfg.DataDir), `{"mode": "tunnel", "transports": {"p2p": {}}}`)
+		m.start()
+		s.makeKeys(m)
+		s.envelope = s.buildEditing(t, s.version, s.b, func(b *netmap.Section) { b.Links, b.Peers, b.Routes, b.Chains, b.Rules, b.Node.Tunnel = nil, nil, nil, nil, nil, true })
+		if _, err := m.n.HandInFirstMap(s.trust(), s.envelope); err != nil {
+			t.Fatal(err)
+		}
+		if st := m.joined(s).Status(); st.Mode != domain.ModeLAN {
+			t.Errorf("it sends its traffic into a space without a way out: mode %q", st.Mode)
+		}
+	})
+}
+
 func contentsOf(t *testing.T, cfg Config) []byte {
 	t.Helper()
 	var all []byte

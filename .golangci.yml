@@ -51,6 +51,7 @@ linters:
             - "**/netmap/**"
             - "**/lists/**"
             - "**/keyfile/**"
+            - "**/apisocket/**"
             - "**/linksettings/**"
             - "**/internal/shaping/**"
             - "**/join/**"
