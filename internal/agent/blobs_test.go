@@ -159,6 +159,7 @@ func TestServerSeedsItsWorker(t *testing.T) {
 			}
 		})
 
+		synctest.Wait() // the worker listens: device b, which has no link here, asks only once
 		b := newRunningNode()
 		dpB := b.dataPlane(t, reg, s.b, s.verified(t, 1))
 		dpB.Blobs = blobService(tn, nil, dpB.Log)
