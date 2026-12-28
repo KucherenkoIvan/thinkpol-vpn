@@ -121,7 +121,9 @@ func (c *Core) config() (agent.Config, error) {
 	cfg := agent.DefaultConfig()
 	cfg.ConfigPath, cfg.DataDir, cfg.CacheDir = filepath.Join(c.dir, agent.ConfigFile), filepath.Join(c.dir, "data"), filepath.Join(c.dir, "cache")
 	cfg.APISocket, cfg.APIGroup, cfg.Service = c.socket(), "", true
-	return cfg, agent.ApplySettings(&cfg, agent.BindConfigFlags(flag.NewFlagSet("", flag.ContinueOnError)))
+	err := agent.ApplySettings(&cfg, agent.BindConfigFlags(flag.NewFlagSet("", flag.ContinueOnError)))
+	cfg.FailClosedAfterCrash = false // by the kill switch's rules; here the holder keeps the TUN
+	return cfg, err
 }
 
 func (c *Core) Stop() { c.stop() }

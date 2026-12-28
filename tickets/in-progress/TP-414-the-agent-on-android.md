@@ -13,7 +13,7 @@ branch: feat/tp-414-agent-on-android
 ---
 
 ## Goal
-A phone runs the same agent as a computer: it joins by a link, takes new maps, and has the modes, exits, transports and defaults the computers have. The app has a window with a field for the link, one button and the status; the real screens are TP-415.
+A phone runs the same agent as a computer: it joins by a link, takes new maps, and has the modes, exits, transports and defaults the computers have. What the window shows is TP-415.
 
 ## Decisions
 - The owner, 2026-12-27 and 2026-12-28: React Native for the window, in a process of its own; Android only.
@@ -27,8 +27,11 @@ A phone runs the same agent as a computer: it joins by a link, takes new maps, a
 
 ## Won't handle
 - Letting others in, relaying, being an exit. Several spaces.
-- The list of apps, plugins as apps, the real screens: later tickets.
+- The list of apps, plugins as apps: later tickets. The window's screens: TP-415.
+- The holder and the core dying at the same moment: everything goes direct for 1.2 s, or 4 s if it happens again within a minute (RR109). Android's "Block connections without VPN" is the only full remedy.
 - Android's "Private DNS" set to a provider's name goes past the space's names.
+- Joining while the window is closed: it pauses, and the next opening shows that it still waits for the approval.
+- A new version of a split tunnel list in a running tunnel: it's in use from the next Connect, as Android takes new routes only with a new VPN.
 
 ## Done when
 On an emulator, against containers: the app joins by a link and is approved, opens a page through the exit, reaches another machine by name, follows a new map, and is back after its core is killed with nothing sent in the clear meanwhile, and after the whole app is killed. Wi-Fi to mobile data and back costs about a second. The window closed, its process is gone and the tunnel goes on.
