@@ -24,11 +24,22 @@ When the admin's computer dies or is stolen, the space goes on: with the recover
 - `Check` tries the typed recovery key on the newest backup.
 - A restore puts the new computer in as a node and marks the old one for removal, which the admin can take back. Publish then brings the map to one node over SSH.
 
+## Won't handle
+- A node that joined after the map the backup is of isn't in the restored space: it has to join again. So does a machine whose link was open or that was asked in and hadn't come.
+- Restored from a backup older than 30 days with links' secrets replaced since, a server and a device may have no secret in common. The device needs the map by hand.
+- A thief's map that removed a node or gave it other links may keep it from hearing of the restore's map: by hand as well (RR47).
+- The recovery key can't be replaced. Who has it and a node to reach has the space.
+- Nobody signs a backup (RR109).
+- A restore is cut off half way by a crash: start with an empty folder. One that fails cleans up itself.
+- The app doesn't know that the computer it is restored on is the old one: that is marked for removal too, and Publish refuses until it is taken back.
+- The new computer needs its own SSH access to a machine that the space's app set up. In a space without one, a server gets the map by hand.
+- Lists that the spec names by an absolute path aren't in a backup.
+- An older thinkpol refuses every map of a restored space: update the nodes first.
+
 ## Done when
 In the lab, an admin app that is gone comes back on another machine from a backup and the recovery key, signs with a new key, and every node follows, one that was off meanwhile too. A map signed with the old key is refused from then on.
 
 ## Notes
-- The schema has what it takes: `key_epoch` in the header, `RecoveryRecord` and `SignedRecoveryRecord`, `Envelope.recovery_records`. `Verify` and `Accept` in `netmap` refuse them today.
 - The owning space of each entry in a device's part of the map (D10) went to TP-040.
 
 ## Log
