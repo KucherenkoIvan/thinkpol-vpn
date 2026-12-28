@@ -292,7 +292,7 @@ func waitStatusFor(t *testing.T, n *lab.Node, timeout time.Duration, flags []str
 // pass every check: for callers that return the failure rather than fail
 // the test.
 func statusWithin(n *lab.Node, timeout time.Duration, flags []string, checks ...statusCheck) (nodeStatus, error) {
-	deadline := time.Now().Add(timeout)
+	start := time.Now()
 	var last nodeStatus // the last status read, kept through later read errors
 	for {
 		st, err := readStatus(n, pollTimeout, flags...)
@@ -305,13 +305,13 @@ func statusWithin(n *lab.Node, timeout time.Duration, flags []string, checks ...
 				return st, nil
 			}
 		}
-		if time.Now().After(deadline) {
+		if time.Since(start) > timeout {
 			if last.raw != "" && st.raw == "" {
 				return last, fmt.Errorf("%s: not within %s: %w; the last status read:\n%s", n.Name, timeout, err, last.raw)
 			}
 			return last, fmt.Errorf("%s: not within %s: %w", n.Name, timeout, err)
 		}
-		time.Sleep(500 * time.Millisecond) //nolint:forbidigo // as lab.Eventually, which would fail the test
+		lab.PollPause(start)
 	}
 }
 
