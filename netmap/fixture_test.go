@@ -72,7 +72,6 @@ func newFixture(t testing.TB, servers, devices int) *fixture {
 	f := &fixture{signing: newKeyPair(t), recovery: newKeyPair(t)}
 	f.contents = Contents{
 		SpaceID:     NewSpaceID(),
-		KeyEpoch:    0,
 		Version:     1,
 		RecoveryKey: f.recovery.Public().(ed25519.PublicKey),
 		Blobs:       []BlobRef{testGeoIP, testGeoSite},

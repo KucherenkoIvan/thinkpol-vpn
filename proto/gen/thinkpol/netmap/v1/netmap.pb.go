@@ -201,18 +201,18 @@ func (ActionKind) EnumDescriptor() ([]byte, []int) {
 // over the exact bytes of `body`: verifiers never re-encode Body.
 //
 // An envelope is canonical: field 1, then field 2 with a 64-byte signature,
-// minimal varints, then only recovery records. Anything else is rejected.
+// minimal varints, then a recovery record if the key epoch isn't 0, canonical in
+// the same way. Anything else is rejected.
 type Envelope struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// A serialized Body.
 	Body      []byte `protobuf:"bytes,1,opt,name=body,proto3" json:"body,omitempty"`
 	Signature []byte `protobuf:"bytes,2,opt,name=signature,proto3" json:"signature,omitempty"`
-	// Signing-key rotations by the recovery key (TP-036). Readers
-	// can't follow a rotation yet and treat an envelope carrying them as a format
-	// they don't support.
-	RecoveryRecords []*SignedRecoveryRecord `protobuf:"bytes,3,rep,name=recovery_records,json=recoveryRecords,proto3" json:"recovery_records,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// The recovery key's word for the signing key of this key epoch. It travels
+	// with every map of the epoch, so a node that was off follows from any of them.
+	RecoveryRecord *SignedRecoveryRecord `protobuf:"bytes,3,opt,name=recovery_record,json=recoveryRecord,proto3" json:"recovery_record,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *Envelope) Reset() {
@@ -259,9 +259,9 @@ func (x *Envelope) GetSignature() []byte {
 	return nil
 }
 
-func (x *Envelope) GetRecoveryRecords() []*SignedRecoveryRecord {
+func (x *Envelope) GetRecoveryRecord() *SignedRecoveryRecord {
 	if x != nil {
-		return x.RecoveryRecords
+		return x.RecoveryRecord
 	}
 	return nil
 }
@@ -340,10 +340,9 @@ type Header struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// 16 random bytes, fixed for the life of the space.
 	SpaceId []byte `protobuf:"bytes,1,opt,name=space_id,json=spaceId,proto3" json:"space_id,omitempty"`
-	// Maps are ordered by (key_epoch, version). The epoch counts signing-key
-	// rotations by the recovery key and changes only through a recovery
-	// record, so a stolen signing key can't freeze the space by signing the
-	// highest version.
+	// Maps are ordered by (key_epoch, version). The epoch is 0 for the space's
+	// first signing key and changes only through a recovery record, so a stolen
+	// signing key can't freeze the space by signing the highest version.
 	KeyEpoch uint64 `protobuf:"varint,2,opt,name=key_epoch,json=keyEpoch,proto3" json:"key_epoch,omitempty"`
 	Version  uint64 `protobuf:"varint,3,opt,name=version,proto3" json:"version,omitempty"`
 	// Ed25519 public key that signs this envelope.
@@ -2501,7 +2500,6 @@ func (*Follow) Descriptor() ([]byte, []int) {
 
 // SignedRecoveryRecord is signed by the space's recovery key, Ed25519ctx with
 // context "thinkpol-vpn recovery v1", over the exact bytes of `record`.
-// Defined here; built and followed by TP-036.
 type SignedRecoveryRecord struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// A serialized RecoveryRecord.
@@ -2621,11 +2619,11 @@ var File_thinkpol_netmap_v1_netmap_proto protoreflect.FileDescriptor
 
 const file_thinkpol_netmap_v1_netmap_proto_rawDesc = "" +
 	"\n" +
-	"\x1fthinkpol/netmap/v1/netmap.proto\x12\x12thinkpol.netmap.v1\"\x91\x01\n" +
+	"\x1fthinkpol/netmap/v1/netmap.proto\x12\x12thinkpol.netmap.v1\"\x8f\x01\n" +
 	"\bEnvelope\x12\x12\n" +
 	"\x04body\x18\x01 \x01(\fR\x04body\x12\x1c\n" +
-	"\tsignature\x18\x02 \x01(\fR\tsignature\x12S\n" +
-	"\x10recovery_records\x18\x03 \x03(\v2(.thinkpol.netmap.v1.SignedRecoveryRecordR\x0frecoveryRecords\"\x91\x01\n" +
+	"\tsignature\x18\x02 \x01(\fR\tsignature\x12Q\n" +
+	"\x0frecovery_record\x18\x03 \x01(\v2(.thinkpol.netmap.v1.SignedRecoveryRecordR\x0erecoveryRecord\"\x91\x01\n" +
 	"\x04Body\x12\x16\n" +
 	"\x06format\x18\x01 \x01(\rR\x06format\x122\n" +
 	"\x06header\x18\x02 \x01(\v2\x1a.thinkpol.netmap.v1.HeaderR\x06header\x12=\n" +
@@ -2885,7 +2883,7 @@ var file_thinkpol_netmap_v1_netmap_proto_goTypes = []any{
 	nil,                          // 39: thinkpol.netmap.v1.Defaults.LinksEntry
 }
 var file_thinkpol_netmap_v1_netmap_proto_depIdxs = []int32{
-	37, // 0: thinkpol.netmap.v1.Envelope.recovery_records:type_name -> thinkpol.netmap.v1.SignedRecoveryRecord
+	37, // 0: thinkpol.netmap.v1.Envelope.recovery_record:type_name -> thinkpol.netmap.v1.SignedRecoveryRecord
 	5,  // 1: thinkpol.netmap.v1.Body.header:type_name -> thinkpol.netmap.v1.Header
 	7,  // 2: thinkpol.netmap.v1.Body.sections:type_name -> thinkpol.netmap.v1.SealedSection
 	6,  // 3: thinkpol.netmap.v1.Header.blobs:type_name -> thinkpol.netmap.v1.BlobRef

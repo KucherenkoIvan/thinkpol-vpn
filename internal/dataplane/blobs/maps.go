@@ -22,7 +22,8 @@ const maxMapsIn = 2
 // mapWait is the longest a device waits before it first asks a peer.
 const mapWait = 10 * time.Second
 
-// mapState is guarded by the service's mu.
+// mapState is guarded by the service's mu. Versions in this file and in what nodes
+// tell each other about maps are [netmap.Header.Order]: the key epoch counts first.
 type mapState struct {
 	take func(envelope []byte) error
 
@@ -50,7 +51,7 @@ type mapPeer struct {
 
 func (s *Service) updateMapLocked() {
 	m, p := &s.maps, s.plan
-	version := p.Map.Header().Version
+	version := p.Map.Header().Order()
 	replaced := m.version != 0 && version > m.version
 	if version != m.version {
 		m.version, m.have, m.envelope, m.behind = version, version, p.Map.Bytes(), false
@@ -312,7 +313,7 @@ func (s *Service) takeMap(envelope []byte, from string) bool {
 		s.log.Warn("map refused: a peer sent something else than a newer map of the space", "peer", from, "err", err)
 		return false
 	}
-	version := m.Header().Version
+	version := m.Header().Order()
 	s.mu.Lock()
 	news := version > s.maps.have
 	if news {

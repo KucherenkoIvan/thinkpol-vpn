@@ -278,7 +278,7 @@ func (r *Plane) start(ctx context.Context, up func()) error {
 	// once.
 	r.runBlobs(engine)
 	r.followP2P(engine)
-	engine.SetMapVersion(r.dp.Member.Map().Header().Version)
+	engine.SetMapVersion(r.dp.Member.Map().Header().Order())
 	if err := engine.Apply(ctx, r.dialed()); err != nil {
 		step := engine.Status().LastApplyError
 		r.followP2P(nil)
@@ -663,7 +663,7 @@ func (r *Plane) runBlobs(engine *dataplane.Engine) {
 func (r *Plane) applied() {
 	r.updateBlobs()
 	// Told once the plan has the map: the neighbors may ask for it.
-	r.engine.SetMapVersion(r.dp.Member.Map().Header().Version)
+	r.engine.SetMapVersion(r.dp.Member.Map().Header().Order())
 	st := r.engine.Status()
 	attrs := []any{"version", r.dp.Member.Map().Header().Version, "node", r.dp.Keys.ID, "ipv4", r.dp.Member.Section().Node.IPv4,
 		"mtu", st.MTU, "peers", len(st.Peers), "skipped", len(st.Skipped)}

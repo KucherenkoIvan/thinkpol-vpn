@@ -128,16 +128,20 @@
 //
 // The header carries the public key of the space's recovery key, created
 // with the space and kept offline by the admin, never in the admin app.
-// It can sign exactly one kind of record: "from key epoch N, the signing
-// key is X". Nodes are to accept that record over the current signing key
-// and move to the new epoch, so a lost or stolen admin app is recovered by
-// rotating to a new key instead of re-creating the space; a record for
-// epoch N is rejected when the node's current epoch exceeds N, so an old
-// record can't roll the key back. The recovery key signs with a context of
-// its own, so neither kind of signature passes for the other. Not yet
-// (TP-036): Verify rejects an envelope carrying recovery records as
-// [ErrUnsupportedFormat], and [Accept] rejects any change of key epoch or
-// keys ([ErrKeysChanged]).
+// It signs exactly one kind of record: "from key epoch N, the signing
+// key is X" ([Recovery]). So a lost or stolen admin app is recovered by
+// going over to a new key instead of re-creating the space. The recovery key
+// signs with a context of its own, so neither kind of signature passes for
+// the other.
+//
+// The record of the epoch travels in the envelope of each of its maps, and
+// a node keeps nothing besides the map: it takes the signing key from the
+// record, which the recovery key it knows must have signed ([Verify]). So a
+// node that was off follows from any later map, over any number of epochs.
+// Epoch 0 is the space's first signing key, and only it has no record.
+//
+// [Accept] refuses a lower epoch whatever its version, so an old record
+// can't roll the key back, and another signing key in the same epoch.
 //
 //archcheck:ports-only tpol-admin imports it too
 //archcheck:domain-may-import what a node is in its space is read from its map, whose types have no adapter in them

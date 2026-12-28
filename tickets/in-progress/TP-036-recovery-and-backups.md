@@ -8,8 +8,8 @@ repo: thinkpol-admin
 size: L
 depends_on: [TP-408]
 refs: [A11, docs/design/control-plane.md#the-signed-map]
-owner: ""
-branch: ""
+owner: "agent-recovery"
+branch: "tp-036-recovery"
 ---
 
 ## Goal
@@ -39,3 +39,4 @@ In the lab, an admin app that is gone comes back on another machine from a backu
 - 2026-11-07 docs (MVP triage, PRD D10): acceptance for the owning space in the device's part of the map
 - 2026-12-27 rewritten: publishing is built (TP-037, TP-042, TP-361); what is left is recovery and backups
 - 2026-12-28 the owner's answers: a folder only
+- 2026-12-28 backlog → in-progress — owner: agent-recovery, branch: tp-036-recovery (in thinkpol-admin too)

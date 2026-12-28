@@ -628,8 +628,8 @@ func (e *Engine) statusLocked() Status {
 
 func (e *Engine) TUNName() string { return e.tunName }
 
-// SetMapVersion sets the map version the engine tells its neighbors
-// (path.Node.SetVersion).
+// SetMapVersion sets the map version ([netmap.Header.Order]) the engine tells its
+// neighbors (path.Node.SetVersion).
 func (e *Engine) SetMapVersion(v uint64) { e.node.SetVersion(v) }
 
 // LinkUp reports whether a link to node is up. It doesn't wait for an Apply.
