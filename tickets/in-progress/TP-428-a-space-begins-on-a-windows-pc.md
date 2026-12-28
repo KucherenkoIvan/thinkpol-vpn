@@ -9,8 +9,8 @@ size: M
 depends_on: [TP-419]
 refs: [A2, docs/design/control-plane.md#a-new-space, docs/design/overlay.md#when-the-spaces-servers-cant-be-reached]
 needs_human: windows
-owner: ""
-branch: ""
+owner: "claude"
+branch: "tp-428-windows-and-home"
 ---
 
 ## Goal
@@ -32,3 +32,4 @@ On a Windows PC with thinkpol installed and an empty folder: a new space with th
 
 ## Log
 - 2026-12-28 created in backlog
+- 2026-12-28 backlog → in-progress — owner: claude, branch: tp-428-windows-and-home
