@@ -38,7 +38,7 @@ func TestTheMapSaysWhoPicksTheFastestPath(t *testing.T) {
 	}
 }
 
-func TestLinksToWhatSleepsAreOnDemand(t *testing.T) {
+func TestLinksToWhatSleepsSuspend(t *testing.T) {
 	reg, err := transport.NewRegistry(udp.New(udp.Options{}))
 	if err != nil {
 		t.Fatal(err)
@@ -51,10 +51,10 @@ func TestLinksToWhatSleepsAreOnDemand(t *testing.T) {
 	}, reg, false)
 	got := map[path.NodeID]bool{}
 	for _, l := range c.Table.Links {
-		got[l.Node] = l.OnDemand
+		got[l.Node] = l.Suspends
 	}
 	if want := map[path.NodeID]bool{pid(2): false, pid(3): true, pid(4): false}; !maps.Equal(got, want) {
-		t.Errorf("on demand: %v, want %v", got, want)
+		t.Errorf("suspending: %v, want %v", got, want)
 	}
 }
 

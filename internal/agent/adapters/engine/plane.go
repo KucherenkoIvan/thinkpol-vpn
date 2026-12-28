@@ -220,6 +220,7 @@ type Plane struct {
 	// rulesPending: laying out the rules failed; the engine holds them, and
 	// the retry's Apply lays them out.
 	rulesPending bool
+	resting      bool
 	// applyFailed is the last Apply's failure, so one repeating is warned of
 	// once.
 	applyFailed failedApply
@@ -279,6 +280,7 @@ func (r *Plane) start(ctx context.Context, up func()) error {
 	r.runBlobs(engine)
 	r.followP2P(engine)
 	engine.SetMapVersion(r.dp.Member.Map().Header().Version)
+	engine.Rest(r.resting)
 	if err := engine.Apply(ctx, r.dialed()); err != nil {
 		step := engine.Status().LastApplyError
 		r.followP2P(nil)
@@ -332,17 +334,18 @@ func (r *Plane) openPorts(undo *undoStack) (startPorts, error) {
 // engineConfig leaves the space, and whether the node runs closed off, to the caller.
 func (r *Plane) engineConfig(p startPorts, resolver dataplane.Resolver) dataplane.EngineConfig {
 	cfg := dataplane.EngineConfig{
-		ID:           r.dp.Keys.ID,
-		WireGuardKey: r.dp.Keys.WireGuard,
-		Registry:     r.dp.Registry,
-		TUN:          p.tun,
-		Interface:    p.ifc,
-		RouteTable:   p.routes,
-		DNS:          resolver,
-		Path:         r.dp.Tuning.Path,
-		Log:          r.dp.Log,
-		Rules:        r.settings.Rules,
-		TableFault:   r.dp.Tuning.TableFault,
+		ID:               r.dp.Keys.ID,
+		WireGuardKey:     r.dp.Keys.WireGuard,
+		Registry:         r.dp.Registry,
+		TUN:              p.tun,
+		Interface:        p.ifc,
+		RouteTable:       p.routes,
+		DNS:              resolver,
+		Path:             r.dp.Tuning.Path,
+		Log:              r.dp.Log,
+		Rules:            r.settings.Rules,
+		SuspendIdleLinks: r.settings.SuspendIdleLinks,
+		TableFault:       r.dp.Tuning.TableFault,
 
 		EgressInterface: r.dp.EgressInterface,
 	}
@@ -451,6 +454,10 @@ func (r *Plane) loop(ctx context.Context) error {
 		if r.engine != nil {
 			networkChanged = r.dp.Network.Changed()
 		}
+		statusDue, reapplyDue := status.C, reapply.C
+		if r.resting {
+			statusDue, reapplyDue = nil, nil
+		}
 		r.commands.FollowKillSwitch(ctx)
 		r.Show()
 		if at, ok := r.nextRetry(); ok {
@@ -475,9 +482,9 @@ func (r *Plane) loop(ctx context.Context) error {
 			r.retry(ctx)
 		case <-r.blobsChanged:
 			r.reloadRules()
-		case <-status.C:
+		case <-statusDue:
 			r.logStatus()
-		case <-reapply.C:
+		case <-reapplyDue:
 		case <-networkChanged:
 		case do := <-r.dp.Turns:
 			do(ctx)
@@ -488,6 +495,16 @@ func (r *Plane) loop(ctx context.Context) error {
 			r.dp.Network.SetUpstreams(r.dp.Upstreams)
 		}
 	}
+}
+
+func (r *Plane) Rest(resting bool) <-chan struct{} {
+	r.resting = resting
+	if r.engine != nil {
+		return r.engine.Rest(resting)
+	}
+	none := make(chan struct{})
+	close(none)
+	return none
 }
 
 func (r *Plane) Use(s domain.Settings) {
@@ -596,7 +613,8 @@ func (r *Plane) Apply(ctx context.Context, picked netmap.NodeID) {
 	}
 	r.followP2P(r.engine)
 	if err := r.engine.ApplyOwn(ctx, r.dialed(), dataplane.OwnSettings{Rules: r.settings.Rules,
-		Links: linkOptions(r.dp.LossRedial, r.settings.Links), RedialInterval: r.settings.RedialInterval, Picked: picked}); err != nil {
+		Links: linkOptions(r.dp.LossRedial, r.settings.Links), RedialInterval: r.settings.RedialInterval,
+		SuspendIdleLinks: r.settings.SuspendIdleLinks, Picked: picked}); err != nil {
 		r.retryAt = time.Now().Add(r.dp.Tuning.RetryAfter)
 		failed := failedApply{version: r.dp.Member.Map().Header().Version, step: r.engine.Status().LastApplyError}
 		level := slog.LevelWarn
@@ -651,7 +669,7 @@ func (r *Plane) runBlobs(engine *dataplane.Engine) {
 		return
 	}
 	p := blobs.PlanFrom(r.dp.Member.Map().Header().Blobs, r.dialed(), engine.Status().IPv6, engine.TUNName(), r.dp.Worker)
-	p.Map = r.dp.Member.Map()
+	p.Map, p.Linked = r.dp.Member.Map(), engine.Linked
 	if r.dp.Worker {
 		p.Waiting = engine.Waiting
 	} else if s := r.dp.Member.Section(); domain.AnswersP2P(s) {

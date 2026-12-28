@@ -356,6 +356,7 @@ func entryNodes(s netmap.Section, choices domain.TransportChoices) []EntryNodeSt
 
 // Reach counts a device's entry nodes, the nodes it links to itself that never sleep.
 type Reach struct {
+	// Up is with the suspended ones.
 	Up, Total int
 	// Via names the entry node that carries the background traffic now: the first
 	// hop of the exit node that takes it, by id where the map names none. Empty before the first
@@ -377,7 +378,7 @@ func (s Status) Reach() *Reach {
 			continue
 		}
 		r.Total++
-		if n.Up {
+		if n.Up || n.Suspended {
 			r.Up++
 		}
 	}
@@ -646,7 +647,7 @@ func (s Status) dataPlaneProblems(add func(HealthLevel, Problem)) {
 	up, down := 0, 0
 	for _, n := range dp.Neighbors {
 		switch {
-		case n.Up:
+		case n.Up || n.Suspended:
 			up++
 		case !slices.Contains(s.spare, netmap.NodeID(n.Node)):
 			down++

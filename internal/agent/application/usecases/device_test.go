@@ -58,6 +58,7 @@ type device struct {
 	key    netmap.NodePrivateKey
 	// defaults are the space's in the next mapFor.
 	defaults netmap.Defaults
+	rest     func(resting bool) <-chan struct{}
 }
 
 func (d *device) loop() *usecases.LoopCommands { return (*usecases.LoopCommands)(d.DeviceCommands) }
@@ -219,8 +220,9 @@ func (d killSwitch) Hold(ctx context.Context, _ domain.MayLeave, _ bool) error {
 }
 func (d killSwitch) Remove() error { return d.follow(context.Background(), false) }
 
-func (plane) SendDirect([]netip.Prefix)         {}
-func (plane) Entries() ([]netip.AddrPort, bool) { return nil, true }
+func (plane) SendDirect([]netip.Prefix)           {}
+func (p plane) Rest(resting bool) <-chan struct{} { return p.rest(resting) }
+func (plane) Entries() ([]netip.AddrPort, bool)   { return nil, true }
 
 func (d *device) RunPrograms(context.Context) { d.programs++ }
 

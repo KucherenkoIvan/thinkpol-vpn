@@ -583,16 +583,12 @@ func (n *Node) watch() {
 		next := tick.C
 		if len(n.allLinks()) == 0 {
 			n.prune()
-			tick.Stop()
-			next = nil
+			next = nil // and the ticker's timer with it
 		}
 		select {
 		case <-n.ctx.Done():
 			return
 		case <-n.linked:
-			if next == nil {
-				tick.Reset(watchEvery)
-			}
 			continue
 		case <-next:
 		}

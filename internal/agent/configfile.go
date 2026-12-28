@@ -48,6 +48,7 @@ type FileConfig struct {
 	InterfaceName        string           `json:"interface_name,omitzero" check:"interface" default:"" help:"the overlay TUN's name; left out: the platform's"`
 	LogLevel             string           `json:"log_level" enum:"debug,info,warn,error" default:"info" help:"debug, info, warn or error; logs go to stderr only"`
 	LinkRedialIntervalMS int              `json:"link_redial_interval_ms" min:"0" max:"3600000" default:"0" help:"the least time between two dials of one endpoint of a node, whether the first failed or its link died later, 0 to 3600000 milliseconds; with a large one a node whose links died stays without one until it is over"`
+	SuspendIdleLinks     bool             `json:"suspend_idle_links" default:"false" help:"a device closes a link that carried nothing for 3 minutes, and the next packet opens it again and waits for that; until then nothing reaches the device; no effect on a node that runs closed off, lets others in or relays"`
 	DNS                  DNSConfig        `json:"dns"`
 	FailClosedAfterCrash bool             `json:"fail_closed_after_crash" default:"true" help:"with split tunnel off or domestic-direct, a node whose agent dies connected lets nothing but traffic to the entry nodes out until it connects again; with split tunnel space only the kill switch does that; holds nothing in mode lan"`
 	Defaults             MemberDefaults   `json:"defaults"`
