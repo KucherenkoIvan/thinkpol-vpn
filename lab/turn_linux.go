@@ -10,7 +10,7 @@ import (
 )
 
 // maxLabs is how many labs are up at once at most: they fit in some 8 GB with their captures.
-const maxLabs = 28
+const maxLabs = 34
 
 // turn waits until a lab may start: one at a time, first those of the lowest rank (ranks),
 // while there is CPU to spare or after 4 s without any. A lab's start takes more CPU than
