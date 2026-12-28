@@ -103,37 +103,55 @@ func test(ctx context.Context, args []string) (code int, err error) {
 		fmt.Printf("lab: %s\n", time.Since(start).Round(time.Second))
 	}()
 
-	flags := []string{"test", "-tags=lab", "-vet=off", fmt.Sprint("-count=", *count), fmt.Sprint("-timeout=", *timeout), "-skip=" + *skip, fmt.Sprint("-v=", *verbose)}
-	inHub := command(ctx, root, append(append(flags, "-run="+*match, "-p=8", "-parallel=18", "-exec="+self+" exec "+hub.Name), pkgs...)...)
-	inHub.Env = append(os.Environ(), "GOOS=linux", "GOARCH="+hub.Arch, "CGO_ENABLED=0", "GOTMPDIR="+hub.WorkDir())
-	var said bytes.Buffer
-	inHub.Stdout, inHub.Stderr = io.MultiWriter(os.Stdout, &said), os.Stderr
-
+	flags := []string{"test", "-tags=lab", "-vet=off", fmt.Sprint("-count=", *count), fmt.Sprint("-timeout=", *timeout), fmt.Sprint("-v=", *verbose)}
+	env := append(os.Environ(), "GOOS=linux", "GOARCH="+hub.Arch, "CGO_ENABLED=0", "GOTMPDIR="+hub.WorkDir())
+	inHub := func(match, skip string, parallel int, pkgs ...string) *exec.Cmd {
+		cmd := command(ctx, root, append(append(flags, "-run="+match, "-skip="+skip, "-p=8", fmt.Sprint("-parallel=", parallel), "-exec="+self+" exec "+hub.Name), pkgs...)...)
+		cmd.Env = env
+		return cmd
+	}
+	var beside sync.WaitGroup
+	var hostOut, longOut bytes.Buffer
+	var hostErr, longErr error
+	restSkip := *skip
+	if len(fs.Args()) == 0 && *match == "" {
+		restSkip = strings.Trim(*skip+"|"+longTests, "|")
+		beside.Go(func() {
+			cmd := inHub(longTests, *skip, 64, "./lab")
+			cmd.Stdout, cmd.Stderr = &longOut, &longOut
+			longErr = cmd.Run()
+		})
+	}
 	// Tests that need a real container run on the host, where Docker is.
-	var onHost sync.WaitGroup
-	var out bytes.Buffer
-	var hostErr error
-	onHost.Go(func() {
+	beside.Go(func() {
 		var names string
 		if names, hostErr = containerTests(ctx, root, pkgs, *match); hostErr != nil || names == "" {
 			return
 		}
-		cmd := command(ctx, root, append(flags, "-run="+names, "./lab")...)
+		cmd := command(ctx, root, append(flags, "-run="+names, "-skip="+*skip, "./lab")...)
 		cmd.Env = append(os.Environ(), hub.Env()...)
-		cmd.Stdout, cmd.Stderr = &out, &out
+		cmd.Stdout, cmd.Stderr = &hostOut, &hostOut
 		hostErr = cmd.Run()
 	})
-	err = inHub.Run()
-	onHost.Wait()
-	_, _ = os.Stdout.Write(out.Bytes())
-	if err = errors.Join(err, hostErr); err != nil {
+	rest := inHub(*match, restSkip, 12, pkgs...)
+	var said bytes.Buffer
+	rest.Stdout, rest.Stderr = io.MultiWriter(os.Stdout, &said), os.Stderr
+	err = rest.Run()
+	beside.Wait()
+	_, _ = os.Stdout.Write(append(longOut.Bytes(), hostOut.Bytes()...))
+	if err = errors.Join(err, longErr, hostErr); err != nil {
 		return 1, err
 	}
-	if !ranATest.MatchString(said.String() + out.String()) {
+	if !ranATest.MatchString(said.String() + hostOut.String()) {
 		return 1, errors.New("no test ran: does one match -run?")
 	}
 	return 0, nil
 }
+
+// longTests are ./lab's that take over 100 s and wait for most of it. In a full run they
+// all begin at once, beside the others: go test would start most of them last.
+const longTests = "^(TestAMachineIsSetUpOverSSH|TestAHomeComputerRelays|TestTwoHomeRelaysFindAThirdNode|TestAP2PLink.*|" +
+	"TestLinksStayUpAtProductionTimings|TestANewMapSpreadsByItself|TestASpaceIsRestoredFromABackup|TestAChainSwitchesUnderATransfer)$"
 
 // ranATest matches go test's line for a package some of whose tests ran.
 var ranATest = regexp.MustCompile(`(?m)^ok\s.*s$`)

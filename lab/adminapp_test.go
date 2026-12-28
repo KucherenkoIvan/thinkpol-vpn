@@ -68,14 +68,17 @@ func openAdminApp(t *testing.T, n *lab.Node, dir string, flags ...string) *admin
 func (a *adminApp) see(t *testing.T, timeout time.Duration, want string, is func(adminView) bool) adminView {
 	t.Helper()
 	var v adminView
+	views := "1"
 	lab.Eventually(t, timeout, func() error {
-		// The stream says all at once, and stays open.
-		res, _ := execResult(a.node, pollTimeout, "bash", "-c", `exec 3< <(exec curl -sSN -m 5 "$@"); grep -m 1 '^data:' <&3; kill $!`,
-			"bash", "-b", a.jar, a.origin+"/api/view?key="+a.key)
-		last, ok := strings.CutPrefix(res.Stdout, "data:")
-		if !ok {
+		// The stream says all at once, and again after a change: the next look waits for one.
+		res, _ := execResult(a.node, pollTimeout, "bash", "-c", `exec 3< <(exec curl -sSN -m 2 "${@:2}"); grep -m "$1" '^data:' <&3; kill $!`,
+			"bash", views, "-b", a.jar, a.origin+"/api/view?key="+a.key)
+		i := strings.LastIndex(res.Stdout, "data:")
+		if i < 0 {
 			return fmt.Errorf("no view: %s%s", res.Stdout, res.Stderr)
 		}
+		last := strings.TrimPrefix(res.Stdout[i:], "data:")
+		views = "2"
 		v = adminView{}
 		if err := json.Unmarshal([]byte(last), &v); err != nil {
 			return err
