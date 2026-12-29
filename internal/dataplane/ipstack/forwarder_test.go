@@ -32,6 +32,7 @@ type sender struct {
 	f       *ipstack.Forwarder
 	goes    atomic.Pointer[func(netip.Addr) bool]
 	refused chan []byte
+	lost    atomic.Bool // what comes back to it
 }
 
 func newSender(t *testing.T, o ipstack.Options) *sender {
@@ -44,7 +45,14 @@ func newSender(t *testing.T, o ipstack.Options) *sender {
 		}
 	})
 	s.rule(netip.Addr.IsLoopback)
-	o.MTU, o.Out, o.Buffer = mtu, s.Take, 128<<10
+	o.MTU, o.Out = mtu, func(p []byte) {
+		if !s.lost.Load() {
+			s.Take(p)
+		}
+	}
+	if o.Buffer == 0 {
+		o.Buffer = 128 << 10
+	}
 	o.Goes = func(t ipstack.Target) bool { return (*s.goes.Load())(t.At) }
 	if o.Connections.All == 0 {
 		o.Connections, o.Sockets = ipstack.Bound{All: 100, One: 100}, ipstack.Bound{All: 100, One: 100}

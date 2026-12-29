@@ -13,6 +13,8 @@ import (
 	"syscall"
 	"time"
 
+	"golang.org/x/net/netutil"
+
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/supervisor"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/ifbind"
@@ -20,7 +22,11 @@ import (
 )
 
 const (
-	tcpBuffer = 1 << 20
+	// With as many TCP connections as there may be, both directions of each and all that they
+	// grow by hold less than 256 MB.
+	tcpBuffer = 32 << 10
+	tcpSpare  = 80 << 20
+
 	keepAlive = time.Hour
 )
 
@@ -65,7 +71,7 @@ func newOutlet(out func(packet []byte), log *slog.Logger) (*outlet, error) {
 	}
 	var err error
 	o.Forwarder, err = ipstack.NewForwarder(ipstack.Options{
-		MTU: 1280, Out: fits, Control: control, Buffer: tcpBuffer, KeepAlive: keepAlive,
+		MTU: 1280, Out: fits, Control: control, Buffer: tcpBuffer, Spare: ipstack.Bound{All: tcpSpare, One: tcpSpare / 4}, KeepAlive: keepAlive,
 		Goes: func(t ipstack.Target) bool { return o.now.Load().goes(t.At) },
 		Owner: func(a netip.Addr) (netip.Addr, bool) {
 			m, ok := o.now.Load().members[a]
@@ -78,7 +84,14 @@ func newOutlet(out func(packet []byte), log *slog.Logger) (*outlet, error) {
 		return nil, err
 	}
 	o.resolver = dns.New(dns.Options{Log: log, Control: control, Net: dns.Net{
-		ListenPacket: o.Stack.ListenPacket, Listen: o.Stack.Listen,
+		ListenPacket: o.Stack.ListenPacket,
+		Listen: func(at netip.AddrPort) (net.Listener, error) {
+			l, err := o.Stack.Listen(at)
+			if err != nil {
+				return nil, err
+			}
+			return netutil.LimitListener(l, 64), nil // they count towards no bound of the forwarder's
+		},
 		Dial: func(context.Context, string, string) (net.Conn, error) { return nil, syscall.EHOSTUNREACH }, // it asks no other exit
 	}})
 	return o, nil

@@ -5,11 +5,9 @@ package ipstack
 import (
 	"context"
 	"errors"
-	"io"
 	"net"
 	"net/netip"
 	"sync"
-	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -19,9 +17,6 @@ import (
 	"gvisor.dev/gvisor/pkg/tcpip/transport/tcp"
 	"gvisor.dev/gvisor/pkg/waiter"
 )
-
-// oneSided is how long a connection that one end has closed waits for the other.
-const oneSided = 5 * time.Minute
 
 // Options are a [Forwarder]'s. Goes, Target and Owner are asked while the forwarder is locked.
 type Options struct {
@@ -39,8 +34,11 @@ type Options struct {
 	// Connections are TCP's, those that wait for the far end's answer included: one more is
 	// refused. Sockets are UDP's and ping's: one more takes the place of the longest unused.
 	Connections, Sockets Bound
-	// Buffer is what a TCP connection may hold in each direction besides its socket.
+	// Buffer is the memory that a TCP connection may hold in each direction, and an eighth more,
+	// besides its socket. It doubles while a connection is too fast for it, out of Spare, which
+	// all have together. With none it stays.
 	Buffer int
+	Spare  Bound
 	// KeepAlive is how long a TCP connection is silent before its sender is asked whether it's
 	// there still, 0 for never.
 	KeepAlive time.Duration
@@ -73,6 +71,7 @@ type connection struct {
 	Target
 	from, owner netip.Addr
 	end         context.CancelFunc
+	grown       int // by how much of Spare
 }
 
 func NewForwarder(o Options) (*Forwarder, error) {
@@ -81,11 +80,17 @@ func NewForwarder(o Options) (*Forwarder, error) {
 		return nil, err
 	}
 	f := &Forwarder{Stack: s, Options: o, open: map[*connection]struct{}{}, sockets: map[port]*socket{}}
-	send := tcpip.TCPSendBufferSizeRangeOption{Min: 4 << 10, Default: o.Buffer, Max: o.Buffer}
-	receive := tcpip.TCPReceiveBufferSizeRangeOption{Min: 4 << 10, Default: o.Buffer, Max: o.Buffer}
+	largest := o.Buffer
+	if o.Spare.All > 0 {
+		largest = maxBuffer
+	}
+	send := tcpip.TCPSendBufferSizeRangeOption{Min: 4 << 10, Default: o.Buffer / 2, Max: largest}
+	receive := tcpip.TCPReceiveBufferSizeRangeOption{Min: 4 << 10, Default: o.Buffer, Max: largest}
+	grows := tcpip.TCPModerateReceiveBufferOption(true) // the window's scale is for the largest then
 	wait := tcpip.TCPTimeWaitTimeoutOption(time.Second) // no segment is late on the way to a sender
 	_ = s.SetTransportProtocolOption(tcp.ProtocolNumber, &send)
 	_ = s.SetTransportProtocolOption(tcp.ProtocolNumber, &receive)
+	_ = s.SetTransportProtocolOption(tcp.ProtocolNumber, &grows)
 	_ = s.SetTransportProtocolOption(tcp.ProtocolNumber, &wait)
 	s.SetTransportProtocolHandler(tcp.ProtocolNumber, tcp.NewForwarder(s.Stack, o.Buffer, 2*o.Connections.All, f.connect).HandlePacket)
 	return f, nil
@@ -250,45 +255,12 @@ func (f *Forwarder) connect(r *tcp.ForwarderRequest) {
 		_ = far.Close()
 	}
 	defer context.AfterFunc(ctx, reset)()
-	pass(near, far, reset)
-}
-
-type halfCloser interface {
-	net.Conn
-	CloseWrite() error
-}
-
-// pass returns once both ends have closed, or one has failed, which is a reset for the other.
-func pass(near, far halfCloser, reset func()) {
-	var oneClosed atomic.Bool
-	carry := func(to, from halfCloser) {
-		b := make([]byte, 16<<10)
-		for {
-			if oneClosed.Load() {
-				_ = from.SetReadDeadline(time.Now().Add(oneSided))
-			}
-			n, err := from.Read(b)
-			if n > 0 {
-				if _, werr := to.Write(b[:n]); werr != nil {
-					err = werr
-				}
-			}
-			if errors.Is(err, io.EOF) {
-				oneClosed.Store(true)
-				_ = to.SetReadDeadline(time.Now().Add(oneSided)) // it may be reading by now
-				err = to.CloseWrite()
-				if err == nil {
-					return
-				}
-			}
-			if err != nil {
-				reset()
-				return
-			}
+	of := ep.(*tcp.Endpoint)
+	up, down := f.lanes(c, of, near, far)
+	pass(up, down, reset)
+	for end := time.Now().Add(lastAck); !ended(of); time.Sleep(lastAck / 1000) {
+		if time.Now().After(end) {
+			reset()
 		}
 	}
-	var both sync.WaitGroup
-	both.Go(func() { carry(near, far) })
-	carry(far, near)
-	both.Wait()
 }

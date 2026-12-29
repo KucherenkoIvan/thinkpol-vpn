@@ -36,7 +36,9 @@ func TestHowLongAConnectionWaits(t *testing.T) {
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			pass(end{near}, end{far}, func() { _ = near.Close(); _ = far.Close() })
+			never, nothing := func(int) bool { return false }, func(int) {}
+			up, down := lane{end{near}, end{far}, 4096, never, nothing}, lane{end{far}, end{near}, 4096, never, nothing}
+			pass(up, down, func() { _ = near.Close(); _ = far.Close() })
 		}()
 		go func() { _, _ = io.Copy(io.Discard, app) }()
 		say := func(c net.Conn, what string) {

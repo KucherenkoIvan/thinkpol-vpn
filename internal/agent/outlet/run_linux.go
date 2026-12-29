@@ -11,6 +11,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"runtime/debug"
 	"sync"
 
 	"golang.org/x/sys/unix"
@@ -31,6 +32,7 @@ func Run(log *slog.Logger) error {
 	if err := program.WithoutRights(); err != nil {
 		return fmt.Errorf("outlet: %w", err)
 	}
+	debug.SetMemoryLimit(400 << 20) // the kernel gives it 512 MB, and garbage is as much as the buffers
 	_, _ = unix.FcntlInt(ipc.SaysFD, unix.F_SETPIPE_SZ, 1<<20)
 	s := newSays(os.NewFile(ipc.SaysFD, "says"))
 	o, err := newOutlet(s.packet, log)
