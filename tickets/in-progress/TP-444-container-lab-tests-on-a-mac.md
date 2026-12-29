@@ -8,8 +8,8 @@ repo: thinkpol-vpn
 size: S
 depends_on: []
 refs: []
-owner: ""
-branch: ""
+owner: "agent-tp-444"
+branch: "tp-444-container-tests-on-a-mac"
 ---
 
 ## Goal
@@ -24,3 +24,4 @@ The three pass on a Mac and on Linux, and a full lab on a Mac is green.
 
 ## Log
 - 2026-12-29 created in backlog, from the first full lab on a Mac
+- 2026-12-29 backlog → in-progress — owner: agent-tp-444, branch: tp-444-container-tests-on-a-mac
