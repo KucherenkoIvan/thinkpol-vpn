@@ -6,7 +6,7 @@ area: release
 stream: verification
 repo: thinkpol-vpn
 size: M
-depends_on: [TP-048, TP-049, TP-371, TP-372, TP-373, TP-076, TP-443]
+depends_on: [TP-048, TP-049, TP-371, TP-372, TP-373, TP-076, TP-443, TP-452, TP-453, TP-454, TP-455, TP-456]
 refs: [docs/design/milestones.md#milestones]
 needs_human: person
 owner: ""
