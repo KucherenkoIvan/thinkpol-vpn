@@ -557,13 +557,16 @@ func TestTheSettingsFollowTheJoinsSwitches(t *testing.T) {
 				if err := os.MkdirAll(m.cfg.DataDir, 0o700); err != nil {
 					t.Fatal(err)
 				}
-				choose(t, m.cfg, domain.Choices{AllowLocalNetwork: new(true)})
+				choose(t, m.cfg, domain.Choices{AllowLocalNetwork: new(true), ConnectOnBoot: new(true)})
 				s.noTunnel = tc.noTunnel
 				m.start()
 				if _, err := m.n.Join(context.Background(), domain.JoinRequest{Link: s.text(), LAN: true, Tunnel: tc.tunnel, KillSwitch: tc.killSwitch}); err != nil {
 					t.Fatal(err)
 				}
 				m.reaches(domain.JoinWaiting)
+				if !m.n.Status().ConnectOnBoot {
+					t.Error("in no space the machine's connect-on-boot isn't shown")
+				}
 				r := s.request()
 				if r.Tunnel != tc.tunnel || !r.LAN || r.Name != "" {
 					t.Errorf("asked %+v", r)

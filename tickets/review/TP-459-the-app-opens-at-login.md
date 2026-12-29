@@ -8,8 +8,8 @@ repo: thinkpol-vpn
 size: S
 depends_on: [TP-455, TP-443]
 refs: [docs/design/desktop-client.md#the-desktop-app]
-owner: ""
-branch: ""
+owner: agent-tp-459
+branch: tp-459-opens-at-login
 ---
 
 ## Goal
@@ -23,6 +23,10 @@ After a restart thinkpol connects by itself with "Connect at start" on, but noth
 
 ## Won't handle
 - A user the service doesn't answer: at login the app ends without a word. "Allow this user" is for when they open it.
+- A Linux desktop that shows no such icons: the app is there unseen, and opening it shows its window.
+- On the Mac, the switch turned off elsewhere while the app is closed: the next login opens the app once more, and it ends unseen and takes itself out.
+- On the Mac, an app that is deleted and then put back at the same place isn't among the login items again before the switch goes off and on: it can't be told from one that the member took out.
+- On the Mac, a try to get among the login items that fails isn't repeated before the switch goes off and on: a refusal of the member's looks the same.
 - The service itself trying again after it missed Windows' limit, on a PC where nobody signs in.
 
 ## Done when
@@ -30,3 +34,7 @@ On each of the three systems: with the switch on, signing in shows the eye and n
 
 ## Log
 - 2026-12-29 created in backlog, at the owner's yes
+- 2026-12-29 backlog → in-progress — owner: agent-tp-459, branch: tp-459-opens-at-login (thinkpol-vpn and thinkpol-tray)
+- 2026-12-29 in-progress → review — reviewed by go-paranoid and Grok, answered. Not verified: a real sign-in on Windows and on a Mac, and what macOS says when the app puts itself among the login items. The Linux package and the eye without a window were checked in containers, on arm64.
+- 2026-12-29 checked on a clean Windows 11, in a space: after a restart and after a sign-in one eye and no window, connected; a second run at login beside the open app changes nothing; with the switch off nothing stays; a service that was stopped is started by the sign-in; a join link opened in the middle of a sign-in finds one app and its form; a user the service doesn't answer sees nothing; turned off in Windows' list of startup apps it stays off over an update; a removal leaves nothing that starts at login
+- 2026-12-29 merged to `master` in both repos: lint, unit tests and the full lab pass. Stays in review until it was seen on a Mac

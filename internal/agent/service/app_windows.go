@@ -22,18 +22,22 @@ const onceInGroup = ""
 var appDir = filepath.Join(programDir, "app")
 
 const (
+	runKey       = `SOFTWARE\Microsoft\Windows\CurrentVersion\Run`
+	appRuns      = "thinkpol" // in every version: what somebody turns off in Windows goes by it
 	linkKey      = `SOFTWARE\Classes\thinkpol`
 	installedKey = `SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\thinkpol`
 )
 
 // registerApp makes the app every user's: in the Start menu, what opens thinkpol://
-// links, and among the installed apps in Windows' settings. The keys are the machine's,
-// which only administrators can change.
+// links, among the installed apps in Windows' settings, and opened at each login, where it
+// ends by itself with connect-on-boot off. The keys are the machine's, which only
+// administrators can change.
 func registerApp(program, version string) error {
 	for _, v := range [][3]string{
 		{linkKey, "", "URL:thinkpol"},
 		{linkKey, "URL Protocol", ""},
 		{linkKey + `\shell\open\command`, "", `"` + program + `" --link "%1"`},
+		{runKey, appRuns, `"` + program + `" --login`},
 		{installedKey, "DisplayName", "thinkpol"},
 		{installedKey, "DisplayVersion", version},
 		{installedKey, "DisplayIcon", program},
@@ -65,7 +69,7 @@ func unregisterApp() error {
 	if err == nil {
 		err = os.Remove(shortcut)
 	}
-	errs := []error{err}
+	errs := []error{err, deleteValue(runKey, appRuns)}
 	// The last two are where the boot has its name (trusteddir.BootSession).
 	for _, key := range []string{linkKey + `\shell\open\command`, linkKey + `\shell\open`, linkKey + `\shell`, linkKey, installedKey,
 		`SOFTWARE\thinkpol\Boot`, `SOFTWARE\thinkpol`} {
@@ -82,6 +86,14 @@ func unregisterApp() error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+func deleteValue(key, name string) error {
+	k, err := registry.OpenKey(registry.LOCAL_MACHINE, key, registry.SET_VALUE)
+	if err != nil {
+		return err
+	}
+	return errors.Join(k.DeleteValue(name), k.Close())
 }
 
 func appShortcut() (string, error) {
