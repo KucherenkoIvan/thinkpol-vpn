@@ -16,7 +16,7 @@
 //
 // Who may call what is the service's: the socket's directory admits root
 // and the `thinkpol` group; every call checks the caller's credentials
-// again, and TailLogs is root's only.
+// again, and gives the group TailLogs and Diagnose without what is root's.
 //
 // A call that is refused fails with the refusal's code as the status's message;
 // the status's details have a google.rpc.ErrorInfo with the code as its reason
@@ -194,7 +194,8 @@ type LocalServiceClient interface {
 	Leave(ctx context.Context, in *LeaveRequest, opts ...grpc.CallOption) (*LeaveResponse, error)
 	// TailLogs sends the agent's in-memory log: the last lines, then, when
 	// following, every new line until the client goes away or the service
-	// stops. Root only: debug lines may quote the map.
+	// stops. The group gets no debug lines, which may quote the map, no lines
+	// of a plugin's own, and no addresses in the others.
 	TailLogs(ctx context.Context, in *TailLogsRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[TailLogsResponse], error)
 	// Diagnose takes a snapshot of what the node changed on the host and
 	// what the host shows of it (`thinkpol diag`), changing nothing. The
@@ -690,7 +691,8 @@ type LocalServiceServer interface {
 	Leave(context.Context, *LeaveRequest) (*LeaveResponse, error)
 	// TailLogs sends the agent's in-memory log: the last lines, then, when
 	// following, every new line until the client goes away or the service
-	// stops. Root only: debug lines may quote the map.
+	// stops. The group gets no debug lines, which may quote the map, no lines
+	// of a plugin's own, and no addresses in the others.
 	TailLogs(*TailLogsRequest, grpc.ServerStreamingServer[TailLogsResponse]) error
 	// Diagnose takes a snapshot of what the node changed on the host and
 	// what the host shows of it (`thinkpol diag`), changing nothing. The

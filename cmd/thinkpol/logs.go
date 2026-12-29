@@ -11,7 +11,7 @@ func init() {
 	register(command{
 		path:    "logs",
 		args:    "[-socket path] [-n lines] [-f]",
-		summary: "print the running node's in-memory log (root only)",
+		summary: "print the running node's in-memory log (whole to root only: the group's has no debug lines and no addresses)",
 		run:     runLogs,
 	})
 }

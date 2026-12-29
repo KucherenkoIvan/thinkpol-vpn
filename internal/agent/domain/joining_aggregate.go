@@ -118,6 +118,8 @@ const (
 type JoinProgress struct {
 	State   JoinState
 	Failure JoinFailure
+	// FailedAt is when the last try ended with Failure.
+	FailedAt time.Time
 	// JoinCode is empty until the server keeps the join request.
 	JoinCode string
 	Until    time.Time
@@ -229,7 +231,7 @@ func (j *Joining) Link() join.Link { return j.link }
 func (j *Joining) Progress() JoinProgress {
 	p := j.progress
 	if p.State.Final() {
-		p.Failure = 0
+		p.Failure, p.FailedAt = 0, time.Time{}
 	}
 	return p
 }
@@ -255,7 +257,7 @@ func (j *Joining) Ask(now time.Time) {
 // again, may find an approval.
 func (j *Joining) Dialed(failed, refused bool, now time.Time) {
 	if failed || j.unanswered {
-		j.progress.Failure = JoinUnreachable
+		j.progress.Failure, j.progress.FailedAt = JoinUnreachable, now
 	}
 	j.unanswered = true
 	if !refused {
@@ -272,7 +274,7 @@ func (j *Joining) Dialed(failed, refused bool, now time.Time) {
 func (j *Joining) Answered(o join.Outcome) {
 	j.unanswered = false
 	if j.progress.Failure == JoinUnreachable {
-		j.progress.Failure = 0
+		j.progress.Failure, j.progress.FailedAt = 0, time.Time{}
 	}
 	j.record.Kept = o == join.Kept || o == join.Approved
 	switch o {
@@ -290,8 +292,8 @@ func (j *Joining) Answered(o join.Outcome) {
 }
 
 // MapFailed is a try to fetch the first map; linked: over a link that is up.
-func (j *Joining) MapFailed(linked bool) {
-	j.progress.Failure = JoinUnreachable
+func (j *Joining) MapFailed(linked bool, now time.Time) {
+	j.progress.Failure, j.progress.FailedAt = JoinUnreachable, now
 	if linked {
 		j.progress.Failure = JoinNoMap
 	}

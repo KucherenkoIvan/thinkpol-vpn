@@ -125,7 +125,7 @@ are in [the configuration design's table](design/configuration.md#the-space-dire
 
 The server agent is `thinkpol up`, run as root on the VPS. It serves the
 space whenever it runs; its log goes to stderr and an in-memory ring
-(`thinkpol logs`, root only), never to disk by the agent's own hand. Run it
+(`thinkpol logs`, whole to root only), never to disk by the agent's own hand. Run it
 as a service: `thinkpol service install`, as root, copies the binary to
 `/usr/local/bin/thinkpol`, writes the systemd unit `thinkpol.service`,
 makes the `thinkpol` group (the local API's; `-user` adds someone to it)
@@ -641,7 +641,9 @@ node whose clock is off by more cannot link to its peers.
 - `thinkpol status`: the tunnel, which relays answer a device, health
   (problems from a fixed vocabulary), links and drops, a server's worker and
   public listeners, a device's peers.
-- `thinkpol logs`: the agent's own log ring (root only).
+- `thinkpol logs`: the agent's own log ring (whole to root only).
+- `thinkpol report`: the status, the log and a joining in one text to send to
+  somebody, without keys, links or public addresses.
 - A node that its map no longer includes idles instead of failing: it
   starts, finds no section for itself, and waits. Adding it back to the
   spec brings it in at the next map. 

@@ -23,7 +23,7 @@ type Access uint8
 
 const (
 	AccessNone Access = iota
-	// AccessControl leaves out the agent's log and the diagnostics' parts that
+	// AccessControl leaves out the log's details and the diagnostics' parts that
 	// name public addresses.
 	AccessControl
 	AccessAdmin
@@ -68,7 +68,7 @@ var methodAccess = map[string]Access{
 	localapiv1.LocalService_HandInFirstMap_FullMethodName:       AccessControl,
 	localapiv1.LocalService_HandInMap_FullMethodName:            AccessControl,
 	localapiv1.LocalService_WatchServers_FullMethodName:         AccessControl,
-	localapiv1.LocalService_TailLogs_FullMethodName:             AccessAdmin,
+	localapiv1.LocalService_TailLogs_FullMethodName:             AccessControl,
 }
 
 // Caller is a client's credentials, as the OS recorded them when it connected.

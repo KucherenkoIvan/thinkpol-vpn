@@ -98,21 +98,28 @@ func TestWhatJoiningFailsWith(t *testing.T) {
 		what string
 		do   func()
 		want domain.JoinFailure
+		at   bool // it failed just now
 	}{
-		{"the first dial", func() { j.Dialed(false, false, now) }, 0},
-		{"no answer, dialed again", func() { j.Dialed(false, false, now) }, domain.JoinUnreachable},
-		{"answered", func() { j.Answered(join.Kept) }, 0},
-		{"connected anew", func() { j.Dialed(false, false, now) }, 0},
-		{"answered again", func() { j.Answered(join.Kept) }, 0},
-		{"a dial that failed", func() { j.Dialed(true, false, now) }, domain.JoinUnreachable},
-		{"approved", func() { j.Answered(join.Approved) }, 0},
-		{"no link for the map", func() { j.MapFailed(false) }, domain.JoinUnreachable},
-		{"a link, no map", func() { j.MapFailed(true) }, domain.JoinNoMap},
-		{"asked again", func() { j.Dialed(false, false, now); j.Answered(join.Approved) }, domain.JoinNoMap},
-		{"joined", j.Joined, 0},
+		{"the first dial", func() { j.Dialed(false, false, now) }, 0, false},
+		{"no answer, dialed again", func() { j.Dialed(false, false, now) }, domain.JoinUnreachable, true},
+		{"answered", func() { j.Answered(join.Kept) }, 0, false},
+		{"connected anew", func() { j.Dialed(false, false, now) }, 0, false},
+		{"answered again", func() { j.Answered(join.Kept) }, 0, false},
+		{"a dial that failed", func() { j.Dialed(true, false, now) }, domain.JoinUnreachable, true},
+		{"approved", func() { j.Answered(join.Approved) }, 0, false},
+		{"no link for the map", func() { j.MapFailed(false, now) }, domain.JoinUnreachable, true},
+		{"a link, no map", func() { j.MapFailed(true, now) }, domain.JoinNoMap, true},
+		{"asked again", func() { j.Dialed(false, false, now); j.Answered(join.Approved) }, domain.JoinNoMap, false},
+		{"joined", j.Joined, 0, false},
 	} {
-		if step.do(); j.Progress().Failure != step.want {
-			t.Errorf("%s: %v, want %v", step.what, j.Progress().Failure, step.want)
+		now = now.Add(time.Minute)
+		step.do()
+		p := j.Progress()
+		if p.Failure != step.want || p.FailedAt.IsZero() != (step.want == 0) {
+			t.Errorf("%s: %v at %v, want %v", step.what, p.Failure, p.FailedAt, step.want)
+		}
+		if step.at && !p.FailedAt.Equal(now) {
+			t.Errorf("%s: at %v, want %v", step.what, p.FailedAt, now)
 		}
 	}
 }

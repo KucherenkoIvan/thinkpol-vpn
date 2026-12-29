@@ -396,7 +396,12 @@ func (s *server) TailLogs(req *localapiv1.TailLogsRequest, stream grpc.ServerStr
 	if n == 0 {
 		n = 100
 	}
+	c, ok := callerFrom(stream.Context())
+	whole := ok && s.policy.isAdmin(c)
 	lines, next, _ := s.o.Logs.Since(0)
+	if !whole {
+		lines = memberLines(lines)
+	}
 	lines = lines[len(lines)-min(n, len(lines)):]
 	if err := stream.Send(&localapiv1.TailLogsResponse{Lines: lines}); err != nil {
 		return err
@@ -416,6 +421,9 @@ func (s *server) TailLogs(req *localapiv1.TailLogsRequest, stream grpc.ServerStr
 		}
 		var missed uint64
 		lines, next, missed = s.o.Logs.Since(next)
+		if !whole {
+			lines = memberLines(lines)
+		}
 		if len(lines) == 0 && missed == 0 {
 			continue
 		}
