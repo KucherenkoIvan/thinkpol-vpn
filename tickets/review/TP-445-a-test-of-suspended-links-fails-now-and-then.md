@@ -32,3 +32,4 @@ The order of events behind it is known and written here, a test forces it, and 5
 ## Log
 - 2026-12-29 created in backlog, seen while TP-444 was checked
 - 2026-12-29 backlog → in-progress — owner: agent-suspended-links, branch: tp-445-suspended-links-test
+- 2026-12-29 in-progress → review. The test forces the order and passes 500 runs over both kinds of link; with the product broken by hand it fails. The refresh test passes 2000 runs. The two reviews are answered. `make lint`, `make test`, the race run of the tests near the change and `TestAQuietDeviceHasNoLink` pass; the full lab has not run
