@@ -109,7 +109,7 @@
 // under `up -service` whenever stderr is any other regular file. Under
 // systemd a server's stderr is the journal, which keeps the log on disk
 // unless the journal is volatile, as the admin app makes it on a machine it
-// sets up. The local API serves the ring to root only, since debug lines may
+// sets up. The local API serves the whole ring to root only, since debug lines may
 // quote the map.
 //
 // A device's crash trace is PRD S2's one exception: `up` first thing, before anything of the

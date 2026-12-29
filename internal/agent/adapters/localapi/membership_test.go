@@ -348,6 +348,9 @@ func TestACallWithoutCredentialsIsRefused(t *testing.T) {
 	}
 }
 
+// rootsCall is one that methodAccess doesn't list, so everything is needed for it.
+const rootsCall = "/thinkpol.localapi.v1.LocalService/NotListed"
+
 // Each refusal says which case it is: a caller asking for root's call, a
 // stranger, or a caller the OS couldn't place.
 func TestRefusalsSayWhy(t *testing.T) {
@@ -363,7 +366,7 @@ func TestRefusalsSayWhy(t *testing.T) {
 		want    string
 		inLog   []string
 	}{
-		{"a member asks for the log", ok, []string{"4242"}, localapiv1.LocalService_TailLogs_FullMethodName, RootOnly, []string{"level=INFO", "refusal=root_only", "needs=admin"}},
+		{"a member asks for root's call", ok, []string{"4242"}, rootsCall, RootOnly, []string{"level=INFO", "refusal=root_only", "needs=admin"}},
 		{"a stranger asks for the status", &fakeMembership{}, sixteenGroups, status, PermissionDenied, []string{"level=INFO", "refusal=permission_denied", "has=none"}},
 		{"asking the OS fails, for the status", down, sixteenGroups, status, MembershipCheckFailed, []string{"level=WARN", "refusal=membership_check_failed", "opendirectoryd is down"}},
 		{"the OS doesn't answer in time", timedOut, sixteenGroups, status, MembershipUnknown, []string{"level=WARN", "refusal=membership_unknown", "no answer within"}},
@@ -390,7 +393,7 @@ func TestARootCallIsRefusedWithoutAskingTheOS(t *testing.T) {
 	for _, members := range []*fakeMembership{{members: map[string]bool{"1001": true}}, {}, {err: errors.New("opendirectoryd is down")}} {
 		var buf bytes.Buffer
 		p := Policy{Service: "990", Group: "4242", Membership: members}
-		err := p.allow(callerCtx(Caller{User: "1001", Groups: sixteenGroups}), refusalLog(&buf), localapiv1.LocalService_TailLogs_FullMethodName)
+		err := p.allow(callerCtx(Caller{User: "1001", Groups: sixteenGroups}), refusalLog(&buf), rootsCall)
 		if RefusalIn(err).Code != RootOnly || members.asked != 0 {
 			t.Errorf("%+v: %v, asked %d times; want root_only, not asked", members, err, members.asked)
 		}

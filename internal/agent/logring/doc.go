@@ -9,8 +9,8 @@
 // many were dropped before it read them.
 //
 // The node agent writes its log here besides stderr (agent.NewLogs), and
-// the local API serves it to root only (TailLogs). Nothing of it is ever
-// written to disk.
+// the local API serves it whole to root only (TailLogs). Nothing of it is written
+// to disk but by a person who saves a report.
 //
 //archcheck:ports-only a log in memory, with no rule of the agent's
 package logring

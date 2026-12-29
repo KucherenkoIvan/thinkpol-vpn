@@ -61,3 +61,17 @@ func TestRedactLeavesNoAddressDigits(t *testing.T) {
 		}
 	}
 }
+
+func TestTextNamesNoHost(t *testing.T) {
+	for in, want := range map[string]string{
+		`Get "https://relay.example.net/a?b=c": EOF`:                                         `Get "https://<name>": EOF`,
+		"lookup relay.example.net on 192.0.2.53:53: no such host":                            "lookup <name> on <addr>: no such host",
+		"lookup relay.example.net: i/o timeout":                                              "lookup <name> i/o timeout",
+		"x509: certificate is valid for a.example.net, b.example.net, not relay.example.net": "x509: certificate is <name>",
+		"the tunnel runs": "the tunnel runs",
+	} {
+		if got := redact.Text(in); got != want {
+			t.Errorf("Text(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

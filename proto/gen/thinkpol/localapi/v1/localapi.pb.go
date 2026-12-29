@@ -16,7 +16,7 @@
 //
 // Who may call what is the service's: the socket's directory admits root
 // and the `thinkpol` group; every call checks the caller's credentials
-// again, and TailLogs is root's only.
+// again, and gives the group TailLogs and Diagnose without what is root's.
 //
 // A call that is refused fails with the refusal's code as the status's message;
 // the status's details have a google.rpc.ErrorInfo with the code as its reason

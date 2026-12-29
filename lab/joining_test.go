@@ -149,6 +149,11 @@ func TestAMachineJoinsByALink(t *testing.T) {
 			link := space.newLink(t, "ann", lab.Server1)
 			window := machine.Start(t, "thinkpol", "join", link, "-name", "anns-laptop")
 			code := shownCode(t, window)
+			sent := machine.MustExec(t, "thinkpol", "report")
+			t.Logf("the report of a machine that waits:\n%s", sent)
+			if !strings.Contains(sent, "state: waiting") || strings.Contains(sent, code) || strings.Contains(sent, link[len(link)/2:]) {
+				t.Error("the report doesn't say that it waits, or quotes the link or the code")
+			}
 			if list, host := space.asks(t, code), strings.TrimSpace(machine.MustExec(t, "hostname")); !strings.Contains(list, host+", linux/") || !strings.Contains(list, `"anns-laptop"`) {
 				t.Errorf("the admin reads\n%s", list)
 			}

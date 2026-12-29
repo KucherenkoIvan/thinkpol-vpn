@@ -27,7 +27,7 @@
 //     what goes into the tunnel, and by what ([usecases.DeviceCommands.SetMode],
 //     [usecases.DeviceCommands.SetAddressRules]).
 //   - TailLogs: the agent's in-memory log, its last lines and then, if
-//     asked, what follows.
+//     asked, what follows; to the group without its details (below).
 //   - Diagnose: a snapshot of what the node changed on the host and what
 //     the host shows of it (below).
 //   - HandInMap and WatchServers, for the admin app.
@@ -121,9 +121,10 @@
 // WatchJoin, StopJoin), switch to another and leave one, set the member's toggles
 // (SetSplitTunnel, SetMode, SetExit, SetAddressRules, SetApps, SetTransports,
 // SetConnectOnBoot, SetKillSwitch, SetAllowLocalNetwork), hand in a map,
-// watch servers and take the diagnostics without their host parts; the
-// log is root's only, because its debug lines may quote the map. A call
-// not listed needs everything. On macOS the recorded groups are only those
+// watch servers and take the diagnostics without their host parts and the
+// log without its details: no debug lines, which may quote the map, no lines
+// of a plugin's own, and in the others no address, no link and no host that
+// Go's network errors name. A call not listed needs everything. On macOS the recorded groups are only those
 // the caller's process got at login, and only the first 16 of those
 // (LOCAL_PEERCRED's xucred), while the directory's gate asks Directory
 // Services. So when a caller other than root or the service's user lacks
@@ -420,6 +421,16 @@
 // moved a link's `resent_share` and `unsent_bound` into its `diag` (strings,
 // its transport's); version 2 spelled the enum values as above; version 1 had
 // protojson's full names, in diag's status.
+//
+// # A report
+//
+// [Report] is what a member sends to whoever helps them (`thinkpol report`): one text with
+// the status, a joining, the log and some of the diagnostics. It names what goes in, never
+// what stays out: no join code, no subnets of the local network, none of the member's own
+// rules, apps or host parts, and of the log what the group gets, whoever asks. The service
+// is asked for everything at once and for a short time, so a report also comes from one that
+// hangs, and says so; with no service it says that. The apps save this text with a few
+// lines of their own; nothing is sent, and nothing else writes it to disk.
 //
 // # What it reports
 //

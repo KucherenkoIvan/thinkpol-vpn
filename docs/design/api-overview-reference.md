@@ -36,8 +36,9 @@ commands:
   keygen                   make nodes' keys, for a map built by hand
   leave                    take this machine out of a space, after asking: its keys, the map and your choices there are removed. Out of the active one, or without a name, the kill switch goes off too, and the service waits for thinkpol join or thinkpol space. The admin isn't told
   mode                     show or set what goes through the space: the internet too (tunnel), or only what goes to its nodes (lan)
-  logs                     print the running node's in-memory log (root only)
+  logs                     print the running node's in-memory log (whole to root only: the group's has no debug lines and no addresses)
   quit                     turn the kill switch off, disconnect this device and end the service, with traffic going direct; it stays down until thinkpol start or the machine's restart
+  report                   print what to send to whoever helps you: the status, a joining, the log; no keys, join links or public addresses
   rollback                 after an agent died: remove what it left on this host (routes, leak guard, DNS changes, the kill switch) and record this boot disconnected; as root, refused (exit 75) while another thinkpol process holds the host
   service connect-on-boot  show or set whether the service connects this device at boot (off by default); setting it needs root
   service install          run this node as a service (systemd, launchd), started at boot; as root
@@ -71,7 +72,8 @@ Signals. `up` owns SIGINT and SIGTERM: the go-kernel app shuts down gracefully, 
 | `split-tunnel` | `SetSplitTunnel` | root, group | status block | no |
 | `mode` | `SetMode` | root, group | status block | no |
 | `address` | `SetAddressRules` | root, group | one rule per line | no |
-| `logs` | `TailLogs` | root | log lines | no |
+| `logs` | `TailLogs` | root (whole), group (without its details) | log lines | no |
+| `report` | `GetStatus`, `WatchJoin`, `TailLogs`, `Diagnose` | root, group; for anyone else it says that the service refused | text: a summary, a joining, status, log, details | no |
 | `diag` | `Diagnose` | root (whole), group (no host parts) | JSON | always JSON |
 | `rollback` | the host | root | one line per part | not yet (TP-181) |
 | `service install` | the service manager | root | a few lines | no |
@@ -781,7 +783,7 @@ Limits: 32 connections and 16 calls per connection. All watchers share one statu
 | `Leave` | unary | control | `{ space_id: string }` (empty: the active one) | `{}` once the machine has left it. The active one: once traffic goes direct and none is active; the service goes on, its API gone for a moment | `Quit`'s, `no_space`, `unknown_space`, `files_elsewhere` |
 | `ActivateSpace` | unary | control | `{ space_id: string }` | `{}` once the active space has stopped; the service goes on in the other one, its API gone for a moment | `unknown_space`, `space_unreadable`, `not_running`, `files_elsewhere`, `closed_off` |
 | `SetSplitTunnel` | unary | control | `{ split_tunnel: string }` | `{ status: Status }` once the data plane and the kill switch follow | `unknown_split_tunnel`, `split_tunnel_unavailable` (stored anyway), `split_tunnel_not_enforced` (stored, the router keeps the one it had until a retry lays it out), `split_tunnel_incomplete` (stored and in place, the rest of its layout retried), `not_running` (stored for the next start), `closed_off` |
-| `TailLogs` | server stream | admin | `{ lines: uint32 (0: 100), follow: bool }` | stream of `{ lines: [string], missed: uint64 }` | — |
+| `TailLogs` | server stream | control (without its details), admin (whole) | `{ lines: uint32 (0: 100), follow: bool }` | stream of `{ lines: [string], missed: uint64 }` | — |
 | `Diagnose` | unary | control (host parts: admin) | `{}` | `{ diagnostics: Diagnostics }` | — |
 | `HandInMap` | unary | control | `{ map: bytes }`, the signed envelope | `{ version }` once saved; the node runs it seconds later | `map_refused`, `map_not_newer`, `space_not_active` |
 | `WatchServers` | server stream | control | `{ servers: [node id], now }` | stream of `{ server, map_version, waiting: [ { place, sealed } ], records: [sealed], now }`, one server's at a time, when it first answers and on each change; with `now` set also every 10 s | `unknown_node`, `closed_off` |
