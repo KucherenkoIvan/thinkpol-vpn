@@ -55,9 +55,15 @@
 // The asking end ([Options.Ask]) asks once on each connection. Over udp an ask
 // or its answer may be lost: with none after 5 s it goes again behind the link's
 // next frame, an idle link's probe at the latest, so nothing has a timer of its
-// own. A machine that gives up sends one last ask, which takes its request back, and
-// closes ([Node.AskLast]). An ask goes again too when the far end's link is a new one: a server that
-// restarted has forgotten the request. When an answer changes, the server closes the connection with a notice
+// own. Over p2p, whose timing tells news at once, the link's one timer sends it again
+// after 1 s, and then twice as long each time. An ask goes again too when the far end's
+// link is a new one: a server that restarted has forgotten the request.
+//
+// A machine that is done closes its links ([Node.AskLast]): over p2p it tells the far end,
+// so that the way is free for the node it becomes, and one whose member stopped sends a last
+// ask first, over any transport, which withdraws its request.
+//
+// When an answer changes, the server closes the connection with a notice
 // ([Node.HangUp]); the machine dials again, as for any lost link, and asks. Where a new
 // connection takes seconds, over p2p, the new answer goes ahead of the notice.
 // Join frames are answered on a neighbor's link too: the machine may still ask

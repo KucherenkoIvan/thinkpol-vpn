@@ -177,6 +177,11 @@ func (f joinFiles) Transports() []string {
 	return append([]string{}, f.of.cfg.Allowed.Transports...) // a config.json that is there stays as its owner wrote it
 }
 
+func (f joinFiles) Stopped() *domain.JoinRecord {
+	r, _ := f.StoppedJoin() // one that doesn't read is as good as none
+	return r
+}
+
 func (f joinFiles) Save(j *domain.Joining) error { return f.SaveJoinRecord(j.Record()) }
 
 func (f joinFiles) MakeNode(j *domain.Joining, node netmap.NodeID, m *netmap.Map) error {

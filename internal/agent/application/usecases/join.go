@@ -74,7 +74,11 @@ func (c *JoinCommands) Join(ctx context.Context, r domain.JoinRequest) (domain.J
 	if err := c.asked(); err != nil {
 		return domain.JoinProgress{}, err
 	}
-	j, err := c.joining.Join(r, c.Joins.Transports(), c.Spaces.All(), fresh)
+	from := c.joining
+	if s := c.Joins.Stopped(); from == nil && s != nil {
+		from = domain.StoppedJoining(*s)
+	}
+	j, err := from.Join(r, c.Joins.Transports(), c.Spaces.All(), fresh)
 	if err != nil {
 		return domain.JoinProgress{}, err
 	}

@@ -318,7 +318,6 @@ func (n *Node) SetVersion(v uint64) {
 	if n.version.Swap(v) == v {
 		return
 	}
-	links := n.linkSettings.Load().links
 	for _, l := range n.allLinks() {
 		if l.nb.place {
 			continue
@@ -326,7 +325,7 @@ func (n *Node) SetVersion(v uint64) {
 		l.lmu.Lock()
 		l.lv.UntoldSince = n.now()
 		l.lmu.Unlock()
-		if l.up() && links[l.transport].timing().TellsNewsAtOnce {
+		if l.up() && l.tellsNewsAtOnce() {
 			l.measure()
 		}
 	}

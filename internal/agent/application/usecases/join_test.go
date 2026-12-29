@@ -83,6 +83,7 @@ type joins struct{ *newcomer }
 func (n joins) Save(j *domain.Joining) error { n.saved = j.Record(); return nil }
 func (n joins) OutsideSpace() bool           { return !n.node }
 func (joins) StopJoin() error                { return nil }
+func (joins) Stopped() *domain.JoinRecord    { return nil }
 func (joins) Transports() []string           { return nil }
 
 func (n joins) MakeNode(*domain.Joining, netmap.NodeID, *netmap.Map) error {

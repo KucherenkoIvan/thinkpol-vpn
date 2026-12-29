@@ -242,14 +242,62 @@ func TestAnAskIsSentUntilAnswered(t *testing.T) {
 	}
 }
 
+func tellsNewsAtOnce(f *fabric) {
+	f.opts.Links = map[string]path.LinkOptions{memory.Name: {DefaultTiming: func() transport.Timing {
+		timing := memory.NewNetwork(memory.Datagram).DefaultTiming()
+		timing.TellsNewsAtOnce = true
+		return timing
+	}}}
+}
+
+// Over a transport that tells news at once a lost ask or answer costs a second, not the wait
+// for the link's next check, and a far end that is slow for a minute doesn't use up the asks.
+func TestWhatIsLostGoesAgainSoon(t *testing.T) {
+	for _, tc := range []struct {
+		name, from string
+		lossy      time.Duration // from the first that is lost
+		answered   time.Duration
+		asks       int
+	}{
+		{"the first ask", "new", 0, 1500 * time.Millisecond, 1},
+		{"the first answer", "s", 0, 1500 * time.Millisecond, 2},
+		{"every answer for a minute", "s", time.Minute, 64 * time.Second, 7},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			inBubble(t, memory.Datagram, func(t *testing.T, f *fabric) {
+				tellsNewsAtOnce(f)
+				d := newDoor(f)
+				var mu sync.Mutex
+				var first time.Time
+				f.setDrop(func(from, to string, frame []byte) bool {
+					mu.Lock()
+					defer mu.Unlock()
+					if frame[0] != 7 || from != tc.from {
+						return false
+					}
+					if first.IsZero() {
+						first = time.Now()
+					}
+					return time.Since(first) <= tc.lossy
+				})
+				answers := d.joins("new")
+				pass(tc.answered)
+				if got := answers(); got != 1 {
+					t.Errorf("answered %d times within %v", got, tc.answered)
+				}
+				pass(5 * time.Minute)
+				if got := d.count(); got != tc.asks {
+					t.Errorf("asked %d times, want %d", got, tc.asks)
+				}
+			})
+		})
+	}
+}
+
 // Over a transport that tells news at once the machine needs no other connection.
 func TestHangingUpTellsTheNewAnswer(t *testing.T) {
 	inBubble(t, memory.Datagram, func(t *testing.T, f *fabric) {
-		f.opts.Links = map[string]path.LinkOptions{memory.Name: {DefaultTiming: func() transport.Timing {
-			timing := memory.NewNetwork(memory.Datagram).DefaultTiming()
-			timing.TellsNewsAtOnce = true
-			return timing
-		}}}
+		tellsNewsAtOnce(f)
 		d := newDoor(f)
 		answers := d.joins("new")
 		pass(time.Second)

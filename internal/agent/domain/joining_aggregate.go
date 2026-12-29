@@ -146,6 +146,11 @@ func ResumeJoining(r JoinRecord) (*Joining, error) {
 	return &Joining{record: r, link: link, progress: JoinProgress{State: JoinConnecting, Until: link.Until}}, nil
 }
 
+// StoppedJoining is over, and has r's keys for the same link.
+func StoppedJoining(r JoinRecord) *Joining {
+	return &Joining{record: r, progress: JoinProgress{State: JoinEnded}}
+}
+
 // BeginSpace is the way in of the computer that a space begins on: no link and nobody to
 // wait for, only r's keys until TakeFirstMap.
 func BeginSpace(r JoinRecord) *Joining { return &Joining{record: r} }

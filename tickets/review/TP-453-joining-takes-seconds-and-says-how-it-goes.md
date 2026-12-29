@@ -27,6 +27,8 @@ Somebody opens a join link to a home computer, reads six digits, is approved and
 - Measure first, on a network with delay and loss: opened link to digits, approval to connected, published to applied. Aim for 10, 5 and 5 s.
 - The joining's state says which step it is at and what the last try failed with, in the local API and in `tpol join`. The desktop app and the phone show it in a few words, no sentences.
 - "Stop joining" ends it for good at any moment, and opening another link takes the place of the one before.
+- A join link stays with the first machine that used it, also once that one stopped joining: it alone can open it again (owner, 2026-12-29).
+- An ask or its answer that is lost over p2p goes again after 1 s, not with the link's next check.
 - **A device runs what its section gives it.** Asked for the tunnel and approved without it, it is in LAN mode, and the app offers no tunnel. One that gets it later can pick it.
 
 ## Won't handle
@@ -34,7 +36,8 @@ Somebody opens a join link to a home computer, reads six digits, is approved and
 - "Stop joining" while the home computer can't be reached, or after the approval: its request, or the device, stays there until the admin declines or removes it.
 - After a restart between approval and map the two ends meet anew, some seconds slower.
 - A space's servers over `udp` and `reality` tell a new map in their old rhythm. One that is handed in is found at once, though, and a device asks for it after 0.6 to 3 s instead of 2 to 10, whatever the link.
-- Taking a request back, and the approval that goes ahead of a closing link, are one message each. Lost, the first leaves the request with the admin, and the second costs a few seconds.
+- Taking a request back, and the approval that goes ahead of a closing link, are one message each. Lost, the first leaves the request with the admin. The second then takes 11 s instead of 3: the machine tries the last way in vain and meets the home computer anew. Repeating it would need an answer to wait for.
+- Another machine that opens the same link before the approval takes over the place's one p2p link. The first one notices after some ten seconds and connects again, so its approval takes some 17 s.
 
 ## Done when
 In the lab, joining at a home computer behind a router, with delay and loss: the three times above, before and after. With the map's port blocked the app says that the map doesn't come, and it goes on by itself once the port is open. A device approved without the tunnel starts in LAN mode.
@@ -59,3 +62,4 @@ Where it went, before:
 - 2026-12-29 created in backlog, from the first test with another person: two Windows PCs in two homes, a space without a server
 - 2026-12-29 backlog → in-progress — owner: agent-joining, branch: tp-453-joining-in-seconds
 - 2026-12-29 in-progress → review — owner: agent-joining. Repos besides this one: thinkpol-tray and thinkpol-android, the same branch name
+- 2026-12-29 after the review: a lost ask or answer cost some 10 s over p2p, and a withdrawn join request left its place to anybody with the link; both fixed

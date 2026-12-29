@@ -155,7 +155,8 @@ func (l *listener) watchPeers(changed <-chan struct{}) {
 
 // handOver has the last way of from's place, if there is one, go on as the node's, once
 // the link there is closed and the node is in the table: from the same port, but by the
-// node's own secret. Who else has the join link doesn't know that one.
+// node's own secret. Who else has the join link doesn't know that one. It takes the place of
+// an earlier one that has no link: the machine asked again since.
 func (l *listener) handOver(from transport.Identity) {
 	place := from
 	place.Place = true
@@ -168,7 +169,14 @@ func (l *listener) handOver(from transport.Identity) {
 	}
 	r := a.was
 	a.was, r.Secret = remembered{}, pl.Verifier
+	var unused *inbound
+	if n := l.of[from]; n != nil && n.last != nil && !n.last.linked {
+		unused, n.last = n.last, nil
+	}
 	l.mu.Unlock()
+	if unused != nil {
+		_ = unused.udp.Close()
+	}
 	go l.resume(from, r)
 }
 

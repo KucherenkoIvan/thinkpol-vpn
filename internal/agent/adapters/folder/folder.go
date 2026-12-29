@@ -18,6 +18,9 @@
 //	                       network, connect on boot
 //	<data>/join.json       a link this machine joins its space by, or the keys it was
 //	                       given to begin one, until it is in
+//	<data>/join-stopped.json  what join.json was when its member stopped joining: the link
+//	                       is this machine's alone, by these keys, until it ends or the next
+//	                       join.json
 //	<data>/left/           what space/ was, from leaving until the next start removes it
 //	<cache>/blobs/<space id>/  a device's lists, each in a file named by its SHA-256 (hex) ([Cache])
 //
@@ -74,6 +77,7 @@ const (
 
 	PreferencesFile = "preferences.pb"
 	JoinFile        = "join.json"
+	StoppedJoinFile = "join-stopped.json"
 	ActiveFile      = "active"
 	P2PFile         = "p2p.json"
 	SeedDir         = "seeds"
@@ -138,7 +142,7 @@ func (f Folder) Load(lists string, others ...string) (Contents, error) {
 		return c, fmt.Errorf("data directory: %w", err)
 	}
 	defer func() { _ = data.Close() }()
-	if err := c.checkNames(data, append(others, SpaceDir, SpacesDir, PreferencesFile, JoinFile, ActiveFile)...); err != nil {
+	if err := c.checkNames(data, append(others, SpaceDir, SpacesDir, PreferencesFile, JoinFile, StoppedJoinFile, ActiveFile)...); err != nil {
 		return c, err
 	}
 	if c.Choices, err = f.readChoices(); err != nil {

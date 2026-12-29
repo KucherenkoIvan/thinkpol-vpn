@@ -13,8 +13,10 @@ type JoinRepository interface {
 	Save(j *domain.Joining) error
 	// OutsideSpace is false once the machine is a node, by a joining or by hand.
 	OutsideSpace() bool
-	// StopJoin leaves nothing of a joining.
+	// StopJoin leaves nothing of a joining but what Stopped returns until the next Save: nil
+	// is none.
 	StopJoin() error
+	Stopped() *domain.JoinRecord
 	// Transports are those config.json allows, nil without a config.json.
 	Transports() []string
 	// MakeNode writes the map last: until it is there a restart goes on joining, and from

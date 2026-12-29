@@ -92,11 +92,12 @@ func TestAPlaceIsNotRemembered(t *testing.T) {
 // secret of its own. Whoever else has the link can't open that way.
 func TestAPlacesWayGoesOnAsItsNodes(t *testing.T) {
 	own := bytes.Repeat([]byte{5}, 32)
-	for name, tc := range map[string]struct{ again, mapFirst, tells, opens bool }{
-		"the map comes first":    {false, true, true, true},
-		"the link closes first":  {false, false, true, true},
-		"the place's second way": {true, true, true, true},
-		"only the link's secret": {false, false, false, false},
+	for name, tc := range map[string]struct{ again, approved, mapFirst, tells, opens bool }{
+		"the map comes first":      {false, false, true, true, true},
+		"the link closes first":    {false, false, false, true, true},
+		"the place's second way":   {true, false, true, true, true},
+		"asks again once approved": {true, true, true, true, true},
+		"only the link's secret":   {false, false, false, false, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -110,7 +111,15 @@ func TestAPlacesWayGoesOnAsItsNodes(t *testing.T) {
 					t.Fatal(err)
 				}
 				lb, place := carries(t, la, l, a.id), a.id
+				node := transport.PeerLink{Peer: transport.Identity{Space: a.id.Space, Node: a.id.Node}, Verifier: own}
+				comesIn := func() {
+					b.peers.Set([]transport.PeerLink{{Peer: place, Verifier: make([]byte, 32)}, node})
+					synctest.Wait()
+				}
 				if tc.again {
+					if tc.approved {
+						comesIn()
+					}
 					_, _ = la.Close(), lb.Close()
 					synctest.Wait()
 					a.restart(&disk{})
@@ -120,11 +129,6 @@ func TestAPlacesWayGoesOnAsItsNodes(t *testing.T) {
 					lb = carries(t, la, l, a.id)
 				}
 				a.id.Place, a.far = false, nil
-				node := transport.PeerLink{Peer: a.id, Verifier: own}
-				comesIn := func() {
-					b.peers.Set([]transport.PeerLink{{Peer: place, Verifier: make([]byte, 32)}, node})
-					synctest.Wait()
-				}
 				if tc.mapFirst {
 					comesIn()
 				}

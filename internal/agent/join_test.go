@@ -770,6 +770,50 @@ func TestStopJoinForgetsTheLink(t *testing.T) {
 	})
 }
 
+// A link stays with the machine that used it: after it stopped, over a restart too, the same
+// link is the same machine's, until it ends or another is opened.
+func TestAStoppedLinkIsStillThisMachines(t *testing.T) {
+	inJoinBubble(t, func(t *testing.T, s *joinSpace, m *joinMachine) {
+		stopped := func() bool {
+			_, err := os.Lstat(filepath.Join(m.cfg.DataDir, folder.StoppedJoinFile))
+			return err == nil
+		}
+		stop := func() {
+			t.Helper()
+			if err := m.n.StopJoin(); err != nil || !stopped() || m.hasJoinFile() {
+				t.Errorf("stopped: %v, its keys kept: %v, still joining: %v", err, stopped(), m.hasJoinFile())
+			}
+			bubble.Pass(time.Second)
+		}
+		m.start()
+		m.join(s)
+		code := m.reaches(domain.JoinWaiting).JoinCode
+		stop()
+		m.halt()
+		m.start()
+		if _, _, err := m.n.JoinProgress(); !errors.Is(err, domain.ErrNotJoining) {
+			t.Errorf("after a restart: %v", err)
+		}
+		m.join(s)
+		if got := m.reaches(domain.JoinWaiting).JoinCode; got != code || stopped() {
+			t.Errorf("the same link shows %q, want %q; its keys still aside: %v", got, code, stopped())
+		}
+		s.request() // the admin sees it again
+		stop()
+		other := *s
+		other.link.Server.Address = netip.MustParseAddrPort("192.0.2.9:443")
+		if m.join(&other); stopped() {
+			t.Error("another link leaves the first one's keys")
+		}
+		stop()
+		m.halt()
+		bubble.Pass(linkLife)
+		if m.start(); stopped() {
+			t.Error("the keys outlive the link")
+		}
+	})
+}
+
 func TestAnotherLinkReplacesTheFirst(t *testing.T) {
 	inJoinBubble(t, func(t *testing.T, s *joinSpace, m *joinMachine) {
 		m.start()

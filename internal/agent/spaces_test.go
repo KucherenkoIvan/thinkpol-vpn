@@ -246,7 +246,7 @@ func TestAMemberGoesBackWhileWaiting(t *testing.T) {
 		m.goesOn()
 		m.near(office)
 		m.start()
-		m.reaches(domain.JoinWaiting)
+		code := m.reaches(domain.JoinWaiting).JoinCode
 		for _, on := range []bool{false, true} {
 			if err := m.n.SetKillSwitch(ctx, on); err != nil {
 				t.Fatal(err)
@@ -259,8 +259,18 @@ func TestAMemberGoesBackWhileWaiting(t *testing.T) {
 			t.Fatal(err)
 		}
 		m.goesOn()
-		if n := m.startNode(home); m.hasJoinFile() || !n.Settings().KillSwitch || m.firewall.rules() == nil {
+		n := m.startNode(home)
+		if m.hasJoinFile() || !n.Settings().KillSwitch || m.firewall.rules() == nil {
 			t.Errorf("back: the link is still there: %v, %+v", m.hasJoinFile(), n.Status())
+		}
+		if _, err := n.Joins.Join(ctx, link(office)); err != nil {
+			t.Fatal(err)
+		}
+		m.goesOn()
+		m.near(office)
+		m.start()
+		if got := m.reaches(domain.JoinWaiting).JoinCode; got != code {
+			t.Errorf("the link opened again shows %q, want %q", got, code)
 		}
 	})
 }

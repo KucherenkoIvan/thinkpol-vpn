@@ -28,7 +28,7 @@ func runJoin(ctx context.Context, e env, args []string) error {
 	lan := cmd.Bool("lan", true, "reach the space's nodes and be reached by them")
 	tunnel := cmd.Bool("tunnel", true, "send the internet traffic through the space")
 	killSwitch := cmd.Bool("kill-switch", true, "with -tunnel: nothing leaves around the tunnel while it is down")
-	stop := cmd.Bool("cancel", false, "stop joining and forget the join link")
+	stop := cmd.Bool("cancel", false, "stop joining")
 	var link string
 	c, err := cmd.dial(e, args, func(fs *flag.FlagSet) bool {
 		if fs.NArg() == 0 {
@@ -49,7 +49,7 @@ func runJoin(ctx context.Context, e env, args []string) error {
 		if err := c.StopJoin(ctx); err != nil {
 			return printOutcome(ctx, e, c, nil, err)
 		}
-		_, err := fmt.Fprintln(e.stdout, "Not joining any more. If the join link says later that it was used, ask for a new one.")
+		_, err := fmt.Fprintln(e.stdout, "Not joining any more. Until the join link ends, it works again on this computer only.")
 		return err
 	case link != "":
 		if _, err := c.Join(ctx, &localapiv1.JoinRequest{Link: link, Name: *name, Lan: *lan, Tunnel: *tunnel, KillSwitch: *killSwitch}); err != nil {

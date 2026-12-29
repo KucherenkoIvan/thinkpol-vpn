@@ -43,7 +43,8 @@ type Ask struct {
 
 func (a Ask) Encode() []byte { return append(a.Machine[:], a.Sealed[:]...) }
 
-// Withdrawal is the ask of a machine whose join request is withdrawn: the place is free again.
+// Withdrawal is the ask of a machine whose join request is withdrawn. The place stays its own:
+// it alone may ask there again.
 func Withdrawal(machine Tag) Ask { return Ask{Machine: machine} }
 
 func (a Ask) Withdraws() bool { return a.Sealed == [SealedSize]byte{} }

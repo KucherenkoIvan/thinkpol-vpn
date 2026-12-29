@@ -22,6 +22,7 @@ import (
 type machine struct {
 	key     netmap.WireGuardPrivateKey
 	request join.Request
+	ask     join.Ask
 	answers chan join.Answer
 	links   chan struct{} // a connection came up or closed
 	stop    context.CancelFunc
@@ -37,13 +38,21 @@ func askToJoin(t *testing.T, s *jointest.Space, host string) *machine {
 		request: join.Request{
 			WireGuardKey: key.Public(), MapKey: netmap.GenerateNodeKey().Public(), Host: host, LAN: true,
 		},
-		answers: make(chan join.Answer, 100), links: make(chan struct{}, 100), stopped: make(chan struct{}),
+		links: make(chan struct{}, 100),
 	}
 	sealed, err := m.request.Seal(s.Link.Admin)
 	if err != nil {
 		t.Fatal(err)
 	}
-	ask := join.Ask{Machine: join.MachineTag(m.request.WireGuardKey), Sealed: [join.SealedSize]byte(sealed)}
+	m.asks(t, s, join.Ask{Machine: join.MachineTag(m.request.WireGuardKey), Sealed: [join.SealedSize]byte(sealed)})
+	return m
+}
+
+// asks begins to ask, for the first time or once m gave up.
+func (m *machine) asks(t *testing.T, s *jointest.Space, ask join.Ask) {
+	t.Helper()
+	m.ask, m.answers, m.stopped = ask, make(chan join.Answer, 100), make(chan struct{})
+	stopped, answers := m.stopped, m.answers
 	var ctx context.Context
 	ctx, m.giveUp = context.WithCancelCause(context.Background())
 	ctx, m.stop = context.WithCancel(ctx)
@@ -55,13 +64,12 @@ func askToJoin(t *testing.T, s *jointest.Space, host string) *machine {
 		}
 	}
 	go func() {
-		defer close(m.stopped)
-		if err := dataplane.AskToJoin(ctx, s.Registry, s.Link, ask, opts, func(a join.Answer) { m.answers <- a }); err != nil {
+		defer close(stopped)
+		if err := dataplane.AskToJoin(ctx, s.Registry, s.Link, ask, opts, func(a join.Answer) { answers <- a }); err != nil {
 			t.Error(err)
 		}
 	}()
-	t.Cleanup(func() { m.stop(); <-m.stopped })
-	return m
+	t.Cleanup(func() { m.stop(); <-stopped })
 }
 
 func (m *machine) hears(t *testing.T, want join.Outcome) join.Answer {
@@ -206,25 +214,48 @@ func TestTheSecondMachineIsToldTheLinkIsUsed(t *testing.T) {
 	}
 }
 
-// A member who gives the joining up leaves nothing at the server, and may open the link
-// again. One who only holds a copy of the link takes nobody else's request back.
-func TestAWithdrawnRequestFreesThePlace(t *testing.T) {
+// A machine that takes its request back keeps the place: nobody else with the link gets it,
+// not even who withdraws in that machine's name.
+func TestAWithdrawnRequestKeepsThePlace(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := jointest.NewSpace(t, memory.Latency(20*time.Millisecond))
+		waiting := func() int {
+			bubble.Pass(time.Second)
+			w, _ := s.Server.Waiting()
+			return len(w)
+		}
+		usedFor := func(host string) {
+			t.Helper()
+			m := askToJoin(t, s, host)
+			m.hears(t, join.Used)
+			m.giveUp(join.ErrWithdrawn)
+			bubble.Pass(time.Second)
+		}
 		first := askToJoin(t, s, "laptop")
 		first.hears(t, join.Kept)
-		first.giveUp(join.ErrWithdrawn)
+		if usedFor("a copy of the link"); waiting() != 1 {
+			t.Error("another machine took the request back")
+		}
+		if first.giveUp(join.ErrWithdrawn); waiting() != 0 {
+			t.Error("the admin still sees the request")
+		}
+		usedFor("a copy, after the withdrawal")
+
+		first.asks(t, s, first.ask)
+		first.hears(t, join.Kept)
+		if waiting() != 1 || s.Request() != first.request {
+			t.Error("the machine's own request isn't back")
+		}
+		first.stop()
+		<-first.stopped
+		forger := &machine{links: make(chan struct{}, 100)}
+		forger.asks(t, s, join.Withdrawal(first.ask.Machine))
 		bubble.Pass(time.Second)
-		again := askToJoin(t, s, "laptop, again")
-		again.hears(t, join.Kept)
-		again.stop()
-		bubble.Pass(time.Second)
-		copier := askToJoin(t, s, "a copy of the link")
-		copier.hears(t, join.Used)
-		copier.giveUp(join.ErrWithdrawn)
-		bubble.Pass(time.Second)
-		if waiting, _ := s.Server.Waiting(); len(waiting) != 1 || s.Request() != again.request {
-			t.Errorf("%d requests wait, want the one that nobody took back", len(waiting))
+		forger.stop()
+		usedFor("a copy, after a forged withdrawal")
+		first.asks(t, s, first.ask)
+		if first.hears(t, join.Kept); waiting() != 1 {
+			t.Error("a forged withdrawal shuts the machine out")
 		}
 	})
 }
