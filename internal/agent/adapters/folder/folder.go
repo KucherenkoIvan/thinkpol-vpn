@@ -19,8 +19,8 @@
 //	<data>/join.json       a link this machine joins its space by, or the keys it was
 //	                       given to begin one, until it is in
 //	<data>/join-stopped.json  what join.json was when its member stopped joining: the link
-//	                       is this machine's alone, by these keys, until it ends or the next
-//	                       join.json
+//	                       is this machine's alone, by these keys, until the first start after
+//	                       its end or the next join.json
 //	<data>/left/           what space/ was, from leaving until the next start removes it
 //	<cache>/blobs/<space id>/  a device's lists, each in a file named by its SHA-256 (hex) ([Cache])
 //

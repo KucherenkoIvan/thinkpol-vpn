@@ -236,8 +236,8 @@ type LocalServiceClient interface {
 	// FAILED_PRECONDITION "not_joining" without a Join, "closed_off"; a
 	// device in a space has joined.
 	WatchJoin(ctx context.Context, in *WatchJoinRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[WatchJoinResponse], error)
-	// StopJoin gives the joining up and forgets the link. The join request stays
-	// on the server until the link ends. Without a Join it does nothing.
+	// StopJoin ends the joining, and withdraws the join request if the server is
+	// reached. The same link goes on later. Without a Join it does nothing.
 	// The machine stays in no space. FAILED_PRECONDITION "already_in_space" once it is in one,
 	// "closed_off".
 	StopJoin(ctx context.Context, in *StopJoinRequest, opts ...grpc.CallOption) (*StopJoinResponse, error)
@@ -732,8 +732,8 @@ type LocalServiceServer interface {
 	// FAILED_PRECONDITION "not_joining" without a Join, "closed_off"; a
 	// device in a space has joined.
 	WatchJoin(*WatchJoinRequest, grpc.ServerStreamingServer[WatchJoinResponse]) error
-	// StopJoin gives the joining up and forgets the link. The join request stays
-	// on the server until the link ends. Without a Join it does nothing.
+	// StopJoin ends the joining, and withdraws the join request if the server is
+	// reached. The same link goes on later. Without a Join it does nothing.
 	// The machine stays in no space. FAILED_PRECONDITION "already_in_space" once it is in one,
 	// "closed_off".
 	StopJoin(context.Context, *StopJoinRequest) (*StopJoinResponse, error)

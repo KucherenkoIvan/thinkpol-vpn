@@ -49,7 +49,7 @@ func runJoin(ctx context.Context, e env, args []string) error {
 		if err := c.StopJoin(ctx); err != nil {
 			return printOutcome(ctx, e, c, nil, err)
 		}
-		_, err := fmt.Fprintln(e.stdout, "Not joining any more. Until the join link ends, it works again on this computer only.")
+		_, err := fmt.Fprintln(e.stdout, "Not joining any more. If this computer had reached the space, the join link works on no other.")
 		return err
 	case link != "":
 		if _, err := c.Join(ctx, &localapiv1.JoinRequest{Link: link, Name: *name, Lan: *lan, Tunnel: *tunnel, KillSwitch: *killSwitch}); err != nil {

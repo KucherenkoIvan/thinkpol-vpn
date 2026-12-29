@@ -146,8 +146,9 @@ func ResumeJoining(r JoinRecord) (*Joining, error) {
 	return &Joining{record: r, link: link, progress: JoinProgress{State: JoinConnecting, Until: link.Until}}, nil
 }
 
-// StoppedJoining is over, and has r's keys for the same link.
+// StoppedJoining is over, and has r's keys for the same link. Its request was withdrawn.
 func StoppedJoining(r JoinRecord) *Joining {
+	r.Kept = false
 	return &Joining{record: r, progress: JoinProgress{State: JoinEnded}}
 }
 

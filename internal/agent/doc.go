@@ -268,7 +268,8 @@
 // map is taken only if the link's key signed it and it has this machine's section.
 // While it goes on it says what the last try failed with ([domain.JoinFailure]): nobody
 // answered, or the map doesn't come though the link is up. A joining that is stopped, or
-// replaced by another link, takes its request back; a service that ends doesn't. Its keys are kept for the same link.
+// replaced by another link, takes its request back; a service that ends doesn't. After a stop its
+// keys are kept for the same link.
 // Then the files of a node are written: config.json if there was none (mode tunnel,
 // or lan if the tunnel wasn't asked for or the section doesn't give it), the member's first choices, the connect record, and
 // what makes the machine a node, the map last. The newcomer's adapter returns

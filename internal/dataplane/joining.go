@@ -129,7 +129,7 @@ func (w *waitingRoom) answerTo(id netmap.NodeID, ask join.Ask) (join.Answer, boo
 	case !ok || w.over[id]:
 		return join.Answer{}, false
 	case ask.Withdraws():
-		if w.kept[id].Machine == ask.Machine {
+		if first, ok := w.kept[id]; ok && first.Machine == ask.Machine {
 			w.kept[id] = ask
 			w.changedLocked()
 		}

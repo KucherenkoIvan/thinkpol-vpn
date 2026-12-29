@@ -231,6 +231,13 @@ func TestAWithdrawnRequestKeepsThePlace(t *testing.T) {
 			m.giveUp(join.ErrWithdrawn)
 			bubble.Pass(time.Second)
 		}
+		withdraws := func(tag join.Tag) {
+			m := &machine{links: make(chan struct{}, 100)}
+			m.asks(t, s, join.Withdrawal(tag))
+			bubble.Pass(time.Second)
+			m.stop()
+		}
+		withdraws(join.Tag{}) // where nobody has asked it takes no place
 		first := askToJoin(t, s, "laptop")
 		first.hears(t, join.Kept)
 		if usedFor("a copy of the link"); waiting() != 1 {
@@ -248,10 +255,7 @@ func TestAWithdrawnRequestKeepsThePlace(t *testing.T) {
 		}
 		first.stop()
 		<-first.stopped
-		forger := &machine{links: make(chan struct{}, 100)}
-		forger.asks(t, s, join.Withdrawal(first.ask.Machine))
-		bubble.Pass(time.Second)
-		forger.stop()
+		withdraws(first.ask.Machine)
 		usedFor("a copy, after a forged withdrawal")
 		first.asks(t, s, first.ask)
 		if first.hears(t, join.Kept); waiting() != 1 {

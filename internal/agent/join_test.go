@@ -727,7 +727,7 @@ func TestAStopWhileItSavesIsAStop(t *testing.T) {
 	})
 }
 
-func TestStopJoinForgetsTheLink(t *testing.T) {
+func TestStopJoinEndsTheJoining(t *testing.T) {
 	inJoinBubble(t, func(t *testing.T, s *joinSpace, m *joinMachine) {
 		m.start()
 		m.join(s)

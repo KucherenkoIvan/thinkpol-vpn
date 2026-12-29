@@ -91,7 +91,8 @@ func (f Folder) SaveJoinRecord(r domain.JoinRecord) error {
 	if err := write(f.joinPath(), data); err != nil {
 		return err
 	}
-	return remove(filepath.Join(f.Data, StoppedJoinFile))
+	_ = remove(filepath.Join(f.Data, StoppedJoinFile)) // saved it is; one left behind harms nothing
+	return nil
 }
 
 func (f Folder) RemoveJoinRecord() error { return remove(f.joinPath()) }
