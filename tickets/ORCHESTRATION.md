@@ -24,6 +24,7 @@ The least code that does the job.
 | Stream | `stream:` | What it covers |
 |---|---|---|
 | VPN core | `core` | agent, data plane, paths, kill switch, config, per-OS network code, the local API's server side |
+| Isolation | `isolation` | what keeps spaces, strangers and members' traffic away from each other and from the machine: the supervisor and its workers, the gate, the exit, nodes in containers |
 | Transports | `transports` | what goes over the wire, and hiding it |
 | Lab | `verification` | labs, device tests, test tooling, releases, measurements |
 | Control plane | `administration` | controller, the network map, spaces, invites, provisioning, the admin panel |
