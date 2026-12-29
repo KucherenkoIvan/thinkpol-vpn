@@ -27,7 +27,7 @@ Somebody opens a join link to a home computer, reads six digits, is approved and
 - Measure first, on a network with delay and loss: opened link to digits, approval to connected, published to applied. Aim for 10, 5 and 5 s.
 - The joining's state says which step it is at and what the last try failed with, in the local API and in `tpol join`. The desktop app and the phone show it in a few words, no sentences.
 - "Stop joining" ends it for good at any moment, and opening another link takes the place of the one before.
-- A join link stays with the first machine that used it, also once that one stopped joining: it alone can open it again (owner, 2026-12-29).
+- A join link stays with the first machine that used it, also once that one stopped joining: it alone can open it again (decided 2026-12-29).
 - An ask or its answer that is lost over p2p goes again after 1 s, not with the link's next check.
 - **A device runs what its section gives it.** Asked for the tunnel and approved without it, it is in LAN mode, and the app offers no tunnel. One that gets it later can pick it.
 
