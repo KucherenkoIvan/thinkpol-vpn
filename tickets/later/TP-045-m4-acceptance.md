@@ -1,7 +1,7 @@
 ---
 id: TP-045
 title: "M4 acceptance: isolation and seizure checks"
-milestone: M4
+milestone: later
 area: lab
 stream: verification
 repo: thinkpol-vpn
@@ -29,3 +29,4 @@ M4's "done when": provisioning, sharing, isolation and seizure safety proven in 
 ## Log
 - 2026-10-10 created in backlog
 - 2026-10-15 docs (independent review 2026-10-15): dropped TP-043 from depends_on; note on canvas library
+- 2026-12-29 backlog → later — not for the MVP (owner). Every full lab sets a machine up over SSH (`TestAMachineIsSetUpOverSSH`) and has the tests of spaces kept apart (`TestNoPacketCrossesSpaces` among them); the search of a seized node isn't done
