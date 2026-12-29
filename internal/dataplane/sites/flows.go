@@ -61,11 +61,12 @@ func (s *Flows) Route(o *Direct, p []byte) (way netmap.Action, site, ok bool) {
 	if !known {
 		return way, true, false
 	}
+	now := time.Now()
 	s.mu.Lock()
 	e := s.known[f]
+	unused := e == nil || now.Sub(e.used) > ipstack.UnusedFor
 	s.mu.Unlock()
-	now := time.Now()
-	if e == nil || f.Protocol == packet.TCP && flags == packet.SYN || f.Protocol != packet.TCP && now.Sub(e.used) > ipstack.UnusedFor {
+	if e == nil || f.Protocol == packet.TCP && flags == packet.SYN || f.Protocol != packet.TCP && unused {
 		if e = s.open(o, f, flags, p); e == nil {
 			return way, true, false
 		}
@@ -77,8 +78,8 @@ func (s *Flows) Route(o *Direct, p []byte) (way netmap.Action, site, ok bool) {
 	return e.way, true, true
 }
 
-// open is nil where the packet has gone direct, or nowhere: a TCP one that opens nothing is
-// of a connection that went another way, or that is forgotten.
+// open is nil where the packet has gone direct, or nowhere. Refuse opens a TCP connection that
+// may go direct, and resets the rest: one that went another way, or that is forgotten.
 func (s *Flows) open(o *Direct, f packet.Flow, flags byte, p []byte) *flow {
 	if f.Protocol != packet.TCP && o.Take(p) {
 		return nil

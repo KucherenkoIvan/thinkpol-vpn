@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net"
+	"strings"
 	"syscall"
 	"testing"
 
@@ -49,5 +50,12 @@ func TestSocketsAreBoundToThePhysicalInterface(t *testing.T) {
 	}
 	if len(asked) != 2 || asked[0] != netcfg.IPv4 || asked[1] != netcfg.IPv6 {
 		t.Errorf("asked for %v", asked)
+	}
+	if n := Network(); !strings.Contains(n, "127.0.0.1") || strings.Contains(n, "::1") {
+		t.Errorf("the network is %q", n)
+	}
+	physicalInterface = func(netcfg.Family) (string, int, error) { return "", 0, netcfg.ErrNoDefaultRoute }
+	if n := Network(); n != "" {
+		t.Errorf("without one it is %q", n)
 	}
 }

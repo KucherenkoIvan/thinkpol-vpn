@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -91,11 +92,13 @@ type computer struct {
 	ipstacktest.Host
 	*TUN
 	passage *fakePassage
+	network atomic.Pointer[string]
 }
 
 func newComputer(t *testing.T, r rules, direct ...string) *computer {
 	t.Helper()
 	c := &computer{passage: &fakePassage{}}
+	c.network.Store(new(string))
 	from := func(own bool) func([]byte) {
 		return func(p []byte) {
 			if src, _, _ := packet.Addresses(p); dns.DirectSites().Contains(src) != own {
@@ -122,8 +125,8 @@ func newComputer(t *testing.T, r rules, direct ...string) *computer {
 		return nil
 	}
 	var err error
-	c.TUN, err = NewTUN(tunnel, Options{Renew: time.Hour, Log: slog.New(slog.DiscardHandler), Reaches: func(netip.Addr) bool { return false },
-		Own: &Own{TUN: own, Name: "utun9", Control: control, Passage: c.passage}})
+	c.TUN, err = NewTUN(tunnel, Options{Renew: time.Hour, Log: slog.New(slog.DiscardHandler), Reaches: netip.Addr.IsLoopback,
+		Own: &Own{TUN: own, Name: "utun9", Control: control, Network: func() string { return *c.network.Load() }, Passage: c.passage}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,6 +144,15 @@ func newComputer(t *testing.T, r rules, direct ...string) *computer {
 }
 
 func (c *computer) Close() {}
+
+func (c *computer) tick(t *testing.T) {
+	t.Helper()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := c.set(); err != nil {
+		t.Error(err)
+	}
+}
 
 func (c *computer) change(t *testing.T, r rules, direct ...string) {
 	t.Helper()
@@ -199,6 +211,22 @@ func TestADirectSiteByItsOwnTUN(t *testing.T) {
 	<-got
 }
 
+// By IPv6 a direct site comes by the tunnel's TUN, and its connections are opened from here too.
+func TestADirectSiteByIPv6(t *testing.T) {
+	c := newComputer(t, rules{"direct.example": netmap.Direct})
+	to, got := ipstacktest.FarEnd(t, "[::1]:0")
+	near, err := c.Connect(t, netip.AddrPortFrom(c.Address("direct.example", to.Addr()), to.Port()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	far := <-got
+	go func() { _, _ = far.Write([]byte("hello")) }()
+	answer := make([]byte, 5)
+	if _, err := io.ReadFull(near, answer); err != nil || string(answer) != "hello" {
+		t.Errorf("the answer: %q, %v", answer, err)
+	}
+}
+
 // Where the system doesn't let a connection out there is none, and the status says so.
 func TestADirectSiteThatNothingLetsOut(t *testing.T) {
 	c := newComputer(t, rules{"direct.example": netmap.Direct})
@@ -244,29 +272,57 @@ func TestAPassageLastsAsLongAsItsConnections(t *testing.T) {
 	}
 	unused := netip.MustParseAddr("192.0.2.9")
 	o := c.Own()
-	tick := func() {
-		t.Helper()
-		c.mu.Lock()
-		defer c.mu.Unlock()
-		if err := c.set(); err != nil {
-			t.Error(err)
-		}
-	}
 	o.mu.Lock()
 	o.used[unused], o.used[to.Addr()] = time.Now().Add(-ipstack.UnusedFor/2), time.Now().Add(-2*ipstack.UnusedFor)
 	o.mu.Unlock()
-	tick()
+	c.tick(t)
 	if !c.passage.has(unused) || !c.passage.has(to.Addr()) {
 		t.Errorf("closed too early: %v", c.passage.real)
 	}
 	o.mu.Lock()
 	o.used[unused] = time.Now().Add(-2 * ipstack.UnusedFor)
 	o.mu.Unlock()
-	tick()
+	c.tick(t)
 	if c.passage.has(unused) || !c.passage.has(to.Addr()) {
 		t.Errorf("still open: %v", c.passage.real)
 	}
 	if err := c.TUN.Close(); err != nil || c.passage.has(to.Addr()) {
 		t.Errorf("after the end %v: %v", c.passage.real, err)
+	}
+	if err := o.open(to.Addr()); err == nil || c.passage.has(to.Addr()) {
+		t.Errorf("one that was opening as it ended: %v, %v", err, c.passage.real)
+	}
+}
+
+// The sockets of a network that is gone are ended with it, and none while there is no other.
+func TestAnotherNetwork(t *testing.T) {
+	c := newComputer(t, rules{"direct.example": netmap.Direct})
+	home, office, none := "home", "office", ""
+	c.network.Store(&home)
+	c.tick(t)
+	to, _ := ipstacktest.FarEnd(t, "127.0.0.1:0")
+	at := netip.AddrPortFrom(c.Address("direct.example", to.Addr()), to.Port())
+	near, err := c.Connect(t, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, from := ipstacktest.Echo(t, to.String(), nil)
+	p := c.Port(t, netip.AddrPortFrom(own4, 40000))
+	asks := func() netip.AddrPort { ipstacktest.Ask(t, p, at); return <-from }
+	before := asks()
+	for _, n := range []*string{&none, &home} {
+		c.network.Store(n)
+		c.tick(t)
+		if connections, _ := c.direct.Len(); connections != 1 || asks() != before {
+			t.Errorf("%d connections by the network %q", connections, *n)
+		}
+	}
+	c.network.Store(&office)
+	c.tick(t)
+	if _, err := near.Read(make([]byte, 1)); err == nil || errors.Is(err, io.EOF) {
+		t.Errorf("a connection by the network of before hears %v", err)
+	}
+	if asks() == before {
+		t.Error("datagrams go by the socket of before")
 	}
 }

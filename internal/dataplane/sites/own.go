@@ -4,6 +4,7 @@ import (
 	"errors"
 	"log/slog"
 	"maps"
+	"net"
 	"net/netip"
 	"os"
 	"slices"
@@ -35,6 +36,8 @@ type Own struct {
 	TUN     wgtun.Device
 	Name    string
 	Control func(network, address string, c syscall.RawConn) error
+	// Network is the one that Control binds to now, and empty where there is none.
+	Network func() string
 	// Passage is nil where all of this process's connections get out.
 	Passage Passage
 
@@ -43,6 +46,7 @@ type Own struct {
 	// opening is held while Passage.Open runs, and opened has what it was told.
 	opening sync.Mutex
 	opened  []netip.Addr
+	closed  bool
 }
 
 // Passage lets this process's connections to real addresses out.
@@ -88,6 +92,9 @@ func (o *Own) open(one netip.Addr) error {
 	}
 	o.opening.Lock()
 	defer o.opening.Unlock()
+	if o.closed {
+		return net.ErrClosed
+	}
 	if one.IsValid() && slices.Contains(o.opened, one) { // for another that waited
 		return nil
 	}
@@ -109,6 +116,9 @@ func (o *Own) close() error {
 	if o.Passage == nil {
 		return o.TUN.Close()
 	}
+	o.opening.Lock()
+	defer o.opening.Unlock()
+	o.closed = true
 	return errors.Join(o.Passage.Close(), o.TUN.Close())
 }
 

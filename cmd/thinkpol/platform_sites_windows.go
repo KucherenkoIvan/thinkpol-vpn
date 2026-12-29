@@ -23,7 +23,7 @@ func openSites(d wgtun.Device, name string, renew time.Duration, log *slog.Logge
 	return openOwnSites(d, name+"-sites", nil, sites.Options{Renew: renew, Reaches: host.Reaches(routetable.SocketControl()), Hindered: hindered, Log: log})
 }
 
-func hindered() string {
+func hindered(bool) string {
 	if addrs, err := net.InterfaceAddrs(); err != nil || !host.SitesTaken(addrs) {
 		return ""
 	}

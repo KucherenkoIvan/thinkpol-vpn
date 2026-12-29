@@ -34,8 +34,8 @@ type Options struct {
 	// Reaches is whether this machine has a way around the tunnel to an IPv6 address.
 	Reaches func(netip.Addr) bool
 	// Hindered is what else keeps direct sites from working on this computer, as
-	// [dataplane.SitesProblem] has it. Nil is nothing.
-	Hindered func() string
+	// [dataplane.SitesProblem] has it, by whether there are any now. Nil is nothing.
+	Hindered func(direct bool) string
 	Log      *slog.Logger
 }
 
@@ -53,12 +53,12 @@ type TUN struct {
 	done   chan struct{}
 
 	// mu keeps an answer that Address gives, and what the kernel holds, to the same rules.
-	mu     sync.Mutex
-	ways   Ways
-	closed bool
-	failed error // the kernel's last answer
-	// hindered is Options.Hindered's, while a site goes direct.
+	mu       sync.Mutex
+	ways     Ways
+	closed   bool
+	failed   error // the kernel's last answer
 	hindered string
+	network  string // Own.Network's last
 }
 
 // refusals are what the stack sends here: resets.
@@ -187,11 +187,14 @@ func (t *TUN) set() error {
 			direct[site] = real
 		}
 	})
-	t.hindered = ""
-	if len(direct) > 0 && t.o.Hindered != nil {
-		t.hindered = t.o.Hindered()
+	if t.o.Hindered != nil {
+		t.hindered = t.o.Hindered(len(direct) > 0)
 	}
 	if t.o.Own != nil {
+		if now := t.o.Own.Network(); now != "" && now != t.network {
+			t.network = now
+			t.direct.EndAll()
+		}
 		t.direct.Recheck() // which says what is in use
 		return t.tell(t.o.Own.open(netip.Addr{}))
 	}

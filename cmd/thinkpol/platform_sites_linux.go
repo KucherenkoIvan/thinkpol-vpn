@@ -33,8 +33,8 @@ func openSites(d wgtun.Device, name string, renew time.Duration, log *slog.Logge
 	return t, nil
 }
 
-func hindered() string {
-	if firewall.SitesAnswered() {
+func hindered(direct bool) string {
+	if !direct || firewall.SitesAnswered() {
 		return ""
 	}
 	return string(dataplane.SitesUnanswered)

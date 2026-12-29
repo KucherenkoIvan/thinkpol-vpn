@@ -154,7 +154,12 @@ func TestOnlyADeviceInModeTunnelHasSiteAddresses(t *testing.T) {
 			kernel, table := &kernelOfSites{}, &wantsTable{}
 			o := NetworkOptions{Log: slog.New(slog.DiscardHandler), Namespace: space, Device: &Device{
 				OpenSites: func(d wgtun.Device, _ string, renew time.Duration, log *slog.Logger) (*sites.TUN, error) {
-					return sites.NewTUN(d, sites.Options{Kernel: kernel, Renew: renew, Log: log, Hindered: func() string { return "unanswered" }})
+					return sites.NewTUN(d, sites.Options{Kernel: kernel, Renew: renew, Log: log, Hindered: func(direct bool) string {
+						if direct {
+							return "unanswered"
+						}
+						return "taken"
+					}})
 				},
 			}}
 			if c.worker {
@@ -195,6 +200,9 @@ func TestOnlyADeviceInModeTunnelHasSiteAddresses(t *testing.T) {
 			if err := rt.Enforce(t.Context(), dataplane.RouteTableWant{TUN: "tun0", Sites: named(netmap.Block)}); err != nil || len(kernel.has) != 0 {
 				t.Errorf("%v; blocked, and the kernel has %v", err, kernel.has)
 			}
+			if got := rt.Status().Sites; got != dataplane.SitesTaken {
+				t.Errorf("another program has the range, no site goes direct, and the status says %q", got)
+			}
 		})
 	}
 }
@@ -213,7 +221,7 @@ func TestDirectSitesHaveATUNOfTheirOwn(t *testing.T) {
 	c, table := &addressed{}, &wantsTable{}
 	n := NewNetwork(NetworkOptions{Log: slog.New(slog.DiscardHandler), Device: &Device{
 		OpenSites: func(d wgtun.Device, _ string, renew time.Duration, log *slog.Logger) (*sites.TUN, error) {
-			return sites.NewTUN(d, sites.Options{Renew: renew, Log: log, Own: &sites.Own{TUN: noTUN{}, Name: "utun9"}})
+			return sites.NewTUN(d, sites.Options{Renew: renew, Log: log, Own: &sites.Own{TUN: noTUN{}, Name: "utun9", Network: func() string { return "" }}})
 		},
 	}, Namespace: Namespace{
 		NewTUN:          func(string, int) (wgtun.Device, error) { return noTUN{}, nil },

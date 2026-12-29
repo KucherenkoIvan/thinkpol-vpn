@@ -237,7 +237,7 @@ func TestADirectSitesDatagrams(t *testing.T) {
 }
 
 // A connection doesn't outlive the rule that let it go direct, and nothing of it gets out. One in
-// the tunnel stays there.
+// the tunnel stays there, for the TUN to reset.
 func TestASitesRuleChanges(t *testing.T) {
 	p := sitesPair(t)
 	s := p.sites(t, time.Minute)

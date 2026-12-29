@@ -9,7 +9,7 @@ import (
 
 // Names is a rule list compiled for DNS names (docs/design/routing.md "DNS is
 // routing"). A name's action decides which upstream answers it; a connection to
-// the site goes by [Table.Way] on a phone, and elsewhere by the address rules alone.
+// the site goes by [Table.Way] in mode tunnel, and else by the address rules alone.
 //
 // It fails closed as Compile does, seen from names:
 //

@@ -18,7 +18,7 @@ func openOwnSites(d wgtun.Device, name string, p sites.Passage, o sites.Options)
 	if err != nil {
 		return nil, err
 	}
-	o.Own = &sites.Own{TUN: own, Control: routetable.SocketControl(), Passage: p}
+	o.Own = &sites.Own{TUN: own, Control: routetable.SocketControl(), Network: routetable.Network, Passage: p}
 	if o.Own.Name, err = own.Name(); err == nil {
 		var t *sites.TUN
 		if t, err = sites.NewTUN(d, o); err == nil {

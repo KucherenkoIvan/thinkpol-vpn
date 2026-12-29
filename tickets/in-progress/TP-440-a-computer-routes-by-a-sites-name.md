@@ -46,16 +46,19 @@ In the lab, a computer in mode tunnel with the kill switch on reaches a site nam
 macOS's way, without its TUN, both ends and the sockets in one process: 2100-3600 / 2300-5200. On a real Mac and a PC nobody has measured yet.
 
 ## Won't handle
-- A ping to a direct site on macOS and Windows gets no answer, and on macOS there are no direct sites by IPv6: such a site has its IPv4 address alone.
+- A ping to a direct site on macOS and Windows gets no answer (by IPv6 on Windows it does), and on macOS there are no direct sites by IPv6: such a site has its IPv4 address alone.
 - On macOS and Windows a site whose rule changes from `direct` is refused at the old address until the app looks the name up again.
-- After a change of the network a Mac's routes to direct sites follow within 10 s; a new connection has them at once.
+- On macOS and Windows a site that goes direct by its name and by its address has its real address, for the system's full speed. When its name's rule turns to the tunnel, open connections stay direct until they end, and new ones until the app looks the name up again (within a minute in a browser).
+- Another network ends direct sites' connections on macOS and Windows within 10 s. Until then a new one to an address in use may fail. Another Wi-Fi that gives the same IPv4 address isn't noticed: a download that only receives hangs until the app gives up.
+- On a Mac the first connection to a direct site's address waits for its route and the kill switch's table, and other direct sites' packets and names with it.
+- Where the sites' own TUN fails, as if somebody removes the adapter, the log says so and the status doesn't: direct sites don't open until the next start.
 - With the agent killed on a Mac, root may still reach the real addresses of the direct sites in use, by TCP and UDP, until the next start (RR13).
 - On Linux a direct connection that only receives goes quiet when its site's rule turns, until the computer next sends something by it.
-- On Linux a UDP socket that sends rarely may keep its old way when a site turns from the tunnel to `direct`, until it is silent for two minutes.
+- On Linux a UDP socket has no answers after its site turned from the tunnel to `direct`, until it is silent for two minutes or the app opens another. A TCP connection is reset.
 - firewalld's own reverse path filter for IPv6 drops a direct site's answers on Linux; IPv4 works.
 - After a clean stop a site address that a program has kept goes where the system's default route goes, and nobody is there.
 - Containers on Linux get at a tunnelled site only where the rules send the local ranges direct, as any other address.
-- Two programs that need 198.18.0.0/15 on one Windows PC: the status says so, and one has to stop.
+- Two programs that need 198.18.0.0/15 on one Windows PC: the status says so, with or without a direct site, and one has to stop.
 
 ## To check on real machines
 Nobody has run the macOS and Windows parts: their deciding code is proved on fakes. For the owner, with a space that sends other traffic through an exit:
