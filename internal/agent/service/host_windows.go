@@ -32,19 +32,26 @@ func hostSystem() System {
 // HostService is what Windows has of the service, for diag.
 func HostService() []string { return SCM{Query: queryService}.inspect() }
 
+// queryService asks for no more than the rights to read, which every user has: package
+// mgr opens everything with all rights.
 func queryService() (SCMService, error) {
-	m, err := mgr.Connect()
+	m, err := windows.OpenSCManager(nil, nil, windows.SC_MANAGER_CONNECT)
 	if err != nil {
 		return SCMService{}, fmt.Errorf("opening the service manager: %w", err)
 	}
-	defer func() { _ = m.Disconnect() }()
-	s, err := m.OpenService(ServiceName)
+	defer func() { _ = windows.CloseServiceHandle(m) }()
+	name, err := windows.UTF16PtrFromString(ServiceName)
+	if err != nil {
+		return SCMService{}, err
+	}
+	h, err := windows.OpenService(m, name, windows.SERVICE_QUERY_CONFIG|windows.SERVICE_QUERY_STATUS)
 	if errors.Is(err, windows.ERROR_SERVICE_DOES_NOT_EXIST) {
 		return SCMService{}, fs.ErrNotExist
 	}
 	if err != nil {
 		return SCMService{}, fmt.Errorf("opening the service %s: %w", ServiceName, err)
 	}
+	s := mgr.Service{Name: ServiceName, Handle: h}
 	defer func() { _ = s.Close() }()
 	c, cerr := s.Config()
 	actions, aerr := s.RecoveryActions()
