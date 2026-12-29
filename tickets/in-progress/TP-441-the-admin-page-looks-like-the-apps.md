@@ -8,8 +8,8 @@ repo: thinkpol-vpn
 size: S
 depends_on: [TP-416, TP-430, TP-435]
 refs: [docs/design/desktop-client.md#the-desktop-app]
-owner:
-branch:
+owner: agent-admin-look
+branch: tp-441-native-look
 ---
 
 ## Goal
@@ -28,3 +28,4 @@ Every window and state of the page is in the new look, light and dark, with 28 m
 
 ## Log
 - 2026-12-29 created in backlog, at the owner's yes to the pictures
+- 2026-12-29 backlog → in-progress — owner: agent-admin-look, branch: tp-441-native-look
