@@ -101,6 +101,11 @@ func TestAWayOpens(t *testing.T) {
 			sv := newServer(t, internet)
 			return newEnd(t, internet.behind("198.51.100.1"), "192.168.1.2", sv), newEnd(t, internet.behind("198.51.100.2"), "192.168.1.3", sv), 1
 		},
+		"an answer takes over a second": func(t *testing.T, w *world, internet *segment) (*end, *end, int) {
+			w.delay = 550 * time.Millisecond
+			sv := newServer(t, internet)
+			return newEnd(t, internet.behind("198.51.100.1"), "192.168.1.2", sv), newEnd(t, internet.behind("198.51.100.2"), "192.168.1.3", sv), 1
+		},
 		"the dialing end's router lets strangers in, the other's address isn't known": func(t *testing.T, _ *world, internet *segment) (*end, *end, int) {
 			sv := newServer(t, internet)
 			lan := internet.behind("198.51.100.1")
@@ -624,7 +629,7 @@ func TestAnAttemptEndsWithItsReason(t *testing.T) {
 					}()
 					bubble.Pass(during)
 					finish(b, l)
-					bubble.Pass(3 * time.Second)
+					bubble.Pass(askTimes*askEvery + b.slow)
 					w.nothingLeft(1, a, b)
 				})
 			})

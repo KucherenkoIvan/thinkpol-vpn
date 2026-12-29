@@ -21,13 +21,16 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/redact"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/p2p"
 )
 
 const (
 	searchFor = 1200 * time.Millisecond // a router may take the second MX gives it
 	openFor   = 2 * time.Second         // the search and the requests: both ends' fit in one Dial
-	missFor   = 10 * time.Minute        // then a router that didn't answer is looked for again
+	// missFor is less than p2p leaves between two ways to a peer: each looks for a router
+	// that didn't answer, which may have been starting.
+	missFor   = 10 * time.Second
 	deleteFor = 3 * time.Second
 	lease     = time.Hour
 
@@ -119,7 +122,11 @@ func (r *router) find(ctx context.Context, n p2p.Network) *gateway {
 		return nil
 	}
 	if err != nil {
-		r.log.Debug("no router to ask for a port", "err", err)
+		level := slog.LevelDebug
+		if r.of != n {
+			level = slog.LevelInfo
+		}
+		r.log.Log(ctx, level, "no router to ask for a port", "err", redact.Error(err))
 	}
 	r.of, r.found, r.missed = n, g, time.Now()
 	return g
@@ -132,12 +139,14 @@ func (r *router) search(ctx context.Context, at netip.Addr) (*gateway, error) {
 	}
 	defer func() { _ = c.Close() }()
 	defer context.AfterFunc(ctx, func() { _ = c.Close() })()
-	for _, to := range r.ssdp {
-		if !to.Addr().IsValid() {
-			to = netip.AddrPortFrom(at, to.Port())
+	for range 3 { // one may get lost, and its answer may take all of searchFor
+		for _, to := range r.ssdp {
+			if !to.Addr().IsValid() {
+				to = netip.AddrPortFrom(at, to.Port())
+			}
+			_, _ = c.WriteToUDPAddrPort([]byte("M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 1\r\n"+
+				"ST: urn:schemas-upnp-org:device:InternetGatewayDevice:1\r\n\r\n"), to)
 		}
-		_, _ = c.WriteToUDPAddrPort([]byte("M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 1\r\n"+
-			"ST: urn:schemas-upnp-org:device:InternetGatewayDevice:1\r\n\r\n"), to)
 	}
 	_ = c.SetReadDeadline(time.Now().Add(searchFor))
 	buf := make([]byte, 2048)

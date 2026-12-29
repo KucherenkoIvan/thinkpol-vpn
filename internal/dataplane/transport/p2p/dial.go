@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/redact"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/udp"
 	"github.com/KucherenkoIvan/thinkpol-vpn/linksettings"
@@ -23,7 +24,7 @@ const (
 	noTunnelFor = 15 * time.Second
 	// nearly over, a dial waits for it to end: the path layer's next may be 6 s away.
 	nearly    = noTunnelFor / 2
-	tunnelFor = 6 * time.Second // as long as any transport's dial
+	tunnelFor = 8 * time.Second // both ends may wait 3 s for observers that don't answer
 	againFor  = 5 * time.Second // betterWay, and a Mac's route to each of two addresses
 	dialFor   = 30 * time.Second
 	// findFor leaves the far end's punchFor time to spare: the answer took a while.
@@ -71,6 +72,7 @@ func (t *Transport) Dial(ctx context.Context, endpoint string, cfg transport.Dia
 			}
 		default:
 			t.failures.add(at, n, maxWait, false)
+			t.o.Log.Info("no p2p link opened", "to", peer, "err", redact.Error(err))
 		}
 	}
 	return nil, err

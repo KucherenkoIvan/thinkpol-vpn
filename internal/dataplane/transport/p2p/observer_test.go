@@ -37,3 +37,23 @@ func TestAnObserverIsAskedOnlyWhereThoseBeforeItDontAnswer(t *testing.T) {
 		})
 	}
 }
+
+func TestTwoInOneHouseMeetWithoutAnyObserver(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		_, internet := newWorld(t)
+		gone := newServer(t, internet)
+		_ = gone.Close()
+		lan := internet.behind("198.51.100.1")
+		a, b := newEnd(t, lan, "192.168.1.2", nil), newEnd(t, lan, "192.168.1.3", nil)
+		for _, e := range []*end{a, b} {
+			e.o.Observers = func() [][]Observer { return [][]Observer{{ask(gone)}, {ask(gone)}} }
+		}
+		l := pair(t, a, b)
+		la, err := a.dial(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		lb := carries(t, la, l, a.id)
+		_, _ = la.Close(), lb.Close()
+	})
+}

@@ -36,6 +36,7 @@ func (c *client) send(message ...any) {
 	defer c.mu.Unlock()
 	_ = c.ws.SetWriteDeadline(time.Now().Add(10 * time.Second))
 	_ = websocket.JSON.Send(c.ws, message)
+	_ = c.ws.SetWriteDeadline(time.Time{}) // else a later pong is past it
 }
 
 type filter struct {

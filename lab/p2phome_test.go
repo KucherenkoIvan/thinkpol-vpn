@@ -173,8 +173,8 @@ func homeRelay(t *testing.T, mode string) {
 	}
 }
 
-// homesMeet leaves time for two attempts that are lost, as about one in 25 is: thinkpol makes
-// the next after 1 min, and the one after that 2 min later. Mostly it takes 17 s.
+// homesMeet leaves time for two attempts that are lost: thinkpol makes the next after 1 min,
+// and the one after that 2 min later. Mostly it takes 17 s.
 const homesMeet = 4 * time.Minute
 
 // threeHomes are device-a, device-b and device-c, each behind a router of its own, and what
