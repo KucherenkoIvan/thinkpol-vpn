@@ -20,7 +20,8 @@ func mayEnter(tun string, s netmap.Section) firewall.MayEnter {
 	return firewall.MayEnter{TUN: tun, From: from, Port: blobs.Port}
 }
 
-func (n *Network) letSpaceIn(s netmap.Section) {
+// LetIn also replaces what a map before s had the firewall let in.
+func (n *Network) LetIn(s netmap.Section) {
 	if n.inWorker() || n.o.Device.LetIn == nil {
 		return
 	}

@@ -245,7 +245,7 @@ func zonesOf(s netmap.Section) []string {
 // machine's own firewall let the space in. A failure is retried at RetryAt.
 func (n *Network) PointSystem(s netmap.Section, ipv6 bool) {
 	n.pointResolver(s, ipv6)
-	n.letSpaceIn(s)
+	n.LetIn(s)
 }
 
 func (n *Network) pointResolver(s netmap.Section, ipv6 bool) {

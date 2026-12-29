@@ -34,6 +34,7 @@ Settled: the first by the firewall's own rules, through its COM interfaces. A ha
 - **A Mac with its firewall on:** it decides by program, and may ask about or refuse `thinkpol`. Not tried.
 - **"Cancel" answered to Windows' question about `thinkpol.exe`,** which only an `up` from a terminal was expected to bring: that block wins, and no device gets its maps there until the rule is removed ([windows.md](../../docs/design/windows.md#inbound-the-windows-firewall)).
 - **Windows' firewall service stopped by hand while connected:** the rule stays after a disconnect, for an adapter that isn't there, until the next start, rollback or uninstall with the service running.
+- **Windows' firewall service switched off for good:** nothing blocks then, and the log says every 5 s that changing the rule failed.
 - **LAN off, and another program's own rule for Private networks:** that program is reachable, as before.
 
 ## Done when
@@ -68,3 +69,4 @@ If `rule` says 0 while connected, `thinkpol logs` names the call that Windows re
 ## Log
 - 2026-12-29 created in backlog, from the first test with another person: two Windows PCs in two homes, a space without a server
 - 2026-12-29 backlog → in-progress — owner: agent-tp-452, branch: tp-452-windows-lets-devices-in
+- 2026-12-29 in-progress → review. One rule in Windows' own firewall, through its COM interfaces and without a new dependency. Reviewed by two. Fixed: the rule was there only after the links, so a first question for the maps could be dropped; it said "devices" where servers get in too; the docs that list what a rollback removes; two steps of the checklist. Not checked: anything on a real Windows, for which the Notes have the steps. For the owner: with this rule the TUN's network needn't be Private any more (decision 21), and as Public it would keep other programs' own rules from holding with LAN off.
