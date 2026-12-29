@@ -29,3 +29,4 @@ The three pass on a Mac and on Linux, and a full lab on a Mac is green.
 - 2026-12-29 backlog → in-progress — owner: agent-tp-444, branch: tp-444-container-tests-on-a-mac
 - 2026-12-29 in-progress → review — the three pass on a Mac (Docker Desktop 4.103) and on Linux; a wrong capability number fails them on a Mac. Two reviews, no defect found. Not run here: the full lab on a Mac
 - 2026-12-29 review → in-progress — the full lab on a Mac still fails in `TestEgressInterface/supervisor`
+- 2026-12-29 in-progress → review — `TestEgressInterface` passes on a Mac and on Linux, and fails in both modes without the rule that drops the late packets. Two reviews of this part, nothing found. Not run here: the full lab on a Mac
