@@ -8,8 +8,8 @@ repo: thinkpol-vpn
 size: L
 depends_on: [TP-424, TP-430, TP-434]
 refs: [docs/design/routing.md#dns]
-owner:
-branch:
+owner: agent-sites
+branch: tp-440-sites-on-computers
 ---
 
 ## Goal
@@ -27,3 +27,4 @@ In the lab, a computer in mode tunnel with the kill switch on reaches a site nam
 
 ## Log
 - 2026-12-29 created in backlog, at the owner's yes
+- 2026-12-29 backlog → in-progress — owner: agent-sites, branch: tp-440-sites-on-computers; it starts from TP-434's branch, whose ipstack it needs
