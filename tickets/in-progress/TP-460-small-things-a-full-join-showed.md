@@ -8,8 +8,8 @@ repo: thinkpol-vpn
 size: S
 depends_on: [TP-453, TP-455, TP-459]
 refs: [docs/design/desktop-client.md#the-desktop-app]
-owner:
-branch:
+owner: agent-tp-460
+branch: tp-460-small-things
 ---
 
 ## Goal
@@ -35,3 +35,4 @@ Each of the eight is right, the first on a real Windows. The admin app's own bui
 
 ## Log
 - 2026-12-30 created in backlog, from two rehearsals of a friend's join
+- 2026-12-30 backlog → in-progress — owner: agent-tp-460, branch: tp-460-small-things (also in thinkpol-tray, thinkpol-admin and thinkpol-android)
