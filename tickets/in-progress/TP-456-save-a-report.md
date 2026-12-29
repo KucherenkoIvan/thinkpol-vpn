@@ -8,8 +8,8 @@ repo: thinkpol-tray
 size: M
 depends_on: [TP-453]
 refs: [docs/design/desktop-client.md#the-desktop-app]
-owner: ""
-branch: ""
+owner: "agent-report"
+branch: "tp-456-save-a-report"
 ---
 
 ## Goal
@@ -26,3 +26,4 @@ On each desktop system: a report from a working space, from a joining that is st
 
 ## Log
 - 2026-12-29 created in backlog, from the first test with another person: two Windows PCs in two homes, a space without a server
+- 2026-12-29 backlog → in-progress — owner: agent-report, branch: tp-456-save-a-report. Repos besides this one: thinkpol-tray and thinkpol-admin, the same branch name
