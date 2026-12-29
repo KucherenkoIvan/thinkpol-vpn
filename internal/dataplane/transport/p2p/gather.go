@@ -13,8 +13,8 @@ import (
 const (
 	maxObservers = 3 // asked at once
 	askTimes     = 3
-	// askEvery has the answers awaited for over a second: a router on the way that lost its
-	// question for the next one's address (ARP) holds all of them until it repeats that.
+	// askEvery has the answers awaited for over a second: a machine on the way whose ARP
+	// question got lost repeats it after one, and holds all of ours until then.
 	askEvery = 500 * time.Millisecond
 )
 
