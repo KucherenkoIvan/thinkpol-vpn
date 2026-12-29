@@ -181,6 +181,7 @@ func TestADirectSiteByItsOwnTUN(t *testing.T) {
 		t.Fatal(err)
 	}
 	far := <-got
+	defer func() { _ = far.Close() }() // without it the garbage collector does, at any time
 	payload := bytes.Repeat([]byte("thinkpol"), 1<<14)
 	go func() { _, _ = far.Write(payload) }()
 	answer := make([]byte, len(payload))
