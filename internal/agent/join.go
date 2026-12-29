@@ -95,7 +95,7 @@ func PrepareNewcomer(cfg Config, logs Logs, plat Platform, version string) (*New
 	network := host.NewNetwork(host.NetworkOptions{Namespace: plat.Namespace, Device: &n.plat.Device, Log: logs.Logger,
 		Followed: func() { _ = n.FollowKillSwitch() }}) // how it went is logged, and in the status
 	n.server = joinServer(cfg, logs.Logger, &n.plat, version, network, func() bool { return settings.KillSwitchInNoSpace().AllowsRouter() })
-	n.JoinCommands = &usecases.JoinCommands{Spaces: n.Spaces, Joins: joinFiles{cfg.folder(), &n.common}, Server: n.server, Log: logs.Logger,
+	n.JoinCommands = &usecases.JoinCommands{Spaces: n.Spaces, Joins: joinFiles{cfg.folder(), &n.common, n.server.Ways}, Server: n.server, Log: logs.Logger,
 		KillSwitch: host.NewKillSwitch(&n.plat.Device, network, logs.Logger), Settings: settings, Subnets: plat.Subnets, Report: &n.report}
 	n.Spaces.Restart = n.Restart
 	n.report.joining = func() bool {
@@ -166,6 +166,8 @@ func (f spaceFiles) LeaveOther(id netmap.SpaceID) error {
 type joinFiles struct {
 	folder.Folder
 	of *common
+	// ways are the joining's, which the node goes on with.
+	ways *engine.Ways
 }
 
 func (f joinFiles) Transports() []string {
@@ -200,6 +202,9 @@ func (f joinFiles) MakeNode(j *domain.Joining, node netmap.NodeID, m *netmap.Map
 	}
 	if err := in.Save(folder.Space{Keys: NodeKeys{ID: node, Map: r.Map, WireGuard: r.WireGuard}, Trust: m.Trust(), Map: m.Bytes()}); err != nil {
 		return err
+	}
+	if b := f.ways.Load(); b != nil {
+		folder.LinkMemory{Folder: in, Space: m.Trust().SpaceID, Log: log.Logger}.Save(b)
 	}
 	if err := f.RemoveJoinRecord(); err != nil {
 		log.Warn("what this machine joined by is still on disk; the next start removes it", "err", err)

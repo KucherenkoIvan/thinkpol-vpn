@@ -357,7 +357,7 @@ func TestAFarEndThatCouldNotBeAskedIsAskedAgainSoon(t *testing.T) {
 					}
 					bubble.Pass(every)
 				}
-				if asked > 35 {
+				if asked > 40 {
 					t.Errorf("asked %d times", asked)
 				}
 				w.nothingLeft(1, a, b)

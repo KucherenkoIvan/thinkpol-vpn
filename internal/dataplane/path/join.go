@@ -1,6 +1,7 @@
 package path
 
 import (
+	"bytes"
 	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
@@ -16,11 +17,12 @@ const (
 )
 
 // asking is a link's: askedAt and answered on the asking end, by the link's lmu,
-// asks on the other, its reader's alone.
+// asks on the other, its reader's alone, and the last one answered, by lmu.
 type asking struct {
 	askedAt  int64
 	answered bool
 	asks     int
+	ask      []byte
 }
 
 func (l *link) dueToAskLocked(now int64) bool {
@@ -63,6 +65,9 @@ func (n *Node) handleJoin(l *link, body []byte) {
 		l.close("its ask to join was refused", nil)
 		return
 	}
+	l.lmu.Lock()
+	l.asking.ask = bytes.Clone(body)
+	l.lmu.Unlock()
 	l.send(joinFrame(answer))
 }
 
@@ -71,8 +76,9 @@ func (l *link) identity() transport.Identity {
 }
 
 // HangUp closes the links of a machine that asks to join, telling the far end,
-// which connects again and asks again: its answer has changed. It returns once
-// they are closed, within decide.CloseGrace.
+// which connects again and asks again: its answer has changed. Over a transport that tells
+// news at once ([transport.Timing]) the new answer goes ahead of that. It returns once they
+// are closed, within decide.CloseGrace.
 func (n *Node) HangUp(place NodeID) {
 	n.nmu.RLock()
 	nb := n.places[place]
@@ -80,8 +86,16 @@ func (n *Node) HangUp(place NodeID) {
 	if nb == nil {
 		return
 	}
-	links := nb.all()
+	links, settings := nb.all(), n.linkSettings.Load().links
 	for _, l := range links {
+		l.lmu.Lock()
+		ask := l.asking.ask
+		l.lmu.Unlock()
+		if ask != nil && settings[l.transport].timing().TellsNewsAtOnce {
+			if answer := n.opts.OnAsk(l.identity(), ask); answer != nil {
+				l.sendControl(joinFrame(answer))
+			}
+		}
 		l.retire("the answer to its ask changed")
 	}
 	for _, l := range links {

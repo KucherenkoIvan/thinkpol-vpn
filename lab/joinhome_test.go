@@ -109,3 +109,52 @@ func TestAMachineJoinsAtAHomeComputer(t *testing.T) {
 		})
 	}
 }
+
+// TestJoiningAtAHomeComputerTakesSeconds: device-c is behind a home router that opens no
+// port, 40 ms away with the lab's loss. The times are from the link opened to the digits, from
+// the approval to a device that is connected, and from a map's publishing to its use there.
+func TestJoiningAtAHomeComputerTakesSeconds(t *testing.T) {
+	t.Parallel()
+	l, _ := closedHomes(t, "p2phome.yaml")
+	home, machine := l.Node(deviceC), l.Node(lab.DeviceB)
+	site := l.Node(lab.Internet).IPv4(lab.NetServers).String()
+	space := &m0Space{builder: home, spec: "/tmp/m0/spec.yaml"}
+	space.install(t, home, home.Name, space.buildHomes(t, site, homesSpec))
+	configure(t, home, `{"mode": "lan", "ingress": {}, "log_level": "debug"}`)
+	configure(t, machine, `{"log_level": "debug"}`)
+	const realPoll = "THINKPOL_LAB_MAP_POLL=5s" // as it is outside the lab
+	hp := startUpEnv(t, home, realPoll)
+	waitStatus(t, home, tunnelRunning)
+	mp := startUpEnv(t, machine, realPoll)
+	waitStatus(t, machine, problem("no_space"))
+	defer func() { t.Logf("HOME\n%s\nMACHINE\n%s", hp.Output(), mp.Output()) }()
+
+	link := space.newLink(t, "ann", deviceC)
+	took := func(what string, since time.Time, aim time.Duration) {
+		d := time.Since(since)
+		t.Logf("%s: %v at %s", what, d.Round(100*time.Millisecond), time.Now().UTC().Format("15:04:05.000"))
+		if d > aim {
+			t.Errorf("%s took %v, longer than %v", what, d, aim)
+		}
+	}
+	opened := time.Now()
+	window := machine.Start(t, "thinkpol", "join", link, "-tunnel=false")
+	code := shownCode(t, window)
+	took("the digits", opened, 10*time.Second)
+	space.asks(t, code)
+
+	approved := time.Now()
+	space.mustTpolAdmin(t, append([]string{"link", "approve", "ann"}, strings.Fields(code)...)...)
+	ends(t, window, true, "Joined.")
+	reaches(t, machine, netip.MustParseAddr("100.64.0.1"), homesMeet)
+	took("connected", approved, 5*time.Second)
+
+	next, version := space.build(t)
+	home.WriteFile(t, "/tmp/next.bin", next)
+	published := time.Now()
+	if err := startRole(t, home, "hand-in", "/tmp/next.bin").Err(); err != nil {
+		t.Fatal(err)
+	}
+	waitStatusFor(t, machine, time.Minute, nil, mapApplied(version))
+	took("the new map", published, 5*time.Second)
+}

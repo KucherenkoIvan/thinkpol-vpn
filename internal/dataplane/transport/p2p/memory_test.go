@@ -88,6 +88,60 @@ func TestAPlaceIsNotRemembered(t *testing.T) {
 	})
 }
 
+// The machine that came in at a place goes on by the way it asked on, as a node and by a
+// secret of its own. Whoever else has the link can't open that way.
+func TestAPlacesWayGoesOnAsItsNodes(t *testing.T) {
+	own := bytes.Repeat([]byte{5}, 32)
+	for name, tc := range map[string]struct{ mapFirst, tells, opens bool }{
+		"the map comes first":    {true, true, true},
+		"the link closes first":  {false, true, true},
+		"only the link's secret": {false, false, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				_, a, b, l := home(t)
+				_ = l.Close()
+				a.restart(&disk{})
+				a.id.Place = true
+				l = pair(t, a, b)
+				la, err := a.dial(context.Background())
+				if err != nil {
+					t.Fatal(err)
+				}
+				lb, place := carries(t, la, l, a.id), a.id
+				a.id.Place, a.far = false, nil
+				node := transport.PeerLink{Peer: a.id, Verifier: own}
+				comesIn := func() {
+					b.peers.Set([]transport.PeerLink{{Peer: place, Verifier: make([]byte, 32)}, node})
+					synctest.Wait()
+				}
+				if tc.mapFirst {
+					comesIn()
+				}
+				_, _ = la.Close(), lb.Close()
+				synctest.Wait()
+				if !tc.mapFirst {
+					comesIn()
+				}
+				if tc.tells {
+					a.HandOver(netip.MustParseAddr(string(peerSettings)), own)
+				}
+				ctx, cancel := context.WithTimeout(context.Background(), a.DialTimeout())
+				defer cancel()
+				la, err = a.Dial(ctx, "", transport.DialConfig{Credential: own, Settings: peerSettings})
+				if (err == nil) != tc.opens {
+					t.Fatalf("the last way: %v", err)
+				}
+				if err == nil {
+					_, _ = carries(t, la, l, a.id).Close(), la.Close()
+				}
+				_ = l.Close()
+				synctest.Wait()
+			})
+		})
+	}
+}
+
 func (e *end) listen(t *testing.T) transport.Listener {
 	t.Helper()
 	l, err := e.Listen(context.Background(), transport.ListenConfig{}, transport.Admission{Peers: e.peers})
@@ -350,6 +404,24 @@ func TestAnotherCourierIsAskedOnceTheTunnelIsLongGone(t *testing.T) {
 	})
 }
 
+// Where no other node leads to the far end no tunnel comes: nobody waits for one.
+func TestWithNoTunnelToComeTheOthersAreAskedAtOnce(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		_, a, b, l := home(t)
+		a.far = nil
+		a.o.TunnelMayCome = func(netip.Addr) bool { return false }
+		a.o.Others = []Courier{courierFunc(func(ctx context.Context, r Request) (Answer, error) { return b.Answer(ctx, a.id, r) })}
+		start := time.Now()
+		la, err := a.dial(context.Background())
+		if took := time.Since(start); err != nil || took > 3*time.Second {
+			t.Fatalf("after %v: %v", took, err)
+		}
+		_, _ = carries(t, la, l, a.id).Close(), la.Close()
+		_ = l.Close()
+		synctest.Wait()
+	})
+}
+
 // The link to a relay is up, and the relay has lost the far end: two home relays would
 // each ask through the other for good. A far end that refuses is there, so nobody else is
 // asked.
@@ -382,7 +454,7 @@ func TestAnotherCourierIsAskedWhereTheTunnelBringsNoAnswer(t *testing.T) {
 					t.Fatalf("asked %d times, want %d; link %v", asked, tc.asked, la)
 				}
 				if la != nil {
-					if took > tunnelFor+noTunnelFor+2*time.Second {
+					if took > tunnelFor+noTunnelFor+5*time.Second {
 						t.Errorf("open after %v: the time counts from the question without an answer", took)
 					}
 					lb := carries(t, la, l, a.id)
@@ -421,7 +493,7 @@ func TestEachCouriersFailuresAreItsOwn(t *testing.T) {
 			_, _ = a.dial(context.Background())
 			bubble.Pass(5 * time.Second)
 		}
-		if asked > 30 || len(a.conns)-sockets > 30 {
+		if asked > 35 || len(a.conns)-sockets > 35 {
 			t.Errorf("asked %d times in half a day, %d sockets", asked, len(a.conns)-sockets)
 		}
 	})

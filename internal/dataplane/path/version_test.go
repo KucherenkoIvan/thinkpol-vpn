@@ -90,6 +90,24 @@ func TestABusyLinkTellsANewVersionInOneProbe(t *testing.T) {
 	}
 }
 
+// A transport that hides nothing in its rhythm may tell a new version at once.
+func TestANewVersionIsToldAtOnceWhereTheTransportSaysSo(t *testing.T) {
+	inBubble(t, func(t *testing.T) {
+		heard, tune := hearing(func(o *Options) {
+			o.Links = map[string]LinkOptions{"udp": {DefaultTiming: func() transport.Timing {
+				timing := builtIn["udp"].timing()
+				timing.TellsNewsAtOnce = true
+				return timing
+			}}}
+		})
+		h := newHarness(t, tune)
+		h.link("udp", transport.Shaping{})
+		h.run(time.Second, nil)
+		h.a.SetVersion(7)
+		h.until("B heard of version 7", 100*time.Millisecond, func() bool { return heard[1].has(7) }, nil)
+	})
+}
+
 // On an idle link a new version goes in the next exchange, which comes when it
 // would have, and every message keeps its size.
 func TestAnIdleLinkTellsANewVersionWithoutAnExtraMessage(t *testing.T) {

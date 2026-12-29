@@ -242,6 +242,26 @@ func TestAnAskIsSentUntilAnswered(t *testing.T) {
 	}
 }
 
+// Over a transport that tells news at once the machine needs no other connection.
+func TestHangingUpTellsTheNewAnswer(t *testing.T) {
+	inBubble(t, memory.Datagram, func(t *testing.T, f *fabric) {
+		f.opts.Links = map[string]path.LinkOptions{memory.Name: {DefaultTiming: func() transport.Timing {
+			timing := memory.NewNetwork(memory.Datagram).DefaultTiming()
+			timing.TellsNewsAtOnce = true
+			return timing
+		}}}
+		d := newDoor(f)
+		answers := d.joins("new")
+		pass(time.Second)
+		f.setDrop(func(from, _ string, frame []byte) bool { return from == "new" && frame[0] == 7 })
+		f.node("s").HangUp(id("new"))
+		pass(time.Second)
+		if got := answers(); got != 2 {
+			t.Errorf("answered %d times, want the first and the new one", got)
+		}
+	})
+}
+
 func TestHangingUpMakesAMachineAskAgain(t *testing.T) {
 	eachSemantics(t, func(t *testing.T, f *fabric) {
 		d := newDoor(f)

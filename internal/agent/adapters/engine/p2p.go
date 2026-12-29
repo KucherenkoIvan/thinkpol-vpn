@@ -46,6 +46,8 @@ type P2P struct {
 	cur *p2pPlan // nil: stopped
 	// deaf ends listenWhileMissing, nil while it doesn't run.
 	deaf func()
+	// applied is signalled once the map in use is another.
+	applied chan struct{}
 }
 
 type p2pPlan struct {
@@ -78,7 +80,7 @@ func newP2P(own netmap.WireGuardPrivateKey, control socketControl, board NewBoar
 	if o.Log == nil {
 		o.Log = slog.New(slog.DiscardHandler)
 	}
-	d := &P2P{attached: learned.Attached, board: func(r netmap.NostrRelay) meeting.Board { return board(r, (&net.Dialer{Control: control}).DialContext) }}
+	d := &P2P{applied: make(chan struct{}, 1), attached: learned.Attached, board: func(r netmap.NostrRelay) meeting.Board { return board(r, (&net.Dialer{Control: control}).DialContext) }}
 	d.meeting = meeting.New(own, d.meetingPlan, d.answerNote, o.Log)
 	if o.Listen == nil {
 		o.Listen = func(ctx context.Context, port uint16) (transport.BatchConn, error) {
@@ -93,6 +95,7 @@ func newP2P(own netmap.WireGuardPrivateKey, control socketControl, board NewBoar
 	byTunnel := tunnel.New(d.paths)
 	o.Observers = d.observers
 	o.Tunnel = d.usableOnly(byTunnel.Ready, byTunnel.Ask)
+	o.TunnelMayCome = d.tunnelMayCome
 	o.Others = []p2p.Courier{d.usableOnly(d.meeting.Ready, d.meeting.Ask)}
 	d.options, d.transport = o, p2p.New(o)
 	return d
@@ -212,6 +215,18 @@ func (d *P2P) follow(space netmap.SpaceID, s netmap.Section, reg *transport.Regi
 	}
 }
 
+// mapApplied has the node listen at once for whom the map brought: a machine may ask within
+// seconds.
+func (d *P2P) mapApplied() {
+	if d == nil {
+		return
+	}
+	select {
+	case d.applied <- struct{}{}:
+	default:
+	}
+}
+
 // followOnly has the ways open only what s has, on a machine without a map.
 func (d *P2P) followOnly(space netmap.SpaceID, s netmap.Section) {
 	d.mu.Lock()
@@ -256,6 +271,14 @@ func (d *P2P) paths() *tunnel.Paths {
 		return &p.tunnel
 	}
 	return nil
+}
+
+// tunnelMayCome is whether the map has a path to peer through another node.
+func (d *P2P) tunnelMayCome(peer netip.Addr) bool {
+	p := d.plan()
+	return p != nil && slices.ContainsFunc(p.section.Peers, func(x netmap.Peer) bool {
+		return slices.Contains(x.Addresses, peer) && slices.ContainsFunc(x.Paths, func(h netmap.Path) bool { return h.FirstHop != x.ID })
+	})
 }
 
 func (d *P2P) meetingPlan() meeting.Plan {
@@ -344,6 +367,8 @@ func (d *P2P) listenWhileMissing(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case now = <-tick.C:
+		case <-d.applied:
+			now = time.Now()
 		}
 		var want place
 		if p := d.plan(); p != nil && len(p.outside.NostrRelays) > 0 {

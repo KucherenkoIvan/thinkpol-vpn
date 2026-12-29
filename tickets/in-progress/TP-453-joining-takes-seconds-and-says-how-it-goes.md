@@ -8,8 +8,8 @@ repo: thinkpol-vpn
 size: L
 depends_on: []
 refs: [docs/design/control-plane.md#a-device-joins-by-a-link, docs/design/overlay.md#when-the-spaces-servers-cant-be-reached]
-owner: ""
-branch: ""
+owner: "agent-joining"
+branch: "tp-453-joining-in-seconds"
 ---
 
 ## Goal
@@ -35,5 +35,22 @@ Somebody opens a join link to a home computer, reads six digits, is approved and
 ## Done when
 In the lab, joining at a home computer behind a router, with delay and loss: the three times above, before and after. With the map's port blocked the app says that the map doesn't come, and it goes on by itself once the port is open. A device approved without the tunnel starts in LAN mode.
 
+## Notes
+Measured by `TestJoiningAtAHomeComputerTakesSeconds`: a home computer behind a router without port mapping, 40 ms away, with the lab's loss.
+
+| | Aim | Before |
+|---|---|---|
+| Opened link to digits | 10 s | 19.9 s |
+| Approval to connected | 5 s | 58.4 s |
+| Published to applied | 5 s | 11.8 s |
+
+Where it went, before:
+
+- **15 s three times** (the question again after the approval, the first map, the node), and once before the digits: p2p waits that long for a tunnel through the space before it asks at the meeting place, also where there can't be one.
+- **2.7 s each time** for the meeting itself, of which 1.2 s at each end wait for a router that answers.
+- **Up to 5 s at each end** until a map that was handed in is found: only the poll of the map file looks. 5 s more at the home computer until it listens for a new place or node.
+- **5 to 14 s** until a link's next probe tells the new version, and 2 to 10 s drawn before the device asks for it.
+
 ## Log
 - 2026-12-29 created in backlog, from the first test with another person: two Windows PCs in two homes, a space without a server
+- 2026-12-29 backlog → in-progress — owner: agent-joining, branch: tp-453-joining-in-seconds
