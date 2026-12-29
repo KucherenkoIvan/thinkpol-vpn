@@ -25,9 +25,6 @@ type joinJSON struct {
 	MapKey       string `json:"map_private_key"`
 	WireGuardKey string `json:"wireguard_private_key"`
 	Kept         bool   `json:"kept"`
-
-	ConnectOnBoot     *bool `json:"connect_on_boot,omitempty"`
-	AllowLocalNetwork *bool `json:"allow_local_network,omitempty"`
 }
 
 func (f Folder) joinPath() string { return filepath.Join(f.Data, JoinFile) }
@@ -67,8 +64,7 @@ func (f Folder) readJoin(name string) (*domain.JoinRecord, error) {
 	if err := dec.Decode(&j); err != nil {
 		return nil, err
 	}
-	r := domain.JoinRecord{JoinRequest: domain.JoinRequest{Link: j.Link, Name: j.Name, LAN: j.LAN, Tunnel: j.Tunnel, KillSwitch: j.KillSwitch,
-		ConnectOnBoot: j.ConnectOnBoot, AllowLocalNetwork: j.AllowLocalNetwork}, Kept: j.Kept}
+	r := domain.JoinRecord{JoinRequest: domain.JoinRequest{Link: j.Link, Name: j.Name, LAN: j.LAN, Tunnel: j.Tunnel, KillSwitch: j.KillSwitch}, Kept: j.Kept}
 	var errMap, errWireGuard error
 	r.Map, errMap = netmap.ParseNodePrivateKey(j.MapKey)
 	r.WireGuard, errWireGuard = netmap.ParseWireGuardPrivateKey(j.WireGuardKey)
@@ -88,7 +84,7 @@ func (f Folder) SaveJoinRecord(r domain.JoinRecord) error {
 	if r.Link == "" {
 		node = r.Node.String()
 	}
-	data, err := json.Marshal(joinJSON{r.Link, node, r.Name, r.LAN, r.Tunnel, r.KillSwitch, hex.EncodeToString(r.Map[:]), hex.EncodeToString(r.WireGuard[:]), r.Kept, r.ConnectOnBoot, r.AllowLocalNetwork})
+	data, err := json.Marshal(joinJSON{r.Link, node, r.Name, r.LAN, r.Tunnel, r.KillSwitch, hex.EncodeToString(r.Map[:]), hex.EncodeToString(r.WireGuard[:]), r.Kept})
 	if err != nil {
 		return err
 	}

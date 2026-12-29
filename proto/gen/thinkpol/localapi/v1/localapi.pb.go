@@ -982,7 +982,7 @@ type JoinRequest struct {
 	// The kill switch, on once the machine has joined; ignored without tunnel.
 	KillSwitch bool `protobuf:"varint,5,opt,name=kill_switch,json=killSwitch,proto3" json:"kill_switch,omitempty"`
 	// What the member had chosen (Status.sources) before the machine left the link's space to
-	// join it anew: chosen again once it has joined, as Leave may forget it.
+	// join it anew: chosen again at once, as Leave may have forgotten it.
 	ConnectOnBoot     *bool `protobuf:"varint,6,opt,name=connect_on_boot,json=connectOnBoot,proto3,oneof" json:"connect_on_boot,omitempty"`
 	AllowLocalNetwork *bool `protobuf:"varint,7,opt,name=allow_local_network,json=allowLocalNetwork,proto3,oneof" json:"allow_local_network,omitempty"`
 	unknownFields     protoimpl.UnknownFields

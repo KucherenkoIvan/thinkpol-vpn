@@ -73,15 +73,21 @@ func (c *JoinCommands) FollowKillSwitch() error {
 
 // SetKillSwitch stores the choice for a machine in no space, and follows it.
 func (c *JoinCommands) SetKillSwitch(_ context.Context, on bool) error {
+	return c.choose(domain.Choices{KillSwitch: &on}, "kill_switch", on)
+}
+
+// choose is for what is the machine's in any space, and in none; said is what the log says of it.
+func (c *JoinCommands) choose(own domain.Choices, said ...any) error {
 	c.mu.Lock() // not for the report too: a status asks how the joining goes
 	err := error(domain.ErrNotRunning)
 	if !c.endsLocked() {
-		err = c.Settings.Choices.Change(domain.Choices{KillSwitch: &on})
+		err = c.Settings.Choices.Change(own)
 	}
 	c.mu.Unlock()
 	if err != nil {
 		return err
 	}
-	c.Log.Info("the device's choice set", "kill_switch", on)
+	c.Log.Info("the device's choice set", said...)
+	c.Report.Chose(own, c.Settings.Settings())
 	return c.FollowKillSwitch()
 }

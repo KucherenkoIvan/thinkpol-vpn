@@ -36,12 +36,10 @@ func TestAChoiceFallsBackToTheOwnersThenTheBuiltIn(t *testing.T) {
 		"the member's over the built-in": {owner, domain.Choices{}, owners},
 		"the member's over the owner's": {domain.Choices{ConnectOnBoot: new(false), Mode: new(domain.ModeTunnel), SplitTunnel: new(rules.SplitTunnelSpace), Exit: new(""), AddressRules: new([]netmap.Rule(nil)), Apps: new([]string(nil)),
 			KillSwitch: new(false), AllowLocalNetwork: new(false)}, owner, domain.Settings{Mode: domain.ModeTunnel}},
-		"one of each":          {domain.Choices{KillSwitch: new(false)}, owner, but(func(s *domain.Settings) { s.KillSwitch = false })},
-		"transports":           {domain.Choices{Transports: picked}, owner, but(func(s *domain.Settings) { s.Transports = picked })},
-		"a join to the tunnel": {domain.JoinRequest{LAN: true, Tunnel: true}.Choices(domain.Choices{}, true), owner, but(func(s *domain.Settings) { s.Mode, s.KillSwitch = domain.ModeTunnel, false })},
-		"a join, kill switch":  {domain.JoinRequest{Tunnel: true, KillSwitch: true}.Choices(domain.Choices{}, true), domain.Choices{}, domain.Settings{Mode: domain.ModeTunnel, KillSwitch: true}},
-		"a join anew": {domain.JoinRequest{LAN: true, ConnectOnBoot: new(true), AllowLocalNetwork: new(false)}.Choices(domain.Choices{}, true), domain.Choices{AllowLocalNetwork: new(true)},
-			domain.Settings{Mode: domain.ModeLAN, ConnectOnBoot: true}},
+		"one of each":           {domain.Choices{KillSwitch: new(false)}, owner, but(func(s *domain.Settings) { s.KillSwitch = false })},
+		"transports":            {domain.Choices{Transports: picked}, owner, but(func(s *domain.Settings) { s.Transports = picked })},
+		"a join to the tunnel":  {domain.JoinRequest{LAN: true, Tunnel: true}.Choices(domain.Choices{}, true), owner, but(func(s *domain.Settings) { s.Mode, s.KillSwitch = domain.ModeTunnel, false })},
+		"a join, kill switch":   {domain.JoinRequest{Tunnel: true, KillSwitch: true}.Choices(domain.Choices{}, true), domain.Choices{}, domain.Settings{Mode: domain.ModeTunnel, KillSwitch: true}},
 		"a join without tunnel": {domain.JoinRequest{LAN: true, KillSwitch: true}.Choices(domain.Choices{}, true), domain.Choices{}, domain.Settings{Mode: domain.ModeLAN}},
 	} {
 		got := domain.Settle(tc.member, tc.owner, domain.Choices{})

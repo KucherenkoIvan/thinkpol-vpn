@@ -68,6 +68,16 @@ func (c *JoinCommands) asked() error {
 // Join returns at once, on a node once it has ended; the work goes on, over restarts too,
 // until a final state or StopJoin.
 func (c *JoinCommands) Join(ctx context.Context, r domain.JoinRequest) (domain.JoinProgress, error) {
+	p, err := c.join(ctx, r)
+	if err == nil && c.Spaces.Member == nil && (r.ConnectOnBoot != nil || r.AllowLocalNetwork != nil) {
+		if err := c.choose(domain.Choices{ConnectOnBoot: r.ConnectOnBoot, AllowLocalNetwork: r.AllowLocalNetwork}, "from", "before it left"); err != nil {
+			c.Log.Warn("what the member had chosen for the machine isn't as before", "err", err)
+		}
+	}
+	return p, err
+}
+
+func (c *JoinCommands) join(ctx context.Context, r domain.JoinRequest) (domain.JoinProgress, error) {
 	fresh := domain.JoinKeys{Map: netmap.GenerateNodeKey(), WireGuard: netmap.GenerateWireGuardKey()}
 	c.mu.Lock()
 	defer c.mu.Unlock()

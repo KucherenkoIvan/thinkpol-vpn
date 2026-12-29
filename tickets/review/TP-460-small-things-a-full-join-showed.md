@@ -44,6 +44,7 @@ Seen when the first nine were tried on Windows:
 - On Windows the desktop app's window closed while the machine leaves: it doesn't join by itself then, and the link has to be opened again.
 - A thinkpol that stays away after the first Publish: the admin app says so after a minute, the time a map has to arrive, not at once.
 - Two spaces of one name: the `thinkpol leave NAME` that `thinkpol join` advises is refused, and says to use the id.
+- `thinkpol leave` and then `thinkpol join` in the terminal: leaving the last space forgets "Connect at start" and the local network, as it always did, and they are to be set again. Only the apps carry them over.
 
 ## Done when
 Each of the thirteen is right, the first on a real Windows. The admin app's own build puts a thinkpol on a server that says the version `go.mod` names.
@@ -52,4 +53,4 @@ Each of the thirteen is right, the first on a real Windows. The admin app's own 
 - 2026-12-30 created in backlog, from two rehearsals of a friend's join
 - 2026-12-30 backlog → in-progress — owner: agent-tp-460, branch: tp-460-small-things (also in thinkpol-tray, thinkpol-admin and thinkpol-android)
 - 2026-12-30 in-progress → review — one review by two reviewers, answered: a link refused for its transport is refused before the question to leave; the question says that a used link won't do; a link at rest counts as online
-- 2026-12-30 second round, points 10 to 13, from trying the first nine on Windows; still in review
+- 2026-12-30 second round, points 10 to 13, from trying the first nine on Windows; still in review. Reviewed by two: the choices are stored as soon as the link is taken, so a link that comes to nothing, or a restart while the machine waits, doesn't lose them

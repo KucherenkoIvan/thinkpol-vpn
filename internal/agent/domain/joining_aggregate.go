@@ -32,7 +32,8 @@ type JoinRequest struct {
 	// KillSwitch is ignored without Tunnel.
 	KillSwitch bool
 	// ConnectOnBoot and AllowLocalNetwork are what the member had chosen before the machine
-	// left the link's space to join it anew; nil: nothing.
+	// left the link's space to join it anew. They are chosen again at once and no part of a
+	// saved join record.
 	ConnectOnBoot, AllowLocalNetwork *bool
 }
 
@@ -48,11 +49,10 @@ func (r JoinRequest) Mode(tunnel bool) Mode {
 // kill switch that is on stays on, and one that was asked for is there for when the section
 // gives the tunnel later.
 func (r JoinRequest) Choices(before Choices, tunnel bool) Choices {
-	c := Choices{Mode: new(r.Mode(tunnel)), ConnectOnBoot: r.ConnectOnBoot, AllowLocalNetwork: r.AllowLocalNetwork}
-	if r.Tunnel {
-		c.KillSwitch = new(r.KillSwitch || before.KillSwitch != nil && *before.KillSwitch)
+	if !r.Tunnel {
+		return Choices{Mode: new(ModeLAN)}
 	}
-	return c
+	return Choices{Mode: new(r.Mode(tunnel)), KillSwitch: new(r.KillSwitch || before.KillSwitch != nil && *before.KillSwitch)}
 }
 
 // JoinKeys are what a machine makes to join by.

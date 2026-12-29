@@ -56,12 +56,22 @@ func TestAMachineLeavesAndJoinsAnotherSpace(t *testing.T) {
 		if err := m.n.StopJoin(); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := m.n.Join(context.Background(), domain.JoinRequest{Link: other.text(), Name: "laptop", LAN: true, ConnectOnBoot: new(true)}); err != nil {
+		if _, err := m.n.Join(context.Background(), domain.JoinRequest{Link: other.text(), Name: "laptop", LAN: true, ConnectOnBoot: new(true), AllowLocalNetwork: new(true)}); err != nil {
+			t.Fatal(err)
+		}
+		if st := m.n.Status(); !st.ConnectOnBoot || !st.KillSwitch.AllowLocalNetwork {
+			t.Errorf("what was chosen before isn't while it joins: %+v", st)
+		}
+		// The first link may come to nothing.
+		if err := m.n.StopJoin(); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := m.n.Join(context.Background(), domain.JoinRequest{Link: other.text(), Name: "laptop", LAN: true}); err != nil {
 			t.Fatal(err)
 		}
 		m.reaches(domain.JoinWaiting)
 		other.publish(other.request())
-		if got := m.joined(other).Settings(); got.Mode != domain.ModeLAN || got.KillSwitch || got.AllowLocalNetwork || !got.ConnectOnBoot {
+		if got := m.joined(other).Settings(); got.Mode != domain.ModeLAN || got.KillSwitch || !got.AllowLocalNetwork || !got.ConnectOnBoot {
 			t.Errorf("in the second space: %+v", got)
 		}
 	})
