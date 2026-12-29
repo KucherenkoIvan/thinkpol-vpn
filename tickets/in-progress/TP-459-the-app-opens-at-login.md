@@ -8,8 +8,8 @@ repo: thinkpol-vpn
 size: S
 depends_on: [TP-455, TP-443]
 refs: [docs/design/desktop-client.md#the-desktop-app]
-owner: ""
-branch: ""
+owner: agent-tp-459
+branch: tp-459-opens-at-login
 ---
 
 ## Goal
@@ -30,3 +30,4 @@ On each of the three systems: with the switch on, signing in shows the eye and n
 
 ## Log
 - 2026-12-29 created in backlog, at the owner's yes
+- 2026-12-29 backlog → in-progress — owner: agent-tp-459, branch: tp-459-opens-at-login (thinkpol-vpn and thinkpol-tray)
