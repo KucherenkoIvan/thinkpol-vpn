@@ -33,6 +33,9 @@ type ResolverConfig struct {
 	// RouteAddr decides where the reverse name (PTR) of an address outside
 	// the overlay is resolved: where the address's packets go. Nil: direct.
 	RouteAddr func(netip.Addr) NameRoute
+	// SitesChanged: a rule by name is another one than at the last Update. The route table
+	// has the new ones already, unless it failed.
+	SitesChanged bool
 }
 
 type NameRouteKind uint8
@@ -55,9 +58,16 @@ type NameRoute struct {
 }
 
 func (e *Engine) updateDNS() {
-	if e.cfg.DNS != nil {
-		e.cfg.DNS.Update(e.dnsConfig())
+	if e.cfg.DNS == nil {
+		return
 	}
+	c := e.dnsConfig()
+	if e.nameRules != nil {
+		now := e.nameRules.Rules()
+		c.SitesChanged = !slices.Equal(now, e.toldNames)
+		e.toldNames = now
+	}
+	e.cfg.DNS.Update(c)
 }
 
 // dnsConfig follows docs/design/routing.md "DNS is routing". A node knows

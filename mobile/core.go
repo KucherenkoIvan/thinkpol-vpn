@@ -44,6 +44,8 @@ type Holder interface {
 	// Covers is whether the VPN is for the app that has this socket (addresses of 4 or 16
 	// bytes). Only asked while the VPN is for some apps.
 	Covers(protocol int, from []byte, fromPort int, to []byte, toPort int) bool
+	// SitesChanged says that sites go another way from now on (android.Holder).
+	SitesChanged()
 }
 
 // Core is this process's node, or its joining.
@@ -240,6 +242,8 @@ func (h vpns) TakeDown() error {
 func (h vpns) Covers(protocol byte, from, to netip.AddrPort) bool {
 	return h.c.holder.Covers(int(protocol), from.Addr().AsSlice(), int(from.Port()), to.Addr().AsSlice(), int(to.Port()))
 }
+
+func (h vpns) SitesChanged() { h.c.holder.SitesChanged() }
 
 const notHere = "an app can't read this on Android"
 

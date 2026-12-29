@@ -193,10 +193,18 @@ type dnsResolver struct {
 	at     netip.Addr // Stack.Resolver
 	listen netip.Addr
 	mode   domain.Mode
+	// sitesChanged is Stack.SitesChanged.
+	sitesChanged func()
 }
 
-func (r dnsResolver) Update(c dataplane.ResolverConfig) { r.s.Update(r.config(c)) }
-func (r dnsResolver) Unanswered() bool                  { return r.s.Unanswered() }
+func (r dnsResolver) Update(c dataplane.ResolverConfig) {
+	r.s.Update(r.config(c))
+	if c.SitesChanged && r.mode != domain.ModeLAN && r.sitesChanged != nil {
+		r.sitesChanged()
+	}
+}
+
+func (r dnsResolver) Unanswered() bool { return r.s.Unanswered() }
 
 func (r dnsResolver) config(c dataplane.ResolverConfig) dns.Config {
 	if r.mode == domain.ModeLAN {

@@ -97,6 +97,8 @@ type fakeHolder struct {
 	tuns []*fakeTUN
 	down int
 	err  error
+	// sitesChanged is how often it was told.
+	sitesChanged int
 	// asked is told the flows it is asked about; covered are the VPN's, by the phone's port.
 	asked   func(from, to netip.AddrPort)
 	covered map[uint16]bool
@@ -116,6 +118,7 @@ func (h *fakeHolder) SetUp(v VPN) (wgtun.Device, error) {
 }
 
 func (h *fakeHolder) TakeDown() error { h.down++; return nil }
+func (h *fakeHolder) SitesChanged()   { h.sitesChanged++ }
 
 func newPhone(t *testing.T) (*Phone, *fakeHolder) {
 	t.Helper()

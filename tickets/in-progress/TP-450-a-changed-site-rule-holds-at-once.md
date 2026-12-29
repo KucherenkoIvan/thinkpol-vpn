@@ -8,8 +8,8 @@ repo: thinkpol-vpn
 size: M
 depends_on: [TP-440]
 refs: [docs/design/routing.md#dns]
-owner: ""
-branch: ""
+owner: agent-site-rule
+branch: tp-450-site-rule-at-once
 ---
 
 ## Goal
@@ -28,3 +28,4 @@ A computer does as well, or the ticket says how long it takes there and why.
 
 ## Log
 - 2026-12-29 created in backlog, from the owner's report
+- 2026-12-29 backlog → in-progress — seen in Chrome on the emulator, and the cause is known

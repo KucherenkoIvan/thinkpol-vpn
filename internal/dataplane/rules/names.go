@@ -21,6 +21,7 @@ import (
 type Names struct {
 	exact, suffix map[string]nameRule
 	rest          nameRule
+	rules         []netmap.Rule
 }
 
 type nameRule struct {
@@ -56,6 +57,7 @@ func CompileNames(entries []Entry, o Options) *Names {
 			continue
 		}
 		rule := nameRule{index: i, action: action}
+		before := len(n.exact) + len(n.suffix)
 		switch r.Match.Kind {
 		case netmap.MatchDefault:
 			if n.rest.index == math.MaxInt {
@@ -70,9 +72,15 @@ func CompileNames(entries []Entry, o Options) *Names {
 				n.suffix[r.Match.Value] = rule
 			}
 		}
+		if len(n.exact)+len(n.suffix) > before && n.rest.index == math.MaxInt {
+			n.rules = append(n.rules, netmap.Rule{Match: r.Match, Action: action})
+		}
 	}
 	return n
 }
+
+// Rules are the rules by name that can decide one, in their order. The default rule isn't one.
+func (n *Names) Rules() []netmap.Rule { return n.rules }
 
 // Lookup takes the name lowercase and without the trailing dot. byName is false where
 // only the default rule matches.
