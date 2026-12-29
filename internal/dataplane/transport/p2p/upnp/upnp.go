@@ -21,13 +21,17 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/redact"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/p2p"
 )
 
 const (
 	searchFor = 1200 * time.Millisecond // a router may take the second MX gives it
+	askTimes  = 3                       // in a search: a question or its answer may get lost
 	openFor   = 2 * time.Second         // the search and the requests: both ends' fit in one Dial
-	missFor   = 10 * time.Minute        // then a router that didn't answer is looked for again
+	// missFor is less than p2p leaves between two attempts at a peer: each looks for a router
+	// that didn't answer, which may have been starting.
+	missFor   = 30 * time.Second
 	deleteFor = 3 * time.Second
 	lease     = time.Hour
 
@@ -119,7 +123,7 @@ func (r *router) find(ctx context.Context, n p2p.Network) *gateway {
 		return nil
 	}
 	if err != nil {
-		r.log.Debug("no router to ask for a port", "err", err)
+		r.log.Info("no router to ask for a port", "err", redact.Error(err))
 	}
 	r.of, r.found, r.missed = n, g, time.Now()
 	return g
@@ -132,14 +136,25 @@ func (r *router) search(ctx context.Context, at netip.Addr) (*gateway, error) {
 	}
 	defer func() { _ = c.Close() }()
 	defer context.AfterFunc(ctx, func() { _ = c.Close() })()
-	for _, to := range r.ssdp {
-		if !to.Addr().IsValid() {
-			to = netip.AddrPortFrom(at, to.Port())
+	for range askTimes {
+		for _, to := range r.ssdp {
+			if !to.Addr().IsValid() {
+				to = netip.AddrPortFrom(at, to.Port())
+			}
+			_, _ = c.WriteToUDPAddrPort([]byte("M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 1\r\n"+
+				"ST: urn:schemas-upnp-org:device:InternetGatewayDevice:1\r\n\r\n"), to)
 		}
-		_, _ = c.WriteToUDPAddrPort([]byte("M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 1\r\n"+
-			"ST: urn:schemas-upnp-org:device:InternetGatewayDevice:1\r\n\r\n"), to)
+		_ = c.SetReadDeadline(time.Now().Add(searchFor / askTimes))
+		var location *url.URL
+		if location, err = readLocation(c, at); err == nil {
+			return r.describe(ctx, location, at)
+		}
 	}
-	_ = c.SetReadDeadline(time.Now().Add(searchFor))
+	return nil, err
+}
+
+// readLocation returns where the gateway says its description is.
+func readLocation(c *net.UDPConn, at netip.Addr) (*url.URL, error) {
 	buf := make([]byte, 2048)
 	for {
 		n, from, err := c.ReadFromUDPAddrPort(buf)
@@ -155,7 +170,7 @@ func (r *router) search(ctx context.Context, at netip.Addr) (*gateway, error) {
 		}
 		_ = resp.Body.Close()
 		if location, err := atGateway(nil, resp.Header.Get("Location"), at); err == nil {
-			return r.describe(ctx, location, at)
+			return location, nil
 		}
 	}
 }

@@ -30,6 +30,7 @@ type fakeRouter struct {
 	onlyPermanent bool
 	conflict      bool
 	silent        bool
+	lost          int // of the first searches
 }
 
 type soap struct {
@@ -61,6 +62,10 @@ func (f *fakeRouter) serveSSDP() {
 			return
 		}
 		f.searches <- struct{}{}
+		if f.lost > 0 {
+			f.lost--
+			continue
+		}
 		if f.silent || !strings.HasPrefix(string(buf[:n]), "M-SEARCH * HTTP/1.1\r\n") {
 			continue
 		}
@@ -219,18 +224,31 @@ func TestARouterNotBelieved(t *testing.T) {
 			change(f, &n)
 			r, s := f.asker(t)
 			r.client.Transport = onlyLoopback{t, r.client.Transport}
+			searches := 0
 			for range 2 {
 				if got := r.Open(context.Background(), s.ctx, n, s.port()); got.IsValid() {
 					t.Fatalf("got %v", got)
+				}
+				if searches == 0 {
+					searches = len(f.searches)
 				}
 			}
 			if len(f.requests) != 0 {
 				t.Error("asked for a port")
 			}
-			if len(f.searches) != 1 {
-				t.Errorf("%d searches on one network", len(f.searches))
+			if len(f.searches) != searches {
+				t.Errorf("%d searches, then %d in all", searches, len(f.searches))
 			}
 		})
+	}
+}
+
+func TestALostSearchIsRepeated(t *testing.T) {
+	f := newFakeRouter(t)
+	f.lost = askTimes - 1
+	r, s := f.asker(t)
+	if got := r.Open(context.Background(), s.ctx, loopbackNetwork, s.port()); !got.IsValid() {
+		t.Error("no port")
 	}
 }
 
@@ -315,11 +333,11 @@ func TestAMissedRouterIsLookedForAgainLater(t *testing.T) {
 			searches++
 			return nil, net.ErrClosed
 		}}
-		for _, want := range []int{1, 1, 2} {
-			if r.find(context.Background(), loopbackNetwork) != nil || searches != want {
-				t.Fatalf("%d searches, want %d", searches, want)
+		for want, after := range []time.Duration{0, 0, time.Minute} { // p2p's next attempt
+			bubble.Pass(after)
+			if r.find(context.Background(), loopbackNetwork) != nil || searches != max(want, 1) {
+				t.Fatalf("%d searches, want %d", searches, max(want, 1))
 			}
-			bubble.Pass(missFor/2 + time.Second)
 		}
 	})
 }

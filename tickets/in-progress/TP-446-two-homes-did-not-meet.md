@@ -19,6 +19,12 @@ Two members at home, in a space without a server, reach each other within a minu
 - In the first full lab on a Mac, 2026-12-29, `TestAMachineJoinsAtAHomeComputer/the_admin's_own` failed before anyone joined: device-a didn't reach device-c in 4 minutes. Usually it takes about 16 s, and it had never failed in the kept labs of the Linux machine.
 - The lab's meeting place heard one address only, about eight times in those 4 minutes. So one of the two never asked, or its packets never got there.
 - The second full lab on that Mac passed it.
+- Neither was silent: device-a and device-c have one provider, so the meeting place sees one address in a good run too. The visits of the failed run are those of three whole attempts, each asked and answered.
+- Between these two homes only the port that device-c's router opens is a way. One question to that router was sent, and when no answer came in 1.2 s the router was left alone for 10 minutes: no attempt in that time could work. With the question dropped in the lab the same visits come in the same order, and the homes never meet. What kept the answer away in the failed run, a lost packet or a busy machine, its output doesn't say.
+- The lab's Nostr relay also cut every listening connection at its first ping, after about 45 s, by a write deadline it had left behind. A question that came while the listening node was on its way back was lost.
+
+## Won't handle
+- A router that answers none of the three questions of an attempt: the next attempt, a minute later, asks again, so the homes meet after about a minute and a half.
 
 ## Done when
 It is known which of the two was silent and why. If thinkpol was wrong, a test forces it and the fix is in; if the lab was, the lab is put right.

@@ -283,7 +283,7 @@ func (l *listener) punch(in *inbound, from transport.Identity, to []netip.AddrPo
 	}()
 	link, _, err := in.udp.Accept(ctx)
 	if err != nil {
-		l.t.o.Log.Debug("no p2p link opened", "peer", from, "err", err)
+		l.t.o.Log.Info("no p2p link opened", "from", from, "err", err)
 		_ = in.udp.Close()
 		return
 	}

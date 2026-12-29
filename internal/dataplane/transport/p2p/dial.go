@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/redact"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/udp"
 	"github.com/KucherenkoIvan/thinkpol-vpn/linksettings"
@@ -71,6 +72,7 @@ func (t *Transport) Dial(ctx context.Context, endpoint string, cfg transport.Dia
 			}
 		default:
 			t.failures.add(at, n, maxWait, false)
+			t.o.Log.Info("no p2p link opened", "to", peer, "err", redact.Error(err))
 		}
 	}
 	return nil, err

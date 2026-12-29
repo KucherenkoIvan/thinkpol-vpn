@@ -66,8 +66,8 @@
 // hour at a time, or without an end where it takes only that. The port is closed
 // just after the socket, if the process and the network are still there
 // (RESIDUAL-RISKS.md RR103). Only what is at the gateway's address is believed, and
-// redirects aren't followed. A router that didn't answer is left alone for ten
-// minutes, or until the network changes.
+// redirects aren't followed. A router that didn't answer is asked again at the next
+// attempt, half a minute later at the earliest.
 //
 // # Bounds
 //
