@@ -22,6 +22,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/blobs"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/firewall"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/ipstack"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/netcfg"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 )
@@ -69,9 +70,11 @@ type Network struct {
 // errNoNetwork is also what the node hears until the holder has told the first.
 var errNoNetwork = errors.New("the phone has no network")
 
+var errNoAddress = errors.New("the node has no address to ask from")
+
 type Phone struct {
 	holder Holder
-	stack  *ipStack
+	stack  *ipstack.Stack
 	sites  *dns.Sites
 
 	mu      sync.Mutex
@@ -86,7 +89,7 @@ type Phone struct {
 func New(h Holder) (*Phone, error) {
 	p := &Phone{holder: h, sites: &dns.Sites{}}
 	var err error
-	p.stack, err = newStack(p.send)
+	p.stack, err = ipstack.New(MTU, p.send)
 	return p, err
 }
 
@@ -103,7 +106,7 @@ func (p *Phone) SetNetwork(n Network) {
 // Moved ends what goes direct by the network before.
 func (p *Phone) Moved() {
 	if d := p.vpnNow(); d != nil {
-		d.direct.endAll()
+		d.direct.EndAll()
 	}
 }
 
@@ -128,7 +131,7 @@ func (p *Phone) Namespace() host.Namespace {
 	return host.Namespace{
 		NewConfigurator: func(netcfg.Owner) (netcfg.Configurator, error) { return configurator{p: p}, nil },
 		NewTUN: func(string, int) (wgtun.Device, error) {
-			t := newTUN(p.stack.take, p.own)
+			t := newTUN(p.stack.Take, p.own)
 			p.mu.Lock()
 			defer p.mu.Unlock()
 			p.tun = t
@@ -164,7 +167,7 @@ func (p *Phone) Device() host.Device {
 		NewKillSwitch: func() host.Firewall { return nil }, // Android has one of its own
 		PassUsers:     func([]uint32, *firewall.Confined) error { return nil },
 		Stack: &host.Stack{
-			Net:      dns.Net{ListenPacket: p.stack.listenPacket, Listen: p.stack.listen, Dial: p.dial},
+			Net:      dns.Net{ListenPacket: p.stack.ListenPacket, Listen: p.stack.Listen, Dial: p.dial},
 			Sites:    p.sites,
 			Resolver: Resolver,
 			Search: func(zones []string) {
@@ -177,8 +180,8 @@ func (p *Phone) Device() host.Device {
 }
 
 func (p *Phone) BlobNet() blobs.Net {
-	return blobs.Net{Listen: p.stack.listen, Dial: func(ctx context.Context, local netip.Addr, remote netip.AddrPort) (net.Conn, error) {
-		return p.stack.dial(ctx, "tcp", local, remote)
+	return blobs.Net{Listen: p.stack.Listen, Dial: func(ctx context.Context, local netip.Addr, remote netip.AddrPort) (net.Conn, error) {
+		return p.stack.Dial(ctx, "tcp", local, remote)
 	}}
 }
 
@@ -204,7 +207,7 @@ func (p *Phone) dial(ctx context.Context, network, address string) (net.Conn, er
 	p.mu.Unlock()
 	for _, a := range own {
 		if a.Addr().Is4() == to.Addr().Is4() {
-			return p.stack.dial(ctx, network, a.Addr(), to)
+			return p.stack.Dial(ctx, network, a.Addr(), to)
 		}
 	}
 	return nil, errNoAddress

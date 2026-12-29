@@ -97,7 +97,7 @@ func TestEgressErrorIsACode(t *testing.T) {
 		{egress.ErrUnsupported, EgressUnsupported},
 		{errors.New("netlink: a socket said no"), EgressUplinkUnknown},
 	} {
-		if got := egressError(tc.err); got != tc.want {
+		if got := EgressErrorOf(tc.err); got != tc.want {
 			t.Errorf("%v: %q, want %q", tc.err, got, tc.want)
 		}
 	}

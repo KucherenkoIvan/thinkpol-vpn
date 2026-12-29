@@ -118,16 +118,14 @@ func TestAllowInConfigChangesNothingElse(t *testing.T) {
 		}
 	}
 	member := located(withConfig(t, trusteddirtest.TempDir(t), `{"mode": "lan", "transports": {"udp": {}}}`))
-	if got, err := AllowInConfig(member.ConfigPath, "ingress,relay"); err != nil || got != "ingress,relay" {
-		t.Errorf("a member's node: %q, %v", got, err)
-	}
-	if now, err := readOwnerSettings(member); err != nil || !now.Allowed.Ingress || !now.Allowed.Relay {
-		t.Errorf("a member's node after it: %+v, %v", now, err)
-	}
-	if got, err := AllowInConfig(member.ConfigPath, ""); err != nil || got != "lan" {
-		t.Errorf("a member's node: %q, %v", got, err)
-	}
-	if _, err := AllowInConfig(member.ConfigPath, "egress"); err == nil {
-		t.Error("a member's node was allowed egress")
+	for _, tc := range []struct{ list, want string }{
+		{"", "lan"}, {"ingress,egress", "lan,egress,ingress"}, {"", "lan,egress,ingress"}, {"none", "lan"},
+	} {
+		if got, err := AllowInConfig(member.ConfigPath, tc.list); err != nil || got != tc.want {
+			t.Errorf("a member's node, allow %q: %q, %v, want %q", tc.list, got, err, tc.want)
+		}
+		if now, err := readOwnerSettings(member); err != nil || now.Allowed.Egress != strings.Contains(tc.want, "egress") {
+			t.Errorf("a member's node after %q: %+v, %v", tc.list, now, err)
+		}
 	}
 }

@@ -6,9 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/vishvananda/netlink"
 	"github.com/vishvananda/netns"
@@ -142,4 +145,14 @@ func routeType(t int) string {
 		return "prohibit"
 	}
 	return strconv.Itoa(t)
+}
+
+// StrictReversePath is whether the kernel drops what comes in by an interface that it wouldn't
+// send the answer by. It takes the greater of the two settings.
+func StrictReversePath(proc, name string) bool {
+	filter := func(of string) string {
+		b, _ := os.ReadFile(filepath.Join(proc, "sys/net/ipv4/conf", of, "rp_filter"))
+		return strings.TrimSpace(string(b))
+	}
+	return max(filter("all"), filter(name)) == "1"
 }

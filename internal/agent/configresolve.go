@@ -202,10 +202,7 @@ func (r resolvedConfig) applyTo(cfg *Config) error {
 	cfg.Allowed = domain.Allowed{Transports: slices.Sorted(maps.Keys(r.options)), Ingress: r.Ingress != nil, Relay: r.Relay != nil, Egress: r.Egress != nil}
 	var upstreams, allowed []string
 	if e := r.Egress; e != nil {
-		allowed, cfg.EgressInterface = e.PrivatePrefixes, e.Interface
-		if cfg.ClosedOff() {
-			upstreams = e.DNSUpstream
-		}
+		upstreams, allowed, cfg.EgressInterface = e.DNSUpstream, e.PrivatePrefixes, e.Interface
 	}
 	var err error
 	if cfg.DNSUpstreams, err = parseAll(upstreams, parseUpstream); err != nil {

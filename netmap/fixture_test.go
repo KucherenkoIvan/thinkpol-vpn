@@ -180,7 +180,7 @@ func newFixture(t testing.TB, servers, devices int) *fixture {
 	if exit >= 0 {
 		for d := servers; d < n; d++ {
 			p := peer(d, viaEntries())
-			p.Follow = true
+			p.Follow, p.ExitOnly = true, d%2 == 0
 			sections[exit].Peers = append(sections[exit].Peers, p)
 		}
 	}

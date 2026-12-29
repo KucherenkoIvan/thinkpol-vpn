@@ -250,7 +250,7 @@ type link struct {
 	leaving   atomic.Bool // suspended, or older than it looks: it takes no more traffic
 	done      chan struct{}
 	closeOnce sync.Once
-	upCh      chan struct{} // closed when the link comes up
+	upCh      chan struct{} // closed once the link is up and the neighbor's state says so
 	noted     bool          // why it closes, in nb.failure; under nb.mu
 
 	// Node times in nanoseconds; zero is never.

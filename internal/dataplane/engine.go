@@ -13,6 +13,7 @@ import (
 
 	"golang.zx2c4.com/wireguard/tun"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/blobs"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/router"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/rules"
@@ -68,6 +69,10 @@ type EngineConfig struct {
 	// reference Blobs doesn't have yet: rules keep using the previous list until
 	// its successor is verified. Called with the engine locked, like Blobs.
 	StandIn func(kind netmap.BlobKind, name string) (netmap.BlobRef, []byte, bool)
+	// Listens is whether thinkpol has its port (blobs.Port) at one of the node's overlay
+	// addresses. Asked for each packet from a peer that only comes for the node's exit. Nil:
+	// it never has.
+	Listens func(netip.Addr) bool
 	// Rules is the member's own choice, until SetRules replaces it.
 	Rules rules.Local
 	// SuspendIdleLinks is OwnSettings'.
@@ -77,6 +82,10 @@ type EngineConfig struct {
 	// space's exit when its section allows egress: packets for outside the overlay go
 	// to the TUN. And nobody works on the machine, so it needs no resolver of its own.
 	ClosedOff bool
+	// Outlet makes the node its space's exit, when its section allows egress, where it
+	// isn't closed off. It is called with the engine locked: it must not call back into the
+	// engine. Nil: such a node never is.
+	Outlet Outlet
 	// EgressInterface: an endpoint with ByEgressInterface leaves by an interface of its
 	// own here. Without it such an endpoint is skipped.
 	EgressInterface bool
@@ -142,7 +151,7 @@ type Engine struct {
 	ipv6Off  error
 	local    []netip.Addr
 	networks []netip.Prefix
-	exit     bool // the section allows egress and cfg.ClosedOff is set
+	exit     bool // the section allows egress, and the node has a way to be an exit
 	skipped  []Skip
 	lastErr  Step
 	// tracing is nil between Applies.
@@ -177,6 +186,8 @@ type Engine struct {
 	spaceName string
 	ownName   string
 	peerNames map[netmap.NodeID]string
+	// exitOnly are the addresses of the section's peers marked so (netmap.Peer.ExitOnly).
+	exitOnly []netip.Addr
 }
 
 // NewEngine's engine carries nothing until the first Apply. On error the
@@ -334,6 +345,7 @@ func (e *Engine) applyLocked(ctx context.Context, s netmap.Section) error {
 	tr := e.tracing.done(e.lastErr)
 	e.tracing, e.lastApply = nil, &tr
 	e.updateDNS()
+	e.updateOutlet()
 	return err
 }
 
@@ -361,8 +373,21 @@ func (e *Engine) apply(ctx context.Context, s netmap.Section, mtu int) (Step, er
 	}
 	e.egress, e.spaceName, e.ownName = s.Node.Egress, s.SpaceName, s.Node.Name
 	e.peerNames = make(map[netmap.NodeID]string, len(s.Peers))
+	var exitOnly []netip.Addr
 	for _, p := range s.Peers {
 		e.peerNames[p.ID] = p.Name
+		if p.ExitOnly {
+			exitOnly = append(exitOnly, p.Addresses...)
+		}
+	}
+	if !slices.Equal(e.exitOnly, exitOnly) {
+		before := e.exitOnly
+		e.exitOnly = exitOnly
+		if err := e.setTable(); err != nil { // now, for a later step may fail
+			e.exitOnly = before // the next apply tries again
+			e.tracing.mark(StepRouter, err)
+			return StepRouter, err
+		}
 	}
 	pc, in, oc, ocErr := e.configsOf(s, mtu)
 	e.links = in.Links
@@ -446,7 +471,7 @@ func (e *Engine) carry(ctx context.Context, node netmap.NodeSettings, oc Overlay
 		e.ifc = &ifc
 	}
 	e.mtu, e.ipv6Off, e.local, e.networks = oc.MTU, oc.IPv6Off, oc.Local, oc.Networks
-	e.exit = e.cfg.ClosedOff && node.Egress
+	e.exit = node.Egress && (e.cfg.ClosedOff || e.cfg.Outlet != nil)
 	err = e.devices.add(want, e.paths, oc.MTU)
 	e.tracing.mark(StepDevices, err)
 	if err != nil {
@@ -467,7 +492,8 @@ const reflectLocal = runtime.GOOS == "darwin"
 func (e *Engine) table() router.Table {
 	// A node that isn't closed off never forwards the OS's traffic: only its own
 	// addresses may speak through it.
-	t := router.Table{Overlay: e.networks, Local: e.local, ReflectLocal: reflectLocal, LocalSourcesOnly: !e.cfg.ClosedOff}
+	t := router.Table{Overlay: e.networks, Local: e.local, ReflectLocal: reflectLocal, LocalSourcesOnly: !e.cfg.ClosedOff,
+		ExitOnly: e.exitOnly, NodePort: blobs.Port, Listens: e.cfg.Listens}
 	egresses := make(map[string]*router.Egress, e.devices.len())
 	for name, d := range e.devices.all() {
 		egresses[name] = d.egress
@@ -482,6 +508,10 @@ func (e *Engine) table() router.Table {
 	}
 	if e.sites != nil {
 		t.Way = e.siteWay(egresses)
+	}
+	if e.exit && !e.cfg.ClosedOff {
+		t.Outlet = e.cfg.Outlet.Send
+		return t
 	}
 	// The space's nodes are the overlay device's peers;
 	// a chain's exit device carries replies from its exit, never
@@ -702,6 +732,9 @@ func (e *Engine) Close() error {
 	devices := e.devices.take()
 	e.mu.Unlock()
 
+	if e.cfg.Outlet != nil {
+		e.cfg.Outlet.Update(OutletConfig{})
+	}
 	var errs []error
 	// Routing goes back to the OS first: nothing goes on into a TUN
 	// that is closing.

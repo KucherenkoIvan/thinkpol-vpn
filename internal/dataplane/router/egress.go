@@ -7,6 +7,8 @@ import (
 	"sync/atomic"
 
 	"golang.zx2c4.com/wireguard/tun"
+
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/packet"
 )
 
 const egressBatch = 32
@@ -37,7 +39,7 @@ type EgressStatus struct {
 	Queued    int
 	Routed    uint64
 	Delivered uint64 // a failed write counts none
-	Forwarded uint64 // of Delivered, for the internet
+	Forwarded uint64 // for the internet: of Delivered, or the outlet's
 	NotLocal  uint64 // neither the node's own address nor, forwarding, the internet's
 	QueueFull uint64
 	TooLarge  uint64 // dropped: longer than the device's buffer
@@ -128,6 +130,18 @@ func (e *Egress) enqueue(p []byte) {
 	}
 }
 
+// wait enqueues once there is room.
+func (e *Egress) wait(p []byte) {
+	b := e.pool.Get().(*[]byte)
+	*b = append((*b)[:0], p...)
+	select {
+	case e.queue <- b:
+		e.routed.Add(1)
+		e.r.c.routed.Add(1)
+	case <-e.closed:
+	}
+}
+
 func (e *Egress) Read(bufs [][]byte, sizes []int, offset int) (int, error) {
 	var first *[]byte
 	select {
@@ -163,9 +177,12 @@ func (e *Egress) Write(bufs [][]byte, offset int) (int, error) {
 	}
 	c := e.r.table.Load()
 	out := bufs
-	for i, b := range bufs {
-		if dst, ok := destination(b[offset:]); !ok || !c.delivers(e, dst) {
-			out = e.keepDelivered(bufs[:i], bufs[i:], offset, c)
+	if c.outlet != nil {
+		out = e.letOut(bufs, offset, c)
+	}
+	for i, b := range out {
+		if !c.delivers(e, b[offset:]) {
+			out = e.keepDelivered(out[:i], out[i:], offset, c)
 			break
 		}
 	}
@@ -177,7 +194,7 @@ func (e *Egress) Write(bufs [][]byte, offset int) (int, error) {
 	var fwd uint64
 	if c.forward[e] {
 		for _, b := range out {
-			if dst, ok := destination(b[offset:]); ok && !c.local[dst] {
+			if _, dst, ok := packet.Addresses(b[offset:]); ok && !c.local[dst] {
 				fwd++
 			}
 		}
@@ -195,11 +212,29 @@ func (e *Egress) Write(bufs [][]byte, offset int) (int, error) {
 	return len(bufs), nil
 }
 
+// letOut returns what isn't the outlet's.
+func (e *Egress) letOut(bufs [][]byte, offset int, c *compiled) (rest [][]byte) {
+	var out [][]byte
+	for _, b := range bufs {
+		if c.leaves(e, b[offset:]) {
+			out = append(out, b)
+		} else {
+			rest = append(rest, b)
+		}
+	}
+	if len(out) > 0 {
+		c.outlet(out, offset)
+		e.forwarded.Add(uint64(len(out)))
+		e.r.c.forwarded.Add(uint64(len(out)))
+	}
+	return rest
+}
+
 func (e *Egress) keepDelivered(kept, rest [][]byte, offset int, c *compiled) [][]byte {
 	out := make([][]byte, len(kept), len(kept)+len(rest))
 	copy(out, kept)
 	for _, b := range rest {
-		if dst, ok := destination(b[offset:]); ok && c.delivers(e, dst) {
+		if c.delivers(e, b[offset:]) {
 			out = append(out, b)
 			continue
 		}

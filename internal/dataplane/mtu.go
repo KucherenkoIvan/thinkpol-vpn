@@ -108,6 +108,7 @@ func (e *Engine) followLinks() {
 func (e *Engine) reapplyLocked(mtu int) (Step, error) {
 	step, err := e.apply(e.ctx, *e.section, mtu)
 	e.updateDNS()
+	e.updateOutlet()
 	return step, err
 }
 
