@@ -61,9 +61,9 @@ var quietTime = regexp.MustCompile(`(?m)^\tkeptAwake = (.+)$`)
 
 // quietTimeOverlay writes into dir a go build -overlay that divides quietTime
 // by scale, and returns its path. The scaled time has to stay over the 16 s of a
-// machine at rest (path's keptResting), which runs in real time.
+// machine at rest (decide.KeptResting), which runs in real time.
 func quietTimeOverlay(root, dir string, scale int) (string, error) {
-	orig := filepath.Join(root, "internal", "dataplane", "path", "suspend.go")
+	orig := filepath.Join(root, "internal", "dataplane", "path", "decide", "suspend.go")
 	src, err := os.ReadFile(orig)
 	if err != nil {
 		return "", err

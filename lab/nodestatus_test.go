@@ -177,9 +177,8 @@ type nodeStatus struct {
 }
 
 type neighborStatus struct {
-	NodeID    string `json:"node_id"`
-	Up        bool   `json:"up"`
-	Suspended bool   `json:"suspended"`
+	NodeID string `json:"node_id"`
+	State  string `json:"state"`
 	// UpSince is zero while down (`null`).
 	UpSince time.Time `json:"up_since"`
 	// Redials of a degraded link (a uint64, which protojson writes as a string).
@@ -480,7 +479,7 @@ func dataPlaneUp(st nodeStatus) error {
 
 // linkUp: a device has a neighbor whose link is up.
 func linkUp(st nodeStatus) error {
-	if st.DataPlane != nil && slices.ContainsFunc(st.DataPlane.Neighbors, func(n neighborStatus) bool { return n.Up }) {
+	if st.DataPlane != nil && slices.ContainsFunc(st.DataPlane.Neighbors, func(n neighborStatus) bool { return n.State == "up" }) {
 		return nil
 	}
 	return fmt.Errorf("no neighbor up")

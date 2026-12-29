@@ -650,7 +650,7 @@ func (e *Engine) statusLocked() Status {
 	}
 	linkUp := make(map[path.NodeID]time.Time, len(s.Neighbors))
 	for _, n := range s.Neighbors {
-		if n.Up {
+		if n.State == path.Up {
 			linkUp[n.Node] = n.UpSince
 		}
 	}

@@ -61,6 +61,37 @@ the gRPC status `UNAUTHENTICATED` before the link is open. A machine that joins 
 your transport can then tell a dead link; without it, it keeps trying until the link's end
 date. Use the code for nothing else.
 
+## Links come and go
+
+thinkpol closes a link that works once nobody has sent anything for a while, and opens
+another when there is something to say. The machine that dials decides that. What the map says
+of the link goes first. Else it closes every link if its own
+[`suspend_idle_links`](design/configuration.md#configjson) is on, as on phones, and the link
+to a device that may sleep, one with ingress off. A server's links to the others stay. The
+times are [in `path`](../internal/dataplane/path/doc.go), "Suspended
+links".
+
+- **Opening a link has to be cheap and quick.** It happens many times a day, at any time, and
+  the user's first packets wait for it, for as long as it may take: about 12 seconds, and
+  twice your wakeup limit. If it fails they are lost.
+- **What you keep for a link is gone with it:** the next `Link` call is a new one, with the
+  same secret, address and settings. What is dear to set up and safe to keep belongs to the
+  program, not to the call.
+- **The far end's `Link` call ends too.** At neither end is it an error, and the listener
+  goes on waiting for the next link.
+- **Both programs are told.** The last message of the call has `suspended` set, and the call
+  ends a second later. Leave the connection open until then: if you close it at once, the
+  other machine's call may end before it is told.
+
+Your program can refuse. On the machine that dialed, send `may_suspend: false` while closing
+the link would lose something the next one can't have back, such as a half-done exchange with
+the far end, and `true` as soon as that is over. Say it when it changes, since thinkpol
+doesn't ask. The link then stays open, with its checks, until you agree. On a phone that
+costs battery: every check wakes the radio, with the screen off too. That a link was dear to
+open is no reason: keep what was dear in the program. And don't count on it: when the phone
+sleeps, or changes networks, the link is closed whatever you said, without `suspended`.
+A link that breaks while you refuse is dialed again.
+
 ## What the program lives in
 
 - **A user of its own,** which nobody else on the machine is, without any privileges: it

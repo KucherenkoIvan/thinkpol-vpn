@@ -22,6 +22,7 @@ func (p *phone) up() bool { return p.isUp("P", "S1") && p.isUp("P", "S2") }
 func TestARefreshWakesALinkAtRest(t *testing.T) {
 	eachPhone(t, func(t *testing.T, p *phone) {
 		p.untilSuspended()
+		pass(time.Second) // the goodbyes are answered
 		frames, dialed := p.frames.Load(), p.dialed()
 		if took := p.refresh("S1"); took > atOnce || p.frames.Load() != frames || !p.suspended() {
 			t.Fatalf("at the end that can't dial it took %v and sent %d frames", took, p.frames.Load()-frames)
@@ -50,7 +51,7 @@ func TestARefreshShowsThatAServerAtRestIsDead(t *testing.T) {
 			t.Errorf("it took %v", took)
 		}
 		for _, s := range servers {
-			if n, _ := p.neighbor("P", s); n.Up || n.Suspended || n.LastFailure != path.FailureNoAnswer {
+			if n, _ := p.neighbor("P", s); n.State != path.Down || n.LastFailure != path.FailureNoAnswer {
 				t.Errorf("%s: %+v, want it down", s, n)
 			}
 		}

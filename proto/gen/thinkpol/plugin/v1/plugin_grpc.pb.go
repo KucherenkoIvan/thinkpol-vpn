@@ -47,6 +47,14 @@ type TransportServiceClient interface {
 	// Its code means something in one case: UNAUTHENTICATED before a dialed link is open
 	// says that the far end answered, and doesn't know the credential. A machine that joins
 	// a space gives up after three of those in a row. Any other failure is tried again.
+	//
+	// A call can end though nothing is wrong. The machine that dialed may suspend a link once
+	// nobody has sent anything for a few minutes, on a phone at rest for some seconds: both
+	// machines say so (LinkRequest's suspended) and end the call. The next packet opens a new
+	// link: a new call, with the same credential, at any time and many times a day. The user's
+	// first packets wait for it for as long as it may take, about 12 seconds and twice your
+	// wakeup limit, and are lost if it fails. So be quick to open a link, and keep nothing in
+	// it that the next one needs. A plugin can refuse (LinkResponse's may_suspend).
 	Link(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[LinkRequest, LinkResponse], error)
 }
 
@@ -110,6 +118,14 @@ type TransportServiceServer interface {
 	// Its code means something in one case: UNAUTHENTICATED before a dialed link is open
 	// says that the far end answered, and doesn't know the credential. A machine that joins
 	// a space gives up after three of those in a row. Any other failure is tried again.
+	//
+	// A call can end though nothing is wrong. The machine that dialed may suspend a link once
+	// nobody has sent anything for a few minutes, on a phone at rest for some seconds: both
+	// machines say so (LinkRequest's suspended) and end the call. The next packet opens a new
+	// link: a new call, with the same credential, at any time and many times a day. The user's
+	// first packets wait for it for as long as it may take, about 12 seconds and twice your
+	// wakeup limit, and are lost if it fails. So be quick to open a link, and keep nothing in
+	// it that the next one needs. A plugin can refuse (LinkResponse's may_suspend).
 	Link(grpc.BidiStreamingServer[LinkRequest, LinkResponse]) error
 	mustEmbedUnimplementedTransportServiceServer()
 }

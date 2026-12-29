@@ -114,7 +114,7 @@ Every lab test runs with these timers, and so does product code that derives fro
 
 At the default factor a tunnel rekeys every 12 s.
 
-The same factor divides one timer of thinkpol's own: how long a link without traffic is kept before it is suspended (`keptAwake` in [`path`](../internal/dataplane/path/suspend.go)), 18 s in the lab instead of 3 minutes. The build does it with `go build -overlay`, and fails if that constant isn't found. It can't be much shorter: a machine at rest suspends after 16 s, in real time, and that has to stay the sooner of the two. Everything else keeps real time (reality's own timing, TCP, thinkpol's path probes).
+The same factor divides one timer of thinkpol's own: how long a link without traffic is kept before it is suspended (`keptAwake` in [`decide`](../internal/dataplane/path/decide/suspend.go)), 18 s in the lab instead of 3 minutes. The build does it with `go build -overlay`, and fails if that constant isn't found. It can't be much shorter: a machine at rest suspends after 16 s, in real time, and that has to stay the sooner of the two. Everything else keeps real time (reality's own timing, TCP, thinkpol's path probes).
 
 ## Tests that judge speed
 

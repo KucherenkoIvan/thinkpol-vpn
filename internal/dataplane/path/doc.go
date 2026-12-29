@@ -3,14 +3,15 @@
 // between the peer's candidate paths underneath, and the relay that moves
 // other nodes' packets along. It opens no socket (a lint rule holds it to
 // that); everything travels over transport links to adjacent nodes. What it
-// decides (when a link is dead, which endpoint is dialed next, which hop a packet
-// takes) is in the package decide, apart from the locks, timers and sending.
+// decides (when a link is dead or quiet, which endpoint is dialed next, which hop a
+// packet takes) is in the package decide, apart from the locks, timers and sending.
 //
 // # Destination routing
 //
 // Relays, chains and device-to-device traffic are one mechanism: packets
 // are routed by destination node id. A [Node] is one node's path layer. It
-// keeps a link to every adjacent node its [Table] says to dial and takes
+// dials the adjacent nodes its [Table] says to, some only while there is something
+// to say ("The state of a neighbor"), and takes
 // the links adjacent nodes open to it ([Node.Serve]). Each WireGuard
 // message travels in a packet frame with a header of [HeaderSize] bytes:
 // destination node id, source node id, a hop limit, and the link's seq
@@ -257,14 +258,8 @@
 // ([LinkOptions]), 0 by default.
 //
 // A link never answered probes every 2 s, whatever else it writes, and
-// closes after [Options.DialTimeout] (6 s by default) and the wakeup limit. [Node.Neighbors]
-// lists a dialed node that never gave a link as down once a dial attempt
-// has failed (as with no route) or as long has passed since the dial
-// started, whichever comes first, so a dial that
-// never succeeds reads like a link that died; a first dial still waiting
-// for an answer isn't listed before that. The deadline counts from the
-// latest dial start: a map change of the node's endpoints restarts the
-// dial, and the clock. A probe's token counts the link's probes,
+// closes after [Options.DialTimeout] (6 s by default) and the wakeup limit.
+// A probe's token counts the link's probes,
 // and a reply counts by its token only if it answers a probe still
 // awaited. Its round trip is an
 // upper bound: a transport that shapes may hold each probe and each reply
@@ -325,6 +320,30 @@
 // not the order changes, but there the new loop takes over the link and tries
 // the earlier endpoints at once. A link whose endpoint is no longer listed closes.
 //
+// # The state of a neighbor
+//
+// The links to a neighbor and the loop that dials it report each change, and the node
+// keeps what it comes to as one [State], which [Node.Neighbors] hands out:
+//
+//	state       what is so                              what ends it
+//	NeverUsed   a link on demand, and no traffic yet    traffic, or a refresh: Connecting
+//	Connecting  the first dial, or the first one after  an answer: Up
+//	            a suspension                            a failure: Down
+//	                                                    given up, as the network went:
+//	                                                    Suspended if it was, or Down
+//	Up          a link was answered                     no traffic: Suspended
+//	                                                    the last link closed: Down
+//	Suspended   closed for want of traffic              traffic, or a refresh: Connecting
+//	Down        a link or a dial failed, or there is no an answer: Up
+//	            network for the first dial; dialed      after another network, if no dial
+//	            again and again, or at the next traffic failed yet: Connecting or NeverUsed
+//
+// A link that comes up, from either end, ends every other state. New endpoints in the map
+// start a neighbor over, at NeverUsed or Connecting. So do transports picked by hand if there
+// is no link, unless there is nothing to say: then it stays what it was. The end that only
+// accepts knows Up, Suspended and Down. What sends packets goes by the links
+// themselves, never by the state.
+//
 // # Suspended links
 //
 // A link that suspends ([Link.Suspends]) is there only while there is something to say:
@@ -334,14 +353,28 @@
 // the links to all its first hops, so the second entry node's stays warm too.
 //
 // After 3 minutes without traffic the dialing end suspends the link: nothing more goes
-// into it, a goodbye follows what is queued, and the far end closes it at once, or this
-// end does after 2 s. While the machine rests ([Node.Rest]) it takes 16 s, just over the
-// 15.3 s after which the last of WireGuard's timers has fired; a link woken sooner after
-// its suspension than it had been kept is then kept twice as long, up to the 3 minutes. A
-// node with all links suspended runs no timer and sends nothing.
+// into it, and a goodbye follows what is queued. The far end answers with another
+// and closes, and that closes this end. A goodbye without an answer goes again after 0.6 s,
+// or a round trip's time if that is longer, and after 2 s this end closes alone. Without the
+// answer it couldn't tell a lost goodbye from a closed datagram link, where another one opens
+// a link. That still happens when the answer is lost: the link reads the goodbye and closes
+// too, and the neighbor stays Suspended. An answer may also reach the next link, which took
+// over the last one's at the far end: a link that isn't being suspended ignores a goodbye.
+//
+// While the machine rests ([Node.Rest]) it takes 16 s, just over the 15.3 s after which the
+// last of WireGuard's timers has fired; a link woken sooner after its suspension than it had
+// been kept is then kept twice as long, up to the 3 minutes. A node with all links suspended
+// runs no timer and sends nothing.
+//
+// A link's transport may refuse (transport.Suspender). The link then stays as it is, checks
+// and all, and the loop's next check, 2 s later, asks again. If it breaks meanwhile it is
+// dialed again, as if there had been traffic. A machine that rests waits no
+// longer for it than for any other link ([Node.Rest]'s caller has the limit). A transport
+// that agreed is told, at both ends, that this is a suspension.
 //
 // The next packet, or handshake, wakes the loops of all its peer's first hops and waits in
-// the [Bind] for the first link that comes up, at most [Options.DialTimeout]. A handshake goes
+// the [Bind] for the first link that comes up, for as long as the longest of these dials may
+// take: its limit, and [Options.DialTimeout] for the link to be answered. A handshake goes
 // by every link that comes up until the peer is heard, since the first may lead to a
 // server with no way to the peer; a probe with it shows the relays the way back. A woken
 // loop starts at the endpoint that carried last, once its [Options.RedialInterval] is over. Two kinds of traffic don't wait: what
@@ -354,10 +387,11 @@
 // in WireGuard for the new handshake, and the Bind holds little more than that.
 //
 // A machine that slept with a link open finds the wall clock ahead of the monotonic one.
-// It closes such links and ends their sessions, and the next packet dials at once.
+// It closes such links, whatever their transports say, and ends their sessions, and the next
+// packet dials at once.
 //
-// Suspended is no failure: no redial, no other hop, and the status of both ends says so
-// ([NeighborStatus].Suspended) until a dial fails. The accepting end can't open the link,
+// Suspended is no failure: no redial, no other hop, no cooldown for the endpoint, and both
+// ends say so. The accepting end can't open the link,
 // so nothing reaches the machine until it speaks.
 //
 // # A refresh

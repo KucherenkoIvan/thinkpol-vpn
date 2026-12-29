@@ -1168,28 +1168,40 @@ message Peer {
 // An adjacent node and the links to it.
 message Neighbor {
   string node_id = 1;
-  bool up = 2;
+  NeighborState state = 14;
   google.protobuf.Duration up_for = 3;
   google.protobuf.Duration rtt = 4;
   // This node dials it.
   bool dialed = 5;
   repeated Link links = 6;
   // When it came up (up_for before the status was taken), on the node's
-  // clock; unset while down. Compare it with other instants rather than
+  // clock; unset unless up. Compare it with other instants rather than
   // subtracting up_for from a later clock reading.
   google.protobuf.Timestamp up_since = 7;
   // Fresh connections dialed to a dialed node because the link was degraded
   // (path's doc, "Switching").
   uint64 redials = 8;
-  reserved 9, 10;
-  reserved "redials_moved", "redials_kept";
-  // Not up, and nothing is wrong: neither end has anything to say.
-  bool suspended = 11;
-  // Unset while up or suspended.
+  reserved 2, 9, 10, 11;
+  reserved "up", "redials_moved", "redials_kept", "suspended";
+  // Unset unless down.
   google.protobuf.Timestamp down_since = 12;
   // Why a link to it, or a dial, last failed; it stays once another is up: "no_answer",
   // "closed", "refused", "given_up" or "unreachable". Empty: none did.
   string last_failure = 13;
+}
+
+// How the links to a neighbor are, together.
+enum NeighborState {
+  NEIGHBOR_STATE_UNSPECIFIED = 0;
+  NEIGHBOR_STATE_UP = 1;
+  // It is being dialed for the first time, or again after it was suspended.
+  NEIGHBOR_STATE_CONNECTING = 2;
+  // The first packet for it will dial it.
+  NEIGHBOR_STATE_NEVER_USED = 3;
+  // It was up, and closed because neither end has anything to say; nothing is wrong.
+  NEIGHBOR_STATE_SUSPENDED = 4;
+  // It broke, or the latest dial failed.
+  NEIGHBOR_STATE_DOWN = 5;
 }
 
 message Link {

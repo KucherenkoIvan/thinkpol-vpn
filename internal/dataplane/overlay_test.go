@@ -169,11 +169,11 @@ func TestALinkOnProbationDoesNotLowerTheOverlayMTU(t *testing.T) {
 	b := dataplane.LinkBudgetsOf(&pc, &in, reg)
 	neighbors := func(dialedActive, acceptedActive string) []path.NeighborStatus {
 		return []path.NeighborStatus{
-			{Node: path.NodeID(nid(2)), Up: true, Links: []path.LinkStatus{
+			{Node: path.NodeID(nid(2)), State: path.Up, Links: []path.LinkStatus{
 				{Dialed: true, Transport: "udp", Endpoint: 0, Up: true, Active: dialedActive == "udp"},
 				{Dialed: true, Transport: memory.Name, Endpoint: 1, Up: true, Active: dialedActive == memory.Name},
 			}},
-			{Node: path.NodeID(nid(3)), Up: true, Links: []path.LinkStatus{
+			{Node: path.NodeID(nid(3)), State: path.Up, Links: []path.LinkStatus{
 				{Transport: "udp", Endpoint: -1, Up: true, Active: acceptedActive == "udp"},
 				{Transport: memory.Name, Endpoint: -1, Up: true, Active: acceptedActive == memory.Name},
 			}},

@@ -142,7 +142,7 @@ func TestAMachineIsSetUpOverSSH(t *testing.T) {
 	}
 	app.do(t, map[string]string{"do": "pull", "layer": "network", "on": named(lab.DeviceB), "to": id})
 	app.do(t, map[string]string{"do": "exit", "on": named(lab.DeviceB), "to": id})
-	app.do(t, map[string]string{"do": "publish"})
+	app.publish(t)
 	brought := func(m adminMachine) bool { return resting(m) && m.Card != "ready" && m.Says != "it has no map yet" }
 	for m = see("an end of its first map", brought); m.Card != ""; m = see("an end of it", brought) {
 		cutOff(m)
@@ -176,7 +176,7 @@ func TestAMachineIsSetUpOverSSH(t *testing.T) {
 	}
 
 	do("switch", "relay")
-	app.do(t, map[string]string{"do": "publish"})
+	app.publish(t)
 	lab.Eventually(t, time.Minute, func() error {
 		if got, err := execRead(machine, pollTimeout, "/usr/local/bin/thinkpol", "config", "allow"); strings.TrimSpace(got) != "egress,ingress" {
 			return fmt.Errorf("it allows %q: %v", got, err)
@@ -207,8 +207,7 @@ func TestAMachineIsSetUpOverSSH(t *testing.T) {
 	do("set-up", "")
 	m = see("it set up", func(m adminMachine) bool { return m.Card == "ready" })
 	app.do(t, map[string]string{"do": "pull", "layer": "network", "on": m.Node, "to": named(lab.Server1)})
-	app.see(t, 2*time.Minute, "that the map before is everywhere", func(v adminView) bool { return !v.Publishing })
-	app.do(t, map[string]string{"do": "publish"})
+	app.publish(t)
 	if m := see("an end of its first map", brought); m.Card != "" {
 		t.Fatalf("%+v", m)
 	}

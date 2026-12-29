@@ -133,7 +133,7 @@ func linkWith(neighbor string, up bool) statusCheck {
 	return func(st nodeStatus) error {
 		if st.DataPlane != nil {
 			for _, n := range st.DataPlane.Neighbors {
-				if n.NodeID == neighbor && n.Up == up {
+				if n.NodeID == neighbor && (n.State == "up") == up {
 					return nil
 				}
 			}

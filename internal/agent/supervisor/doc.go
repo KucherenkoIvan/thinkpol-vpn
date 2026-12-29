@@ -433,10 +433,11 @@
 //
 // The gate lives as long as its list of listeners. A changed list ends it and starts
 // another; so does an address that couldn't be bound and now can, tried every few
-// seconds. The spaces' links change in a running one, and each worker process gets a
-// new pair of sockets to it. The gate is asked for its counters every few seconds; one
-// that leaves that unanswered for StopTimeout, or whose own socket is full, is killed.
-// One that ends is started again with the workers' backoff and told everything anew.
+// seconds. The spaces' links change in a running one, and each worker process gets one
+// pair of sockets to it: a second would lose the connections that wait in the first.
+// The gate is asked for its counters every few seconds; one that leaves that unanswered
+// for StopTimeout, or whose own socket is full, is killed. One that ends is started
+// again with the workers' backoff and told everything anew.
 // Until then new connections are refused and udp links wait; connections already handed
 // to a worker don't notice. What it says is taken as a stranger's: a listener's state
 // and counters, for the listeners it was given, and nothing else. It says it over a
@@ -450,9 +451,10 @@
 // there. A space leaving is out of them before its worker stops.
 //
 // A worker is told of the listeners before it is given its sockets to the gate, so it
-// knows what is handed to it. A stream listener's settings (for reality: its private
-// key and target) reach only the workers of spaces with inbound links of its
-// transport.
+// knows what is handed to it. A connection that comes before the gate has its space's
+// worker is closed and counted (streams_refused), and its dialer tries again. A stream
+// listener's settings (for reality: its private key and target) reach only the workers of
+// spaces with inbound links of its transport.
 //
 // A member's machine has the same gate, without the rest of this package
 // ([DeviceGate]): the process that has the links does a worker's part itself ([worker.OwnGate]).

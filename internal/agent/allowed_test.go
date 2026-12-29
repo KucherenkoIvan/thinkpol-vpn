@@ -18,6 +18,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/worker"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/packettest"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/memory"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/program"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
@@ -98,7 +99,7 @@ func TestAWorkerForwardsOnlyWithRelayAllowed(t *testing.T) {
 				}
 				linked := func() bool {
 					ns := neighborsOf(a.status())
-					return len(ns) == 2 && ns[0].Up && ns[1].Up
+					return len(ns) == 2 && ns[0].State == path.Up && ns[1].State == path.Up
 				}
 				soon(t, linked)
 				b.applied(t, 1) // before that its WireGuard has no peer and drops the ping

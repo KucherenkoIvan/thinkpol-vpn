@@ -36,27 +36,27 @@ func jitter(d time.Duration) time.Duration { return decide.Rand(rand.Int64N).Jit
 type dialLoop struct {
 	node      *Node
 	id        NodeID
+	nb        *neighbor
 	endpoints []Endpoint
 	ctx       context.Context
 	stop      context.CancelFunc
-	started   int64         // n.now() when the loop started
 	redials   atomic.Uint64 // fresh connections dialed for a degraded one
 	replaced  atomic.Bool   // by a loop that takes over the link
 	left      chan *link    // to that loop: the link, if one carried; closed as this one ends
 
-	failure atomic.Pointer[Failure] // the latest dial's that failed since started
-
 	suspending
 	hurrying
 
-	choice *decide.Endpoints // only the loop touches it
+	// Only the loop touches these.
+	choice *decide.Endpoints
+	last   State // of the link between two dials
 }
 
 // startDial's loop takes over the link of before, if any, which ends.
 func (n *Node) startDial(to Link, before *dialLoop) *dialLoop {
 	ctx, cancel := context.WithCancel(n.ctx)
 	d := &dialLoop{
-		node: n, id: to.Node, endpoints: to.Endpoints, ctx: ctx, stop: cancel, started: n.now(),
+		node: n, id: to.Node, endpoints: to.Endpoints, ctx: ctx, stop: cancel, last: NeverUsed,
 		left: make(chan *link, 1), hurrying: hurrying{hurry: make(chan struct{}, 1)},
 	}
 	d.begin(to, before, n.sinceStart())
@@ -65,8 +65,11 @@ func (n *Node) startDial(to Link, before *dialLoop) *dialLoop {
 		transports = append(transports, e.Transport)
 	}
 	d.choice = decide.NewEndpoints(transports, decide.Redial{Min: n.opts.RedialMin, Max: n.opts.RedialMax}, rand.Int64N)
+	n.nmu.Lock()
+	d.nb = n.neighborLocked(transport.Identity{Node: d.id})
+	n.nmu.Unlock()
+	d.nb.dialedBy(d, Connecting) // unless the loop says at once that it waits
 	if before != nil {
-		d.failure.Store(before.failure.Load())
 		before.replaced.Store(true)
 		before.stop()
 	}
@@ -80,12 +83,14 @@ func (d *dialLoop) takeOver(before *dialLoop) *link {
 		return nil
 	}
 	l := <-before.left
+	d.last = before.last
 	if l == nil {
 		return nil
 	}
 	used := before.endpoints[l.endpoint.Load()]
 	i := slices.IndexFunc(d.endpoints, func(e Endpoint) bool { return sameEndpoint(e, used) })
 	if i < 0 {
+		d.last = NeverUsed
 		l.close(noLongerDialed, nil)
 		return nil
 	}
@@ -122,6 +127,8 @@ func (d *dialLoop) run(before *dialLoop) {
 			}
 			if l, err = d.open(d.ctx, at); err != nil && on.Err() == nil && d.ctx.Err() == nil {
 				d.dialFailed(err)
+			} else if err != nil {
+				d.notDialed()
 			}
 			d.dialEnded()
 			check = jitter(checkEvery)
@@ -134,6 +141,7 @@ func (d *dialLoop) run(before *dialLoop) {
 			l = nil
 			next, wait = d.choice.LinkEnded(ended, d.node.now())
 			if suspended {
+				d.last = Suspended
 				at = ended
 				d.node.endSessions(d)
 				continue
@@ -178,6 +186,9 @@ func (d *dialLoop) run(before *dialLoop) {
 func (d *dialLoop) open(ctx context.Context, i int) (*link, error) {
 	ep, start := d.endpoints[i], d.node.now()
 	d.choice.Dialed(i, start, d.node.linkSettings.Load().redialInterval)
+	if d.last != Down {
+		d.tell(Connecting)
+	}
 	l, err := d.dial(ctx, i, ep.Config)
 	if err == nil {
 		d.down.Store(false)
@@ -198,10 +209,12 @@ func (d *dialLoop) open(ctx context.Context, i int) (*link, error) {
 
 func (d *dialLoop) dial(ctx context.Context, i int, cfg transport.DialConfig) (*link, error) {
 	n, ep := d.node, d.endpoints[i]
-	limit := n.dialTimeout(ep.Transport)
+	answer := n.dialTimeout(ep.Transport)
+	limit := answer
 	if s, ok := ep.Dialer.(transport.SlowDialer); ok {
 		limit = max(limit, s.DialTimeout())
 	}
+	d.dialTakes.Store(int64(limit + answer))
 	dctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	on := n.network.Load()
@@ -235,6 +248,7 @@ const noLongerDialed = "no longer needed (the table changed, the node stopped, o
 // whether it was suspended. No link of the loop's is open then, but one saying goodbye.
 // first is the wait before the first check.
 func (d *dialLoop) carry(l *link, first time.Duration) (endpoint int, suspended bool) {
+	d.last = Down
 	check := time.NewTimer(first)
 	defer check.Stop()
 	for {
@@ -243,6 +257,9 @@ func (d *dialLoop) carry(l *link, first time.Duration) (endpoint int, suspended 
 			i := int(l.endpoint.Load())
 			if l.leaving.Load() {
 				return i, true
+			}
+			if s, ok := l.tl.(transport.Suspender); ok && !s.MaySuspend() {
+				d.traffic.CompareAndSwap(0, d.node.sinceStart()) // it was to stay: dial again
 			}
 			d.choice.Cool(i, d.node.now())
 			return i, false
@@ -256,7 +273,7 @@ func (d *dialLoop) carry(l *link, first time.Duration) (endpoint int, suspended 
 			return i, false
 		case <-check.C:
 		}
-		if d.quiet() && d.suspend(l) {
+		if d.quiet() && d.suspend(l, check) {
 			return int(l.endpoint.Load()), true
 		}
 		at := int(l.endpoint.Load())

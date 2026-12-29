@@ -41,11 +41,11 @@ type neighbor struct {
 
 	lastRecv atomic.Pointer[link] // the link the neighbor's latest packet came on
 
-	// suspended: the latest link that was up is or was leaving, and no dial has failed since.
-	suspended bool
+	linked atomic.Bool // there has been a link, if only one that never came up
+	standing
 
 	failure   Failure
-	downSince int64 // 0 before a link that was up closed
+	downSince int64 // 0 unless down
 }
 
 // fails notes why l is about to close, if that leaves the neighbor without a link that
@@ -59,22 +59,14 @@ func (nb *neighbor) fails(l *link, why Failure) {
 	}
 }
 
-func (nb *neighbor) dialFailed(why Failure) {
+func (nb *neighbor) dialFailed(d *dialLoop, why Failure) {
 	nb.mu.Lock()
 	defer nb.mu.Unlock()
-	if nb.suspended { // so far it wasn't down
-		nb.suspended, nb.downSince = false, nb.node.now()
+	if nb.loop != d {
+		return
 	}
-	nb.failure = why
-}
-
-func (nb *neighbor) lastFailure(connected bool) (Failure, time.Time) {
-	nb.mu.Lock()
-	defer nb.mu.Unlock()
-	if connected || nb.downSince == 0 {
-		return nb.failure, time.Time{}
-	}
-	return nb.failure, nb.node.wall(nb.downSince)
+	nb.failure, nb.without = why, Down
+	nb.settleLocked()
 }
 
 func (nb *neighbor) all() []*link {
@@ -87,15 +79,19 @@ func (nb *neighbor) add(l *link) {
 	nb.mu.Lock()
 	defer nb.mu.Unlock()
 	nb.links = append(nb.links, l)
+	nb.linked.Store(true)
 }
 
-func (nb *neighbor) remove(l *link) {
+func (nb *neighbor) remove(l *link, why string) {
 	nb.mu.Lock()
 	defer nb.mu.Unlock()
 	nb.links = slices.DeleteFunc(nb.links, func(x *link) bool { return x == l })
-	if l.upSince.Load() != 0 && !slices.ContainsFunc(nb.links, (*link).up) {
-		nb.suspended, nb.downSince = l.leaving.Load(), nb.node.now()
+	// A link that is suspended has said so, and one that is no longer dialed says nothing
+	// of what is dialed instead.
+	if l.upSince.Load() != 0 && !slices.ContainsFunc(nb.links, (*link).up) && !l.leaving.Load() && why != noLongerDialed {
+		nb.without = Down
 	}
+	nb.settleLocked()
 	if nb.active == l {
 		nb.active = nil
 	}
@@ -105,18 +101,6 @@ func (nb *neighbor) remove(l *link) {
 	if nb.carried == l {
 		nb.carried = nil
 	}
-}
-
-func (nb *neighbor) setSuspended(s bool) {
-	nb.mu.Lock()
-	defer nb.mu.Unlock()
-	nb.suspended = s
-}
-
-func (nb *neighbor) isSuspended() bool {
-	nb.mu.Lock()
-	defer nb.mu.Unlock()
-	return nb.suspended || slices.ContainsFunc(nb.links, func(l *link) bool { return l.leaving.Load() })
 }
 
 func (nb *neighbor) setActiveLocked(l *link) {
@@ -362,15 +346,7 @@ func (n *Node) addLink(peer transport.Identity, tl transport.Link, dialed bool, 
 	// between; joined before its goroutines start, so Close can't miss it, and
 	// spawning fails once it has cancelled.
 	n.nmu.Lock()
-	id, in := peer.Node, n.neighbors
-	if peer.Place {
-		in = n.places
-	}
-	l.nb = in[id]
-	if l.nb == nil {
-		l.nb = &neighbor{node: n, id: id, place: peer.Place, follows: bytes.Compare(n.id[:], id[:]) > 0}
-		in[id] = l.nb
-	}
+	l.nb = n.neighborLocked(peer)
 	l.nb.add(l)
 	n.nmu.Unlock()
 	signal(n.linked)
@@ -381,6 +357,18 @@ func (n *Node) addLink(peer transport.Identity, tl transport.Link, dialed bool, 
 	}
 	l.probe(now)
 	return l
+}
+
+// Under n.nmu.
+func (n *Node) neighborLocked(peer transport.Identity) *neighbor {
+	id, in := peer.Node, n.neighbors
+	if peer.Place {
+		in = n.places
+	}
+	if in[id] == nil {
+		in[id] = &neighbor{node: n, id: id, place: peer.Place, follows: bytes.Compare(n.id[:], id[:]) > 0}
+	}
+	return in[id]
 }
 
 func (l *link) up() bool { return l.upSince.Load() != 0 && !l.leaving.Load() && !l.closed() }
@@ -436,8 +424,12 @@ func (l *link) close(why string, err error) {
 		}
 		l.measuredLocked()
 		l.lmu.Unlock()
-		_ = l.tl.Close()
-		l.nb.remove(l)
+		if s, ok := l.tl.(transport.Suspender); ok && l.leaving.Load() && why != machineSlept {
+			s.Suspend()
+		} else {
+			_ = l.tl.Close()
+		}
+		l.nb.remove(l, why)
 		defer l.node.linksChanged()
 		attrs := append([]any{"reason", why}, l.logAttrs(now)...)
 		attrs = append(attrs, rules...)
@@ -635,6 +627,9 @@ func (l *link) expire(q queuedFrame) {
 	l.node.counters.queueExpired.Add(1)
 }
 
+// isLast: l closes behind f. A goodbye of the dialing end's waits for its answer.
+func (l *link) isLast(f []byte) bool { return closeNotice(f) && (!l.dialed || !goodbye(f)) }
+
 func (l *link) writeLoop() {
 	if w, ok := l.tl.(transport.BatchWriter); ok && w.Batching() {
 		l.writeBatches(w)
@@ -646,7 +641,7 @@ func (l *link) writeLoop() {
 			return
 		}
 		f := *b
-		size, closing, control := len(f), closeNotice(f) && !goodbye(f), livenessFrame(f)
+		size, last, control := len(f), l.isLast(f), livenessFrame(f)
 		err := l.write(f, control)
 		putBuf(b)
 		if err == nil {
@@ -654,7 +649,7 @@ func (l *link) writeLoop() {
 		} else if !l.writeFailed(size, err) {
 			return
 		}
-		if closing {
+		if last {
 			l.close(l.closeReason(), nil)
 			return
 		}
@@ -673,7 +668,7 @@ func (l *link) transportClosed(err error) {
 	if !errors.Is(err, transport.ErrSuperseded) { // by the far end's next link
 		l.nb.fails(l, FailureClosed)
 	}
-	l.close("the transport closed it", err)
+	l.close(l.endedAs("the transport closed it"), err)
 }
 
 // writeFailed reports whether the link is still open.

@@ -7,6 +7,8 @@ import (
 	"io"
 	"net"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -15,6 +17,9 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 	pluginv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/plugin/v1"
 )
+
+// suspendWithin is how long a program has to hear that its link is suspended.
+const suspendWithin = time.Second
 
 type link struct {
 	stream        grpc.BidiStreamingClient[pluginv1.LinkRequest, pluginv1.LinkResponse]
@@ -28,6 +33,7 @@ type link struct {
 
 	readMu sync.Mutex
 	unread [][]byte
+	stays  atomic.Bool // by the program's last word it can't be suspended
 
 	writeMu sync.Mutex
 	held    [][]byte // the buffers behind its end are reused
@@ -56,8 +62,15 @@ func (t *Transport) open(ctx context.Context, client pluginv1.TransportServiceCl
 		l.cancel()
 		return nil, err
 	}
-	l.unread = m.GetPackets()
+	l.take(m)
 	return l, nil
+}
+
+func (l *link) take(m *pluginv1.LinkResponse) {
+	l.unread = m.GetPackets()
+	if m.MaySuspend != nil {
+		l.stays.Store(!m.GetMaySuspend())
+	}
 }
 
 // start gives up when ctx ends: a program that takes no calls holds one up without end.
@@ -78,11 +91,13 @@ func (t *Transport) start(ctx context.Context, client pluginv1.TransportServiceC
 	return &link{stream: stream, cancel: cancel, local: addr{t.name, ""}, remote: addr{t.name, remote}, closed: make(chan struct{})}, nil
 }
 
-func (l *link) shut(cause error) {
+func (l *link) shut(cause error) { l.end(cause, l.cancel) }
+
+func (l *link) end(cause error, endCall func()) {
 	l.closeOnce.Do(func() {
 		l.closeErr = transport.ClosedError(cause)
 		close(l.closed)
-		l.cancel()
+		endCall()
 		if l.onClose != nil {
 			l.onClose()
 		}
@@ -101,6 +116,22 @@ func (l *link) err() error {
 func (l *link) Close() error {
 	l.shut(nil)
 	return nil
+}
+
+func (l *link) MaySuspend() bool { return !l.stays.Load() }
+
+// Suspend tells the program, which may not read, and ends the call later: a program that
+// doesn't hear in time that the link is suspended takes the far end's hanging up for a
+// failure.
+func (l *link) Suspend() {
+	l.end(nil, func() {
+		time.AfterFunc(suspendWithin, l.cancel)
+		go func() {
+			l.writeMu.Lock()
+			defer l.writeMu.Unlock()
+			_ = l.stream.Send(&pluginv1.LinkRequest{Suspended: true})
+		}()
+	})
 }
 
 func (l *link) ReadPacket(p []byte) (int, error) {
@@ -126,7 +157,7 @@ func (l *link) ReadPacket(p []byte) (int, error) {
 			l.shut(said(err))
 			continue
 		}
-		l.unread = m.GetPackets()
+		l.take(m)
 	}
 }
 

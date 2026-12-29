@@ -129,7 +129,7 @@ func (d *deviceNode) linked(t *testing.T) {
 	t.Helper()
 	d.tunnel(t, domain.ConnectionRunning)
 	soon(t, func() bool {
-		return slices.ContainsFunc(neighborsOf(d.node.Status()), func(n path.NeighborStatus) bool { return n.Up })
+		return slices.ContainsFunc(neighborsOf(d.node.Status()), func(n path.NeighborStatus) bool { return n.State == path.Up })
 	})
 }
 
@@ -421,7 +421,7 @@ func (s stubWorkers) Report(space netmap.SpaceID) ([]byte, error) {
 // worker gives none that can be read.
 func TestAServersDataPlaneIsItsWorkersReport(t *testing.T) {
 	own, other := netmap.SpaceID{1}, netmap.SpaceID{2}
-	good := []byte(`{"MTU":1300,"Neighbors":[{"Up":true}]}`)
+	good := []byte(`{"MTU":1300,"Neighbors":[{"State":1}]}`)
 	for name, tc := range map[string]struct {
 		space  netmap.SpaceID
 		ready  bool
@@ -457,7 +457,7 @@ func TestAWorkersReportKeepsEverythingItSays(t *testing.T) {
 	want := dataplane.Status{ReadAt: now, MTU: 1300, IPv6: true, LastApplyError: dataplane.StepRouter, Exit: true, NamesUnanswered: true,
 		Peers: []dataplane.PeerStatus{{ID: netmap.NodeID{1}, Device: "overlay", FirstHop: netmap.NodeID{2},
 			Addresses: []netip.Addr{netip.MustParseAddr("100.64.0.1"), netip.MustParseAddr("fd00::1")}, LastHandshake: now, RxBytes: 7}},
-		Neighbors: []path.NeighborStatus{{Node: path.NodeID{2}, Up: true, UpFor: time.Second, UpSince: now,
+		Neighbors: []path.NeighborStatus{{Node: path.NodeID{2}, State: path.Up, UpFor: time.Second, UpSince: now,
 			Links: []path.LinkStatus{{Transport: "reality", Active: true, Up: true, QueueFull: 3, WGControlQueueFull: 5, QueueExpired: 7,
 				Diag: map[string]string{"unsent_bound": "312500"}}}}},
 		Egresses: []router.EgressStatus{{Name: "overlay", QueueFull: 4}},
@@ -478,8 +478,9 @@ func TestAWorkersReportKeepsEverythingItSays(t *testing.T) {
 func TestReachCountsTheRelaysThatAnswer(t *testing.T) {
 	relay1, relay2, exit := netmap.NodeID{1}, netmap.NodeID{2}, netmap.NodeID{3}
 	device := func(up1, up2 bool, hop netmap.NodeID) Status {
+		is := map[bool]path.State{true: path.Up}
 		dp := &dataplane.Status{
-			Neighbors: []path.NeighborStatus{{Node: path.NodeID(relay1), Up: up1}, {Node: path.NodeID(relay2), Up: up2}},
+			Neighbors: []path.NeighborStatus{{Node: path.NodeID(relay1), State: is[up1]}, {Node: path.NodeID(relay2), State: is[up2]}},
 			Peers: []dataplane.PeerStatus{{ID: relay1, Name: "relay-1", FirstHop: relay2}, {ID: relay2},
 				{ID: exit, Name: "exit", Exit: true, FirstHop: hop}},
 		}
@@ -496,7 +497,12 @@ func TestReachCountsTheRelaysThatAnswer(t *testing.T) {
 		"through one without name": {device(true, true, relay2), &Reach{2, 2, relay2.String()}},
 		"one is suspended": {func() Status {
 			st := device(true, false, relay1)
-			st.DataPlane.Neighbors[1].Suspended = true
+			st.DataPlane.Neighbors[1].State = path.Suspended
+			return st
+		}(), &Reach{2, 2, "relay-1"}},
+		"one never used, one connecting": {func() Status {
+			st := device(false, false, relay1)
+			st.DataPlane.Neighbors[0].State, st.DataPlane.Neighbors[1].State = path.NeverUsed, path.Connecting
 			return st
 		}(), &Reach{2, 2, "relay-1"}},
 		"none answers":            {device(false, false, netmap.NodeID{}), &Reach{0, 2, ""}},
@@ -504,7 +510,7 @@ func TestReachCountsTheRelaysThatAnswer(t *testing.T) {
 		"only the overlay routed": {Status{Connection: domain.ConnectionRunning, Mode: domain.ModeLAN, DataPlane: device(true, true, relay1).DataPlane}, &Reach{2, 2, ""}},
 		"another device in reach": {func() Status {
 			st := device(false, true, relay2)
-			st.DataPlane.Neighbors = append(st.DataPlane.Neighbors, path.NeighborStatus{Node: path.NodeID{9}, Up: true})
+			st.DataPlane.Neighbors = append(st.DataPlane.Neighbors, path.NeighborStatus{Node: path.NodeID{9}, State: path.Up})
 			st.sleepers = []path.NodeID{{9}}
 			return st
 		}(), &Reach{1, 2, relay2.String()}},
@@ -527,14 +533,14 @@ func TestWhatSleepsIsNoRelayNorDown(t *testing.T) {
 	if got := withoutAsleep(down, sleepers(s)); !reflect.DeepEqual(got, down[1:]) {
 		t.Errorf("neighbors %+v", got)
 	}
-	up := []path.NeighborStatus{{Node: path.NodeID(phone), Up: true}}
+	up := []path.NeighborStatus{{Node: path.NodeID(phone), State: path.Up}}
 	if got := withoutAsleep(up, sleepers(s)); !reflect.DeepEqual(got, up) {
 		t.Errorf("neighbors %+v with the link up", got)
 	}
 }
 
 func TestHealth(t *testing.T) {
-	up := path.NeighborStatus{Up: true}
+	up := path.NeighborStatus{State: path.Up}
 	down := path.NeighborStatus{}
 	for _, tc := range []struct {
 		name string
@@ -551,8 +557,12 @@ func TestHealth(t *testing.T) {
 		{"removed", Status{Connection: domain.ConnectionRemoved, Removed: true}, Health{HealthDown, []Problem{ProblemRemoved}}},
 		{"no link up", Status{Connection: domain.ConnectionRunning, DataPlane: &dataplane.Status{Neighbors: []path.NeighborStatus{down, down}}},
 			Health{HealthDown, []Problem{ProblemNoLinkUp}}},
-		{"all suspended", Status{Connection: domain.ConnectionRunning, DataPlane: &dataplane.Status{Neighbors: []path.NeighborStatus{{Suspended: true}, {Suspended: true}}}}, Health{}},
-		{"one down beside a suspended one", Status{Connection: domain.ConnectionRunning, DataPlane: &dataplane.Status{Neighbors: []path.NeighborStatus{{Suspended: true}, down}}},
+		{"all suspended", Status{Connection: domain.ConnectionRunning, DataPlane: &dataplane.Status{Neighbors: []path.NeighborStatus{{State: path.Suspended}, {State: path.Suspended}}}}, Health{}},
+		{"never used", Status{Connection: domain.ConnectionRunning, DataPlane: &dataplane.Status{Neighbors: []path.NeighborStatus{{State: path.NeverUsed}}}}, Health{}},
+		{"connecting", Status{Connection: domain.ConnectionRunning, DataPlane: &dataplane.Status{Neighbors: []path.NeighborStatus{{State: path.Connecting}}}}, Health{}},
+		{"one down beside one connecting", Status{Connection: domain.ConnectionRunning, DataPlane: &dataplane.Status{Neighbors: []path.NeighborStatus{{State: path.Connecting}, down}}},
+			Health{HealthDegraded, []Problem{ProblemNeighborDown}}},
+		{"one down beside a suspended one", Status{Connection: domain.ConnectionRunning, DataPlane: &dataplane.Status{Neighbors: []path.NeighborStatus{{State: path.Suspended}, down}}},
 			Health{HealthDegraded, []Problem{ProblemNeighborDown}}},
 		{"one down", Status{Connection: domain.ConnectionRunning, DataPlane: &dataplane.Status{Neighbors: []path.NeighborStatus{up, down},
 			LastApplyError: dataplane.StepRouter, Skipped: []dataplane.Skip{{}}}},
@@ -560,7 +570,7 @@ func TestHealth(t *testing.T) {
 		{"a p2p link not open", Status{Connection: domain.ConnectionRunning, spare: []netmap.NodeID{{7}}, DataPlane: &dataplane.Status{
 			Neighbors: []path.NeighborStatus{up, {Node: path.NodeID{7}}}}}, Health{}},
 		{"a p2p link alone open", Status{Connection: domain.ConnectionRunning, spare: []netmap.NodeID{{7}}, DataPlane: &dataplane.Status{
-			Neighbors: []path.NeighborStatus{down, {Node: path.NodeID{7}, Up: true}}}}, Health{HealthDegraded, []Problem{ProblemNeighborDown}}},
+			Neighbors: []path.NeighborStatus{down, {Node: path.NodeID{7}, State: path.Up}}}}, Health{HealthDegraded, []Problem{ProblemNeighborDown}}},
 		{"route table not enforced", Status{Connection: domain.ConnectionRunning, DataPlane: &dataplane.Status{
 			RouteTable: dataplane.RouteTableStatus{Error: dataplane.RouteTableReapplyFailed, Routes: 9}}},
 			Health{HealthDown, []Problem{ProblemRouteTable}}},
@@ -1337,7 +1347,7 @@ func TestANodeAskedToServeWithoutIsolationRunsNothing(t *testing.T) {
 
 		b := startNode(t, reg, s.b, s.verified(t, 1))
 		soon(t, func() bool { return slices.Contains(b.status().Health().Problems, ProblemNoLinkUp) })
-		if dp := b.status().DataPlane; dp == nil || len(dp.Neighbors) != 1 || dp.Neighbors[0].Up {
+		if dp := b.status().DataPlane; dp == nil || len(dp.Neighbors) != 1 || dp.Neighbors[0].State == path.Up {
 			t.Fatalf("the device's links: %+v", dp)
 		}
 		if err := a.node.SetKillSwitch(t.Context(), true); !errors.As(err, new(*domain.KillSwitchNotEnforcedError)) {
@@ -1537,7 +1547,7 @@ func TestADialThatFailedBesideALinkIsNeighborDown(t *testing.T) {
 		up, down := 0, 0
 		for _, n := range st.DataPlane.Neighbors {
 			switch {
-			case n.Up:
+			case n.State == path.Up:
 				up++
 			case n.Node == path.NodeID(other) && len(n.Links) == 0:
 				down++
@@ -1565,7 +1575,7 @@ func TestExitsAreGradedByTheirHandshakes(t *testing.T) {
 	var nl, de, relay, dev netmap.NodeID
 	nl[0], de[0], relay[0], dev[0] = 1, 2, 3, 4
 	upFor := func(n netmap.NodeID, d time.Duration) path.NeighborStatus {
-		return path.NeighborStatus{Node: path.NodeID(n), Up: true, UpFor: d}
+		return path.NeighborStatus{Node: path.NodeID(n), State: path.Up, UpFor: d}
 	}
 	downNeighbor := path.NeighborStatus{Node: path.NodeID(nl)}
 	pendingFor := func(n, hop netmap.NodeID, d time.Duration) dataplane.PeerStatus {
@@ -1749,7 +1759,7 @@ func TestAnExitPendingAcrossARedialIsGradedFromTheNextInitiation(t *testing.T) {
 		var linkUp time.Time
 		soon(t, func() bool {
 			for _, n := range neighborsOf(b.node.Status()) {
-				if n.Up {
+				if n.State == path.Up {
 					linkUp = n.UpSince
 				}
 			}

@@ -1,6 +1,7 @@
 package path
 
 import (
+	"cmp"
 	crand "crypto/rand"
 	"encoding/binary"
 	"io"
@@ -172,11 +173,11 @@ func (l *link) onFrame(now int64, f []byte, off int, probeSent int64) {
 	}
 	if up {
 		l.node.opts.Log.Info("link up", l.logAttrs(now)...)
-		l.nb.setSuspended(false)
+		l.nb.settle()
 		l.node.release(l)
 		l.node.linksChanged()
 	}
-	if on := l.node.opts.OnUp; on != nil && !l.nb.place && (up || restarted) {
+	if on := l.node.opts.OnUp; on != nil && !l.nb.place && (up || restarted && !l.leaving.Load()) {
 		on()
 	}
 }
@@ -201,12 +202,17 @@ func notice(flags byte) *[]byte {
 // The notice lets the far end close at once instead of waiting for its
 // liveness rules.
 func (l *link) retire(why string) {
+	l.closeWithin(decide.CloseGrace, why)
+	l.sendNotice()
+}
+
+// closeWithin closes l d from now, if nothing does before.
+func (l *link) closeWithin(d time.Duration, why string) {
 	now := l.node.now()
 	l.lmu.Lock()
-	l.lv.Retire(now, why)
+	defer l.lmu.Unlock()
+	l.lv.CloseWithin(d, now, why)
 	l.armLocked(now)
-	l.lmu.Unlock()
-	l.sendNotice()
 }
 
 func (l *link) livenessAttrs(now int64) []any {
@@ -222,6 +228,15 @@ func (l *link) livenessAttrs(now int64) []any {
 		attrs = append(attrs, "write_blocked", ms(now-lv.Writing))
 	}
 	return attrs
+}
+
+// endedAs is why l closes when that doesn't come from here: a link that is being
+// suspended has its own reason, whoever is first to close it.
+func (l *link) endedAs(why string) string {
+	if l.leaving.Load() {
+		return cmp.Or(l.closeReason(), why)
+	}
+	return why
 }
 
 func (l *link) closeReason() string {

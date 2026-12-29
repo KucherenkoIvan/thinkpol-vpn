@@ -278,7 +278,7 @@ func benchmarkWriter(b *testing.B, tr *Transport, before func(*link)) {
 		})}}}},
 		Routes: []path.Route{{Destination: far, NextHops: []path.NodeID{far}}},
 	})
-	for len(node.Neighbors()) == 0 || !node.Neighbors()[0].Up {
+	for len(node.Neighbors()) == 0 || node.Neighbors()[0].State != path.Up {
 		<-links
 	}
 	bind := node.NewBind()

@@ -387,7 +387,7 @@ func linkLeavesByTheEgressInterface(t *testing.T, isolation string) {
 	gone := func(what string) {
 		t.Helper()
 		waitStatus(t, s2, func(st nodeStatus) error {
-			if st.DataPlane == nil || len(st.DataPlane.Neighbors) != 1 || st.DataPlane.Neighbors[0].Up {
+			if st.DataPlane == nil || len(st.DataPlane.Neighbors) != 1 || st.DataPlane.Neighbors[0].State == "up" {
 				return fmt.Errorf("%s: still linked: %+v", what, st.DataPlane)
 			}
 			return nil

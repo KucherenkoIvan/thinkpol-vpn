@@ -110,19 +110,26 @@ func (p *report) telemetry(figures bool) (telemetry.Record, netmap.NodePublicKey
 	slices.Sort(r.Problems)
 	r.Problems = slices.Compact(r.Problems)
 	if st.DataPlane != nil {
-		for _, n := range st.DataPlane.Neighbors {
-			r.Links = append(r.Links, linkTelemetry(n, figures))
-		}
+		r.Links = linksTelemetry(st.DataPlane.Neighbors, figures)
 	}
 	return r, section.TelemetryKey
 }
 
+func linksTelemetry(neighbors []path.NeighborStatus, figures bool) (out []telemetry.Link) {
+	for _, n := range neighbors {
+		if n.State != path.NeverUsed && n.State != path.Connecting { // a record has no words for them
+			out = append(out, linkTelemetry(n, figures))
+		}
+	}
+	return out
+}
+
 func linkTelemetry(n path.NeighborStatus, figures bool) telemetry.Link {
 	l := telemetry.Link{Neighbor: netmap.NodeID(n.Node), State: telemetry.Down, Since: n.DownSince, LastFailure: string(n.LastFailure)}
-	switch {
-	case n.Up:
+	switch n.State {
+	case path.Up:
 		l.State, l.Since = telemetry.Up, n.UpSince
-	case n.Suspended:
+	case path.Suspended:
 		l.State, l.Since = telemetry.Suspended, time.Time{}
 	}
 	i := slices.IndexFunc(n.Links, func(l path.LinkStatus) bool { return l.Active })

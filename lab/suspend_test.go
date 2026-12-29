@@ -11,7 +11,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/lab"
 )
 
-// quietFor is how long a link without traffic is kept (path's keptAwake) in the lab's build.
+// quietFor is how long a link without traffic is kept (decide's keptAwake) in the lab's build.
 var quietFor = 3 * time.Minute / time.Duration(wgTimerScale)
 
 // suspended: n of the node's neighbors have a link that is suspended.
@@ -20,7 +20,7 @@ func suspended(n int) statusCheck {
 		got := 0
 		if st.DataPlane != nil {
 			for _, nb := range st.DataPlane.Neighbors {
-				if nb.Suspended && !nb.Up {
+				if nb.State == "suspended" {
 					got++
 				}
 			}

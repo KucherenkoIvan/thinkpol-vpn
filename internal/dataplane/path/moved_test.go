@@ -127,7 +127,7 @@ func TestNothingIsDialedWithoutANetwork(t *testing.T) {
 		<-rested
 		<-p.node("P").Rest(true)
 		synctest.Wait()
-		if n, _ := p.neighbor("P", "S1"); n.Up || n.Suspended {
+		if n, _ := p.neighbor("P", "S1"); n.State != path.Down {
 			t.Errorf("without a network: %+v", n)
 		}
 		during(time.Minute, func() {
