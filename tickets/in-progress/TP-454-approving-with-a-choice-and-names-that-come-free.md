@@ -22,6 +22,12 @@ Whoever approves a device sees what it asks for and gives it what they want to. 
 - Where this computer isn't connected, the app says that. Today a line pulled then is refused with "a map is on its way".
 - The rest of the canvas and the menus waits for the owner's walkthrough.
 
+## Won't handle
+- A device removed but not yet published: its name is still taken, and the refusal says so. Until Publish it is in the space, and the removal can be undone.
+- A key file whose machine was never in a published map, such as one set up over SSH and then dropped: it is kept, and its name is refused. Nothing says that machine is gone.
+- A map spec written by hand that has exits and no default rule: no Tunnel switch until the device has an exit.
+- Declining, and removing a device with an open invite, are refused while this computer isn't connected, as Publish is: the servers have to hear of both.
+
 ## Done when
 In the browser: a device asks for LAN and Tunnel and is approved without Tunnel; it is removed, and another one joins by the same name; one is renamed from its menu; with thinkpol disconnected on this computer the app says so, and every action that needs it says so too.
 
