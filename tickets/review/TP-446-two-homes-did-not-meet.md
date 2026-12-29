@@ -34,3 +34,4 @@ It is known which of the two was silent and why. If thinkpol was wrong, a test f
 ## Log
 - 2026-12-29 created in backlog, from the first full lab on a Mac
 - 2026-12-29 backlog → in-progress — owner: agent-tp-446, branch: tp-446-homes-meet
+- 2026-12-29 in-progress → review — both causes forced in the lab and fixed; 210 starts of three homes in a row met at the first attempt, before the changes of the review (4 of 420 did not without the longer wait for STUN). Not verified: the failed run itself, whose output does not say what kept the router quiet, and a real router
