@@ -8,8 +8,8 @@ repo: thinkpol-vpn
 size: M
 depends_on: [TP-396, TP-419]
 refs: []
-owner: ""
-branch: ""
+owner: agent-tp-446
+branch: tp-446-homes-meet
 ---
 
 ## Goal
@@ -25,3 +25,4 @@ It is known which of the two was silent and why. If thinkpol was wrong, a test f
 
 ## Log
 - 2026-12-29 created in backlog, from the first full lab on a Mac
+- 2026-12-29 backlog → in-progress — owner: agent-tp-446, branch: tp-446-homes-meet
