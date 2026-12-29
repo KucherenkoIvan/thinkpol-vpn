@@ -41,7 +41,7 @@ func fill(c net.Conn, b []byte) {
 // Fast connections get more memory, one member's a share of it, and together they hold no more
 // than there is, when neither end reads any longer.
 func TestTheMemoryOfConnections(t *testing.T) {
-	const buffer, all, one, each = 32 << 10, 12 << 20, 4 << 20, 20
+	const buffer, all, one, each = 32 << 10, 3 << 20, 1 << 20, 5
 	owners := []netip.Addr{netip.MustParseAddr("100.64.0.1"), netip.MustParseAddr("100.64.0.2")}
 	a := newSender(t, ipstack.Options{Owner: func(a netip.Addr) (netip.Addr, bool) { return a, true }, Buffer: buffer, Spare: ipstack.Bound{All: all, One: one}})
 	send := tcpip.TCPSendBufferSizeRangeOption{Min: 4 << 10, Default: senders, Max: senders}
