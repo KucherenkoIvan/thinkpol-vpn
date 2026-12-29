@@ -40,6 +40,7 @@ func (h fakeHolder) TakeDown() error {
 }
 
 func (fakeHolder) Covers(int, []byte, int, []byte, int) bool { return false }
+func (fakeHolder) SitesChanged()                             {}
 
 type sink struct {
 	next chan string

@@ -150,3 +150,31 @@ func TestAFailedUpdateKeepsTheSystemsOwnCauses(t *testing.T) {
 		t.Errorf("the system's stale upstreams are lost: %v", p)
 	}
 }
+
+// The phone's holder hears that sites go another way when the resolver has it, and never where
+// the rules decide no name.
+func TestTheHolderHearsOfChangedSites(t *testing.T) {
+	changed := dataplane.ResolverConfig{SitesChanged: true, Route: func(string) dataplane.NameRoute { return dataplane.NameRoute{Kind: dataplane.ResolveBlock} }}
+	for _, tt := range []struct {
+		name string
+		mode domain.Mode
+		c    dataplane.ResolverConfig
+		want int
+	}{
+		{"changed", domain.ModeTunnel, changed, 1},
+		{"not changed", domain.ModeTunnel, dataplane.ResolverConfig{Route: changed.Route}, 0},
+		{"mode lan", domain.ModeLAN, changed, 0},
+	} {
+		n := NewNetwork(NetworkOptions{Log: slog.New(slog.DiscardHandler), Device: &Device{
+			SystemUpstreams: func([]netip.Addr) ([]netip.Addr, error) { return nil, nil },
+		}})
+		told := 0
+		n.o.Device.Stack = &Stack{Search: func([]string) {}, SitesChanged: func() { told++ }}
+		n.Begin(tt.mode)
+		r := n.OpenResolver(resolving(false), nil)
+		r.Update(tt.c)
+		if told != tt.want {
+			t.Errorf("%s: told %d times, want %d", tt.name, told, tt.want)
+		}
+	}
+}

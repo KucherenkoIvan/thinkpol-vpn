@@ -77,6 +77,9 @@ type Stack struct {
 	// Search is told the space's zones before the route table's first Enforce: an Android
 	// VPN is made with both.
 	Search func(zones []string)
+	// SitesChanged is called once a rule by name is another one, and the resolver and the
+	// route table have it: an app may still go by what it was answered before.
+	SitesChanged func()
 }
 
 // RouteTable is a routetable.Enforcer.

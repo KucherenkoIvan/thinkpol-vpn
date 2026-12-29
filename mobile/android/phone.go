@@ -46,6 +46,9 @@ type Holder interface {
 	// Covers is whether the VPN is for the app that has this socket of the phone; from is
 	// the phone's end. It isn't where nobody has it.
 	Covers(protocol byte, from, to netip.AddrPort) bool
+	// SitesChanged says that sites go another way from now on. Apps should ask for their
+	// names again, and open new connections.
+	SitesChanged()
 }
 
 type VPN struct {
@@ -167,9 +170,10 @@ func (p *Phone) Device() host.Device {
 		NewKillSwitch: func() host.Firewall { return nil }, // Android has one of its own
 		PassUsers:     func([]uint32, *firewall.Confined) error { return nil },
 		Stack: &host.Stack{
-			Net:      dns.Net{ListenPacket: p.stack.ListenPacket, Listen: p.stack.Listen, Dial: p.dial},
-			Sites:    p.sites,
-			Resolver: Resolver,
+			Net:          dns.Net{ListenPacket: p.stack.ListenPacket, Listen: p.stack.Listen, Dial: p.dial},
+			Sites:        p.sites,
+			Resolver:     Resolver,
+			SitesChanged: p.holder.SitesChanged,
 			Search: func(zones []string) {
 				p.mu.Lock()
 				defer p.mu.Unlock()

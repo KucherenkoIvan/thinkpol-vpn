@@ -116,6 +116,7 @@ func (h *fakeHolder) SetUp(v VPN) (wgtun.Device, error) {
 }
 
 func (h *fakeHolder) TakeDown() error { h.down++; return nil }
+func (h *fakeHolder) SitesChanged()   {}
 
 func newPhone(t *testing.T) (*Phone, *fakeHolder) {
 	t.Helper()

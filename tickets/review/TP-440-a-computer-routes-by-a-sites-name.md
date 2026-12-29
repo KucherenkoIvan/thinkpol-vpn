@@ -48,7 +48,7 @@ macOS's way, without its TUN, both ends and the sockets in one process: 2100-360
 ## Won't handle
 - A ping to a direct site on macOS and Windows gets no answer (by IPv6 on Windows it does), and on macOS there are no direct sites by IPv6: such a site has its IPv4 address alone.
 - On macOS and Windows a site whose rule changes from `direct` is refused at the old address until the app looks the name up again.
-- On macOS and Windows a site that goes direct by its name and by its address has its real address, for the system's full speed. When its name's rule turns to the tunnel, open connections stay direct until they end, and new ones until the app looks the name up again (within a minute in a browser).
+- On macOS and Windows a site that goes direct by its name and by its address has its real address, for the system's full speed. When its name's rule turns to the tunnel, open connections stay direct until they end, and new ones until the app looks the name up again (Chrome keeps a name for 60 s and an open connection for as long as it is used).
 - Another network ends direct sites' connections on macOS and Windows within 10 s. Until then a new one to an address in use may fail. Another Wi-Fi that gives the same IPv4 address isn't noticed: a download that only receives hangs until the app gives up.
 - On a Mac the first connection to a direct site's address waits for its route and the kill switch's table, and other direct sites' packets and names with it.
 - Where the sites' own TUN fails, as if somebody removes the adapter, the log says so and the status doesn't: direct sites don't open until the next start.

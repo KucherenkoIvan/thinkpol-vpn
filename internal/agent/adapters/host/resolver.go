@@ -55,7 +55,8 @@ func (n *Network) OpenResolver(s netmap.Section, upstreams []netip.AddrPort) dat
 	r := dnsResolver{listen: n.o.DNSListen, mode: n.mode}
 	switch over := n.stack(); {
 	case over != nil:
-		o.Net, o.Sites, r.at = over.Net, over.Sites, over.Resolver
+		o.Net, o.Sites = over.Net, over.Sites
+		r.at, r.sitesChanged = over.Resolver, over.SitesChanged
 		over.Search(zonesOf(s))
 	case !n.inWorker():
 		// Queries to exit nodes leave through the TUN only, never around it.

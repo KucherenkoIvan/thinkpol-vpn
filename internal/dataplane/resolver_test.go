@@ -1,6 +1,7 @@
 package dataplane_test
 
 import (
+	"fmt"
 	"maps"
 	"net/netip"
 	"slices"
@@ -146,6 +147,95 @@ func TestTheResolverFollowsTheMapAndTheRules(t *testing.T) {
 		s.apply(t)
 		if c := recs[s].config(); len(c.Listen) != 0 {
 			t.Errorf("an exit whose egress went off listens on %v", c.Listen)
+		}
+	})
+}
+
+// changeRecorder keeps, for each time it is told that sites go another way, what the route
+// table and the resolver had by then.
+type changeRecorder struct {
+	dnsRecorder
+	routes *fakeRouteTable
+	told   []string
+}
+
+func (r *changeRecorder) Update(c dataplane.ResolverConfig) {
+	r.dnsRecorder.Update(c)
+	if !c.SitesChanged {
+		return
+	}
+	const site = "www.example.ru"
+	calls, _ := r.routes.since(0)
+	way := calls[len(calls)-1].Sites(site, netip.MustParseAddr("192.0.2.1"))
+	r.told = append(r.told, fmt.Sprint(way, " ", c.Route(site).Kind == dataplane.ResolveDirect))
+}
+
+// Whoever keeps an app from going by an old answer hears of every change of a rule by name,
+// once, when all else has it, and of nothing else.
+func TestAChangedRuleByNameIsToldOnce(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		net := memory.NewNetwork(memory.Datagram)
+		a, s, b := m0()
+		s.section.Node.Egress = true
+		space := func(texts ...string) {
+			withChain(t, a, s, append(texts, "geoip:ru -> direct", "default -> chain:nl")...)
+		}
+		space()
+		rt := &fakeRouteTable{}
+		rec := &changeRecorder{routes: rt}
+		a.routes, a.dns, a.sites = rt, rec, true
+		a.section.Presets = netmap.RulePresets{Chain: "nl"}
+		s.start(t, net)
+		a.start(t, net)
+		began := &dnsRecorder{}
+		b.section.Rules, b.dns = []netmap.Rule{mustRule(t, "domain:www.example.ru -> direct")}, began
+		if b.start(t, net); began.n == 0 || began.config().SitesChanged {
+			t.Error("a start with a rule by name counts as a change")
+		}
+		set := func(split rules.SplitTunnel, texts ...string) func() {
+			l := rules.Local{SplitTunnel: split}
+			for _, text := range texts {
+				l.Rules = append(l.Rules, mustRule(t, text))
+			}
+			return func() {
+				if err := a.engine.SetRules(l); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		bySpace := func(texts ...string) func() { return func() { space(texts...); a.apply(t) } }
+		const suffix, name = "domain-suffix:example.ru", "domain:www.example.ru"
+		direct, tunnel, block := fmt.Sprint(netmap.Direct, " true"), fmt.Sprint(netmap.ToChain("nl"), " false"), fmt.Sprint(netmap.Block, " false")
+		for _, step := range []struct {
+			what string
+			do   func()
+			told string // empty: not told
+		}{
+			{"the start without a rule by name", func() {}, ""},
+			{"an own rule", set(rules.SplitTunnelSpace, name+" -> direct"), direct},
+			{"the same again", set(rules.SplitTunnelSpace, name+" -> direct"), ""},
+			{"its action", set(rules.SplitTunnelSpace, name+" -> block"), block},
+			{"an own rule by address beside it", set(rules.SplitTunnelSpace, "cidr:192.0.2.0/24 -> direct", name+" -> block"), ""},
+			{"a rule that never decides", set(rules.SplitTunnelSpace, name+" -> block", name+" -> direct"), ""},
+			{"no own rule", set(rules.SplitTunnelSpace), tunnel},
+			{"the same map", func() { a.apply(t) }, ""},
+			{"a map with another rule by address", bySpace("cidr:198.51.100.0/24 -> direct"), ""},
+			{"a map with a rule by name", bySpace(suffix + " -> direct"), direct},
+			{"a list that arrived", func() { _ = a.engine.ReloadRules() }, ""},
+			{"a preset without the space's rules", set(rules.SplitTunnelOff), tunnel},
+			{"the space's rules again", set(rules.SplitTunnelSpace), direct},
+			{"a map without it", bySpace(), tunnel},
+		} {
+			rec.told = nil
+			step.do()
+			synctest.Wait()
+			var want []string
+			if step.told != "" {
+				want = []string{step.told}
+			}
+			if !slices.Equal(rec.told, want) {
+				t.Errorf("%s: told %q, want %q", step.what, rec.told, want)
+			}
 		}
 	})
 }
