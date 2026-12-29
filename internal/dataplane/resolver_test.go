@@ -48,14 +48,15 @@ func routeKind(c dataplane.ResolverConfig, name string) (dataplane.NameRouteKind
 
 // A device's resolver serves its own and its peers' names, and resolves
 // other names by its rules: direct ones by the domestic upstream, the
-// rest through the tunnel at its chain's exit. An exit's serves the
-// space's overlay; other nodes that run closed off have none.
+// rest through the tunnel at its chain's exit, also while it is an exit itself. One that
+// runs closed off serves the space's overlay as an exit; otherwise it has none.
 func TestTheResolverFollowsTheMapAndTheRules(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		net := memory.NewNetwork(memory.Datagram)
 		a, s, b := m0()
 		s.section.Node.Egress, s.closedOff = true, true
 		a.section.SpaceName, a.section.Node.Name = "home", "device-a"
+		a.section.Node.Egress = true // its own names still go by its rules
 		for i, name := range map[netmap.NodeID]string{s.id: "server-1", b.id: "device-b"} {
 			j := slices.IndexFunc(a.section.Peers, func(p netmap.Peer) bool { return p.ID == i })
 			a.section.Peers[j].Name = name

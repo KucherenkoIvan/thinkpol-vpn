@@ -465,5 +465,11 @@
 // listeners' sockets carry [routetable.Mark], and so does each connection accepted from
 // one, which has them pass the kill switch and stay out of the tunnel.
 //
+// Where such a machine is an exit node, [Outlet] keeps the process of package outlet while
+// the engine has one (dataplane.Outlet), as [OutletUID] and confined like the gate. Members'
+// packets go to it in batches by a seqpacket socket, which drops when full. What comes back,
+// and how the traffic leaves, come by a pipe, which waits. A process that ends is started
+// again, by [DefaultBackoff].
+//
 //archcheck:ports-only it starts and isolates processes (DESIGN.md "Repository layout")
 package supervisor

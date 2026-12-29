@@ -300,6 +300,6 @@ func (e *Engine) setTable() error {
 	if err := e.router.SetTable(t); err != nil {
 		return err
 	}
-	e.routedRules, e.routedExit = e.ruleStatus, len(t.Forward) > 0
+	e.routedRules, e.routedExit = e.ruleStatus, len(t.Forward) > 0 || t.Outlet != nil
 	return nil
 }

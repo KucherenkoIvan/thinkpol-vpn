@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/gate"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/egress"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/netcfg"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
@@ -39,6 +40,8 @@ const (
 	// GateUID is whom the gate runs as: below every worker's and every transport's
 	// program's (package plugins).
 	GateUID = DefaultUIDBase - 1
+	// OutletUID is whom a member's machine's outlet runs as.
+	OutletUID = GateUID - 1
 )
 
 var (
@@ -141,7 +144,7 @@ const (
 	EgressUnsupported    EgressError = "unsupported"    // no supervisor here
 )
 
-func egressError(err error) EgressError {
+func EgressErrorOf(err error) EgressError {
 	switch {
 	case err == nil:
 		return ""
@@ -482,4 +485,18 @@ func exitReason(err error) ExitReason {
 		return ExitKilled
 	}
 	return ExitExited
+}
+
+// OutletConfig is what the process of package outlet is told.
+type OutletConfig struct {
+	dataplane.OutletConfig
+	Version int
+	OutletSettings
+}
+
+// OutletSettings are config.json's for egress. Without Upstreams the exit resolves no names.
+type OutletSettings struct {
+	Interface string
+	Allowed   []netip.Prefix
+	Upstreams []netip.AddrPort
 }

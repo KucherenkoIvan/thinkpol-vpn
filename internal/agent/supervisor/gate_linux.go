@@ -14,7 +14,6 @@ import (
 	"maps"
 	"net/netip"
 	"os"
-	"os/exec"
 	"slices"
 	"sync"
 	"time"
@@ -166,7 +165,7 @@ func (g *gateHost) run(ctx context.Context) error {
 	if err := g.confineUser(); err != nil {
 		return err
 	}
-	p, conn, says, err := g.start()
+	p, conn, says, err := startConfined("gate", GateUID, g.log)
 	if err != nil {
 		return err
 	}
@@ -217,42 +216,6 @@ func (g *gateHost) run(ctx context.Context) error {
 			}
 		}
 	}
-}
-
-// start returns too the pipe that the gate writes on: its socket sends us nothing, so no
-// descriptor of its choice is ever ours.
-func (g *gateHost) start() (p *process, conn *ipc.Conn, says *os.File, err error) {
-	if err := program.KillUser(GateUID); err != nil {
-		return nil, nil, nil, err
-	}
-	conn, child, err := ipc.NewChild()
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	defer func() { _ = child.Close() }()
-	says, theirs, err := os.Pipe()
-	if err != nil {
-		_ = conn.Close()
-		return nil, nil, nil, err
-	}
-	defer func() { _ = theirs.Close() }()
-	cmd := exec.Command(selfExe, "gate")
-	cmd.Args[0] = "thinkpol"
-	cmd.Env, cmd.Dir = []string{}, "/"
-	out := &program.Output{Log: g.log}
-	cmd.Stdout, cmd.Stderr = out, out
-	cmd.ExtraFiles = []*os.File{child, theirs} // ControlFD, SaysFD
-	cmd.WaitDelay = time.Second
-	cmd.SysProcAttr = program.ProcAttr(GateUID)
-	if err = conn.SendOnly(); err == nil {
-		p, err = start(cmd)
-	}
-	if err != nil {
-		_ = conn.Close()
-		_ = says.Close()
-		return nil, nil, nil, fmt.Errorf("start: %w", err)
-	}
-	return p, conn, says, nil
 }
 
 // tellAll makes a new gate the one that is told, and returns the listeners whose

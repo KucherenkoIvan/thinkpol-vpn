@@ -55,8 +55,9 @@ Each package's `doc.go` holds its mechanism; this table is the way in.
 | [`agent/adapters/crashtrace`](internal/agent/adapters/crashtrace/file.go) | the file a device's service sends the agent's stderr to |
 | [`agent/adapters/plugins`](internal/agent/adapters/plugins/installed.go) | the plugins' programs: trying, installing, and whom each runs as |
 | [`agent/service`](internal/agent/service/doc.go) | installing the agent as the host's service: the systemd unit, the launchd daemon, listing the unit's (unsupported) drop-ins |
-| [`agent/supervisor`](internal/agent/supervisor/doc.go) | servers: isolation, egress, the workers as processes; the gate as a process, a member's machine's too |
+| [`agent/supervisor`](internal/agent/supervisor/doc.go) | servers: isolation, egress, the workers as processes; the gate as a process, a member's machine's too, and that machine's outlet |
 | [`agent/gate`](internal/agent/gate/doc.go) | the process that reads what strangers send to a node |
+| [`agent/outlet`](internal/agent/outlet/doc.go) | the process that opens members' connections to the internet, where the exit node is a member's machine |
 | [`agent/learned`](internal/agent/learned/learned.go) | the rule for addresses learned from a peer, and how many a node may send to |
 | [`agent/worker`](internal/agent/worker/doc.go), [`agent/ipc`](internal/agent/ipc/doc.go) | a space's sandboxed data plane and its protocol |
 | [`agent/adapters/localapi`](internal/agent/adapters/localapi/doc.go) | the local API: socket, gates, limits |
@@ -75,7 +76,9 @@ Each package's `doc.go` holds its mechanism; this table is the way in.
 | [`dataplane/routetable`](internal/dataplane/routetable/doc.go), [`dataplane/netcfg`](internal/dataplane/netcfg/doc.go) | route-table mode on Linux and macOS; routes and rules |
 | [`dataplane/ifbind`](internal/dataplane/ifbind/doc.go), [`dataplane/trusteddir`](internal/dataplane/trusteddir/doc.go), [`dataplane/nsthread`](internal/dataplane/nsthread/doc.go) | socket binding; trusted directories; namespace threads |
 | [`dataplane/firewall`](internal/dataplane/firewall/doc.go) | the IPv6 leak guard and the kill switch (nftables, pf) |
-| [`dataplane/egress`](internal/dataplane/egress/doc.go) | a server's uplink |
+| [`dataplane/egress`](internal/dataplane/egress/doc.go) | an exit node's uplink |
+| [`dataplane/packet`](internal/dataplane/packet/packet.go) | reading an IP packet's headers |
+| [`dataplane/ipstack`](internal/dataplane/ipstack/doc.go) | a TCP/IP stack in the process: packets in, sockets out |
 | [`dataplane/dns`](internal/dataplane/dns/doc.go) | the resolver; pointing the OS at it |
 | [`dataplane/blobs`](internal/dataplane/blobs/doc.go), [`lists`](lists/doc.go) | lists and their distribution |
 | [`netmap`](netmap/doc.go) | the signed map |
@@ -95,7 +98,7 @@ Each package's `doc.go` holds its mechanism; this table is the way in.
 - **Lists** sit outside `dataplane` because both planes use them: built offline (`tpol-admin lists build`), distributed by `dataplane/blobs`, read by the rules.
 - **Dependency direction**: `dataplane` and what the map builder needs too import neither `agent` nor go-kernel. The planes meet only through the signed map: this repository never imports thinkpol-admin, but for the lab, which makes its maps with it (`lab/tools`).
 - **The agent's rules know no host.** `agent/domain` and `agent/application` import nothing that touches routes, the firewall, interfaces, DNS, the supervisor or the engine; `make lint` refuses it. Package `agent` binds their ports to `agent/adapters`: a node's in `agent.go`, a server's worker's in `servespace.go`.
-- **Processes are infrastructure.** `agent/supervisor`, `agent/worker`, `agent/gate`, their messages (`agent/ipc`) and `agent/service` start, isolate and install processes. They decide nothing about a node, so they stay outside the agent's layers.
+- **Processes are infrastructure.** `agent/supervisor`, `agent/worker`, `agent/gate`, `agent/outlet`, their messages (`agent/ipc`) and `agent/service` start, isolate and install processes. They decide nothing about a node, so they stay outside the agent's layers.
 - **Domain outside the agent**: `netmap`, `lists` and `internal/dataplane/rules` are what a space and its members decide, not how a host does it, so the agent's domain may import them. thinkpol-admin imports the first two.
 - **Mobile**: everything under `dataplane`, `netmap`, `lists`, `linksettings`, `join` and `telemetry` is pure Go; all of it except `tun`, `egress` and `firewall` builds for Android. `mobile/` is the agent as an Android app's library, a Go module of its own, so that gVisor's TCP/IP stack and gomobile are nobody else's dependencies.
 

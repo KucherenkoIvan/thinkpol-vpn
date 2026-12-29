@@ -1,22 +1,21 @@
-// Package egress finds the way a server's internet traffic leaves it: the
+// Package egress finds the way an exit node's internet traffic leaves it: the
 // uplink the root namespace's default routes use, and the families it
 // carries. Linux-only, and not on Android.
 //
 // # Egress
 //
-// A node whose section allows egress is its space's exit through Linux's
+// A server whose section allows egress is its space's exit through Linux's
 // own forwarding and nftables NAT (masquerade, NAT66 for IPv6), in two
 // places: the space's worker namespace, which forwards and SNATs the
 // space's traffic to its transit address, and the root namespace, which
 // masquerades the transit ranges out of the uplink to the node's public
 // address. Both are the supervisor's tables (package supervisor, under
-// "Egress"). Only a worker is an exit node: its engine writes what peers send
-// for the internet to its TUN (dataplane.EngineConfig.ClosedOff makes the
+// "Egress"). Its worker's engine writes what peers send for the internet to its TUN (dataplane.EngineConfig.ClosedOff makes the
 // overlay device one of router.Table's Forward egresses, relaxing the
 // Local check for destinations outside the overlay networks; other overlay
-// destinations are still dropped), while a node that isn't closed off never
-// sets ClosedOff and never forwards, whatever its section says. A userspace
-// TCP/IP stack is a later alternative.
+// destinations are still dropped). A node that isn't closed off never forwards: its
+// engine gives them to an outlet (dataplane.EngineConfig.Outlet), a process
+// that opens the connections itself (package outlet).
 //
 // # The uplink
 //

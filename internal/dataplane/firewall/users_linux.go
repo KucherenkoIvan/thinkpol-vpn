@@ -12,6 +12,8 @@ import (
 	"github.com/google/nftables"
 	"github.com/google/nftables/binaryutil"
 	"github.com/google/nftables/expr"
+
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/netcfg"
 )
 
 const (
@@ -90,22 +92,16 @@ func PassUsers(users []uint32, confined *Confined) error {
 // programs' replies: the kernel looks for the way back without the user, and finds the
 // tunnel.
 func checkReversePath(proc string) error {
-	filter := func(where string) string {
-		b, _ := os.ReadFile(filepath.Join(proc, "sys/net/ipv4/conf", where, "rp_filter"))
-		return strings.TrimSpace(string(b))
-	}
 	routes, err := os.ReadFile(filepath.Join(proc, "net/route")) // the main table's
 	if err != nil {
 		return fmt.Errorf("firewall: %w", err)
 	}
-	all := filter("all")
 	for line := range strings.Lines(string(routes)) {
 		f := strings.Fields(line)
 		if len(f) < 2 || f[1] != "00000000" {
 			continue
 		}
-		// The kernel takes the greater of the two.
-		if own := filter(f[0]); max(all, own) == "1" {
+		if netcfg.StrictReversePath(proc, f[0]) {
 			return fmt.Errorf("firewall: rp_filter drops what answers a transport's program or this node's listeners on %s: run sysctl -w net.ipv4.conf.all.rp_filter=2", f[0])
 		}
 	}

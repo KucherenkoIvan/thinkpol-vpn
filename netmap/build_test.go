@@ -107,11 +107,10 @@ func TestBuildRejectsInvalidContents(t *testing.T) {
 		{"no IPv6 address", entry(func(s *Section) { s.Node.IPv6 = netip.Addr{} })},
 		// what can't run yet
 		{"LAN on a node with a listener", entry(func(s *Section) { s.Node.LAN = true })},
-		{"tunnel on an exit node", exit(func(s *Section) { s.Node.Tunnel = true })},
-		{"egress on a member's node", device(func(s *Section) { s.Node.Egress = true })},
 		{"rules with tunnel off", device(func(s *Section) { s.Node.Tunnel = false })},
 		// a hidden node: no link with a device either way, nobody passes for
 		// another, its address under no other id
+		{"a peer comes for the exit of a node with egress off", entry(func(s *Section) { s.Peers[0].ExitOnly = true })},
 		{"device links to a relay whose ingress goes off", entry(func(s *Section) { s.Node.Ingress = false })},
 		{"device dials by an egress interface", device(func(s *Section) {
 			e := s.Links[0].Endpoints[0]

@@ -375,7 +375,7 @@ func (s *Supervisor) refreshUplinkLocked() bool {
 	}
 	exitChanged := s.exit.Uplink != was.exit.Uplink
 	switch {
-	case s.exitErr != nil && egressError(s.exitErr) != egressError(was.exitErr):
+	case s.exitErr != nil && EgressErrorOf(s.exitErr) != EgressErrorOf(was.exitErr):
 		s.log.Warn("the egress interface can't be used: the members have no internet", "interface", name, "err", s.exitErr)
 	case exitChanged:
 		s.log.Info("egress interface", "interface", name, "ipv4", s.exit.IPv4, "ipv6", s.exit.IPv6)
@@ -464,7 +464,7 @@ func (s *Supervisor) Egress() EgressInfo {
 		up = egress.Uplink{}
 	}
 	on := s.forwarding.on()
-	return EgressInfo{Interface: s.opts.EgressInterface, Uplink: up.Name, IPv4: up.IPv4, IPv6: up.IPv6, Forwarding4: on[0], Forwarding6: on[1], Err: egressError(err)}
+	return EgressInfo{Interface: s.opts.EgressInterface, Uplink: up.Name, IPv4: up.IPv4, IPv6: up.IPv6, Forwarding4: on[0], Forwarding6: on[1], Err: EgressErrorOf(err)}
 }
 
 type egressBeforeRebuild struct {

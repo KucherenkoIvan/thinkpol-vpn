@@ -1,24 +1,17 @@
 package android
 
 import (
-	"encoding/binary"
 	"net/netip"
 	"time"
+
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/packet"
 )
 
 const (
-	tcpProtocol, udpProtocol = 6, 17
-
 	// maxFlows is some 600 KB.
 	maxFlows = 4096
 	askAgain = time.Second
 )
-
-// flow is a connection, or all that leaves one UDP port; from is the sender's end.
-type flow struct {
-	protocol byte
-	from, to netip.AddrPort
-}
 
 // flows drops what an app outside the VPN sends into it, by binding to its interface. Android
 // knows whose a socket is but takes long to say it, so each flow is asked for once: a TCP one
@@ -37,7 +30,7 @@ type flow struct {
 //     the apps on the list resolve nothing. Its "Automatic" works.
 type flows struct {
 	covers func(protocol byte, from, to netip.AddrPort) bool
-	known  map[flow]verdict
+	known  map[packet.Flow]verdict
 }
 
 type verdict struct {
@@ -45,62 +38,26 @@ type verdict struct {
 	asked time.Time
 }
 
-func (f *flows) pass(packet []byte) bool {
-	of, flags, ok := flowOf(packet)
+func (f *flows) pass(p []byte) bool {
+	of, flags, ok := packet.FlowOf(p)
 	if !ok {
 		return false
 	}
-	if flags == syn|ack {
+	if flags == packet.SYN|packet.ACK {
 		return true
 	}
-	to := of.to
-	if of.protocol == udpProtocol {
-		of.to = netip.AddrPort{} // a socket may send to hundreds
+	to := of.To
+	if of.Protocol == packet.UDP {
+		of.To = netip.AddrPort{} // a socket may send to hundreds
 	}
 	v, known := f.known[of]
-	if known && flags != syn && (of.protocol == tcpProtocol && v.pass || time.Since(v.asked) < askAgain) {
+	if known && flags != packet.SYN && (of.Protocol == packet.TCP && v.pass || time.Since(v.asked) < askAgain) {
 		return v.pass
 	}
 	if f.known == nil || len(f.known) >= maxFlows {
-		f.known = map[flow]verdict{}
+		f.known = map[packet.Flow]verdict{}
 	}
-	v = verdict{f.covers(of.protocol, of.from, to), time.Now()}
+	v = verdict{f.covers(of.Protocol, of.From, to), time.Now()}
 	f.known[of] = v
 	return v.pass
 }
-
-const syn, ack = 0x02, 0x10
-
-// flowOf is not ok for what has no ports. flags are TCP's syn and ack.
-func flowOf(p []byte) (f flow, flags byte, ok bool) {
-	src, dst, ok := addresses(p)
-	if !ok {
-		return flow{}, 0, false
-	}
-	head, protocol := ipHead(p), p[6]
-	if dst.Is4() {
-		if fragment(p) {
-			return flow{}, 0, false
-		}
-		protocol = p[9]
-	}
-	if protocol != tcpProtocol && protocol != udpProtocol || len(p) < head+4 {
-		return flow{}, 0, false
-	}
-	if protocol == tcpProtocol && len(p) > head+13 {
-		flags = p[head+13] & (syn | ack)
-	}
-	at := func(i int) uint16 { return binary.BigEndian.Uint16(p[head+i:]) }
-	return flow{protocol, netip.AddrPortFrom(src, at(0)), netip.AddrPortFrom(dst, at(2))}, flags, true
-}
-
-// ipHead is where the IP header ends.
-func ipHead(p []byte) int {
-	if p[0]>>4 == 4 {
-		return int(p[0]&15) * 4
-	}
-	return 40
-}
-
-// fragment is whether an IPv4 packet is one.
-func fragment(p []byte) bool { return binary.BigEndian.Uint16(p[6:])&0x3fff != 0 }
