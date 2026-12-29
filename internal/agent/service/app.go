@@ -108,7 +108,7 @@ func (in Installer) removeApp() error {
 	}
 	endApp()
 	if err := unregisterApp(); err != nil {
-		in.say("warning: the app's place in the Start menu, its links, its start at login or its entry among the installed apps stay: %v", err)
+		in.say("warning: the app's place in the Start menu, its links, its opening at login or its entry among the installed apps stay: %v", err)
 	}
 	return in.clearApp(nil)
 }

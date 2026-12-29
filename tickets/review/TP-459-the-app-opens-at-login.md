@@ -26,7 +26,7 @@ After a restart thinkpol connects by itself with "Connect at start" on, but noth
 - A Linux desktop that shows no such icons: the app is there unseen, and opening it shows its window.
 - On the Mac, the switch turned off elsewhere while the app is closed: the next login opens the app once more, and it ends unseen and takes itself out.
 - On the Mac, an app that is deleted and then put back at the same place isn't among the login items again before the switch goes off and on: it can't be told from one that the member took out.
-- On Windows, a user taken out of the group, who may still start the service until the next install: the app stays after two minutes and says that they aren't allowed.
+- On the Mac, a try to get among the login items that fails isn't repeated before the switch goes off and on: a refusal of the member's looks the same.
 - The service itself trying again after it missed Windows' limit, on a PC where nobody signs in.
 
 ## Done when
@@ -35,3 +35,4 @@ On each of the three systems: with the switch on, signing in shows the eye and n
 ## Log
 - 2026-12-29 created in backlog, at the owner's yes
 - 2026-12-29 backlog → in-progress — owner: agent-tp-459, branch: tp-459-opens-at-login (thinkpol-vpn and thinkpol-tray)
+- 2026-12-29 in-progress → review — reviewed by go-paranoid and Grok, answered. Not verified: a real sign-in on Windows and on a Mac, and what macOS says when the app puts itself among the login items. The Linux package and the eye without a window were checked in containers, on arm64.
