@@ -223,9 +223,9 @@
 //
 // The service runs `up -service` ([Config.Service]), under which a device keeps its
 // connect choice for the boot ([ports.ConnectRecord]: [ConnectRecordFile] next to
-// the host's agent lock, stamped with the boot session). The first start of a boot goes by
-// connect-on-boot (PRD D5: off unless the member, or the owner's default, turns it on), a
-// later one by the record: a crash and the service's
+// the host's agent lock, stamped with the boot session). The first start of a boot, and one after a
+// quit, which leaves no record, goes by connect-on-boot (PRD D5: off unless the member, or
+// the owner's default, turns it on), a later one by the record: a crash and the service's
 // restart neither drop a connected member (whose traffic would go direct)
 // nor undo their disconnect or rollback. Each Connect, Disconnect and [Rollback] is
 // recorded before it is acted on, and a Connect that fails, leaving the device down,

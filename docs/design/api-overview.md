@@ -114,7 +114,7 @@ Where each is and the check on all of them: [configuration](configuration.md#fou
 |---|---|---|---|
 | directory | node | 0700 root | — |
 | `agent.lock` | node: one agent per host | 0600 root | node, `service install`, `service uninstall`, `rollback` |
-| `connect` | node, under the service: the boot's connect choice; `rollback`, recording it down | 0600 | node at start, under `agent.lock` |
+| `connect` | node, under the service: the boot's connect choice, removed after a `quit`; `rollback`, recording it down | 0600 | node at start, under `agent.lock` |
 | `netcfg/<dev>-<ino>.<owner>.lock` (Linux) | node: one configurator per owner and namespace | 0600 | node |
 | `netcfg/` lock and route record per owner (macOS) | node | — | node; `diag` |
 | `forwarding.json` | a server's supervisor, while it turns, or has turned, forwarding on (or accept_ra it couldn't put back stays 2) | 0600 | the next supervisor, after a crash |

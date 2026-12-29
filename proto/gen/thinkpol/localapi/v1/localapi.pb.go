@@ -5259,7 +5259,7 @@ type Status struct {
 	// refuses.
 	MapsRefused uint64 `protobuf:"varint,15,opt,name=maps_refused,json=mapsRefused,proto3" json:"maps_refused,omitempty"`
 	// A device's connect-on-boot: whether the service connects it at a
-	// boot's first start.
+	// boot's first start and the one after a Quit.
 	ConnectOnBoot bool `protobuf:"varint,16,opt,name=connect_on_boot,json=connectOnBoot,proto3" json:"connect_on_boot,omitempty"`
 	// The previous run under a device's service crashed or exited with an
 	// error: it left a trace on its stderr, which Diagnose's last_run has.

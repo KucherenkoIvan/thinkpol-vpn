@@ -46,7 +46,7 @@ commands:
   space                    switch to another space that this machine is in; the kill switch holds meanwhile, and a joining that is under way is given up
   spaces                   list the spaces this machine is in: name, id, mode and which is active
   split-tunnel             show or set what this device sends into the tunnel
-  start                    start the installed service if it is down; after a quit it comes up disconnected; for the thinkpol group, no root needed
+  start                    start the installed service if it is down; after a quit it connects only with connect-on-boot on; for the thinkpol group, no root needed
   status                   show the running node's state: connection, relays that answer, health, links, peers
   up                       run this node from its keys, map and config.json
   version                  print the version
