@@ -176,13 +176,11 @@ func (f *Forwarder) Take(p []byte) bool {
 	return goes
 }
 
-// Refuse resets a TCP connection, unless it may go and opens so, and is false for the rest.
-func (f *Forwarder) Refuse(p []byte) bool {
-	of, _, ok := packet.FlowOf(p)
-	if ok = ok && of.Protocol == packet.TCP; ok {
+// Refuse resets a TCP connection, unless it may go and opens so, and drops the rest.
+func (f *Forwarder) Refuse(p []byte) {
+	if of, _, ok := packet.FlowOf(p); ok && of.Protocol == packet.TCP {
 		f.Stack.Take(p)
 	}
-	return ok
 }
 
 // Len is how many connections and sockets there are.

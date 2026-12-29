@@ -4,6 +4,7 @@ package ipstack_test
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"net"
@@ -11,8 +12,10 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/unix"
 
@@ -264,6 +267,33 @@ func TestUnreachable(t *testing.T) {
 		if ipstack.Unreachable(p) != nil {
 			t.Errorf("%s has an answer", what)
 		}
+	}
+}
+
+// What waits at a listener holds memory that is nobody's.
+func TestFewWaitToBeAccepted(t *testing.T) {
+	var a, b ipstacktest.Host
+	a = ipstacktest.NewHost(t, mtu, func(p []byte) { b.Take(p) })
+	b = ipstacktest.NewHost(t, mtu, func(p []byte) { a.Take(p) })
+	at := netip.MustParseAddrPort("100.64.0.1:53")
+	l, err := b.Listen(at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = l.Close() }()
+	var all sync.WaitGroup
+	for range 100 {
+		all.Go(func() {
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+			if c, err := a.Dial(ctx, "tcp", own4, at); err == nil {
+				t.Cleanup(func() { _ = c.Close() })
+			}
+		})
+	}
+	all.Wait()
+	if n := len(b.RegisteredEndpoints()); n < 10 || n > 50 { // and those that are half open
+		t.Errorf("%d connections of 100 wait", n)
 	}
 }
 

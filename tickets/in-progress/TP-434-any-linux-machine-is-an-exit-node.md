@@ -36,7 +36,7 @@ One TCP connection from device to internet and back, Mbit/s, on one machine in t
 | the outlet alone, no space in between | 928 | 820 |
 | the link alone, no exit | 277 | 306 |
 
-An earlier run gave 444/465 against 455/498 for the server. So the two ways are as fast as each other, and the limit is encryption, twice for each packet, on a processor without AVX2. One run each, and the member's machine was linked by `p2p`, the server by `udp`: differences under about a tenth say nothing. The link alone being slower was not looked into.
+An earlier run gave 444/465 against 455/498 for the server. So the two ways are as fast as each other, and the limit is encryption, twice for each packet. One run each, and the member's machine was linked by `p2p`, the server by `udp`: differences under about a tenth say nothing. The link alone being slower was not looked into.
 
 ## Won't handle
 - macOS and Windows: no exit there.
@@ -48,6 +48,11 @@ An earlier run gave 444/465 against 455/498 for the server. So the two ways are 
 - Links to other nodes by the `egress.interface` of such a machine: only a node that runs closed off has them.
 - The kernel's memory for the sockets, which comes on top of the 256 MB.
 - More speed for programs that send many small pieces: at most 32 wait for a member's answer at a time, as each takes far more memory than its data.
+- A DNS server that the machine's owner runs at its overlay address: on an exit node port 53 there is the exit's resolver, and with `dns` off nobody answers.
+- Names over TCP for everybody while one member holds all 64 connections to the resolver. Names over UDP go on.
+- Another public IPv6 subnet of the same home, which the machine isn't on: members reach it as the machine does. A home's firewall between its subnets is where that is refused.
+- Orders to an outlet that takes none for a second, as in a flood of packets: it is started again, and connections end.
+- A machine that encrypts as fast as it can for a member's download: its own packets wait with the member's, 50 ms at 86 Mbit/s on a busy machine. None were lost.
 - The firewall's entry for the outlet's user after a kill stays for up to 30 s. Nothing runs as that user then.
 
 ## Done when
