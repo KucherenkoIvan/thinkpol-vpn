@@ -13,6 +13,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/sites"
 	"github.com/KucherenkoIvan/thinkpol-vpn/lists"
 )
 
@@ -43,7 +44,7 @@ type routes struct {
 func (r *routes) Enforce(_ context.Context, w routetable.Want) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.p.setWays(ways{w.Direct, w.Sites})
+	r.p.setWays(sites.Ways{Direct: w.Direct, Site: w.Sites})
 	if w.Interim {
 		return nil
 	}
@@ -100,7 +101,7 @@ func (r *routes) goesOn(v VPN, w routetable.Want) bool {
 	return w.ListArrived
 }
 
-func (p *Phone) setWays(w ways) {
+func (p *Phone) setWays(w sites.Ways) {
 	p.mu.Lock()
 	t := p.tun
 	p.mu.Unlock()
@@ -108,9 +109,9 @@ func (p *Phone) setWays(w ways) {
 		return
 	}
 	if d := t.now.Load(); d != nil {
-		d.direct.change(w)
+		d.direct.Change(w)
 	}
-	t.sites.change(w)
+	t.sites.Change(w)
 }
 
 func (p *Phone) vpnNow() *vpnTUN {
@@ -126,7 +127,7 @@ func (p *Phone) swap(d device, w routetable.Want) error {
 	p.mu.Lock()
 	t := p.tun
 	p.mu.Unlock()
-	direct, err := newDirect(ways{w.Direct, w.Sites}, p.sites, func(packet []byte) { _ = t.toPhone([][]byte{packet}, 0) })
+	direct, err := newDirect(sites.Ways{Direct: w.Direct, Site: w.Sites}, p.sites, func(packet []byte) { _ = t.toPhone([][]byte{packet}, 0) })
 	if err != nil {
 		_ = d.Close()
 		return err

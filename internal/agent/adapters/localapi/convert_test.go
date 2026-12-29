@@ -474,4 +474,16 @@ func TestRulesNotAppliedReachStatus(t *testing.T) {
 	if s := statusProto(st, "").GetDataPlane().GetSkipped(); len(s) != 0 {
 		t.Errorf("with only the overlay routed: skipped %v", s)
 	}
+	st.Mode = domain.ModeTunnel
+	why := map[string]bool{"": true}
+	for _, p := range []dataplane.SitesProblem{dataplane.SitesRefused, dataplane.SitesUnanswered} {
+		st.DataPlane = &dataplane.Status{RouteTable: dataplane.RouteTableStatus{Sites: p}}
+		s := statusProto(st, "")
+		skipped := s.GetDataPlane().GetSkipped()
+		if len(skipped) != 1 || why[skipped[0].GetReason()] || !slices.Contains(s.GetHealth().GetProblems(), "entries_skipped") {
+			t.Errorf("%s: skipped %v, health %v", p, skipped, s.GetHealth())
+			continue
+		}
+		why[skipped[0].GetReason()] = true
+	}
 }

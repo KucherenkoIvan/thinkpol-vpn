@@ -503,6 +503,38 @@ func TestOwnersNeverTouchEachOther(t *testing.T) {
 	}
 }
 
+// Of the route table's and the direct sites' scoped routes to one address there is one: whoever
+// comes second sees it held. A dead run's are cleared by their record.
+func TestTheSitesScopedRoutes(t *testing.T) {
+	k, dir := newFakeKernel(), trusteddirtest.TempDir(t)
+	ctx := t.Context()
+	of := newTestConfigurator(t, k, dir, OwnerSites)
+	rt := newTestConfigurator(t, k, dir, OwnerRouteTable)
+	route := Route{Dst: pfx("203.0.113.80/32"), Gateway: ip("192.168.1.1"), Interface: "en0", Scope: "en0"}
+	held := func(c *darwinConfigurator) bool {
+		t.Helper()
+		s, err := c.Survey(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return slices.Contains(s.HeldScoped, Route{Dst: route.Dst, Scope: "en0"})
+	}
+	if err := of.Apply(ctx, Config{Routes: []Route{route}}); err != nil {
+		t.Fatal(err)
+	}
+	if held(of) || !held(rt) {
+		t.Errorf("held for itself %v, for the route table %v", held(of), held(rt))
+	}
+	_ = of.lock.Close() // the process died: the kernel drops the flock
+	next := newTestConfigurator(t, k, dir, OwnerSites)
+	if err := next.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if len(k.scoped) != 0 || held(rt) {
+		t.Errorf("a dead run's route is still there: %v", k.scoped)
+	}
+}
+
 // A configurator that died without Close leaves routes and a record; its
 // successor takes over what the new config wants and removes the rest.
 func TestTakesOverRoutesLeftByACrash(t *testing.T) {
@@ -1555,7 +1587,7 @@ func TestPhysicalRouteBesideAnotherVPN(t *testing.T) {
 		if err != nil || r.Interface != ifc || index != k.ifcs[ifc].index || r.Gateway.IsValid() != (gw != "") || gw != "" && r.Gateway != ip(gw) {
 			t.Errorf("%s: %s by %v, %d, %v; want %s", when, to, r, index, err, ifc)
 		}
-		phys := survey(v, nil).Physical
+		phys := survey(v, nil, nil).Physical
 		if i := slices.IndexFunc(phys, func(r Route) bool { return r.Dst.Contains(ip(to)) }); i < 0 || phys[i] != r {
 			t.Errorf("%s: the survey has another way to %s: %v", when, to, phys)
 		}

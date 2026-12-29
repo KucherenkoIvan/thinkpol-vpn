@@ -34,7 +34,7 @@ var refusals = map[string]struct {
 	"split_tunnel_incomplete":      {exitFailure, "the choice is stored and in place, but laying out the rest of it (an exit node's device or the OS routing table) failed: retrying (see the status)"},
 	"unknown_split_tunnel":         {exitUsage, "no such split tunnel: space, off or domestic-direct"},
 	"apps_unsupported":             {exitFailure, "only a phone can have some of its apps outside the tunnel"},
-	"names_unsupported":            {exitFailure, "only a phone routes by a site's name: a computer takes addresses and prefixes"},
+	"names_unsupported":            {exitFailure, "this computer can't route by a site's name (Linux can from 5.2 on): it takes addresses and prefixes"},
 	"bad_app":                      {exitUsage, "not an app's package name, like org.example.app"},
 	"dns_not_protected":            {exitFailure, "connected, but DNS is not protected: the system may resolve names outside the tunnel; the tunnel stays up{{with .causes}} ({{.}}){{end}}"},
 	"start_failed":                 {exitFailure, "starting the data plane failed at step {{printf \"%q\" .step}}"},

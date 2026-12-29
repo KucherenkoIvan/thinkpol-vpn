@@ -57,7 +57,8 @@ Built (TP-328): [`tun`](../../internal/dataplane/tun/doc.go). Its GUID is derive
 - **mode `lan`**: the links' sockets are bound to the physical adapter, DNS upstreams follow the OS, as on macOS and Linux; the guard isn't loaded, and the kill switch isn't applied.
 - **Equal prefixes.** Windows keeps two routes to one prefix and takes the lower metric (route plus interface). Ours is 0 on both (A1 records whether Windows takes it). A foreign one no higher is `overlay_routes_ahead` in `lan`, and under `tunnel` one of a halve's or a host's length counts in `Ahead` (RR22).
 
-**mode `tunnel`**: built (TP-334), macOS's layout without rejects or upstream routes: [`routetable`](../../internal/dataplane/routetable/doc.go) "Windows: split routes", [`netcfg`](../../internal/dataplane/netcfg/doc.go) "Windows". Two things came out smaller than designed:
+**mode `tunnel`**: built (TP-334), macOS's layout without rejects or upstream routes: [`routetable`](../../internal/dataplane/routetable/doc.go) "Windows: split routes", [`netcfg`](../../internal/dataplane/netcfg/doc.go) "Windows". What the design didn't have:
+- **A second adapter**, `thinkpol-sites`, for the sites that go direct by name (TP-440): [routing.md](routing.md#dns) "On macOS and Windows". Not run on a PC yet.
 - **No route record.** Our routes outside the adapter carry a metric no one else uses, and are told by it.
 - **No re-bind of a link's UDP socket** when the default route changes: the link is redialled, and binds anew.
 
@@ -192,6 +193,7 @@ A stripped build may lack services a stock one has, so A0 first records the edit
 | another TUN holding the default route | under `tunnel`, two default layouts | mode `lan` runs beside another full-tunnel VPN (TP-296's purpose): node host routes outrank its default; `tunnel` needs the other client's TUN mode off | B1 step 4 with the other TUN on |
 | another client's WFP filters | sublayer weights: a hard permit or a block in its sublayer decides before or beside ours (RR78) | `lan` uses no WFP; under `tunnel` the guard and kill switch are proven only with the other TUN mode off | A0 lists providers and sublayers; `diag` lists others' `0xFFFF` sublayers and hard permits |
 | another virtual adapter's routes | routes overlapping the overlay's networks or the split | a foreign route with a metric no higher counts as ahead (`overlay_routes_ahead`, or `Ahead`) | A0 lists adapters and their routes |
+| a proxy client with addresses in 198.18.0.0/15 | thinkpol's addresses for sites are there (TP-440) | health says `entries_skipped` and the status which; one of the two programs has to stop | the ticket's session |
 
 Another full tunnel is not refused: our routes are more specific than its default and lower than its halves, so they win, and the log names its adapter ([`routetable`](../../internal/dataplane/routetable/doc.go)). Whether both work is up to the other's firewall.
 

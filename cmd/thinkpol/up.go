@@ -60,6 +60,11 @@ func runUp(ctx context.Context, e env, args []string) error {
 	if err != nil {
 		return err
 	}
+	if err := routesSites(); err == nil {
+		plat.RoutesSites, plat.OpenSites = true, openSites
+	} else {
+		logs.Info("rules by name decide no connection here", "err", err)
+	}
 	run := localapi.Run{Config: cfg, Logs: logs, Trace: trace, Version: resolveVersion()}
 	for {
 		if err := agent.PutInPlace(run.Config, logs.Logger); err != nil {

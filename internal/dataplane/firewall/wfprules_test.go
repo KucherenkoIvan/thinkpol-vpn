@@ -83,7 +83,7 @@ func addresses(t *testing.T, ps ...string) *lists.Set {
 func TestWindowsGuardLetsOutOnlyWhatMayGoAroundTheTunnel(t *testing.T) {
 	direct := addresses(t, "192.0.2.0/24", "2001:db8:d::/48", "fc00::/7")
 	rules := guardFilters(routetable.Exempt{TUN: "thinkpol", Direct: direct,
-		Overlay:   []netip.Prefix{netip.MustParsePrefix("100.64.0.0/24"), netip.MustParsePrefix("fd12:3456:789a::/48")},
+		Overlay:   []netip.Prefix{netip.MustParsePrefix("100.64.0.0/24"), netip.MustParsePrefix("fd12:3456:789a::/48"), netip.MustParsePrefix("198.18.0.0/15")},
 		Upstreams: []netip.AddrPort{netip.MustParseAddrPort("192.0.2.53:53")}})
 	checkFlows(t, "the guard", rules, []wfpCase{
 		{"a program's lookup through the tunnel", wfpFlow{who: "app", tun: true, to: "100.64.0.1", port: 53}, true},
@@ -112,6 +112,8 @@ func TestWindowsGuardLetsOutOnlyWhatMayGoAroundTheTunnel(t *testing.T) {
 
 		{"a peer past the tunnel", wfpFlow{who: "app", to: "100.64.0.9", port: 22}, false},
 		{"a peer past the tunnel over IPv6, though direct", wfpFlow{who: "app", to: "fd12:3456:789a::9", port: 22}, false},
+		{"a direct site by its own TUN", wfpFlow{who: "app", tun: true, to: "198.19.0.9", port: 443}, true},
+		{"a site's address past both TUNs", wfpFlow{who: "app", to: "198.19.0.9", port: 443}, false},
 		{"a lease from a server in the space's range", wfpFlow{who: "app", to: "100.64.0.1", port: 67, inbound: true}, true},
 	})
 	// The TUN not found: nothing passes for it, whatever adapter it is.

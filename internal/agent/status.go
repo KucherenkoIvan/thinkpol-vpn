@@ -532,7 +532,7 @@ const (
 	ProblemApplyFailed    Problem = "apply_failed"    // DataPlane.LastApplyError says where
 	ProblemNoLinkUp       Problem = "no_link_up"      // no adjacent node answers
 	ProblemNeighborDown   Problem = "neighbor_down"   // some adjacent node doesn't answer
-	ProblemSkipped        Problem = "entries_skipped" // the map holds entries the node can't use
+	ProblemSkipped        Problem = "entries_skipped" // the map holds entries the node can't use, or direct sites don't open
 	ProblemWorkerDown     Problem = "worker_down"     // a space's worker isn't ready
 	ProblemWorkerRestarts Problem = "worker_restarted"
 	ProblemLinksRefused   Problem = "links_refused" // a public listener refused peer links
@@ -724,7 +724,7 @@ func (s Status) dataPlaneProblems(add func(HealthLevel, Problem)) {
 	if routesAll {
 		s.exitProblems(add)
 	}
-	if len(dp.Skipped) > 0 {
+	if len(dp.Skipped) > 0 || dp.RouteTable.Sites != "" {
 		add(HealthDegraded, ProblemSkipped)
 	}
 	if routesAll {

@@ -478,6 +478,12 @@ func (f *fakePF) run(ctx context.Context, stdin []byte, args ...string) (pfOutpu
 		for _, e := range entries {
 			b.WriteString("   " + strings.TrimSuffix(strings.TrimSuffix(e, "/128"), "/32") + "\n")
 		}
+	case anchor != "" && len(args) == 6 && args[0] == "-t" && slices.Equal(args[2:], []string{"-T", "replace", "-f", "-"}):
+		if a == nil { // pfctl makes the table, and pf its anchor
+			a = &fakeAnchor{tables: map[string][]string{}, consts: map[string]bool{}}
+			f.anchors[anchor] = a
+		}
+		a.tables[args[1]] = strings.Fields(string(stdin))
 	default:
 		return fail(fmt.Sprintf("fake pfctl: unexpected %q", args))
 	}

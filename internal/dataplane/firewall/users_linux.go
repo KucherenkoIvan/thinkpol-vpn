@@ -92,9 +92,18 @@ func PassUsers(users []uint32, confined *Confined) error {
 // programs' replies: the kernel looks for the way back without the user, and finds the
 // tunnel.
 func checkReversePath(proc string) error {
+	strict, err := strictReversePath(proc)
+	if err == nil && strict != "" {
+		err = fmt.Errorf("firewall: rp_filter drops what answers a transport's program or this node's listeners on %s: run sysctl -w net.ipv4.conf.all.rp_filter=2", strict)
+	}
+	return err
+}
+
+// strictReversePath is the interface of a default route that has a strict rp_filter, "" for none.
+func strictReversePath(proc string) (string, error) {
 	routes, err := os.ReadFile(filepath.Join(proc, "net/route")) // the main table's
 	if err != nil {
-		return fmt.Errorf("firewall: %w", err)
+		return "", fmt.Errorf("firewall: %w", err)
 	}
 	for line := range strings.Lines(string(routes)) {
 		f := strings.Fields(line)
@@ -102,8 +111,8 @@ func checkReversePath(proc string) error {
 			continue
 		}
 		if netcfg.StrictReversePath(proc, f[0]) {
-			return fmt.Errorf("firewall: rp_filter drops what answers a transport's program or this node's listeners on %s: run sysctl -w net.ipv4.conf.all.rp_filter=2", f[0])
+			return f[0], nil
 		}
 	}
-	return nil
+	return "", nil
 }

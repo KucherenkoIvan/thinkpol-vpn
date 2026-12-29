@@ -49,12 +49,12 @@ type RouteTableWant struct {
 	Sites func(name string, at netip.Addr) netmap.Action
 }
 
-// SiteTUN is a TUN that keeps the sites of [RouteTableWant.Sites] apart, as a phone's does:
-// it takes what goes direct out itself.
+// SiteTUN is a TUN that keeps the sites of [RouteTableWant.Sites] apart: it takes their packets
+// out itself, those that go direct for good.
 type SiteTUN interface {
-	// Way is where the packet goes that it has just read, if it is for a site; false is for
-	// any other, which its address decides. The one that reads asks.
-	Way() (netmap.Action, bool)
+	// Carry gives it what takes a site's packet, with the real address in it by then, to
+	// the exit of a chain. That is safe for concurrent use and keeps nothing of the packet.
+	Carry(by func(packet []byte, chain string))
 }
 
 // RouteTableStatus holds numbers and codes only.
@@ -87,7 +87,21 @@ type RouteTableStatus struct {
 	// UnownedRoutes counts the routes with thinkpol's route flag that no
 	// record names (macOS): with a corrupt record, its leftovers.
 	UnownedRoutes int
+	// Sites is what keeps direct sites from working.
+	Sites SitesProblem
 }
+
+// SitesProblem is a code.
+type SitesProblem string
+
+const (
+	// SitesRefused: the kernel doesn't take their addresses, so they don't open.
+	SitesRefused SitesProblem = "refused"
+	// SitesUnanswered: Linux's strict rp_filter drops what answers.
+	SitesUnanswered SitesProblem = "unanswered"
+	// SitesTaken: another program has addresses of their range (Windows).
+	SitesTaken SitesProblem = "taken"
+)
 
 // RouteTableTriggers counts re-applies: Change, a burst of routing events;
 // Backstop, a minute without one; Retry, while putting it back or the leak

@@ -291,16 +291,17 @@ func TestLocalAPI(t *testing.T) {
 // TestDisconnectLeavesNothingBehind is the teardown check behind the CLI
 // (TestLocalAPI checks only the TUN): with the DNS map (rules and DNS),
 // after `thinkpol disconnect` the TUN, the route table's rules and
-// routes and the IPv6 guard table are gone and resolv.conf is the
-// original; all come back on `connect` — both families' rules, the
-// guard's chain with its table, and AAAA resolution included. device-b
-// carries on throughout.
+// routes, the sites' ranges among them, the IPv6 guard table and the
+// direct sites' are gone, and resolv.conf is the original: a site has its
+// real address again, and the one that stood for it leads nowhere. All
+// come back on `connect` — both families' rules, the tables with their
+// chains, and AAAA resolution included. device-b carries on throughout.
 func TestDisconnectLeavesNothingBehind(t *testing.T) {
 	t.Parallel()
 	l := lab.Start(t, internetTopology)
 	server, devA, devB, inet := l.Node(lab.Server1), l.Node(lab.DeviceA), l.Node(lab.DeviceB), l.Node(lab.Internet)
 	inetIP := inet.IPv4(lab.NetServers)
-	startResolvers(t, inet)
+	startResolvers(t, l)
 
 	space, v1 := buildDNSMap(t, inet, server, devA, devB)
 	s4, _ := space.overlay(1)
@@ -349,6 +350,9 @@ func TestDisconnectLeavesNothingBehind(t *testing.T) {
 			if !strings.Contains(routes4, "default dev thinkpol0") || !strings.Contains(routes6, "default dev thinkpol0") {
 				return fmt.Errorf("no TUN default in the route table's routes:\n%s\n%s", routes4, routes6)
 			}
+			if !strings.Contains(routes4, siteRanges[0].String()+" dev thinkpol0") || !strings.Contains(routes6, siteRanges[1].String()+" dev thinkpol0") {
+				return fmt.Errorf("the sites' ranges aren't the TUN's:\n%s\n%s", routes4, routes6)
+			}
 		} else if routes4 != "" || routes6 != "" {
 			return fmt.Errorf("the route table's routes after disconnecting:\n%s\n%s", routes4, routes6)
 		}
@@ -367,6 +371,9 @@ func TestDisconnectLeavesNothingBehind(t *testing.T) {
 		if connected {
 			want = guardPresent
 		}
+		if err := wantTable(devA, pollTimeout, "thinkpol-sites", want); err != nil {
+			return err
+		}
 		return wantGuard(devA, pollTimeout, want)
 	}
 
@@ -381,7 +388,8 @@ func TestDisconnectLeavesNothingBehind(t *testing.T) {
 	mustResolve(t, devA, "www.tunnel.test", false, foreignA)
 	mustResolve(t, devA, "www.tunnel.test", true, foreignAAAA)
 	mustResolve(t, devA, "device-b.lab.tpol.internal", false, b4.String())
-	mustResolve(t, devA, "www.direct.test", false, domesticA)
+	site := mustReachSite(t, devA, "www.direct.test", domesticA, devA.IPv4(lab.NetDevices))
+	site6 := mustReachSite(t, devA, "www.direct.test", domesticAAAA, devA.IPv6(lab.NetDevices))
 	if err := capture.Complete(); err != nil {
 		t.Fatal(err)
 	}
@@ -394,6 +402,16 @@ func TestDisconnectLeavesNothingBehind(t *testing.T) {
 	checkStatus(t, devA, tunnelStopped)
 	lab.Eventually(t, 30*time.Second, func() error { return wantConnected(false) })
 	noPing(t, devA, "-c", "2", "-W", "1", s4.String())
+	mustResolve(t, devA, "www.direct.test", false, domesticA)
+	mustResolve(t, devA, "www.direct.test", true, domesticAAAA)
+	if out := devA.MustExec(t, "sh", "-c", "ip -4 route show table all; ip -6 route show table all"); strings.Contains(out, siteRanges[0].String()) || strings.Contains(out, siteRanges[1].String()) {
+		t.Errorf("a route of the sites' ranges is left:\n%s", out)
+	}
+	for _, a := range []netip.Addr{site, site6} {
+		if connected, out, err := curlFrom(devA, 3*time.Second, "-g", "http://"+netip.AddrPortFrom(a, wherePort).String()); connected || err != nil {
+			t.Errorf("%v answers after disconnecting: %q, %v", a, out, err)
+		}
+	}
 	ping(t, devB, s4) // the others carry on
 
 	// And everything is back on connect.
@@ -407,7 +425,7 @@ func TestDisconnectLeavesNothingBehind(t *testing.T) {
 	capture = devA.Capture(t, "")
 	mustResolve(t, devA, "www.tunnel.test", false, foreignA)
 	mustResolve(t, devA, "www.tunnel.test", true, foreignAAAA)
-	mustResolve(t, devA, "www4.direct.test", false, domesticA)
+	mustReachSite(t, devA, "www4.direct.test", domesticA, devA.IPv4(lab.NetDevices))
 	if err := capture.Complete(); err != nil {
 		t.Fatal(err)
 	}

@@ -321,6 +321,9 @@ func (l *splitLayout) cover(p netip.Prefix, route func(netip.Prefix) netcfg.Rout
 }
 
 func (l *splitLayout) tunnelRoutes() {
+	for _, p := range l.w.Tunnelled {
+		l.cover(p, l.tunnel)
+	}
 	all4, all6 := netip.PrefixFrom(netip.IPv4Unspecified(), 0), netip.PrefixFrom(netip.IPv6Unspecified(), 0)
 	for _, h := range halves(all4) {
 		l.cover(h, l.tunnel)
@@ -425,7 +428,7 @@ func (l *splitLayout) shadowForeign() {
 		l.shadow(p)
 	}
 	for _, r := range l.s.Routes {
-		if r.Interface == l.w.TUN || r.Dst.Bits() == 0 || r.Type != netcfg.RouteUnicast {
+		if ours := r.Interface == l.w.TUN || r.Interface == l.w.SitesTUN; ours && r.Interface != "" || r.Dst.Bits() == 0 || r.Type != netcfg.RouteUnicast {
 			continue
 		}
 		l.shadow(r.Dst)

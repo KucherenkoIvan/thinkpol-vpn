@@ -482,16 +482,16 @@ func TestAMapsDefaultsAreTakenAsAChoiceIs(t *testing.T) {
 	}
 }
 
-func TestOnlyAPhoneRoutesBySites(t *testing.T) {
+func TestASiteNeedsASystemThatRoutesByName(t *testing.T) {
 	d := newDevice(t, true)
 	d.loop().TakeMap(t.Context(), d.mapFor(2, d.key, false))
 	own := []netmap.Rule{{Match: netmap.Match{Kind: netmap.MatchDomainSuffix, Value: "a.example"}, Action: netmap.Direct}}
 	if err := d.SetAddressRules(t.Context(), own); !errors.Is(err, domain.ErrNamesUnsupported) || d.choices.AddressRules != nil {
-		t.Errorf("a computer: %v, stored %v", err, d.choices.AddressRules)
+		t.Errorf("without: %v, stored %v", err, d.choices.AddressRules)
 	}
 	d.RoutesSites = true
 	if err := d.SetAddressRules(t.Context(), own); err != nil || !slices.Equal(d.Settings().Rules.Rules, own) {
-		t.Errorf("a phone: %v, has %v", err, d.Settings().Rules.Rules)
+		t.Errorf("with: %v, has %v", err, d.Settings().Rules.Rules)
 	}
 }
 

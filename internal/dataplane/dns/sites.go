@@ -3,6 +3,7 @@ package dns
 import (
 	"encoding/binary"
 	"net/netip"
+	"runtime"
 	"slices"
 	"sync"
 	"time"
@@ -13,15 +14,26 @@ import (
 )
 
 // Reserved ranges that no network routes and nothing else here uses.
-var siteRange4, siteRange6 = netip.MustParsePrefix("240.0.0.0/5"), netip.MustParsePrefix("2001:2::/48")
+var siteRange4, siteRange6 = siteRangeOf(runtime.GOOS), netip.MustParsePrefix("2001:2::/48")
+
+// siteRangeOf is the range for benchmarks on Windows, which takes no address from 240.0.0.0/4.
+func siteRangeOf(goos string) netip.Prefix {
+	if goos == "windows" {
+		return netip.MustParsePrefix("198.18.0.0/15")
+	}
+	return netip.MustParsePrefix("240.0.0.0/5")
+}
 
 const (
 	maxSites = 4096 // about 1 MB
-	// Numbers follow the clock, one in 10 ms, so that a node that starts again gives none
-	// that an app still has for another site. They repeat after 15 days.
-	siteTick    = 10 * time.Millisecond
-	siteNumbers = 1 << 27
+	// Numbers begin where the clock is, one in 20 ms, and are given in turn. So a run gives none
+	// again before all the others, and a node that starts again none that an app may still have
+	// for another site: for 15 days, and for 22 minutes on Windows, whose range is small.
+	siteTick = 20 * time.Millisecond
 )
+
+// siteNumbers are as many as half of siteRange4 has: see DirectSite.
+var siteNumbers = uint32(1) << (31 - siteRange4.Bits())
 
 // Sites gives a site an address of the node's own, by which a connection says which site it is
 // for, though several are at one real address.
@@ -41,6 +53,24 @@ type site struct {
 
 // SiteRanges are where the addresses are from.
 func SiteRanges() []netip.Prefix { return []netip.Prefix{siteRange4, siteRange6} }
+
+// DirectSite is a site's other IPv4 address, in DirectSites: for a computer where direct sites
+// have a TUN of their own. Both stand for the site.
+func DirectSite(a netip.Addr) netip.Addr {
+	b := a.As4()
+	binary.BigEndian.PutUint32(b[:], binary.BigEndian.Uint32(b[:])|siteNumbers)
+	return netip.AddrFrom4(b)
+}
+
+// DirectSites is the upper half of the IPv4 range.
+func DirectSites() netip.Prefix {
+	return netip.PrefixFrom(DirectSite(siteRange4.Addr()), siteRange4.Bits()+1)
+}
+
+// TunnelledSites are the rest of SiteRanges.
+func TunnelledSites() []netip.Prefix {
+	return []netip.Prefix{netip.PrefixFrom(siteRange4.Addr(), siteRange4.Bits()+1), siteRange6}
+}
 
 func IsSite(a netip.Addr) bool { return siteRange4.Contains(a) || siteRange6.Contains(a) }
 
@@ -62,6 +92,30 @@ func (s *Sites) At(a netip.Addr) (name string, real netip.Addr) {
 	return st.name, st.real6
 }
 
+// Each has f get every address given, with the real one that it stands for now.
+func (s *Sites) Each(f func(name string, site, real netip.Addr)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, st := range s.byName {
+		for _, real := range []netip.Addr{st.real4, st.real6} {
+			if real.IsValid() {
+				f(st.name, st.address(real.Is4()), real)
+			}
+		}
+	}
+}
+
+func (st *site) address(v4 bool) netip.Addr {
+	if v4 {
+		b := siteRange4.Addr().As4()
+		binary.BigEndian.PutUint32(b[:], binary.BigEndian.Uint32(b[:])|st.number)
+		return netip.AddrFrom4(b)
+	}
+	b := siteRange6.Addr().As16()
+	binary.BigEndian.PutUint32(b[12:], st.number)
+	return netip.AddrFrom16(b)
+}
+
 // Forget has no address given so far mean a site, now or later.
 func (s *Sites) Forget() {
 	s.mu.Lock()
@@ -80,14 +134,10 @@ func (s *Sites) Address(name string, real netip.Addr) netip.Addr {
 	st.used = time.Now()
 	if real.Is4() {
 		st.real4 = real
-		b := siteRange4.Addr().As4()
-		binary.BigEndian.PutUint32(b[:], binary.BigEndian.Uint32(b[:])|st.number)
-		return netip.AddrFrom4(b)
+	} else {
+		st.real6 = real
 	}
-	st.real6 = real
-	b := siteRange6.Addr().As16()
-	binary.BigEndian.PutUint32(b[12:], st.number)
-	return netip.AddrFrom16(b)
+	return st.address(real.Is4())
 }
 
 // add holds mu.
@@ -106,9 +156,14 @@ func (s *Sites) add(name string) *site {
 		delete(s.byNumber, oldest.number)
 	}
 	st := &site{name: name}
-	for s.last = max(s.last+1, time.Now().UnixNano()/int64(siteTick)); ; s.last++ {
-		st.number = uint32(s.last % siteNumbers)
-		if s.byNumber[st.number] == nil {
+	if s.last == 0 {
+		s.last = time.Now().UnixNano() / int64(siteTick)
+	}
+	for {
+		s.last++
+		st.number = uint32(s.last % int64(siteNumbers))
+		// Not the first two, the network's and the TUN's, nor the last, its broadcast one.
+		if s.byNumber[st.number] == nil && st.number > 1 && st.number < siteNumbers-1 {
 			break
 		}
 	}
@@ -159,6 +214,9 @@ func (s *Server) siteAnswer(cfg *Config, req, m *dns.Msg, name string) *dns.Msg 
 	}
 	a := s.opts.Sites.Address(name, real)
 	out := reply(req, dns.RcodeSuccess)
+	if !a.IsValid() {
+		return out
+	}
 	hdr := dns.RR_Header{Name: q.Name, Rrtype: q.Qtype, Class: dns.ClassINET}
 	if a.Is4() {
 		out.Answer = []dns.RR{&dns.A{Hdr: hdr, A: a.AsSlice()}}

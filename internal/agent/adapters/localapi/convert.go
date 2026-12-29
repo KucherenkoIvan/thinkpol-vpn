@@ -79,11 +79,7 @@ func statusProto(st agent.Status, version string) *localapiv1.Status {
 	}
 	if dp := st.DataPlane; dp != nil {
 		out.DataPlane = dataPlaneProto(dp, st.Listeners, st.Interface)
-		if st.Mode != domain.ModeLAN {
-			for _, s := range dp.Rules.Skipped {
-				out.DataPlane.Skipped = append(out.DataPlane.Skipped, &localapiv1.Skip{Item: fmt.Sprintf("%v rule %d", s.Origin, s.Index+1), Reason: s.Reason.String()})
-			}
-		}
+		out.DataPlane.Skipped = append(out.DataPlane.Skipped, rulesSkipped(st.Mode, dp)...)
 	}
 	for _, w := range st.Workers {
 		out.Workers = append(out.Workers, &localapiv1.Worker{
@@ -179,6 +175,24 @@ func dataPlaneProto(dp *dataplane.Status, listeners int, iface string) *localapi
 	}
 	for _, s := range dp.Skipped {
 		out.Skipped = append(out.Skipped, &localapiv1.Skip{NodeId: idString(s.Node), Item: s.What.String(), Reason: s.Reason.String()})
+	}
+	return out
+}
+
+// rulesSkipped are the rules that don't do here what they say.
+func rulesSkipped(mode domain.Mode, dp *dataplane.Status) (out []*localapiv1.Skip) {
+	if mode != domain.ModeLAN {
+		for _, s := range dp.Rules.Skipped {
+			out = append(out, &localapiv1.Skip{Item: fmt.Sprintf("%v rule %d", s.Origin, s.Index+1), Reason: s.Reason.String()})
+		}
+	}
+	why := map[dataplane.SitesProblem]string{
+		dataplane.SitesRefused:    "the system doesn't take their addresses, so they don't open; retrying",
+		dataplane.SitesUnanswered: "a strict rp_filter drops their answers: run sysctl -w net.ipv4.conf.all.src_valid_mark=1",
+		dataplane.SitesTaken:      "another program has addresses in 198.18.0.0/15, which they need: stop it, or have it use others",
+	}[dp.RouteTable.Sites]
+	if why != "" {
+		out = append(out, &localapiv1.Skip{Item: "sites that go direct by name", Reason: why})
 	}
 	return out
 }

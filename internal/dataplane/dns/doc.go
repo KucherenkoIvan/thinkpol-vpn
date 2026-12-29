@@ -74,7 +74,7 @@
 // at the exit node's overlay address) or blocked ([RouteBlock]: SERVFAIL,
 // asking no one). A name's rule picks only the upstream: the addresses in
 // the answer are routed by the address rules like any other, but where
-// [Sites] gives the site an address of the node's own, as on a phone. A reverse
+// [Sites] gives the site an address of the node's own (package sites). A reverse
 // name (PTR) of an address outside the overlay goes where its address's
 // packets go ([Config.RouteAddr], the compiled rule table); a reverse
 // zone that isn't one address is blocked, since no rule says where it

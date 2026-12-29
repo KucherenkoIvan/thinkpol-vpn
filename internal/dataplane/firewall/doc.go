@@ -7,7 +7,8 @@
 // agent applies on its own. On Linux [PassUsers] lets the programs of
 // transports past both, by their users, while they run, and confines the user that listens
 // for strangers ([Confined]) to its [Reach], away from the tunnel. Both are in one table,
-// replaced as a whole, which every renewal puts back. Desktop-only: the package
+// replaced as a whole, which every renewal puts back. And there [Sites] takes the packets for
+// direct sites around the tunnel. Desktop-only: the package
 // imports routetable, never the other way round.
 //
 // # The leak guard
@@ -700,17 +701,23 @@
 // `pfctl -f - -o none`:
 //
 //	pass out quick on lo0 all no state
-//	pass out quick on <utun> all no state                                             (connected)
+//	pass out quick on <utun> all no state                                             (connected; the direct sites' too)
 //	block return out quick proto { tcp, udp } from any to <thinkpol_killswitch_nodns> port 53
 //	block return out quick proto { tcp, udp } from any to <thinkpol_killswitch_nodns> port 853
 //	pass out quick from any to <thinkpol_killswitch> no state
 //	pass out quick proto { tcp, udp } from any to <upstream> port <its port> no state (each upstream, connected)
 //	pass out quick inet proto udp from any port <from> to <address> port <its port> user root no state (each of Learned; or tcp, or from any port)
+//	pass out quick inet proto { tcp, udp } from any to <thinkpol_sites> user root no state (with SitesTUN)
 //	pass out quick inet proto udp from any port 68 to any port 67 no state
 //	pass out quick inet6 proto udp from any port 546 to { ff02::1:2, fe80::/10 } port 547 no state
 //	pass out quick inet6 proto ipv6-icmp all icmp6-type { 133, 134, 135, 136, 137 } no state
 //	pass out quick inet6 proto ipv6-icmp from any to ff00::/8 icmp6-type { 130, 131, 132, 143 } no state
 //	block return out quick all
+//
+// [PassSites] changes what the table thinkpol_sites holds without loading the
+// rest again: a connection to a direct site waits for it. pf has the table for
+// as long as the anchor, so what was in it when the agent died passes for root
+// until the next start.
 //
 // pf can't match a hop limit: neighbour discovery passes by its ICMPv6
 // type to any destination, MLD only to multicast. Every Apply puts Apple's

@@ -113,7 +113,8 @@ service LocalService {
   // effect as SetSplitTunnel. Rules for sites are put ahead of the others, a
   // site's ahead of those it is below. INVALID_ARGUMENT "bad_address_rule"
   // (neither a prefix nor a site, an unspecified action, or more than 1024);
-  // FAILED_PRECONDITION "names_unsupported" for a site on a computer,
+  // FAILED_PRECONDITION "names_unsupported" for a site where rules by name decide no
+  // connection,
   // "closed_off" on a node that runs closed off.
   rpc SetAddressRules(SetAddressRulesRequest) returns (SetAddressRulesResponse);
   // SetApps sets which apps of a phone use the tunnel; none is every app. Stored and in
@@ -976,7 +977,7 @@ message EntryNodeTransport {
   bool fallback_only = 2;
 }
 
-// AddressRule is a device's own, for a prefix or, on a phone, a site.
+// AddressRule is a device's own, for a prefix or a site.
 message AddressRule {
   // An address or a prefix; the status has it as a prefix in canonical form.
   string prefix = 1;
