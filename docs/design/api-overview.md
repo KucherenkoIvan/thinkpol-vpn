@@ -274,6 +274,7 @@ Every command exits by BSD `sysexits.h` ([verdict](#exit-codes-f4)). One table m
 | 69 | the service isn't running | `service update` that failed and couldn't put the node back as it was (the replaced binary's install failed, or its agent isn't back either: the message says where the replaced binary is); `service_down` (nothing listens at the socket), `not_running` (the service answers, its node doesn't run; a kill switch toggle or a split tunnel is kept for its next start); root's `diag` with the host read but short of the agent's snapshot: `service_not_answering` (something holds the socket and gives no snapshot within a minute), `service_restarted_during_read` (an agent answers once the host was read) |
 | 75 | busy, try again | another agent holds the host (`up`, `rollback`: while the installed service runs, retrying doesn't clear it); another `service update` runs; another `plugin add` or `plugin remove` runs, or waits at its question; `membership_unknown` (the OS didn't say in time whether the caller is in the group) |
 | 77 | permission denied | `permission_denied`, `root_only`; `rollback` and `service install`, `service uninstall` not run as root, and `diag` with no agent answering not run as root, which reads the host itself (`agent.NeedsRootError`, `agent.ErrDiagNeedsRoot`); a named input the caller may not read (`up`'s files as a member). An `EACCES` deep in a command is 1 |
+| 79 | failed, and no window could say so, or nobody closed it in five minutes | `service install`, `service uninstall` with `-window`, which the desktop app and its setup give on Windows |
 | 143 | `up -service` stopped, but not by a member's `quit`: silent, and the system starts it again unless it stopped it ([service](../../internal/agent/service/doc.go), "Quit and start") | |
 | 78 | bad configuration | no `config.json` in a space (without `-no-config`), or one or a flag value `up` can't run with (`agent.ConfigError`): `up`, `config check`, `config init`, `service install` |
 
@@ -523,6 +524,7 @@ BSD `sysexits.h`. Anything short of the requested state is not 0.
 | 75 | EX_TEMPFAIL | busy, try again (e.g. the host lock is held) |
 | 77 | EX_NOPERM | permission denied |
 | 78 | EX_CONFIG | bad configuration |
+| 79 | — | Windows: failed, and no window could say so (`-window`) |
 
 For example, `connect` that comes up without DNS protection exits 1, prints the status, and names the machine code on stderr.
 

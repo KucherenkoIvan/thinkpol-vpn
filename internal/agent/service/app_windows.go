@@ -38,8 +38,6 @@ func registerApp(program, version string) error {
 		{installedKey, "DisplayName", "thinkpol"},
 		{installedKey, "DisplayVersion", version},
 		{installedKey, "DisplayIcon", program},
-		{installedKey, "Publisher", "thinkpol"},
-		{installedKey, "InstallLocation", programDir},
 		{installedKey, "UninstallString", `"` + program + `" --uninstall`},
 	} {
 		k, _, err := registry.CreateKey(registry.LOCAL_MACHINE, v[0], registry.SET_VALUE)
@@ -73,6 +71,11 @@ func unregisterApp() error {
 	for _, key := range []string{linkKey + `\shell\open\command`, linkKey + `\shell\open`, linkKey + `\shell`, linkKey, installedKey,
 		`SOFTWARE\thinkpol\Boot`, `SOFTWARE\thinkpol`} {
 		errs = append(errs, registry.DeleteKey(registry.LOCAL_MACHINE, key))
+	}
+	// What the app keeps for each user who is signed in: the others' can't be reached.
+	users, _ := registry.USERS.ReadSubKeyNames(-1)
+	for _, user := range users {
+		errs = append(errs, registry.DeleteKey(registry.USERS, user+`\Software\thinkpol`))
 	}
 	for i, err := range errs {
 		if errors.Is(err, fs.ErrNotExist) {
@@ -118,19 +121,27 @@ func endIfApp(pid uint32) {
 	}
 }
 
-// Say shows it in a window: nothing that a program prints is seen when the desktop app
-// has Windows run it as an administrator.
-func Say(text string, failed bool) {
-	style := uint32(windows.MB_OK | windows.MB_SETFOREGROUND | windows.MB_TOPMOST | windows.MB_ICONINFORMATION)
+var sendMessage = windows.NewLazySystemDLL("wtsapi32.dll").NewProc("WTSSendMessageW")
+
+// Say has Windows show it, until it is closed or for five minutes, which is an error.
+// A window of this program's own could stay hidden, as the app starts it hidden.
+func Say(text string, failed bool) error {
+	const currentSession, timedOut = 0xffffffff, 32000 // WTS_CURRENT_SESSION, IDTIMEOUT
+	style := uint32(windows.MB_SETFOREGROUND | windows.MB_TOPMOST | windows.MB_ICONINFORMATION)
 	if failed {
-		style = windows.MB_OK | windows.MB_SETFOREGROUND | windows.MB_TOPMOST | windows.MB_ICONERROR
+		style = windows.MB_SETFOREGROUND | windows.MB_TOPMOST | windows.MB_ICONERROR
 	}
-	says, err := windows.UTF16PtrFromString(strings.ReplaceAll(text, "\x00", ""))
-	if err != nil {
-		return
+	title, says := windows.StringToUTF16("thinkpol"), windows.StringToUTF16(strings.ReplaceAll(text, "\x00", ""))
+	var answer uint32
+	ok, _, err := sendMessage.Call(0, currentSession, uintptr(unsafe.Pointer(&title[0])), uintptr(2*len(title)),
+		uintptr(unsafe.Pointer(&says[0])), uintptr(2*len(says)), uintptr(style), 5*60, uintptr(unsafe.Pointer(&answer)), 1)
+	if ok == 0 {
+		return err
 	}
-	name, _ := windows.UTF16PtrFromString("thinkpol")
-	_, _ = windows.MessageBox(0, says, name, style)
+	if answer == timedOut {
+		return errors.New("nobody closed the message")
+	}
+	return nil
 }
 
 // RemoveSpaces removes what Uninstall leaves of the node: its keys, maps and settings,

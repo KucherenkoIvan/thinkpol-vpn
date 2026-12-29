@@ -37,7 +37,7 @@ Windows keeps its files as Linux and macOS do ([configuration](configuration.md#
 | boot session | the kernel's boot id | a nonce in the volatile key `HKLM\SOFTWARE\thinkpol\Boot` |
 | local API | `/run/thinkpol-api/api.sock` | `\\.\pipe\ProtectedPrefix\Administrators\thinkpol\api` |
 | service | systemd unit, launchd plist | the SCM's service `thinkpol`, made by `sc.exe` |
-| the desktop app (TP-427) | — | `%ProgramFiles%\thinkpol\app\`; `HKLM\SOFTWARE\Classes\thinkpol` for `thinkpol://` links; the Start menu's `thinkpol.lnk`, every user's |
+| the desktop app (TP-427) | — | `%ProgramFiles%\thinkpol\app\`; `HKLM\SOFTWARE\Classes\thinkpol` for `thinkpol://` links; the Start menu's `thinkpol.lnk`, every user's; `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\thinkpol`, the entry among the installed apps (TP-455) |
 
 - `%ProgramData%\thinkpol` gets a protected DACL: SYSTEM and Administrators only. `%ProgramFiles%\thinkpol` gets the same and lets every user read and run, since members run `thinkpol` from it. The binary's `previous` keeps `.exe`, as rollback runs its own `service install`.
 - **Trusted owners** and what is refused: [`trusteddir`](../../internal/dataplane/trusteddir/doc.go). What it makes is Administrators', so the service trusts what an elevated `up` made before it (keys and map kept).

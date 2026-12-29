@@ -16,6 +16,6 @@ func unregisterApp() error { return nil }
 func endApp() {}
 
 // Say is Windows' too, as RemoveSpaces is.
-func Say(string, bool) {}
+func Say(string, bool) error { return nil }
 
 func RemoveSpaces(context.Context) error { return nil }

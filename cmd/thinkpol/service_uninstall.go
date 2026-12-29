@@ -35,11 +35,11 @@ func runServiceUninstall(ctx context.Context, e env, args []string) error {
 	switch {
 	case !window:
 	case err != nil:
-		service.Say("Couldn’t remove all of thinkpol.\n\n"+said(err).Error(), true)
+		return failedInWindow("Couldn’t remove all of thinkpol.", err)
 	case spaces:
-		service.Say("thinkpol is removed, with this PC’s spaces and keys.", false)
+		_ = service.Say("thinkpol is removed, with this PC’s spaces and keys.", false)
 	default:
-		service.Say("thinkpol is removed. This PC’s spaces and keys are kept: a later install finds them.", false)
+		_ = service.Say("thinkpol is removed. This PC’s spaces and keys are kept: a later install finds them.", false)
 	}
 	return err
 }

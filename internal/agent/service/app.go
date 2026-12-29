@@ -103,9 +103,9 @@ func (in Installer) removeApp() error {
 	if _, err := os.Lstat(in.path(appDir)); appDir == "" || errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
+	endApp()
 	if err := unregisterApp(); err != nil {
 		in.say("warning: the app's place in the Start menu, its links or its entry among the installed apps stay: %v", err)
 	}
-	endApp()
 	return in.clearApp(nil)
 }

@@ -23,6 +23,7 @@ const (
 	exitTempFail    = 75 // EX_TEMPFAIL: busy, try again
 	exitNoPerm      = 77 // EX_NOPERM
 	exitConfig      = 78 // EX_CONFIG
+	exitUnsaid      = 79 // failed, and -window could not say so
 	exitStopped     = service.ExitStopped
 )
 
@@ -35,6 +36,7 @@ var exitCodes = []struct {
 	is   func(error) bool
 }{
 	{exitOK, func(err error) bool { return errors.Is(err, flag.ErrHelp) }},
+	{exitUnsaid, func(err error) bool { return errors.Is(err, errUnsaid) }},
 	{exitStopped, func(err error) bool { return errors.Is(err, errStopped) }},
 	{exitUsage, func(err error) bool {
 		return errors.Is(err, errUsage) || errors.Is(err, errUsagePrinted) || errors.As(err, new(argsError))

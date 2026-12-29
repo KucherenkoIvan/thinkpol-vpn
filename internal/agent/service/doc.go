@@ -332,8 +332,8 @@
 // the two renames leaves no installed binary: the running agent runs on, a
 // start fails, and an update or a rollback says to run the previous binary's
 // `service install`. Any install puts it right. An uninstall run by the
-// installed binary leaves that one file and the directory to Windows, which
-// removes them at the next restart.
+// installed binary leaves that one file and the directory to a PowerShell that
+// waits for its end; what that can't remove goes at the next restart.
 //
 // `tpol` is a script, tpol.cmd. Install adds the directory to the machine's PATH
 // (the registry's value, its type and other entries kept) and uninstall takes it
@@ -350,17 +350,22 @@
 // another user's prompt names that user with -user. A second user of the machine
 // gets in by another install, which restarts the service.
 //
-// The desktop app installs the service and itself (-app and the flags with it, for
-// the app to give). It asks an administrator to run the thinkpol.exe that it came
-// with, from the folder where somebody unpacked it, and others may write there. So
-// every file that is installed, thinkpol.exe too, is checked as it was read, by the
-// hashes on the command line ([App]), and thinkpol.exe's libraries come from
-// System32 only. What others changed there before the app was opened runs as that
-// user and can give other hashes. The app loads libraries from its folder,
+// The desktop app's setup (thinkpol-tray, windows/setup) installs the service and the
+// app, with -app and the flags beside it, which are for the setup to give. It asks an
+// administrator to run the thinkpol.exe that it has unpacked, and others may write to
+// that folder. So every file that is installed, thinkpol.exe too, is checked as it was
+// read, by the hashes on the command line ([App]), and thinkpol.exe's libraries come
+// from System32 only. The app loads libraries from its folder,
 // %ProgramFiles%\thinkpol\app, so an install removes there what its list doesn't
 // name. One that breaks off leaves files of two versions, and the next puts them
-// right. The machine's registry has the app for thinkpol:// links, and the Start
-// menu has it for every user.
+// right. The machine's registry has the app for thinkpol:// links and among the
+// installed apps, and the Start menu has it for every user.
+//
+// Install and uninstall end the app for every user who is signed in; an install's
+// setup opens it again for its own. Uninstall also removes what the app keeps in the
+// registry for each of them, and with -spaces the group and the state directory.
+// Nobody sees what either prints when the app or the setup starts it, so -window has
+// Windows show it ([Say]).
 //
 // # Where it is proven
 //

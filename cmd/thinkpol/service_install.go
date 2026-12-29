@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
+	"fmt"
 	"runtime"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
@@ -44,7 +46,17 @@ func runServiceInstall(ctx context.Context, e env, args []string) error {
 		if app.Dir == "" {
 			what = "Couldn’t allow this user."
 		}
-		service.Say(what+"\n\n"+said(err).Error(), true)
+		return failedInWindow(what, err)
+	}
+	return err
+}
+
+var errUnsaid = errors.New("no window could say so")
+
+// failedInWindow says it in one. The program that waits says something itself after errUnsaid.
+func failedInWindow(what string, err error) error {
+	if service.Say(what+"\n\n"+said(err).Error(), true) != nil {
+		return fmt.Errorf("%w: %w", errUnsaid, err)
 	}
 	return err
 }
