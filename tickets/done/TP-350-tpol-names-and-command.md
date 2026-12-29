@@ -49,3 +49,4 @@ In the lab a device resolves its peers under both zones in both modes and nothin
 - 2026-12-23 owner's additions during the work: the second zone, and the names and `tpol` documented for users
 - 2026-12-23 in-progress → review — built; both reviews answered (one leak fixed: systemd-resolved now has the second zone on the TUN too). Not verified: no Windows code has run, only compiled, and the names haven't been tried on a real Mac
 - 2026-12-23 merged; stays in review until the Windows steps in Notes are done
+- 2026-12-29 review → done — on the owner's Windows 11 PC: `tpol status` says what `thinkpol status` says; both zones resolve and `<space>.internal` doesn't; the machine's `PATH` keeps its type and its unexpanded entries, is what it was after an uninstall, and `tpol` is gone with it
