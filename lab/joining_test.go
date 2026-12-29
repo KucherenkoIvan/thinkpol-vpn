@@ -254,17 +254,30 @@ func TestALinkThatFailsSaysWhy(t *testing.T) {
 		}
 		return text
 	}
-	short, used := newLink(90*time.Second), newLink(time.Hour)
+	short, used := newLink(150*time.Second), newLink(time.Hour)
 	space.install(t, server, lab.Server1, maps.build(t))
-	startUp(t, server)
 	first, second := l.Node(laptop), l.Node(phone)
 	for _, n := range []*lab.Node{first, second} {
 		startUp(t, n)
 		waitStatus(t, n, problem("no_space"))
 	}
+	early := first.Start(t, "thinkpol", "join", used)
+	lab.Eventually(t, time.Minute, func() error {
+		sent := strings.TrimSpace(first.MustExec(t, "thinkpol", "report", "-save"))
+		text := first.MustExec(t, "cat", sent)
+		if !strings.Contains(text, "the last try failed: unreachable, at 20") {
+			return fmt.Errorf("no failed try in\n%s", text)
+		}
+		t.Logf("the report of a machine that reaches nobody, at %s:\n%s", sent, text)
+		if strings.Contains(text, used[len(used)/2:]) {
+			t.Error("it quotes the link")
+		}
+		return nil
+	})
+	startUp(t, server)
 	expiring := second.Start(t, "thinkpol", "join", short)
 	shownCode(t, expiring)
-	shownCode(t, first.Start(t, "thinkpol", "join", used))
+	shownCode(t, early)
 	ends(t, expiring, false, "expired")
 	ends(t, second.Start(t, "thinkpol", "join", used), false, "already used")
 	waitStatus(t, second, problem("no_space"))

@@ -26,6 +26,8 @@ type Report struct {
 	Socket string
 	// Command and System are this program's version and what it runs on.
 	Command, System string
+	// Clock follows the time, with what the OS says of its clock.
+	Clock string
 	// Service is what the OS has of the service, for when that doesn't answer.
 	Service func() []string
 	// Words are a failure's, for a person.
@@ -35,6 +37,8 @@ type Report struct {
 // reportWait is for the service's answers, which it is asked for all at once: one part
 // that hangs keeps back no other.
 const reportWait = 5 * time.Second
+
+const clock = "2006-01-02 15:04:05 -07:00"
 
 // answers are the service's, each with why it isn't there.
 type answers struct {
@@ -82,7 +86,7 @@ func (r Report) Write(ctx context.Context, w io.Writer) error {
 		return err == nil
 	}
 
-	line("thinkpol report, %s", now.Format("2006-01-02 15:04:05 -07:00"))
+	line("thinkpol report, %s%s", now.Format(clock), r.Clock)
 	line("command: %s, %s", r.Command, r.System)
 	if err := cmp.Or(a.down, a.stErr); err != nil {
 		line("service: %s", why(err))
@@ -126,10 +130,10 @@ func (r Report) Write(ctx context.Context, w io.Writer) error {
 func writeJoining(line func(string, ...any), p *localapiv1.JoinProgress) {
 	line("state: %s", displayName(p.GetState()))
 	if f := p.GetFailure(); f != localapiv1.JoinFailure_JOIN_FAILURE_UNSPECIFIED {
-		line("the last try failed: %s", displayName(f))
+		line("the last try failed: %s, at %s", displayName(f), p.GetFailedAt().AsTime().Local().Format(clock))
 	}
 	if u := p.GetUntil(); u != nil {
-		line("the join link works until: %s", u.AsTime().Local().Format("2006-01-02 15:04 -07:00"))
+		line("the join link works until: %s", u.AsTime().Local().Format(clock))
 	}
 }
 

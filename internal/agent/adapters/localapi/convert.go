@@ -120,7 +120,7 @@ var joinFailures = map[domain.JoinFailure]localapiv1.JoinFailure{
 }
 
 func joinProgressProto(p domain.JoinProgress) *localapiv1.JoinProgress {
-	return &localapiv1.JoinProgress{State: joinStates[p.State], JoinCode: p.JoinCode, Until: timestamp(p.Until), Failure: joinFailures[p.Failure]}
+	return &localapiv1.JoinProgress{State: joinStates[p.State], JoinCode: p.JoinCode, Until: timestamp(p.Until), Failure: joinFailures[p.Failure], FailedAt: timestamp(p.FailedAt)}
 }
 
 func problemCodes(ps []agent.Problem) []string {

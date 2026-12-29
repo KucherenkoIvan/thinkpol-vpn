@@ -266,7 +266,7 @@
 // it opens a tunnel to that server and to nothing else, with no
 // exit and no names, and fetches the map through it ([blobs.Service.FirstMap]). The
 // map is taken only if the link's key signed it and it has this machine's section.
-// While it goes on it says what the last try failed with ([domain.JoinFailure]): nobody
+// While it goes on it says what the last try failed with ([domain.JoinFailure]) and when: nobody
 // answered, or the map doesn't come though the link is up. A joining that is stopped, or
 // replaced by another link, takes its request back; a service that ends doesn't. After a stop its
 // keys are kept for the same link.

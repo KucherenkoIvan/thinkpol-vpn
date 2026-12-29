@@ -308,6 +308,8 @@ message JoinProgress {
   google.protobuf.Timestamp until = 3;
   // What the last try failed with; the joining goes on by itself.
   JoinFailure failure = 4;
+  // When that try failed.
+  google.protobuf.Timestamp failed_at = 5;
 }
 
 enum JoinFailure {

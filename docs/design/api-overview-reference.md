@@ -38,7 +38,7 @@ commands:
   mode                     show or set what goes through the space: the internet too (tunnel), or only what goes to its nodes (lan)
   logs                     print the running node's in-memory log (whole to root only: the group's has no debug lines and no addresses)
   quit                     turn the kill switch off, disconnect this device and end the service, with traffic going direct; it stays down until thinkpol start or the machine's restart
-  report                   print what to send to whoever helps you: the status, a joining, the log; no keys, join links or public addresses
+  report                   print what to send to whoever helps you: the status, a joining, the log; no keys, join links or public addresses. With -save it goes to a file on the desktop, whose path is printed
   rollback                 after an agent died: remove what it left on this host (routes, leak guard, DNS changes, the kill switch) and record this boot disconnected; as root, refused (exit 75) while another thinkpol process holds the host
   service connect-on-boot  show or set whether the service connects this device at boot (off by default); setting it needs root
   service install          run this node as a service (systemd, launchd), started at boot; as root
@@ -73,7 +73,7 @@ Signals. `up` owns SIGINT and SIGTERM: the go-kernel app shuts down gracefully, 
 | `mode` | `SetMode` | root, group | status block | no |
 | `address` | `SetAddressRules` | root, group | one rule per line | no |
 | `logs` | `TailLogs` | root (whole), group (without its details) | log lines | no |
-| `report` | `GetStatus`, `WatchJoin`, `TailLogs`, `Diagnose` | root, group; for anyone else it says that the service refused | text: a summary, a joining, status, log, details | no |
+| `report` | `GetStatus`, `WatchJoin`, `TailLogs`, `Diagnose` | root, group; for anyone else it says that the service refused | text: a summary, a joining, status, log, details; with `-save` a new file on the desktop, else in the home folder or the temporary one, and its path | no |
 | `diag` | `Diagnose` | root (whole), group (no host parts) | JSON | always JSON |
 | `rollback` | the host | root | one line per part | not yet (TP-181) |
 | `service install` | the service manager | root | a few lines | no |

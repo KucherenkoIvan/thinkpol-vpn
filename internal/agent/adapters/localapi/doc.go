@@ -429,8 +429,9 @@
 // what stays out: no join code, no subnets of the local network, none of the member's own
 // rules, apps or host parts, and of the log what the group gets, whoever asks. The service
 // is asked for everything at once and for a short time, so a report also comes from one that
-// hangs, and says so; with no service it says that. The apps save this text with a few
-// lines of their own; nothing is sent, and nothing else writes it to disk.
+// hangs, and says so; with no service it says that. `thinkpol report -save`,
+// which the apps run, puts it on the desktop as a new file; nothing is sent, and nothing
+// else writes it to disk.
 //
 // # What it reports
 //
