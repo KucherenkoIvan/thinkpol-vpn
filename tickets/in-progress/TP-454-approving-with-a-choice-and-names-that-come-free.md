@@ -8,8 +8,8 @@ repo: thinkpol-admin
 size: M
 depends_on: []
 refs: [docs/design/control-plane.md#a-device-joins-by-a-link]
-owner: ""
-branch: ""
+owner: "agent-approve"
+branch: "tp-454-approving-with-a-choice"
 ---
 
 ## Goal
@@ -27,3 +27,4 @@ In the browser: a device asks for LAN and Tunnel and is approved without Tunnel;
 
 ## Log
 - 2026-12-29 created in backlog, from the first test with another person: two Windows PCs in two homes, a space without a server
+- 2026-12-29 backlog → in-progress — owner: agent-approve, branch: tp-454-approving-with-a-choice
