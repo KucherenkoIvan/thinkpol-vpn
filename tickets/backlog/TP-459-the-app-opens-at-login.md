@@ -1,0 +1,32 @@
+---
+id: TP-459
+title: "The app opens at login, with Connect at start on"
+milestone: M5
+area: clients
+stream: clients
+repo: thinkpol-vpn
+size: S
+depends_on: [TP-455, TP-443]
+refs: [docs/design/desktop-client.md#the-desktop-app]
+owner: ""
+branch: ""
+---
+
+## Goal
+After a restart thinkpol connects by itself with "Connect at start" on, but nothing shows it: the desktop app stays closed until somebody opens it, on Windows, macOS and Linux alike. On Windows it hides more than that: on a slow disk the service can miss the time Windows gives it to start, Windows doesn't try again, and the PC is unprotected with nothing on the screen to say so (seen on a clean Windows 11 on a loaded disk, 2026-12-29). Opening the app starts a service that isn't running.
+
+## Decisions
+- With "Connect at start" on, the app opens at each user's login: only the eye, no window (owner, 2026-12-29). With it off it doesn't stay open. There is no switch of its own.
+- The switch is the machine's, and the app reads it from the service; it keeps no copy.
+- At login the app does what it does whenever it is opened, a stopped service included.
+- What a member turned off in their system's own list of startup apps stays off, over updates too.
+
+## Won't handle
+- A user the service doesn't answer: at login the app ends without a word. "Allow this user" is for when they open it.
+- The service itself trying again after it missed Windows' limit, on a PC where nobody signs in.
+
+## Done when
+On each of the three systems: with the switch on, signing in shows the eye and no window, once, also where the app is open already; with it off no app is left running. On Windows a service that didn't start at boot is started by it. Removing thinkpol leaves nothing that starts at login. `desktop-client.md` says it as it is.
+
+## Log
+- 2026-12-29 created in backlog, at the owner's yes

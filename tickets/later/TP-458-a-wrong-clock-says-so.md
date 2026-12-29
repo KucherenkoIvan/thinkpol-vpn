@@ -26,3 +26,4 @@ A machine with its clock 8 hours off says so within the first try at joining, an
 
 ## Log
 - 2026-12-29 created in backlog, found while checking TP-452 on a clean Windows 11; proposed to the owner, not started
+- 2026-12-29 backlog → later: rare, as most computers set their clock themselves, and nothing breaks for good; for after the first version, unless the owner wants it earlier
