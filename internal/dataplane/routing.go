@@ -223,16 +223,15 @@ func (e *Engine) ruleRoutes(egresses map[string]*router.Egress) []router.Route {
 	return out
 }
 
-// siteWay has no egress for a site that goes direct: such a packet never gets here.
-func (e *Engine) siteWay(egresses map[string]*router.Egress) func() (*router.Egress, bool) {
-	exits := e.chainExit // a new map with each Apply
-	return func() (*router.Egress, bool) {
-		way, ok := e.sites.Way()
-		if exit, known := exits[way.Chain]; known && way.Kind == netmap.ActionChain {
-			return egresses[exitDevice(exit)], ok
+// chainEgresses are those that can carry what a rule sends to a chain.
+func (e *Engine) chainEgresses(egresses map[string]*router.Egress) map[string]*router.Egress {
+	out := make(map[string]*router.Egress, len(e.chainExit))
+	for chain, exit := range e.chainExit {
+		if eg := egresses[exitDevice(exit)]; eg != nil {
+			out[chain] = eg
 		}
-		return nil, ok
 	}
+	return out
 }
 
 // SetRules enforces l at once, without waiting for a map. A preset the map

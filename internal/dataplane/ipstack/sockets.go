@@ -1,16 +1,11 @@
-//go:build !windows
-
 package ipstack
 
 import (
 	"errors"
 	"net/netip"
 	"os"
-	"sync"
-	"syscall"
 	"time"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/tcpip/header"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/packet"
@@ -32,10 +27,9 @@ type port struct {
 }
 
 type socket struct {
-	*os.File
+	*conn
 	Target // what an address stands for
 	owner  netip.Addr
-	raw    syscall.RawConn
 	used   time.Time
 }
 
@@ -62,19 +56,16 @@ func (f *Forwarder) send(of packet.Flow, p []byte) bool {
 			return false
 		}
 		f.makeRoom(owner)
-		var err error
-		if s, err = f.openSocket(of.Protocol, to.At); err != nil {
+		c, err := openConn(of.Protocol, to.At, f.Control)
+		if err != nil {
 			return true
 		}
-		s.Target, s.owner = to, owner
+		s = &socket{conn: c, Target: to, owner: owner}
 		f.sockets[at] = s
 		go f.answers(at, s)
 	}
 	s.used = time.Now()
-	_ = s.raw.Write(func(fd uintptr) bool {
-		_ = unix.Sendto(int(fd), payloadOf(of.Protocol, p), 0, sockaddr(netip.AddrPortFrom(to.At, of.To.Port())))
-		return true
-	})
+	s.send(payloadOf(of.Protocol, p), netip.AddrPortFrom(to.At, of.To.Port()))
 	return true
 }
 
@@ -123,42 +114,29 @@ func (f *Forwarder) waits(at port, s *socket) bool {
 	return s.SetReadDeadline(time.Now().Add(left)) == nil
 }
 
-var buffers = sync.Pool{New: func() any { b := make([]byte, room+1<<16); return &b }}
-
 // answers takes the socket's to the sender until nobody has used it for a while.
 func (f *Forwarder) answers(at port, s *socket) {
 	defer func() { _ = s.Close() }()
-	var failed error
-	next := func(fd uintptr) bool {
-		b := buffers.Get().(*[]byte) // not while it waits
-		defer buffers.Put(b)
-		n, from, err := unix.Recvfrom(int(fd), (*b)[room:], 0)
-		if errors.Is(err, unix.EAGAIN) {
-			return false
-		}
-		if err != nil {
-			failed = err
-			return true
-		}
-		of := packet.Flow{Protocol: at.protocol, From: at.AddrPort, To: fromSockaddr(from)}
-		t := Target{At: of.To.Addr()}
+	got := func(b []byte, from netip.AddrPort) {
+		of := packet.Flow{Protocol: at.protocol, From: at.AddrPort, To: from}
+		t := Target{At: from.Addr()}
 		if at.stands.IsValid() && t.At == s.At {
-			t, of.To = s.Target, netip.AddrPortFrom(at.stands, of.To.Port())
+			t, of.To = s.Target, netip.AddrPortFrom(at.stands, from.Port())
 		}
 		f.mu.Lock()
 		goes := f.goes(t)
 		s.used = time.Now()
 		f.mu.Unlock()
 		if goes {
-			f.Out(answer(of, (*b)[:room+n]))
+			f.Out(answer(of, b))
 		}
-		return true
 	}
 	for f.waits(at, s) {
-		for err := error(nil); err == nil; err = errors.Join(err, failed) {
-			err = s.raw.Read(next)
+		var err error
+		for err == nil {
+			err = s.receive(got)
 		}
-		if failed != nil {
+		if !errors.Is(err, os.ErrDeadlineExceeded) {
 			break
 		}
 	}
@@ -169,45 +147,9 @@ func (f *Forwarder) answers(at port, s *socket) {
 	}
 }
 
-// openSocket makes one for pings too, where the system lets everybody have them.
-func (f *Forwarder) openSocket(protocol byte, to netip.Addr) (*socket, error) {
-	network, family := "udp6", unix.AF_INET6
-	if to.Is4() {
-		network, family = "udp4", unix.AF_INET
+func udpOf(a netip.Addr) string {
+	if a.Is4() {
+		return "udp4"
 	}
-	fd, err := unix.Socket(family, unix.SOCK_DGRAM, int(protocol))
-	if err != nil {
-		return nil, err
-	}
-	unix.CloseOnExec(fd)
-	err = unix.SetNonblock(fd, true)
-	s := &socket{File: os.NewFile(uintptr(fd), "")}
-	if err == nil {
-		s.raw, err = s.SyscallConn()
-	}
-	if err == nil && f.Control != nil {
-		err = f.Control(network, netip.AddrPortFrom(to, 0).String(), s.raw)
-	}
-	if err != nil {
-		_ = s.Close()
-		return nil, err
-	}
-	return s, nil
-}
-
-func sockaddr(a netip.AddrPort) unix.Sockaddr {
-	if a.Addr().Is4() {
-		return &unix.SockaddrInet4{Port: int(a.Port()), Addr: a.Addr().As4()}
-	}
-	return &unix.SockaddrInet6{Port: int(a.Port()), Addr: a.Addr().As16()}
-}
-
-func fromSockaddr(a unix.Sockaddr) netip.AddrPort {
-	switch a := a.(type) {
-	case *unix.SockaddrInet4:
-		return netip.AddrPortFrom(netip.AddrFrom4(a.Addr), uint16(a.Port))
-	case *unix.SockaddrInet6:
-		return netip.AddrPortFrom(netip.AddrFrom16(a.Addr), uint16(a.Port))
-	}
-	return netip.AddrPort{}
+	return "udp6"
 }

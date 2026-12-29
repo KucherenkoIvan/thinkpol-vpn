@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"slices"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -124,6 +125,67 @@ func TestAnAddressStandsForOneSite(t *testing.T) {
 				t.Error("a site's address has changed")
 			}
 			bubble.Pass(time.Second)
+		}
+	})
+}
+
+// An address whose site is forgotten is kept back until every other one has been given, and one in
+// use for good, whatever the clock does.
+func TestAnAddressIsKeptBack(t *testing.T) {
+	range4, numbers := siteRange4, siteNumbers
+	defer func() { siteRange4, siteNumbers = range4, numbers }()
+	siteRange4, siteNumbers = netip.MustParsePrefix("198.18.0.0/18"), 1<<13
+	synctest.Test(t, func(t *testing.T) {
+		s, real := &Sites{}, netip.MustParseAddr("192.0.2.1")
+		inUse, first := s.Address("in use", real), s.Address("first", real)
+		given := map[netip.Addr]bool{inUse: true, first: true}
+		for i := 0; ; i++ {
+			bubble.Pass(time.Hour)
+			a := s.Address(fmt.Sprint(i), real)
+			if name, _ := s.At(inUse); name != "in use" {
+				t.Fatalf("the one in use is %q's", name)
+			}
+			if a == first {
+				break
+			}
+			if given[a] {
+				t.Fatalf("%v again after %d", a, len(given))
+			}
+			given[a] = true
+		}
+		if want := int(siteNumbers) - 3; len(given) != want {
+			t.Errorf("given again after %d, want %d", len(given), want)
+		}
+	})
+}
+
+// Windows has no way to an address in 240.0.0.0/4.
+func TestTheRangeOnWindows(t *testing.T) {
+	windows := siteRangeOf("windows")
+	if windows.Overlaps(netip.MustParsePrefix("240.0.0.0/4")) || windows.Overlaps(siteRangeOf("darwin")) || siteRangeOf("darwin") != siteRangeOf("linux") {
+		t.Errorf("%v on Windows, %v on a Mac", windows, siteRangeOf("darwin"))
+	}
+}
+
+// Both of a site's addresses stand for it, and no site has one that is a TUN's or a network's.
+func TestADirectSitesOtherAddress(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s, real, direct := &Sites{}, netip.MustParseAddr("192.0.2.1"), DirectSites()
+		first := direct.Masked().Addr()
+		reserved := []netip.Addr{first, first.Next()}
+		s.last = time.Now().UnixNano()/int64(siteTick)/int64(siteNumbers)*int64(siteNumbers) + int64(siteNumbers) - 3 // the numbers are about to begin again
+		for i := range 6 {
+			name := fmt.Sprint(i)
+			a := s.Address(name, real)
+			b := DirectSite(a)
+			if direct.Contains(a) || !direct.Contains(b) || !IsSite(b) || DirectSite(b) != b || slices.Contains(reserved, b) || !direct.Contains(b.Next()) {
+				t.Errorf("%v and %v", a, b)
+			}
+			for _, at := range []netip.Addr{a, b} {
+				if got, to := s.At(at); got != name || to != real {
+					t.Errorf("%v is %q's at %v", at, got, to)
+				}
+			}
 		}
 	})
 }

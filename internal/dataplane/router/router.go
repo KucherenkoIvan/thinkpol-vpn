@@ -237,14 +237,28 @@ func (r *Router) route(buf []byte) {
 		r.c.blocked.Add(1)
 		return
 	}
-	var e *Egress
-	ok = false
-	if c.way != nil {
-		e, ok = c.way()
+	e, ok := c.classify(dst)
+	r.send(p, e, ok)
+}
+
+// Send takes a packet of this machine's that goes by one of Table.Named, whatever routes its
+// destination has; without that one it is blocked. The packet stays the caller's.
+func (r *Router) Send(p []byte, name string) {
+	c := r.table.Load()
+	src, dst, ok := packet.Addresses(p)
+	switch _, inOverlay := c.overlay.lookup(dst.Unmap()); {
+	case !ok:
+		r.c.malformed.Add(1)
+	case !c.sendsFrom(src):
+		r.c.foreignSource.Add(1)
+	case inOverlay:
+		r.c.noRoute.Add(1)
+	default:
+		r.send(p, c.named[name], true)
 	}
-	if !ok {
-		e, ok = c.classify(dst)
-	}
+}
+
+func (r *Router) send(p []byte, e *Egress, ok bool) {
 	switch {
 	case !ok:
 		r.c.noRoute.Add(1)

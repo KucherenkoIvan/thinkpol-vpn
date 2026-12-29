@@ -60,6 +60,9 @@ func (n *Network) OpenResolver(s netmap.Section, upstreams []netip.AddrPort) dat
 	case !n.inWorker():
 		// Queries to exit nodes leave through the TUN only, never around it.
 		o.TunnelControl = dns.BindToInterface(n.tun)
+		if n.sites != nil {
+			o.Sites = n.sites
+		}
 	}
 	o.Control = n.upstreamControl()
 	n.resolver = dns.New(o)

@@ -13,26 +13,30 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/netcfg"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/sites"
 )
 
 // overlayInterface, with domain.ModeLAN, makes the TUN's addresses host
 // routes (/32, /128): otherwise a network of theirs is routed into it (on macOS
 // the utun's halves, on Linux the kernel's prefix route).
 type overlayInterface struct {
-	c    netcfg.Configurator
-	mode domain.Mode
+	c netcfg.Configurator
+	n *Network
 }
 
 func (o overlayInterface) Apply(ctx context.Context, c dataplane.InterfaceConfig) error {
 	addrs := c.Addrs
-	if o.mode == domain.ModeLAN {
+	if o.n.mode == domain.ModeLAN {
 		addrs = make([]netip.Prefix, len(c.Addrs))
 		for i, p := range c.Addrs {
 			addrs[i] = netip.PrefixFrom(p.Addr(), p.Addr().BitLen())
 		}
 	}
-	ifc := netcfg.Interface{Name: c.Name, Addrs: addrs, MTU: c.MTU, Up: c.Up}
-	return o.c.Apply(ctx, netcfg.Config{Interfaces: []netcfg.Interface{ifc}})
+	cfg := netcfg.Config{Interfaces: []netcfg.Interface{{Name: c.Name, Addrs: addrs, MTU: c.MTU, Up: c.Up}}}
+	if own := o.n.sites.Own(); own != nil {
+		cfg.Interfaces = append(cfg.Interfaces, netcfg.Interface{Name: own.Name, Addrs: []netip.Prefix{sites.OwnAddress()}, MTU: sites.OwnMTU, Up: c.Up})
+	}
+	return o.c.Apply(ctx, cfg)
 }
 
 func (o overlayInterface) Close() error { return o.c.Close() }
@@ -42,7 +46,8 @@ func (o overlayInterface) Close() error { return o.c.Close() }
 type routeTable struct {
 	rt       RouteTable
 	mode     domain.Mode
-	followed func() // NetworkOptions.Followed
+	sites    *sites.TUN // Network.sites
+	followed func()     // NetworkOptions.Followed
 
 	// mu orders Enforce, SetDirectUpstreams and Close: every Enforce
 	// carries the upstreams of its time.
@@ -59,8 +64,8 @@ type routeTable struct {
 
 var errRouteTableClosed = errors.New("route table closed")
 
-func newRouteTable(rt RouteTable, mode domain.Mode, followed func()) *routeTable {
-	return &routeTable{rt: rt, mode: mode, followed: followed}
+func newRouteTable(rt RouteTable, mode domain.Mode, of *sites.TUN, followed func()) *routeTable {
+	return &routeTable{rt: rt, mode: mode, sites: of, followed: followed}
 }
 
 func (t *routeTable) Enforce(ctx context.Context, w dataplane.RouteTableWant) error {
@@ -71,15 +76,26 @@ func (t *routeTable) Enforce(ctx context.Context, w dataplane.RouteTableWant) er
 	// a copy of the engine's slices.
 	w.Overlay, w.Bypass, w.Nodes = slices.Clone(w.Overlay), slices.Clone(w.Bypass), slices.Clone(w.Nodes)
 	t.want, t.exempted = &w, nil // the route table keeps trying it
-	return t.rt.Enforce(ctx, t.wantOf(w))
+	if t.sites == nil {
+		return t.rt.Enforce(ctx, t.wantOf(w))
+	}
+	return errors.Join(t.sites.Change(sites.Ways{Direct: w.Direct, Site: w.Sites}), t.rt.Enforce(ctx, t.wantOf(w)))
 }
 
 func (t *routeTable) wantOf(w dataplane.RouteTableWant) routetable.Want {
 	if t.mode == domain.ModeLAN {
 		return routetable.Want{Mode: routetable.ModeLAN, TUN: w.TUN, Nodes: w.Nodes, IPv6: w.IPv6, Bypass: w.Bypass, Learned: t.learned, Apps: w.Apps}
 	}
+	overlay, sitesTUN, tunnelled := w.Overlay, "", []netip.Prefix(nil)
+	if t.sites != nil {
+		if own := t.sites.Own(); own != nil {
+			sitesTUN, tunnelled = own.Name, dns.TunnelledSites()
+		}
+		// As the overlay's: the TUN's ahead of every other route, and refused while it is down.
+		overlay = slices.Concat(overlay, dns.SiteRanges())
+	}
 	return routetable.Want{
-		TUN: w.TUN, Overlay: w.Overlay, Direct: w.Direct, Bypass: w.Bypass, IPv6: w.IPv6,
+		TUN: w.TUN, SitesTUN: sitesTUN, Tunnelled: tunnelled, Overlay: overlay, Direct: w.Direct, Bypass: w.Bypass, IPv6: w.IPv6,
 		Upstreams: t.upstreams, Users: t.users, Learned: t.learned, ListArrived: w.ListArrived, Interim: w.Interim, Apps: w.Apps, Sites: w.Sites,
 	}
 }
@@ -150,8 +166,15 @@ func (t *routeTable) exempt() (routetable.Exempt, bool) {
 	return *t.exempted, true
 }
 
-func (t *routeTable) Changed() <-chan struct{}           { return t.rt.Changed() }
-func (t *routeTable) Status() dataplane.RouteTableStatus { return t.rt.Status() }
+func (t *routeTable) Changed() <-chan struct{} { return t.rt.Changed() }
+
+func (t *routeTable) Status() dataplane.RouteTableStatus {
+	s := t.rt.Status()
+	if t.sites != nil {
+		s.Sites = dataplane.SitesProblem(t.sites.Problem())
+	}
+	return s
+}
 
 func (t *routeTable) Close() error {
 	defer t.followed()

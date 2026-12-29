@@ -34,6 +34,8 @@ var ErrGuardUnsupported = errors.New("routetable: the OS can't hold the leak gua
 // software's routes or tables.
 type Exempt struct {
 	TUN string
+	// SitesTUN is Want's: only Windows' guard refuses Overlay, and has to let it through.
+	SitesTUN string
 	// Mark is the links' socket mark; zero is none, and macOS, without socket
 	// marks, ignores it.
 	Mark uint32
@@ -49,7 +51,7 @@ type Exempt struct {
 }
 
 func (e Exempt) Equal(o Exempt) bool {
-	return e.TUN == o.TUN && e.Mark == o.Mark && e.Direct.Equal(o.Direct) &&
+	return e.TUN == o.TUN && e.SitesTUN == o.SitesTUN && e.Mark == o.Mark && e.Direct.Equal(o.Direct) &&
 		slices.Equal(upstreams(e.Upstreams), upstreams(o.Upstreams)) && slices.Equal(prefixes(e.Overlay), prefixes(o.Overlay))
 }
 
@@ -96,5 +98,5 @@ func GuardFor(w Want) Exempt {
 		_ = b.AddPrefix(netip.PrefixFrom(a, a.BitLen())) // an IPv4-mapped endpoint was unmapped
 	}
 	direct, _ := b.Build()
-	return Exempt{TUN: w.TUN, Mark: Mark, Direct: direct, Upstreams: upstreams(w.Upstreams), Overlay: prefixes(w.Overlay)}
+	return Exempt{TUN: w.TUN, SitesTUN: w.SitesTUN, Mark: Mark, Direct: direct, Upstreams: upstreams(w.Upstreams), Overlay: prefixes(w.Overlay)}
 }

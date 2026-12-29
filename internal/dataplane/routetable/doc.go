@@ -291,6 +291,9 @@
 // leave by is bound to the default route's interface, so an address that a static route
 // takes by another isn't reached.
 //
+// The direct sites' ([SiteRoutes]) are a configurator's of their own, for a
+// connection waits for its route.
+//
 // The same upstreams, with their ports, are what the leak guard exempts
 // for DNS ([Exempt.Upstreams], [GuardFor]), for a guard on an OS without
 // socket marks (TP-078): one source for both. The engine never sees them:

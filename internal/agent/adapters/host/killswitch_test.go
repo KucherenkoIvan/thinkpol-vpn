@@ -36,7 +36,7 @@ func TestTheRulesSayWhatMayLeave(t *testing.T) {
 		}
 	}
 	starting("no route table", domain.MayLeave{Tunnel: true, Allow: entry, NoDNS: noDNS})
-	n.routes = newRouteTable(&wantsTable{}, domain.ModeTunnel, func() {})
+	n.routes = newRouteTable(&wantsTable{}, domain.ModeTunnel, nil, func() {})
 	upstream, way := netip.MustParseAddrPort("192.0.2.53:53"), learned.Way{From: 40001, To: netip.MustParseAddrPort("192.0.2.77:50123")}
 	if err := errors.Join(n.routes.Enforce(ctx, dataplane.RouteTableWant{TUN: n.tun, Direct: direct}), n.routes.SetDirectUpstreams(ctx, []netip.AddrPort{upstream})); err != nil {
 		t.Fatal(err)

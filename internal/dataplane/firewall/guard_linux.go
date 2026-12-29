@@ -4,7 +4,6 @@ package firewall
 
 import (
 	"context"
-	"encoding/binary"
 	"errors"
 	"fmt"
 	"math"
@@ -563,11 +562,7 @@ func guardRules(e routetable.Exempt, setName string, setID uint32) [][]expr.Any 
 		},
 	}
 	if e.Mark != 0 {
-		rules = append(rules, []expr.Any{
-			&expr.Meta{Key: expr.MetaKeyMARK, Register: 1},
-			&expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: binary.NativeEndian.AppendUint32(nil, e.Mark)},
-			accept,
-		})
+		rules = append(rules, append(marked(e.Mark), accept))
 	}
 	rules = append(rules,
 		[]expr.Any{

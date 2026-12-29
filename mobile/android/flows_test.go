@@ -52,8 +52,9 @@ func TestAnAppOutsideTheVPNSendsNothingIntoIt(t *testing.T) {
 			t.Fatalf("read % x, want % x", read, passed)
 		}
 	}
-	if n := made.direct.Stack.Stats().IP.PacketsReceived.Value(); n != 0 || made.direct.count(false) != 0 {
-		t.Errorf("%d packets and %d sockets went direct", n, made.direct.count(false))
+	_, sockets := made.direct.Len()
+	if n := made.direct.Stack.Stats().IP.PacketsReceived.Value(); n != 0 || sockets != 0 {
+		t.Errorf("%d packets and %d sockets went direct", n, sockets)
 	}
 	if n := p.stack.Stats().IP.PacketsReceived.Value(); n != 0 {
 		t.Errorf("%d packets came to the node's own stack", n)

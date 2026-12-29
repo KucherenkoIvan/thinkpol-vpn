@@ -4,8 +4,8 @@
 // came from, and prints every question it gets with its source, so a test
 // can tell who asked what. With -server and -query it is instead a client
 // that asks the server one A question for the name and prints the reply's
-// rcode (with ` aa` when authoritative). Lab use only: a real node never
-// logs names.
+// rcode (with ` aa` when authoritative) and addresses. Lab use only: a real
+// node never logs names.
 package main
 
 import (
@@ -86,6 +86,11 @@ func ask(server, name string, timeout time.Duration) {
 	rc := dns.RcodeToString[resp.Rcode]
 	if resp.Authoritative {
 		rc += " aa"
+	}
+	for _, rr := range resp.Answer {
+		if a, ok := rr.(*dns.A); ok {
+			rc += " " + a.A.String()
+		}
 	}
 	fmt.Println(rc)
 }

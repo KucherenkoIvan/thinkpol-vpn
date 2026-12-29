@@ -5793,7 +5793,7 @@ func (x *EntryNodeTransport) GetFallbackOnly() bool {
 	return false
 }
 
-// AddressRule is a device's own, for a prefix or, on a phone, a site.
+// AddressRule is a device's own, for a prefix or a site.
 type AddressRule struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// An address or a prefix; the status has it as a prefix in canonical form.

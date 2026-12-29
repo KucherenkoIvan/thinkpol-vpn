@@ -55,9 +55,8 @@ type Table struct {
 	// exit's root namespace, telling a member that its packet is too long
 	// (supervisor.DefaultTransitIPv4).
 	LocalSourcesOnly bool
-	// Way, if set, decides the packet that was just read, ahead of the routes; false leaves
-	// it to them. No egress blocks it.
-	Way func() (*Egress, bool)
+	// Named are the egresses that Router.Send knows.
+	Named map[string]*Egress
 }
 
 type compiled struct {
@@ -69,7 +68,7 @@ type compiled struct {
 	nodePort              uint16
 	listens               func(netip.Addr) bool
 	reflect, localOnly    bool
-	way                   func() (*Egress, bool)
+	named                 map[string]*Egress
 }
 
 // sendsFrom keeps back sources WireGuard's peers would drop anyway.
@@ -130,12 +129,17 @@ func (c *compiled) delivers(e *Egress, p []byte) bool {
 }
 
 func (r *Router) compile(t Table) (*compiled, error) {
-	c := &compiled{local: make(map[netip.Addr]bool, len(t.Local)), forward: make(map[*Egress]bool, len(t.Forward)), outlet: t.Outlet, exitOnly: make(map[netip.Addr]bool, len(t.ExitOnly)), nodePort: t.NodePort, listens: t.Listens, reflect: t.ReflectLocal, localOnly: t.LocalSourcesOnly, way: t.Way}
+	c := &compiled{local: make(map[netip.Addr]bool, len(t.Local)), forward: make(map[*Egress]bool, len(t.Forward)), outlet: t.Outlet, exitOnly: make(map[netip.Addr]bool, len(t.ExitOnly)), nodePort: t.NodePort, listens: t.Listens, reflect: t.ReflectLocal, localOnly: t.LocalSourcesOnly, named: t.Named}
 	for _, e := range t.Forward {
 		if e == nil || e.r != r {
 			return nil, fmt.Errorf("router: forwarding egress of another router")
 		}
 		c.forward[e] = true
+	}
+	for name, e := range t.Named {
+		if e == nil || e.r != r {
+			return nil, fmt.Errorf("router: egress %q of another router", name)
+		}
 	}
 	for _, a := range t.Local {
 		if !a.IsValid() || a.Zone() != "" || a.Is4In6() {

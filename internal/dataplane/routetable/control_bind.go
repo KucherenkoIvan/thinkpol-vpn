@@ -30,3 +30,16 @@ func SocketControl() func(network, address string, c syscall.RawConn) error {
 		return ifbind.Interface{Name: name, Index: index}, nil
 	})
 }
+
+// Network is the physical interface with its addresses: a socket that SocketControl bound while
+// it was another is of a network that is gone. IPv4 alone counts, whose addresses stay as they are.
+func Network() string {
+	_, index, err := physicalInterface(netcfg.IPv4)
+	if err != nil {
+		return ""
+	}
+	if own := netcfg.IPv4Of(index); len(own) > 0 {
+		return fmt.Sprint(index, own)
+	}
+	return ""
+}

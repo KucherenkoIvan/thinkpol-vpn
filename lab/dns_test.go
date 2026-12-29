@@ -26,7 +26,7 @@ func TestDNSFollowsTheRules(t *testing.T) {
 	l := lab.Start(t, internetTopology)
 	server, devA, devB, inet := l.Node(lab.Server1), l.Node(lab.DeviceA), l.Node(lab.DeviceB), l.Node(lab.Internet)
 	inetIP := inet.IPv4(lab.NetServers)
-	domestic, foreign := startResolvers(t, inet)
+	domestic, foreign := startResolvers(t, l)
 
 	space, v1 := buildDNSMap(t, inet, server, devA, devB)
 	s4, _ := space.overlay(1)
@@ -55,8 +55,8 @@ func TestDNSFollowsTheRules(t *testing.T) {
 		mustResolve(t, devA, "server-1.lab.tpol.internal", false, s4.String())
 		mustResolve(t, devA, "device-b.lab.thinkpol.internal", false, b4.String())
 		wantNoAnswer(t, devA, "device-b.lab.internal.", "a peer's name in neither zone")
-		mustResolve(t, devA, "www.direct.test", false, domesticA)
-		mustResolve(t, devA, "www.direct.test", true, domesticAAAA)
+		mustReachSite(t, devA, "www.direct.test", domesticA, devA.IPv4(lab.NetDevices))
+		mustReachSite(t, devA, "www.direct.test", domesticAAAA, devA.IPv6(lab.NetDevices))
 		mustResolve(t, devA, "www.tunnel.test", false, foreignA)
 		mustResolve(t, devA, "www.tunnel.test", true, foreignAAAA)
 		wantNoAnswer(t, devA, "blocked.test", "a blocked name")
@@ -106,8 +106,8 @@ func TestDNSFollowsTheRules(t *testing.T) {
 			t.Errorf("resolved's domains for the TUN: %s", out)
 		}
 		mustResolve(t, devB, "device-a.lab.tpol.internal", false, a4.String())
-		mustResolve(t, devB, "www.direct.test", false, domesticA)
-		mustResolve(t, devB, "www.direct.test", true, domesticAAAA)
+		mustReachSite(t, devB, "www.direct.test", domesticA, devB.IPv4(lab.NetDevices))
+		mustReachSite(t, devB, "www.direct.test", domesticAAAA, devB.IPv6(lab.NetDevices))
 		mustResolve(t, devB, "www2.tunnel.test", false, foreignA)
 		if err := capture.Complete(); err != nil {
 			t.Fatal(err)
@@ -158,7 +158,7 @@ func TestDNSFollowsTheRules(t *testing.T) {
 		waitStatusFor(t, devB, 30*time.Second, nil, noProblem("dns_upstreams_stale"))
 		// The staleness cleared because the read was told: a direct name
 		// goes to the domestic resolver again.
-		mustResolve(t, devB, "www.direct.test", false, domesticA)
+		mustReachSite(t, devB, "www.direct.test", domesticA, devB.IPv4(lab.NetDevices))
 		if err := up2.Stop(); err != nil {
 			t.Errorf("thinkpol up: %v\n%s", err, up2.Output())
 		}
@@ -188,7 +188,7 @@ func TestDNSFollowsTheRulesOnAServerExit(t *testing.T) {
 	l := lab.Start(t, internetTopology)
 	server, devA, inet := l.Node(lab.Server1), l.Node(lab.DeviceA), l.Node(lab.Internet)
 	inetIP := inet.IPv4(lab.NetServers)
-	domestic, foreign := startResolvers(t, inet)
+	domestic, foreign := startResolvers(t, l)
 
 	space, v1 := buildDNSMap(t, inet, server, devA)
 	s4, _ := space.overlay(1)
@@ -204,8 +204,8 @@ func TestDNSFollowsTheRulesOnAServerExit(t *testing.T) {
 
 	mustResolve(t, devA, "www.tunnel.test", false, foreignA)
 	mustResolve(t, devA, "www.tunnel.test", true, foreignAAAA)
-	mustResolve(t, devA, "www.direct.test", false, domesticA)
-	mustResolve(t, devA, "www.direct.test", true, domesticAAAA)
+	mustReachSite(t, devA, "www.direct.test", domesticA, devA.IPv4(lab.NetDevices))
+	mustReachSite(t, devA, "www.direct.test", domesticAAAA, devA.IPv6(lab.NetDevices))
 	mustResolve(t, devA, "server-1.lab.tpol.internal", false, s4.String())
 	wantNoAnswer(t, devA, "blocked.test", "a blocked name")
 	if err := capture.Complete(); err != nil {
@@ -236,7 +236,7 @@ func TestDNSFollowsTheRulesOnAServerExit(t *testing.T) {
 	}
 	waitStatusFor(t, server, 30*time.Second, nil, problem("dns_upstream_refused"))
 	wantNoAnswer(t, devA, "www2.tunnel.test", "a tunnel-bound name with the resolver's upstream refused")
-	mustResolve(t, devA, "www3.direct.test", false, domesticA)
+	mustReachSite(t, devA, "www3.direct.test", domesticA, devA.IPv4(lab.NetDevices))
 	restartExit(upstreamNet)
 	mustResolve(t, devA, "www4.tunnel.test", false, foreignA)
 	// The resolver's log is ordered: once the positive control's query
@@ -270,7 +270,7 @@ func TestASilentUpstreamDoesNotStopNames(t *testing.T) {
 	l := lab.Start(t, internetTopology)
 	server, devA, inet := l.Node(lab.Server1), l.Node(lab.DeviceA), l.Node(lab.Internet)
 	inetIP := inet.IPv4(lab.NetServers)
-	startResolvers(t, inet)
+	startResolvers(t, l)
 	second := inet.Start(t, "labdns", "-listen", ":5354", "-a", foreignA)
 	waitLog(t, second, "listening on :5354/udp")
 
@@ -295,33 +295,41 @@ func TestASilentUpstreamDoesNotStopNames(t *testing.T) {
 		res, err := devA.Exec(ctx, "labdns", "-server", a4.String()+":53", "-query", name, "-timeout", timeout)
 		return strings.TrimSpace(res.Stdout), err
 	}
+	// NOERROR with anything but the upstreams' address is an answer all the same, and a wrong one.
+	answered := func(got string, err error) bool {
+		ok := err == nil && strings.HasPrefix(got, "NOERROR")
+		if ok && got != "NOERROR "+foreignA {
+			t.Errorf("the node answers %q", got)
+		}
+		return ok
+	}
 	// More questions than were asked before, all at once.
 	const many = 24
-	askMany := func(prefix string) (answered int) {
+	askMany := func(prefix string) (n int) {
 		answers := make(chan bool, many)
 		for i := range many {
 			go func() {
 				got, err := ask(fmt.Sprintf("%s%d.tunnel.test", prefix, i), "10s")
-				answers <- err == nil && got == "NOERROR"
+				answers <- answered(got, err)
 			}()
 		}
 		for range many {
 			if <-answers {
-				answered++
+				n++
 			}
 		}
-		return answered
+		return n
 	}
 
 	signal("STOP", "5353")
-	if got, err := ask("first.tunnel.test", "6s"); err != nil || got != "NOERROR" {
+	if got, err := ask("first.tunnel.test", "6s"); !answered(got, err) {
 		t.Errorf("the first name with a silent upstream: %q, %v", got, err)
 	}
 	// Less than the exit node waits for a silent upstream; the links lose packets, so
 	// one of a few names is enough.
 	for i := 0; ; i++ {
 		got, err := ask(fmt.Sprintf("next%d.tunnel.test", i), "1500ms")
-		if err == nil && got == "NOERROR" {
+		if answered(got, err) {
 			break
 		}
 		if i == 3 {

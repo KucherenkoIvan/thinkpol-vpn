@@ -15,8 +15,9 @@ import (
 // loopback; anything else a process of the device sends is refused, both
 // families.
 type KillSwitchRules struct {
-	// TUN is empty while the tunnel is down.
-	TUN string
+	// TUN is empty while the tunnel is down, and SitesTUN, the direct sites' own (macOS,
+	// Windows), where there is none.
+	TUN, SitesTUN string
 	// Mark is the links' socket mark (routetable.Mark), zero for none. macOS and
 	// Windows, without socket marks, ignore it.
 	Mark uint32
@@ -54,7 +55,7 @@ func (r KillSwitchRules) Equal(o KillSwitchRules) bool {
 }
 
 func (r KillSwitchRules) equalButLearned(o KillSwitchRules) bool {
-	return r.TUN == o.TUN && r.Mark == o.Mark && r.Allow.Equal(o.Allow) && r.Direct.Equal(o.Direct) &&
+	return r.TUN == o.TUN && r.SitesTUN == o.SitesTUN && r.Mark == o.Mark && r.Allow.Equal(o.Allow) && r.Direct.Equal(o.Direct) &&
 		slices.Equal(r.Upstreams, o.Upstreams) && r.NoDNS.Equal(o.NoDNS)
 }
 

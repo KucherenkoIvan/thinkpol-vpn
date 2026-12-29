@@ -15,6 +15,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/firewall"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/netcfg"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/sites"
 )
 
 // Namespace is what any data plane needs of its network namespace, a server's worker's
@@ -56,6 +57,11 @@ type Device struct {
 	// (Linux). LinksNeedRoutes: each address a link dials needs a route, and a p2p link's a
 	// rule in the kill switch too (macOS).
 	LinksMarked, LinksNeedRoutes bool
+	// OpenSites has a TUN keep sites apart by their names and tell the OS's kernel of the
+	// direct ones every renew. Nil: rules by name decide no connection. ClearSites removes
+	// what a dead run told it.
+	OpenSites  func(d wgtun.Device, name string, renew time.Duration, log *slog.Logger) (*sites.TUN, error)
+	ClearSites func() error
 	// Stack, if set, is how this process gets to the overlay, where the OS keeps it out of
 	// its own TUN (Android). Its other sockets are then outside with nothing done to them.
 	Stack *Stack
@@ -140,7 +146,7 @@ type Part struct {
 // Clear tries each part whatever failed before.
 func (d *Device) Clear() []Part {
 	return []Part{
-		{name: "routes", What: "the route table's routes and policy rules, and its IPv6 leak guard", Err: d.clearRouteTable()},
+		{name: "routes", What: "the route table's routes and policy rules, its IPv6 leak guard, and what direct sites need of the kernel", Err: d.clearRouteTable()},
 		{name: "overlay_routes", What: "the overlay's routes", Err: d.clearOverlay()},
 		{name: "dns", What: "the OS's resolver configuration (what a crashed run changed, put back)", Err: d.RestoreDNS()},
 		{name: "kill_switch", What: "the kill switch (" + firewall.KillSwitchPlace + ")", Err: d.removeKillSwitch()},
@@ -182,7 +188,16 @@ func (d *Device) clearRouting() error {
 	return errors.Join(errs...)
 }
 
-func (d *Device) clearRouteTable() error { return ifSupported(d.ClearRouteTable(d.NewGuard())) }
+func (d *Device) clearRouteTable() error {
+	return errors.Join(ifSupported(d.ClearRouteTable(d.NewGuard())), d.clearSites())
+}
+
+func (d *Device) clearSites() error {
+	if d.ClearSites == nil {
+		return nil
+	}
+	return d.ClearSites()
+}
 
 func (d *Device) clearOverlay() error { return ifSupported(d.ClearConfig(netcfg.OwnerOverlay)) }
 

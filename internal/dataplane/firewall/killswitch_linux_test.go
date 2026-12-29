@@ -1019,6 +1019,20 @@ func udpConn(t *testing.T, ns string, port int) *net.UDPConn {
 	return c
 }
 
+// holdAll has c keep what arrives until it is read: the usual buffer is full after some 240
+// datagrams, and this one after more than are sent, one in 100 µs, while await waits.
+func holdAll(t *testing.T, c *net.UDPConn) {
+	t.Helper()
+	raw, err := c.SyscallConn()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var serr error
+	if err := raw.Control(func(fd uintptr) { serr = unix.SetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_RCVBUFFORCE, 64<<20) }); err != nil || serr != nil {
+		t.Fatal(err, serr)
+	}
+}
+
 func needsBridgeNetfilter(t *testing.T, p *pair) {
 	t.Helper()
 	if exec.Command("ip", "netns", "exec", p.dev, "test", "-d", "/proc/sys/net/bridge").Run() != nil {
@@ -1084,6 +1098,7 @@ func TestKillSwitchRefusesABridgeAsSoonAsItBecomesTheUplink(t *testing.T) {
 
 			removed := p.ruleRemovals(t)
 			out, in := udpConn(t, vm, 0), udpConn(t, p.gw, port)
+			holdAll(t, in)
 			send := func(dst string) {
 				_, _ = out.WriteTo(binary.BigEndian.AppendUint64(nil, uint64(time.Now().UnixNano())), //nolint:gosec // a time after 1970
 					&net.UDPAddr{IP: net.ParseIP(dst), Port: port})

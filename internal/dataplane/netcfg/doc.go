@@ -7,7 +7,7 @@
 // VpnService sets addresses and routes.
 //
 // Every configurator works for an [Owner] (overlay, supervisor, route
-// table), one live configurator per owner and network namespace, and
+// table, and macOS's direct sites), one live configurator per owner and network namespace, and
 // owns what it adds: it never changes or removes anyone else's routes,
 // and a route with the identity of someone else's fails with
 // [ErrConflict]. [Clear] removes what a dead configurator of an owner

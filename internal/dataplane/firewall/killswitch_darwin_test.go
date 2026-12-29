@@ -161,6 +161,73 @@ func TestKillSwitchConnectedShape(t *testing.T) {
 	}
 }
 
+// The direct sites' TUN passes, and root alone gets to their real addresses, IPv4, by TCP and UDP.
+// Another address costs one change of the table: nothing is loaded again and no flow is cut.
+func TestKillSwitchLetsDirectSitesOut(t *testing.T) {
+	r, ctx := newRig(t), t.Context()
+	k := r.killSwitch()
+	table := func() []string { return r.pf.anchor(KillSwitchAnchor).tables[killSwitchSites] }
+	pass := func(real ...netip.Addr) {
+		t.Helper()
+		if err := k.sites.set(ctx, real); err != nil {
+			t.Fatal(err)
+		}
+	}
+	one, two := netip.MustParseAddr("203.0.113.81"), netip.MustParseAddr("203.0.113.80")
+	pass(one)
+	if _, there := r.pf.anchors[KillSwitchAnchor]; there {
+		t.Error("without a kill switch it left an anchor")
+	}
+	with := upRules(t)
+	with.SitesTUN = "utun8"
+	r.pf.skip = []string{"utun8"}
+	if err := k.Apply(ctx, with); err != nil {
+		t.Fatal(err)
+	}
+	rules := r.pf.anchor(KillSwitchAnchor).rules
+	for _, want := range []string{
+		"pass out quick on utun8 all no state",
+		"pass out quick inet proto tcp from any to <thinkpol_sites> user root no state",
+		"pass out quick inet proto udp from any to <thinkpol_sites> user root no state",
+	} {
+		if !slices.Contains(rules, want) {
+			t.Errorf("no %q in:\n%s", want, strings.Join(rules, "\n"))
+		}
+	}
+	if !slices.Equal(table(), []string{"203.0.113.81/32"}) {
+		t.Errorf("an address of before: %v", table())
+	}
+	inTunnel := fakeState{"tcp", netip.AddrPortFrom(ownV4, 50000), netip.MustParseAddrPort("203.0.113.7:443"), true}
+	r.pf.set(func(f *fakePF) { f.states = []fakeState{inTunnel} })
+	loads := r.pf.ran("-o none")
+	pass(one, two)
+	if !slices.Equal(table(), []string{"203.0.113.81", "203.0.113.80"}) {
+		t.Errorf("the table has %v", table())
+	}
+	if err := k.Apply(ctx, with); err != nil {
+		t.Fatal(err)
+	}
+	if n := r.pf.ran("-o none") - loads; n != 0 || len(r.pf.stateList()) != 1 {
+		t.Errorf("%d loads and %d flows left", n, len(r.pf.stateList()))
+	}
+	r.pf.failOn("-T replace", errFake)
+	if k.sites.set(ctx, nil) == nil {
+		t.Error("a change that pf refuses is no error")
+	}
+	r.pf.failOn("-T replace", nil)
+	pass()
+	if len(table()) != 0 {
+		t.Errorf("closed, and the table has %v", table())
+	}
+	if err := k.Close(); err != nil {
+		t.Fatal(err)
+	}
+	pass(one)
+	if a, there := r.pf.anchors[KillSwitchAnchor]; there {
+		t.Errorf("after the end the anchor has %v", a)
+	}
+}
+
 // A learned way passes root's UDP between its two ports alone, and coming and going it
 // cuts no flow that the table doesn't hold.
 func TestKillSwitchLearnedWays(t *testing.T) {

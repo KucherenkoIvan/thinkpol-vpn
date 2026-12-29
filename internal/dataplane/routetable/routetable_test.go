@@ -225,6 +225,7 @@ func TestWantEqual(t *testing.T) {
 		"direct":  func(w *routetable.Want) { w.Direct = nil },
 		"bypass":  func(w *routetable.Want) { w.Bypass = w.Bypass[:1] },
 		"overlay": func(w *routetable.Want) { w.Overlay = w.Overlay[:1] },
+		"sites":   func(w *routetable.Want) { w.SitesTUN = "s" },
 	} {
 		c := a
 		mod(&c)

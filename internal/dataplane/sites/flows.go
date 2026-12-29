@@ -1,8 +1,9 @@
-package android
+package sites
 
 import (
 	"net/netip"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"gvisor.dev/gvisor/pkg/tcpip"
@@ -14,39 +15,39 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
-// maxSiteFlows is about 1 MB. One more takes the place of the longest unused.
-const maxSiteFlows = 2048
+// maxFlows is about 1 MB. One more takes the place of the longest unused.
+const maxFlows = 2048
 
-// siteFlows are the connections to sites that go into the tunnel: a packet gets the site's
-// real address on the way out, and an answer the address that the app knows. They outlive a
-// VPN, as the apps' connections do. A packet in fragments and an ICMP error have no ports:
-// those of a site are dropped.
-type siteFlows struct {
+// Flows are the connections to sites that go into the tunnel: a packet gets the site's
+// real address on the way out, and an answer the address that the app knows. A packet in
+// fragments and an ICMP error have no ports: those of a site are dropped.
+type Flows struct {
 	mu sync.Mutex
 	// known has each by the app's packets as they come, and as they leave: site addresses
 	// are never real ones.
-	known map[packet.Flow]*siteFlow
+	known map[packet.Flow]*flow
+	// some is whether there are any, for the packets of all the rest.
+	some atomic.Bool
 }
 
-type siteFlow struct {
+type flow struct {
 	ipstack.Target
 	in, out packet.Flow
 	way     netmap.Action
 	used    time.Time
 }
 
-// route is false for what the engine doesn't get. site is whether the packet is for one: it
+// Route is false for what the engine doesn't get. site is whether the packet is for one: it
 // has the real address then, and goes way.
-func (s *siteFlows) route(o *direct, p []byte) (way netmap.Action, site, ok bool) {
+func (s *Flows) Route(o *Direct, p []byte) (way netmap.Action, site, ok bool) {
 	_, dst, _ := packet.Addresses(p)
 	f, flags, known := packet.FlowOf(p)
 	if !known {
 		f, known = packet.PingOf(p, false)
 	}
 	if !dns.IsSite(dst) {
-		// Not this phone itself, as an app that is bound to the TUN could ask for.
-		if dst.IsGlobalUnicast() && o.Take(p) {
-			return way, false, false
+		if !s.some.Load() {
+			return way, false, true
 		}
 		s.mu.Lock()
 		taken := known && s.taken(f)
@@ -60,11 +61,12 @@ func (s *siteFlows) route(o *direct, p []byte) (way netmap.Action, site, ok bool
 	if !known {
 		return way, true, false
 	}
+	now := time.Now()
 	s.mu.Lock()
 	e := s.known[f]
+	unused := e == nil || now.Sub(e.used) > ipstack.UnusedFor
 	s.mu.Unlock()
-	now := time.Now()
-	if e == nil || f.Protocol == packet.TCP && flags == packet.SYN || f.Protocol != packet.TCP && now.Sub(e.used) > ipstack.UnusedFor {
+	if e == nil || f.Protocol == packet.TCP && flags == packet.SYN || f.Protocol != packet.TCP && unused {
 		if e = s.open(o, f, flags, p); e == nil {
 			return way, true, false
 		}
@@ -76,9 +78,9 @@ func (s *siteFlows) route(o *direct, p []byte) (way netmap.Action, site, ok bool
 	return e.way, true, true
 }
 
-// open is nil where the packet has gone direct, or nowhere: a TCP one that opens nothing is
-// of a connection that went another way, or that is forgotten.
-func (s *siteFlows) open(o *direct, f packet.Flow, flags byte, p []byte) *siteFlow {
+// open is nil where the packet has gone direct, or nowhere. Refuse opens a TCP connection that
+// may go direct, and resets the rest: one that went another way, or that is forgotten.
+func (s *Flows) open(o *Direct, f packet.Flow, flags byte, p []byte) *flow {
 	if f.Protocol != packet.TCP && o.Take(p) {
 		return nil
 	}
@@ -89,24 +91,24 @@ func (s *siteFlows) open(o *direct, f packet.Flow, flags byte, p []byte) *siteFl
 	return e
 }
 
-// add holds mu while it asks for the way, so that change finds each that went by the rules of
+// add holds mu while it asks for the way, so that Change finds each that went by the rules of
 // before.
-func (s *siteFlows) add(o *direct, f packet.Flow, flags byte) *siteFlow {
+func (s *Flows) add(o *Direct, f packet.Flow, flags byte) *flow {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.forget(s.known[f])
 	if f.Protocol == packet.TCP && flags != packet.SYN {
 		return nil
 	}
-	e := &siteFlow{in: f, used: time.Now()}
+	e := &flow{in: f, used: time.Now()}
 	e.Target, e.way = o.wayTo(f.To.Addr())
 	e.out = packet.Flow{Protocol: f.Protocol, From: f.From, To: netip.AddrPortFrom(e.At, f.To.Port())}
 	if e.way.Kind != netmap.ActionChain || s.taken(e.out) {
 		return nil
 	}
 	s.forget(s.known[e.out])
-	if len(s.known) >= 2*maxSiteFlows {
-		var last *siteFlow
+	if len(s.known) >= 2*maxFlows {
+		var last *flow
 		for _, x := range s.known {
 			if last == nil || x.used.Before(last.used) {
 				last = x
@@ -115,40 +117,45 @@ func (s *siteFlows) add(o *direct, f packet.Flow, flags byte) *siteFlow {
 		s.forget(last)
 	}
 	if s.known == nil {
-		s.known = map[packet.Flow]*siteFlow{}
+		s.known = map[packet.Flow]*flow{}
 	}
 	s.known[e.in], s.known[e.out] = e, e
+	s.some.Store(true)
 	return e
 }
 
-// taken is whether out is the way of a connection to a site already: one port of the phone,
+// taken is whether out is the way of a connection to a site already: one port here,
 // to two sites at one real address, whose answers couldn't be told apart. It holds mu.
-func (s *siteFlows) taken(out packet.Flow) bool {
+func (s *Flows) taken(out packet.Flow) bool {
 	e := s.known[out]
 	return e != nil && time.Since(e.used) < ipstack.UnusedFor
 }
 
 // forget holds mu.
-func (s *siteFlows) forget(e *siteFlow) {
+func (s *Flows) forget(e *flow) {
 	if e != nil {
 		delete(s.known, e.in)
 		delete(s.known, e.out)
 	}
 }
 
-// change forgets what goes another way now.
-func (s *siteFlows) change(w ways) {
+// Change forgets what goes another way now.
+func (s *Flows) Change(w Ways) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, e := range s.known {
-		if w.site == nil || w.site(e.Name, e.At) != e.way {
+		if w.Site == nil || w.Site(e.Name, e.At) != e.way {
 			s.forget(e)
 		}
 	}
+	s.some.Store(len(s.known) > 0)
 }
 
-// answer gives an answer from the tunnel the address that the app knows.
-func (s *siteFlows) answer(p []byte) {
+// Answer gives an answer from the tunnel the address that the app knows.
+func (s *Flows) Answer(p []byte) {
+	if !s.some.Load() {
+		return
+	}
 	f, _, ok := packet.FlowOf(p)
 	f.From, f.To = f.To, f.From
 	if !ok {
