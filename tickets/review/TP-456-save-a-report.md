@@ -42,3 +42,4 @@ On each desktop system: a report from a working space, from a joining that is st
 - 2026-12-29 checked: reports from a working space and from a joining that failed in the lab, on Linux; without the service on a Mac. Not checked: a real Windows PC, and the first two on a Mac
 - 2026-12-29 in-progress → review — branch: tp-456-save-a-report
 - 2026-12-29 merged in the three repos; the full lab passed on the merged tree. Stays in review until a report was saved on a real Windows PC and on a Mac
+- 2026-12-29 "Save report" in the desktop app's menu on a clean Windows 11: the file is on the desktop and Explorer shows it. As an ordinary user `thinkpol report` tells a running service from a stopped one. Left: a report on a Mac

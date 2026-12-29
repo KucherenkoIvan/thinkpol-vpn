@@ -91,6 +91,6 @@ func (in Installer) eraseOrLater(path string) error {
 	if err := removeAtBoot(displaced); err != nil {
 		return fmt.Errorf("%s runs, so it is now %s: remove it once it doesn't: %w", path, displaced, err)
 	}
-	in.say("%s runs: Windows removes it at the next restart", path)
+	in.say("%s runs: it goes once it has ended, or at the next restart", path)
 	return nil
 }

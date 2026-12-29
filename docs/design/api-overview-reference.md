@@ -598,6 +598,8 @@ The group and the node's files (settings, keys, map, choices, cache) stay. It ne
 | Flag | Meaning |
 |---|---|
 | `-force` | remove the definition and the binary even if undoing what a crashed agent left fails; the failure is printed as `warning: left on the host, undo it yourself: …` and it exits 0 |
+| `-spaces` | Windows only: remove the group and the node's files too |
+| `-window` | Windows only: say in a window how it went |
 
 ```
 $ sudo thinkpol service uninstall

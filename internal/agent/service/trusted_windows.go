@@ -2,13 +2,16 @@ package service
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 
 	"golang.org/x/sys/windows"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/trusteddir"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/winhost"
 )
 
 const binaryPerm = 0o666 // what Lstat says of any file that isn't read-only
@@ -70,7 +73,23 @@ func removeBinaryDir(dir string) error {
 	if err := os.Remove(dir); err == nil || errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
+	removeOnceEnded(dir)
 	return removeAtBoot(dir)
+}
+
+// removeOnceEnded has another program remove this one and its directory, which Windows
+// doesn't let it do itself. What that can't is left for the restart.
+func removeOnceEnded(dir string) {
+	shell, err := winhost.Tool(`WindowsPowerShell\v1.0\powershell.exe`)
+	if err != nil {
+		return
+	}
+	cmd := exec.Command(shell, "-NoProfile", "-NonInteractive", "-Command", fmt.Sprintf(
+		"Wait-Process -Id %d -ErrorAction SilentlyContinue; Remove-Item -Force -Path (Join-Path %s %s); [IO.Directory]::Delete(%[2]s)",
+		os.Getpid(), quoted(dir), quoted(displacedPattern)))
+	cmd.Dir = filepath.Dir(shell)
+	cmd.SysProcAttr = &windows.SysProcAttr{CreationFlags: windows.CREATE_NO_WINDOW}
+	_ = cmd.Start()
 }
 
 // removeAtBoot takes effect at a restart, not at a "Shut down" with Fast Startup. A

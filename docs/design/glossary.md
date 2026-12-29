@@ -72,6 +72,7 @@ A new business word enters this page in the commit that brings it into the code.
 | Word | Means | Not |
 |---|---|---|
 | **Service** | thinkpol running in the background; the app and the command only talk to it | daemon |
+| **Setup** | the one file that installs thinkpol on a Windows PC, and updates it | installer |
 | **Mode** | what the service takes into the space: `tunnel`, the internet too, or `lan`, only what goes to the space's nodes | network, overlay |
 | **Local network** | the network around the machine: printer, router | LAN |
 | **Split tunnel** | which internet traffic goes into the space in mode `tunnel`: what the space's rules say, everything, or all but domestic | |

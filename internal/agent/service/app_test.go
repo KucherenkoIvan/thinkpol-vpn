@@ -13,6 +13,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
 )
 
 // An elevated install takes the app from a folder where others may write.
@@ -33,19 +35,25 @@ func TestOnlyTheAppsOwnFilesAreInstalled(t *testing.T) {
 			put(t, dir, "sub/ui.dll", "evil")
 			put(t, dir, appList, sum("evil")+"  sub/ui.dll\n")
 		}, false},
+		{"the app not in the list", func(dir string, a *App) {
+			list := sum("the service") + "  " + filepath.Base(BinaryPath) + "\n"
+			put(t, dir, appList, list)
+			a.List = sum(list)
+		}, false},
 		{"the service replaced", func(dir string, _ *App) { put(t, dir, filepath.Base(BinaryPath), "evil") }, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newFakeHost(t)
 			in, _ := h.installer(SCM{})
 			dir := filepath.Join(t.TempDir(), "unpacked")
-			list := sum("ui") + "  sub/ui.dll\n" + sum("the service") + "  " + filepath.Base(BinaryPath) + "\n"
+			list := sum("ui") + "  sub/ui.dll\n" + sum("the service") + "  " + filepath.Base(BinaryPath) + "\n" +
+				sum("app") + "  " + appProgram + "\n"
 			put(t, dir, appList, list)
 			put(t, dir, "sub/ui.dll", "ui")
 			put(t, dir, filepath.Base(BinaryPath), "the service")
 			put(t, dir, "evil.dll", "evil")
 			put(t, dir, appProgram, "app")
-			a := App{Dir: dir, List: sum(list), Program: sum("app")}
+			a := App{Dir: dir, List: sum(list)}
 			tc.do(dir, &a)
 			err := in.Install(context.Background(), Options{App: a})
 			if (err == nil) != tc.ok {
@@ -82,6 +90,29 @@ func TestOnlyTheAppsOwnFilesAreInstalled(t *testing.T) {
 	}
 }
 
+func TestAnUninstallKeepsTheSpacesUnlessTheyGoToo(t *testing.T) {
+	h := newFakeHost(t)
+	in, _ := h.installer(SCM{})
+	if err := in.Install(context.Background(), Options{}); err != nil {
+		t.Fatal(err)
+	}
+	put(t, in.path(agent.DefaultDataDir), "space/node.key", "key")
+	if err := in.Uninstall(context.Background(), false); err != nil {
+		t.Fatal(err)
+	}
+	_, group := h.groups[Group]
+	if _, err := os.Lstat(filepath.Join(in.path(agent.DefaultDataDir), "space/node.key")); err != nil || !group {
+		t.Fatalf("the key: %v, the group is there: %v", err, group)
+	}
+	if err := in.RemoveSpaces(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	_, group = h.groups[Group]
+	if _, err := os.Lstat(in.path(agent.DefaultDataDir)); err == nil || group {
+		t.Fatalf("the files: %v, the group is there: %v", err, group)
+	}
+}
+
 // The app loads libraries from its folder, so none of another version may stay there.
 func TestTheNextInstallRepairsTheAppsFolder(t *testing.T) {
 	was := appDir
@@ -91,13 +122,12 @@ func TestTheNextInstallRepairsTheAppsFolder(t *testing.T) {
 	in, _ := h.installer(SCM{})
 	version := func(v string, names ...string) App {
 		dir, list := t.TempDir(), ""
-		for _, name := range append(names, filepath.Base(BinaryPath)) {
+		for _, name := range append(names, filepath.Base(BinaryPath), appProgram) {
 			put(t, dir, name, v)
 			list += sum(v) + "  " + name + "\n"
 		}
 		put(t, dir, appList, list)
-		put(t, dir, appProgram, v)
-		return App{Dir: dir, List: sum(list), Program: sum(v)}
+		return App{Dir: dir, List: sum(list)}
 	}
 	installed := func() map[string]string {
 		files := map[string]string{}

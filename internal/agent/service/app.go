@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -9,13 +10,15 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
 )
 
-// App is the desktop app, installed from the folder it was unpacked to. Others may be
-// able to write there, so each file is checked as it was read, against what the app
-// said when it asked for the install: List is the SHA-256 of files.sha256, which has
-// every other file's, and Program is the app's own, which no list of its own can have.
-type App struct{ Dir, List, Program string }
+// App is the desktop app, installed from the folder that its setup unpacked it to. Others
+// may be able to write there, so each file is checked as it was read, against what the
+// setup said when it asked for the install: List is the SHA-256 of files.sha256, which
+// has every other file's. Version is for the system's list of what is installed.
+type App struct{ Dir, List, Version string }
 
 const (
 	appList    = "files.sha256"
@@ -30,7 +33,7 @@ func (in Installer) installApp(a App) ([]byte, error) {
 		return nil, err
 	}
 	binary := filepath.Base(BinaryPath)
-	sums := map[string]string{appProgram: a.Program, binary: "the list has it"}
+	sums := map[string]string{appProgram: "", binary: ""} // refused if the list doesn't have them
 	for line := range strings.Lines(string(list)) {
 		sum, name, _ := strings.Cut(strings.TrimSpace(line), "  ")
 		sums[name] = sum
@@ -43,6 +46,7 @@ func (in Installer) installApp(a App) ([]byte, error) {
 	}
 	service := files[binary]
 	delete(files, binary)
+	endApp()
 	if err := in.clearApp(files); err != nil {
 		return nil, err
 	}
@@ -55,7 +59,7 @@ func (in Installer) installApp(a App) ([]byte, error) {
 			return nil, err
 		}
 	}
-	return service, registerApp(filepath.Join(appDir, appProgram))
+	return service, registerApp(filepath.Join(appDir, appProgram), a.Version)
 }
 
 func (a App) read(name, sum string) ([]byte, error) {
@@ -65,7 +69,7 @@ func (a App) read(name, sum string) ([]byte, error) {
 		return nil, err
 	}
 	if got := sha256.Sum256(data); !strings.EqualFold(hex.EncodeToString(got[:]), sum) {
-		return nil, fmt.Errorf("%s isn't the file that the app came with", path)
+		return nil, fmt.Errorf("%s isn't the file that the setup had", path)
 	}
 	return data, nil
 }
@@ -102,8 +106,21 @@ func (in Installer) removeApp() error {
 	if _, err := os.Lstat(in.path(appDir)); appDir == "" || errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
+	endApp()
 	if err := unregisterApp(); err != nil {
-		in.say("warning: the app's place in the Start menu or its links stay: %v", err)
+		in.say("warning: the app's place in the Start menu, its links or its entry among the installed apps stay: %v", err)
 	}
 	return in.clearApp(nil)
+}
+
+// RemoveSpaces removes what Uninstall leaves on Windows: the node's keys, maps and
+// settings, and the group.
+func (in Installer) RemoveSpaces(ctx context.Context) error {
+	err := os.RemoveAll(in.path(agent.DefaultDataDir))
+	_, gerr := in.Run(ctx, "net.exe", "localgroup", Group, "/delete")
+	if err := errors.Join(err, gerr); err != nil {
+		return fmt.Errorf("the service is removed, but not all of its spaces, keys and settings: %w", err)
+	}
+	in.say("removed the group %s, and this node's spaces, keys and settings", Group)
+	return nil
 }
