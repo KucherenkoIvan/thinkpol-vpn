@@ -22,6 +22,10 @@ branch: tp-445-suspended-links-test
 - In the tests a phone's links now count as suspended only once they are closed too, at both ends. `TestWhatIsNoFailure` could look too early in the same way, and would have missed a failure noted at the close.
 - **Found on the way, a fault of the product:** a link that came up told those who wait for it before the neighbor's state said Up, so a refresh could end with the state still Connecting or Down. `TestARefreshDialsALinkThatFailedWithoutItsWait` failed on it in 44 of 2000 runs with two cores.
 
+## Won't handle
+- A refresh that finds a link dead may end just before the state says so. The change is reported right after.
+- No test forces the order in which a link that comes up settles the state and wakes its dial: that would hang on a log line. The refresh test finds it in repeated runs.
+
 ## Done when
 The order of events behind it is known and written here, a test forces it, and 500 runs pass.
 

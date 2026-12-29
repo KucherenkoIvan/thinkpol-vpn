@@ -297,7 +297,7 @@ func TestALostGoodbyeIsSaidAgain(t *testing.T) {
 func TestALinkBeingSuspendedTellsOfNoNewNeighbor(t *testing.T) {
 	eachPhone(t, func(t *testing.T, p *phone) {
 		s := p.overSuspender()
-		var both sync.WaitGroup // so that both far ends say "suspended" before either's answer is here
+		var both sync.WaitGroup // both goodbyes go at once: the far ends say "suspended" before an answer is here
 		both.Add(len(servers))
 		s.answer(func() bool { both.Done(); both.Wait(); return true })
 		p.arrives("hello")
@@ -372,7 +372,6 @@ func TestAGoodbyeThatOpensALinkChangesNothing(t *testing.T) {
 	eachPhone(t, func(t *testing.T, p *phone) {
 		p.arrives("hello")
 		p.untilSuspended()
-		pass(time.Second)
 		cfg := p.node("P").table.Links[0].Endpoints[0].Config
 		l, err := p.tr.Dial(context.Background(), "S1", cfg)
 		if err != nil {

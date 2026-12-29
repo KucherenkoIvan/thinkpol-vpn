@@ -173,7 +173,7 @@ func (l *link) onFrame(now int64, f []byte, off int, probeSent int64) {
 	if up {
 		l.node.opts.Log.Info("link up", l.logAttrs(now)...)
 		l.nb.settle()
-		close(l.upCh) // once the state says so too: it ends a refresh
+		close(l.upCh)
 		l.node.release(l)
 		l.node.linksChanged()
 	}

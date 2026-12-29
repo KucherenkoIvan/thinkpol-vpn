@@ -119,6 +119,7 @@ func (d *dialLoop) dialNow() <-chan struct{} {
 	}
 	tried := d.tried
 	if d.ctx.Err() != nil || !d.node.network.Load().online || d.node.LinkUp(d.id) {
+		d.nb.settle() // a link that is just coming up may not have
 		d.triedLocked()
 		return tried
 	}
