@@ -1,7 +1,7 @@
 ---
 id: TP-040
 title: "Hosting grants and shared nodes"
-milestone: M4
+milestone: later
 area: features/hosting
 stream: administration
 repo: thinkpol-vpn
@@ -50,3 +50,4 @@ A node owner shares a server node with another space, fully isolated, capped and
 - 2026-10-15 docs (backlog grooming, review fixes): removed redundant split note and log line
 - 2026-11-07 notes: caps and fair share → TP-184 (MVP triage); D10 cross-reference
 - 2026-12-27 docs: the owning space of an entry (D10) is built here, no longer by TP-036
+- 2026-12-29 backlog → later — after the MVP (owner). Until then a second space on a server is a second container on a port of its own

@@ -24,7 +24,7 @@ id: TP-005
 title: Transport port and udp transport
 milestone: M0
 area: dataplane/transport
-stream: transports       # core | transports | administration | clients | verification
+stream: transports       # core | isolation | transports | administration | clients | verification
 repo: thinkpol-vpn        # or go-kernel
 size: M                   # S | M | L | epic
 depends_on: [TP-001]
@@ -47,7 +47,7 @@ branch: ""                # set when moved to in-progress
 
 **Sizes.** `S`: a small change. `M`: an ordinary feature. `L`: about as much as fits in one agent's context. `epic`: more than that; split it first (see below).
 
-**`stream`** says which development stream the ticket belongs to: a lens on the one board, not a separate plan. `core`: the node runtime (agent, data plane, paths, health, kill switch, config, per-OS network code, the local API's server side, the CLI's code). `transports`: transports and anti-censorship on the wire. `administration`: controller, map and its schema, signing, spaces, invites, grants, provisioning, hosting, the admin panel, key rotation. `clients`: what a member uses (tray, the CLI's surface, installers' user side). `verification`: the labs, device-test kit, CI, test hygiene, release pipeline, measurements. One stream per ticket: where most of the work lands. `--check` rejects other values and requires `stream` on every ticket, `done/` included.
+**`stream`** says which development stream the ticket belongs to: a lens on the one board, not a separate plan. `core`: the node runtime (agent, data plane, paths, health, kill switch, config, per-OS network code, the local API's server side, the CLI's code). `isolation`: what keeps spaces, strangers and members' traffic away from each other and from the machine (the supervisor and its workers, the gate, the exit, nodes in containers). `transports`: transports and anti-censorship on the wire. `administration`: controller, map and its schema, signing, spaces, invites, grants, provisioning, hosting, the admin panel, key rotation. `clients`: what a member uses (tray, the CLI's surface, installers' user side). `verification`: the labs, device-test kit, CI, test hygiene, release pipeline, measurements. One stream per ticket: where most of the work lands. `--check` rejects other values and requires `stream` on every ticket, `done/` included.
 
 **`needs_human`** (optional) marks a ticket that can't be finished by agents alone. `board.py` lists such unfinished tickets in a separate NEEDS HUMAN section and marks them with `!` in `--waves`; `--check` rejects other values.
 

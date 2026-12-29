@@ -3,7 +3,7 @@ id: TP-277
 title: "A worker closes file descriptors it didn't expect to inherit"
 milestone: later
 area: agent/supervisor
-stream: core
+stream: isolation
 repo: thinkpol-vpn
 size: S
 depends_on: []

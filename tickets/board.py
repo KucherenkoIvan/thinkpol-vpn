@@ -20,7 +20,7 @@ ROOT = pathlib.Path(__file__).resolve().parent
 COLUMNS = ["backlog", "in-progress", "blocked", "review", "later", "done"]
 REQUIRED = ["id", "title", "milestone", "area", "repo", "size", "depends_on"]
 SIZES = {"S", "M", "L", "epic"}
-STREAMS = ["core", "transports", "administration", "clients", "verification"]
+STREAMS = ["core", "isolation", "transports", "administration", "clients", "verification"]
 # tagged when their branches merge (2026-11-08)
 STREAM_PENDING: set[str] = set()
 NEEDS_HUMAN = {"decision", "macos", "windows", "person"}

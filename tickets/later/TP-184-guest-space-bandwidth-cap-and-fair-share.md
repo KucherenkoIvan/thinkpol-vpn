@@ -1,9 +1,9 @@
 ---
 id: TP-184
 title: "Bandwidth cap per guest space and fair share on a shared node"
-milestone: M4
+milestone: later
 area: features/hosting
-stream: administration
+stream: isolation
 repo: thinkpol-vpn
 size: L
 depends_on: [TP-040]
@@ -36,3 +36,4 @@ On a shared node, the node owner sets a bandwidth cap for each guest space, and 
 
 ## Log
 - 2026-11-07 created in backlog (MVP triage against PRD N7)
+- 2026-12-29 backlog → later — after the MVP with TP-040 (owner)
