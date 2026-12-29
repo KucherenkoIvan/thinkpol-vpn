@@ -35,6 +35,11 @@ Owner, 2026-12-29: a way to connect and disconnect from the app's notification, 
 - On a locked phone the notification is there only if Android is set to show silent ones.
 - Android itself removes the notification of a disconnect after three days.
 - Two spaces of one name look the same in both.
+- Between a tap on the notification's Connect and the first word of the agent, about half a second, it still says "Not connected". A second tap in that time only asks again.
+- A Connect from the notification that Android or the agent refuses leaves it at "Not connected"; the tile opens the app then.
+- A tap in the first moment after the menu opens, with no process of the app there, acts on the state the tile has by then, which may differ from the one Android still showed.
+- A tap while the core is ending, 10 s after a disconnect, may be lost. A second one connects.
+- After a new choice of transports for a server the notification and the tile may say "No server answers" for some seconds in which the window still says "Connecting…".
 
 ## Done when
 On a phone in a space with the window closed, the notification and the tile each connect and disconnect, and each shows what the other or the window has done.
@@ -42,3 +47,4 @@ On a phone in a space with the window closed, the notification and the tile each
 ## Log
 - 2026-12-29 created in backlog
 - 2026-12-29 backlog → in-progress — owner: agent-tp-439, branch: tp-439-notification-tile
+- 2026-12-29 in-progress → review — thinkpol-android 1792cbe, on its branch of the same name; two reviewers, their findings fixed or under "Won't handle"; checked on an emulator with Android 16, not on a phone. No change to the agent, no lab run
