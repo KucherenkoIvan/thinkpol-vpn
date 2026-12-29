@@ -3,7 +3,7 @@ id: TP-434
 title: "Any Linux machine can be an exit node"
 milestone: M5
 area: agent, supervisor, admin app
-stream: core
+stream: isolation
 repo: thinkpol-vpn
 size: L
 depends_on: [TP-413, TP-431]
