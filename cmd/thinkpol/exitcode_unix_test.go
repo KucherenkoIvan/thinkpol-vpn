@@ -59,12 +59,10 @@ type partial struct {
 }
 
 // apiCommandLine is a local API command: its path, then its values, and,
-// for a change, how the node fails it. A root-only call is refused by
-// who the caller is alone: no group is asked.
+// for a change, how the node fails it.
 type apiCommandLine struct {
 	path, values []string
 	partials     []partial
-	rootOnly     bool
 	// readsTheHostWhenDown: with the service down, root's reads the host
 	// itself (diag, TP-133), and anyone else's is refused for it.
 	readsTheHostWhenDown bool
@@ -133,7 +131,7 @@ func TestEveryCommandExitsBySysexits(t *testing.T) {
 	for _, c := range []apiCommandLine{
 		{path: []string{"status"}},
 		{path: []string{"spaces"}},
-		{path: []string{"logs"}, rootOnly: true},
+		{path: []string{"logs"}},
 		{path: []string{"diag"}, readsTheHostWhenDown: true},
 		{path: []string{"kill-switch"}},
 		{path: []string{"local-network"}},
@@ -184,16 +182,11 @@ func TestEveryCommandExitsBySysexits(t *testing.T) {
 		)
 		// Root may always call: no group is asked, nothing refused.
 		if !root {
-			refused := "permission_denied"
-			if c.rootOnly {
-				refused = "root_only"
-			} else {
-				rows = append(rows,
-					exitRow{name: name + ": membership unknown, try again", args: line("-socket", membershipTimedOut), code: exitTempFail, stderr: `\[membership_unknown\]`},
-					exitRow{name: name + ": membership check failed", args: line("-socket", membershipFailed), code: exitFailure, stderr: `\[membership_check_failed\]`},
-				)
-			}
-			rows = append(rows, exitRow{name: name + ": permission denied", args: line("-socket", denied), code: exitNoPerm, stderr: `\[` + refused + `\]`})
+			rows = append(rows,
+				exitRow{name: name + ": membership unknown, try again", args: line("-socket", membershipTimedOut), code: exitTempFail, stderr: `\[membership_unknown\]`},
+				exitRow{name: name + ": membership check failed", args: line("-socket", membershipFailed), code: exitFailure, stderr: `\[membership_check_failed\]`},
+				exitRow{name: name + ": permission denied", args: line("-socket", denied), code: exitNoPerm, stderr: `\[permission_denied\]`},
+			)
 		}
 		if len(c.partials) > 0 {
 			rows = append(rows, exitRow{name: name + ": node not running", args: line("-socket", socket(at, domain.ErrNotRunning)), code: exitUnavailable, stderr: `\[not_running\]`})
@@ -218,6 +211,12 @@ func TestEveryCommandExitsBySysexits(t *testing.T) {
 		exitRow{name: "mode: no such mode", args: []string{"mode", "-socket", ok, "vpn"}, code: exitUsage},
 		exitRow{name: "address: no such way", args: []string{"address", "-socket", ok, "192.0.2.0/24", "sideways"}, code: exitUsage},
 		exitRow{name: "address: a bad prefix", args: []string{"address", "-socket", ok, "192.0.2.300", "block"}, code: exitUsage})
+
+	// A report comes whatever the service says.
+	rows = append(rows,
+		exitRow{name: "report: success", args: []string{"report", "-socket", ok}, code: exitOK, stdout: "service: running"},
+		exitRow{name: "report: service down", args: []string{"report", "-socket", down}, code: exitOK, stdout: "not running"},
+		exitRow{name: "report: bad arguments", args: []string{"report", "-socket", ok, "now"}, code: exitUsage})
 
 	state, _ := m0Node(t, "device-a")
 	dir := trusteddirtest.TempDir(t)

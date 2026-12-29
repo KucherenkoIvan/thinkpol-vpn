@@ -34,6 +34,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/logring"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/supervisor"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/rules"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/program"
 	"github.com/KucherenkoIvan/thinkpol-vpn/join"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 	localapiv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/localapi/v1"
@@ -544,7 +545,7 @@ func TestNewPolicyFindsTheGroup(t *testing.T) {
 }
 
 // Over a real socket, by this process's real credentials: a stranger gets
-// nothing, a member of the group controls but doesn't read the log.
+// nothing, a member of the group controls and reads the log without its details.
 func TestCallersAreCheckedByTheirCredentials(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root may do everything")
@@ -556,7 +557,7 @@ func TestCallersAreCheckedByTheirCredentials(t *testing.T) {
 		t.Fatalf("stranger's status: %v", err)
 	}
 	err := c.TailLogs(ctx, 1, false, func([]string, uint64) error { return nil })
-	if RefusalIn(err).Code != RootOnly {
+	if RefusalIn(err).Code != PermissionDenied {
 		t.Fatalf("stranger's logs: %v", err)
 	}
 
@@ -583,9 +584,31 @@ func TestCallersAreCheckedByTheirCredentials(t *testing.T) {
 	if h := member.node.HostParts; h == nil || *h {
 		t.Fatal("a member was given the host parts")
 	}
-	err = c.TailLogs(ctx, 1, false, func([]string, uint64) error { return nil })
-	if RefusalIn(err).Code != RootOnly {
-		t.Fatalf("member's logs: %v", err)
+	log := slog.New(slog.NewTextHandler(member.logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	log.Info("tunnel running", "err", errors.New(`Get "https://vpn.example.net/x": lookup vpn.example.net on 192.0.2.53:53: no such host`))
+	log.Debug("the map says so")
+	_, _ = (&program.Output{Log: log}).Write([]byte("my secret\n"))
+	var got []string
+	if err := c.TailLogs(ctx, 10, false, func(lines []string, _ uint64) error { got = append(got, lines...); return nil }); err != nil || len(got) != 1 || !strings.Contains(got[0], "tunnel running") {
+		t.Fatalf("member's log: %q, %v", got, err)
+	}
+	if strings.Contains(got[0], "example.net") || strings.Contains(got[0], "192.0.2") {
+		t.Errorf("the member's log says where: %s", got[0])
+	}
+	followed, enough := make(chan string, 1), errors.New("enough")
+	go func() {
+		_ = c.TailLogs(ctx, 1, true, func(lines []string, _ uint64) error {
+			if !strings.Contains(lines[len(lines)-1], "fresh") {
+				log.Debug("the map again")
+				log.Info("fresh")
+				return nil
+			}
+			followed <- strings.Join(lines, "\n")
+			return enough
+		})
+	}()
+	if l := <-followed; strings.Contains(l, "the map again") {
+		t.Errorf("a member who follows the log reads %q", l)
 	}
 }
 

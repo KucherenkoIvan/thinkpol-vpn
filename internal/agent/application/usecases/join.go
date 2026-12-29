@@ -256,7 +256,7 @@ func (c *JoinCommands) attempt(ctx context.Context, j *domain.Joining) error {
 	if err != nil || approval == nil {
 		return err
 	}
-	m, err := c.Server.FirstMap(ctx, j.Link(), j.Record(), *approval, func(linked bool) { c.move(j, func() { j.MapFailed(linked) }) })
+	m, err := c.Server.FirstMap(ctx, j.Link(), j.Record(), *approval, func(linked bool) { c.move(j, func() { j.MapFailed(linked, time.Now()) }) })
 	if err != nil {
 		return fmt.Errorf("the first map: %w", err)
 	}

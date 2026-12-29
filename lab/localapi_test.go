@@ -46,7 +46,7 @@ func cli(t *testing.T, n *lab.Node, args []string) (lab.Result, error) {
 
 // TestLocalAPI drives running nodes with the CLI over the local API:
 // connect and disconnect a device, read its status and log, and check who
-// may do what: root everything, the thinkpol group all but the log, anyone
+// may do what: root everything, the thinkpol group all but the log's details, anyone
 // else nothing. No status shows a public address or a key.
 func TestLocalAPI(t *testing.T) {
 	t.Parallel()
@@ -178,20 +178,18 @@ func TestLocalAPI(t *testing.T) {
 		ping(t, devA, s4) // still connected
 	})
 
-	t.Run("the log is root's", func(t *testing.T) {
-		// The wording may change but for its prefix; the code, in the
-		// log below, says which refusal it was.
-		res, err := cli(t, devA, as(aliceUID, apiGID, "logs"))
-		if err == nil || !strings.Contains(res.Stderr, "permission denied") {
-			t.Fatalf("alice read the log: %v\n%s", err, res.Stdout)
+	t.Run("the group reads the log without its details, and a report", func(t *testing.T) {
+		for _, cmd := range [][]string{{"logs", "-n", "1000"}, {"report"}} {
+			res, err := cli(t, devA, as(aliceUID, apiGID, cmd...))
+			if err != nil || !strings.Contains(res.Stdout, `msg="tunnel running"`) || strings.Contains(res.Stdout, "level=DEBUG") {
+				t.Fatalf("alice's %v: %v\n%s%s", cmd, err, res.Stdout, res.Stderr)
+			}
+			clean(t, "alice's "+cmd[0], res.Stdout)
+			t.Logf("alice's %s:\n%s", cmd[0], res.Stdout)
 		}
-		res, err = cli(t, devA, as("", "", "logs", "-n", "1000"))
-		if err != nil || !strings.Contains(res.Stdout, `msg="tunnel running"`) {
-			t.Fatalf("root: %v\n%s", err, res.Stdout)
-		}
-		// The refusal above, logged with alice's uid and the group checked.
-		if !strings.Contains(res.Stdout, `msg="local API call refused"`) || !strings.Contains(res.Stdout, "refusal=root_only") || !strings.Contains(res.Stdout, "uid="+aliceUID+" ") || !strings.Contains(res.Stdout, "group="+apiGID) || !strings.Contains(res.Stdout, "needs=admin") {
-			t.Fatalf("no refusal line for alice:\n%s", res.Stdout)
+		res, err := cli(t, devA, as(malloryUID, "", "report"))
+		if err != nil || !strings.Contains(res.Stdout, "permission denied") || strings.Contains(res.Stdout, "msg=") {
+			t.Fatalf("mallory's report: %v\n%s", err, res.Stdout)
 		}
 	})
 

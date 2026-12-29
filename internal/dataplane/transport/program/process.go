@@ -181,6 +181,9 @@ func (o *Output) Write(b []byte) (int, error) {
 	return n, nil
 }
 
+// Says marks a line of the program's own in the log: nobody knows what is in it.
+const Says = "a program says"
+
 func (o *Output) logLine() {
 	line := string(bytes.TrimSpace(o.line))
 	o.line = o.line[:0]
@@ -191,6 +194,6 @@ func (o *Output) logLine() {
 		o.since, o.lines = now, 0
 	}
 	if o.lines++; o.lines <= linesEvery {
-		o.Log.Info("a program says", "line", line)
+		o.Log.Info(Says, "line", line)
 	}
 }

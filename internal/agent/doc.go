@@ -109,7 +109,7 @@
 // under `up -service` whenever stderr is any other regular file. Under
 // systemd a server's stderr is the journal, which keeps the log on disk
 // unless the journal is volatile, as the admin app makes it on a machine it
-// sets up. The local API serves the ring to root only, since debug lines may
+// sets up. The local API serves the whole ring to root only, since debug lines may
 // quote the map.
 //
 // A device's crash trace is PRD S2's one exception: `up` first thing, before anything of the
@@ -266,7 +266,7 @@
 // it opens a tunnel to that server and to nothing else, with no
 // exit and no names, and fetches the map through it ([blobs.Service.FirstMap]). The
 // map is taken only if the link's key signed it and it has this machine's section.
-// While it goes on it says what the last try failed with ([domain.JoinFailure]): nobody
+// While it goes on it says what the last try failed with ([domain.JoinFailure]) and when: nobody
 // answered, or the map doesn't come though the link is up. A joining that is stopped, or
 // replaced by another link, takes its request back; a service that ends doesn't. After a stop its
 // keys are kept for the same link.
