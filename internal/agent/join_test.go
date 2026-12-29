@@ -742,6 +742,7 @@ func TestStopJoinForgetsTheLink(t *testing.T) {
 		if err := os.Remove(m.cfg.MapPath()); err != nil {
 			t.Fatal(err)
 		}
+		r := s.request()
 		if err := m.n.StopJoin(); err != nil {
 			t.Fatal(err)
 		}
@@ -752,7 +753,12 @@ func TestStopJoinForgetsTheLink(t *testing.T) {
 		if st := s.server.status(); st.DataPlane == nil {
 			t.Fatal("the server is down")
 		}
-		s.publish(s.request()) // the request stays, and nobody comes for it
+		s.server.report.mu.Lock()
+		if waiting, _ := s.server.report.engine.Waiting(); len(waiting) > 0 {
+			t.Error("the request is still at the server")
+		}
+		s.server.report.mu.Unlock()
+		s.publish(r) // approved just before, and nobody comes for it
 		bubble.Pass(time.Minute)
 		if err := m.n.StopJoin(); err != nil {
 			t.Errorf("without a link: %v", err)

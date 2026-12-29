@@ -23,6 +23,8 @@ const (
 var (
 	errAsk    = errors.New("join: malformed ask")
 	errAnswer = errors.New("join: malformed answer")
+	// ErrWithdrawn is the cause that ends the asking of a machine whose member gave it up.
+	ErrWithdrawn = errors.New("join: given up")
 )
 
 // Tag tells one machine from another at a place, without telling the server its
@@ -40,6 +42,11 @@ type Ask struct {
 }
 
 func (a Ask) Encode() []byte { return append(a.Machine[:], a.Sealed[:]...) }
+
+// Withdrawal is the ask of a machine that gives its join request up: the place is free again.
+func Withdrawal(machine Tag) Ask { return Ask{Machine: machine} }
+
+func (a Ask) Withdraws() bool { return a.Sealed == [SealedSize]byte{} }
 
 func DecodeAsk(b []byte) (Ask, error) {
 	if len(b) != AskSize {

@@ -75,6 +75,19 @@ func (l *link) identity() transport.Identity {
 	return transport.Identity{Space: l.node.opts.Space, Node: l.nb.id, Place: l.nb.place}
 }
 
+// AskLast sends ask on each link and closes it, within decide.CloseGrace. Close
+// the node then, or it dials again.
+func (n *Node) AskLast(ask []byte) {
+	links := n.allLinks()
+	for _, l := range links {
+		l.sendControl(joinFrame(ask))
+		l.retire("its last ask")
+	}
+	for _, l := range links {
+		<-l.done
+	}
+}
+
 // HangUp closes the links of a machine that asks to join, telling the far end,
 // which connects again and asks again: its answer has changed. Over a transport that tells
 // news at once ([transport.Timing]) the new answer goes ahead of that. It returns once they

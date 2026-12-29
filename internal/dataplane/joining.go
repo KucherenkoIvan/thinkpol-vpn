@@ -2,6 +2,7 @@ package dataplane
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/netip"
 	"slices"
@@ -125,6 +126,12 @@ func (w *waitingRoom) answerTo(id netmap.NodeID, ask join.Ask) (join.Answer, boo
 	switch {
 	case !ok || w.over[id]:
 		return join.Answer{}, false
+	case ask.Withdraws():
+		if w.kept[id].Machine == ask.Machine {
+			delete(w.kept, id)
+			w.changedLocked()
+		}
+		return join.Answer{}, false
 	case peerOf(&w.section, id) != nil:
 		return w.answerApprovedLocked(p, ask)
 	case p.Declined:
@@ -195,7 +202,8 @@ func (e *Engine) OpenPlaces() []netmap.Place {
 	return slices.DeleteFunc(slices.Clone(w.section.Places), func(p netmap.Place) bool { return w.over[p.Node] || !time.Now().Before(p.Until) })
 }
 
-// AskToJoin takes ask to the link's server and stays connected until ctx ends.
+// AskToJoin takes ask to the link's server and stays connected until ctx ends. With
+// [join.ErrWithdrawn] as its cause it takes the ask back, as far as the server is reached.
 // onAnswer gets the answer on each new connection, on a goroutine that must not
 // be blocked: the server closes a connection whose answer has changed. After an
 // approval end ctx, and dial the server as any node does, with the approval's secret.
@@ -221,5 +229,8 @@ func AskToJoin(ctx context.Context, reg *transport.Registry, l join.Link, ask jo
 	}
 	node.Update(path.Table{Links: []path.Link{{Node: server, Endpoints: []path.Endpoint{ep}}}})
 	<-ctx.Done()
+	if errors.Is(context.Cause(ctx), join.ErrWithdrawn) {
+		node.AskLast(join.Withdrawal(ask.Machine).Encode())
+	}
 	return node.Close()
 }

@@ -25,6 +25,7 @@ type machine struct {
 	answers chan join.Answer
 	links   chan struct{} // a connection came up or closed
 	stop    context.CancelFunc
+	giveUp  context.CancelCauseFunc
 	stopped chan struct{}
 }
 
@@ -44,7 +45,8 @@ func askToJoin(t *testing.T, s *jointest.Space, host string) *machine {
 	}
 	ask := join.Ask{Machine: join.MachineTag(m.request.WireGuardKey), Sealed: [join.SealedSize]byte(sealed)}
 	var ctx context.Context
-	ctx, m.stop = context.WithCancel(context.Background())
+	ctx, m.giveUp = context.WithCancelCause(context.Background())
+	ctx, m.stop = context.WithCancel(ctx)
 	opts := jointest.FastPaths
 	opts.OnLinks = func() {
 		select {
@@ -202,6 +204,29 @@ func TestTheSecondMachineIsToldTheLinkIsUsed(t *testing.T) {
 	if r := s.Request(); r != first.request {
 		t.Errorf("the second request took the first one's place: %+v", r)
 	}
+}
+
+// A member who gives the joining up leaves nothing at the server, and may open the link
+// again. One who only holds a copy of the link takes nobody else's request back.
+func TestAWithdrawnRequestFreesThePlace(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := jointest.NewSpace(t, memory.Latency(20*time.Millisecond))
+		first := askToJoin(t, s, "laptop")
+		first.hears(t, join.Kept)
+		first.giveUp(join.ErrWithdrawn)
+		bubble.Pass(time.Second)
+		again := askToJoin(t, s, "laptop, again")
+		again.hears(t, join.Kept)
+		again.stop()
+		bubble.Pass(time.Second)
+		copier := askToJoin(t, s, "a copy of the link")
+		copier.hears(t, join.Used)
+		copier.giveUp(join.ErrWithdrawn)
+		bubble.Pass(time.Second)
+		if waiting, _ := s.Server.Waiting(); len(waiting) != 1 || s.Request() != again.request {
+			t.Errorf("%d requests wait, want the one that nobody took back", len(waiting))
+		}
+	})
 }
 
 func TestAMachineIsDeclined(t *testing.T) {

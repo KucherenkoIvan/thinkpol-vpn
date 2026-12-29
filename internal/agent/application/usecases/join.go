@@ -36,7 +36,7 @@ type JoinCommands struct {
 	// first is the way into the space that begins here, nil without one.
 	first *domain.Joining
 	// cancel stops the work on joining.
-	cancel  context.CancelFunc
+	cancel  context.CancelCauseFunc
 	changed chan struct{} // closed at the next change of joining, or at a Quit
 	quit    bool
 	// restarts: Run ends for the service to go on from the files.
@@ -46,7 +46,7 @@ type JoinCommands struct {
 
 // Resume goes on from what an earlier run recorded, nil for nothing.
 func (c *JoinCommands) Resume(r *domain.JoinRecord) (err error) {
-	c.cancel, c.changed, c.stopped = func() {}, make(chan struct{}), make(chan struct{})
+	c.cancel, c.changed, c.stopped = func(error) {}, make(chan struct{}), make(chan struct{})
 	switch {
 	case r == nil:
 	case r.Link == "":
@@ -95,7 +95,7 @@ func (c *JoinCommands) Join(ctx context.Context, r domain.JoinRequest) (domain.J
 
 // replaceLocked is for when the join record is another.
 func (c *JoinCommands) replaceLocked(j *domain.Joining) {
-	c.cancel()
+	c.cancel(join.ErrWithdrawn)
 	c.joining, c.first = j, nil
 	c.changedLocked()
 }
@@ -169,7 +169,7 @@ func (c *JoinCommands) end(how *bool, write func() error) error {
 		return err
 	}
 	*how = true
-	c.cancel()
+	c.cancel(nil)
 	c.changedLocked()
 	c.mu.Unlock()
 	<-c.stopped
@@ -196,11 +196,11 @@ func (c *JoinCommands) Run(ctx context.Context) (restarts, quit bool) {
 			}
 			continue
 		}
-		work, cancel := context.WithCancel(ctx)
+		work, cancel := context.WithCancelCause(ctx)
 		c.cancel = cancel
 		c.mu.Unlock()
 		c.pursue(work, j)
-		cancel()
+		cancel(nil)
 	}
 }
 
