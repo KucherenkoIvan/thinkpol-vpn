@@ -358,8 +358,8 @@
 // from System32 only. The app loads libraries from its folder,
 // %ProgramFiles%\thinkpol\app, so an install removes there what its list doesn't
 // name. One that breaks off leaves files of two versions, and the next puts them
-// right. The machine's registry has the app for thinkpol:// links and among the
-// installed apps, and the Start menu has it for every user.
+// right. The machine's registry has the app for thinkpol:// links, at each login and
+// among the installed apps, and the Start menu has it for every user.
 //
 // Install and uninstall end the app for every user who is signed in; an install's
 // setup opens it again for its own. Uninstall also removes what the app keeps in the
