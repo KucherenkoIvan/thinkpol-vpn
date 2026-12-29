@@ -39,6 +39,32 @@ Settled: the first by the firewall's own rules, through its COM interfaces. A ha
 ## Done when
 On a stock Windows 11 with its firewall on: a device joins at the PC and has its map at once; `ping` and a program that listens on the PC answer it with LAN on, and don't with LAN off; another machine of the home network gets nothing new; after a disconnect and an uninstall no rule of ours is left.
 
+## Notes
+**On a real PC,** in an elevated PowerShell (over ssh too), with this branch's `thinkpol.exe` installed as the service. "Another device" is one of the space, "the home machine" is not in it; `<pc>` is the PC's overlay address, `<home>` its address at home. Paste this first; `rule` prints ours:
+
+```powershell
+function rule { $r = @(Get-NetFirewallRule -DisplayName 'thinkpol: devices of the space' -ErrorAction SilentlyContinue); "rules: $($r.Count)"
+  foreach ($x in $r) { $p = $x | Get-NetFirewallPortFilter
+    "$($x.Enabled) $($x.Direction) $($x.Action) $($x.Profile) | $($p.Protocol) $($p.LocalPort) | from $(($x | Get-NetFirewallAddressFilter).RemoteAddress) | on $(($x | Get-NetFirewallInterfaceFilter).InterfaceAlias) | $(($x | Get-NetFirewallApplicationFilter).Program)" } }
+function hear($port) { $l = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Any, $port); $l.Start(); $l }
+```
+
+1. No rule made by hand is left: `Get-NetFirewallPortFilter | ? LocalPort -eq 4717 | Get-NetFirewallRule | fl DisplayName,Action`, and `Get-NetFirewallApplicationFilter | ? Program -like '*thinkpol.exe' | Get-NetFirewallRule | fl DisplayName,Action`. Remove what they show but ours (`Remove-NetFirewallRule -DisplayName ...`), blocks above all. `Get-NetFirewallProfile | ft Name,Enabled` says True three times.
+2. LAN on, `thinkpol connect; rule`. Expect `rules: 1`, `True Inbound Allow Any | Any Any | from` the space's networks (IPv4, and IPv6 if it has it) `| on thinkpol | Any`. `thinkpol logs` says that the machine's own firewall lets the space's devices in, and has no "may keep the space's devices out".
+3. `$l = hear 8099`. Another device: `ping <pc>` answers and `nc -vz <pc> 8099` connects. The home machine: `nc -vz -w 3 <home> 8099` and `nc -vz -w 3 <home> 4717` time out.
+4. The PC keeps what it was told to block: `New-NetFirewallRule -DisplayName tp452 -Direction Inbound -Action Block -Protocol TCP -LocalPort 8099`. Another device: `nc -vz -w 3 <pc> 8099` times out, ping answers. `Remove-NetFirewallRule -DisplayName tp452`.
+5. LAN off for the PC in the admin app (tunnel on, so that it stays connected), then `rule`. Expect one rule: `TCP 4717`, the same networks, `on thinkpol`, the installed `thinkpol.exe`. Another device: no ping, no 8099.
+6. LAN still off: a new device joins at the PC and has its map within seconds. LAN on again: `rule` is as in 2, and step 3 passes.
+7. `thinkpol mode tunnel; thinkpol kill-switch on; rule`, and step 3 again, from another device. Put both back.
+8. `thinkpol disconnect; rule`: `rules: 0`. `thinkpol connect; rule`: 1.
+9. Two crashes in a row: `taskkill /F /IM thinkpol.exe; sleep 12; taskkill /F /IM thinkpol.exe; sleep 20; rule`: 1, and another device's ping answers.
+10. A crash without a next start: `sc.exe config thinkpol start= disabled; taskkill /F /IM thinkpol.exe; sleep 10; rule`: 1, and the home machine still reaches nothing. `& "$env:ProgramFiles\thinkpol\thinkpol.exe" rollback; rule`: 0. `sc.exe config thinkpol start= auto; sc.exe start thinkpol; thinkpol connect`.
+11. With a second space: `thinkpol space <name>; rule`: 1, from that space's networks.
+12. Restart Windows with connect-on-boot on, wait for `thinkpol status` to say connected; `rule`: 1.
+13. `$l.Stop()`; `thinkpol quit; rule`: 0. `thinkpol start; thinkpol connect; rule`: 1. `thinkpol service uninstall; rule`: 0.
+
+If `rule` says 0 while connected, `thinkpol logs` names the call that Windows refused and its number.
+
 ## Log
 - 2026-12-29 created in backlog, from the first test with another person: two Windows PCs in two homes, a space without a server
 - 2026-12-29 backlog → in-progress — owner: agent-tp-452, branch: tp-452-windows-lets-devices-in
