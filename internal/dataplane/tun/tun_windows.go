@@ -198,7 +198,7 @@ while ((Get-Date) -lt $end) {
 	switch {
 	case ctx.Err() != nil:
 	case err != nil:
-		slog.Warn("the TUN's network isn't set to Private: the Windows firewall drops connections other nodes start to this one", "interface", name, "err", err)
+		slog.Warn("the TUN's network isn't set to Private: other programs' rules for private networks don't hold on it", "interface", name, "err", err)
 	default:
 		slog.Info("the TUN's network is set to Private", "interface", name)
 	}

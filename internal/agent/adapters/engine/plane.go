@@ -112,8 +112,8 @@ type Network interface {
 	Learn(ctx context.Context, ways []learned.Way)
 	SetUpstreams(ups []netip.AddrPort)
 	CloseResolver()
-	// PointSystem has the OS resolve through the node, and tries again itself at RetryAt
-	// (zero: never), when RetrySystem is due.
+	// PointSystem has the OS resolve through the node and let the space's devices in, and
+	// tries again itself at RetryAt (zero: never), when RetrySystem is due.
 	PointSystem(s netmap.Section, ipv6 bool)
 	RetryAt() time.Time
 	RetrySystem(s netmap.Section, ipv6 bool)

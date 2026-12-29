@@ -27,6 +27,15 @@ A device joins at a Windows PC, gets its maps from it and reaches the programs o
 - Which rules Windows honours here: the Defender rules' own API, or ours in the filtering platform with the right to override. The simplest that lets a packet in on a stock Windows 11. No PowerShell and no `netsh`.
 - Whether a Linux with its own firewall (`ufw`, `firewalld`) and a Mac with its firewall on keep a joining device from its map as well. If it is a few lines there, do it here; otherwise report it.
 
+Settled: the first by the firewall's own rules, through its COM interfaces. A hard permit in the filtering platform lets a packet in with less code, but past every block rule too. The second is in "Won't handle".
+
+## Won't handle
+- **Linux with ufw or firewalld refusing by default:** a device that joins there gets no map from that machine, and LAN reaches nothing on it. An accept in a table of ours doesn't undo another table's drop, so it takes a rule inside theirs, one way for each. The owner allows the interface `thinkpol0`.
+- **A Mac with its firewall on:** it decides by program, and may ask about or refuse `thinkpol`. Not tried.
+- **"Cancel" answered to Windows' question about `thinkpol.exe`,** which only an `up` from a terminal was expected to bring: that block wins, and no device gets its maps there until the rule is removed ([windows.md](../../docs/design/windows.md#inbound-the-windows-firewall)).
+- **Windows' firewall service stopped by hand while connected:** the rule stays after a disconnect, for an adapter that isn't there, until the next start, rollback or uninstall with the service running.
+- **LAN off, and another program's own rule for Private networks:** that program is reachable, as before.
+
 ## Done when
 On a stock Windows 11 with its firewall on: a device joins at the PC and has its map at once; `ping` and a program that listens on the PC answer it with LAN on, and don't with LAN off; another machine of the home network gets nothing new; after a disconnect and an uninstall no rule of ours is left.
 

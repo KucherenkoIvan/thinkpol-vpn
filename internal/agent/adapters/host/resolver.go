@@ -241,9 +241,14 @@ func zonesOf(s netmap.Section) []string {
 	return netmap.Zones(s.SpaceName)
 }
 
-// PointSystem points a device's OS resolver at the node's, or updates it. A
-// failure is retried at RetryAt.
+// PointSystem points a device's OS resolver at the node's, or updates it, and has the
+// machine's own firewall let the space in. A failure is retried at RetryAt.
 func (n *Network) PointSystem(s netmap.Section, ipv6 bool) {
+	n.pointResolver(s, ipv6)
+	n.letSpaceIn(s)
+}
+
+func (n *Network) pointResolver(s netmap.Section, ipv6 bool) {
 	want, ok := n.systemConfig(s, ipv6)
 	if !ok {
 		return
@@ -262,7 +267,7 @@ func (n *Network) PointSystem(s netmap.Section, ipv6 bool) {
 	}
 	if err != nil {
 		n.guard.set(true, sys, err)
-		n.dnsRetryAt = time.Now().Add(n.o.RetryAfter)
+		n.retryAt = time.Now().Add(n.o.RetryAfter)
 		if want.Supplemental {
 			n.o.Log.Warn("DNS: publishing the node's resolver for the space's names failed: they may not resolve; retrying",
 				"in", n.o.RetryAfter, "err", err)
@@ -273,7 +278,7 @@ func (n *Network) PointSystem(s netmap.Section, ipv6 bool) {
 		return
 	}
 	n.guard.set(true, sys, nil)
-	n.systemCfg, n.dnsRetryAt = want, time.Time{}
+	n.systemCfg, n.retryAt = want, time.Time{}
 	if want.Supplemental {
 		n.o.Log.Info("DNS: the system asks the node for the space's names alone", "domains", want.Search, "servers", want.Servers)
 		if p := n.guard.problem(); p != nil {
@@ -298,14 +303,20 @@ func (n *Network) PointSystem(s netmap.Section, ipv6 bool) {
 }
 
 func (n *Network) RetrySystem(s netmap.Section, ipv6 bool) {
-	n.dnsRetryAt = time.Time{}
+	n.retryAt = time.Time{}
 	n.PointSystem(s, ipv6)
 }
 
 func (n *Network) RestoreSystem() {
 	sys := n.guard.system()
 	n.guard.set(false, nil, nil)
-	n.systemCfg, n.dnsRetryAt = dns.SystemConfig{}, time.Time{}
+	n.systemCfg, n.retryAt = dns.SystemConfig{}, time.Time{}
+	if !n.inWorker() {
+		n.letIn = nil
+		if err := n.o.Device.letNobodyIn(); err != nil {
+			n.o.Log.Warn("removing the rule that lets the space's devices in from the machine's own firewall failed; the next start tries again", "err", err)
+		}
+	}
 	if sys == nil {
 		return
 	}

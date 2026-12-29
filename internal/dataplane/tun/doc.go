@@ -28,11 +28,10 @@
 // of the local network's multicast (RR100), and it looks for no duplicate address and no
 // router.
 //
-// Windows gives the adapter's network the Public profile, whose firewall
-// rules drop every connection another node starts, so at each Create a
-// background step sets it to Private; the log says how that went. The
-// category opens nothing by itself: ping and ssh to the machine need rules
-// that allow them on Private.
+// Windows gives the adapter's network the Public profile, so at each Create a
+// background step sets it to Private, for other programs' rules for such networks to
+// hold on it; the log says how that went. What lets the space's devices in is
+// package firewall's LetIn.
 //
 // DefaultName is per OS: "thinkpol0" on Linux; "thinkpol" on Windows; on
 // macOS "utun", which has the kernel pick the next free utunN, so callers

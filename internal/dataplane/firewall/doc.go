@@ -589,6 +589,21 @@
 // Not guarded: what the machine forwards for others, and IPv4 past the
 // tunnel, both the kill switch's (RR21).
 //
+// # Letting the space in
+//
+// Windows' own firewall drops every connection that no rule of its own lets in, on a
+// Private network too. So while the node is connected [LetIn] keeps one there, through the
+// firewall's COM interfaces (netfw.h), as [MayEnter] says: for the TUN's adapter alone and
+// the space's addresses alone, whatever the network's profile. Any rule that blocks still
+// wins, as a hard permit in WFP would not have it.
+//
+// Such a rule lasts, a restart of Windows included. After a crash it stays until the next
+// start, a rollback or an uninstall, and lets nobody in meanwhile: the adapter goes with
+// the process. A change removes the rule and adds the new one, so open connections may
+// stall for that moment. While Windows' firewall service is stopped the rule can't be
+// changed: the node tries again until it can, and what a disconnect then leaves goes at
+// the next start. On the other OSes the machine's own firewall is its owner's.
+//
 // # The kill switch
 //
 // [KillSwitch] lets nothing out of any interface but loopback except
