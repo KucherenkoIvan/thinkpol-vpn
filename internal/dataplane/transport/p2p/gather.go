@@ -13,7 +13,9 @@ import (
 const (
 	maxObservers = 3 // asked at once
 	askTimes     = 3
-	askEvery     = 300 * time.Millisecond
+	// askEvery has the answers awaited for over a second: a router on the way that lost its
+	// question for the next one's address (ARP) holds all of them until it repeats that.
+	askEvery = 500 * time.Millisecond
 )
 
 // observing asks how others see an attempt's socket. It is also the camouflage of the
