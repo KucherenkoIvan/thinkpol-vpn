@@ -8,8 +8,8 @@ repo: thinkpol-vpn
 size: L
 depends_on: [TP-427, TP-429, TP-435]
 refs: [D1, D2, D3, docs/design/desktop-client.md#the-desktop-app]
-owner:
-branch:
+owner: agent-clients
+branch: tp-443-linux
 ---
 
 ## Goal
@@ -27,3 +27,4 @@ On Ubuntu a member installs it without a terminal, joins a space by a link, pick
 
 ## Log
 - 2026-12-29 created in backlog
+- 2026-12-29 backlog → in-progress — owner: agent-clients, branch: tp-443-linux (here and in thinkpol-tray)
