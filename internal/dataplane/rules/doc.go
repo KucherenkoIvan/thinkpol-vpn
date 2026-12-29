@@ -23,7 +23,7 @@
 //     (package lists, fetched by dataplane/blobs);
 //   - domain:, domain-suffix: and geosite: match names. They are kept in
 //     the map and enforced by DNS, never by the route table, and on a
-//     phone for each connection to a site ([Table.Way]).
+//     phone and on Linux for each connection to a site ([Table.Way]).
 //
 // # Where a device's rules come from
 //

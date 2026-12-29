@@ -69,8 +69,11 @@ type Options struct {
 	TunnelControl func(network, address string, c syscall.RawConn) error
 	// Net zero is the OS's sockets, with TunnelControl.
 	Net Net
-	// Sites, if set, has the addresses to answer for names whose Route is ByName.
-	Sites *Sites
+	// Sites, if set, has the addresses to answer for names whose Route is ByName, none being
+	// that there is no way there. [Sites] is one.
+	Sites interface {
+		Address(name string, real netip.Addr) netip.Addr
+	}
 	// Port is the port to serve on; 0 is Port.
 	Port uint16
 	// TunnelPort is the port exit nodes' resolvers are asked at; 0 is Port.

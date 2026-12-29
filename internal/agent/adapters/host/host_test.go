@@ -72,7 +72,7 @@ func TestOnlyRunningProgramsUsersGoAroundTheTunnel(t *testing.T) {
 		t.Errorf("let out %v with nothing to go around", let)
 	}
 	around = true // the data plane comes back routing everything
-	rt := newRouteTable(table, domain.ModeTunnel, func() {})
+	rt := newRouteTable(table, domain.ModeTunnel, nil, func() {})
 	users.follow(rt, "tun0", log)
 	if err := rt.Enforce(context.Background(), dataplane.RouteTableWant{TUN: "tun0"}); err != nil {
 		t.Fatal(err)
@@ -125,7 +125,7 @@ func TestTheUserThatListensIsConfinedBesideThePrograms(t *testing.T) {
 	}}, func() bool { return around })
 	log := slog.New(slog.DiscardHandler)
 	table := &wantsTable{}
-	rt := newRouteTable(table, domain.ModeTunnel, func() {})
+	rt := newRouteTable(table, domain.ModeTunnel, nil, func() {})
 	users.follow(rt, "tun0", log)
 	if err := rt.Enforce(t.Context(), dataplane.RouteTableWant{TUN: "tun0"}); err != nil {
 		t.Fatal(err)

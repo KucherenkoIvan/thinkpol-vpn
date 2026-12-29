@@ -14,7 +14,7 @@ func init() {
 	register(command{
 		path: "address",
 		args: "[-socket path] [<address, prefix or site> direct|tunnel|block|remove]",
-		summary: "list this device's own rules for addresses, and on a phone for sites by name, or change one: around the tunnel (direct), through the exit in use (tunnel), or nowhere (block), " +
+		summary: "list this device's own rules for addresses and for sites by name, or change one: around the tunnel (direct), through the exit in use (tunnel), or nowhere (block), " +
 			"whatever the split tunnel says; the first that matches decides, and a new one goes before those that hold it, and sites before addresses. " +
 			"Once one is set, they stand in for config.json's defaults.routing_rules",
 		run: runAddress,

@@ -1,5 +1,3 @@
-//go:build !windows
-
 package ipstack
 
 import (
@@ -11,7 +9,6 @@ import (
 	"syscall"
 	"time"
 
-	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/tcpip"
 	"gvisor.dev/gvisor/pkg/tcpip/adapters/gonet"
 	"gvisor.dev/gvisor/pkg/tcpip/transport/tcp"
@@ -230,7 +227,7 @@ func (f *Forwarder) connect(r *tcp.ForwarderRequest) {
 	// Without keepalives: they are for the sender to ask for.
 	conn, err := (&net.Dialer{KeepAlive: -1, Control: f.Control}).DialContext(ctx, "tcp", netip.AddrPortFrom(c.At, to.Port()).String())
 	if err != nil {
-		r.Complete(!errors.Is(err, unix.ETIMEDOUT)) // after so long the sender has given up as well
+		r.Complete(!errors.Is(err, timedOut)) // after so long the sender has given up as well
 		return
 	}
 	far := conn.(*net.TCPConn)

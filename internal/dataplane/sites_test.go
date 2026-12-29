@@ -13,22 +13,31 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
-// siteTUN is a phone's.
 type siteTUN struct {
 	tun.Device
-	way func() (netmap.Action, bool)
+	way func() (chain string, ok bool)
+	by  atomic.Pointer[func(packet []byte, chain string)]
 }
 
-func (t siteTUN) Way() (netmap.Action, bool) {
+func (t *siteTUN) Carry(by func(packet []byte, chain string)) { t.by.Store(&by) }
+
+func (t *siteTUN) Read(bufs [][]byte, sizes []int, offset int) (int, error) {
+	n, err := t.Device.Read(bufs, sizes, offset)
 	if t.way == nil {
-		return netmap.Action{}, false
+		return n, err
 	}
-	return t.way()
+	if chain, ok := t.way(); ok {
+		for i := range n {
+			(*t.by.Load())(bufs[i][offset:offset+sizes[i]], chain)
+		}
+		return 0, err
+	}
+	return n, err
 }
 
-// A phone's route table hears where each site goes, by the first rule that decides its name
+// A route table hears where each site goes, by the first rule that decides its name
 // or its address, and of a change before the router: a site that goes direct no more ends
-// there first. Any other device's isn't told.
+// there first. One whose TUN doesn't keep sites apart isn't told.
 func TestTheRouteTableHearsWhereSitesGo(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		net := memory.NewNetwork(memory.Datagram)
@@ -43,7 +52,7 @@ func TestTheRouteTableHearsWhereSitesGo(t *testing.T) {
 			nd.start(t, net)
 		}
 		if calls, _ := other.since(0); calls[0].Sites != nil {
-			t.Error("a computer's route table was told of sites")
+			t.Error("it was told of sites")
 		}
 		calls, n := rt.since(0)
 		way := calls[0].Sites
@@ -92,20 +101,20 @@ func TestASiteGoesItsOwnWay(t *testing.T) {
 		net := memory.NewNetwork(memory.Datagram)
 		a, s, _ := m0()
 		withChain(t, a, s, "domain-suffix:a.example -> chain:nl", "default -> direct")
-		var way atomic.Pointer[netmap.Action]
-		a.sites, a.way = true, func() (netmap.Action, bool) {
+		var way atomic.Pointer[string]
+		a.sites, a.way = true, func() (string, bool) {
 			if w := way.Load(); w != nil {
 				return *w, true
 			}
-			return netmap.Action{}, false
+			return "", false
 		}
 		s.start(t, net)
 		a.start(t, net)
 		at := netip.MustParseAddr("198.51.100.7")
-		for want, w := range map[string]*netmap.Action{sentDirect: nil, exitOf(s): new(netmap.ToChain("nl")), sentBlocked: new(netmap.ToChain("de"))} {
+		for want, w := range map[string]*string{sentDirect: nil, exitOf(s): new("nl"), sentBlocked: new("de")} {
 			way.Store(w)
 			if got := routeOf(t, a, at); got != want {
-				t.Errorf("%v: %s, want %s", w, got, want)
+				t.Errorf("%s, want %s", got, want)
 			}
 		}
 		if skipped := a.engine.Status().Rules.Skipped; len(skipped) != 0 {

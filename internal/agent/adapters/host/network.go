@@ -19,6 +19,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/netcfg"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/redact"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/sites"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/tun"
 )
 
@@ -52,8 +53,9 @@ type Network struct {
 	// mode is as of the last Begin.
 	mode domain.Mode
 	mu   sync.Mutex // Learn, and a machine in no space's kill switch, come from any goroutine
-	// tun is the last TUN's name; routes and learned are as of its start.
+	// tun is the last TUN's name; sites, routes and learned are as of its start.
 	tun     string
+	sites   *sites.TUN // nil where rules by name decide no connection
 	routes  *routeTable
 	learned []firewall.LearnedWay
 
@@ -112,7 +114,14 @@ func (n *Network) OpenTUN(name string, mtu int) (wgtun.Device, error) {
 	if own, err := dev.Name(); err == nil && own != "" {
 		n.tun = own
 	}
-	return dev, nil
+	n.sites = nil
+	if n.inWorker() || n.o.Device.OpenSites == nil || n.mode == domain.ModeLAN {
+		return dev, nil
+	}
+	if n.sites, err = n.o.Device.OpenSites(dev, n.tun, n.o.Device.ReapplyEvery(), n.o.Log); err != nil {
+		return nil, errors.Join(err, dev.Close())
+	}
+	return n.sites, nil
 }
 
 // OpenRoutes returns nil in a worker.
@@ -135,9 +144,12 @@ func (n *Network) OpenRoutes() (dataplane.RouteTable, error) {
 		if err := stale.Close(); err != nil && !errors.Is(err, routetable.ErrGuardUnsupported) {
 			n.o.Log.Warn("removing a previous run's IPv6 leak guard failed", "err", err)
 		}
+		if err := n.o.Device.clearSites(); err != nil {
+			n.o.Log.Warn("removing what a previous run's direct sites needed failed", "err", err)
+		}
 	}
 	n.mu.Lock()
-	n.routes = newRouteTable(rt, n.mode, n.o.Followed)
+	n.routes = newRouteTable(rt, n.mode, n.sites, n.o.Followed)
 	n.mu.Unlock()
 	n.o.Users.follow(n.routes, n.tun, n.o.Log)
 	return n.routes, nil
@@ -206,7 +218,7 @@ func (n *Network) RouteTo(ctx context.Context, server netip.Addr) (forget func()
 	if err != nil {
 		return nil, err
 	}
-	routes := newRouteTable(rt, domain.ModeLAN, n.o.Followed)
+	routes := newRouteTable(rt, domain.ModeLAN, nil, n.o.Followed)
 	// Nothing of an earlier tunnel or link passes the kill switch.
 	set := func(to *routeTable) { n.mu.Lock(); n.tun, n.learned, n.routes = "", nil, to; n.mu.Unlock() }
 	set(routes)

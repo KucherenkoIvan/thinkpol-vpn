@@ -26,6 +26,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/netcfg"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/packettest"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/sites"
 	"github.com/KucherenkoIvan/thinkpol-vpn/lists"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
@@ -141,7 +142,7 @@ func openTUN(t *testing.T, p *Phone) *tun {
 
 func madeOf(t *testing.T, d *fakeTUN, direct ...string) *vpnTUN {
 	t.Helper()
-	o, err := newDirect(ways{set: set(t, direct...)}, &dns.Sites{}, func(p []byte) { _, _ = d.f.Write(p) })
+	o, err := newDirect(sites.Ways{Direct: set(t, direct...)}, &dns.Sites{}, func(p []byte) { _, _ = d.f.Write(p) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -439,7 +440,7 @@ func TestWhenTheVPNIsMadeAnew(t *testing.T) {
 	want.Direct = lists.Local()
 	want.Interim = true
 	enforce("the first half of a change", 4)
-	if p.tun.now.Load().direct.ways.Load().set != want.Direct {
+	if p.tun.now.Load().direct.Take(datagram("100.64.0.7:40000", "203.0.113.1:9")) {
 		t.Error("the first half has changed nothing")
 	}
 	want.Interim = false

@@ -38,6 +38,7 @@ func platform() agent.Platform {
 				Subnets:           netcfg.InterfaceSubnets,
 				NewKillSwitch:     newKillSwitch,
 				PassUsers:         firewall.PassUsers,
+				ClearSites:        clearSites,
 				KillSwitchReapply: labKillSwitchReapply(os.Getenv),
 				LinksMarked:       host.LinksMarked,
 				LinksNeedRoutes:   host.LinksNeedRoutes,

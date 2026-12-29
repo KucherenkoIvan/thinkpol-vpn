@@ -90,24 +90,36 @@ func PassUsers(users []uint32, confined *Confined) error {
 // programs' replies: the kernel looks for the way back without the user, and finds the
 // tunnel.
 func checkReversePath(proc string) error {
-	filter := func(where string) string {
-		b, _ := os.ReadFile(filepath.Join(proc, "sys/net/ipv4/conf", where, "rp_filter"))
+	strict, err := strictReversePath(proc)
+	if err == nil && strict != "" {
+		err = fmt.Errorf("firewall: rp_filter drops what answers a transport's program or this node's listeners on %s: run sysctl -w net.ipv4.conf.all.rp_filter=2", strict)
+	}
+	return err
+}
+
+// sysctlOf is the greater of an interface's and of all's, which is what the kernel takes.
+func sysctlOf(proc, ifc, key string) string {
+	value := func(where string) string {
+		b, _ := os.ReadFile(filepath.Join(proc, "sys/net/ipv4/conf", where, key))
 		return strings.TrimSpace(string(b))
 	}
+	return max(value("all"), value(ifc))
+}
+
+// strictReversePath is the interface of a default route that has a strict rp_filter, "" for none.
+func strictReversePath(proc string) (string, error) {
 	routes, err := os.ReadFile(filepath.Join(proc, "net/route")) // the main table's
 	if err != nil {
-		return fmt.Errorf("firewall: %w", err)
+		return "", fmt.Errorf("firewall: %w", err)
 	}
-	all := filter("all")
 	for line := range strings.Lines(string(routes)) {
 		f := strings.Fields(line)
 		if len(f) < 2 || f[1] != "00000000" {
 			continue
 		}
-		// The kernel takes the greater of the two.
-		if own := filter(f[0]); max(all, own) == "1" {
-			return fmt.Errorf("firewall: rp_filter drops what answers a transport's program or this node's listeners on %s: run sysctl -w net.ipv4.conf.all.rp_filter=2", f[0])
+		if sysctlOf(proc, f[0], "rp_filter") == "1" {
+			return f[0], nil
 		}
 	}
-	return nil
+	return "", nil
 }

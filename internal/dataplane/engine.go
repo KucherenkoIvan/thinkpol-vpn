@@ -254,7 +254,9 @@ func NewEngine(cfg EngineConfig) (*Engine, error) {
 		linkEvents:    linkEvents,
 		linksFollowed: make(chan struct{}),
 	}
-	e.sites, _ = cfg.TUN.(SiteTUN)
+	if e.sites, _ = cfg.TUN.(SiteTUN); e.sites != nil {
+		e.sites.Carry(e.router.Send)
+	}
 	e.assign, e.rules = e.layout, e.ruleRoutes
 	e.devices = deviceSet{key: cfg.WireGuardKey, router: e.router, node: node, log: cfg.Log, byName: map[string]*egressDevice{}}
 	e.routes = osRoutes{table: cfg.RouteTable, mu: &e.mu, warn: e.warn}
@@ -507,7 +509,7 @@ func (e *Engine) table() router.Table {
 		t.Rules = e.rules(egresses)
 	}
 	if e.sites != nil {
-		t.Way = e.siteWay(egresses)
+		t.Named = e.chainEgresses(egresses)
 	}
 	if e.exit && !e.cfg.ClosedOff {
 		t.Outlet = e.cfg.Outlet.Send

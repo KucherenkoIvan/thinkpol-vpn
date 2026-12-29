@@ -3,14 +3,21 @@ package host
 import (
 	"context"
 	"errors"
+	"log/slog"
+	"maps"
 	"net/netip"
 	"slices"
 	"testing"
+	"time"
+
+	wgtun "golang.zx2c4.com/wireguard/tun"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/sites"
+	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
 // The resolver's direct upstreams reach the route table (macOS gives them
@@ -19,7 +26,7 @@ import (
 // they don't, and carried by every Enforce after.
 func TestDirectUpstreamsReachTheRouteTable(t *testing.T) {
 	table := &wantsTable{}
-	rt := newRouteTable(table, domain.ModeTunnel, func() {})
+	rt := newRouteTable(table, domain.ModeTunnel, nil, func() {})
 	ctx := context.Background()
 	calls := func() []routetable.Want { return slices.Clone(table.wants) }
 	up := []netip.AddrPort{netip.MustParseAddrPort("203.0.113.53:53"), netip.MustParseAddrPort("[2001:db8::53]:53")}
@@ -101,5 +108,83 @@ func TestTheResolverGetsTheEnginesRoutes(t *testing.T) {
 	}
 	if got := c.RouteAddr(netip.MustParseAddr("192.0.2.1")); got.Kind != dns.RouteTunnel || got.Via != via {
 		t.Errorf("an address: %+v", got)
+	}
+}
+
+type noTUN struct{ wgtun.Device }
+
+func (noTUN) Name() (string, error)            { return "tun0", nil }
+func (noTUN) Write([][]byte, int) (int, error) { return 0, nil }
+func (noTUN) Close() error                     { return nil }
+
+type kernelOfSites struct{ has map[netip.Addr]netip.Addr }
+
+func (k *kernelOfSites) Set(direct map[netip.Addr]netip.Addr) error {
+	k.has = maps.Clone(direct)
+	return nil
+}
+
+func (k *kernelOfSites) Add(site, real netip.Addr) error { k.has[site] = real; return nil }
+func (k *kernelOfSites) Close() error                    { return nil }
+
+// Site addresses are for a device in mode tunnel: its TUN gets them ahead of every other route,
+// and the kernel hears of a change before the routes do. A worker's resolver has none.
+func TestOnlyADeviceInModeTunnelHasSiteAddresses(t *testing.T) {
+	space := Namespace{NewTUN: func(string, int) (wgtun.Device, error) { return noTUN{}, nil }}
+	at := netip.MustParseAddr("203.0.113.80")
+	named := func(way netmap.Action) func(string, netip.Addr) netmap.Action {
+		return func(string, netip.Addr) netmap.Action { return way }
+	}
+	for name, c := range map[string]struct {
+		mode   domain.Mode
+		worker bool
+		sites  bool
+	}{"a device": {mode: domain.ModeTunnel, sites: true}, "in mode lan": {mode: domain.ModeLAN}, "a worker": {worker: true}} {
+		t.Run(name, func(t *testing.T) {
+			kernel, table := &kernelOfSites{}, &wantsTable{}
+			o := NetworkOptions{Log: slog.New(slog.DiscardHandler), Namespace: space, Device: &Device{
+				OpenSites: func(d wgtun.Device, _ string, renew time.Duration, log *slog.Logger) (*sites.TUN, error) {
+					return sites.NewTUN(d, sites.Options{Kernel: kernel, Renew: renew, Log: log, Answered: func() bool { return false }})
+				},
+			}}
+			if c.worker {
+				o.Device = nil
+			}
+			n := NewNetwork(o)
+			n.Begin(c.mode)
+			dev, err := n.OpenTUN("tun0", 1280)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = dev.Close() })
+			if _, sorts := dev.(dataplane.SiteTUN); sorts != c.sites || (n.sites != nil) != c.sites {
+				t.Fatalf("its TUN keeps sites apart: %v", sorts)
+			}
+			if !c.sites {
+				return
+			}
+			rt := newRouteTable(table, c.mode, n.sites, func() {})
+			if err := rt.Enforce(t.Context(), dataplane.RouteTableWant{TUN: "tun0", Sites: named(netmap.Direct)}); err != nil {
+				t.Fatal(err)
+			}
+			for _, r := range dns.SiteRanges() {
+				if !slices.Contains(table.wants[0].Overlay, r) {
+					t.Errorf("%v isn't the TUN's: %v", r, table.wants[0].Overlay)
+				}
+			}
+			site := n.sites.Address("a.example", at)
+			if kernel.has[site] != at {
+				t.Errorf("%v goes direct, and the kernel has %v", site, kernel.has)
+			}
+			if err := rt.Enforce(t.Context(), dataplane.RouteTableWant{TUN: "tun0", Sites: named(netmap.Direct)}); err != nil {
+				t.Fatal(err)
+			}
+			if got := rt.Status().Sites; got != dataplane.SitesUnanswered {
+				t.Errorf("answers don't come, and the status says %q", got)
+			}
+			if err := rt.Enforce(t.Context(), dataplane.RouteTableWant{TUN: "tun0", Sites: named(netmap.Block)}); err != nil || len(kernel.has) != 0 {
+				t.Errorf("%v; blocked, and the kernel has %v", err, kernel.has)
+			}
+		})
 	}
 }

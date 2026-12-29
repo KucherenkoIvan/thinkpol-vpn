@@ -77,6 +77,7 @@ type ksSetIDs [6]uint32
 //	  chain forward { type filter hook forward priority 2147483647; policy accept;
 //	    oifname <TUN> accept                                 (connected only)
 //	    iifname <TUN> accept                                 (connected only)
+//	    meta mark <Mark> accept                              (connected only: Sites marks them)
 //	    iifname <bridge> oifname <bridge> accept             (each of innerBridges)
 //	    (the eight @nodns rules of output)
 //	    (the four @allow and @direct rules of output)
@@ -622,11 +623,7 @@ func outputRules(r KillSwitchRules, ids ksSetIDs) [][]expr.Any {
 		rules = append(rules, append(oifname(r.TUN), accept))
 	}
 	if r.Mark != 0 {
-		rules = append(rules, []expr.Any{
-			&expr.Meta{Key: expr.MetaKeyMARK, Register: 1},
-			&expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: binary.NativeEndian.AppendUint32(nil, r.Mark)},
-			accept,
-		})
+		rules = append(rules, append(marked(r.Mark), accept))
 	}
 	rules = append(rules, noDNS(ids)...)
 	rules = append(rules, ksLookups(ids, daddr)...)
@@ -648,6 +645,9 @@ func forwardRules(r KillSwitchRules, ids ksSetIDs, bridges []string) [][]expr.An
 	var rules [][]expr.Any
 	if r.TUN != "" {
 		rules = append(rules, append(oifname(r.TUN), accept), append(iifname(r.TUN), accept))
+		if r.Mark != 0 {
+			rules = append(rules, append(marked(r.Mark), accept))
+		}
 	}
 	for _, b := range bridges {
 		rules = append(rules, passWithin(b))

@@ -108,6 +108,12 @@ func (s *Server) routeOrAnswer(cfg *Config, req *dns.Msg, labels []string, name 
 		s.n.blocked.Add(1)
 		return Route{}, nameError(req)
 	}
+	// Firefox asks for it, and leaves its own encrypted lookups off if there is none: by them
+	// no rule for a name would hold.
+	if name == "use-application-dns.net" && s.opts.Sites != nil {
+		s.n.blocked.Add(1)
+		return Route{}, nameError(req)
+	}
 	if p, full, ok := reversePrefix(labels); ok {
 		return s.reverseRoute(cfg, req, p, full)
 	}

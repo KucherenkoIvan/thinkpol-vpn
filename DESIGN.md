@@ -78,6 +78,7 @@ Each package's `doc.go` holds its mechanism; this table is the way in.
 | [`dataplane/firewall`](internal/dataplane/firewall/doc.go) | the IPv6 leak guard and the kill switch (nftables, pf) |
 | [`dataplane/egress`](internal/dataplane/egress/doc.go) | an exit node's uplink |
 | [`dataplane/ipstack`](internal/dataplane/ipstack/doc.go) | a TCP/IP stack in the process: packets in, sockets out |
+| [`dataplane/sites`](internal/dataplane/sites/doc.go) | a connection goes by its site's name |
 | [`dataplane/dns`](internal/dataplane/dns/doc.go) | the resolver; pointing the OS at it |
 | [`dataplane/blobs`](internal/dataplane/blobs/doc.go), [`lists`](lists/doc.go) | lists and their distribution |
 | [`netmap`](netmap/doc.go) | the signed map |

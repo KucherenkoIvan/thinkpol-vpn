@@ -211,7 +211,7 @@ func TestRollbackRecordsDownThenClearsWhatADeadAgentLeft(t *testing.T) {
 	}
 	for _, want := range []string{
 		"none left: the kill switch (" + firewall.KillSwitchPlace + ")\n",
-		"none left: the route table's routes and policy rules, and its IPv6 leak guard\n",
+		"none left: the route table's routes and policy rules, its IPv6 leak guard, and what direct sites need of the kernel\n",
 		"none left: the OS's resolver configuration",
 		"recorded: disconnected, as this boot's connect choice",
 	} {

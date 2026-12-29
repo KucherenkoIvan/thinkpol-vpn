@@ -62,6 +62,30 @@ func (s *Sites) At(a netip.Addr) (name string, real netip.Addr) {
 	return st.name, st.real6
 }
 
+// Each has f get every address given, with the real one that it stands for now.
+func (s *Sites) Each(f func(name string, site, real netip.Addr)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, st := range s.byName {
+		for _, real := range []netip.Addr{st.real4, st.real6} {
+			if real.IsValid() {
+				f(st.name, st.address(real.Is4()), real)
+			}
+		}
+	}
+}
+
+func (st *site) address(v4 bool) netip.Addr {
+	if v4 {
+		b := siteRange4.Addr().As4()
+		binary.BigEndian.PutUint32(b[:], binary.BigEndian.Uint32(b[:])|st.number)
+		return netip.AddrFrom4(b)
+	}
+	b := siteRange6.Addr().As16()
+	binary.BigEndian.PutUint32(b[12:], st.number)
+	return netip.AddrFrom16(b)
+}
+
 // Forget has no address given so far mean a site, now or later.
 func (s *Sites) Forget() {
 	s.mu.Lock()
@@ -80,14 +104,10 @@ func (s *Sites) Address(name string, real netip.Addr) netip.Addr {
 	st.used = time.Now()
 	if real.Is4() {
 		st.real4 = real
-		b := siteRange4.Addr().As4()
-		binary.BigEndian.PutUint32(b[:], binary.BigEndian.Uint32(b[:])|st.number)
-		return netip.AddrFrom4(b)
+	} else {
+		st.real6 = real
 	}
-	st.real6 = real
-	b := siteRange6.Addr().As16()
-	binary.BigEndian.PutUint32(b[12:], st.number)
-	return netip.AddrFrom16(b)
+	return st.address(real.Is4())
 }
 
 // add holds mu.
@@ -159,6 +179,9 @@ func (s *Server) siteAnswer(cfg *Config, req, m *dns.Msg, name string) *dns.Msg 
 	}
 	a := s.opts.Sites.Address(name, real)
 	out := reply(req, dns.RcodeSuccess)
+	if !a.IsValid() {
+		return out
+	}
 	hdr := dns.RR_Header{Name: q.Name, Rrtype: q.Qtype, Class: dns.ClassINET}
 	if a.Is4() {
 		out.Answer = []dns.RR{&dns.A{Hdr: hdr, A: a.AsSlice()}}

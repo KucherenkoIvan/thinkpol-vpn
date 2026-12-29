@@ -158,6 +158,7 @@ const dockers = `table ip filter {
 
 func (c memberExit) run(t *testing.T) {
 	const devC, program, own, reapply = "device-c", 8080, 5001, "THINKPOL_LAB_KILL_SWITCH_REAPPLY=1s"
+	const named = "203.0.113.80" // what every name is at
 	l := lab.Start(t, lab.Standard().
 		With(lab.NodeSpec{Name: devC, Networks: []string{lab.NetServers}, Gateway: lab.Router},
 			lab.NodeSpec{Name: provider, Networks: []string{lab.NetServers}, Gateway: lab.Router, Forward: true}).
@@ -178,7 +179,7 @@ func (c memberExit) run(t *testing.T) {
 	inet.WriteFile(t, "/tmp/site.conf", []byte(addressSite))
 	inet.MustExec(t, "sh", "-ec", "mkdir /tmp/site && head -c 300000 /dev/urandom > /tmp/site/file && nginx -c /tmp/site.conf")
 	inet.Start(t, "socat", fmt.Sprintf("TCP-LISTEN:%d,reuseaddr,fork", own), "SYSTEM:echo $SOCAT_PEERADDR")
-	names := inet.Start(t, "labdns", "-listen", ":53", "-a", site.String(), "-aaaa", foreignAAAA)
+	names := inet.Start(t, "labdns", "-listen", ":53", "-a", named, "-aaaa", foreignAAAA)
 	waitLog(t, names, "listening on :53/udp")
 	exit.WriteFile(t, "/tmp/docker.nft", []byte(dockers))
 	exit.MustExec(t, "sh", "-ec", `nft -f /tmp/docker.nft; sysctl -qw net.ipv4.ping_group_range="0 2147483647"`)
@@ -213,6 +214,7 @@ paths:
   - [device-c, server-1]
   - [device-c, server-1, device-a]
 rules:
+  - domain-suffix:direct.test -> direct
   - default -> chain:home
 chains:
   - {name: home, exit_node: device-a}
@@ -226,7 +228,9 @@ chains:
 	allowed := egressTo(netip.PrefixFrom(site, 24).Masked())
 	configure(t, server, allowed)
 	configure(t, exit, allowed, settings)
-	member.WriteFile(t, "/etc/resolv.conf", osResolvConf(site))
+	for _, n := range []*lab.Node{exit, member} {
+		n.WriteFile(t, "/etc/resolv.conf", osResolvConf(site))
+	}
 	for _, n := range []*lab.Node{server, exit, member} {
 		up[n] = startUpEnv(t, n, reapply)
 	}
@@ -249,7 +253,7 @@ chains:
 			}
 			return nil
 		})
-		mustResolve(t, member, strings.ReplaceAll(when, " ", "-")+".example.net", false, site.String())
+		mustResolve(t, member, strings.ReplaceAll(when, " ", "-")+".example.net", false, named)
 		lab.Eventually(t, 60*time.Second, func() error {
 			out, err := execRead(exit, 30*time.Second, "socat", "-u", fmt.Sprintf("TCP:%s:%d,connect-timeout=20", site, own), "-")
 			if got := strings.TrimSpace(out); err != nil || got != ownWay.String() {
@@ -275,6 +279,12 @@ chains:
 	}
 	works("at first")
 	ping(t, member, site)
+	// A site address would mean nothing to a member, and does here.
+	at, _ := space.overlay(1)
+	mustAsk(t, member, at, "www.direct.test", "NOERROR "+named)
+	if a, err := resolve(exit, "www.direct.test", false); err != nil || (a == named) == (c.mode == "tunnel") {
+		t.Errorf("the machine itself has the site at %s, %v", a, err)
+	}
 	if _, out, err := curlFrom(member, 60*time.Second, "-o", "/dev/null", "-w", "%{size_download}", url+"file"); out != "300000" {
 		t.Errorf("a 300 KB download brought %s bytes, %v", out, err)
 	}
