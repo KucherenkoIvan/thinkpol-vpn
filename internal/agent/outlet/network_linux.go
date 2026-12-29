@@ -39,6 +39,10 @@ func findNetwork(named string, overlay []netip.Addr) (Network, error) {
 	if named != "" {
 		i, ierr := egress.FindInterface(named)
 		up, err = i.Uplink, ierr
+		if up.IPv6 { // a socket bound to an interface needs a route by it, but for IPv4's
+			_, rerr := netlink.RouteGetWithOptions(net.ParseIP("2000::"), &netlink.RouteGetOptions{Oif: named})
+			up.IPv6 = rerr == nil
+		}
 	}
 	if err != nil {
 		return n, err
