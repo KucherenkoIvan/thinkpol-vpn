@@ -50,6 +50,8 @@ type Device struct {
 	NewKillSwitch func() Firewall
 	// PassUsers is firewall.PassUsers.
 	PassUsers func(users []uint32, confined *firewall.Confined) error
+	// LetIn is firewall.LetIn: nil where the machine's own firewall is left to its owner.
+	LetIn func(*firewall.MayEnter) error
 	// KillSwitchReapply replaces the default period when set and shorter; zero in
 	// production. The lab's kill-switch test shortens it.
 	KillSwitchReapply time.Duration
@@ -111,6 +113,9 @@ func (m Machine) restore() {
 	if err := m.PassUsers(nil, nil); err != nil {
 		m.Log.Warn("removing the way around the kill switch of a previous run's programs failed", "err", err)
 	}
+	if err := m.letNobodyIn(); err != nil {
+		m.Log.Warn("removing a previous run's rule from the machine's own firewall failed", "err", err)
+	}
 	if err := m.RestoreDNS(); err != nil {
 		m.Log.Warn("DNS: restoring the system's resolver configuration left behind", "err", err)
 	}
@@ -148,13 +153,24 @@ type Part struct {
 
 // Clear tries each part whatever failed before.
 func (d *Device) Clear() []Part {
-	return []Part{
+	parts := []Part{
 		{name: "routes", What: "the route table's routes and policy rules, its IPv6 leak guard, and what direct sites need of the kernel", Err: d.clearRouteTable()},
 		{name: "overlay_routes", What: "the overlay's routes", Err: d.clearOverlay()},
 		{name: "dns", What: "the OS's resolver configuration (what a crashed run changed, put back)", Err: d.RestoreDNS()},
 		{name: "kill_switch", What: "the kill switch (" + firewall.KillSwitchPlace + ")", Err: d.removeKillSwitch()},
 		{name: "programs", What: "the way around it of the transports' programs", Err: d.PassUsers(nil, nil)},
 	}
+	if d.LetIn != nil {
+		parts = append(parts, Part{name: "let_in", What: "the rule in the machine's own firewall that lets the space's nodes in", Err: d.letNobodyIn()})
+	}
+	return parts
+}
+
+func (d *Device) letNobodyIn() error {
+	if d.LetIn == nil {
+		return nil
+	}
+	return d.LetIn(nil)
 }
 
 func (d *Device) removeKillSwitch() error {

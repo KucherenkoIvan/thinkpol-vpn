@@ -174,8 +174,8 @@ func awaitIP(luid winipcfg.LUID) error {
 	}
 }
 
-// makePrivate has the Windows firewall treat the TUN's network as a home one:
-// Windows calls it Public, and then a connection another node starts is dropped.
+// makePrivate has the Windows firewall treat the TUN's network as a home one,
+// for other programs' rules for such networks: Windows calls it Public.
 // Windows names the network some seconds after the adapter gets its addresses,
 // and may call it Public once more then, so the script goes on until Private
 // stays. It outlives a killed agent, so it finds the adapter by its GUID each time
@@ -198,7 +198,7 @@ while ((Get-Date) -lt $end) {
 	switch {
 	case ctx.Err() != nil:
 	case err != nil:
-		slog.Warn("the TUN's network isn't set to Private: the Windows firewall drops connections other nodes start to this one", "interface", name, "err", err)
+		slog.Warn("the TUN's network isn't set to Private: other programs' rules for private networks don't hold on it", "interface", name, "err", err)
 	default:
 		slog.Info("the TUN's network is set to Private", "interface", name)
 	}

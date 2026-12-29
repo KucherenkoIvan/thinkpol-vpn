@@ -112,8 +112,11 @@ type Network interface {
 	Learn(ctx context.Context, ways []learned.Way)
 	SetUpstreams(ups []netip.AddrPort)
 	CloseResolver()
-	// PointSystem has the OS resolve through the node, and tries again itself at RetryAt
-	// (zero: never), when RetrySystem is due.
+	// LetIn has the machine's own firewall let the space's nodes in, until RestoreSystem. It
+	// comes before any of them can ask for the space's maps.
+	LetIn(s netmap.Section)
+	// PointSystem has the OS resolve through the node, and LetIn follow the map, and tries
+	// both again itself at RetryAt (zero: never), when RetrySystem is due.
 	PointSystem(s netmap.Section, ipv6 bool)
 	RetryAt() time.Time
 	RetrySystem(s netmap.Section, ipv6 bool)
@@ -278,7 +281,8 @@ func (r *Plane) start(ctx context.Context, up func()) error {
 		return failedAt(StepEngine, err)
 	}
 	// The engine owns all openPorts opened now: its Close takes them down.
-	undo = undoStack{func() { _ = engine.Close() }, r.dp.Network.CloseResolver}
+	undo = undoStack{func() { _ = engine.Close() }, r.dp.Network.CloseResolver, r.dp.Network.RestoreSystem}
+	r.dp.Network.LetIn(r.dp.Member.Section())
 	// Before Apply brings links up: a busy one tells its far end's map version
 	// once.
 	r.runBlobs(engine)

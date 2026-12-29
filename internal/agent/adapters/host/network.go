@@ -33,7 +33,7 @@ type NetworkOptions struct {
 	// marked, for the supervisor's container table to tell them from the interface's own
 	// packets.
 	EgressInterface bool
-	RetryAfter      time.Duration // of what the OS refuses of its resolvers
+	RetryAfter      time.Duration // of what the OS refuses of its resolvers or firewall
 	// DNSPort 0 is 53; DNSListen, if valid, is the one address the resolver listens on and
 	// takes queries from. Tests set them.
 	DNSPort   uint16
@@ -69,9 +69,11 @@ type Network struct {
 	upstreamsUnknown atomic.Bool
 	// systemCfg is the OS's resolver configuration while it should point at
 	// the resolver; guard has why it doesn't.
-	guard      *dnsGuard
-	systemCfg  dns.SystemConfig
-	dnsRetryAt time.Time
+	guard     *dnsGuard
+	systemCfg dns.SystemConfig
+	// letIn is what the machine's own firewall was last told; nil: nothing, or it failed.
+	letIn   *firewall.MayEnter
+	retryAt time.Time
 }
 
 func NewNetwork(o NetworkOptions) *Network {
@@ -235,7 +237,7 @@ func (n *Network) RouteTo(ctx context.Context, server netip.Addr) (forget func()
 }
 
 // RetryAt is when to RetrySystem; zero is never.
-func (n *Network) RetryAt() time.Time { return n.dnsRetryAt }
+func (n *Network) RetryAt() time.Time { return n.retryAt }
 
 // DNSCounters is nil without a resolver.
 func (n *Network) DNSCounters() any {

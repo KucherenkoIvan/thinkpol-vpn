@@ -88,9 +88,11 @@ What Windows takes with thousands of direct routes [5] is measured in the ticket
 
 ## Inbound: the Windows firewall
 
-- Wintun's network is unidentified, so Windows gives it the Public profile. Defender's inbound blocks sit in their own sublayer and beat our soft permits [16], whatever the layout. So a flow the Mac starts (ping, ssh to Windows) is dropped; Windows → Mac works, as replies pass by state.
-- **Built (decision 21, TP-328):** [`tun`](../../internal/dataplane/tun/doc.go) sets the TUN network's category to Private at each create, as Tailscale does [47]. Windows' Private-profile rules then decide what other nodes reach, as on a home network: Windows 11 keeps the inbound echo rule off on Private unless sharing is on, and no sshd runs by default; the owner allows those.
-- **The first-run prompt.** The resolver listens on the TUN's addresses, so the first `up` from a terminal makes Defender ask about `thinkpol.exe`; the answer stays as a rule for that path. Answer Cancel, unless other devices open p2p links to this one: that question is the only connection `thinkpol.exe` takes from other machines (the resolver serves this host), and the block Cancel leaves covers only unsolicited inbound to it. With the block, a p2p link opens only if this machine is the end that dials ([which one](nodes.md#what-follows-from-the-switches): never one with ingress on, towards one without); else allow it on private networks. Not yet tried on a real PC. B1 checks names still resolve after it; A0 records whether the service prompts at all.
+- Wintun's network is unidentified, so Windows gives it the Public profile. Defender's inbound blocks sit in their own sublayer and beat our soft permits [16], whatever the layout. So a flow the Mac starts (ping, ssh to Windows) needs a rule in Windows' own firewall; Windows → Mac works without, as replies pass by state.
+- **Built (TP-452): one rule of ours** ([`firewall`](../../internal/dataplane/firewall/doc.go), "Letting the space in"), on the TUN alone and from the space's addresses alone. With LAN on it lets them reach every program; with LAN off, only `thinkpol.exe` on the maps' port. It lives as long as the connection.
+- **What Windows was told to block stays blocked:** a block rule wins over ours, and so does "Block all incoming connections". That is why the rule isn't a hard permit in the filtering platform, which would override those too.
+- **Built (decision 21, TP-328):** [`tun`](../../internal/dataplane/tun/doc.go) sets the TUN network's category to Private at each create, as Tailscale does [47]. So other programs' rules for Private networks hold on it too, with LAN off as well.
+- **The first-run prompt.** The resolver listens on the TUN's addresses, so the first `up` from a terminal makes Defender ask about `thinkpol.exe`; the answer stays as a rule for that path. Allow it on private networks: Cancel leaves a rule that blocks `thinkpol.exe`, which wins over ours, so no device gets the space's maps from this one, and a p2p link opens only if this machine is the end that dials ([which one](nodes.md#what-follows-from-the-switches): never one with ingress on, towards one without). Whoever answered Cancel removes the `thinkpol.exe` rules in `wf.msc`. The question itself isn't tried on a real PC yet; one that runs the service had no rule for `thinkpol.exe`, so it hadn't asked there.
 
 ## Firewall: two owners
 
@@ -113,7 +115,7 @@ Built (TP-331): [`service`](../../internal/agent/service/doc.go), "Windows"; it 
 
 - **After a crash** the guard stays whole: IPv6, DNS off the TUN and the overlay's networks are refused until the next start, a rollback or a restart (RR18). The kill switch (toggle on, or the crash posture) stays too, the direct destinations with it until the next start. SCM restarts the agent in about 5 s; its start-time cleanup clears routes and rules, then connects if the boot's record says so. Under `lan` a crash holds nothing, as on macOS.
 - **Boot session.** `%ProgramData%\thinkpol\run` survives restarts, so records carry a boot session: a random nonce in the volatile key `HKLM\SOFTWARE\thinkpol\Boot`, gone at the next real boot. `REG_OPTION_VOLATILE` doesn't change an existing key [36], so the agent takes a new nonce only on `REG_CREATED_NEW_KEY`, and checks an existing key with a non-volatile probe subkey, which a volatile parent refuses (`ERROR_CHILD_MUST_BE_VOLATILE`) [36]; a non-volatile key is deleted and made anew, and health reports it.
-- **Rollback** is `thinkpol rollback` in an elevated terminal, as built (no flags): exit 75 while the host lock is held; it records the boot disconnected and runs `ClearHost` (the routes, the NRPT rule, the guard's and the kill switch's filters), then reports what's left.
+- **Rollback** is `thinkpol rollback` in an elevated terminal, as built (no flags): exit 75 while the host lock is held; it records the boot disconnected and runs `ClearHost` (the routes, the NRPT rule, the guard's and the kill switch's filters, the [inbound rule](#inbound-the-windows-firewall)), then reports what's left.
 - **Exit codes** keep their numbers: `ERROR_ACCESS_DENIED` on a named input is 77; no pipe (`ERROR_FILE_NOT_FOUND`) is `service_down`, 69; `ERROR_PIPE_BUSY` after retries is 75.
 
 ### Recovery
@@ -170,7 +172,7 @@ TP-330 needs nothing before it; the rest go in this order. Each ticket files the
 
 W3's session B1, step by step in [TP-328's Notes](../../tickets/review/TP-328-windows-first-reach.md#notes): the Windows node joins the space's map with links over `reality` and `udp` to a Linux server with ingress on, which the Mac also links to (there were no links between devices yet; macOS can't be a server); `thinkpol prepare <folder>` puts the binary, the node's key, `space.pub` and the map where `up` takes them; then ping and ssh to the Mac by address and by name, once per transport, and again with the other Wintun client's TUN on ([coexistence](#coexistence)).
 
-Windows → Mac works. Mac → Windows needs what the owner allows on Private (the echo rule, sshd).
+Windows → Mac works. Mac → Windows works with LAN on ([inbound](#inbound-the-windows-firewall)), where a program listens (no sshd runs by default).
 
 ## The owner's machine
 

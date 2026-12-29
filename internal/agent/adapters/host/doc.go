@@ -96,7 +96,8 @@
 //     the TUN, the node's own service in configd's store, or on Windows a
 //     name rule in the registry; nothing else is overridden, and no
 //     dns_not_protected is raised.
-//   - On Windows, wintun.dll beside the binary, which stays.
+//   - On Windows, wintun.dll beside the binary, which stays, and while connected a
+//     rule in Windows' firewall that lets the space's nodes in (package firewall).
 //   - On a server, the supervisor's nftables tables and the forwarding it
 //     turned on, recorded in /run/thinkpol (package supervisor).
 package host

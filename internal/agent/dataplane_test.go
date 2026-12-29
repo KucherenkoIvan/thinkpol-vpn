@@ -24,6 +24,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/logring"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/bubble"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/firewall"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/netcfg"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/packettest"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
@@ -638,6 +639,17 @@ type closedTUN struct {
 
 func (c closedTUN) Close() error { c.closes.Add(1); return c.Device.Close() }
 
+// applying says when an interface is configured, which comes before its links.
+type applying struct {
+	*failingConfigurator
+	now func()
+}
+
+func (a applying) Apply(ctx context.Context, c netcfg.Config) error {
+	a.now()
+	return a.failingConfigurator.Apply(ctx, c)
+}
+
 // A failed start takes down what it opened, whichever step failed; until
 // the route table is the data plane's own, a crashed run's table goes
 // too.
@@ -663,8 +675,14 @@ func TestAFailedStartUndoesWhatItOpened(t *testing.T) {
 				n := newRunningNode()
 				defer n.stop()
 				ifc := &failingConfigurator{}
-				n.ifc = ifc
+				var letIn atomic.Bool
+				n.ifc = applying{ifc, func() {
+					if !letIn.Load() {
+						t.Error("the space's nodes can ask for its maps before the machine's own firewall lets them in")
+					}
+				}}
 				dp := n.dataPlane(t, reg, s.b, s.verified(t, 1))
+				dp.Device.LetIn = func(e *firewall.MayEnter) error { letIn.Store(e != nil); return nil }
 				var tunCloses, cleared atomic.Int32
 				virtual := dp.On.NewTUN
 				dp.On.NewTUN = func(name string, mtu int) (wgtun.Device, error) {
@@ -689,6 +707,9 @@ func TestAFailedStartUndoesWhatItOpened(t *testing.T) {
 				}
 				if tunCloses.Load() != 1 || ifc.closes.Load() != 1 {
 					t.Errorf("TUN closed %d times, configurator %d times", tunCloses.Load(), ifc.closes.Load())
+				}
+				if letIn.Load() {
+					t.Error("the machine's own firewall still lets the space's nodes in")
 				}
 				if table.mu.Lock(); tc.tableOpens && table.closes != 1 {
 					t.Errorf("route table closed %d times", table.closes)
