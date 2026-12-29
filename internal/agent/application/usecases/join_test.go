@@ -104,7 +104,7 @@ func (n server) Ask(ctx context.Context, _ join.Link, _ domain.JoinRecord, news 
 
 func (server) Code(join.Link, domain.JoinRecord) string { return "code" }
 
-func (n server) FirstMap(context.Context, join.Link, domain.JoinRecord, join.Approval) (*netmap.Map, error) {
+func (n server) FirstMap(context.Context, join.Link, domain.JoinRecord, join.Approval, func(bool)) (*netmap.Map, error) {
 	<-n.mapComes
 	return nil, nil
 }

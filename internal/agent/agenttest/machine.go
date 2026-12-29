@@ -318,6 +318,6 @@ func (m on) Ask(ctx context.Context, _ join.Link, _ domain.JoinRecord, news chan
 	}
 }
 
-func (m on) FirstMap(context.Context, join.Link, domain.JoinRecord, join.Approval) (*netmap.Map, error) {
+func (m on) FirstMap(context.Context, join.Link, domain.JoinRecord, join.Approval, func(bool)) (*netmap.Map, error) {
 	return nil, m.change()
 }

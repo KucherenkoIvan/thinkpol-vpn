@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/blobs"
 	"github.com/KucherenkoIvan/thinkpol-vpn/lab"
 )
 
@@ -120,19 +121,17 @@ func TestJoiningAtAHomeComputerTakesSeconds(t *testing.T) {
 	site := l.Node(lab.Internet).IPv4(lab.NetServers).String()
 	space := &m0Space{builder: home, spec: "/tmp/m0/spec.yaml"}
 	space.install(t, home, home.Name, space.buildHomes(t, site, homesSpec))
-	configure(t, home, `{"mode": "lan", "ingress": {}, "log_level": "debug"}`)
-	configure(t, machine, `{"log_level": "debug"}`)
+	configure(t, home, `{"mode": "lan", "ingress": {}}`)
 	const realPoll = "THINKPOL_LAB_MAP_POLL=5s" // as it is outside the lab
-	hp := startUpEnv(t, home, realPoll)
+	startUpEnv(t, home, realPoll)
 	waitStatus(t, home, tunnelRunning)
-	mp := startUpEnv(t, machine, realPoll)
+	startUpEnv(t, machine, realPoll)
 	waitStatus(t, machine, problem("no_space"))
-	defer func() { t.Logf("HOME\n%s\nMACHINE\n%s", hp.Output(), mp.Output()) }()
 
 	link := space.newLink(t, "ann", deviceC)
 	took := func(what string, since time.Time, aim time.Duration) {
 		d := time.Since(since)
-		t.Logf("%s: %v at %s", what, d.Round(100*time.Millisecond), time.Now().UTC().Format("15:04:05.000"))
+		t.Logf("%s: %v", what, d.Round(100*time.Millisecond))
 		if d > aim {
 			t.Errorf("%s took %v, longer than %v", what, d, aim)
 		}
@@ -157,4 +156,42 @@ func TestJoiningAtAHomeComputerTakesSeconds(t *testing.T) {
 	}
 	waitStatusFor(t, machine, time.Minute, nil, mapApplied(version))
 	took("the new map", published, 5*time.Second)
+}
+
+// TestJoiningWaitsForTheMap: something on the home computer keeps the map's port shut. The
+// machine says so, and goes on by itself once it is open. It asked for the tunnel and the kill
+// switch, and is approved without.
+func TestJoiningWaitsForTheMap(t *testing.T) {
+	t.Parallel()
+	l, _ := closedHomes(t, "p2phome.yaml")
+	home, machine := l.Node(deviceC), l.Node(lab.DeviceB)
+	site := l.Node(lab.Internet).IPv4(lab.NetServers).String()
+	space := &m0Space{builder: home, spec: "/tmp/m0/spec.yaml"}
+	space.install(t, home, home.Name, space.buildHomes(t, site, homesSpec))
+	configure(t, home, `{"mode": "lan", "ingress": {}}`)
+	home.MustExec(t, "sh", "-ec", fmt.Sprintf(`nft add table inet shut
+		nft add chain inet shut in '{ type filter hook input priority 0; }'
+		nft add rule inet shut in tcp dport %d drop`, blobs.Port))
+	startUp(t, home)
+	waitStatus(t, home, tunnelRunning)
+	startUp(t, machine)
+	waitStatus(t, machine, problem("no_space"))
+
+	window := machine.Start(t, "thinkpol", "join", space.newLink(t, "ann", deviceC))
+	code := shownCode(t, window)
+	space.asks(t, code)
+	space.mustTpolAdmin(t, append([]string{"link", "approve", "ann", "-tunnel=false"}, strings.Fields(code)...)...)
+	approved := time.Now()
+	lab.Eventually(t, time.Minute, func() error {
+		if !strings.Contains(window.Output(), "map doesn't come") {
+			return fmt.Errorf("the window says %q", window.Output())
+		}
+		return nil
+	})
+	t.Logf("said after %v", time.Since(approved).Round(time.Second))
+	home.MustExec(t, "nft", "delete", "table", "inet", "shut")
+	ends(t, window, true, "Joined.")
+	if st := waitStatus(t, machine, tunnelRunning); st.Mode != "lan" {
+		t.Errorf("mode %q, approved without the tunnel", st.Mode)
+	}
 }

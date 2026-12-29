@@ -171,14 +171,14 @@ type watchedDialer struct {
 func (d watchedDialer) Dial(ctx context.Context, endpoint string, cfg transport.DialConfig) (transport.Link, error) {
 	l, err := d.Dialer.Dial(ctx, endpoint, cfg)
 	select {
-	case d.news <- ports.JoinNews{Refused: errors.Is(err, transport.ErrRefused)}:
+	case d.news <- ports.JoinNews{Failed: err != nil, Refused: errors.Is(err, transport.ErrRefused)}:
 	default:
 	}
 	return l, err
 }
 
-func (s *JoinServer) FirstMap(ctx context.Context, l join.Link, r domain.JoinRecord, a join.Approval) (*netmap.Map, error) {
-	m, err := s.firstMap(ctx, l, keyfile.NodeKeys{ID: a.Node, Map: r.Map, WireGuard: r.WireGuard}, a)
+func (s *JoinServer) FirstMap(ctx context.Context, l join.Link, r domain.JoinRecord, a join.Approval, failed func(linked bool)) (*netmap.Map, error) {
+	m, err := s.firstMap(ctx, l, keyfile.NodeKeys{ID: a.Node, Map: r.Map, WireGuard: r.WireGuard}, a, failed)
 	if err != nil {
 		return nil, errors.New(redact.Error(err))
 	}
@@ -217,7 +217,7 @@ func (s *JoinServer) keepWays(ctx context.Context, ways *P2P, l join.Link, secti
 
 // firstMap opens a tunnel to the link's server and to nothing else, and fetches
 // the map through it: the link's key signed the map, or it isn't taken.
-func (s *JoinServer) firstMap(ctx context.Context, l join.Link, keys keyfile.NodeKeys, a join.Approval) (*netmap.Map, error) {
+func (s *JoinServer) firstMap(ctx context.Context, l join.Link, keys keyfile.NodeKeys, a join.Approval, failed func(linked bool)) (*netmap.Map, error) {
 	ways, reg, err := s.Open(keys.WireGuard)
 	if err != nil {
 		return nil, err
@@ -268,6 +268,7 @@ func (s *JoinServer) firstMap(ctx context.Context, l join.Link, keys keyfile.Nod
 			m, _, err := domain.OpenMap(envelope, netmap.Trust{SpaceID: l.Space, SigningKey: l.SigningKey}, keys.Map, keys.ID)
 			return m, err
 		}
+		failed(engine.LinkUp(a.Server))
 		select {
 		case <-ctx.Done():
 			return nil, err

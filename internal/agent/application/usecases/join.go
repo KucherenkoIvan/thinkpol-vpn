@@ -251,7 +251,7 @@ func (c *JoinCommands) attempt(ctx context.Context, j *domain.Joining) error {
 	if err != nil || approval == nil {
 		return err
 	}
-	m, err := c.Server.FirstMap(ctx, j.Link(), j.Record(), *approval)
+	m, err := c.Server.FirstMap(ctx, j.Link(), j.Record(), *approval, func(linked bool) { c.move(j, func() { j.MapFailed(linked) }) })
 	if err != nil {
 		return fmt.Errorf("the first map: %w", err)
 	}
@@ -299,7 +299,7 @@ func (c *JoinCommands) ask(ctx context.Context, j *domain.Joining) (*join.Approv
 			c.move(j, j.Passed)
 		case n := <-news:
 			if n.Answer == nil {
-				c.move(j, func() { j.Dialed(n.Refused, time.Now()) })
+				c.move(j, func() { j.Dialed(n.Failed, n.Refused, time.Now()) })
 				continue
 			}
 			c.move(j, func() { j.Answered(n.Answer.Outcome) })

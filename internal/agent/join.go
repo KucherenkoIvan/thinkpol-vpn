@@ -181,6 +181,11 @@ func (f joinFiles) Save(j *domain.Joining) error { return f.SaveJoinRecord(j.Rec
 
 func (f joinFiles) MakeNode(j *domain.Joining, node netmap.NodeID, m *netmap.Map) error {
 	cfg, log, r := f.of.cfg, f.of.logs, j.Record()
+	section, err := domain.OpenSection(m, r.Map, node)
+	if err != nil {
+		return err
+	}
+	r.Tunnel = r.Tunnel && section.Node.Tunnel // asked for, and given
 	if err := writeJoinedConfig(cfg.ConfigPath, r.Tunnel); err != nil && !errors.Is(err, fs.ErrExist) {
 		return err
 	}

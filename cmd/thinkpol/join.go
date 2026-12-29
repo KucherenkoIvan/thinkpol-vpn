@@ -6,8 +6,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"sync"
-	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/localapi"
 	localapiv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/localapi/v1"
@@ -61,17 +59,11 @@ func runJoin(ctx context.Context, e env, args []string) error {
 	return watchJoin(ctx, e.stdout, c)
 }
 
-// slowConnect is when a person starts to wonder.
-const slowConnect = 20 * time.Second
-
 var errNotJoined = errors.New("this computer didn't join")
 
 func watchJoin(ctx context.Context, w io.Writer, c *localapi.Client) error {
-	var mu sync.Mutex // the timer talks too
 	said := ""
 	say := func(text string) {
-		mu.Lock()
-		defer mu.Unlock()
 		if text != said {
 			said = text
 			_, _ = fmt.Fprintln(w, text)
@@ -79,14 +71,9 @@ func watchJoin(ctx context.Context, w io.Writer, c *localapi.Client) error {
 	}
 	var state localapiv1.JoinState
 	unfinished := func() bool { return state < localapiv1.JoinState_JOIN_STATE_JOINED }
-	slow := time.AfterFunc(slowConnect, func() { say("Can't reach the server yet, still trying.") })
-	defer slow.Stop()
 	watch := func() error {
 		return c.WatchJoin(ctx, func(p *localapiv1.JoinProgress) error {
 			state = p.GetState()
-			if state != localapiv1.JoinState_JOIN_STATE_CONNECTING {
-				slow.Stop()
-			}
 			say(joinText(p))
 			return nil
 		})
@@ -117,6 +104,12 @@ func watchJoin(ctx context.Context, w io.Writer, c *localapi.Client) error {
 }
 
 func joinText(p *localapiv1.JoinProgress) string {
+	switch p.GetFailure() {
+	case localapiv1.JoinFailure_JOIN_FAILURE_UNREACHABLE:
+		return "Can't reach the other computer yet, still trying."
+	case localapiv1.JoinFailure_JOIN_FAILURE_NO_MAP:
+		return "Approved, but the space's map doesn't come from the other computer. Still trying."
+	}
 	switch p.GetState() {
 	case localapiv1.JoinState_JOIN_STATE_CONNECTING:
 		return "Connecting."

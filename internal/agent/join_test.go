@@ -53,6 +53,8 @@ type joinSpace struct {
 	version  uint64
 	envelope []byte
 	server   *runningNode
+	// noTunnel: the machine is approved without the tunnel.
+	noTunnel bool
 }
 
 type (
@@ -108,6 +110,9 @@ func (s *joinSpace) publish(r *join.Request) {
 		place.Until = time.Now().Add(7 * 24 * time.Hour).Truncate(time.Second)
 		a.Places = []netmap.Place{place}
 		b.Links[0].Endpoints[0].Transport, b.Links[0].Endpoints[0].Credential = linksettings.UDP, fresh
+		if s.noTunnel {
+			b.Node.Tunnel, b.Rules, b.Chains = false, nil, nil
+		}
 		to = append(to, netmap.Recipient{Key: r.MapKey, Section: b})
 	}
 	to[0].Section = a
@@ -404,11 +409,14 @@ func TestJoiningSurvivesARestart(t *testing.T) {
 			r := *s.request()
 			s.stopServer()
 			bubble.Pass(time.Hour)
-			if p := m.reaches(domain.JoinWaiting); p.JoinCode == "" {
-				t.Error("the code went with the server")
+			if p := m.reaches(domain.JoinWaiting); p.JoinCode == "" || p.Failure != domain.JoinUnreachable {
+				t.Errorf("without the server: %+v, want the code and that it doesn't answer", p)
 			}
 			s.serve()
 			bubble.Pass(time.Minute)
+			if p := m.reaches(domain.JoinWaiting); p.Failure != 0 {
+				t.Errorf("the server is back: %+v", p)
+			}
 			again := s.request()
 			if *again != r {
 				t.Errorf("asks %+v, asked %+v", again, r)
@@ -435,7 +443,7 @@ func TestJoiningSurvivesARestart(t *testing.T) {
 			bubble.Pass(24 * time.Hour)
 			m.start()
 		},
-		"approved, before the map came": func(_ *testing.T, s *joinSpace, m *joinMachine) {
+		"approved, before the map came": func(t *testing.T, s *joinSpace, m *joinMachine) {
 			m.blobs.Dial = nil
 			unreachable := blobstest.New()
 			m.blobs = blobs.Net{Listen: unreachable.Listen, Dial: unreachable.Dial}
@@ -443,7 +451,9 @@ func TestJoiningSurvivesARestart(t *testing.T) {
 			s.publish(s.request())
 			m.reaches(domain.JoinApproved)
 			bubble.Pass(10 * time.Minute)
-			m.reaches(domain.JoinApproved)
+			if p := m.reaches(domain.JoinApproved); p.Failure != domain.JoinNoMap {
+				t.Errorf("the map doesn't come: %+v", p)
+			}
 			m.halt()
 			m.blobs = blobs.Net{Listen: s.overlay.Listen, Dial: s.overlay.Dial}
 			m.start()
@@ -531,11 +541,13 @@ func TestTheSettingsFollowTheJoinsSwitches(t *testing.T) {
 	for name, tc := range map[string]struct {
 		config             string
 		tunnel, killSwitch bool
+		noTunnel           bool
 		mode               domain.Mode
 		on                 bool
 	}{
-		"the tunnel and the kill switch": {"", true, true, domain.ModeTunnel, true},
-		"over a config.json, no tunnel":  {network, false, false, domain.ModeLAN, true},
+		"the tunnel and the kill switch": {"", true, true, false, domain.ModeTunnel, true},
+		"over a config.json, no tunnel":  {network, false, false, false, domain.ModeLAN, true},
+		"asked for and approved without": {"", true, true, true, domain.ModeLAN, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			inJoinBubble(t, func(t *testing.T, s *joinSpace, m *joinMachine) {
@@ -546,6 +558,7 @@ func TestTheSettingsFollowTheJoinsSwitches(t *testing.T) {
 					t.Fatal(err)
 				}
 				choose(t, m.cfg, domain.Choices{AllowLocalNetwork: new(true)})
+				s.noTunnel = tc.noTunnel
 				m.start()
 				if _, err := m.n.Join(context.Background(), domain.JoinRequest{Link: s.text(), LAN: true, Tunnel: tc.tunnel, KillSwitch: tc.killSwitch}); err != nil {
 					t.Fatal(err)

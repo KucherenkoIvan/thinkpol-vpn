@@ -305,6 +305,16 @@ message JoinProgress {
   string join_code = 2;
   // When the link ends.
   google.protobuf.Timestamp until = 3;
+  // What the last try failed with; the joining goes on by itself.
+  JoinFailure failure = 4;
+}
+
+enum JoinFailure {
+  JOIN_FAILURE_UNSPECIFIED = 0;
+  // The link's server, or home computer, doesn't answer.
+  JOIN_FAILURE_UNREACHABLE = 1;
+  // It is reached, and the first map doesn't come through the tunnel.
+  JOIN_FAILURE_NO_MAP = 2;
 }
 
 enum JoinState {

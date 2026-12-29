@@ -43,7 +43,7 @@ func TestHowLongAMachineGoesOnJoining(t *testing.T) {
 	dialed := func(refused bool, at time.Duration, times int) func(*joining) {
 		return func(j *joining) {
 			for range times {
-				j.Dialed(refused, linkUntil.Add(at))
+				j.Dialed(refused, refused, linkUntil.Add(at))
 			}
 		}
 	}
@@ -83,6 +83,36 @@ func TestHowLongAMachineGoesOnJoining(t *testing.T) {
 		}
 		if j.Progress().State != tc.state || j.Record().Kept != tc.keeps || !j.Deadline().Equal(linkUntil.Add(tc.deadline)) {
 			t.Errorf("%s: %v, kept %v, until %v after the link's end; want %v, %v, %v", name, j.Progress().State, j.Record().Kept, j.Deadline().Sub(linkUntil), tc.state, tc.keeps, tc.deadline)
+		}
+	}
+}
+
+// What the last try failed with is said until one works, and not once it is over.
+func TestWhatJoiningFailsWith(t *testing.T) {
+	now := linkUntil.Add(-time.Hour)
+	j, err := domain.ResumeJoining(domain.JoinRecord{JoinRequest: domain.JoinRequest{Link: joinLink(t, 1)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []struct {
+		what string
+		do   func()
+		want domain.JoinFailure
+	}{
+		{"the first dial", func() { j.Dialed(false, false, now) }, 0},
+		{"no answer, dialed again", func() { j.Dialed(false, false, now) }, domain.JoinUnreachable},
+		{"answered", func() { j.Answered(join.Kept) }, 0},
+		{"connected anew", func() { j.Dialed(false, false, now) }, 0},
+		{"answered again", func() { j.Answered(join.Kept) }, 0},
+		{"a dial that failed", func() { j.Dialed(true, false, now) }, domain.JoinUnreachable},
+		{"approved", func() { j.Answered(join.Approved) }, 0},
+		{"no link for the map", func() { j.MapFailed(false) }, domain.JoinUnreachable},
+		{"a link, no map", func() { j.MapFailed(true) }, domain.JoinNoMap},
+		{"asked again", func() { j.Dialed(false, false, now); j.Answered(join.Approved) }, domain.JoinNoMap},
+		{"joined", j.Joined, 0},
+	} {
+		if step.do(); j.Progress().Failure != step.want {
+			t.Errorf("%s: %v, want %v", step.what, j.Progress().Failure, step.want)
 		}
 	}
 }
@@ -132,7 +162,7 @@ func TestJoiningAgain(t *testing.T) {
 		t.Errorf("under way, it isn't gone on with: %v", err)
 	}
 	for range 3 {
-		first.Dialed(true, linkUntil)
+		first.Dialed(true, true, linkUntil)
 	}
 	if again, err := first.Join(r, nil, nil, freshKeys()); err != nil || again == first || again.Record() != (domain.JoinRecord{JoinRequest: r, JoinKeys: keys, Kept: true}) || again.Progress().State != domain.JoinConnecting {
 		t.Errorf("after its end: %v, %+v", err, again.Progress())

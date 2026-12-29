@@ -38,8 +38,8 @@ type SpacesRepository interface {
 
 // JoinNews is either how a dial to the server went or, not nil, its answer.
 type JoinNews struct {
-	Refused bool
-	Answer  *join.Answer
+	Failed, Refused bool
+	Answer          *join.Answer
 }
 
 // JoinServer is the one a join link names. What its errors say may be logged.
@@ -48,6 +48,7 @@ type JoinServer interface {
 	Ask(ctx context.Context, link join.Link, r domain.JoinRecord, news chan<- JoinNews) error
 	// Code is what the member and the admin compare.
 	Code(link join.Link, r domain.JoinRecord) string
-	// FirstMap fetches the map from it, verified: the server isn't trusted with it.
-	FirstMap(ctx context.Context, link join.Link, r domain.JoinRecord, a join.Approval) (*netmap.Map, error)
+	// FirstMap fetches the map from it, verified: the server isn't trusted with it. failed
+	// hears of each try that brought none, over a link that is up or without.
+	FirstMap(ctx context.Context, link join.Link, r domain.JoinRecord, a join.Approval, failed func(linked bool)) (*netmap.Map, error)
 }
