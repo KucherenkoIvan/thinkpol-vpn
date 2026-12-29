@@ -58,3 +58,4 @@ Where it went, before:
 ## Log
 - 2026-12-29 created in backlog, from the first test with another person: two Windows PCs in two homes, a space without a server
 - 2026-12-29 backlog → in-progress — owner: agent-joining, branch: tp-453-joining-in-seconds
+- 2026-12-29 in-progress → review — owner: agent-joining. Repos besides this one: thinkpol-tray and thinkpol-android, the same branch name
