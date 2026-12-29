@@ -31,9 +31,12 @@ On Ubuntu a member installs it without a terminal, joins a space by a link, pick
 - A desktop with no place for the eye: the window does everything, and nothing asks for an extension.
 - An app that runs while the package is removed says "Not running" until it is quit.
 - An install that fails leaves the package half-configured and the old service running; `dpkg --configure -a` or the next install finishes it.
-- A join link stands in the app's command line, as on the other two, where the user's own programs could read it anyway.
+- A join link that started the app stands in its command line until it is quit, where other users of the machine can read it. The admin still has to approve whoever joins.
+- The eye in the panel shows every state and doesn't move; the one in the window does. Moving it there means redrawing it over D-Bus for as long as an admin takes to decide.
+- Removing the package removes thinkpol's service and binary also where somebody had set them up by hand before, and an install writes the service's unit file anew. Keys, config.json and settings stay.
 
 ## Log
 - 2026-12-29 created in backlog
 - 2026-12-29 backlog → in-progress — owner: agent-clients, branch: tp-443-linux (here and in thinkpol-tray)
 - 2026-12-29 the owner chose the mock-up's row height; built: the window, the eye, `thinkpol.deb`. Checked in containers with systemd on Ubuntu 24.04 and 26.04: install over a node set up by hand, update, a cut-off and a failed update, removal, "Allow this user", a join link with and without the app running
+- 2026-12-29 in-progress → review — reviewed by both families; both found work, fixed: the image is amd64 on any machine, a login older than the group gets in after a restart too, a covered window comes forward, a login shell that is no `sh`, and a cut-off update that was not settled when another still ran
