@@ -330,6 +330,8 @@ func (c *Client) explain(err error) error {
 	case st.Code() == codes.Unavailable:
 		// It answered Dial and is gone now.
 		return &Refusal{Code: ServiceDown}
+	case st.Code() == codes.DeadlineExceeded:
+		return context.DeadlineExceeded // the service, which knows it too, may say so first
 	}
 	return fmt.Errorf("%s: %s", st.Code(), agent.Sanitize(st.Message()))
 }

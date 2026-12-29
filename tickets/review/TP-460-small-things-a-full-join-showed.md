@@ -36,6 +36,7 @@ Seen when the first nine were tried on Windows:
 11. `thinkpol join` named the active space by its id.
 12. "Connect at start" was off after joining anew: leaving the last space forgets what the member chose for the machine. The join request carries it over.
 13. "No server answers" where the space has none.
+14. From TP-456, once in the full lab: a report from a service that hangs sometimes had the raw "DeadlineExceeded: stream terminated by RST_STREAM" instead of "doesn't answer", when the service ended the call just before the report's own time was up.
 
 ## Won't handle
 - The canvas and its menus: they get a walk-through of their own.
@@ -47,10 +48,11 @@ Seen when the first nine were tried on Windows:
 - `thinkpol leave` and then `thinkpol join` in the terminal: leaving the last space forgets "Connect at start" and the local network, as it always did, and they are to be set again. Only the apps carry them over.
 
 ## Done when
-Each of the thirteen is right, the first on a real Windows. The admin app's own build puts a thinkpol on a server that says the version `go.mod` names.
+Each of the fourteen is right, the first on a real Windows. The admin app's own build puts a thinkpol on a server that says the version `go.mod` names.
 
 ## Log
 - 2026-12-30 created in backlog, from two rehearsals of a friend's join
 - 2026-12-30 backlog → in-progress — owner: agent-tp-460, branch: tp-460-small-things (also in thinkpol-tray, thinkpol-admin and thinkpol-android)
 - 2026-12-30 in-progress → review — one review by two reviewers, answered: a link refused for its transport is refused before the question to leave; the question says that a used link won't do; a link at rest counts as online
 - 2026-12-30 second round, points 10 to 13, from trying the first nine on Windows; still in review. Reviewed by two: the choices are stored as soon as the link is taken, so a link that comes to nothing, or a restart while the machine waits, doesn't lose them
+- 2026-12-30 point 14: a report goes by each answer's error, no longer by the clock

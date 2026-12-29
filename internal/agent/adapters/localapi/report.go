@@ -67,11 +67,10 @@ func (r Report) Write(ctx context.Context, w io.Writer) error {
 	ctx, cancel := context.WithTimeout(ctx, reportWait)
 	defer cancel()
 	a, now := askAll(ctx, r.Socket), time.Now()
-	hung := ctx.Err() != nil
 	var b strings.Builder
 	line := func(format string, args ...any) { _, _ = fmt.Fprintf(&b, format+"\n", args...) }
 	why := func(err error) string {
-		if RefusalIn(err).Code == "" && hung {
+		if errors.Is(err, context.DeadlineExceeded) {
 			return "the service is there and doesn't answer"
 		}
 		return redact.Text(r.Words(err).Error())
