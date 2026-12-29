@@ -7,7 +7,7 @@ stream: clients
 repo: thinkpol-vpn
 size: M
 depends_on: [TP-440]
-refs: [docs/design/routing.md]
+refs: [docs/design/routing.md#dns]
 owner: ""
 branch: ""
 ---
