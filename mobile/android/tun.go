@@ -13,6 +13,7 @@ import (
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/blobs"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/ipstack"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
@@ -114,7 +115,7 @@ func (t *tun) Close() error {
 }
 
 func (t *tun) send(packet []byte) {
-	if src, _, ok := addresses(packet); ok && src == Resolver {
+	if src, _, ok := ipstack.Addresses(packet); ok && src == Resolver {
 		_ = t.toPhone([][]byte{packet}, 0)
 		return
 	}
@@ -158,7 +159,7 @@ func (t *tun) Read(bufs [][]byte, sizes []int, offset int) (int, error) {
 		if d.flows != nil && !d.flows.pass(p) {
 			continue
 		}
-		_, dst, _ := addresses(p)
+		_, dst, _ := ipstack.Addresses(p)
 		if dst == Resolver {
 			t.take(p)
 			continue
@@ -204,21 +205,11 @@ func (t *tun) toPhone(packets [][]byte, offset int) error {
 // forStack is whether the packet from the overlay is for the node and not for an app: an
 // answer to what the node asks peers, or somebody asking the node for a list.
 func (t *tun) forStack(p []byte) bool {
-	f, _, ok := flowOf(p)
+	f, _, ok := ipstack.FlowOf(p)
 	if !ok {
 		return false
 	}
-	from, to, isTCP := f.from.Port(), f.to.Port(), f.protocol == tcpProtocol
-	asked := (from == dns.Port || isTCP && from == blobs.Port) && to >= firstPort && to <= lastPort
-	return (asked || isTCP && to == blobs.Port) && t.own(f.to.Addr())
-}
-
-func addresses(p []byte) (src, dst netip.Addr, ok bool) {
-	switch {
-	case len(p) >= 20 && p[0]>>4 == 4:
-		return netip.AddrFrom4([4]byte(p[12:16])), netip.AddrFrom4([4]byte(p[16:20])), true
-	case len(p) >= 40 && p[0]>>4 == 6:
-		return netip.AddrFrom16([16]byte(p[8:24])), netip.AddrFrom16([16]byte(p[24:40])), true
-	}
-	return netip.Addr{}, netip.Addr{}, false
+	from, to, isTCP := f.From.Port(), f.To.Port(), f.Protocol == ipstack.TCP
+	asked := (from == dns.Port || isTCP && from == blobs.Port) && to >= ipstack.FirstPort && to <= ipstack.LastPort
+	return (asked || isTCP && to == blobs.Port) && t.own(f.To.Addr())
 }

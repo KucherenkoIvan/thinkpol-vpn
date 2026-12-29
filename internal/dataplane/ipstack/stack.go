@@ -1,8 +1,9 @@
-package android
+//go:build !windows
+
+package ipstack
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net"
 	"net/netip"
@@ -19,23 +20,23 @@ import (
 	"gvisor.dev/gvisor/pkg/tcpip/transport/udp"
 )
 
-// The ports the stack asks from, which Linux gives no app by itself: its own begin at 32768.
+// The ports a stack asks from, which Linux gives no program by itself: its own begin at 32768.
 // Android's resolver picks any.
-const firstPort, lastPort = 16000, 32767
+const FirstPort, LastPort = 16000, 32767
 
 const nic = 1
 
-// ipStack is a TCP/IP stack that takes any address for its own, so it stays while the
-// node's change.
-type ipStack struct {
-	s   *stack.Stack
+// Stack takes any address for its own, so it stays while the node's change.
+type Stack struct {
+	*stack.Stack
 	ep  *channel.Endpoint
 	out func(packet []byte)
 }
 
-func newStack(out func(packet []byte)) (*ipStack, error) {
-	n := &ipStack{out: out, ep: channel.New(256, MTU, ""), s: stack.New(stack.Options{
-		NetworkProtocols: []stack.NetworkProtocolFactory{ // loopback addresses are the tests': the TUN's reader keeps them out
+// New has out get each packet that leaves the stack, for as long as the call lasts.
+func New(mtu uint32, out func(packet []byte)) (*Stack, error) {
+	n := &Stack{out: out, ep: channel.New(256, mtu, ""), Stack: stack.New(stack.Options{
+		NetworkProtocols: []stack.NetworkProtocolFactory{ // loopback addresses are the tests': whoever takes packets keeps them out
 			ipv4.NewProtocolWithOptions(ipv4.Options{AllowExternalLoopbackTraffic: true}),
 			ipv6.NewProtocolWithOptions(ipv6.Options{AllowExternalLoopbackTraffic: true}),
 		},
@@ -44,22 +45,22 @@ func newStack(out func(packet []byte)) (*ipStack, error) {
 	n.ep.AddNotify(n)
 	sack := tcpip.TCPSACKEnabled(true)
 	for _, err := range []tcpip.Error{
-		n.s.SetTransportProtocolOption(tcp.ProtocolNumber, &sack),
-		n.s.SetPortRange(firstPort, lastPort),
-		n.s.CreateNIC(nic, n.ep),
-		n.s.SetPromiscuousMode(nic, true),
-		n.s.SetSpoofing(nic, true),
+		n.SetTransportProtocolOption(tcp.ProtocolNumber, &sack),
+		n.SetPortRange(FirstPort, LastPort),
+		n.CreateNIC(nic, n.ep),
+		n.SetPromiscuousMode(nic, true),
+		n.SetSpoofing(nic, true),
 	} {
 		if err != nil {
-			return nil, fmt.Errorf("the node's TCP/IP stack: %v", err)
+			return nil, fmt.Errorf("the TCP/IP stack: %v", err)
 		}
 	}
-	n.s.SetRouteTable([]tcpip.Route{{Destination: header.IPv4EmptySubnet, NIC: nic}, {Destination: header.IPv6EmptySubnet, NIC: nic}})
+	n.SetRouteTable([]tcpip.Route{{Destination: header.IPv4EmptySubnet, NIC: nic}, {Destination: header.IPv6EmptySubnet, NIC: nic}})
 	return n, nil
 }
 
 // WriteNotify is the endpoint's: a packet is ready.
-func (n *ipStack) WriteNotify() {
+func (n *Stack) WriteNotify() {
 	if p := n.ep.Read(); p != nil {
 		v := p.ToView()
 		p.DecRef()
@@ -68,7 +69,8 @@ func (n *ipStack) WriteNotify() {
 	}
 }
 
-func (n *ipStack) take(packet []byte) {
+// Take is for a packet that has an IP header.
+func (n *Stack) Take(packet []byte) {
 	proto := tcpip.NetworkProtocolNumber(ipv4.ProtocolNumber)
 	if packet[0]>>4 == 6 {
 		proto = ipv6.ProtocolNumber
@@ -78,23 +80,23 @@ func (n *ipStack) take(packet []byte) {
 	p.DecRef()
 }
 
-func (n *ipStack) dial(ctx context.Context, network string, local netip.Addr, to netip.AddrPort) (net.Conn, error) {
+func (n *Stack) Dial(ctx context.Context, network string, local netip.Addr, to netip.AddrPort) (net.Conn, error) {
 	from, proto := full(netip.AddrPortFrom(local, 0))
 	remote, _ := full(to)
 	if network == "tcp" {
-		return gonet.DialTCPWithBind(ctx, n.s, from, remote, proto)
+		return gonet.DialTCPWithBind(ctx, n.Stack, from, remote, proto)
 	}
-	return gonet.DialUDP(n.s, &from, &remote, proto)
+	return gonet.DialUDP(n.Stack, &from, &remote, proto)
 }
 
-func (n *ipStack) listen(at netip.AddrPort) (net.Listener, error) {
+func (n *Stack) Listen(at netip.AddrPort) (net.Listener, error) {
 	a, proto := full(at)
-	return gonet.ListenTCP(n.s, a, proto)
+	return gonet.ListenTCP(n.Stack, a, proto)
 }
 
-func (n *ipStack) listenPacket(at netip.AddrPort) (net.PacketConn, error) {
+func (n *Stack) ListenPacket(at netip.AddrPort) (net.PacketConn, error) {
 	a, proto := full(at)
-	return gonet.DialUDP(n.s, &a, nil, proto)
+	return gonet.DialUDP(n.Stack, &a, nil, proto)
 }
 
 func full(a netip.AddrPort) (tcpip.FullAddress, tcpip.NetworkProtocolNumber) {
@@ -109,5 +111,3 @@ func addrPort(a tcpip.Address, port uint16) netip.AddrPort {
 	addr, _ := netip.AddrFromSlice(a.AsSlice())
 	return netip.AddrPortFrom(addr, port)
 }
-
-var errNoAddress = errors.New("the node has no address to ask from")

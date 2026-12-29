@@ -27,7 +27,10 @@ require (
 	google.golang.org/protobuf v1.36.12
 )
 
-require github.com/btcsuite/btcd/btcec/v2 v2.5.0
+require (
+	github.com/btcsuite/btcd/btcec/v2 v2.5.0
+	gvisor.dev/gvisor v0.0.0-20250503011706-39ed1f5ac29c
+)
 
 require (
 	github.com/BurntSushi/toml v1.6.0 // indirect
@@ -38,6 +41,7 @@ require (
 	github.com/decred/dcrd/dcrec/secp256k1/v4 v4.4.0 // indirect
 	github.com/fatih/color v1.13.0 // indirect
 	github.com/golang/protobuf v1.5.4 // indirect
+	github.com/google/btree v1.1.2 // indirect
 	github.com/google/go-cmp v0.7.0 // indirect
 	github.com/hashicorp/yamux v0.1.2 // indirect
 	github.com/juju/ratelimit v1.0.2 // indirect
@@ -53,6 +57,7 @@ require (
 	golang.org/x/mod v0.43.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/text v0.44.0 // indirect
+	golang.org/x/time v0.7.0 // indirect
 	golang.org/x/tools v0.53.0 // indirect
 	golang.zx2c4.com/wintun v0.0.0-20230126152724-0fa3db229ce2 // indirect
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20260706201446-f0a921348800 // indirect
