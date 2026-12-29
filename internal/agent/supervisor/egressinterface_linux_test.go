@@ -177,7 +177,8 @@ func egressInterfaceOptions(t *testing.T, mode supervisor.Isolation) supervisor.
 	opts := egressOptions(t)
 	opts.EgressInterface = exitName
 	if mode != supervisor.IsolationContainer {
-		rootSysctls(t, "1", "net/ipv4/conf/all/rp_filter")
+		// The larger of all's and the interface's own, which starts as default's, counts.
+		rootSysctls(t, "1", "net/ipv4/conf/all/rp_filter", "net/ipv4/conf/default/rp_filter")
 		return opts
 	}
 	rootSysctls(t, "1", "net/ipv4/ip_forward", "net/ipv6/conf/all/forwarding")
@@ -386,6 +387,10 @@ func testEgressInterface(t *testing.T, mode supervisor.Isolation) {
 			t.Error(err)
 		}
 	})
+	// The interface's routes went with Close: a strict filter would drop these before the
+	// supervisor's table sees them. And the limit on ICMP errors would hide an answer.
+	rootSysctls(t, "2", "net/ipv4/conf/all/rp_filter")
+	rootSysctls(t, "0", "net/ipv4/icmp_ratelimit")
 	late := udp4Packet(internet4, exitAddr4, probePort, int(supervisor.MasqueradePorts[0]), []byte("late"))
 	ipChecksum(late[:20])
 	for range 5 {
