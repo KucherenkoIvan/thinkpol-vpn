@@ -109,7 +109,7 @@ Milestones as in [Release plan](#release-plan). Priority: **must** for the MVP, 
 |---|---|---|---|
 | R1 | Nodes that allow egress forward internet traffic for the space (IPv4; IPv6 if the VPS has it) | must | M1 |
 | R2 | Ordered rules with actions `direct`, `chain:<name>`, `block`; matchers `default`, `cidr`, `geoip` | must | M1 |
-| R3 | Space-wide default rules plus per-device overrides; presets `off` (everything through the tunnel) and `domestic-direct` (all but domestic) | must | M1 (presets per device); M4 (per-device custom rules, set by the admin app) |
+| R3 | Space-wide default rules plus per-device overrides; presets `off` (everything through the tunnel) and `domestic-direct` (all but domestic) | must; per-device rules set by the admin: later (owner, 2026-12-29) | M1 |
 | R4 | DNS follows the rules: `direct` domains go to a domestic resolver, everything else through the tunnel; no DNS leaks, but for the rows of [RESIDUAL-RISKS.md](RESIDUAL-RISKS.md) whose Breaks column names R4 | must | M1 (Linux lab; macOS: no DNS leak proven yet, TP-085) |
 | R5 | Chains of two or more hops; hops can be hop groups, but for the rows of [RESIDUAL-RISKS.md](RESIDUAL-RISKS.md) whose Breaks column names R5 (owner, 2026-12-23) | must | M3 |
 | R6 | Hop group policies: `failover` at any hop, `lowest-latency` for the entry nodes (owner, 2026-12-23). No `spread` over several entry nodes at once (owner, 2026-12-23): below the encryption a node can't tell connections apart, so one download's packets would go through entry nodes with different delays, arrive out of order, and TCP would slow down as if they were lost. To share the load, an admin gives each device the entry nodes in another order | must: failover; should: lowest-latency | M3 |
