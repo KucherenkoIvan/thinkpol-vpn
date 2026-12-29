@@ -173,20 +173,27 @@ func homeRelay(t *testing.T, mode string) {
 	}
 }
 
-// homesMeet leaves time for two attempts that are lost: thinkpol makes the next after 1 min,
-// and the one after that 2 min later. Mostly it takes 17 s.
+// homesMeet leaves time for attempts that are lost: thinkpol makes the next after 10 s, and
+// each further one after twice as long. Mostly it takes 17 s.
 const homesMeet = 4 * time.Minute
 
-// threeHomes are device-a, device-b and device-c, each behind a router of its own, and what
+// threeHomes are closedHomes where device-c's router opens the ports it is asked for.
+func threeHomes(t *testing.T, spec string) (*lab.Lab, *m0Space) {
+	t.Helper()
+	l, space := closedHomes(t, spec)
+	// device-a and device-c have one provider, whose NAT turns nothing around between them.
+	openPorts(t, l.Node(homeRouterC), l.Node(deviceC), netHomeC, providerA)
+	return l, space
+}
+
+// closedHomes are device-a, device-b and device-c, each behind a router of its own, and what
 // they find each other by, with the space of lab/maps/<spec>. "neighbor" is another
 // machine in device-c's home.
-func threeHomes(t *testing.T, spec string) (*lab.Lab, *m0Space) {
+func closedHomes(t *testing.T, spec string) (*lab.Lab, *m0Space) {
 	t.Helper()
 	l := homes(t, false, lab.NodeSpec{Name: lab.DeviceB, Networks: []string{netHome}, Gateway: homeRouterB},
 		lab.NodeSpec{Name: deviceC, Networks: []string{netHomeC}, Gateway: homeRouterC},
 		lab.NodeSpec{Name: "neighbor", Networks: []string{netHomeC}, Gateway: homeRouterC})
-	// device-a and device-c have one provider, whose NAT turns nothing around between them.
-	openPorts(t, l.Node(homeRouterC), l.Node(deviceC), netHomeC, providerA)
 	inet := l.Node(lab.Internet)
 	site := inet.IPv4(lab.NetServers).String()
 	inet.Start(t, "labmeet")

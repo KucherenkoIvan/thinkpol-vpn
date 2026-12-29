@@ -76,6 +76,9 @@ func (l *link) endWriteLocked() { l.lv.Writing = 0 }
 // costs one early fire, which sets the timer anew, not a reset per frame.
 func (l *link) armLocked(now int64) {
 	next := l.lv.Next()
+	if ask := l.nextAskLocked(); ask != 0 && (next == 0 || ask < next) {
+		next = ask
+	}
 	if next == 0 || l.armed != 0 && next >= l.armed || l.closed() {
 		return
 	}
@@ -93,8 +96,12 @@ func (l *link) fire() {
 	l.lmu.Lock()
 	l.armed = 0
 	a := l.lv.Check(now)
+	ask := l.nextAskLocked() != 0 && l.dueToAskLocked(now)
 	l.armLocked(now)
 	l.lmu.Unlock()
+	if ask {
+		l.send(joinFrame(l.node.opts.Ask))
+	}
 	l.act(a, now)
 }
 
@@ -160,12 +167,12 @@ func (l *link) onFrame(now int64, f []byte, off int, probeSent int64) {
 	seq, ack := binary.BigEndian.Uint32(f[off:]), binary.BigEndian.Uint32(f[off+4:])
 	restarted := lv.Read(seq)
 	if restarted {
-		l.asking.answered, l.asking.askedAt = false, 0
+		l.asking.answered, l.asking.askedAt, l.asking.wait = false, 0, 0
 	}
 	l.pace.ackedLocked(ack, lv.Latest, now, int64(l.node.opts.Response.Max))
 	up := lv.Answers(ack, probeSent != 0) && l.answeredLocked(now, f[0] == kindPacket)
-	l.armLocked(now)
 	ask := l.dueToAskLocked(now)
+	l.armLocked(now)
 	l.lmu.Unlock()
 	if ask {
 		l.send(joinFrame(l.node.opts.Ask))

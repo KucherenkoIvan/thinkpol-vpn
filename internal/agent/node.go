@@ -100,7 +100,7 @@ func Prepare(cfg Config, logs Logs, plat Platform) (*Node, error) {
 		n.Record = plat.ConnectRecord
 	}
 	n.Spaces = &usecases.SpaceCommands{Member: member, Active: domain.Space{ID: st.Trust.SpaceID, Node: st.Keys.ID, Active: true}, Restart: n.Restart, LeaveActive: n.Leave}
-	n.Joins = &usecases.JoinCommands{Spaces: n.Spaces, Joins: joinFiles{cfg.folder(), &n.common}, Log: logs.Logger}
+	n.Joins = &usecases.JoinCommands{Spaces: n.Spaces, Joins: joinFiles{Folder: cfg.folder(), of: &n.common}, Log: logs.Logger}
 	if cfg.changesSpace() {
 		n.Space, n.Spaces.Files = cfg.folder(), spaceFiles{cfg.folder(), cfg, logs.Logger}
 		if !cfg.ClosedOff() {
@@ -266,7 +266,7 @@ func (n *Node) openMaps(reload <-chan os.Signal) {
 	if poll == 0 {
 		poll = mapPoll
 	}
-	n.watcher = &mapWatcher{file: n.state.mapFile, interval: poll, reload: reload, log: n.logs.Logger, keys: n.state.Keys, newest: n.state.Map}
+	n.watcher = &mapWatcher{saved: make(chan struct{}, 1), file: n.state.mapFile, interval: poll, reload: reload, log: n.logs.Logger, keys: n.state.Keys, newest: n.state.Map}
 	if !n.closedOff() {
 		n.openLinks()
 	}

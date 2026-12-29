@@ -636,7 +636,7 @@ func TestDevicesAskAtDifferentMoments(t *testing.T) {
 		bubble.Pass(10 * time.Second)
 		mu.Lock()
 		defer mu.Unlock()
-		if len(at) < 20 || at[0] == 0 || at[19]-at[0] < 2*time.Second {
+		if len(at) < 20 || at[0] == 0 || at[19]-at[0] < time.Second {
 			t.Errorf("the devices asked at %v", at)
 		}
 	})

@@ -36,7 +36,7 @@ type JoinCommands struct {
 	// first is the way into the space that begins here, nil without one.
 	first *domain.Joining
 	// cancel stops the work on joining.
-	cancel  context.CancelFunc
+	cancel  context.CancelCauseFunc
 	changed chan struct{} // closed at the next change of joining, or at a Quit
 	quit    bool
 	// restarts: Run ends for the service to go on from the files.
@@ -46,7 +46,7 @@ type JoinCommands struct {
 
 // Resume goes on from what an earlier run recorded, nil for nothing.
 func (c *JoinCommands) Resume(r *domain.JoinRecord) (err error) {
-	c.cancel, c.changed, c.stopped = func() {}, make(chan struct{}), make(chan struct{})
+	c.cancel, c.changed, c.stopped = func(error) {}, make(chan struct{}), make(chan struct{})
 	switch {
 	case r == nil:
 	case r.Link == "":
@@ -74,7 +74,11 @@ func (c *JoinCommands) Join(ctx context.Context, r domain.JoinRequest) (domain.J
 	if err := c.asked(); err != nil {
 		return domain.JoinProgress{}, err
 	}
-	j, err := c.joining.Join(r, c.Joins.Transports(), c.Spaces.All(), fresh)
+	from := c.joining
+	if s := c.Joins.Stopped(); from == nil && s != nil {
+		from = domain.StoppedJoining(*s)
+	}
+	j, err := from.Join(r, c.Joins.Transports(), c.Spaces.All(), fresh)
 	if err != nil {
 		return domain.JoinProgress{}, err
 	}
@@ -95,7 +99,7 @@ func (c *JoinCommands) Join(ctx context.Context, r domain.JoinRequest) (domain.J
 
 // replaceLocked is for when the join record is another.
 func (c *JoinCommands) replaceLocked(j *domain.Joining) {
-	c.cancel()
+	c.cancel(join.ErrWithdrawn)
 	c.joining, c.first = j, nil
 	c.changedLocked()
 }
@@ -150,15 +154,16 @@ func (c *JoinCommands) Quit(ctx context.Context) error {
 	if err := c.SetKillSwitch(ctx, false); err != nil {
 		return err
 	}
-	return c.end(&c.quit, func() error { return nil })
+	return c.end(&c.quit, nil, func() error { return nil })
 }
 
-// Restart writes and ends Run, for the service to go on from the files.
+// Restart writes and ends Run, for the service to go on from the files: in another space, so
+// it takes the join request back.
 func (c *JoinCommands) Restart(_ context.Context, write func() error) error {
-	return c.end(&c.restarts, write)
+	return c.end(&c.restarts, join.ErrWithdrawn, write)
 }
 
-func (c *JoinCommands) end(how *bool, write func() error) error {
+func (c *JoinCommands) end(how *bool, why error, write func() error) error {
 	c.mu.Lock()
 	if c.endsLocked() {
 		c.mu.Unlock()
@@ -169,7 +174,7 @@ func (c *JoinCommands) end(how *bool, write func() error) error {
 		return err
 	}
 	*how = true
-	c.cancel()
+	c.cancel(why)
 	c.changedLocked()
 	c.mu.Unlock()
 	<-c.stopped
@@ -196,11 +201,11 @@ func (c *JoinCommands) Run(ctx context.Context) (restarts, quit bool) {
 			}
 			continue
 		}
-		work, cancel := context.WithCancel(ctx)
+		work, cancel := context.WithCancelCause(ctx)
 		c.cancel = cancel
 		c.mu.Unlock()
 		c.pursue(work, j)
-		cancel()
+		cancel(nil)
 	}
 }
 
@@ -251,7 +256,7 @@ func (c *JoinCommands) attempt(ctx context.Context, j *domain.Joining) error {
 	if err != nil || approval == nil {
 		return err
 	}
-	m, err := c.Server.FirstMap(ctx, j.Link(), j.Record(), *approval)
+	m, err := c.Server.FirstMap(ctx, j.Link(), j.Record(), *approval, func(linked bool) { c.move(j, func() { j.MapFailed(linked) }) })
 	if err != nil {
 		return fmt.Errorf("the first map: %w", err)
 	}
@@ -299,7 +304,7 @@ func (c *JoinCommands) ask(ctx context.Context, j *domain.Joining) (*join.Approv
 			c.move(j, j.Passed)
 		case n := <-news:
 			if n.Answer == nil {
-				c.move(j, func() { j.Dialed(n.Refused, time.Now()) })
+				c.move(j, func() { j.Dialed(n.Failed, n.Refused, time.Now()) })
 				continue
 			}
 			c.move(j, func() { j.Answered(n.Answer.Outcome) })

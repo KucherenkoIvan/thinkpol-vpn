@@ -266,6 +266,14 @@ func TestAServerListensWhileANodeIsMissing(t *testing.T) {
 		listens("a place is open", true)
 		set(state{section: on, up: b})
 		listens("the place is over", false)
+		set(state{section: withPlace, up: b})
+		d.mapApplied()
+		synctest.Wait()
+		if dialed.Load() == 0 {
+			t.Error("a new map with a place waits for the next look")
+		}
+		set(state{section: on, up: b})
+		listens("the place is over", false)
 		set(state{section: on})
 		listens("missing once more", true)
 		cancel()

@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/join"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
@@ -53,6 +54,13 @@ func (f Folder) PutInPlace() error {
 		return err
 	}
 	defer func() { _ = d.Close() }()
+	if r, err := f.StoppedJoin(); err == nil {
+		if l, err := join.ParseLink(r.Link); err != nil || !time.Now().Before(l.Until) {
+			if err := d.Remove(StoppedJoinFile); err != nil {
+				return err
+			}
+		}
+	}
 	r, err := f.JoinRecord()
 	byLink := err == nil && r.Link != "" // a record that doesn't read is for who joins by it
 	b, _, err := d.Read(ActiveFile, keyFileLimit)
@@ -68,7 +76,7 @@ func (f Folder) PutInPlace() error {
 		return errors.Join(err, d.Remove(ActiveFile)) // no start does it unasked later
 	}
 	if byLink {
-		if err := f.RemoveJoinRecord(); err != nil {
+		if err := d.putJoinAside(); err != nil {
 			return err
 		}
 	}

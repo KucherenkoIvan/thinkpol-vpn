@@ -300,6 +300,7 @@ func (r *Plane) start(ctx context.Context, up func()) error {
 		return failedAt(step, fmt.Errorf("applying map version %d: %w", r.dp.Member.Map().Header().Version, err))
 	}
 	r.engine = engine
+	r.dp.P2P.mapApplied()
 	up()
 	r.dp.Network.KeepUpstreams(ctx)
 	r.openP2PLinks(ctx)
@@ -667,6 +668,7 @@ func (r *Plane) Apply(ctx context.Context, picked netmap.NodeID) {
 		r.dp.Log.Info("rules laid out", "split_tunnel", r.settings.Rules.SplitTunnel)
 	}
 	r.retryAt = time.Time{}
+	r.dp.P2P.mapApplied()
 	r.openP2PLinks(ctx)
 	r.pointSystem()
 	r.applied()

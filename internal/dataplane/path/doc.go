@@ -55,9 +55,17 @@
 // The asking end ([Options.Ask]) asks once on each connection. Over udp an ask
 // or its answer may be lost: with none after 5 s it goes again behind the link's
 // next frame, an idle link's probe at the latest, so nothing has a timer of its
-// own. It goes again too when the far end's link is a new one: a server that
-// restarted has forgotten the request. When an answer changes, the server closes the connection with a notice
-// ([Node.HangUp]); the machine dials again, as for any lost link, and asks.
+// own. Over p2p, whose timing tells news at once, the link's one timer sends it again
+// after 1 s, and then twice as long each time. An ask goes again too when the far end's
+// link is a new one: a server that restarted has forgotten the request.
+//
+// A machine that is done closes its links ([Node.AskLast]): over p2p it tells the far end,
+// so that the way is free for the node it becomes, and one whose member stopped sends a last
+// ask first, over any transport, which withdraws its request.
+//
+// When an answer changes, the server closes the connection with a notice
+// ([Node.HangUp]); the machine dials again, as for any lost link, and asks. Where a new
+// connection takes seconds, over p2p, the new answer goes ahead of the notice.
 // Join frames are answered on a neighbor's link too: the machine may still ask
 // when the map already has it as a node.
 //
@@ -245,7 +253,8 @@
 // their size never changes. On an idle link a new version goes with the next
 // exchange. On a busy one, which sends no probes, packets stop putting off the
 // wait I that is standing, so one probe goes at its end; if it is lost, another
-// after the next wait.
+// after the next wait. Over p2p a probe tells it at once: there may be no server that
+// everybody hears it from.
 //
 // Each link draws S, I and its first seq from a generator of its own
 // (math/rand/v2's ChaCha8), seeded once from crypto/rand when the link is

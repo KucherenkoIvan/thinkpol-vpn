@@ -183,11 +183,12 @@ func (c *boardConn) Close() error {
 	return nil
 }
 
-func (s *street) ways(own netmap.WireGuardPrivateKey, ip string) *P2P {
+func (s *street) ways(own netmap.WireGuardPrivateKey, ip string, kept p2p.Memory) *P2P {
 	at := netip.MustParseAddr(ip)
 	d := newP2P(own, nil, func(netmap.NostrRelay, func(context.Context, string, string) (net.Conn, error)) meeting.Board {
 		return relayFor{s, at}
 	}, p2p.Options{
+		Memory:  kept,
 		Listen:  func(context.Context, uint16) (transport.BatchConn, error) { return s.listen(at), nil },
 		Network: func() p2p.Network { return p2p.Network{Local: at} },
 		Allow:   func(context.Context, uint16, []netip.AddrPort) (func(), error) { return func() {}, nil },
@@ -203,8 +204,9 @@ func (noRoutes) RouteTo(context.Context, netip.Addr) (func(), error) { return fu
 // asks has a new machine open the link. It ends once it hears that it was used.
 func (s *street) asks(t *testing.T, l join.Link, ip string) (netmap.WireGuardKey, chan join.Outcome) {
 	t.Helper()
-	server := &JoinServer{Network: noRoutes{}, Open: func(own netmap.WireGuardPrivateKey) (*P2P, *transport.Registry, error) {
-		ways := s.ways(own, ip)
+	kept := &Ways{}
+	server := &JoinServer{Network: noRoutes{}, Ways: kept, Open: func(own netmap.WireGuardPrivateKey) (*P2P, *transport.Registry, error) {
+		ways := s.ways(own, ip, kept)
 		reg, err := transport.NewRegistry(ways.Transport())
 		return ways, reg, err
 	}}
@@ -255,7 +257,7 @@ func TestAMachineAsksAtAHomeComputer(t *testing.T) {
 		}
 
 		const homeIP = "198.51.100.10"
-		ways := s.ways(key, homeIP)
+		ways := s.ways(key, homeIP, nil)
 		reg, err := transport.NewRegistry(ways.Transport())
 		if err != nil {
 			t.Fatal(err)
@@ -339,7 +341,7 @@ func TestAJoiningMacLaysTheRoutesOfItsLink(t *testing.T) {
 		n := learnsRoutes{learned: make(chan []learned.Way, 8)}
 		ways := NewDeviceP2P(netmap.GenerateWireGuardKey(), nil, relayBoard, DeviceWays{Awaited: true, Attached: func() ([]netip.Prefix, error) { return nil, nil }}, func() bool { return false }, nil)
 		link := join.Link{Server: netmap.Endpoint{Transport: p2p.Name}, Outside: netmap.Outside{STUN: []netip.AddrPort{testSTUN}, NostrRelays: []netmap.NostrRelay{testRelay}}}
-		stop := (&JoinServer{Network: n}).keepWays(t.Context(), ways, link, sectionOf(link, link.Server))
+		stop := (&JoinServer{Network: n, Ways: &Ways{}}).keepWays(t.Context(), ways, link, sectionOf(link, link.Server))
 		defer stop()
 		outside := []learned.Way{{To: testSTUN}, {TCP: true, To: testRelay.Address}}
 		if got := <-n.learned; !slices.Equal(got, outside) {

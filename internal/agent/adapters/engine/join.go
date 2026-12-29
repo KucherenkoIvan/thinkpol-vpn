@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"os"
 	"runtime"
+	"sync"
 	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/application/ports"
@@ -28,8 +29,9 @@ import (
 
 // JoinServer reaches the server from a machine that has no map.
 type JoinServer struct {
-	// Open makes the links of a machine with this WireGuard key.
+	// Open makes the links of a machine with this WireGuard key, whose p2p links Ways keeps.
 	Open    func(own netmap.WireGuardPrivateKey) (*P2P, *transport.Registry, error)
+	Ways    *Ways
 	Network JoinNetwork
 	BlobNet blobs.Net // zero: the machine's own sockets
 	// Interface empty is tun.DefaultName.
@@ -48,6 +50,25 @@ type JoinNetwork interface {
 	// RouteTo gives the link to a server the route it needs, until forget, and Learn may
 	// add others. Over p2p the server has no address yet.
 	RouteTo(ctx context.Context, server netip.Addr) (forget func(), err error)
+}
+
+// Ways is a joining's p2p.Memory: one way serves for the question, the first map and the
+// node.
+type Ways struct {
+	mu sync.Mutex
+	b  []byte
+}
+
+func (w *Ways) Load() []byte {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.b
+}
+
+func (w *Ways) Save(b []byte) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.b = b
 }
 
 const (
@@ -70,6 +91,7 @@ func (s *JoinServer) ask(ctx context.Context, link join.Link, r domain.JoinRecor
 	if err != nil {
 		return err
 	}
+	s.Ways.Save(nil) // another link's, or what didn't work
 	own, section := r.WireGuard, sectionOf(link, link.Server)
 	if link.Server.Transport == p2p.Name {
 		at, err := linksettings.ParseP2PDial("", link.Server.Credential, link.Server.Settings)
@@ -149,14 +171,14 @@ type watchedDialer struct {
 func (d watchedDialer) Dial(ctx context.Context, endpoint string, cfg transport.DialConfig) (transport.Link, error) {
 	l, err := d.Dialer.Dial(ctx, endpoint, cfg)
 	select {
-	case d.news <- ports.JoinNews{Refused: errors.Is(err, transport.ErrRefused)}:
+	case d.news <- ports.JoinNews{Failed: err != nil, Refused: errors.Is(err, transport.ErrRefused)}:
 	default:
 	}
 	return l, err
 }
 
-func (s *JoinServer) FirstMap(ctx context.Context, l join.Link, r domain.JoinRecord, a join.Approval) (*netmap.Map, error) {
-	m, err := s.firstMap(ctx, l, keyfile.NodeKeys{ID: a.Node, Map: r.Map, WireGuard: r.WireGuard}, a)
+func (s *JoinServer) FirstMap(ctx context.Context, l join.Link, r domain.JoinRecord, a join.Approval, failed func(linked bool)) (*netmap.Map, error) {
+	m, err := s.firstMap(ctx, l, keyfile.NodeKeys{ID: a.Node, Map: r.Map, WireGuard: r.WireGuard}, a, failed)
 	if err != nil {
 		return nil, errors.New(redact.Error(err))
 	}
@@ -195,7 +217,7 @@ func (s *JoinServer) keepWays(ctx context.Context, ways *P2P, l join.Link, secti
 
 // firstMap opens a tunnel to the link's server and to nothing else, and fetches
 // the map through it: the link's key signed the map, or it isn't taken.
-func (s *JoinServer) firstMap(ctx context.Context, l join.Link, keys keyfile.NodeKeys, a join.Approval) (*netmap.Map, error) {
+func (s *JoinServer) firstMap(ctx context.Context, l join.Link, keys keyfile.NodeKeys, a join.Approval, failed func(linked bool)) (*netmap.Map, error) {
 	ways, reg, err := s.Open(keys.WireGuard)
 	if err != nil {
 		return nil, err
@@ -228,6 +250,9 @@ func (s *JoinServer) firstMap(ctx context.Context, l join.Link, keys keyfile.Nod
 	section.Node = netmap.NodeSettings{ID: a.Node, Switches: netmap.Switches{LAN: true, Tunnel: true}, IPv4: a.IPv4.Addr(), IPv6: a.IPv6.Addr(),
 		IPv4Network: a.IPv4.Masked(), IPv6Network: a.IPv6.Masked()}
 	section.Peers = []netmap.Peer{{ID: a.Server, WireGuardKey: a.ServerKey, Addresses: a.ServerAddresses, Paths: []netmap.Path{{FirstHop: a.Server}}}}
+	if at, err := linksettings.ParseP2PDial("", server.Credential, server.Settings); server.Transport == p2p.Name && err == nil {
+		ways.Transport().HandOver(at, server.Credential)
+	}
 	defer s.keepWays(ctx, ways, l, section)()
 	if err := engine.Apply(ctx, section); err != nil {
 		return nil, err
@@ -243,6 +268,7 @@ func (s *JoinServer) firstMap(ctx context.Context, l join.Link, keys keyfile.Nod
 			m, _, err := domain.OpenMap(envelope, netmap.Trust{SpaceID: l.Space, SigningKey: l.SigningKey}, keys.Map, keys.ID)
 			return m, err
 		}
+		failed(engine.LinkUp(a.Server))
 		select {
 		case <-ctx.Done():
 			return nil, err

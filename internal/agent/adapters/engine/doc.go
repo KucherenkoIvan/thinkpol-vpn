@@ -35,7 +35,7 @@
 // has it open ([dataplane.Engine.OpenPlaces]): both ends know it by the join link's
 // secret, whose WireGuard key names and seals its notes, and the link opens with that
 // secret, so all it leads to is the place. [JoinServer] is the asking end. For the first
-// map it asks again, with the machine's own keys.
+// map and as a node it goes on by the same way ([Ways]), with the machine's own keys.
 //
 // A p2p link's socket may send to the addresses of the device's own networks too, since two in
 // one house meet there, but not to the device itself or a broadcast address

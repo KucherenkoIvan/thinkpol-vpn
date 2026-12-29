@@ -70,7 +70,7 @@ Liveness closes a link that went silent. A `reality` link whose outer TCP connec
 
 | State | thinkpol's own records | Rhythm left |
 |---|---|---|
-| Data both ways | one exchange after a new map, up to 24 s later (14 s on `udp`), drawn; else none; past D ≈ 1 s, a probe when shaping holds answers past S + R | WireGuard's 2-minute rekey (RR65, TP-237) |
+| Data both ways | one exchange after a new map, up to 24 s later (14 s on `udp`; at once on `p2p`), drawn; else none; past D ≈ 1 s, a probe when shaping holds answers past S + R | WireGuard's 2-minute rekey (RR65, TP-237) |
 | One-way stream | a probe and reply every 0.75–2.5 s, drawn; a sparse one, one per burst | one reverse record size |
 | Break under traffic | 2 probes, 1 per sibling, 1 close notice | sibling probes leave together, tying the links |
 | Idle | one exchange per 8–24 s (`reality`), 5–14 s (`udp`) | the exchange's shape |
