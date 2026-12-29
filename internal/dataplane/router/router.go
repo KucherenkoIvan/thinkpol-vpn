@@ -4,7 +4,6 @@ import (
 	"errors"
 	"io"
 	"net"
-	"net/netip"
 	"os"
 	"slices"
 	"strings"
@@ -15,6 +14,7 @@ import (
 	"golang.zx2c4.com/wireguard/tun"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/checksum"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/packet"
 )
 
 // MaxPacket bounds packets read from the TUN and egress MTUs. The overlay's
@@ -209,7 +209,7 @@ func (r *Router) read() {
 
 func (r *Router) route(buf []byte) {
 	p := buf[readOffset:]
-	src, dst, ok := addresses(p)
+	src, dst, ok := packet.Addresses(p)
 	if !ok {
 		r.c.malformed.Add(1)
 		return
@@ -263,13 +263,13 @@ func (r *Router) route(buf []byte) {
 // a peer or nowhere, and comes from the internet or the exit's resolver. It waits for room.
 func (r *Router) Answer(p []byte) {
 	c := r.table.Load()
-	src, dst, ok := addresses(p)
+	src, dst, ok := packet.Addresses(p)
 	if c.outlet == nil || !ok || len(p) > MaxPacket {
 		r.c.malformed.Add(1)
 		return
 	}
 	_, inOverlay := c.overlay.lookup(src.Unmap())
-	if inOverlay && (!c.local[src] || portAt(p, 0) != dnsPort) {
+	if of, _, _ := packet.FlowOf(p); inOverlay && (!c.local[src] || of.From.Port() != dnsPort) {
 		r.c.foreignSource.Add(1)
 		return
 	}
@@ -289,38 +289,4 @@ func (r *Router) Egresses() []EgressStatus {
 	r.mu.Unlock()
 	slices.SortFunc(out, func(a, b EgressStatus) int { return strings.Compare(a.Name, b.Name) })
 	return out
-}
-
-func addresses(p []byte) (src, dst netip.Addr, ok bool) {
-	if len(p) == 0 {
-		return src, dst, false
-	}
-	switch p[0] >> 4 {
-	case 4:
-		if len(p) >= 20 {
-			return netip.AddrFrom4([4]byte(p[12:16])), netip.AddrFrom4([4]byte(p[16:20])), true
-		}
-	case 6:
-		if len(p) >= 40 {
-			return netip.AddrFrom16([16]byte(p[8:24])), netip.AddrFrom16([16]byte(p[24:40])), true
-		}
-	}
-	return src, dst, false
-}
-
-func destination(p []byte) (netip.Addr, bool) {
-	if len(p) == 0 {
-		return netip.Addr{}, false
-	}
-	switch p[0] >> 4 {
-	case 4:
-		if len(p) >= 20 {
-			return netip.AddrFrom4([4]byte(p[16:20])), true
-		}
-	case 6:
-		if len(p) >= 40 {
-			return netip.AddrFrom16([16]byte(p[24:40])), true
-		}
-	}
-	return netip.Addr{}, false
 }

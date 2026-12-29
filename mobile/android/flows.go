@@ -4,7 +4,7 @@ import (
 	"net/netip"
 	"time"
 
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/ipstack"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/packet"
 )
 
 const (
@@ -30,7 +30,7 @@ const (
 //     the apps on the list resolve nothing. Its "Automatic" works.
 type flows struct {
 	covers func(protocol byte, from, to netip.AddrPort) bool
-	known  map[ipstack.Flow]verdict
+	known  map[packet.Flow]verdict
 }
 
 type verdict struct {
@@ -38,24 +38,24 @@ type verdict struct {
 	asked time.Time
 }
 
-func (f *flows) pass(packet []byte) bool {
-	of, flags, ok := ipstack.FlowOf(packet)
+func (f *flows) pass(p []byte) bool {
+	of, flags, ok := packet.FlowOf(p)
 	if !ok {
 		return false
 	}
-	if flags == ipstack.SYN|ipstack.ACK {
+	if flags == packet.SYN|packet.ACK {
 		return true
 	}
 	to := of.To
-	if of.Protocol == ipstack.UDP {
+	if of.Protocol == packet.UDP {
 		of.To = netip.AddrPort{} // a socket may send to hundreds
 	}
 	v, known := f.known[of]
-	if known && flags != ipstack.SYN && (of.Protocol == ipstack.TCP && v.pass || time.Since(v.asked) < askAgain) {
+	if known && flags != packet.SYN && (of.Protocol == packet.TCP && v.pass || time.Since(v.asked) < askAgain) {
 		return v.pass
 	}
 	if f.known == nil || len(f.known) >= maxFlows {
-		f.known = map[ipstack.Flow]verdict{}
+		f.known = map[packet.Flow]verdict{}
 	}
 	v = verdict{f.covers(of.Protocol, of.From, to), time.Now()}
 	f.known[of] = v

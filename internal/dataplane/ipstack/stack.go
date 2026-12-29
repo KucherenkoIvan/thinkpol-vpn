@@ -52,7 +52,7 @@ func New(mtu uint32, out func(packet []byte)) (*Stack, error) {
 		n.SetSpoofing(nic, true),
 	} {
 		if err != nil {
-			return nil, fmt.Errorf("the TCP/IP stack: %v", err)
+			return nil, fmt.Errorf("the packet.TCP/IP stack: %v", err)
 		}
 	}
 	n.SetRouteTable([]tcpip.Route{{Destination: header.IPv4EmptySubnet, NIC: nic}, {Destination: header.IPv6EmptySubnet, NIC: nic}})
@@ -73,14 +73,14 @@ func (n *Stack) WriteNotify() {
 }
 
 // Take is for a packet that has an IP header.
-func (n *Stack) Take(packet []byte) {
+func (n *Stack) Take(p []byte) {
 	proto := tcpip.NetworkProtocolNumber(ipv4.ProtocolNumber)
-	if packet[0]>>4 == 6 {
+	if p[0]>>4 == 6 {
 		proto = ipv6.ProtocolNumber
 	}
-	p := stack.NewPacketBuffer(stack.PacketBufferOptions{Payload: buffer.MakeWithData(packet)}) // a copy
-	n.ep.InjectInbound(proto, p)
-	p.DecRef()
+	b := stack.NewPacketBuffer(stack.PacketBufferOptions{Payload: buffer.MakeWithData(p)}) // a copy
+	n.ep.InjectInbound(proto, b)
+	b.DecRef()
 }
 
 func (n *Stack) Dial(ctx context.Context, network string, local netip.Addr, to netip.AddrPort) (net.Conn, error) {

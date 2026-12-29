@@ -3,6 +3,7 @@
 package outlet
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net"
@@ -34,8 +35,8 @@ func findNetwork(named string, overlay []netip.Addr) (Network, error) {
 		return n, err
 	}
 	n.On = append(n.On, on...)
-	first, ferr := egress.FindUplink()
-	up, err := first, ferr
+	first, err := egress.FindUplink()
+	up := first
 	if named != "" {
 		i, ierr := egress.FindInterface(named)
 		up, err = i.Uplink, ierr
@@ -114,21 +115,14 @@ func strict(name string) bool {
 }
 
 func bindable(name string) error {
-	c, err := net.ListenUDP("udp", nil)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = c.Close() }()
-	raw, err := c.SyscallConn()
-	if err != nil {
-		return err
-	}
-	if err := ifbind.ByName(name)("udp4", "", raw); errors.Is(err, unix.EPERM) {
+	c, err := (&net.ListenConfig{Control: ifbind.ByName(name)}).ListenPacket(context.Background(), "udp4", ":0")
+	switch {
+	case errors.Is(err, unix.EPERM):
 		return fmt.Errorf("%w: only the superuser binds to an interface here, as before Linux 5.7", egress.ErrUnsupported)
-	} else if err != nil {
+	case err != nil:
 		return fmt.Errorf("%w: %w", egress.ErrInterfaceDown, err)
 	}
-	return nil
+	return c.Close()
 }
 
 // matters is whether a message may change what findNetwork finds. Other tables than the main

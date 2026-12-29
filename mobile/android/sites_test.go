@@ -15,6 +15,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/ipstack"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/ipstack/ipstacktest"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/packet"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/packettest"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/lists"
@@ -190,7 +191,7 @@ func TestASiteOfTheSpaceBefore(t *testing.T) {
 	answered := func(site netip.Addr) {
 		t.Helper()
 		sends(site)
-		if src, _, _ := ipstack.Addresses(h.tuns[len(h.tuns)-1].gets(t)); src != site {
+		if src, _, _ := packet.Addresses(h.tuns[len(h.tuns)-1].gets(t)); src != site {
 			t.Errorf("an answer from %v, want %v", src, site)
 		}
 		<-seen
@@ -224,7 +225,7 @@ func TestASiteIsForTheVPNsApps(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if src, dst, _ := ipstack.Addresses(h.tuns[0].gets(t)); src != site || dst != own4 {
+	if src, dst, _ := packet.Addresses(h.tuns[0].gets(t)); src != site || dst != own4 {
 		t.Errorf("an answer from %v to %v", src, dst)
 	}
 	if len(seen) != 1 || len(asked) != 2 || asked[0] != at {
@@ -328,11 +329,11 @@ func TestTwoSitesByOnePort(t *testing.T) {
 	answersTo := func(p []byte, want string) {
 		t.Helper()
 		a.sites.answer(p)
-		if src, _, _ := ipstack.Addresses(p); src != netip.MustParseAddrPort(want).Addr() {
+		if src, _, _ := packet.Addresses(p); src != netip.MustParseAddrPort(want).Addr() {
 			t.Errorf("an answer from %v, want %s", src, want)
 		}
 	}
-	for _, packet := range []func(from, to string) []byte{datagram, func(from, to string) []byte { return segment(from, to, ipstack.SYN) }} {
+	for _, packet := range []func(from, to string) []byte{datagram, func(from, to string) []byte { return segment(from, to, packet.SYN) }} {
 		if !a.send(packet(from, one)) || a.send(packet(from, two)) || a.send(packet(from, real)) || !a.send(packet(from, one)) {
 			t.Error("the first has the way, and nobody else")
 		}
@@ -415,11 +416,11 @@ func TestAPortThatWentIntoTheTunnelGoesDirect(t *testing.T) {
 	}})
 	site := netip.AddrPortFrom(a.site("a.example", "192.0.2.1"), 443).String()
 	const from = "100.64.0.7:40000"
-	if !a.send(segment(from, site, ipstack.SYN)) || !a.send(segment(from, site, ipstack.ACK)) {
+	if !a.send(segment(from, site, packet.SYN)) || !a.send(segment(from, site, packet.ACK)) {
 		t.Fatal("the first connection doesn't go into the tunnel")
 	}
 	a.site("a.example", direct.String())
-	if a.send(segment(from, site, ipstack.SYN)) || a.send(segment(from, site, ipstack.ACK)) {
+	if a.send(segment(from, site, packet.SYN)) || a.send(segment(from, site, packet.ACK)) {
 		t.Error("the second one goes into the tunnel")
 	}
 }
@@ -429,8 +430,8 @@ func TestAChecksumIsNeverNone(t *testing.T) {
 	real := netip.MustParseAddr("2001:db8::1")
 	for port := range uint16(1<<16 - 1) {
 		p := datagram(netip.AddrPortFrom(own6, port+1).String(), "[2001:2::1]:443")
-		readdress(p, ipstack.UDP, real, false)
-		if p[ipstack.HeadOf(p)+6] == 0 && p[ipstack.HeadOf(p)+7] == 0 {
+		readdress(p, packet.UDP, real, false)
+		if p[packet.HeadOf(p)+6] == 0 && p[packet.HeadOf(p)+7] == 0 {
 			t.Fatalf("from port %d", port+1)
 		}
 	}
@@ -445,7 +446,7 @@ func TestWhatOfASiteIsDropped(t *testing.T) {
 	fragment[6] = 0x20
 	unknown := datagram("100.64.0.7:40000", to)
 	unknown[9] = 47
-	for what, p := range map[string][]byte{"a fragment": fragment, "GRE": unknown, "of no connection": segment("100.64.0.7:40000", to, ipstack.ACK), "forgotten": datagram("100.64.0.7:40000", "240.0.0.1:443")} {
+	for what, p := range map[string][]byte{"a fragment": fragment, "GRE": unknown, "of no connection": segment("100.64.0.7:40000", to, packet.ACK), "forgotten": datagram("100.64.0.7:40000", "240.0.0.1:443")} {
 		if a.send(p) {
 			t.Errorf("%s has left", what)
 		}

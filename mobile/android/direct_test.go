@@ -11,8 +11,8 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/ipstack"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/ipstack/ipstacktest"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/packet"
 )
 
 var own6 = ipstacktest.Own6
@@ -31,7 +31,7 @@ func newApp(t *testing.T, direct ...string) *app {
 	t.Helper()
 	a := &app{t: t, engine: make(chan []byte, 1000)}
 	a.Host = ipstacktest.NewHost(t, MTU, func(p []byte) {
-		_, dst, _ := ipstack.Addresses(p)
+		_, dst, _ := packet.Addresses(p)
 		if !dns.IsSite(dst) && a.d.Take(p) { // here, for the tests' far ends are at the loopback address
 			return
 		}
@@ -78,7 +78,7 @@ func TestTheRulesChange(t *testing.T) {
 	if _, err := c.WriteTo([]byte("who"), net.UDPAddrFromAddrPort(to)); err != nil {
 		t.Fatal(err)
 	}
-	if _, dst, _ := ipstack.Addresses(<-a.engine); dst != to.Addr() {
+	if _, dst, _ := packet.Addresses(<-a.engine); dst != to.Addr() {
 		t.Errorf("the engine got a packet to %v", dst)
 	}
 

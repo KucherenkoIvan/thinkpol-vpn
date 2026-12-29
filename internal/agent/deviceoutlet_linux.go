@@ -13,7 +13,7 @@ import (
 
 func (n *Node) deviceOutlet(users *host.Users) dataplane.Outlet {
 	o := supervisor.OutletOptions{
-		Interface: n.cfg.EgressInterface, Allowed: n.cfg.EgressAllowed, Log: n.logs.Logger,
+		OutletSettings: supervisor.OutletSettings{Interface: n.cfg.EgressInterface, Allowed: n.cfg.EgressAllowed}, Log: n.logs.Logger,
 		Pass: func(on bool) error { return users.Pass(context.Background(), supervisor.OutletUID, on, n.logs.Logger) },
 		Report: func(e *supervisor.EgressInfo) {
 			n.report.set(func(p *report) {

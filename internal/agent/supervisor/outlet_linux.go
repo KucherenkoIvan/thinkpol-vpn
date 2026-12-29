@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"net/netip"
 	"os"
 	"strings"
 	"sync"
@@ -25,11 +24,7 @@ import (
 
 // OutletOptions are of a member's machine that is an exit node.
 type OutletOptions struct {
-	// Interface, Allowed and Upstreams are config.json's egress settings; without Upstreams
-	// the exit resolves no names.
-	Interface string
-	Allowed   []netip.Prefix
-	Upstreams []netip.AddrPort
+	OutletSettings
 	// Pass lets OutletUID around the machine's own tunnel while it is called every few
 	// seconds, or no longer.
 	Pass func(on bool) error
@@ -62,7 +57,7 @@ func (o *Outlet) Update(c dataplane.OutletConfig) {
 		return
 	}
 	o.mu.Lock()
-	o.config = OutletConfig{OutletConfig: c, Version: ipc.Version, Interface: o.opts.Interface, Allowed: o.opts.Allowed, Upstreams: o.opts.Upstreams}
+	o.config = OutletConfig{c, ipc.Version, o.opts.OutletSettings}
 	if conn := o.conn.Load(); conn != nil {
 		if err := o.tell(conn); err != nil {
 			o.opts.Log.Warn("the outlet can't be told", "err", err)

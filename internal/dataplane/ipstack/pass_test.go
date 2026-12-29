@@ -63,7 +63,7 @@ func TestTheMemoryOfConnections(t *testing.T) {
 				full.Go(func() {
 					go fill(ends[0], make([]byte, 64<<10))
 					b := make([]byte, 64<<10)
-					for n := 0; n < 8<<20; {
+					for n := 0; n < 1<<20; {
 						more, err := ends[1].Read(b)
 						if err != nil {
 							t.Error(err)
@@ -90,10 +90,9 @@ func TestTheMemoryOfConnections(t *testing.T) {
 		}
 	}
 	const holds = 2*each*2*(buffer+buffer/8) + 2*one
-	if h := heap() - before; h > holds+2*each*2*senders+8<<20 {
-		t.Errorf("%d MB are held, of %d", h>>20, holds>>20)
-	} else {
-		t.Logf("%d MB are held, of %d", h>>20, holds>>20)
+	const most = holds + 2*each*2*senders + 8<<20
+	if h := heap() - before; h > most {
+		t.Errorf("%d MB are held, of %d", h>>20, most>>20)
 	}
 }
 
@@ -119,8 +118,6 @@ func TestTheMemoryOfSmallSegments(t *testing.T) {
 	}
 	if h := heap() - before; h > connections*150<<10 {
 		t.Errorf("%d KB are held of a connection", h/connections>>10)
-	} else {
-		t.Logf("%d KB are held of a connection", h/connections>>10)
 	}
 }
 

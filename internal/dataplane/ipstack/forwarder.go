@@ -16,6 +16,8 @@ import (
 	"gvisor.dev/gvisor/pkg/tcpip/adapters/gonet"
 	"gvisor.dev/gvisor/pkg/tcpip/transport/tcp"
 	"gvisor.dev/gvisor/pkg/waiter"
+
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/packet"
 )
 
 // Options are a [Forwarder]'s. Goes, Target and Owner are asked while the forwarder is locked.
@@ -88,10 +90,9 @@ func NewForwarder(o Options) (*Forwarder, error) {
 	receive := tcpip.TCPReceiveBufferSizeRangeOption{Min: 4 << 10, Default: o.Buffer, Max: largest}
 	grows := tcpip.TCPModerateReceiveBufferOption(true) // the window's scale is for the largest then
 	wait := tcpip.TCPTimeWaitTimeoutOption(time.Second) // no segment is late on the way to a sender
-	_ = s.SetTransportProtocolOption(tcp.ProtocolNumber, &send)
-	_ = s.SetTransportProtocolOption(tcp.ProtocolNumber, &receive)
-	_ = s.SetTransportProtocolOption(tcp.ProtocolNumber, &grows)
-	_ = s.SetTransportProtocolOption(tcp.ProtocolNumber, &wait)
+	for _, option := range []tcpip.SettableTransportProtocolOption{&send, &receive, &grows, &wait} {
+		_ = s.SetTransportProtocolOption(tcp.ProtocolNumber, option)
+	}
 	s.SetTransportProtocolHandler(tcp.ProtocolNumber, tcp.NewForwarder(s.Stack, o.Buffer, 2*o.Connections.All, f.connect).HandlePacket)
 	return f, nil
 }
@@ -154,32 +155,34 @@ func (f *Forwarder) Close() {
 
 // Take is false for what goes nowhere from here: what may not, and what is neither TCP, UDP nor
 // a ping, fragments included.
-func (f *Forwarder) Take(packet []byte) bool {
-	of, _, ok := FlowOf(packet)
+func (f *Forwarder) Take(p []byte) bool {
+	of, _, ok := packet.FlowOf(p)
 	if !ok {
-		of, ok = PingOf(packet, false)
+		of, ok = packet.PingOf(p, false)
 	}
 	if !ok {
 		return false
 	}
-	if of.Protocol != TCP {
-		return f.send(of, packet)
+	if of.Protocol != packet.TCP {
+		return f.send(of, p)
 	}
 	f.mu.Lock()
 	t, _ := f.targetOf(of.To.Addr())
 	goes := f.goes(t)
 	f.mu.Unlock()
 	if goes {
-		f.Stack.Take(packet)
+		f.Stack.Take(p)
 	}
 	return goes
 }
 
-// Refuse resets a TCP connection, unless it may go and opens so, and drops the rest.
-func (f *Forwarder) Refuse(packet []byte) {
-	if of, _, ok := FlowOf(packet); ok && of.Protocol == TCP {
-		f.Stack.Take(packet)
+// Refuse resets a TCP connection, unless it may go and opens so, and is false for the rest.
+func (f *Forwarder) Refuse(p []byte) bool {
+	of, _, ok := packet.FlowOf(p)
+	if ok = ok && of.Protocol == packet.TCP; ok {
+		f.Stack.Take(p)
 	}
+	return ok
 }
 
 // Len is how many connections and sockets there are.

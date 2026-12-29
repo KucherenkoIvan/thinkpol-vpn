@@ -12,6 +12,8 @@ import (
 
 	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/tcpip/header"
+
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/packet"
 )
 
 const (
@@ -39,7 +41,7 @@ type socket struct {
 
 // send is false for what may not go. What doesn't leave at once is dropped, as a full network
 // does.
-func (f *Forwarder) send(of Flow, packet []byte) bool {
+func (f *Forwarder) send(of packet.Flow, p []byte) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	at := port{protocol: of.Protocol, AddrPort: of.From}
@@ -70,7 +72,7 @@ func (f *Forwarder) send(of Flow, packet []byte) bool {
 	}
 	s.used = time.Now()
 	_ = s.raw.Write(func(fd uintptr) bool {
-		_ = unix.Sendto(int(fd), payloadOf(of.Protocol, packet), 0, sockaddr(netip.AddrPortFrom(to.At, of.To.Port())))
+		_ = unix.Sendto(int(fd), payloadOf(of.Protocol, p), 0, sockaddr(netip.AddrPortFrom(to.At, of.To.Port())))
 		return true
 	})
 	return true
@@ -138,7 +140,7 @@ func (f *Forwarder) answers(at port, s *socket) {
 			failed = err
 			return true
 		}
-		of := Flow{at.protocol, at.AddrPort, fromSockaddr(from)}
+		of := packet.Flow{Protocol: at.protocol, From: at.AddrPort, To: fromSockaddr(from)}
 		t := Target{At: of.To.Addr()}
 		if at.stands.IsValid() && t.At == s.At {
 			t, of.To = s.Target, netip.AddrPortFrom(at.stands, of.To.Port())
@@ -169,25 +171,21 @@ func (f *Forwarder) answers(at port, s *socket) {
 
 // openSocket makes one for pings too, where the system lets everybody have them.
 func (f *Forwarder) openSocket(protocol byte, to netip.Addr) (*socket, error) {
-	family := unix.AF_INET6
+	network, family := "udp6", unix.AF_INET6
 	if to.Is4() {
-		family = unix.AF_INET
+		network, family = "udp4", unix.AF_INET
 	}
 	fd, err := unix.Socket(family, unix.SOCK_DGRAM, int(protocol))
 	if err != nil {
 		return nil, err
 	}
 	unix.CloseOnExec(fd)
-	if err := unix.SetNonblock(fd, true); err != nil {
-		_ = unix.Close(fd)
-		return nil, err
-	}
+	err = unix.SetNonblock(fd, true)
 	s := &socket{File: os.NewFile(uintptr(fd), "")}
-	if s.raw, err = s.SyscallConn(); err == nil && f.Control != nil {
-		network := "udp6"
-		if to.Is4() {
-			network = "udp4"
-		}
+	if err == nil {
+		s.raw, err = s.SyscallConn()
+	}
+	if err == nil && f.Control != nil {
 		err = f.Control(network, netip.AddrPortFrom(to, 0).String(), s.raw)
 	}
 	if err != nil {

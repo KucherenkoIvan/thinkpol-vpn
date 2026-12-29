@@ -109,8 +109,7 @@ func pass(up, down lane, reset func()) {
 			if errors.Is(err, io.EOF) {
 				oneClosed.Store(true)
 				_ = l.to.SetReadDeadline(time.Now().Add(oneSided)) // it may be reading by now
-				err = l.to.CloseWrite()
-				if err == nil {
+				if err = l.to.CloseWrite(); err == nil {
 					return
 				}
 			}
@@ -128,11 +127,8 @@ func pass(up, down lane, reset func()) {
 
 // ended is whether the sender has acknowledged all, or is gone: until then its data is held.
 func ended(ep *tcp.Endpoint) bool {
-	switch tcp.EndpointState(ep.State()) {
-	case tcp.StateFinWait1, tcp.StateClosing, tcp.StateLastAck:
-		return false
-	}
-	return true
+	is := tcp.EndpointState(ep.State())
+	return is != tcp.StateFinWait1 && is != tcp.StateClosing && is != tcp.StateLastAck
 }
 
 // waitForSmall returns what to call after each write to ep.
