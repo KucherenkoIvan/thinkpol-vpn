@@ -79,7 +79,7 @@ func CompileNames(entries []Entry, o Options) *Names {
 	return n
 }
 
-// Rules are the rules by name that can decide one, in their order. The default rule isn't one.
+// Rules are the rules by name before the default one, in their order.
 func (n *Names) Rules() []netmap.Rule { return n.rules }
 
 // Lookup takes the name lowercase and without the trailing dot. byName is false where

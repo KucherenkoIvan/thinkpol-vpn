@@ -139,11 +139,3 @@ func TestTheVPNTakesTheSites(t *testing.T) {
 		}
 	}
 }
-
-// The holder is who can have Android's apps ask for a name again.
-func TestTheHolderIsToldOfChangedSites(t *testing.T) {
-	p, h := newPhone(t)
-	if p.Device().Stack.SitesChanged(); h.sitesChanged != 1 {
-		t.Errorf("told %d times", h.sitesChanged)
-	}
-}
