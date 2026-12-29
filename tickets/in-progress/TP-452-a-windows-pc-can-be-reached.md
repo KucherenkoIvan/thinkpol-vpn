@@ -9,8 +9,8 @@ size: M
 depends_on: []
 refs: [docs/design/windows.md#inbound-the-windows-firewall]
 needs_human: windows
-owner: ""
-branch: ""
+owner: "agent-tp-452"
+branch: "tp-452-windows-lets-devices-in"
 ---
 
 ## Goal
@@ -32,3 +32,4 @@ On a stock Windows 11 with its firewall on: a device joins at the PC and has its
 
 ## Log
 - 2026-12-29 created in backlog, from the first test with another person: two Windows PCs in two homes, a space without a server
+- 2026-12-29 backlog → in-progress — owner: agent-tp-452, branch: tp-452-windows-lets-devices-in
