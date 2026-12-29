@@ -159,7 +159,8 @@ func TestJoiningAtAHomeComputerTakesSeconds(t *testing.T) {
 }
 
 // TestJoiningWaitsForTheMap: something on the home computer keeps the map's port shut. The
-// machine says so, and goes on by itself once it is open. It asked for the tunnel and the kill
+// machine says so, over a restart of either side too, and goes on by itself once it is open.
+// It asked for the tunnel and the kill
 // switch, and is approved without.
 func TestJoiningWaitsForTheMap(t *testing.T) {
 	t.Parallel()
@@ -172,23 +173,34 @@ func TestJoiningWaitsForTheMap(t *testing.T) {
 	home.MustExec(t, "sh", "-ec", fmt.Sprintf(`nft add table inet shut
 		nft add chain inet shut in '{ type filter hook input priority 0; }'
 		nft add rule inet shut in tcp dport %d drop`, blobs.Port))
-	startUp(t, home)
+	serving := startUp(t, home)
 	waitStatus(t, home, tunnelRunning)
-	startUp(t, machine)
+	service := startUp(t, machine)
 	waitStatus(t, machine, problem("no_space"))
 
 	window := machine.Start(t, "thinkpol", "join", space.newLink(t, "ann", deviceC))
 	code := shownCode(t, window)
 	space.asks(t, code)
 	space.mustTpolAdmin(t, append([]string{"link", "approve", "ann", "-tunnel=false"}, strings.Fields(code)...)...)
-	approved := time.Now()
-	lab.Eventually(t, time.Minute, func() error {
-		if !strings.Contains(window.Output(), "map doesn't come") {
-			return fmt.Errorf("the window says %q", window.Output())
-		}
-		return nil
-	})
-	t.Logf("said after %v", time.Since(approved).Round(time.Second))
+	saysNoMap := func() {
+		t.Helper()
+		since := time.Now()
+		lab.Eventually(t, 2*time.Minute, func() error {
+			if !strings.Contains(window.Output(), "map doesn't come") {
+				return fmt.Errorf("the window says %q", window.Output())
+			}
+			return nil
+		})
+		t.Logf("said after %v", time.Since(since).Round(time.Second))
+	}
+	saysNoMap()
+	_ = serving.Stop()
+	startUp(t, home)
+	_ = service.Stop()
+	startUp(t, machine)
+	waitStatus(t, machine, problem("joining"))
+	window = machine.Start(t, "thinkpol", "join")
+	saysNoMap()
 	home.MustExec(t, "nft", "delete", "table", "inet", "shut")
 	ends(t, window, true, "Joined.")
 	if st := waitStatus(t, machine, tunnelRunning); st.Mode != "lan" {

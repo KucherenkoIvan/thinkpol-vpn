@@ -31,6 +31,9 @@ Somebody opens a join link to a home computer, reads six digits, is approved and
 
 ## Won't handle
 - Two networks that no way opens between. The app says so after a while and goes on trying.
+- "Stop joining" while the home computer can't be reached, or after the approval: its request, or the device, stays there until the admin declines or removes it.
+- After a restart between approval and map the two ends meet anew, some seconds slower.
+- A space's servers over `udp` and `reality` keep their rhythm: a new map takes as long there as before.
 
 ## Done when
 In the lab, joining at a home computer behind a router, with delay and loss: the three times above, before and after. With the map's port blocked the app says that the map doesn't come, and it goes on by itself once the port is open. A device approved without the tunnel starts in LAN mode.
@@ -38,11 +41,11 @@ In the lab, joining at a home computer behind a router, with delay and loss: the
 ## Notes
 Measured by `TestJoiningAtAHomeComputerTakesSeconds`: a home computer behind a router without port mapping, 40 ms away, with the lab's loss.
 
-| | Aim | Before |
-|---|---|---|
-| Opened link to digits | 10 s | 19.9 s |
-| Approval to connected | 5 s | 58.4 s |
-| Published to applied | 5 s | 11.8 s |
+| | Aim | Before | After |
+|---|---|---|---|
+| Opened link to digits | 10 s | 19.9 s | 4.8 s |
+| Approval to connected | 5 s | 58.4 s | 3.3 s |
+| Published to applied | 5 s | 11.8 s | 2.6 s |
 
 Where it went, before:
 

@@ -90,6 +90,7 @@ A new business word enters this page in the commit that brings it into the code.
 | **Join link** | the text of an invite, `thinkpol://join/…` | link |
 | **Join request** | what a machine sends to join, with the switches *tunnel* and *lan*, named as the modes | request |
 | **Join code** | the six digits both sides compare | code |
+| **Withdrawn** | a join request that its machine took back, as its member gave up | cancelled |
 | **Declined** | what the admin said to a join request | rejected |
 | **Rejected** | parts of a map a node doesn't run, because its own `config.json` doesn't allow them or it can't use them | left out, declined |
 | **Removed** | the newest map has no section for this node | left |
