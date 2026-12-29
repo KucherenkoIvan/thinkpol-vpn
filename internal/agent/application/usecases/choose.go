@@ -85,8 +85,8 @@ func (c *DeviceCommands) SetAllowLocalNetwork(ctx context.Context, on bool) erro
 	return c.choose(ctx, func() (domain.Choices, error) { return domain.Choices{AllowLocalNetwork: &on}, nil }, nil, "allow_local_network", on)
 }
 
-// SetConnectOnBoot takes effect at the next boot: a start later in the same boot, and the
-// running node, are left as they are. So it takes no turn.
+// SetConnectOnBoot takes effect at the next boot, or the start after a quit: any other start
+// in the same boot, and the running node, are left as they are. So it takes no turn.
 func (c *DeviceCommands) SetConnectOnBoot(on bool) error {
 	if err := c.Member.Asked(); err != nil {
 		return err

@@ -40,6 +40,18 @@ func TestTheConnectRecordKeepsTheLastRequestOfItsBoot(t *testing.T) {
 		t.Fatalf("the record: %v %v", fi, err)
 	}
 
+	for range 2 {
+		if err := rec.Forget(); err != nil {
+			t.Fatal(err)
+		}
+		if c, ok, err := rec.Load(); err != nil || ok || c {
+			t.Fatalf("forgotten: %v %v %v", c, ok, err)
+		}
+	}
+	if err := rec.Save(true); err != nil {
+		t.Fatal(err)
+	}
+
 	// Another boot reads none; its first request replaces the record.
 	next := ConnectRecord{Dir: dir, Boot: bootOf("boot-2")}
 	if c, ok, err := next.Load(); err != nil || ok || c {

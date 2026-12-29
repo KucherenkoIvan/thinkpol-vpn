@@ -61,6 +61,16 @@ func (r ConnectRecord) Save(connect bool) error {
 	return trusteddir.WriteRecord(d, ConnectRecordFile, connectRecordHeader, boot, connectRecordBody(connect))
 }
 
+// Forget leaves none; its caller is the service as it ends.
+func (r ConnectRecord) Forget() error {
+	d, err := trusteddir.Open(r.Dir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = d.Close() }()
+	return trusteddir.Remove(d, ConnectRecordFile)
+}
+
 const connectRecordHeader = "# thinkpol agent: the device's connect choice for this boot: its first start's, then each local API request"
 
 var (

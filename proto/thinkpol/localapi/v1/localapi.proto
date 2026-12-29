@@ -69,8 +69,8 @@ service LocalService {
   rpc SetSplitTunnel(SetSplitTunnelRequest) returns (SetSplitTunnelResponse);
   // SetConnectOnBoot sets whether the service connects the device at a
   // boot's first start, stored in the device's preferences, which only
-  // the service writes; it takes effect at the next boot (GetStatus shows
-  // it). FAILED_PRECONDITION "closed_off" on a node that runs closed off.
+  // the service writes; it takes effect at the next boot, or the next start
+  // after a Quit (GetStatus shows it). FAILED_PRECONDITION "closed_off" on a node that runs closed off.
   rpc SetConnectOnBoot(SetConnectOnBootRequest) returns (SetConnectOnBootResponse);
   // SetKillSwitch turns the device's kill switch on or off, stored in the
   // device's preferences, in effect at once: while it is on and the
@@ -124,8 +124,8 @@ service LocalService {
   // Quit turns the kill switch off, takes the data plane down and ends the
   // service, which then stays down until someone starts it or the machine
   // restarts. It returns once traffic goes direct, just before the end; when
-  // it fails the service runs on. Started again in the same boot, the service
-  // doesn't connect. FAILED_PRECONDITION "closed_off" on a node that runs closed off,
+  // it fails the service runs on. Started again, the service connects if
+  // connect-on-boot is on, as at a boot's first start. FAILED_PRECONDITION "closed_off" on a node that runs closed off,
   // "kill_switch_not_enforced" with the kill switch still in place and the
   // connection as it was, "host_not_restored" (its detail "left") with
   // the device disconnected.
@@ -891,7 +891,7 @@ message Status {
   // refuses.
   uint64 maps_refused = 15;
   // A device's connect-on-boot: whether the service connects it at a
-  // boot's first start.
+  // boot's first start and the one after a Quit.
   bool connect_on_boot = 16;
   // The previous run under a device's service crashed or exited with an
   // error: it left a trace on its stderr, which Diagnose's last_run has.

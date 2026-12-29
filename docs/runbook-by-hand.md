@@ -145,7 +145,7 @@ agent runs: it says part by part what is left, and a device's service
 then starts disconnected for the rest of the boot. On a device, whether
 the service connects at boot is the member's choice: `thinkpol
 connect-on-boot on|off`, run by a member of the `thinkpol` group without
-root, from the next boot (off by default). Both refuse
+root, from the next boot or start after a quit (off by default). Both refuse
 while an agent you started by hand holds the host lock: stop it first. Package `agent/service` has the unit and why it is so.
 
 When systemd captures the agent's stderr, journald stores it on disk. The admin

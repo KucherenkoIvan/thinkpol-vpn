@@ -241,8 +241,8 @@ func TestConnectOnBootIsTheDevicesToggle(t *testing.T) {
 }
 
 func TestTheHostConnectRecordIsNextToTheHostLock(t *testing.T) {
-	r, ok := HostConnectRecord().(folder.ConnectRecord)
-	if !ok || r.Dir != filepath.Dir(hostLockPath) || r.Boot == nil {
-		t.Fatalf("got %+v", HostConnectRecord())
+	r := HostConnectRecord()
+	if r.Dir != filepath.Dir(hostLockPath) || r.Boot == nil {
+		t.Fatalf("got %+v", r)
 	}
 }
