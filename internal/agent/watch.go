@@ -25,6 +25,7 @@ type mapWatcher struct {
 	log      *slog.Logger
 	keys     NodeKeys
 
+	saved  chan struct{} // signalled once take has written the file
 	fileMu sync.Mutex
 	file   mapFile
 	// newest is what save checks against: the map the node started with, or a
@@ -57,6 +58,10 @@ func (w *mapWatcher) take(envelope []byte) (*netmap.Map, error) {
 	}
 	if err := w.file.Write(envelope); err != nil {
 		return nil, err
+	}
+	select {
+	case w.saved <- struct{}{}:
+	default:
 	}
 	w.log.Info("saved a newer map", "version", m.Header().Version, "map", w.file.Path())
 	return m, nil
@@ -100,6 +105,7 @@ func (w *mapWatcher) run(ctx context.Context, out chan []byte) error {
 		case <-ctx.Done():
 			return nil
 		case <-tick.C:
+		case <-w.saved:
 		case <-w.reload:
 			forced = true
 			w.log.Info("reload requested", "map", w.file.Path())

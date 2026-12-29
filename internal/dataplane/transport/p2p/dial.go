@@ -107,7 +107,12 @@ func (t *Transport) ways(peer netip.Addr, n Network) []way {
 		t.failures.tunnel(peer, n, true)
 		return out
 	}
-	left := func() time.Duration { return noTunnelFor - t.failures.tunnel(peer, n, false) }
+	left := func() time.Duration {
+		if !t.o.TunnelMayCome(peer) {
+			return 0
+		}
+		return noTunnelFor - t.failures.tunnel(peer, n, false)
+	}
 	if left() > nearly {
 		return out
 	}
@@ -171,6 +176,15 @@ func (t *Transport) again(ctx context.Context, peer netip.Addr, cfg transport.Di
 		return nil, err
 	}
 	return t.find(ctx, d, peer, []netip.AddrPort{r.Far}, cfg)
+}
+
+// HandOver has the last way to peer go on under secret, which the far end knows as that of
+// this machine's link: it asked there as nobody yet, and was let in since.
+func (t *Transport) HandOver(peer netip.Addr, secret []byte) {
+	if r, ok := t.memory.dialed(peer); ok {
+		r.Secret = secret
+		t.memory.setDialed(peer, r)
+	}
 }
 
 func (t *Transport) startDialing(ctx context.Context, secret []byte, port uint16) (*dialing, error) {
@@ -282,7 +296,7 @@ func (d *dialing) read() {
 }
 
 const (
-	firstWait = time.Minute
+	firstWait = 10 * time.Second // the note may only have got lost
 	maxWait   = 30 * time.Minute
 	// maxUnansweredWait is short, since the far end may be ready any moment, but keeps
 	// clear of its maxRequests and spares this end's router.

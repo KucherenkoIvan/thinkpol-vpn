@@ -57,6 +57,8 @@ type asking struct {
 	requests []time.Time // of the last requestsPer
 	next     *inbound    // the last request's, until it has a link
 	last     *inbound    // has a link or awaits it again, until next has one
+	// was is a place's last way, for the node that its machine becomes.
+	was remembered
 }
 
 func (a *asking) open() []*inbound {
@@ -145,7 +147,37 @@ func (l *listener) watchPeers(changed <-chan struct{}) {
 		for _, in := range gone {
 			_ = in.udp.Close()
 		}
+		for _, pl := range links {
+			l.handOver(pl.Peer)
+		}
 	}
+}
+
+// handOver has the last way of from's place, if there is one, go on as the node's, once
+// the link there is closed and the node is in the table: from the same port, but by the
+// node's own secret. Who else has the join link doesn't know that one. It takes the place of
+// an earlier one that has no link: the machine asked again since.
+func (l *listener) handOver(from transport.Identity) {
+	place := from
+	place.Place = true
+	l.mu.Lock()
+	pl, ok := l.linkOf(from)
+	a := l.of[place]
+	if from.Place || !ok || a == nil || a.was.Port == 0 {
+		l.mu.Unlock()
+		return
+	}
+	r := a.was
+	a.was, r.Secret = remembered{}, pl.Verifier
+	var unused *inbound
+	if n := l.of[from]; n != nil && n.last != nil && !n.last.linked {
+		unused, n.last = n.last, nil
+	}
+	l.mu.Unlock()
+	if unused != nil {
+		_ = unused.udp.Close()
+	}
+	go l.resume(from, r)
 }
 
 // linkOf needs l.mu held.
@@ -301,7 +333,9 @@ func (l *listener) serve(in *inbound, from transport.Identity, link udpLink) {
 		in.linked = true
 		_, ok := l.linkOf(from)
 		var old *inbound
-		if a := l.of[from]; a.next == in {
+		a := l.of[from]
+		a.was = remembered{} // the way of an earlier link
+		if a.next == in {
 			old, a.last, a.next = a.last, in, nil
 		}
 		l.mu.Unlock()
@@ -318,7 +352,16 @@ func (l *listener) serve(in *inbound, from transport.Identity, link udpLink) {
 		case <-in.s.ctx.Done():
 			return
 		}
-		if l.t.memory.store == nil || from.Place {
+		if from.Place {
+			_ = in.udp.Close()
+			l.mu.Lock()
+			l.of[from].was = in.remember(addrPort(link.RemoteAddr()), time.Now())
+			l.mu.Unlock()
+			from.Place = false
+			l.handOver(from)
+			return
+		}
+		if l.t.memory.store == nil {
 			_ = in.udp.Close()
 			return
 		}

@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/blobs"
 	"github.com/KucherenkoIvan/thinkpol-vpn/lab"
 )
 
@@ -107,5 +108,102 @@ func TestAMachineJoinsAtAHomeComputer(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestJoiningAtAHomeComputerTakesSeconds: device-c is behind a home router that opens no
+// port, 40 ms away with the lab's loss. The times are from the link opened to the digits, from
+// the approval to a device that is connected, and from a map's publishing to its use there.
+func TestJoiningAtAHomeComputerTakesSeconds(t *testing.T) {
+	t.Parallel()
+	l, _ := closedHomes(t, "p2phome.yaml")
+	home, machine := l.Node(deviceC), l.Node(lab.DeviceB)
+	site := l.Node(lab.Internet).IPv4(lab.NetServers).String()
+	space := &m0Space{builder: home, spec: "/tmp/m0/spec.yaml"}
+	space.install(t, home, home.Name, space.buildHomes(t, site, homesSpec))
+	configure(t, home, `{"mode": "lan", "ingress": {}}`)
+	const realPoll = "THINKPOL_LAB_MAP_POLL=5s" // as it is outside the lab
+	startUpEnv(t, home, realPoll)
+	waitStatus(t, home, tunnelRunning)
+	startUpEnv(t, machine, realPoll)
+	waitStatus(t, machine, problem("no_space"))
+
+	link := space.newLink(t, "ann", deviceC)
+	took := func(what string, since time.Time, aim time.Duration) {
+		d := time.Since(since)
+		t.Logf("%s: %v", what, d.Round(100*time.Millisecond))
+		if d > aim {
+			t.Errorf("%s took %v, longer than %v", what, d, aim)
+		}
+	}
+	opened := time.Now()
+	window := machine.Start(t, "thinkpol", "join", link, "-tunnel=false")
+	code := shownCode(t, window)
+	took("the digits", opened, 10*time.Second)
+	space.asks(t, code)
+
+	approved := time.Now()
+	space.mustTpolAdmin(t, append([]string{"link", "approve", "ann"}, strings.Fields(code)...)...)
+	ends(t, window, true, "Joined.")
+	reaches(t, machine, netip.MustParseAddr("100.64.0.1"), homesMeet)
+	took("connected", approved, 5*time.Second)
+
+	next, version := space.build(t)
+	home.WriteFile(t, "/tmp/next.bin", next)
+	published := time.Now()
+	if err := startRole(t, home, "hand-in", "/tmp/next.bin").Err(); err != nil {
+		t.Fatal(err)
+	}
+	waitStatusFor(t, machine, time.Minute, nil, mapApplied(version))
+	took("the new map", published, 5*time.Second)
+}
+
+// TestJoiningWaitsForTheMap: something on the home computer keeps the map's port shut. The
+// machine says so, over a restart of either side too, and goes on by itself once it is open.
+// It asked for the tunnel and the kill
+// switch, and is approved without.
+func TestJoiningWaitsForTheMap(t *testing.T) {
+	t.Parallel()
+	l, _ := closedHomes(t, "p2phome.yaml")
+	home, machine := l.Node(deviceC), l.Node(lab.DeviceB)
+	site := l.Node(lab.Internet).IPv4(lab.NetServers).String()
+	space := &m0Space{builder: home, spec: "/tmp/m0/spec.yaml"}
+	space.install(t, home, home.Name, space.buildHomes(t, site, homesSpec))
+	configure(t, home, `{"mode": "lan", "ingress": {}}`)
+	home.MustExec(t, "sh", "-ec", fmt.Sprintf(`nft add table inet shut
+		nft add chain inet shut in '{ type filter hook input priority 0; }'
+		nft add rule inet shut in tcp dport %d drop`, blobs.Port))
+	serving := startUp(t, home)
+	waitStatus(t, home, tunnelRunning)
+	service := startUp(t, machine)
+	waitStatus(t, machine, problem("no_space"))
+
+	window := machine.Start(t, "thinkpol", "join", space.newLink(t, "ann", deviceC))
+	code := shownCode(t, window)
+	space.asks(t, code)
+	space.mustTpolAdmin(t, append([]string{"link", "approve", "ann", "-tunnel=false"}, strings.Fields(code)...)...)
+	saysNoMap := func() {
+		t.Helper()
+		since := time.Now()
+		lab.Eventually(t, 2*time.Minute, func() error {
+			if !strings.Contains(window.Output(), "map doesn't come") {
+				return fmt.Errorf("the window says %q", window.Output())
+			}
+			return nil
+		})
+		t.Logf("said after %v", time.Since(since).Round(time.Second))
+	}
+	saysNoMap()
+	_ = serving.Stop()
+	startUp(t, home)
+	_ = service.Stop()
+	startUp(t, machine)
+	waitStatus(t, machine, problem("joining"))
+	window = machine.Start(t, "thinkpol", "join")
+	saysNoMap()
+	home.MustExec(t, "nft", "delete", "table", "inet", "shut")
+	ends(t, window, true, "Joined.")
+	if st := waitStatus(t, machine, tunnelRunning); st.Mode != "lan" {
+		t.Errorf("mode %q, approved without the tunnel", st.Mode)
 	}
 }

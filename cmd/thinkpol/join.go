@@ -6,8 +6,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"sync"
-	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/localapi"
 	localapiv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/localapi/v1"
@@ -19,7 +17,7 @@ func init() {
 		args: "[-socket path] [-name name] [-lan=false] [-tunnel=false] [-kill-switch=false] <join link> | [-socket path] [-cancel]",
 		summary: "ask to join a space by a join link, and show the join code to compare with whoever sent it; " +
 			"the service goes on when this command is closed, and `thinkpol join` alone shows how it goes. " +
-			"The same join link with other flags changes nothing: -cancel, and ask for a new one",
+			"The same join link with other flags changes nothing: -cancel first",
 		run: runJoin,
 	})
 }
@@ -30,7 +28,7 @@ func runJoin(ctx context.Context, e env, args []string) error {
 	lan := cmd.Bool("lan", true, "reach the space's nodes and be reached by them")
 	tunnel := cmd.Bool("tunnel", true, "send the internet traffic through the space")
 	killSwitch := cmd.Bool("kill-switch", true, "with -tunnel: nothing leaves around the tunnel while it is down")
-	stop := cmd.Bool("cancel", false, "stop joining and forget the join link")
+	stop := cmd.Bool("cancel", false, "stop joining")
 	var link string
 	c, err := cmd.dial(e, args, func(fs *flag.FlagSet) bool {
 		if fs.NArg() == 0 {
@@ -51,7 +49,7 @@ func runJoin(ctx context.Context, e env, args []string) error {
 		if err := c.StopJoin(ctx); err != nil {
 			return printOutcome(ctx, e, c, nil, err)
 		}
-		_, err := fmt.Fprintln(e.stdout, "Not joining any more. To join later, ask for a new join link.")
+		_, err := fmt.Fprintln(e.stdout, "Not joining any more. If this computer had reached the space, the join link works on no other.")
 		return err
 	case link != "":
 		if _, err := c.Join(ctx, &localapiv1.JoinRequest{Link: link, Name: *name, Lan: *lan, Tunnel: *tunnel, KillSwitch: *killSwitch}); err != nil {
@@ -61,17 +59,11 @@ func runJoin(ctx context.Context, e env, args []string) error {
 	return watchJoin(ctx, e.stdout, c)
 }
 
-// slowConnect is when a person starts to wonder.
-const slowConnect = 20 * time.Second
-
 var errNotJoined = errors.New("this computer didn't join")
 
 func watchJoin(ctx context.Context, w io.Writer, c *localapi.Client) error {
-	var mu sync.Mutex // the timer talks too
 	said := ""
 	say := func(text string) {
-		mu.Lock()
-		defer mu.Unlock()
 		if text != said {
 			said = text
 			_, _ = fmt.Fprintln(w, text)
@@ -79,14 +71,9 @@ func watchJoin(ctx context.Context, w io.Writer, c *localapi.Client) error {
 	}
 	var state localapiv1.JoinState
 	unfinished := func() bool { return state < localapiv1.JoinState_JOIN_STATE_JOINED }
-	slow := time.AfterFunc(slowConnect, func() { say("Can't reach the server yet, still trying.") })
-	defer slow.Stop()
 	watch := func() error {
 		return c.WatchJoin(ctx, func(p *localapiv1.JoinProgress) error {
 			state = p.GetState()
-			if state != localapiv1.JoinState_JOIN_STATE_CONNECTING {
-				slow.Stop()
-			}
 			say(joinText(p))
 			return nil
 		})
@@ -117,6 +104,16 @@ func watchJoin(ctx context.Context, w io.Writer, c *localapi.Client) error {
 }
 
 func joinText(p *localapiv1.JoinProgress) string {
+	switch p.GetFailure() {
+	case localapiv1.JoinFailure_JOIN_FAILURE_UNREACHABLE:
+		text := "Can't reach the space yet, still trying."
+		if code := p.GetJoinCode(); code != "" {
+			text += " Your join code: " + code
+		}
+		return text
+	case localapiv1.JoinFailure_JOIN_FAILURE_NO_MAP:
+		return "Approved, but the space's map doesn't come. Still trying."
+	}
 	switch p.GetState() {
 	case localapiv1.JoinState_JOIN_STATE_CONNECTING:
 		return "Connecting."

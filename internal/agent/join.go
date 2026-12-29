@@ -95,7 +95,7 @@ func PrepareNewcomer(cfg Config, logs Logs, plat Platform, version string) (*New
 	network := host.NewNetwork(host.NetworkOptions{Namespace: plat.Namespace, Device: &n.plat.Device, Log: logs.Logger,
 		Followed: func() { _ = n.FollowKillSwitch() }}) // how it went is logged, and in the status
 	n.server = joinServer(cfg, logs.Logger, &n.plat, version, network, func() bool { return settings.KillSwitchInNoSpace().AllowsRouter() })
-	n.JoinCommands = &usecases.JoinCommands{Spaces: n.Spaces, Joins: joinFiles{cfg.folder(), &n.common}, Server: n.server, Log: logs.Logger,
+	n.JoinCommands = &usecases.JoinCommands{Spaces: n.Spaces, Joins: joinFiles{cfg.folder(), &n.common, n.server.Ways}, Server: n.server, Log: logs.Logger,
 		KillSwitch: host.NewKillSwitch(&n.plat.Device, network, logs.Logger), Settings: settings, Subnets: plat.Subnets, Report: &n.report}
 	n.Spaces.Restart = n.Restart
 	n.report.joining = func() bool {
@@ -166,6 +166,8 @@ func (f spaceFiles) LeaveOther(id netmap.SpaceID) error {
 type joinFiles struct {
 	folder.Folder
 	of *common
+	// ways are the joining's, which the node goes on with; a node has none.
+	ways *engine.Ways
 }
 
 func (f joinFiles) Transports() []string {
@@ -175,11 +177,21 @@ func (f joinFiles) Transports() []string {
 	return append([]string{}, f.of.cfg.Allowed.Transports...) // a config.json that is there stays as its owner wrote it
 }
 
+func (f joinFiles) Stopped() *domain.JoinRecord {
+	r, _ := f.StoppedJoin() // one that doesn't read is as good as none
+	return r
+}
+
 func (f joinFiles) Save(j *domain.Joining) error { return f.SaveJoinRecord(j.Record()) }
 
 func (f joinFiles) MakeNode(j *domain.Joining, node netmap.NodeID, m *netmap.Map) error {
 	cfg, log, r := f.of.cfg, f.of.logs, j.Record()
-	if err := writeJoinedConfig(cfg.ConfigPath, r.Tunnel); err != nil && !errors.Is(err, fs.ErrExist) {
+	section, err := domain.OpenSection(m, r.Map, node)
+	if err != nil {
+		return err
+	}
+	tunnel := section.Node.Tunnel
+	if err := writeJoinedConfig(cfg.ConfigPath, r.Mode(tunnel)); err != nil && !errors.Is(err, fs.ErrExist) {
 		return err
 	}
 	in := f.Folder
@@ -190,7 +202,7 @@ func (f joinFiles) MakeNode(j *domain.Joining, node netmap.NodeID, m *netmap.Map
 	if err != nil {
 		return err
 	}
-	if err := choices.Change(r.Choices(choices.Get())); err != nil {
+	if err := choices.Change(r.Choices(choices.Get(), tunnel)); err != nil {
 		return err
 	}
 	if keepsConnect(cfg) {
@@ -201,19 +213,20 @@ func (f joinFiles) MakeNode(j *domain.Joining, node netmap.NodeID, m *netmap.Map
 	if err := in.Save(folder.Space{Keys: NodeKeys{ID: node, Map: r.Map, WireGuard: r.WireGuard}, Trust: m.Trust(), Map: m.Bytes()}); err != nil {
 		return err
 	}
+	if r.Link != "" {
+		if b := f.ways.Load(); b != nil {
+			folder.LinkMemory{Folder: in, Space: m.Trust().SpaceID, Log: log.Logger}.Save(b)
+		}
+	}
 	if err := f.RemoveJoinRecord(); err != nil {
 		log.Warn("what this machine joined by is still on disk; the next start removes it", "err", err)
 	}
 	return nil
 }
 
-func writeJoinedConfig(path string, tunnel bool) error {
+func writeJoinedConfig(path string, mode domain.Mode) error {
 	fs := flag.NewFlagSet("", flag.ContinueOnError)
 	init := BindInitFlags(fs)
-	mode := domain.ModeLAN
-	if tunnel {
-		mode = domain.ModeTunnel
-	}
 	if err := fs.Set("mode", string(mode)); err != nil {
 		return err
 	}

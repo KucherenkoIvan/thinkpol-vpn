@@ -53,6 +53,8 @@ type joinSpace struct {
 	version  uint64
 	envelope []byte
 	server   *runningNode
+	// noTunnel: the machine is approved without the tunnel.
+	noTunnel bool
 }
 
 type (
@@ -108,6 +110,9 @@ func (s *joinSpace) publish(r *join.Request) {
 		place.Until = time.Now().Add(7 * 24 * time.Hour).Truncate(time.Second)
 		a.Places = []netmap.Place{place}
 		b.Links[0].Endpoints[0].Transport, b.Links[0].Endpoints[0].Credential = linksettings.UDP, fresh
+		if s.noTunnel {
+			b.Node.Tunnel, b.Rules, b.Chains = false, nil, nil
+		}
 		to = append(to, netmap.Recipient{Key: r.MapKey, Section: b})
 	}
 	to[0].Section = a
@@ -404,11 +409,14 @@ func TestJoiningSurvivesARestart(t *testing.T) {
 			r := *s.request()
 			s.stopServer()
 			bubble.Pass(time.Hour)
-			if p := m.reaches(domain.JoinWaiting); p.JoinCode == "" {
-				t.Error("the code went with the server")
+			if p := m.reaches(domain.JoinWaiting); p.JoinCode == "" || p.Failure != domain.JoinUnreachable {
+				t.Errorf("without the server: %+v, want the code and that it doesn't answer", p)
 			}
 			s.serve()
 			bubble.Pass(time.Minute)
+			if p := m.reaches(domain.JoinWaiting); p.Failure != 0 {
+				t.Errorf("the server is back: %+v", p)
+			}
 			again := s.request()
 			if *again != r {
 				t.Errorf("asks %+v, asked %+v", again, r)
@@ -435,7 +443,7 @@ func TestJoiningSurvivesARestart(t *testing.T) {
 			bubble.Pass(24 * time.Hour)
 			m.start()
 		},
-		"approved, before the map came": func(_ *testing.T, s *joinSpace, m *joinMachine) {
+		"approved, before the map came": func(t *testing.T, s *joinSpace, m *joinMachine) {
 			m.blobs.Dial = nil
 			unreachable := blobstest.New()
 			m.blobs = blobs.Net{Listen: unreachable.Listen, Dial: unreachable.Dial}
@@ -443,7 +451,9 @@ func TestJoiningSurvivesARestart(t *testing.T) {
 			s.publish(s.request())
 			m.reaches(domain.JoinApproved)
 			bubble.Pass(10 * time.Minute)
-			m.reaches(domain.JoinApproved)
+			if p := m.reaches(domain.JoinApproved); p.Failure != domain.JoinNoMap {
+				t.Errorf("the map doesn't come: %+v", p)
+			}
 			m.halt()
 			m.blobs = blobs.Net{Listen: s.overlay.Listen, Dial: s.overlay.Dial}
 			m.start()
@@ -531,11 +541,13 @@ func TestTheSettingsFollowTheJoinsSwitches(t *testing.T) {
 	for name, tc := range map[string]struct {
 		config             string
 		tunnel, killSwitch bool
+		noTunnel           bool
 		mode               domain.Mode
 		on                 bool
 	}{
-		"the tunnel and the kill switch": {"", true, true, domain.ModeTunnel, true},
-		"over a config.json, no tunnel":  {network, false, false, domain.ModeLAN, true},
+		"the tunnel and the kill switch": {"", true, true, false, domain.ModeTunnel, true},
+		"over a config.json, no tunnel":  {network, false, false, false, domain.ModeLAN, true},
+		"asked for and approved without": {"", true, true, true, domain.ModeLAN, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			inJoinBubble(t, func(t *testing.T, s *joinSpace, m *joinMachine) {
@@ -546,6 +558,7 @@ func TestTheSettingsFollowTheJoinsSwitches(t *testing.T) {
 					t.Fatal(err)
 				}
 				choose(t, m.cfg, domain.Choices{AllowLocalNetwork: new(true)})
+				s.noTunnel = tc.noTunnel
 				m.start()
 				if _, err := m.n.Join(context.Background(), domain.JoinRequest{Link: s.text(), LAN: true, Tunnel: tc.tunnel, KillSwitch: tc.killSwitch}); err != nil {
 					t.Fatal(err)
@@ -714,7 +727,7 @@ func TestAStopWhileItSavesIsAStop(t *testing.T) {
 	})
 }
 
-func TestStopJoinForgetsTheLink(t *testing.T) {
+func TestStopJoinEndsTheJoining(t *testing.T) {
 	inJoinBubble(t, func(t *testing.T, s *joinSpace, m *joinMachine) {
 		m.start()
 		m.join(s)
@@ -729,6 +742,7 @@ func TestStopJoinForgetsTheLink(t *testing.T) {
 		if err := os.Remove(m.cfg.MapPath()); err != nil {
 			t.Fatal(err)
 		}
+		r := s.request()
 		if err := m.n.StopJoin(); err != nil {
 			t.Fatal(err)
 		}
@@ -739,7 +753,12 @@ func TestStopJoinForgetsTheLink(t *testing.T) {
 		if st := s.server.status(); st.DataPlane == nil {
 			t.Fatal("the server is down")
 		}
-		s.publish(s.request()) // the request stays, and nobody comes for it
+		s.server.report.mu.Lock()
+		if waiting, _ := s.server.report.engine.Waiting(); len(waiting) > 0 {
+			t.Error("the request is still at the server")
+		}
+		s.server.report.mu.Unlock()
+		s.publish(r) // approved just before, and nobody comes for it
 		bubble.Pass(time.Minute)
 		if err := m.n.StopJoin(); err != nil {
 			t.Errorf("without a link: %v", err)
@@ -747,6 +766,50 @@ func TestStopJoinForgetsTheLink(t *testing.T) {
 		m.halt()
 		if !OutsideSpace(m.config()) {
 			t.Error("joined all the same")
+		}
+	})
+}
+
+// A link stays with the machine that used it: after it stopped, over a restart too, the same
+// link is the same machine's, until it ends or another is opened.
+func TestAStoppedLinkIsStillThisMachines(t *testing.T) {
+	inJoinBubble(t, func(t *testing.T, s *joinSpace, m *joinMachine) {
+		stopped := func() bool {
+			_, err := os.Lstat(filepath.Join(m.cfg.DataDir, folder.StoppedJoinFile))
+			return err == nil
+		}
+		stop := func() {
+			t.Helper()
+			if err := m.n.StopJoin(); err != nil || !stopped() || m.hasJoinFile() {
+				t.Errorf("stopped: %v, its keys kept: %v, still joining: %v", err, stopped(), m.hasJoinFile())
+			}
+			bubble.Pass(time.Second)
+		}
+		m.start()
+		m.join(s)
+		code := m.reaches(domain.JoinWaiting).JoinCode
+		stop()
+		m.halt()
+		m.start()
+		if _, _, err := m.n.JoinProgress(); !errors.Is(err, domain.ErrNotJoining) {
+			t.Errorf("after a restart: %v", err)
+		}
+		m.join(s)
+		if got := m.reaches(domain.JoinWaiting).JoinCode; got != code || stopped() {
+			t.Errorf("the same link shows %q, want %q; its keys still aside: %v", got, code, stopped())
+		}
+		s.request() // the admin sees it again
+		stop()
+		other := *s
+		other.link.Server.Address = netip.MustParseAddrPort("192.0.2.9:443")
+		if m.join(&other); stopped() {
+			t.Error("another link leaves the first one's keys")
+		}
+		stop()
+		m.halt()
+		bubble.Pass(linkLife)
+		if m.start(); stopped() {
+			t.Error("the keys outlive the link")
 		}
 	})
 }

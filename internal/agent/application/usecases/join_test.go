@@ -27,6 +27,7 @@ type newcomer struct {
 	mapComes chan struct{}
 	saved    domain.JoinRecord
 	node     bool
+	ended    error // the cause that the asking ended for
 }
 
 func newNewcomer(t *testing.T) *newcomer {
@@ -82,6 +83,7 @@ type joins struct{ *newcomer }
 func (n joins) Save(j *domain.Joining) error { n.saved = j.Record(); return nil }
 func (n joins) OutsideSpace() bool           { return !n.node }
 func (joins) StopJoin() error                { return nil }
+func (joins) Stopped() *domain.JoinRecord    { return nil }
 func (joins) Transports() []string           { return nil }
 
 func (n joins) MakeNode(*domain.Joining, netmap.NodeID, *netmap.Map) error {
@@ -95,6 +97,7 @@ func (n server) Ask(ctx context.Context, _ join.Link, _ domain.JoinRecord, news 
 	for {
 		select {
 		case <-ctx.Done():
+			n.ended = context.Cause(ctx)
 			return ctx.Err()
 		case a := <-n.answers:
 			news <- ports.JoinNews{Answer: &a}
@@ -104,7 +107,7 @@ func (n server) Ask(ctx context.Context, _ join.Link, _ domain.JoinRecord, news 
 
 func (server) Code(join.Link, domain.JoinRecord) string { return "code" }
 
-func (n server) FirstMap(context.Context, join.Link, domain.JoinRecord, join.Approval) (*netmap.Map, error) {
+func (n server) FirstMap(context.Context, join.Link, domain.JoinRecord, join.Approval, func(bool)) (*netmap.Map, error) {
 	<-n.mapComes
 	return nil, nil
 }
@@ -152,6 +155,33 @@ func TestTurningBackAsTheFirstMapComes(t *testing.T) {
 				}
 				if synctest.Wait(); n.node {
 					t.Error("the machine is a node")
+				}
+			})
+		})
+	}
+}
+
+// Only who stops joining takes the request back: a service that ends goes on with it later.
+func TestStoppingTakesTheRequestBack(t *testing.T) {
+	for name, tc := range map[string]struct {
+		back func(*newcomer) error
+		want error
+	}{
+		"stops joining": {(*newcomer).StopJoin, join.ErrWithdrawn},
+		"goes back to another space": {func(n *newcomer) error {
+			return n.Restart(context.Background(), func() error { return nil })
+		}, join.ErrWithdrawn},
+		"quits": {func(n *newcomer) error { return n.Quit(context.Background()) }, context.Canceled},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				n := newNewcomer(t)
+				n.answers <- join.Answer{Outcome: join.Kept}
+				if err := tc.back(n); err != nil {
+					t.Error(err)
+				}
+				if synctest.Wait(); !errors.Is(n.ended, tc.want) {
+					t.Errorf("the asking ended for %v, want %v", n.ended, tc.want)
 				}
 			})
 		})

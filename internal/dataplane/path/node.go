@@ -313,18 +313,20 @@ func (n *Node) now() int64 { return max(int64(time.Since(n.start)), 0) + 1 }
 
 // SetVersion sets the map version the links' probes and replies carry. A link
 // that is up tells a new one within an idle link's wait (I), busy or
-// not.
+// not, or at once where its transport says so ([transport.Timing]).
 func (n *Node) SetVersion(v uint64) {
 	if n.version.Swap(v) == v {
 		return
 	}
-	n.nmu.RLock()
-	defer n.nmu.RUnlock()
-	for _, nb := range n.neighbors {
-		for _, l := range nb.all() {
-			l.lmu.Lock()
-			l.lv.UntoldSince = n.now()
-			l.lmu.Unlock()
+	for _, l := range n.allLinks() {
+		if l.nb.place {
+			continue
+		}
+		l.lmu.Lock()
+		l.lv.UntoldSince = n.now()
+		l.lmu.Unlock()
+		if l.up() && l.tellsNewsAtOnce() {
+			l.measure()
 		}
 	}
 }

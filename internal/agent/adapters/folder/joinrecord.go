@@ -41,13 +41,18 @@ func (f Folder) OutsideSpace() bool {
 }
 
 // JoinRecord's error is fs.ErrNotExist where there is none.
-func (f Folder) JoinRecord() (*domain.JoinRecord, error) {
+func (f Folder) JoinRecord() (*domain.JoinRecord, error) { return f.readJoin(JoinFile) }
+
+// StoppedJoin is the join record that was stopped last, as JoinRecord.
+func (f Folder) StoppedJoin() (*domain.JoinRecord, error) { return f.readJoin(StoppedJoinFile) }
+
+func (f Folder) readJoin(name string) (*domain.JoinRecord, error) {
 	d, err := OpenDir(f.Data)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = d.Close() }()
-	data, _, err := d.Read(JoinFile, joinFileLimit)
+	data, _, err := d.Read(name, joinFileLimit)
 	if err != nil {
 		return nil, err
 	}
@@ -83,19 +88,35 @@ func (f Folder) SaveJoinRecord(r domain.JoinRecord) error {
 	if err != nil {
 		return err
 	}
-	return write(f.joinPath(), data)
+	if err := write(f.joinPath(), data); err != nil {
+		return err
+	}
+	_ = remove(filepath.Join(f.Data, StoppedJoinFile)) // saved it is; one left behind harms nothing
+	return nil
 }
 
 func (f Folder) RemoveJoinRecord() error { return remove(f.joinPath()) }
 
-// StopJoin removes the join record and the keys that a crash left without a map, which would
-// keep the next start from running. The record goes last, so that one more crash changes
+// StopJoin puts the join record aside and removes the keys that a crash left without a map, which
+// would keep the next start from running. The record goes last, so that one more crash changes
 // nothing.
 func (f Folder) StopJoin() error {
-	for _, path := range []string{filepath.Join(f.space(), NodeKeyFile), filepath.Join(f.space(), TrustFile), f.joinPath()} {
+	for _, path := range []string{filepath.Join(f.space(), NodeKeyFile), filepath.Join(f.space(), TrustFile)} {
 		if err := remove(path); err != nil {
 			return err
 		}
+	}
+	d, err := OpenDir(f.Data)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = d.Close() }()
+	return d.putJoinAside()
+}
+
+func (d *Dir) putJoinAside() error {
+	if err := d.rename(JoinFile, StoppedJoinFile); !errors.Is(err, fs.ErrNotExist) {
+		return err
 	}
 	return nil
 }

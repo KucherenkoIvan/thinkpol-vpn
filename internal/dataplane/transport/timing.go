@@ -16,6 +16,9 @@ type Timing struct {
 	WakeupLimit time.Duration
 	// An idle link is checked after a wait drawn from IdleCheckMin to IdleCheckMax.
 	IdleCheckMin, IdleCheckMax time.Duration
+	// TellsNewsAtOnce: the version of a new map goes over a link in a message of its own, not
+	// with the next check. A transport that hides its rhythm doesn't set it.
+	TellsNewsAtOnce bool
 }
 
 const (

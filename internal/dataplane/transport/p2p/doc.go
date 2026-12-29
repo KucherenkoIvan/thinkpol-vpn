@@ -46,7 +46,8 @@
 //     other as long as neither end's outside address changed; the dialing end's may,
 //     where the other's router lets strangers in. A listening end that is to rest
 //     ([Options].Quiet) only keeps the socket, and sends nothing.
-//   - once there has been no tunnel for 15 seconds on this network, the other couriers. One
+//   - once there has been no tunnel for 15 seconds on this network, or at once where none
+//     can come ([Options].TunnelMayCome), the other couriers. One
 //     that brings no answer counts as none: it is ready once its first link is up, and a
 //     relay behind that may have lost the far end.
 //     A Dial in the second half of that time waits for its end. They take longer, so
@@ -57,6 +58,11 @@
 // listening end forgets it then, or as soon as the peer has no p2p link in the map. The
 // dialing end forgets it at the first Dial after that day, or with the next change or
 // start: a node that doesn't dial keeps it longer.
+// A place's way is remembered in the process alone, and goes on as the way of the node that
+// its machine becomes: from the same port at both ends, by the node's own secret, which the
+// listening end has from its table and the dialing end is told ([Transport.HandOver]). The
+// join link's secret opens nothing there.
+//
 // The secret stays the same on a remembered way, as it does for a link's life: udp
 // seals every packet afresh, and refuses replays from before a restart.
 //
@@ -78,9 +84,9 @@
 //     in 10 minutes, and has two sockets per peer: a new request closes the attempt
 //     before it, and its link, once open, the link or last way before it. The link ends when the peer leaves the table.
 //   - A way that failed (the tunnel, the last way, each other courier) isn't tried
-//     again for a minute and then twice as long each time, up to half an hour, until
+//     again for 10 seconds and then twice as long each time, up to half an hour, until
 //     another opens or [Options].Network changes. By the tunnel, a question that the far
-//     end refused or didn't answer is asked again after a minute, then every 2 minutes:
+//     end refused or didn't answer is asked again at least every 2 minutes:
 //     that end may only have been off, or on an older map. While a link by
 //     another endpoint carries, the path layer dials this one more rarely (its "Switching").
 //   - Closing the link closes its socket, releases what was allowed, and closes the

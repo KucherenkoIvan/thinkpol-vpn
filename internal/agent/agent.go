@@ -210,11 +210,13 @@ func nostrBoard(r netmap.NostrRelay, dial func(ctx context.Context, network, add
 }
 
 func joinServer(cfg Config, log *slog.Logger, plat *Platform, version string, network engine.JoinNetwork, asksRouter func() bool) *engine.JoinServer {
+	ways := &engine.Ways{}
 	return &engine.JoinServer{
+		Ways: ways,
 		Open: func(own netmap.WireGuardPrivateKey) (*engine.P2P, *transport.Registry, error) {
-			ways := engine.NewDeviceP2P(own, log, nostrBoard, plat.Ways, asksRouter, nil)
-			reg, err := plat.Transports(TransportOptions{RoutesAll: func() bool { return false }, Options: cfg.TransportOptions, P2P: ways.Transport(), Log: log})
-			return ways, reg, err
+			links := engine.NewDeviceP2P(own, log, nostrBoard, plat.Ways, asksRouter, ways)
+			reg, err := plat.Transports(TransportOptions{RoutesAll: func() bool { return false }, Options: cfg.TransportOptions, P2P: links.Transport(), Log: log})
+			return links, reg, err
 		},
 		Network:   network,
 		BlobNet:   plat.BlobNet,

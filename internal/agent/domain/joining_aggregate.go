@@ -33,13 +33,22 @@ type JoinRequest struct {
 	KillSwitch bool
 }
 
+// Mode is what a machine that joins starts in, if its section gives the tunnel or not.
+func (r JoinRequest) Mode(tunnel bool) Mode {
+	if r.Tunnel && tunnel {
+		return ModeTunnel
+	}
+	return ModeLAN
+}
+
 // Choices are the first a member makes in a space, on a machine where before was chosen: a
-// kill switch that is on stays on.
-func (r JoinRequest) Choices(before Choices) Choices {
+// kill switch that is on stays on, and one that was asked for is there for when the section
+// gives the tunnel later.
+func (r JoinRequest) Choices(before Choices, tunnel bool) Choices {
 	if !r.Tunnel {
 		return Choices{Mode: new(ModeLAN)}
 	}
-	return Choices{Mode: new(ModeTunnel), KillSwitch: new(r.KillSwitch || before.KillSwitch != nil && *before.KillSwitch)}
+	return Choices{Mode: new(r.Mode(tunnel)), KillSwitch: new(r.KillSwitch || before.KillSwitch != nil && *before.KillSwitch)}
 }
 
 // JoinKeys are what a machine makes to join by.
@@ -96,8 +105,19 @@ func (s JoinState) String() string {
 
 func (s JoinState) Final() bool { return s >= JoinJoined }
 
+// JoinFailure is what the last try failed with, while the joining goes on; 0 with nothing.
+type JoinFailure uint8
+
+const (
+	// JoinUnreachable: the link's server, or home computer, doesn't answer.
+	JoinUnreachable JoinFailure = iota + 1
+	// JoinNoMap: it is reached, and the first map doesn't come.
+	JoinNoMap
+)
+
 type JoinProgress struct {
-	State JoinState
+	State   JoinState
+	Failure JoinFailure
 	// JoinCode is empty until the server keeps the join request.
 	JoinCode string
 	Until    time.Time
@@ -113,6 +133,8 @@ type Joining struct {
 	deadline time.Time
 	refused  int
 	retry    time.Duration
+	// unanswered: dialed since the last answer.
+	unanswered bool
 }
 
 // ResumeJoining goes on from r.
@@ -122,6 +144,12 @@ func ResumeJoining(r JoinRecord) (*Joining, error) {
 		return nil, err
 	}
 	return &Joining{record: r, link: link, progress: JoinProgress{State: JoinConnecting, Until: link.Until}}, nil
+}
+
+// StoppedJoining is over, and has r's keys for the same link. Its request was withdrawn.
+func StoppedJoining(r JoinRecord) *Joining {
+	r.Kept = false
+	return &Joining{record: r, progress: JoinProgress{State: JoinEnded}}
 }
 
 // BeginSpace is the way in of the computer that a space begins on: no link and nobody to
@@ -198,7 +226,13 @@ func (j *Joining) Record() JoinRecord { return j.record }
 
 func (j *Joining) Link() join.Link { return j.link }
 
-func (j *Joining) Progress() JoinProgress { return j.progress }
+func (j *Joining) Progress() JoinProgress {
+	p := j.progress
+	if p.State.Final() {
+		p.Failure = 0
+	}
+	return p
+}
 
 // Deadline is when to call Passed, unless the server has answered finally by then.
 func (j *Joining) Deadline() time.Time { return j.deadline }
@@ -214,11 +248,16 @@ func (j *Joining) Ask(now time.Time) {
 	}
 }
 
-// Dialed is how a dial to the server went; refused: it answered as somebody else. A
+// Dialed is how a dial to the server went; refused: it answered as somebody else. One
+// that opened may still bring no answer, which the next one tells. A
 // request that was kept outlives refusals until the link's end: the server may only be
 // starting. After it, the request is still down as kept, so a restart, or the same link
 // again, may find an approval.
-func (j *Joining) Dialed(refused bool, now time.Time) {
+func (j *Joining) Dialed(failed, refused bool, now time.Time) {
+	if failed || j.unanswered {
+		j.progress.Failure = JoinUnreachable
+	}
+	j.unanswered = true
 	if !refused {
 		j.refused = 0
 		return
@@ -229,8 +268,12 @@ func (j *Joining) Dialed(refused bool, now time.Time) {
 }
 
 // Answered takes the server's word. One that keeps the request is waited for a little
-// past the link's end.
+// past the link's end. A map that doesn't come is still missing after another approval.
 func (j *Joining) Answered(o join.Outcome) {
+	j.unanswered = false
+	if j.progress.Failure == JoinUnreachable {
+		j.progress.Failure = 0
+	}
 	j.record.Kept = o == join.Kept || o == join.Approved
 	switch o {
 	case join.Kept:
@@ -243,6 +286,14 @@ func (j *Joining) Answered(o join.Outcome) {
 		j.progress.State = JoinDeclined
 	default:
 		j.progress.State = JoinEnded
+	}
+}
+
+// MapFailed is a try to fetch the first map; linked: over a link that is up.
+func (j *Joining) MapFailed(linked bool) {
+	j.progress.Failure = JoinUnreachable
+	if linked {
+		j.progress.Failure = JoinNoMap
 	}
 }
 

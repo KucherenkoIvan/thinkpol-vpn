@@ -19,8 +19,13 @@ import (
 // memory.
 const maxMapsIn = 2
 
-// mapWait is the longest a device waits before it first asks a peer.
-const mapWait = 10 * time.Second
+const (
+	// mapWait is the longest a device waits before it first asks a peer.
+	mapWait = 3 * time.Second
+	// mapRetry is the least it waits before it asks again: a peer that is there tells its
+	// version more often.
+	mapRetry = 15 * time.Second
+)
 
 // mapState is guarded by the service's mu. Versions in this file and in what nodes
 // tell each other about maps are [netmap.Header.Order]: the key epoch counts first.
@@ -93,7 +98,11 @@ func (s *Service) offerAllLocked() {
 
 func (s *Service) askLaterLocked(mp *mapPeer) {
 	if mp.at.IsZero() {
-		mp.wait = max(2*mp.wait, mapWait/5+rand.N(mapWait*4/5))
+		if mp.wait == 0 {
+			mp.wait = mapWait/5 + rand.N(mapWait*4/5)
+		} else {
+			mp.wait = max(2*mp.wait, mapRetry)
+		}
 		mp.at = time.Now().Add(mp.wait)
 	}
 }

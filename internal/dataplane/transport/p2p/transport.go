@@ -77,6 +77,9 @@ type Options struct {
 	Observers func() [][]Observer
 	// Tunnel is the courier wherever it is ready. Nil: nowhere.
 	Tunnel Courier
+	// TunnelMayCome is whether Tunnel could get ready for peer: where it can't, Others are
+	// asked at once. Nil: it always could.
+	TunnelMayCome func(peer netip.Addr) bool
 	// Others are tried in turn once Tunnel hasn't been ready, or brought no answer, for
 	// noTunnelFor.
 	Others []Courier
@@ -115,6 +118,9 @@ func New(o Options) *Transport {
 	if o.Network == nil {
 		o.Network = func() Network { return Network{} }
 	}
+	if o.TunnelMayCome == nil {
+		o.TunnelMayCome = func(netip.Addr) bool { return true }
+	}
 	if o.Quiet == nil {
 		o.Quiet = func() bool { return false }
 	}
@@ -135,10 +141,16 @@ func (t *Transport) Configure(options json.RawMessage) error {
 func (t *Transport) SelfListening()                           {}
 func (t *Transport) Network() string                          { return t.udp.Network() }
 func (t *Transport) Dialer() transport.Dialer                 { return t }
-func (t *Transport) DefaultTiming() transport.Timing          { return t.udp.DefaultTiming() }
 func (t *Transport) DefaultLinkMTU() int                      { return t.udp.DefaultLinkMTU() }
 func (t *Transport) Overhead(s transport.Shaping) int         { return t.udp.Overhead(s) }
 func (t *Transport) CheckInbound(pl transport.PeerLink) error { return t.udp.CheckInbound(pl) }
+
+// DefaultTiming is udp's, but two homes have no server that tells everybody of a new map.
+func (t *Transport) DefaultTiming() transport.Timing {
+	timing := t.udp.DefaultTiming()
+	timing.TellsNewsAtOnce = true
+	return timing
+}
 
 func (t *Transport) CheckEndpoint(endpoint string, cfg transport.DialConfig) error {
 	if _, err := linksettings.ParseP2PDial(endpoint, cfg.Credential, cfg.Settings); err != nil {

@@ -280,6 +280,7 @@ func (on) Clean() []string                                            { return n
 func (on) Leave() error                                               { return nil }
 func (on) OutsideSpace() bool                                         { return true }
 func (on) Transports() []string                                       { return nil }
+func (on) Stopped() *domain.JoinRecord                                { return nil }
 func (on) Code(join.Link, domain.JoinRecord) string                   { return JoinCode }
 func (on) MakeNode(*domain.Joining, netmap.NodeID, *netmap.Map) error { return nil }
 
@@ -318,6 +319,6 @@ func (m on) Ask(ctx context.Context, _ join.Link, _ domain.JoinRecord, news chan
 	}
 }
 
-func (m on) FirstMap(context.Context, join.Link, domain.JoinRecord, join.Approval) (*netmap.Map, error) {
+func (m on) FirstMap(context.Context, join.Link, domain.JoinRecord, join.Approval, func(bool)) (*netmap.Map, error) {
 	return nil, m.change()
 }
