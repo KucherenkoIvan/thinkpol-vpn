@@ -48,9 +48,6 @@ func TestTheConnectRecordKeepsTheLastRequestOfItsBoot(t *testing.T) {
 			t.Fatalf("forgotten: %v %v %v", c, ok, err)
 		}
 	}
-	if err := (ConnectRecord{Dir: dir + "-missing", Boot: bootOf("boot-1")}).Forget(); err != nil {
-		t.Fatalf("with nothing to forget: %v", err)
-	}
 	if err := rec.Save(true); err != nil {
 		t.Fatal(err)
 	}

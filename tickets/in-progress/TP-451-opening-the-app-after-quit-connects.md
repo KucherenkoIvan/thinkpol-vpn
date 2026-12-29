@@ -24,7 +24,7 @@ Somebody with "Connect at start" on quits thinkpol and opens the app again: it c
 ## Won't handle
 - An install or an update of a service that was quit starts it, and that start connects too with the switch on.
 - `thinkpol rollback` in the moment a quit's service is still ending: its "disconnected" can be dropped with the record, and the next start goes by the switch.
-- A record that can't be removed: the quit works, the log says so, and the next start stays disconnected.
+- A record that can't be removed: the quit works, and the next start stays disconnected.
 - Android: its core keeps the record.
 
 ## Done when

@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/folder"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/localapi"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/agenttest"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
@@ -495,5 +496,30 @@ func TestConnectNamesWhyDNSIsNotProtected(t *testing.T) {
 	}
 	if want := "dns_not_protected (pointing the system's DNS at the node failed)"; !strings.Contains(stdout, want) {
 		t.Errorf("no %q in the status:\n%s", want, stdout)
+	}
+}
+
+// Only a quit of the service has its next start go by connect-on-boot.
+func TestAQuitForgetsTheBootsConnectChoice(t *testing.T) {
+	service := agent.Config{Service: true}
+	for _, c := range []struct {
+		name string
+		cfg  agent.Config
+		err  error
+		kept bool
+	}{
+		{"a quit", service, wrap(agent.ErrQuit), false},
+		{"a quit, run by hand", agent.Config{}, agent.ErrQuit, true},
+		{"a stop", service, nil, true},
+		{"a failure", service, errors.New("a failure"), true},
+	} {
+		record := folder.ConnectRecord{Dir: filepath.Join(trusteddirtest.TempDir(t), "thinkpol"), Boot: func() (string, error) { return "boot-1", nil }}
+		if err := record.Save(false); err != nil {
+			t.Fatal(err)
+		}
+		_ = upEnded(c.cfg, record, c.err)
+		if _, kept, err := record.Load(); err != nil || kept != c.kept {
+			t.Errorf("%s: kept %v (%v), want %v", c.name, kept, err, c.kept)
+		}
 	}
 }

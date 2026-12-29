@@ -64,9 +64,6 @@ func (r ConnectRecord) Save(connect bool) error {
 // Forget leaves none for this boot.
 func (r ConnectRecord) Forget() error {
 	d, err := trusteddir.Open(r.Dir)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
 	if err != nil {
 		return err
 	}

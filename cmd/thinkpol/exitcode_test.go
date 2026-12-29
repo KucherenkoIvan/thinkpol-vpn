@@ -19,7 +19,6 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/service"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/trusteddir"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/trusteddir/trusteddirtest"
 )
 
 // wrap is err as a command returns it, with context.
@@ -75,7 +74,7 @@ func TestExitCodeMapsEachFailure(t *testing.T) {
 }
 
 // The service manager restarts an agent by its exit status: after everything but a
-// member's quit, which alone has the next start go by connect-on-boot. What ends without an error prints nothing into the crash trace.
+// member's quit. What ends without an error prints nothing into the crash trace.
 func TestOnlyAQuitEndsTheServiceForGood(t *testing.T) {
 	service := agent.Config{Service: true}
 	failed := errors.New("a failure")
@@ -92,15 +91,8 @@ func TestOnlyAQuitEndsTheServiceForGood(t *testing.T) {
 		{"a stop, run by hand", agent.Config{}, nil, 0},
 		{"a failure", service, failed, exitFailure},
 	} {
-		record := folder.ConnectRecord{Dir: filepath.Join(trusteddirtest.TempDir(t), "thinkpol"), Boot: func() (string, error) { return "boot-1", nil }}
-		if err := record.Save(false); err != nil {
-			t.Fatal(err)
-		}
-		if got := exitCode(upEnded(c.cfg, record, c.err)); got != c.code {
+		if got := exitCode(upEnded(c.cfg, folder.ConnectRecord{}, c.err)); got != c.code {
 			t.Errorf("%s: exit %d, want %d", c.name, got, c.code)
-		}
-		if _, kept, err := record.Load(); err != nil || kept != (c.name != "a quit") {
-			t.Errorf("%s: this boot's connect choice kept %v (%v)", c.name, kept, err)
 		}
 	}
 	register(command{path: "stopped-for-test", hidden: true, run: func(context.Context, env, []string) error { return upEnded(service, folder.ConnectRecord{}, nil) }})

@@ -115,8 +115,8 @@ type LocalServiceClient interface {
 	SetSplitTunnel(ctx context.Context, in *SetSplitTunnelRequest, opts ...grpc.CallOption) (*SetSplitTunnelResponse, error)
 	// SetConnectOnBoot sets whether the service connects the device at a
 	// boot's first start, stored in the device's preferences, which only
-	// the service writes; it takes effect at the next boot (GetStatus shows
-	// it). FAILED_PRECONDITION "closed_off" on a node that runs closed off.
+	// the service writes; it takes effect at the next boot, or the next start
+	// after a Quit (GetStatus shows it). FAILED_PRECONDITION "closed_off" on a node that runs closed off.
 	SetConnectOnBoot(ctx context.Context, in *SetConnectOnBootRequest, opts ...grpc.CallOption) (*SetConnectOnBootResponse, error)
 	// SetKillSwitch turns the device's kill switch on or off, stored in the
 	// device's preferences, in effect at once: while it is on and the
@@ -170,8 +170,8 @@ type LocalServiceClient interface {
 	// Quit turns the kill switch off, takes the data plane down and ends the
 	// service, which then stays down until someone starts it or the machine
 	// restarts. It returns once traffic goes direct, just before the end; when
-	// it fails the service runs on. Started again in the same boot, the service
-	// doesn't connect. FAILED_PRECONDITION "closed_off" on a node that runs closed off,
+	// it fails the service runs on. Started again, the service connects if
+	// connect-on-boot is on, as at a boot's first start. FAILED_PRECONDITION "closed_off" on a node that runs closed off,
 	// "kill_switch_not_enforced" with the kill switch still in place and the
 	// connection as it was, "host_not_restored" (its detail "left") with
 	// the device disconnected.
@@ -611,8 +611,8 @@ type LocalServiceServer interface {
 	SetSplitTunnel(context.Context, *SetSplitTunnelRequest) (*SetSplitTunnelResponse, error)
 	// SetConnectOnBoot sets whether the service connects the device at a
 	// boot's first start, stored in the device's preferences, which only
-	// the service writes; it takes effect at the next boot (GetStatus shows
-	// it). FAILED_PRECONDITION "closed_off" on a node that runs closed off.
+	// the service writes; it takes effect at the next boot, or the next start
+	// after a Quit (GetStatus shows it). FAILED_PRECONDITION "closed_off" on a node that runs closed off.
 	SetConnectOnBoot(context.Context, *SetConnectOnBootRequest) (*SetConnectOnBootResponse, error)
 	// SetKillSwitch turns the device's kill switch on or off, stored in the
 	// device's preferences, in effect at once: while it is on and the
@@ -666,8 +666,8 @@ type LocalServiceServer interface {
 	// Quit turns the kill switch off, takes the data plane down and ends the
 	// service, which then stays down until someone starts it or the machine
 	// restarts. It returns once traffic goes direct, just before the end; when
-	// it fails the service runs on. Started again in the same boot, the service
-	// doesn't connect. FAILED_PRECONDITION "closed_off" on a node that runs closed off,
+	// it fails the service runs on. Started again, the service connects if
+	// connect-on-boot is on, as at a boot's first start. FAILED_PRECONDITION "closed_off" on a node that runs closed off,
 	// "kill_switch_not_enforced" with the kill switch still in place and the
 	// connection as it was, "host_not_restored" (its detail "left") with
 	// the device disconnected.

@@ -76,7 +76,7 @@
 //
 // Installing again replaces the binary and restarts the agent. The agent
 // comes back as the member left it, since a start in the same boot
-// follows the boot's recorded connect choice (package agent, "A device's
+// follows the boot's recorded connect choice, unless they quit (package agent, "A device's
 // connection"). A definition that isn't what install writes (edited by
 // hand, by another version, or unreadable) is replaced with a warning.
 //
@@ -150,8 +150,8 @@
 // variable: the node's settings are in its config.json (agent.ConfigFile),
 // the member's, connect-on-boot among them, in its preferences.pb.
 // -service has the device's connect-on-boot decide a
-// boot's first start (off unless the member turns it on, PRD D5) and keep
-// its connect choice for the boot, so a start in the same boot (after a
+// boot's first start and one after a quit (off unless the member turns it on, PRD D5) and
+// keep its connect choice for the boot, so any other start in the same boot (after a
 // crash, a restart) comes back as the device was left, whatever
 // connect-on-boot says (package agent, "A device's connection"). Both
 // restart the agent unless a member quit, after [RestartAfterSeconds] seconds,

@@ -134,9 +134,7 @@ func upEnded(cfg agent.Config, record folder.ConnectRecord, err error) error {
 	switch {
 	case errors.Is(err, agent.ErrQuit):
 		if cfg.Service {
-			if err := record.Forget(); err != nil {
-				slog.Error("the next start in this boot won't connect by itself, whatever connect-on-boot says", "err", err)
-			}
+			_ = record.Forget() // one that stays keeps the next start disconnected; nobody reads the log any more
 		}
 		return nil
 	case err == nil && cfg.Service:

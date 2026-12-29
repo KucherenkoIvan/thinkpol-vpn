@@ -41,8 +41,8 @@
 // resolve names outside the node's resolver hears `dns_not_protected`.
 // `thinkpol up -connect=false` starts a device disconnected; under the
 // service the device's connect-on-boot decides a boot's first start and one after a Quit
-// (SetConnectOnBoot sets it, from the next boot; `thinkpol
-// connect-on-boot on|off`, GetStatus shows it), and a later start
+// (SetConnectOnBoot sets it, from the next of these on; `thinkpol
+// connect-on-boot on|off`, GetStatus shows it), and any other start
 // in the same boot comes back as the last Connect or Disconnect left it
 // ([agent.ConnectRecord]). A server
 // serves its spaces whenever it runs: it reports its workers and public
