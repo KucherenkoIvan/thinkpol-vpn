@@ -317,6 +317,7 @@ func TestADirectSitePassesTheKillSwitch(t *testing.T) {
 func TestAStrictReversePathNeedsTheMark(t *testing.T) {
 	p := sitesPair(t)
 	add(t, p.sites(t, time.Minute), direct4, real4)
+	sysctl(t, p.dev, "net.ipv4.conf.eth0.rp_filter=0") // the kernel takes the larger one, and some systems begin with 2
 	for _, c := range []struct {
 		filter, mark string
 		works        bool
