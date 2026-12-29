@@ -48,3 +48,4 @@ On a phone in a space with the window closed, the notification and the tile each
 - 2026-12-29 created in backlog
 - 2026-12-29 backlog → in-progress — owner: agent-tp-439, branch: tp-439-notification-tile
 - 2026-12-29 in-progress → review — thinkpol-android 1792cbe, on its branch of the same name; two reviewers, their findings fixed or under "Won't handle"; checked on an emulator with Android 16, not on a phone. No change to the agent, no lab run
+- 2026-12-29 merged: thinkpol-android 1d96b53; stays in review until the owner's phone has it
