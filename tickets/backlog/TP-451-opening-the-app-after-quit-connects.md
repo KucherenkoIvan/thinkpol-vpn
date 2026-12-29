@@ -1,0 +1,28 @@
+---
+id: TP-451
+title: "Opening the app after Quit connects, with Connect at start on"
+milestone: M5
+area: agent
+stream: clients
+repo: thinkpol-vpn
+size: S
+depends_on: [TP-373]
+refs: [docs/design/desktop-client.md#the-desktop-app]
+owner: ""
+branch: ""
+---
+
+## Goal
+Somebody with "Connect at start" on quits thinkpol and opens the app again: it connects, as after a restart of the machine. Today the service starts and stays disconnected (seen on a Windows PC, 2026-12-29).
+
+## Decisions
+- With the switch on, a start after a `Quit` connects; with it off it doesn't. The app and `tpol start` do the same, on macOS, Linux and Windows (owner, 2026-12-29).
+- The kill switch stays off after a `Quit` until the member turns it on, as before.
+- A disconnect without a `Quit` stays one: a crash, an update or a switch of spaces after it doesn't connect.
+- Likely the smallest way: a `Quit` leaves no record of this boot's choice, so the next start asks connect-on-boot, as a boot does (`domain.StartsConnected`).
+
+## Done when
+On Linux in the lab, with connect-on-boot on: `quit`, `start`, and the tunnel is up with no other command; with it off it isn't. After `disconnect` and a killed agent it stays disconnected, with connect-on-boot on too. `desktop-client.md` says it as it is.
+
+## Log
+- 2026-12-29 created in backlog, at the owner's yes
