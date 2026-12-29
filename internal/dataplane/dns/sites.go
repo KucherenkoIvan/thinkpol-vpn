@@ -18,10 +18,12 @@ var siteRange4, siteRange6 = netip.MustParsePrefix("240.0.0.0/5"), netip.MustPar
 const (
 	maxSites = 4096 // about 1 MB
 	// Numbers follow the clock, one in 10 ms, so that a node that starts again gives none
-	// that an app still has for another site. They repeat after 15 days.
-	siteTick    = 10 * time.Millisecond
-	siteNumbers = 1 << 27
+	// that an app still has for another site. They repeat after a week.
+	siteTick = 10 * time.Millisecond
 )
+
+// siteNumbers are as many as half of siteRange4 has: see DirectSite.
+var siteNumbers = uint32(1) << (31 - siteRange4.Bits())
 
 // Sites gives a site an address of the node's own, by which a connection says which site it is
 // for, though several are at one real address.
@@ -41,6 +43,19 @@ type site struct {
 
 // SiteRanges are where the addresses are from.
 func SiteRanges() []netip.Prefix { return []netip.Prefix{siteRange4, siteRange6} }
+
+// DirectSite is a site's other IPv4 address, in DirectSites: for a computer where direct sites
+// have a TUN of their own. Both stand for the site.
+func DirectSite(a netip.Addr) netip.Addr {
+	b := a.As4()
+	binary.BigEndian.PutUint32(b[:], binary.BigEndian.Uint32(b[:])|siteNumbers)
+	return netip.AddrFrom4(b)
+}
+
+// DirectSites is the upper half of the IPv4 range.
+func DirectSites() netip.Prefix {
+	return netip.PrefixFrom(DirectSite(siteRange4.Addr()), siteRange4.Bits()+1)
+}
 
 func IsSite(a netip.Addr) bool { return siteRange4.Contains(a) || siteRange6.Contains(a) }
 
@@ -127,8 +142,9 @@ func (s *Sites) add(name string) *site {
 	}
 	st := &site{name: name}
 	for s.last = max(s.last+1, time.Now().UnixNano()/int64(siteTick)); ; s.last++ {
-		st.number = uint32(s.last % siteNumbers)
-		if s.byNumber[st.number] == nil {
+		st.number = uint32(s.last % int64(siteNumbers))
+		// Not the first two, the network's and the TUN's, nor the last, its broadcast one.
+		if s.byNumber[st.number] == nil && st.number > 1 && st.number < siteNumbers-1 {
 			break
 		}
 	}

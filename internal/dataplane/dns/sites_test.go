@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"slices"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -124,6 +125,29 @@ func TestAnAddressStandsForOneSite(t *testing.T) {
 				t.Error("a site's address has changed")
 			}
 			bubble.Pass(time.Second)
+		}
+	})
+}
+
+// Both of a site's addresses stand for it, and no site has one that is a TUN's or a network's.
+func TestADirectSitesOtherAddress(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s, real, direct := &Sites{}, netip.MustParseAddr("192.0.2.1"), DirectSites()
+		first := direct.Masked().Addr()
+		reserved := []netip.Addr{first, first.Next()}
+		s.last = time.Now().UnixNano()/int64(siteTick)/int64(siteNumbers)*int64(siteNumbers) + int64(siteNumbers) - 3 // the numbers are about to begin again
+		for i := range 6 {
+			name := fmt.Sprint(i)
+			a := s.Address(name, real)
+			b := DirectSite(a)
+			if direct.Contains(a) || !direct.Contains(b) || !IsSite(b) || DirectSite(b) != b || slices.Contains(reserved, b) || !direct.Contains(b.Next()) {
+				t.Errorf("%v and %v", a, b)
+			}
+			for _, at := range []netip.Addr{a, b} {
+				if got, to := s.At(at); got != name || to != real {
+					t.Errorf("%v is %q's at %v", at, got, to)
+				}
+			}
 		}
 	})
 }

@@ -83,7 +83,7 @@ func (k *KillSwitch) rules(l domain.MayLeave) firewall.KillSwitchRules {
 	k.net.mu.Lock()
 	defer k.net.mu.Unlock()
 	if e, routed := k.net.exempt(); l.Tunnel && routed {
-		r.TUN, r.Direct, r.Upstreams, r.Learned = k.net.tun, e.Direct, slices.Clone(e.Upstreams), k.net.learned
+		r.TUN, r.SitesTUN, r.Direct, r.Upstreams, r.Learned = k.net.tun, e.SitesTUN, e.Direct, slices.Clone(e.Upstreams), k.net.learned
 	}
 	return r
 }

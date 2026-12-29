@@ -101,7 +101,7 @@ func (n *Network) OpenInterface() (dataplane.InterfaceConfigurator, error) {
 	if err != nil || c == nil {
 		return nil, err
 	}
-	return overlayInterface{c: c, mode: n.mode}, nil
+	return overlayInterface{c: c, n: n}, nil
 }
 
 func (n *Network) OpenTUN(name string, mtu int) (wgtun.Device, error) {

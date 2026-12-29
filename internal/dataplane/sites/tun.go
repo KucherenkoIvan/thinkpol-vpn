@@ -12,6 +12,7 @@ import (
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/ipstack"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/packet"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
@@ -25,8 +26,10 @@ type Kernel interface {
 }
 
 type Options struct {
+	// Own is in place of Kernel and Answered.
+	Own    *Own
 	Kernel Kernel
-	// Renew is how often the kernel is told again.
+	// Renew is how often the kernel, or Own.Passage, is told again.
 	Renew time.Duration
 	// Reaches is whether this machine has a way around the tunnel to an IPv6 address.
 	Reaches func(netip.Addr) bool
@@ -35,8 +38,9 @@ type Options struct {
 	Log      *slog.Logger
 }
 
-// TUN is a computer's, over the OS's own. Packets to direct sites stay with the kernel: those
-// that come here all the same are refused, as are those to an address that means no site.
+// TUN is a computer's, over the OS's own. Packets to direct sites stay with the kernel, or come
+// by Own.TUN: those that come here all the same are refused, or with Own go direct from here, and
+// those to an address that means no site are refused.
 type TUN struct {
 	wgtun.Device
 	o      Options
@@ -64,10 +68,19 @@ const headroom = 16
 
 func NewTUN(d wgtun.Device, o Options) (*TUN, error) {
 	t := &TUN{Device: d, o: o, stop: make(chan struct{}), done: make(chan struct{})}
+	stack := ipstack.Options{MTU: refusals, Goes: func(ipstack.Target) bool { return false }, Connections: ipstack.Bound{All: 64, One: 64}}
+	if o.Own != nil {
+		o.Own.used = map[netip.Addr]time.Time{}
+		stack = o.Own.options(func(to ipstack.Target) bool { return t.direct.goes(to) })
+	}
+	stack.Out = t.toOS
 	var err error
-	t.direct, err = NewDirect(Ways{}, &t.sites, ipstack.Options{MTU: refusals, Out: t.toOS, Goes: func(ipstack.Target) bool { return false }, Connections: ipstack.Bound{All: 64, One: 64}})
+	t.direct, err = NewDirect(Ways{}, &t.sites, stack)
 	if err != nil {
 		return nil, err
+	}
+	if o.Own != nil {
+		go o.Own.take(t.direct, o.Log)
 	}
 	go t.renew()
 	return t, nil
@@ -76,7 +89,19 @@ func NewTUN(d wgtun.Device, o Options) (*TUN, error) {
 func (t *TUN) toOS(p []byte) {
 	b := make([]byte, headroom+len(p))
 	copy(b[headroom:], p)
-	_, _ = t.Device.Write([][]byte{b}, headroom)
+	d := t.Device
+	if src, _, _ := packet.Addresses(p); t.o.Own != nil && dns.DirectSites().Contains(src) {
+		d = t.o.Own.TUN
+	}
+	_, _ = d.Write([][]byte{b}, headroom)
+}
+
+// Own is nil where the kernel has the direct sites, or there are none.
+func (t *TUN) Own() *Own {
+	if t == nil {
+		return nil
+	}
+	return t.o.Own
 }
 
 // Carry makes it a [dataplane.SiteTUN].
@@ -112,16 +137,24 @@ func (t *TUN) Write(bufs [][]byte, offset int) (int, error) {
 }
 
 // Address is the resolver's: what an app gets for a name that a rule by name decides, and
-// nothing where it couldn't get there by it.
+// nothing where it couldn't get there by it. With Own a site whose real address goes direct too
+// has that one, at the system's full speed.
 func (t *TUN) Address(name string, real netip.Addr) netip.Addr {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	direct := t.goesDirect(name, real)
+	if direct && t.o.Own != nil && t.ways.Direct.Contains(real) {
+		return real
+	}
 	if direct && real.Is6() && !t.o.Reaches(real) {
 		return netip.Addr{}
 	}
 	site := t.sites.Address(name, real)
-	if direct && t.tell(t.o.Kernel.Add(site, real)) != nil {
+	switch {
+	case !direct:
+	case t.o.Own != nil && real.Is4():
+		return dns.DirectSite(site)
+	case t.o.Own == nil && t.tell(t.o.Kernel.Add(site, real)) != nil:
 		return netip.Addr{}
 	}
 	return site
@@ -147,6 +180,10 @@ func (t *TUN) set() error {
 	if t.closed {
 		return nil
 	}
+	if t.o.Own != nil {
+		t.direct.Recheck() // which says what is in use
+		return t.tell(t.o.Own.open(netip.Addr{}))
+	}
 	direct := map[netip.Addr]netip.Addr{}
 	t.sites.Each(func(name string, site, real netip.Addr) {
 		if t.goesDirect(name, real) {
@@ -161,9 +198,9 @@ func (t *TUN) set() error {
 func (t *TUN) tell(err error) error {
 	if (err == nil) != (t.failed == nil) {
 		if err != nil {
-			t.o.Log.Warn("direct sites: the kernel doesn't take their addresses, retrying", "err", err)
+			t.o.Log.Warn("direct sites: the system doesn't take their addresses, retrying", "err", err)
 		} else {
-			t.o.Log.Info("direct sites: the kernel takes their addresses again")
+			t.o.Log.Info("direct sites: the system takes their addresses again")
 		}
 	}
 	t.failed = err
@@ -210,5 +247,8 @@ func (t *TUN) Close() error {
 	close(t.stop)
 	<-t.done
 	t.direct.Close()
+	if t.o.Own != nil {
+		return errors.Join(t.o.Own.close(), t.Device.Close())
+	}
 	return errors.Join(t.o.Kernel.Close(), t.Device.Close())
 }

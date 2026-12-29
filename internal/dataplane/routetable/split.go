@@ -425,7 +425,7 @@ func (l *splitLayout) shadowForeign() {
 		l.shadow(p)
 	}
 	for _, r := range l.s.Routes {
-		if r.Interface == l.w.TUN || r.Dst.Bits() == 0 || r.Type != netcfg.RouteUnicast {
+		if ours := r.Interface == l.w.TUN || r.Interface == l.w.SitesTUN; ours && r.Interface != "" || r.Dst.Bits() == 0 || r.Type != netcfg.RouteUnicast {
 			continue
 		}
 		l.shadow(r.Dst)

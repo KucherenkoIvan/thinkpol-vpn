@@ -65,6 +65,8 @@ type Want struct {
 	// ModeLAN only.
 	Nodes []netip.Addr
 	TUN   string
+	// SitesTUN is the direct sites' own (macOS, Windows), empty for none.
+	SitesTUN string
 	// Overlay are the space's overlay networks.
 	Overlay []netip.Prefix
 	// Direct are the destinations that go around the tunnel. Nil is none.
@@ -104,7 +106,7 @@ type Want struct {
 
 func (w Want) Equal(o Want) bool {
 	return w.Mode == o.Mode && slices.Equal(bypass(w.Nodes), bypass(o.Nodes)) &&
-		w.TUN == o.TUN && w.IPv6 == o.IPv6 && w.Direct.Equal(o.Direct) &&
+		w.TUN == o.TUN && w.SitesTUN == o.SitesTUN && w.IPv6 == o.IPv6 && w.Direct.Equal(o.Direct) &&
 		slices.Equal(bypass(w.Bypass), bypass(o.Bypass)) && slices.Equal(prefixes(w.Overlay), prefixes(o.Overlay)) &&
 		slices.Equal(upstreams(w.Upstreams), upstreams(o.Upstreams)) && slices.Equal(w.Users, o.Users) &&
 		slices.Equal(bypass(w.Learned), bypass(o.Learned)) && slices.Equal(w.Apps, o.Apps)

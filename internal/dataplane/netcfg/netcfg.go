@@ -36,9 +36,12 @@ const (
 	// prefixes and entry endpoints via the physical gateway, split defaults
 	// into the TUN.
 	OwnerRouteTable
+	// OwnerSites is the ways of this process's own connections to direct sites (macOS):
+	// apart from the route table's, as each comes with a connection, which waits for it.
+	OwnerSites
 )
 
-var Owners = []Owner{OwnerOverlay, OwnerSupervisor, OwnerRouteTable}
+var Owners = []Owner{OwnerOverlay, OwnerSupervisor, OwnerRouteTable, OwnerSites}
 
 func (o Owner) String() string {
 	switch o {
@@ -48,6 +51,8 @@ func (o Owner) String() string {
 		return "supervisor"
 	case OwnerRouteTable:
 		return "route-table"
+	case OwnerSites:
+		return "sites"
 	}
 	return fmt.Sprintf("Owner(%d)", int(o))
 }
@@ -452,8 +457,8 @@ type Survey struct {
 	// FullTunnels names the interfaces, but the default route's own, whose
 	// routes take every address (Windows): another VPN's.
 	FullTunnels []string
-	// HeldScoped are the foreign scoped routes (macOS), by destination and
-	// Scope: what owners' scoped routes must not take.
+	// HeldScoped are the scoped routes of all but this owner (macOS), by destination and
+	// Scope: what its own must not take.
 	HeldScoped []Route
 	// CorruptRecords are the owners' route records found corrupt in this boot
 	// (macOS), set aside or still in place. The routes they named count as

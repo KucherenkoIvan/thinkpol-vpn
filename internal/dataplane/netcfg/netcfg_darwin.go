@@ -34,7 +34,7 @@ const LockDir = StateDir + "/netcfg"
 const routeFlag = unix.RTF_PROTO2
 
 func New(owner Owner) (Configurator, error) {
-	if owner != OwnerOverlay && owner != OwnerRouteTable {
+	if owner == OwnerSupervisor {
 		return nil, fmt.Errorf("netcfg: %v on darwin: %w", owner, errors.ErrUnsupported)
 	}
 	k, err := openKernel()
@@ -612,7 +612,7 @@ func (c *darwinConfigurator) Survey(ctx context.Context) (Survey, error) {
 	if err != nil {
 		return Survey{}, err
 	}
-	s := survey(v, thinkpol)
+	s := survey(v, thinkpol, c.owned)
 	// A record its owner sets aside meanwhile may be counted twice, until the
 	// next survey; the other order would miss it instead.
 	for _, o := range Owners {
@@ -624,7 +624,8 @@ func (c *darwinConfigurator) Survey(ctx context.Context) (Survey, error) {
 	return s, nil
 }
 
-func survey(v view, thinkpol map[rkey]bool) Survey {
+// survey has thinkpol's routes, and of them those of the owner who asks.
+func survey(v view, thinkpol, own map[rkey]bool) Survey {
 	var s Survey
 	for _, l := range v.ifcs {
 		s.Links = append(s.Links, Link{Name: l.name, Up: l.up})
@@ -645,7 +646,7 @@ func survey(v view, thinkpol map[rkey]bool) Survey {
 		}
 		if r.key().scope != 0 {
 			// Only sockets bound to its interface use a scoped route.
-			if !isThinkpol(r, thinkpol) {
+			if !isThinkpol(r, own) {
 				if l, ok := v.byIdx[r.index]; ok {
 					s.HeldScoped = append(s.HeldScoped, Route{Dst: r.dst, Scope: l.name})
 				}

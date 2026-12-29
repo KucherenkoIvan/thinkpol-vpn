@@ -3,9 +3,12 @@ package host
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"maps"
 	"net/netip"
+	"os"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
@@ -15,6 +18,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/netcfg"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/sites"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
@@ -116,6 +120,11 @@ type noTUN struct{ wgtun.Device }
 func (noTUN) Name() (string, error)            { return "tun0", nil }
 func (noTUN) Write([][]byte, int) (int, error) { return 0, nil }
 func (noTUN) Close() error                     { return nil }
+func (noTUN) Events() <-chan wgtun.Event       { return nil }
+func (noTUN) BatchSize() int                   { return 1 }
+func (noTUN) Read([][]byte, []int, int) (int, error) {
+	return 0, os.ErrClosed
+}
 
 type kernelOfSites struct{ has map[netip.Addr]netip.Addr }
 
@@ -186,5 +195,72 @@ func TestOnlyADeviceInModeTunnelHasSiteAddresses(t *testing.T) {
 				t.Errorf("%v; blocked, and the kernel has %v", err, kernel.has)
 			}
 		})
+	}
+}
+
+// addressed records what the overlay's configurator is given.
+type addressed struct {
+	netcfg.Configurator
+	got netcfg.Config
+}
+
+func (a *addressed) Apply(_ context.Context, c netcfg.Config) error { a.got = c; return nil }
+
+// Where direct sites have a TUN of their own it has half of the site addresses, and both the route
+// table and the kill switch know it by its name.
+func TestDirectSitesHaveATUNOfTheirOwn(t *testing.T) {
+	c, table := &addressed{}, &wantsTable{}
+	n := NewNetwork(NetworkOptions{Log: slog.New(slog.DiscardHandler), Device: &Device{
+		OpenSites: func(d wgtun.Device, _ string, renew time.Duration, log *slog.Logger) (*sites.TUN, error) {
+			return sites.NewTUN(d, sites.Options{Renew: renew, Log: log, Own: &sites.Own{TUN: noTUN{}, Name: "utun9"}})
+		},
+	}, Namespace: Namespace{
+		NewTUN:          func(string, int) (wgtun.Device, error) { return noTUN{}, nil },
+		NewConfigurator: func(netcfg.Owner) (netcfg.Configurator, error) { return c, nil },
+	}})
+	n.Begin(domain.ModeTunnel)
+	ifc, err := n.OpenInterface()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dev, err := n.OpenTUN("utun", 1280)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = dev.Close() })
+	both := dataplane.InterfaceConfig{Name: "tun0", Addrs: []netip.Prefix{netip.MustParsePrefix("100.64.0.7/10"), netip.MustParsePrefix("fd12:3456:789a::7/48")}, MTU: 1280, Up: true}
+	if err := ifc.Apply(t.Context(), both); err != nil {
+		t.Fatal(err)
+	}
+	want := netcfg.Interface{Name: "utun9", Addrs: []netip.Prefix{netip.MustParsePrefix("244.0.0.1/6")}, MTU: 9000, Up: true}
+	if len(c.got.Interfaces) != 2 || c.got.Interfaces[0].Name != "tun0" || !reflect.DeepEqual(c.got.Interfaces[1], want) {
+		t.Errorf("interfaces %+v", c.got.Interfaces)
+	}
+	if err := c.got.Validate(); err != nil {
+		t.Error(err)
+	}
+	four := both
+	four.Addrs = both.Addrs[:1]
+	for _, tc := range []struct {
+		goos string
+		c    dataplane.InterfaceConfig
+		want string
+	}{
+		{"darwin", both, "[240.0.0.0/6 dev tun0 2001:2::/49 dev tun0 2001:2:0:8000::/49 dev tun0]"},
+		{"darwin", four, "[240.0.0.0/6 dev tun0]"},
+		{"windows", both, "[]"},
+	} {
+		if got := fmt.Sprint(tunnelledSites(tc.goos, tc.c)); got != tc.want {
+			t.Errorf("%s: %s", tc.goos, got)
+		}
+	}
+
+	n.routes = newRouteTable(table, domain.ModeTunnel, n.sites, func() {})
+	if err := n.routes.Enforce(t.Context(), dataplane.RouteTableWant{TUN: "tun0"}); err != nil {
+		t.Fatal(err)
+	}
+	r := NewKillSwitch(n.o.Device, n, n.o.Log).rules(domain.MayLeave{Tunnel: true})
+	if table.wants[0].SitesTUN != "utun9" || r.SitesTUN != "utun9" {
+		t.Errorf("the route table has %q, the kill switch %q", table.wants[0].SitesTUN, r.SitesTUN)
 	}
 }

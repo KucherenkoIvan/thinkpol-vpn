@@ -468,6 +468,40 @@ func TestAnOverlaysRoutesSeenAsForeignAreNothingAhead(t *testing.T) {
 	}
 }
 
+// The direct sites' own TUN has addresses of the overlay's networks: its routes are none of
+// another program's.
+func TestTheDirectSitesTUNIsNothingAhead(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("macOS alone lists the TUN's own address so")
+	}
+	s := home()
+	s.Routes = append(s.Routes, netcfg.Route{Dst: pfx("100.64.0.1/32"), Interface: "utun9"})
+	w := routetable.Want{TUN: "utun7", SitesTUN: "utun9", Overlay: overlay, Direct: localPlus(t), IPv6: true}
+	if n := routetable.OverlayAhead(w, s); n != 0 {
+		t.Errorf("%d overlay routes ahead", n)
+	}
+	if w.SitesTUN = ""; routetable.OverlayAhead(w, s) != 1 {
+		t.Error("another program's isn't counted")
+	}
+}
+
+// A direct site's route is for bound sockets alone, by the default gateway, and left to whoever
+// has one there already.
+func TestSiteRoutes(t *testing.T) {
+	c := &fakeConfigurator{survey: home()}
+	c.survey.HeldScoped = []netcfg.Route{{Dst: pfx("203.0.113.9/32"), Scope: "en0"}}
+	to := []netip.Addr{netip.MustParseAddr("203.0.113.9"), netip.MustParseAddr("203.0.113.80")}
+	for _, to := range [][]netip.Addr{to, nil} {
+		if err := (routetable.SiteRoutes{Configurator: c}).Set(t.Context(), to); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := netcfg.Route{Dst: pfx("203.0.113.80/32"), Gateway: netip.MustParseAddr("192.168.1.1"), Interface: "en0", Scope: "en0"}
+	if got := c.applies[0].Routes; !slices.Equal(got, []netcfg.Route{want}) || len(c.applies[1].Routes) != 0 {
+		t.Errorf("routes %v, then %v", got, c.applies[1].Routes)
+	}
+}
+
 // windowsLayout checks what the Windows adapter takes: no rejects, no scoped
 // routes, no destination twice.
 func windowsLayout(t *testing.T, w routetable.Want, s netcfg.Survey) (routetable.Layout, map[string]bool) {
