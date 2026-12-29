@@ -22,7 +22,7 @@ func TestAMembersExitThroughput(t *testing.T) {
 	space.spec = "/tmp/m0/spec.yaml"
 	router.WriteFile(t, space.spec, fmt.Appendf(nil, `space: {name: home, ipv4: 100.64.0.0/10}
 nodes:
-  - {name: device-a, egress: true}
+  - {name: device-a, ingress: true, egress: true}
   - {name: device-b}
   - name: server-1
     lan: false
@@ -48,7 +48,7 @@ chains:
 		space.install(t, n, n.Name, envelope)
 	}
 	far := inet.IPv4(lab.NetServers)
-	configure(t, exit, egressTo(netip.PrefixFrom(far, 24).Masked()))
+	configure(t, exit, `{"ingress": {}}`, egressTo(netip.PrefixFrom(far, 24).Masked()))
 	for _, n := range nodes {
 		startUp(t, n)
 	}
