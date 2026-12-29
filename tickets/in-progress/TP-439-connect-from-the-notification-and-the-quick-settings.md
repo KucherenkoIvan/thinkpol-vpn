@@ -8,8 +8,8 @@ repo: thinkpol-vpn
 size: S
 depends_on: [TP-435]
 refs: [D9]
-owner:
-branch:
+owner: agent-tp-439
+branch: tp-439-notification-tile
 ---
 
 ## Goal
@@ -28,3 +28,4 @@ On a phone in a space with the window closed, the notification and the tile each
 
 ## Log
 - 2026-12-29 created in backlog
+- 2026-12-29 backlog → in-progress — owner: agent-tp-439, branch: tp-439-notification-tile
