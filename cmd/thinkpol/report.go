@@ -5,11 +5,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
-	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -61,34 +60,20 @@ func reportName(host string, now time.Time) string {
 	return "thinkpol-report-" + notInName.ReplaceAllString(host, "") + "-" + now.Format("2006-01-02-150405")
 }
 
-// saveReport writes to the first of dirs that takes a new file.
-func saveReport(text []byte, name string, dirs ...string) (path string, err error) {
-	for _, dir := range dirs {
-		if dir == "" {
+// saveReport writes to the first of dirs that takes a new file, which ends in a number of its own.
+func saveReport(text []byte, name string, dirs ...string) (string, error) {
+	var last error
+	for _, dir := range slices.DeleteFunc(dirs, func(dir string) bool { return dir == "" }) {
+		f, err := os.CreateTemp(dir, name+"-*.txt")
+		if err != nil {
+			last = err
 			continue
 		}
-		path = filepath.Join(dir, name+".txt")
-		for n := 2; ; n++ {
-			if err = writeNew(path, text); !errors.Is(err, fs.ErrExist) {
-				break
-			}
-			path = filepath.Join(dir, fmt.Sprintf("%s-%d.txt", name, n))
+		_, err = f.Write(text)
+		if last = errors.Join(err, f.Close()); last == nil {
+			return f.Name(), nil
 		}
-		if err == nil {
-			return path, nil
-		}
+		_ = os.Remove(f.Name())
 	}
-	return "", err
-}
-
-func writeNew(path string, text []byte) error {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) //nolint:gosec // the person's own folder
-	if err != nil {
-		return err
-	}
-	_, err = f.Write(text)
-	if err = errors.Join(err, f.Close()); err != nil {
-		_ = os.Remove(path)
-	}
-	return err
+	return "", last
 }
