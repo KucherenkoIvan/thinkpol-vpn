@@ -180,7 +180,7 @@ type Engine struct {
 	// nodes are the other nodes' overlay addresses.
 	nodes     []netip.Addr
 	nameRules *rules.Names
-	toldNames []netmap.Rule // nameRules' Rules at the last updateDNS
+	toldNames *rules.Names // nameRules at the last updateDNS
 
 	// What the resolver needs of the last section.
 	egress    bool

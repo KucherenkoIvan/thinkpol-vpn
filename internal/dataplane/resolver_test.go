@@ -175,7 +175,7 @@ func (r *changeRecorder) Update(c dataplane.ResolverConfig) {
 func TestAChangedRuleByNameIsToldOnce(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		net := memory.NewNetwork(memory.Datagram)
-		a, s, _ := m0()
+		a, s, b := m0()
 		s.section.Node.Egress = true
 		space := func(texts ...string) {
 			withChain(t, a, s, append(texts, "geoip:ru -> direct", "default -> chain:nl")...)
@@ -187,6 +187,11 @@ func TestAChangedRuleByNameIsToldOnce(t *testing.T) {
 		a.section.Presets = netmap.RulePresets{Chain: "nl"}
 		s.start(t, net)
 		a.start(t, net)
+		began := &dnsRecorder{}
+		b.section.Rules, b.dns = []netmap.Rule{mustRule(t, "domain:www.example.ru -> direct")}, began
+		if b.start(t, net); began.n == 0 || began.config().SitesChanged {
+			t.Error("a start with a rule by name counts as a change")
+		}
 		set := func(split rules.SplitTunnel, texts ...string) func() {
 			l := rules.Local{SplitTunnel: split}
 			for _, text := range texts {
