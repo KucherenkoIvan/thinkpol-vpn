@@ -62,3 +62,5 @@ In the lab, a device reaches the internet through a member's Linux machine in mo
 - 2026-12-28 created in backlog, at the owner's yes
 - 2026-12-28 backlog → in-progress — owner: agent-tp434, branch: tp-434-member-exit
 - 2026-12-29 built as an outlet instead of a network of its own, after a plan and measurements; Decisions, Won't handle and [nodes.md](../../docs/design/nodes.md) changed with it
+- 2026-12-29 reviewed once (go-paranoid, Grok), findings answered; fixed: a status read could stop the exit's end for good, connections waiting at the exit's resolver were held without a bound, a refused `egress.dns_upstream` and a missing `egress.interface` weren't said on such a machine
+- 2026-12-29 in-progress → review: `make lint`, `make test`, the lab's exit, egress and gate tests and the whole of the supervisor's pass. Not run: the full lab; a real home network, ufw and firewalld (in the lab a table as Docker's that drops what is forwarded)
