@@ -202,11 +202,12 @@ func (j *Joining) Join(r JoinRequest, transports []string, in Spaces, fresh Join
 			return nil, fmt.Errorf("%w: %w", ErrBadJoinName, err)
 		}
 	}
-	if s := in.Find(link.Space); s != nil {
-		return nil, &InSpaceAlreadyError{Space: *s}
-	}
 	if transports != nil && !slices.Contains(transports, link.Server.Transport) {
 		return nil, ErrConfigDiffers
+	}
+	// The last, as the member may leave that space for the link.
+	if s := in.Find(link.Space); s != nil {
+		return nil, &InSpaceAlreadyError{Space: *s}
 	}
 	if r.Link, err = link.Encode(); err != nil {
 		return nil, err
