@@ -71,6 +71,7 @@ type heldOff struct{ ports.Report }
 func (heldOff) Hold(context.Context, domain.MayLeave, bool) error { return nil }
 func (heldOff) Remove() error                                     { return nil }
 func (heldOff) KillSwitch(domain.KillSwitchStatus)                {}
+func (heldOff) Chose(domain.Choices, domain.Settings)             {}
 
 func (n *newcomer) state() domain.JoinState {
 	synctest.Wait()

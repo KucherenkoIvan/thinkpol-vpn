@@ -44,8 +44,8 @@ var refusals = map[string]struct {
 	localapi.BadAddressRule:        {exitUsage, fmt.Sprintf("not a rule for addresses: want an address or a prefix like 192.0.2.0/24 (IPv4 as IPv4), or on a phone a site like example.net, and direct, tunnel or block; at most %d", rules.MaxLocalRules)},
 	"host_not_restored":            {exitFailure, "some of what the service changed on this machine couldn't be put back ({{.left}}), so it runs on, disconnected: try again"},
 	"no_space":                     {exitFailure, "this machine isn't in a space yet: `thinkpol join <join link>` joins one"},
-	"already_in_space": {exitFailure, "this machine is in that space already: " +
-		"`thinkpol spaces` lists its spaces"},
+	"already_in_space": {exitFailure, "this machine is in {{with or .name .space}}the space {{.}} already: to join it anew, `thinkpol leave {{.}}` first" +
+		"{{else}}that space already: `thinkpol spaces` lists its spaces{{end}}"},
 	"unknown_space":     {exitUsage, "this machine has no such space: `thinkpol spaces` lists its spaces"},
 	"space_unreadable":  {exitFailure, "this machine's files of that space can't be read (the service's log says why): `thinkpol leave` removes them, and a new join link brings the machine back"},
 	"space_not_active":  {exitFailure, "a map of a space that this machine isn't running now: `thinkpol space <name or id>` starts it"},

@@ -146,6 +146,7 @@ func TestEveryRefusalIsSaid(t *testing.T) {
 	}
 	for detail, err := range map[string]error{
 		"tun":          &domain.StartFailedError{Step: "tun"},
+		"leave home`":  &domain.InSpaceAlreadyError{Space: domain.Space{Name: "home"}},
 		`set on "eth"`: &domain.DNSUnprotectedError{Causes: []string{`set on "eth"`}},
 		"apply_failed": &domain.KillSwitchNotEnforcedError{Reason: domain.KillSwitchApplyFailed},
 		"routes, dns":  &domain.HostNotRestoredError{Left: []string{"routes", "dns"}},

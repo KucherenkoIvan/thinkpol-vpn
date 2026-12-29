@@ -152,6 +152,16 @@ func TestJoinRefusals(t *testing.T) {
 			t.Errorf("%s: %v, want %v", name, err, tc.want)
 		}
 	}
+	parsed, err := join.ParseLink(link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := domain.Spaces{{ID: parsed.Space}}
+	for transport, want := range map[string]error{linksettings.UDP: domain.ErrAlreadyInSpace, linksettings.Reality: domain.ErrConfigDiffers} {
+		if _, err := (*domain.Joining)(nil).Join(domain.JoinRequest{Link: link, LAN: true}, []string{transport}, in, freshKeys()); !errors.Is(err, want) {
+			t.Errorf("in the space, with %s listed: %v, want %v", transport, err, want)
+		}
+	}
 }
 
 // The same link goes on while it is under way, and after its end is asked by again as the

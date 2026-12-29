@@ -980,9 +980,13 @@ type JoinRequest struct {
 	// Mode tunnel: internet traffic through the space.
 	Tunnel bool `protobuf:"varint,4,opt,name=tunnel,proto3" json:"tunnel,omitempty"`
 	// The kill switch, on once the machine has joined; ignored without tunnel.
-	KillSwitch    bool `protobuf:"varint,5,opt,name=kill_switch,json=killSwitch,proto3" json:"kill_switch,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	KillSwitch bool `protobuf:"varint,5,opt,name=kill_switch,json=killSwitch,proto3" json:"kill_switch,omitempty"`
+	// What the member had chosen (Status.sources) before the machine left the link's space to
+	// join it anew: chosen again at once, as Leave may have forgotten it.
+	ConnectOnBoot     *bool `protobuf:"varint,6,opt,name=connect_on_boot,json=connectOnBoot,proto3,oneof" json:"connect_on_boot,omitempty"`
+	AllowLocalNetwork *bool `protobuf:"varint,7,opt,name=allow_local_network,json=allowLocalNetwork,proto3,oneof" json:"allow_local_network,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *JoinRequest) Reset() {
@@ -1046,6 +1050,20 @@ func (x *JoinRequest) GetTunnel() bool {
 func (x *JoinRequest) GetKillSwitch() bool {
 	if x != nil {
 		return x.KillSwitch
+	}
+	return false
+}
+
+func (x *JoinRequest) GetConnectOnBoot() bool {
+	if x != nil && x.ConnectOnBoot != nil {
+		return *x.ConnectOnBoot
+	}
+	return false
+}
+
+func (x *JoinRequest) GetAllowLocalNetwork() bool {
+	if x != nil && x.AllowLocalNetwork != nil {
+		return *x.AllowLocalNetwork
 	}
 	return false
 }
@@ -7316,14 +7334,18 @@ const file_thinkpol_localapi_v1_localapi_proto_rawDesc = "" +
 	"\x03now\x18\x05 \x01(\fR\x03now\"B\n" +
 	"\x12WaitingJoinRequest\x12\x14\n" +
 	"\x05place\x18\x01 \x01(\tR\x05place\x12\x16\n" +
-	"\x06sealed\x18\x02 \x01(\fR\x06sealed\"\x80\x01\n" +
+	"\x06sealed\x18\x02 \x01(\fR\x06sealed\"\x8e\x02\n" +
 	"\vJoinRequest\x12\x12\n" +
 	"\x04link\x18\x01 \x01(\tR\x04link\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x10\n" +
 	"\x03lan\x18\x03 \x01(\bR\x03lan\x12\x16\n" +
 	"\x06tunnel\x18\x04 \x01(\bR\x06tunnel\x12\x1f\n" +
 	"\vkill_switch\x18\x05 \x01(\bR\n" +
-	"killSwitch\"N\n" +
+	"killSwitch\x12+\n" +
+	"\x0fconnect_on_boot\x18\x06 \x01(\bH\x00R\rconnectOnBoot\x88\x01\x01\x123\n" +
+	"\x13allow_local_network\x18\a \x01(\bH\x01R\x11allowLocalNetwork\x88\x01\x01B\x12\n" +
+	"\x10_connect_on_bootB\x16\n" +
+	"\x14_allow_local_network\"N\n" +
 	"\fJoinResponse\x12>\n" +
 	"\bprogress\x18\x01 \x01(\v2\".thinkpol.localapi.v1.JoinProgressR\bprogress\"\x12\n" +
 	"\x10WatchJoinRequest\"S\n" +
@@ -8200,6 +8222,7 @@ func file_thinkpol_localapi_v1_localapi_proto_init() {
 	if File_thinkpol_localapi_v1_localapi_proto != nil {
 		return
 	}
+	file_thinkpol_localapi_v1_localapi_proto_msgTypes[9].OneofWrappers = []any{}
 	file_thinkpol_localapi_v1_localapi_proto_msgTypes[64].OneofWrappers = []any{}
 	file_thinkpol_localapi_v1_localapi_proto_msgTypes[65].OneofWrappers = []any{}
 	type x struct{}

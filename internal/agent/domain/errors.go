@@ -89,6 +89,19 @@ type RefusedError struct {
 
 func (e *RefusedError) Error() string { return e.code }
 
+// InSpaceAlreadyError is ErrAlreadyInSpace for a join link, with the space that it is to.
+type InSpaceAlreadyError struct {
+	ddd.DomainError
+	Space
+}
+
+func (e *InSpaceAlreadyError) Error() string { return ErrAlreadyInSpace.Error() }
+func (e *InSpaceAlreadyError) Unwrap() error { return ErrAlreadyInSpace }
+
+func (e *InSpaceAlreadyError) ErrorDetails() map[string]string {
+	return map[string]string{"space": e.ID.String(), "name": e.Name}
+}
+
 var (
 	// ErrClosedOff: a server always serves its space, and has nothing for a member to choose.
 	ErrClosedOff = &RefusedError{code: "closed_off"}

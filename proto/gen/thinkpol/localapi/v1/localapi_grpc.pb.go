@@ -228,7 +228,8 @@ type LocalServiceClient interface {
 	// changes nothing.
 	//
 	// INVALID_ARGUMENT "bad_link", "nothing_asked" (neither lan nor tunnel) or "bad_name";
-	// FAILED_PRECONDITION "already_in_space" for a link to a space of Status.spaces,
+	// FAILED_PRECONDITION "already_in_space" for a link to a space of Status.spaces (the
+	// refusal's details have its id as "space", and its "name"),
 	// "closed_off", "config_differs" (the machine's config.json lacks the link's transport),
 	// or "files_elsewhere" in a space, as ActivateSpace.
 	Join(ctx context.Context, in *JoinRequest, opts ...grpc.CallOption) (*JoinResponse, error)
@@ -725,7 +726,8 @@ type LocalServiceServer interface {
 	// changes nothing.
 	//
 	// INVALID_ARGUMENT "bad_link", "nothing_asked" (neither lan nor tunnel) or "bad_name";
-	// FAILED_PRECONDITION "already_in_space" for a link to a space of Status.spaces,
+	// FAILED_PRECONDITION "already_in_space" for a link to a space of Status.spaces (the
+	// refusal's details have its id as "space", and its "name"),
 	// "closed_off", "config_differs" (the machine's config.json lacks the link's transport),
 	// or "files_elsewhere" in a space, as ActivateSpace.
 	Join(context.Context, *JoinRequest) (*JoinResponse, error)

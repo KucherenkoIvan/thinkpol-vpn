@@ -31,6 +31,10 @@ type JoinRequest struct {
 	LAN, Tunnel bool
 	// KillSwitch is ignored without Tunnel.
 	KillSwitch bool
+	// ConnectOnBoot and AllowLocalNetwork are what the member had chosen before the machine
+	// left the link's space to join it anew. They are chosen again at once and no part of a
+	// saved join record.
+	ConnectOnBoot, AllowLocalNetwork *bool
 }
 
 // Mode is what a machine that joins starts in, if its section gives the tunnel or not.
@@ -202,11 +206,12 @@ func (j *Joining) Join(r JoinRequest, transports []string, in Spaces, fresh Join
 			return nil, fmt.Errorf("%w: %w", ErrBadJoinName, err)
 		}
 	}
-	if in.Find(link.Space) != nil {
-		return nil, ErrAlreadyInSpace
-	}
 	if transports != nil && !slices.Contains(transports, link.Server.Transport) {
 		return nil, ErrConfigDiffers
+	}
+	// The last, as the member may leave that space for the link.
+	if s := in.Find(link.Space); s != nil {
+		return nil, &InSpaceAlreadyError{Space: *s}
 	}
 	if r.Link, err = link.Encode(); err != nil {
 		return nil, err

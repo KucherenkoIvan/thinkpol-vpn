@@ -116,7 +116,7 @@ func New(t *testing.T, st agent.Status) *Machine {
 	if st.Connection == domain.ConnectionRunning {
 		_ = m.Device.Conn.Started()
 	}
-	m.Spaces = &usecases.SpaceCommands{Member: member, Active: domain.Space{ID: trust.SpaceID, Active: true}, Files: on{m}, Restart: m.Device.Restart, LeaveActive: m.Device.Leave}
+	m.Spaces = &usecases.SpaceCommands{Member: member, Active: domain.Space{ID: trust.SpaceID, Active: true}, ActiveName: func() string { return m.Status().SpaceName }, Files: on{m}, Restart: m.Device.Restart, LeaveActive: m.Device.Leave}
 	m.Spaces.Resume(m.others())
 	m.Join = &usecases.JoinCommands{Spaces: m.Spaces, Joins: on{m}, Log: log}
 	if err := m.Join.Resume(nil); err != nil {

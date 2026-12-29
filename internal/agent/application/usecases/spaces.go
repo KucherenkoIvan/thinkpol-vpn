@@ -16,6 +16,8 @@ type SpaceCommands struct {
 	// Member is nil in no space, and Active zero.
 	Member *domain.Membership
 	Active domain.Space
+	// ActiveName is what its map calls it now.
+	ActiveName func() string
 	// Files is nil where the service wouldn't go on from them.
 	Files ports.SpacesRepository
 	// Restart writes and ends what runs, for the service to go on from the files. LeaveActive
@@ -42,7 +44,9 @@ func (c *SpaceCommands) All() domain.Spaces {
 	if c.Member == nil {
 		return c.Others()
 	}
-	return append(c.Others(), c.Active)
+	active := c.Active
+	active.Name = c.ActiveName()
+	return append(c.Others(), active)
 }
 
 func (c *SpaceCommands) asked() error {
