@@ -96,7 +96,7 @@ func (r *router) Open(ctx, life context.Context, n p2p.Network, port uint16) net
 		if !refused {
 			r.forget(g)
 		}
-		r.log.Debug("the router opened no port", "err", err)
+		r.log.Info("the router opened no port", "err", redact.Error(err))
 		return netip.AddrPort{}
 	}
 	return netip.AddrPortFrom(outside, m.port)
