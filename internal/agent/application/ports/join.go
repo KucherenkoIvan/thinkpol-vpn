@@ -44,7 +44,8 @@ type JoinNews struct {
 
 // JoinServer is the one a join link names. What its errors say may be logged.
 type JoinServer interface {
-	// Ask asks it, over and over, until ctx ends or it can't go on.
+	// Ask asks it, over and over, until ctx ends or it can't go on. If ctx ends
+	// for [join.ErrWithdrawn] it takes the join request back.
 	Ask(ctx context.Context, link join.Link, r domain.JoinRecord, news chan<- JoinNews) error
 	// Code is what the member and the admin compare.
 	Code(link join.Link, r domain.JoinRecord) string

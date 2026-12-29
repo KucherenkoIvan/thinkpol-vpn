@@ -185,8 +185,8 @@ func (f joinFiles) MakeNode(j *domain.Joining, node netmap.NodeID, m *netmap.Map
 	if err != nil {
 		return err
 	}
-	r.Tunnel = r.Tunnel && section.Node.Tunnel // asked for, and given
-	if err := writeJoinedConfig(cfg.ConfigPath, r.Tunnel); err != nil && !errors.Is(err, fs.ErrExist) {
+	tunnel := section.Node.Tunnel
+	if err := writeJoinedConfig(cfg.ConfigPath, r.Mode(tunnel)); err != nil && !errors.Is(err, fs.ErrExist) {
 		return err
 	}
 	in := f.Folder
@@ -197,7 +197,7 @@ func (f joinFiles) MakeNode(j *domain.Joining, node netmap.NodeID, m *netmap.Map
 	if err != nil {
 		return err
 	}
-	if err := choices.Change(r.Choices(choices.Get())); err != nil {
+	if err := choices.Change(r.Choices(choices.Get(), tunnel)); err != nil {
 		return err
 	}
 	if keepsConnect(cfg) {
@@ -208,7 +208,7 @@ func (f joinFiles) MakeNode(j *domain.Joining, node netmap.NodeID, m *netmap.Map
 	if err := in.Save(folder.Space{Keys: NodeKeys{ID: node, Map: r.Map, WireGuard: r.WireGuard}, Trust: m.Trust(), Map: m.Bytes()}); err != nil {
 		return err
 	}
-	if b := f.ways.Load(); b != nil {
+	if b := f.ways.Load(); b != nil && r.Link != "" {
 		folder.LinkMemory{Folder: in, Space: m.Trust().SpaceID, Log: log.Logger}.Save(b)
 	}
 	if err := f.RemoveJoinRecord(); err != nil {
@@ -217,13 +217,9 @@ func (f joinFiles) MakeNode(j *domain.Joining, node netmap.NodeID, m *netmap.Map
 	return nil
 }
 
-func writeJoinedConfig(path string, tunnel bool) error {
+func writeJoinedConfig(path string, mode domain.Mode) error {
 	fs := flag.NewFlagSet("", flag.ContinueOnError)
 	init := BindInitFlags(fs)
-	mode := domain.ModeLAN
-	if tunnel {
-		mode = domain.ModeTunnel
-	}
 	if err := fs.Set("mode", string(mode)); err != nil {
 		return err
 	}

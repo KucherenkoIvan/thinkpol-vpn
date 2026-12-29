@@ -150,15 +150,16 @@ func (c *JoinCommands) Quit(ctx context.Context) error {
 	if err := c.SetKillSwitch(ctx, false); err != nil {
 		return err
 	}
-	return c.end(&c.quit, func() error { return nil })
+	return c.end(&c.quit, nil, func() error { return nil })
 }
 
-// Restart writes and ends Run, for the service to go on from the files.
+// Restart writes and ends Run, for the service to go on from the files: in another space, so
+// it takes the join request back.
 func (c *JoinCommands) Restart(_ context.Context, write func() error) error {
-	return c.end(&c.restarts, write)
+	return c.end(&c.restarts, join.ErrWithdrawn, write)
 }
 
-func (c *JoinCommands) end(how *bool, write func() error) error {
+func (c *JoinCommands) end(how *bool, why error, write func() error) error {
 	c.mu.Lock()
 	if c.endsLocked() {
 		c.mu.Unlock()
@@ -169,7 +170,7 @@ func (c *JoinCommands) end(how *bool, write func() error) error {
 		return err
 	}
 	*how = true
-	c.cancel(nil)
+	c.cancel(why)
 	c.changedLocked()
 	c.mu.Unlock()
 	<-c.stopped

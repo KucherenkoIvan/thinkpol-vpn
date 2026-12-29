@@ -297,7 +297,7 @@ func TestTheKillSwitchOverASpaceInModeLAN(t *testing.T) {
 func TestTheKillSwitchThatTheOldSpaceTurnedOn(t *testing.T) {
 	inJoinBubble(t, func(t *testing.T, home *joinSpace, m *joinMachine) {
 		m.firewall = &memKillSwitches{}
-		if err := errors.Join(writeJoinedConfig(m.cfg.ConfigPath, true), m.cfg.folder().Save(folder.Space{Keys: home.b, Trust: home.trust(),
+		if err := errors.Join(writeJoinedConfig(m.cfg.ConfigPath, domain.ModeTunnel), m.cfg.folder().Save(folder.Space{Keys: home.b, Trust: home.trust(),
 			Map: home.buildDefaults(t, home.version, netmap.Defaults{KillSwitch: new(true)})})); err != nil {
 			t.Fatal(err)
 		}

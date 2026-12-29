@@ -547,7 +547,7 @@ func TestTheSettingsFollowTheJoinsSwitches(t *testing.T) {
 	}{
 		"the tunnel and the kill switch": {"", true, true, false, domain.ModeTunnel, true},
 		"over a config.json, no tunnel":  {network, false, false, false, domain.ModeLAN, true},
-		"asked for and approved without": {"", true, true, true, domain.ModeLAN, false},
+		"asked for and approved without": {"", true, true, true, domain.ModeLAN, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			inJoinBubble(t, func(t *testing.T, s *joinSpace, m *joinMachine) {

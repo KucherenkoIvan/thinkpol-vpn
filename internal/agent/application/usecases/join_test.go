@@ -167,7 +167,10 @@ func TestStoppingTakesTheRequestBack(t *testing.T) {
 		want error
 	}{
 		"stops joining": {(*newcomer).StopJoin, join.ErrWithdrawn},
-		"quits":         {func(n *newcomer) error { return n.Quit(context.Background()) }, context.Canceled},
+		"goes back to another space": {func(n *newcomer) error {
+			return n.Restart(context.Background(), func() error { return nil })
+		}, join.ErrWithdrawn},
+		"quits": {func(n *newcomer) error { return n.Quit(context.Background()) }, context.Canceled},
 	} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {

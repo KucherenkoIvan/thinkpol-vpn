@@ -106,9 +106,9 @@ func watchJoin(ctx context.Context, w io.Writer, c *localapi.Client) error {
 func joinText(p *localapiv1.JoinProgress) string {
 	switch p.GetFailure() {
 	case localapiv1.JoinFailure_JOIN_FAILURE_UNREACHABLE:
-		return "Can't reach the other computer yet, still trying."
+		return "Can't reach the space yet, still trying."
 	case localapiv1.JoinFailure_JOIN_FAILURE_NO_MAP:
-		return "Approved, but the space's map doesn't come from the other computer. Still trying."
+		return "Approved, but the space's map doesn't come. Still trying."
 	}
 	switch p.GetState() {
 	case localapiv1.JoinState_JOIN_STATE_CONNECTING:

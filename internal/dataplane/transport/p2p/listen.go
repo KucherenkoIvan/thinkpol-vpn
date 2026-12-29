@@ -325,7 +325,9 @@ func (l *listener) serve(in *inbound, from transport.Identity, link udpLink) {
 		in.linked = true
 		_, ok := l.linkOf(from)
 		var old *inbound
-		if a := l.of[from]; a.next == in {
+		a := l.of[from]
+		a.was = remembered{} // the way of an earlier link
+		if a.next == in {
 			old, a.last, a.next = a.last, in, nil
 		}
 		l.mu.Unlock()

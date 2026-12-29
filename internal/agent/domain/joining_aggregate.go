@@ -33,13 +33,22 @@ type JoinRequest struct {
 	KillSwitch bool
 }
 
+// Mode is what a machine that joins starts in, if its section gives the tunnel or not.
+func (r JoinRequest) Mode(tunnel bool) Mode {
+	if r.Tunnel && tunnel {
+		return ModeTunnel
+	}
+	return ModeLAN
+}
+
 // Choices are the first a member makes in a space, on a machine where before was chosen: a
-// kill switch that is on stays on.
-func (r JoinRequest) Choices(before Choices) Choices {
+// kill switch that is on stays on, and one that was asked for is there for when the section
+// gives the tunnel later.
+func (r JoinRequest) Choices(before Choices, tunnel bool) Choices {
 	if !r.Tunnel {
 		return Choices{Mode: new(ModeLAN)}
 	}
-	return Choices{Mode: new(ModeTunnel), KillSwitch: new(r.KillSwitch || before.KillSwitch != nil && *before.KillSwitch)}
+	return Choices{Mode: new(r.Mode(tunnel)), KillSwitch: new(r.KillSwitch || before.KillSwitch != nil && *before.KillSwitch)}
 }
 
 // JoinKeys are what a machine makes to join by.
