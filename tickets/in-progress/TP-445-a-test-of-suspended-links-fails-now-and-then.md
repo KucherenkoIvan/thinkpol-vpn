@@ -17,7 +17,10 @@ branch: tp-445-suspended-links-test
 
 ## Notes
 - It fails in about one of 60 runs on master, over a stream and over datagrams alike: "0 probes; told of 8 links, then of 8". No goodbye reached the phone in those runs.
-- The cause isn't known. Either the test expects a goodbye that isn't always sent, or a link is suspended at times without one.
+- **The product is right.** The far end calls the link suspended as soon as the goodbye reaches it, and its answer needs the way back. The test looked as soon as both far ends said so, when no answer had arrived yet.
+- The order, 5 ms each way: the phone's goodbye to S2 at 0 ms, to S1 at 4.1 ms; S2 and S1 answer at 5 and 9.1 ms; the test looks at 9.1 ms; the answers arrive at 10 and 14.1 ms. It takes two goodbyes less than one way's time apart: mostly the second goes much later, and the first answer has been counted by then.
+- In the tests a phone's links now count as suspended only once they are closed too, at both ends. `TestWhatIsNoFailure` could look too early in the same way, and would have missed a failure noted at the close.
+- **Found on the way, a fault of the product:** a link that came up told those who wait for it before the neighbor's state said Up, so a refresh could end with the state still Connecting or Down. `TestARefreshDialsALinkThatFailedWithoutItsWait` failed on it in 44 of 2000 runs with two cores.
 
 ## Done when
 The order of events behind it is known and written here, a test forces it, and 500 runs pass.
