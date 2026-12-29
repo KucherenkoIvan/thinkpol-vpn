@@ -33,6 +33,7 @@ func TestOnlyTheAppsOwnFilesAreInstalled(t *testing.T) {
 			put(t, dir, "sub/ui.dll", "evil")
 			put(t, dir, appList, sum("evil")+"  sub/ui.dll\n")
 		}, false},
+		{"the app not in the list", func(string, *App) {}, false},
 		{"the service replaced", func(dir string, _ *App) { put(t, dir, filepath.Base(BinaryPath), "evil") }, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -40,12 +41,15 @@ func TestOnlyTheAppsOwnFilesAreInstalled(t *testing.T) {
 			in, _ := h.installer(SCM{})
 			dir := filepath.Join(t.TempDir(), "unpacked")
 			list := sum("ui") + "  sub/ui.dll\n" + sum("the service") + "  " + filepath.Base(BinaryPath) + "\n"
+			if tc.name != "the app not in the list" {
+				list += sum("app") + "  " + appProgram + "\n"
+			}
 			put(t, dir, appList, list)
 			put(t, dir, "sub/ui.dll", "ui")
 			put(t, dir, filepath.Base(BinaryPath), "the service")
 			put(t, dir, "evil.dll", "evil")
 			put(t, dir, appProgram, "app")
-			a := App{Dir: dir, List: sum(list), Program: sum("app")}
+			a := App{Dir: dir, List: sum(list)}
 			tc.do(dir, &a)
 			err := in.Install(context.Background(), Options{App: a})
 			if (err == nil) != tc.ok {
@@ -91,13 +95,12 @@ func TestTheNextInstallRepairsTheAppsFolder(t *testing.T) {
 	in, _ := h.installer(SCM{})
 	version := func(v string, names ...string) App {
 		dir, list := t.TempDir(), ""
-		for _, name := range append(names, filepath.Base(BinaryPath)) {
+		for _, name := range append(names, filepath.Base(BinaryPath), appProgram) {
 			put(t, dir, name, v)
 			list += sum(v) + "  " + name + "\n"
 		}
 		put(t, dir, appList, list)
-		put(t, dir, appProgram, v)
-		return App{Dir: dir, List: sum(list), Program: sum(v)}
+		return App{Dir: dir, List: sum(list)}
 	}
 	installed := func() map[string]string {
 		files := map[string]string{}

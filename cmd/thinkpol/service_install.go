@@ -23,11 +23,11 @@ func runServiceInstall(ctx context.Context, e env, args []string) error {
 	connect := fs.String("connect-on-boot", "", "removed: thinkpol connect-on-boot on|off, once the service runs")
 	user := fs.String("user", service.InstallingUser(), "added to the thinkpol group, which may use the local API; empty: no one")
 	config := agent.BindInitFlags(fs)
-	var app service.App
+	app, window := service.App{Version: resolveVersion()}, false
 	if runtime.GOOS == "windows" {
 		fs.StringVar(&app.Dir, "app", "", "the desktop app's folder, to install it too")
 		fs.StringVar(&app.List, "app-files", "", "the SHA-256 of its files.sha256")
-		fs.StringVar(&app.Program, "app-program", "", "the SHA-256 of its thinkpol-tray.exe")
+		fs.BoolVar(&window, "window", false, "say in a window why it failed")
 	}
 	if err := parseFlags(fs, e, args); err != nil {
 		return err
@@ -38,6 +38,18 @@ func runServiceInstall(ctx context.Context, e env, args []string) error {
 	if fs.NArg() > 0 {
 		return errUsage
 	}
+	err := installService(ctx, e, service.Options{User: *user, Config: config, App: app})
+	if err != nil && window {
+		what := "Couldn’t install thinkpol."
+		if app.Dir == "" {
+			what = "Couldn’t allow this user."
+		}
+		service.Say(what+"\n\n"+said(err).Error(), true)
+	}
+	return err
+}
+
+func installService(ctx context.Context, e env, opts service.Options) error {
 	if err := service.CheckRoot(); err != nil {
 		return err
 	}
@@ -45,5 +57,5 @@ func runServiceInstall(ctx context.Context, e env, args []string) error {
 	if err != nil {
 		return err
 	}
-	return in.Install(ctx, service.Options{User: *user, Config: config, App: app})
+	return in.Install(ctx, opts)
 }
