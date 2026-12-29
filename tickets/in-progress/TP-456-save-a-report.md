@@ -27,3 +27,4 @@ On each desktop system: a report from a working space, from a joining that is st
 ## Log
 - 2026-12-29 created in backlog, from the first test with another person: two Windows PCs in two homes, a space without a server
 - 2026-12-29 backlog → in-progress — owner: agent-report, branch: tp-456-save-a-report. Repos besides this one: thinkpol-tray and thinkpol-admin, the same branch name
+- 2026-12-29 thinkpol-vpn part done: `thinkpol report`, and the group reads the log without debug lines, plugins' lines and addresses. The two apps are not started: with them the ticket passes its limit of 300 product lines, so that is asked first

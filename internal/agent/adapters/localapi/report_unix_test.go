@@ -20,12 +20,17 @@ import (
 	localapiv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/localapi/v1"
 )
 
-func report(t *testing.T, ctx context.Context, socket string) string {
+// report also checks that it comes in seconds, whatever the service does.
+func report(t *testing.T, socket string) string {
 	t.Helper()
+	start := time.Now()
 	var b strings.Builder
 	r := Report{Socket: socket, Command: testVersion, System: "an OS", Service: func() []string { return nil }, Words: func(err error) error { return err }}
-	if err := r.Write(ctx, &b); err != nil {
+	if err := r.Write(context.Background(), &b); err != nil {
 		t.Fatal(err)
+	}
+	if took := time.Since(start); took > 2*reportWait {
+		t.Errorf("the report took %v", took)
 	}
 	t.Log(b.String())
 	return b.String()
@@ -60,7 +65,7 @@ func TestAReportOfAStuckJoiningHasNoLinkAndNoCode(t *testing.T) {
 	}
 	log := slog.New(slog.NewTextHandler(s.logs, nil))
 	log.Warn("the server doesn't answer", "err", fmt.Errorf("opening %s: dial udp 192.0.2.1:443: i/o timeout", link))
-	got := report(t, context.Background(), s.socket)
+	got := report(t, s.socket)
 	holds(t, got, "Joining a space", "state: waiting", "the server doesn't answer", "i/o timeout")
 	for _, secret := range []string{link, link[len(link)/2:], agenttest.JoinCode, strings.ReplaceAll(agenttest.JoinCode, " ", ""), "192.0.2.1"} {
 		if strings.Contains(got, secret) {
@@ -70,25 +75,23 @@ func TestAReportOfAStuckJoiningHasNoLinkAndNoCode(t *testing.T) {
 }
 
 func TestAReportComesWithWhatAnswers(t *testing.T) {
+	t.Parallel()
 	hung := make(chan struct{})
 	defer close(hung)
 	s := serveMachine(t, me(), me(), agent.Status{Space: netmap.SpaceID{0xab, 1}, MapVersion: 7}, func(o *Options) {
 		o.Diagnose = func(context.Context, bool) agent.Diagnostics { <-hung; return agent.Diagnostics{} }
 	})
 	slog.New(slog.NewTextHandler(s.logs, nil)).Info("tunnel running")
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	holds(t, report(t, ctx, s.socket), "service: running", "tunnel running", "doesn't answer")
+	holds(t, report(t, s.socket), "service: running", "tunnel running", "doesn't answer")
 }
 
 func TestAReportOfAServiceThatHangsSaysSo(t *testing.T) {
+	t.Parallel()
 	socket := filepath.Join(shortTempDir(t), "api.sock")
 	l, err := net.Listen("unix", socket)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = l.Close() }()
-	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
-	defer cancel()
-	holds(t, report(t, ctx, socket), "service: the service is there and doesn't answer")
+	holds(t, report(t, socket), "service: the service is there and doesn't answer")
 }
