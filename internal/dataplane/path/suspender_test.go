@@ -5,7 +5,6 @@ import (
 	"encoding/binary"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -253,12 +252,7 @@ func TestALostGoodbyeIsSaidAgain(t *testing.T) {
 					return true
 				})
 				pass(quietAfter - 5*time.Second)
-				open := func() bool {
-					a, _ := p.neighbor("P", "S1")
-					b, _ := p.neighbor("P", "S2")
-					return len(a.Links)+len(b.Links) > 0
-				}
-				for done := false; !done; done = !open() && p.suspended() {
+				for !p.suspended() {
 					for _, s := range servers {
 						if n, _ := p.neighbor(s, "P"); n.State != path.Up && n.State != path.Suspended {
 							t.Fatalf("%s: %+v", s, n)
@@ -302,23 +296,32 @@ func TestALostGoodbyeIsSaidAgain(t *testing.T) {
 // of new links may have something to say, and would wake the link again.
 func TestALinkBeingSuspendedTellsOfNoNewNeighbor(t *testing.T) {
 	eachPhone(t, func(t *testing.T, p *phone) {
+		s := p.overSuspender()
+		var both sync.WaitGroup // both goodbyes go at once: the far ends say "suspended" before an answer is here
+		both.Add(len(servers))
+		s.answer(func() bool { both.Done(); both.Wait(); return true })
 		p.arrives("hello")
 		ups := p.ups.Load()
 		if ups == 0 {
 			t.Fatal("told of no link")
 		}
-		var probes atomic.Int32
-		p.count(func(_, to string, f []byte) bool {
+		probes := map[string]int{}
+		var mu sync.Mutex
+		p.count(func(from, to string, f []byte) bool {
 			if to == "P" && isGoodbye(f) { // lost, but for a probe of the new link's
 				f[1] = 0
 				binary.BigEndian.PutUint32(f[10:], binary.BigEndian.Uint32(f[10:])+1<<30)
-				probes.Add(1)
+				mu.Lock()
+				defer mu.Unlock()
+				probes[from]++
 			}
 			return false
 		})
 		p.untilSuspended()
-		if n := p.ups.Load(); probes.Load() == 0 || n != ups {
-			t.Errorf("%d probes; told of %d links, then of %d", probes.Load(), ups, n)
+		mu.Lock()
+		defer mu.Unlock()
+		if n := p.ups.Load(); len(probes) != len(servers) || n != ups {
+			t.Errorf("probes: %v; told of %d links, then of %d", probes, ups, n)
 		}
 	})
 }
@@ -369,7 +372,6 @@ func TestAGoodbyeThatOpensALinkChangesNothing(t *testing.T) {
 	eachPhone(t, func(t *testing.T, p *phone) {
 		p.arrives("hello")
 		p.untilSuspended()
-		pass(time.Second)
 		cfg := p.node("P").table.Links[0].Endpoints[0].Config
 		l, err := p.tr.Dial(context.Background(), "S1", cfg)
 		if err != nil {

@@ -89,10 +89,12 @@ func (p *phone) count(lose func(from, to string, frame []byte) bool) {
 	})
 }
 
+// suspended: the far end says so while its answer to the goodbye is on its way, so the links
+// have to be closed too.
 func (p *phone) suspended() bool {
 	for _, s := range servers {
 		for _, ends := range [][2]string{{"P", s}, {s, "P"}} {
-			if n, ok := p.neighbor(ends[0], ends[1]); !ok || n.State != path.Suspended {
+			if n, ok := p.neighbor(ends[0], ends[1]); !ok || n.State != path.Suspended || len(n.Links) != 0 {
 				return false
 			}
 		}
