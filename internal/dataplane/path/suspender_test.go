@@ -308,7 +308,17 @@ func TestALinkBeingSuspendedTellsOfNoNewNeighbor(t *testing.T) {
 			t.Fatal("told of no link")
 		}
 		var probes atomic.Int32
-		p.count(func(_, to string, f []byte) bool {
+		var tmu sync.Mutex
+		var trace []string
+		note := func(what string) {
+			tmu.Lock()
+			defer tmu.Unlock()
+			trace = append(trace, time.Now().Format("04:05.000000")+" "+what)
+		}
+		p.count(func(from, to string, f []byte) bool {
+			if isGoodbye(f) {
+				note("goodbye " + from + " to " + to)
+			}
 			if to == "P" && isGoodbye(f) { // lost, but for a probe of the new link's
 				f[1] = 0
 				binary.BigEndian.PutUint32(f[10:], binary.BigEndian.Uint32(f[10:])+1<<30)
@@ -318,7 +328,11 @@ func TestALinkBeingSuspendedTellsOfNoNewNeighbor(t *testing.T) {
 		})
 		p.untilSuspended()
 		if n := p.ups.Load(); probes.Load() == 0 || n != ups {
+			note("the test looks")
 			t.Errorf("%d probes; told of %d links, then of %d", probes.Load(), ups, n)
+			pass(5 * time.Second)
+			note("5 s later")
+			t.Logf("%s; told of %d\n%s", strings.Join(trace, "\n"), p.ups.Load(), strings.Join(p.log.lines("link closed"), "\n"))
 		}
 	})
 }
