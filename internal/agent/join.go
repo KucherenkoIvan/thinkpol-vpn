@@ -166,7 +166,7 @@ func (f spaceFiles) LeaveOther(id netmap.SpaceID) error {
 type joinFiles struct {
 	folder.Folder
 	of *common
-	// ways are the joining's, which the node goes on with.
+	// ways are the joining's, which the node goes on with; a node has none.
 	ways *engine.Ways
 }
 
@@ -208,8 +208,10 @@ func (f joinFiles) MakeNode(j *domain.Joining, node netmap.NodeID, m *netmap.Map
 	if err := in.Save(folder.Space{Keys: NodeKeys{ID: node, Map: r.Map, WireGuard: r.WireGuard}, Trust: m.Trust(), Map: m.Bytes()}); err != nil {
 		return err
 	}
-	if b := f.ways.Load(); b != nil && r.Link != "" {
-		folder.LinkMemory{Folder: in, Space: m.Trust().SpaceID, Log: log.Logger}.Save(b)
+	if r.Link != "" {
+		if b := f.ways.Load(); b != nil {
+			folder.LinkMemory{Folder: in, Space: m.Trust().SpaceID, Log: log.Logger}.Save(b)
+		}
 	}
 	if err := f.RemoveJoinRecord(); err != nil {
 		log.Warn("what this machine joined by is still on disk; the next start removes it", "err", err)

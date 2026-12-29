@@ -100,7 +100,7 @@ func Prepare(cfg Config, logs Logs, plat Platform) (*Node, error) {
 		n.Record = plat.ConnectRecord
 	}
 	n.Spaces = &usecases.SpaceCommands{Member: member, Active: domain.Space{ID: st.Trust.SpaceID, Node: st.Keys.ID, Active: true}, Restart: n.Restart, LeaveActive: n.Leave}
-	n.Joins = &usecases.JoinCommands{Spaces: n.Spaces, Joins: joinFiles{cfg.folder(), &n.common, &engine.Ways{}}, Log: logs.Logger}
+	n.Joins = &usecases.JoinCommands{Spaces: n.Spaces, Joins: joinFiles{Folder: cfg.folder(), of: &n.common}, Log: logs.Logger}
 	if cfg.changesSpace() {
 		n.Space, n.Spaces.Files = cfg.folder(), spaceFiles{cfg.folder(), cfg, logs.Logger}
 		if !cfg.ClosedOff() {

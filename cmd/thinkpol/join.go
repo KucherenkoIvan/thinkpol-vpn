@@ -17,7 +17,7 @@ func init() {
 		args: "[-socket path] [-name name] [-lan=false] [-tunnel=false] [-kill-switch=false] <join link> | [-socket path] [-cancel]",
 		summary: "ask to join a space by a join link, and show the join code to compare with whoever sent it; " +
 			"the service goes on when this command is closed, and `thinkpol join` alone shows how it goes. " +
-			"The same join link with other flags changes nothing: -cancel, and ask for a new one",
+			"The same join link with other flags changes nothing: -cancel first",
 		run: runJoin,
 	})
 }
@@ -49,7 +49,7 @@ func runJoin(ctx context.Context, e env, args []string) error {
 		if err := c.StopJoin(ctx); err != nil {
 			return printOutcome(ctx, e, c, nil, err)
 		}
-		_, err := fmt.Fprintln(e.stdout, "Not joining any more. To join later, ask for a new join link.")
+		_, err := fmt.Fprintln(e.stdout, "Not joining any more. If the join link says later that it was used, ask for a new one.")
 		return err
 	case link != "":
 		if _, err := c.Join(ctx, &localapiv1.JoinRequest{Link: link, Name: *name, Lan: *lan, Tunnel: *tunnel, KillSwitch: *killSwitch}); err != nil {
@@ -106,7 +106,11 @@ func watchJoin(ctx context.Context, w io.Writer, c *localapi.Client) error {
 func joinText(p *localapiv1.JoinProgress) string {
 	switch p.GetFailure() {
 	case localapiv1.JoinFailure_JOIN_FAILURE_UNREACHABLE:
-		return "Can't reach the space yet, still trying."
+		text := "Can't reach the space yet, still trying."
+		if code := p.GetJoinCode(); code != "" {
+			text += " Your join code: " + code
+		}
+		return text
 	case localapiv1.JoinFailure_JOIN_FAILURE_NO_MAP:
 		return "Approved, but the space's map doesn't come. Still trying."
 	}

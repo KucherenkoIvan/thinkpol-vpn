@@ -33,7 +33,7 @@ Somebody opens a join link to a home computer, reads six digits, is approved and
 - Two networks that no way opens between. The app says so after a while and goes on trying.
 - "Stop joining" while the home computer can't be reached, or after the approval: its request, or the device, stays there until the admin declines or removes it.
 - After a restart between approval and map the two ends meet anew, some seconds slower.
-- A space's servers over `udp` and `reality` tell a new map in their old rhythm. A device then asks for it after 0.6 to 3 s instead of 2 to 10, whatever the link.
+- A space's servers over `udp` and `reality` tell a new map in their old rhythm. One that is handed in is found at once, though, and a device asks for it after 0.6 to 3 s instead of 2 to 10, whatever the link.
 - Taking a request back, and the approval that goes ahead of a closing link, are one message each. Lost, the first leaves the request with the admin, and the second costs a few seconds.
 
 ## Done when

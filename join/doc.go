@@ -20,7 +20,8 @@
 //
 // A machine asks again whenever its connection is new or an answer may have been
 // lost, with the same sealed join request or a fresh one: the server knows it by
-// [MachineTag] and keeps the first request.
+// [MachineTag] and keeps the first request. A member who stops joining has it withdrawn
+// ([Withdrawal]), until it is approved.
 //
 //archcheck:ports-only tpol-admin imports it too
 //archcheck:domain-may-import a link, and what a server answers to it, are the words joining is in
