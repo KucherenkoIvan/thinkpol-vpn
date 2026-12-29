@@ -29,9 +29,9 @@ const (
 	searchFor = 1200 * time.Millisecond // a router may take the second MX gives it
 	askTimes  = 3                       // in a search: a question or its answer may get lost
 	openFor   = 2 * time.Second         // the search and the requests: both ends' fit in one Dial
-	// missFor is less than p2p leaves between two attempts at a peer: each looks for a router
+	// missFor is less than p2p leaves between two ways to a peer: each looks for a router
 	// that didn't answer, which may have been starting.
-	missFor   = 30 * time.Second
+	missFor   = 10 * time.Second
 	deleteFor = 3 * time.Second
 	lease     = time.Hour
 
@@ -96,7 +96,7 @@ func (r *router) Open(ctx, life context.Context, n p2p.Network, port uint16) net
 		if !refused {
 			r.forget(g)
 		}
-		r.log.Info("the router opened no port", "err", redact.Error(err))
+		r.log.Debug("the router opened no port", "err", err)
 		return netip.AddrPort{}
 	}
 	return netip.AddrPortFrom(outside, m.port)
@@ -123,7 +123,11 @@ func (r *router) find(ctx context.Context, n p2p.Network) *gateway {
 		return nil
 	}
 	if err != nil {
-		r.log.Info("no router to ask for a port", "err", redact.Error(err))
+		level := slog.LevelDebug
+		if r.of != n {
+			level = slog.LevelInfo
+		}
+		r.log.Log(ctx, level, "no router to ask for a port", "err", redact.Error(err))
 	}
 	r.of, r.found, r.missed = n, g, time.Now()
 	return g

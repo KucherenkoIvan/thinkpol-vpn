@@ -333,11 +333,11 @@ func TestAMissedRouterIsLookedForAgainLater(t *testing.T) {
 			searches++
 			return nil, net.ErrClosed
 		}}
-		for want, after := range []time.Duration{0, 0, time.Minute} { // p2p's next attempt
-			bubble.Pass(after)
-			if r.find(context.Background(), loopbackNetwork) != nil || searches != max(want, 1) {
-				t.Fatalf("%d searches, want %d", searches, max(want, 1))
+		for _, want := range []int{1, 1, 2} {
+			if r.find(context.Background(), loopbackNetwork) != nil || searches != want {
+				t.Fatalf("%d searches, want %d", searches, want)
 			}
+			bubble.Pass(6 * time.Second) // twice that is less than p2p leaves between two ways
 		}
 	})
 }

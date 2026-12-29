@@ -26,6 +26,7 @@ Two members at home, in a space without a server, reach each other within a minu
 
 ## Won't handle
 - A router that answers none of the three questions of an attempt: the next attempt, a minute later, asks again, so the homes meet after about a minute and a half.
+- A question left at the meeting place while the listening node isn't there: relays keep none, and it is left once. The next attempt is a minute later, then after 2, 4 and so on up to 30 minutes.
 
 ## Done when
 It is known which of the two was silent and why. If thinkpol was wrong, a test forces it and the fix is in; if the lab was, the lab is put right.

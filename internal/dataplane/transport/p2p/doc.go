@@ -37,7 +37,7 @@
 //
 // [Options].Tunnel carries requests wherever it is ready. Dial tries, in this order:
 //
-//   - the tunnel, if there is one: for 6 seconds, since a server on the way may lose
+//   - the tunnel, if there is one: for 8 seconds, since a server on the way may lose
 //     packets.
 //   - the last way, with a tunnel or without: from the port, to the address and with
 //     the secret of the last link to that peer, for 5 seconds. The listening end keeps
@@ -67,7 +67,7 @@
 // just after the socket, if the process and the network are still there
 // (RESIDUAL-RISKS.md RR103). Only what is at the gateway's address is believed, and
 // redirects aren't followed. A router that didn't answer is asked again at the next
-// attempt, half a minute later at the earliest.
+// attempt, ten seconds later at the earliest.
 //
 // # Bounds
 //
