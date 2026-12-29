@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"net/netip"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -23,10 +24,49 @@ const (
 	foreignAAAA  = "2001:db8:f::53"
 )
 
+// siteRanges are where a computer's resolver has the addresses from that stand for sites.
+var siteRanges = []netip.Prefix{netip.MustParsePrefix("240.0.0.0/5"), netip.MustParsePrefix("2001:2::/48")}
+
+func isSite(a netip.Addr) bool {
+	return slices.ContainsFunc(siteRanges, func(r netip.Prefix) bool { return r.Contains(a) })
+}
+
+// whereSite says which address it was reached at, and from which.
+const (
+	wherePort = 8090
+	whereSite = `user root;
+worker_processes 1;
+pid /tmp/where.pid;
+error_log stderr;
+events {}
+http {
+  access_log off;
+  server {
+    listen 8090;
+    listen [::]:8090;
+    location / { return 200 "$server_addr $remote_addr\n"; }
+  }
+}
+`
+)
+
+func startWhere(t *testing.T, inet *lab.Node) {
+	t.Helper()
+	inet.WriteFile(t, "/tmp/where.conf", []byte(whereSite))
+	inet.MustExec(t, "nginx", "-c", "/tmp/where.conf")
+}
+
 // startResolvers starts the two resolvers out in the world on the internet
 // node: the devices' domestic one on :53, the exit's upstream on :5353.
-func startResolvers(t *testing.T, inet *lab.Node) (domestic, foreign *lab.Process) {
+// What the domestic one answers with is the internet node's, whereSite's.
+func startResolvers(t *testing.T, l *lab.Lab) (domestic, foreign *lab.Process) {
 	t.Helper()
+	inet, router := l.Node(lab.Internet), l.Node(lab.Router)
+	inet.MustExec(t, "ip", "addr", "add", domesticA+"/32", "dev", "lo")
+	inet.MustExec(t, "ip", "addr", "add", domesticAAAA+"/128", "dev", "lo")
+	router.MustExec(t, "ip", "route", "add", domesticA, "via", inet.IPv4(lab.NetServers).String())
+	router.MustExec(t, "ip", "-6", "route", "add", domesticAAAA, "via", inet.IPv6(lab.NetServers).String())
+	startWhere(t, inet)
 	domestic = inet.Start(t, "labdns", "-listen", ":53", "-a", domesticA, "-aaaa", domesticAAAA)
 	foreign = inet.Start(t, "labdns", "-listen", ":5353", "-a", foreignA, "-aaaa", foreignAAAA)
 	waitLog(t, domestic, "listening on :53/udp")
@@ -156,6 +196,27 @@ func mustResolve(t *testing.T, n *lab.Node, name string, v6 bool, want string) {
 	})
 }
 
+// mustReachSite is mustResolve for a name that a rule decides on a computer: its OS resolver has
+// an address that stands for the site, by which a connection gets to real, as from.
+func mustReachSite(t *testing.T, n *lab.Node, name, real string, from netip.Addr) (site netip.Addr) {
+	t.Helper()
+	lab.Eventually(t, 60*time.Second, func() error {
+		got, err := resolve(n, name, netip.MustParseAddr(real).Is6())
+		if err != nil {
+			return err
+		}
+		if site, err = netip.ParseAddr(got); err != nil || !isSite(site) {
+			return fmt.Errorf("%s resolves to %s, which stands for no site (%v)", name, got, err)
+		}
+		_, out, err := curlFrom(n, 10*time.Second, "-g", "http://"+netip.AddrPortFrom(site, wherePort).String())
+		if want := real + " " + from.String(); err != nil || strings.TrimSpace(out) != want {
+			return fmt.Errorf("%s by %s is %q, %v; want %q", name, site, out, err, want)
+		}
+		return nil
+	})
+	return site
+}
+
 // mustAsk asks name of a resolver at resolver's :53 directly (labdns's
 // client mode, so the node's own resolver and its cache stay out of it)
 // until the answer is want, an error counting as a retry.
@@ -177,13 +238,16 @@ func mustAsk(t *testing.T, n *lab.Node, resolver netip.Addr, name, want string) 
 
 // noLeaks checks what a device's physical side carried: DNS only to and
 // from the domestic resolver, only for names the rules send direct, and no
-// tunnel-bound or overlay name in the clear in any packet.
+// tunnel-bound or overlay name in the clear in any packet, nor an address that stands for a site.
 func noLeaks(t *testing.T, packets []lab.Packet, domestic netip.Addr) {
 	t.Helper()
 	direct := 0
 	for _, p := range packets {
 		if p.Network != lab.NetDevices {
 			continue // the TUN: inside the tunnel
+		}
+		if isSite(p.Src) || isSite(p.Dst) {
+			t.Errorf("a site's address on the physical network: %v → %v", p.Src, p.Dst)
 		}
 		for _, secret := range []string{"tunnel", "internal", "blocked"} {
 			if bytes.Contains(p.Payload, []byte(secret)) {

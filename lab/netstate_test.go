@@ -47,7 +47,7 @@ func routeTableRoutes(n *lab.Node, timeout time.Duration) (string, string, error
 	return v4, v6, nil
 }
 
-// guardState is the IPv6 leak guard's nftables table's state.
+// guardState is the state of a nftables table of thinkpol's, as the IPv6 leak guard's.
 type guardState string
 
 const (
@@ -56,11 +56,11 @@ const (
 	guardAbsent  guardState = "absent"  // no table by that name at all
 )
 
-// ipv6Guard reads the state from one `nft list table` call, so a table
+// tableState reads the state from one `nft list table` call, so a table
 // vanishing mid-read is just absent; any other nft failure is an error
 // (a poll retries it, a one-shot check fails with it).
-func ipv6Guard(n *lab.Node, timeout time.Duration) (guardState, error) {
-	res, err := execResult(n, timeout, "nft", "list", "table", "inet", "thinkpol-guard")
+func tableState(n *lab.Node, timeout time.Duration, table string) (guardState, error) {
+	res, err := execResult(n, timeout, "nft", "list", "table", "inet", table)
 	if err != nil {
 		if strings.Contains(res.Stderr, "No such file or directory") {
 			return guardAbsent, nil
@@ -75,12 +75,16 @@ func ipv6Guard(n *lab.Node, timeout time.Duration) (guardState, error) {
 
 // wantGuard returns an error unless the guard is in the wanted state.
 func wantGuard(n *lab.Node, timeout time.Duration, want guardState) error {
-	got, err := ipv6Guard(n, timeout)
+	return wantTable(n, timeout, "thinkpol-guard", want)
+}
+
+func wantTable(n *lab.Node, timeout time.Duration, table string, want guardState) error {
+	got, err := tableState(n, timeout, table)
 	if err != nil {
 		return err
 	}
 	if got != want {
-		return fmt.Errorf("the IPv6 guard: %s, want %s", got, want)
+		return fmt.Errorf("the nftables table %s: %s, want %s", table, got, want)
 	}
 	return nil
 }

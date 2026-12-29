@@ -76,7 +76,8 @@ func TestChains(t *testing.T) {
 		}
 	}
 	gateway6 := addr("2001:db8:5::1")
-	addAddrs(inet, resolver, gateway6, unavailable)
+	addAddrs(inet, resolver, gateway6, unavailable, addr(foreignA), addr(foreignAAAA))
+	startWhere(t, inet)
 	for _, s := range sites {
 		addAddrs(inet, s.v4, s.v6)
 		addAddrs(s.exitNode, s.exits[0], s.exits[1])
@@ -113,7 +114,7 @@ func TestChains(t *testing.T) {
 
 	device := devA.Capture(t, "")
 	relay := mid.Capture(t, "")
-	internet := inet.Capture(t, "dst port 80 or dst port 5353 or dst port 53 or icmp or icmp6")
+	internet := inet.Capture(t, "dst port 80 or dst port 8090 or dst port 5353 or dst port 53 or icmp or icmp6")
 	up[devA] = startUp(t, devA)
 	waitStatus(t, devA, mapApplied(version))
 	waitLog(t, up[devA], "the system resolves through the node")
@@ -139,8 +140,13 @@ func TestChains(t *testing.T) {
 	for _, s := range sites {
 		works(s.v4)
 		works(s.v6)
-		mustResolve(t, devA, "www."+s.chain+".test", false, foreignA)
-		mustResolve(t, devA, "www."+s.chain+".test", true, foreignAAAA)
+		if s.chain == "de" { // which a rule by name decides
+			mustReachSite(t, devA, "www.de.test", foreignA, s.exits[0])
+			mustReachSite(t, devA, "www.de.test", foreignAAAA, s.exits[1])
+		} else {
+			mustResolve(t, devA, "www.nl.test", false, foreignA)
+			mustResolve(t, devA, "www.nl.test", true, foreignAAAA)
+		}
 		// Full-size packets both ways: the device's first link carries larger
 		// ones than the links behind it.
 		for _, a := range []netip.Addr{s.v4, s.v6} {
@@ -172,7 +178,7 @@ func TestChains(t *testing.T) {
 	wantNoAnswer(t, devA, "down.nl.test", "a name of a chain whose exit is dead")
 	works(sites[1].v4)
 	works(sites[1].v6)
-	mustResolve(t, devA, "up.de.test", false, foreignA)
+	mustReachSite(t, devA, "up.de.test", foreignA, sites[1].exits[0])
 	waitStatusFor(t, devA, exitNoHandshakeBound(), nil, problem("exit_node_no_handshake"), via(""))
 
 	up[nl] = startUp(t, nl)
@@ -187,7 +193,7 @@ func TestChains(t *testing.T) {
 	}
 	entries := map[netip.Addr]bool{servers[0].IPv4(lab.NetServers): true, servers[3].IPv4(lab.NetServers): true}
 	outside := func(a netip.Addr) bool {
-		return netip.MustParsePrefix("203.0.113.0/24").Contains(a) || netip.MustParsePrefix("2001:db8:5::/64").Contains(a)
+		return netip.MustParsePrefix("203.0.113.0/24").Contains(a) || netip.MustParsePrefix("2001:db8:5::/64").Contains(a) || a == addr(foreignAAAA)
 	}
 	for _, p := range device.Stop() {
 		if p.Network == lab.NetDevices && p.Outgoing && !entries[p.Dst] && (outside(p.Dst) || p.DstPort != 0) {
@@ -227,7 +233,7 @@ func TestChains(t *testing.T) {
 			saw("names in "+strings.Join(labels[max(0, len(labels)-2):], "."), netip.MustParseAddrPort(f[4]).Addr().Unmap())
 		}
 	}
-	want := map[string]netip.Addr{}
+	want := map[string]netip.Addr{foreignA: sites[1].exits[0], foreignAAAA: sites[1].exits[1]}
 	for _, s := range sites {
 		want[s.v4.String()], want[s.v6.String()], want["names in "+s.chain+".test"] = s.exits[0], s.exits[1], s.exits[0]
 	}

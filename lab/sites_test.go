@@ -200,12 +200,9 @@ ip -n container route add default via 172.30.0.1`)
 	if err := physical.Complete(); err != nil {
 		t.Fatal(err)
 	}
-	ranges := []netip.Prefix{netip.MustParsePrefix("240.0.0.0/5"), netip.MustParsePrefix("2001:2::/48")}
 	for _, p := range physical.Stop() {
-		for _, r := range ranges {
-			if r.Contains(p.Src) || r.Contains(p.Dst) {
-				t.Fatalf("a site's address on the physical network: %s -> %s", p.Src, p.Dst)
-			}
+		if isSite(p.Src) || isSite(p.Dst) {
+			t.Fatalf("a site's address on the physical network: %s -> %s", p.Src, p.Dst)
 		}
 	}
 }
