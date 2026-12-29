@@ -28,10 +28,10 @@ func heap() int {
 	return int(m.HeapAlloc)
 }
 
-// fill writes to c until nobody takes any more.
+// fill writes to c for as long as it is open.
 func fill(c net.Conn, b []byte) {
+	_ = c.SetWriteDeadline(time.Time{})
 	for {
-		_ = c.SetWriteDeadline(time.Now().Add(300 * time.Millisecond))
 		if _, err := c.Write(b); err != nil {
 			return
 		}
