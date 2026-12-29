@@ -426,12 +426,12 @@
 //
 // [Report] is what a member sends to whoever helps them (`thinkpol report`): one text with
 // the status, a joining, the log and some of the diagnostics. It names what goes in, never
-// what stays out: no join code, no subnets of the local network, none of the member's own
-// rules, apps or host parts, and of the log what the group gets, whoever asks. The service
-// is asked for everything at once and for a short time, so a report also comes from one that
-// hangs, and says so; with no service it says that. `thinkpol report -save`,
-// which the apps run, puts it on the desktop as a new file; nothing is sent, and nothing
-// else writes it to disk.
+// what stays out: no join code, no subnets of the local network, no other VPN's domains,
+// none of the member's own rules, apps or host parts, and of the log what the group gets,
+// whoever asks. The service is asked for everything at once and for a short time, so a
+// report also comes from one that hangs, and says so; with no service it says that.
+// `thinkpol report -save`, which the apps run, puts it on the desktop as a new file;
+// nothing is sent, and nothing else writes it to disk.
 //
 // # What it reports
 //

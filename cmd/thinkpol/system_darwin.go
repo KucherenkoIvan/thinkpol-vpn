@@ -11,7 +11,4 @@ func systemVersion() string {
 	return "macOS " + v
 }
 
-// clockSays nothing: only an administrator may ask.
-func clockSays() string { return "" }
-
 func desktopFolder(home string) string { return filepath.Join(home, "Desktop") }

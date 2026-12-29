@@ -432,7 +432,7 @@ After the first error the choice *is* stored and enforced: `status` then shows `
 
 #### `logs`
 
-Prints the agent's in-memory log ring. Root only. Synopsis: `thinkpol logs [-socket path] [-n lines] [-f]`.
+Prints the agent's in-memory log ring: whole to root, and to the `thinkpol` group without debug lines, plugins' lines and addresses. Synopsis: `thinkpol logs [-socket path] [-n lines] [-f]`.
 
 | Flag | Default | Meaning |
 |---|---|---|
@@ -446,7 +446,7 @@ time=2026-10-28T11:50:21.210Z level=INFO msg="route table applied" service=think
 time=2026-10-28T11:50:22.135Z level=INFO msg="split tunnel set" service=thinkpol split_tunnel=space
 ```
 
-When the ring dropped lines before they could be sent, a line `... N lines dropped from the log before they could be sent` comes first. As alice: `thinkpol logs: permission denied: only root may do that`.
+When the ring dropped lines before they could be sent, a line `... N lines dropped from the log before they could be sent` comes first. Outside the group: `permission denied`.
 
 #### `diag`
 

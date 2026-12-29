@@ -6,10 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"regexp"
 	"runtime"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/localapi"
@@ -34,7 +32,7 @@ func runReport(ctx context.Context, e env, args []string) error {
 	if !noArgs(cmd.FlagSet) {
 		return errUsage
 	}
-	r := localapi.Report{Socket: *cmd.socket, Command: resolveVersion(), System: systemVersion() + " " + runtime.GOARCH, Clock: clockSays(), Service: service.HostService, Words: said}
+	r := localapi.Report{Socket: *cmd.socket, Command: resolveVersion(), System: systemVersion() + " " + runtime.GOARCH, Service: service.HostService, Words: said}
 	if !*save {
 		return r.Write(ctx, e.stdout)
 	}
@@ -42,22 +40,13 @@ func runReport(ctx context.Context, e env, args []string) error {
 	if err := r.Write(ctx, &text); err != nil {
 		return err
 	}
-	host, _ := os.Hostname()
 	home, _ := os.UserHomeDir()
-	path, err := saveReport(text.Bytes(), reportName(host, time.Now()), desktopFolder(home), home, os.TempDir())
+	path, err := saveReport(text.Bytes(), "thinkpol-report-"+time.Now().Format("2006-01-02-150405"), desktopFolder(home), home, os.TempDir())
 	if err != nil {
 		return err
 	}
 	_, err = fmt.Fprintln(e.stdout, path)
 	return err
-}
-
-// A network may name a machine by its address, as in 192-0-2-1.example.net.
-var notInName = regexp.MustCompile(`\d+-\d+-\d+-\d+|[^\pL\pN-]`)
-
-func reportName(host string, now time.Time) string {
-	host, _, _ = strings.Cut(host, ".")
-	return "thinkpol-report-" + notInName.ReplaceAllString(host, "") + "-" + now.Format("2006-01-02-150405")
 }
 
 // saveReport writes to the first of dirs that takes a new file, which ends in a number of its own.

@@ -68,6 +68,7 @@ func TestTextNamesNoHost(t *testing.T) {
 		"lookup relay.example.net on 192.0.2.53:53: no such host":                            "lookup <name> on <addr>: no such host",
 		"lookup relay.example.net: i/o timeout":                                              "lookup <name> i/o timeout",
 		"x509: certificate is valid for a.example.net, b.example.net, not relay.example.net": "x509: certificate is <name>",
+		"x509: “relay.example.net” certificate is expired":                                   "x509: <name> certificate is expired",
 		"the tunnel runs": "the tunnel runs",
 	} {
 		if got := redact.Text(in); got != want {

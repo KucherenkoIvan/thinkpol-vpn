@@ -26,8 +26,6 @@ type Report struct {
 	Socket string
 	// Command and System are this program's version and what it runs on.
 	Command, System string
-	// Clock follows the time, with what the OS says of its clock.
-	Clock string
 	// Service is what the OS has of the service, for when that doesn't answer.
 	Service func() []string
 	// Words are a failure's, for a person.
@@ -86,7 +84,7 @@ func (r Report) Write(ctx context.Context, w io.Writer) error {
 		return err == nil
 	}
 
-	line("thinkpol report, %s%s", now.Format(clock), r.Clock)
+	line("thinkpol report, %s", now.Format(clock))
 	line("command: %s, %s", r.Command, r.System)
 	if err := cmp.Or(a.down, a.stErr); err != nil {
 		line("service: %s", why(err))
@@ -106,9 +104,12 @@ func (r Report) Write(ctx context.Context, w io.Writer) error {
 			if k := a.st.GetKillSwitch(); k != nil {
 				k.LocalNetworkSubnets = nil
 			}
+			if h := a.st.GetHealth(); h != nil {
+				h.DnsCauses = nil // another VPN's domains
+			}
 			_ = WriteStatus(&b, a.st, now)
 		}
-		if part("Log, since the service started", a.logErr) {
+		if part("Log, since the service started, or its newest 256 KiB", a.logErr) {
 			line("Its details and its addresses are left out: an administrator sees them with `thinkpol logs`.\n")
 			_ = WriteLogLines(&b, a.log, 0)
 		}

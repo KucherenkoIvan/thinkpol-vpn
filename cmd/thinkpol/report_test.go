@@ -5,7 +5,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 )
 
 func TestAReportGoesToTheFirstFolderThatTakesIt(t *testing.T) {
@@ -24,22 +23,6 @@ func TestAReportGoesToTheFirstFolderThatTakesIt(t *testing.T) {
 	}
 	if path, err := saveReport([]byte("x"), "report", noFolder); err == nil {
 		t.Errorf("no folder took it, and it is at %q", path)
-	}
-}
-
-func TestAReportsNameSaysTheMachineAndNoAddress(t *testing.T) {
-	now := time.Date(2026, 12, 29, 20, 41, 31, 0, time.UTC)
-	for host, want := range map[string]string{
-		"anns-laptop":                "thinkpol-report-anns-laptop-2026-12-29-204131",
-		"anns-laptop.example.net":    "thinkpol-report-anns-laptop-2026-12-29-204131",
-		"host-192-0-2-1.example.net": "thinkpol-report-host--2026-12-29-204131",
-		"192.0.2.1":                  "thinkpol-report-192-2026-12-29-204131",
-		`..\a/b`:                     "thinkpol-report--2026-12-29-204131",
-		"Анин ноутбук":               "thinkpol-report-Анинноутбук-2026-12-29-204131",
-	} {
-		if got := reportName(host, now); got != want {
-			t.Errorf("%q: %q, want %q", host, got, want)
-		}
 	}
 }
 

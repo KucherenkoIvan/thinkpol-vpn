@@ -15,6 +15,7 @@ import (
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/agenttest"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
 	"github.com/KucherenkoIvan/thinkpol-vpn/join"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 	localapiv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/localapi/v1"
@@ -78,11 +79,17 @@ func TestAReportComesWithWhatAnswers(t *testing.T) {
 	t.Parallel()
 	hung := make(chan struct{})
 	defer close(hung)
-	s := serveMachine(t, me(), me(), agent.Status{Space: netmap.SpaceID{0xab, 1}, MapVersion: 7}, func(o *Options) {
+	st := agent.Status{Space: netmap.SpaceID{0xab, 1}, MapVersion: 7, DataPlane: &dataplane.Status{}}
+	st.Names.Unprotected, st.Names.Causes = true, []string{"another VPN has corp.example.net"}
+	s := serveMachine(t, me(), me(), st, func(o *Options) {
 		o.Diagnose = func(context.Context, bool) agent.Diagnostics { <-hung; return agent.Diagnostics{} }
 	})
 	slog.New(slog.NewTextHandler(s.logs, nil)).Info("tunnel running")
-	holds(t, report(t, s.socket), "service: running", "tunnel running", "doesn't answer")
+	got := report(t, s.socket)
+	holds(t, got, "service: running", "dns_not_protected", "tunnel running", "doesn't answer")
+	if strings.Contains(got, "corp.example.net") {
+		t.Error("the report has another VPN's domain")
+	}
 }
 
 func TestAReportOfAServiceThatHangsSaysSo(t *testing.T) {

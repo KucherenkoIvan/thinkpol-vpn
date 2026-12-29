@@ -4,8 +4,6 @@ import (
 	"os"
 	"os/exec"
 	"strings"
-
-	"golang.org/x/sys/unix"
 )
 
 func systemVersion() string {
@@ -16,16 +14,6 @@ func systemVersion() string {
 		}
 	}
 	return "Linux"
-}
-
-func clockSays() string {
-	switch state, err := unix.Adjtimex(&unix.Timex{}); {
-	case err != nil:
-		return ""
-	case state == unix.TIME_ERROR:
-		return ", not synchronised"
-	}
-	return ", synchronised"
 }
 
 func desktopFolder(string) string {
