@@ -490,7 +490,12 @@ func exitReason(err error) ExitReason {
 // OutletConfig is what the process of package outlet is told.
 type OutletConfig struct {
 	dataplane.OutletConfig
-	Version   int
+	Version int
+	OutletSettings
+}
+
+// OutletSettings are config.json's for egress. Without Upstreams the exit resolves no names.
+type OutletSettings struct {
 	Interface string
 	Allowed   []netip.Prefix
 	Upstreams []netip.AddrPort

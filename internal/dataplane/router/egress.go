@@ -7,6 +7,8 @@ import (
 	"sync/atomic"
 
 	"golang.zx2c4.com/wireguard/tun"
+
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/packet"
 )
 
 const egressBatch = 32
@@ -192,7 +194,7 @@ func (e *Egress) Write(bufs [][]byte, offset int) (int, error) {
 	var fwd uint64
 	if c.forward[e] {
 		for _, b := range out {
-			if dst, ok := destination(b[offset:]); ok && !c.local[dst] {
+			if _, dst, ok := packet.Addresses(b[offset:]); ok && !c.local[dst] {
 				fwd++
 			}
 		}

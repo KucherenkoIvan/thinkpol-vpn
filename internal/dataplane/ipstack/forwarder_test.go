@@ -4,6 +4,7 @@ package ipstack_test
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"net"
@@ -11,13 +12,16 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/unix"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/ipstack"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/ipstack/ipstacktest"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/packet"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/packettest"
 )
 
@@ -203,7 +207,7 @@ func TestRecheck(t *testing.T) {
 	if _, n := a.f.Len(); n != 0 {
 		t.Errorf("%d of their sockets are open", n)
 	}
-	if a.f.Take(datagram(own6, to, ipstack.UDP)) {
+	if a.f.Take(datagram(own6, to, packet.UDP)) {
 		t.Error("a packet of theirs goes")
 	}
 	if _, err := near.Write([]byte("x")); err != nil {
@@ -252,12 +256,12 @@ func TestUnreachable(t *testing.T) {
 	if ipstack.Unreachable(datagram(own4, far, 47)) == nil {
 		t.Error("nobody says that another protocol doesn't go")
 	}
-	about := ipstack.Unreachable(datagram(own4, far, ipstack.UDP))
+	about := ipstack.Unreachable(datagram(own4, far, packet.UDP))
 	for what, p := range map[string][]byte{
 		"an ICMP error": about,
-		"multicast":     datagram(own4, netip.MustParseAddrPort("224.0.0.251:5353"), ipstack.UDP),
-		"multicast 6":   datagram(own6, netip.MustParseAddrPort("[ff02::fb]:5353"), ipstack.UDP),
-		"broadcast":     datagram(own4, netip.MustParseAddrPort("255.255.255.255:9"), ipstack.UDP),
+		"multicast":     datagram(own4, netip.MustParseAddrPort("224.0.0.251:5353"), packet.UDP),
+		"multicast 6":   datagram(own6, netip.MustParseAddrPort("[ff02::fb]:5353"), packet.UDP),
+		"broadcast":     datagram(own4, netip.MustParseAddrPort("255.255.255.255:9"), packet.UDP),
 		"not a packet":  {0x45},
 	} {
 		if ipstack.Unreachable(p) != nil {
@@ -266,18 +270,45 @@ func TestUnreachable(t *testing.T) {
 	}
 }
 
+// What waits at a listener holds memory that is nobody's.
+func TestFewWaitToBeAccepted(t *testing.T) {
+	var a, b ipstacktest.Host
+	a = ipstacktest.NewHost(t, mtu, func(p []byte) { b.Take(p) })
+	b = ipstacktest.NewHost(t, mtu, func(p []byte) { a.Take(p) })
+	at := netip.MustParseAddrPort("100.64.0.1:53")
+	l, err := b.Listen(at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = l.Close() }()
+	var all sync.WaitGroup
+	for range 100 {
+		all.Go(func() {
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+			if c, err := a.Dial(ctx, "tcp", own4, at); err == nil {
+				t.Cleanup(func() { _ = c.Close() })
+			}
+		})
+	}
+	all.Wait()
+	if n := len(b.RegisteredEndpoints()); n < 10 || n > 50 { // and those that are half open
+		t.Errorf("%d connections of 100 wait", n)
+	}
+}
+
 func TestWhatIsNotOpened(t *testing.T) {
 	a := newSender(t, ipstack.Options{})
 	loop, loop6 := netip.MustParseAddrPort("127.0.0.1:9"), netip.MustParseAddrPort("[::ffff:127.0.0.1]:9")
-	fragment := datagram(own4, loop, ipstack.UDP)
+	fragment := datagram(own4, loop, packet.UDP)
 	fragment[7] = 1
 	for what, p := range map[string][]byte{
-		"what may not go":             datagram(own4, netip.MustParseAddrPort("192.0.2.1:9"), ipstack.UDP),
-		"IPv4 in an IPv6 address":     datagram(own6, loop6, ipstack.UDP),
+		"what may not go":             datagram(own4, netip.MustParseAddrPort("192.0.2.1:9"), packet.UDP),
+		"IPv4 in an IPv6 address":     datagram(own6, loop6, packet.UDP),
 		"a fragment":                  fragment,
 		"another protocol":            datagram(own4, loop, 47),
 		"not a packet":                {0x45},
-		"a header that says too much": append([]byte{0x4f}, datagram(own4, loop, ipstack.UDP)[1:]...),
+		"a header that says too much": append([]byte{0x4f}, datagram(own4, loop, packet.UDP)[1:]...),
 	} {
 		if a.f.Take(p) {
 			t.Errorf("%s: taken", what)
@@ -287,7 +318,7 @@ func TestWhatIsNotOpened(t *testing.T) {
 		t.Errorf("%d sockets", n)
 	}
 	a.f.Close()
-	if a.f.Take(datagram(own4, loop, ipstack.UDP)) || a.f.Take(packettest.TCPSegment(netip.AddrPortFrom(own4, 40000), loop, ipstack.SYN)) {
+	if a.f.Take(datagram(own4, loop, packet.UDP)) || a.f.Take(packettest.TCPSegment(netip.AddrPortFrom(own4, 40000), loop, packet.SYN)) {
 		t.Error("taken after its end")
 	}
 }
@@ -309,15 +340,15 @@ func TestAPing(t *testing.T) {
 	for _, c := range []struct {
 		from, to                 string
 		protocol, request, reply byte
-	}{{"100.64.0.7", "127.0.0.1", ipstack.ICMP4, 8, 0}, {"fd00::7", "::1", ipstack.ICMP6, 128, 129}} {
+	}{{"100.64.0.7", "127.0.0.1", packet.ICMP4, 8, 0}, {"fd00::7", "::1", packet.ICMP6, 128, 129}} {
 		p := datagram(netip.MustParseAddr(c.from), netip.AddrPortFrom(netip.MustParseAddr(c.to), 0), c.protocol)
-		copy(p[ipstack.HeadOf(p):], []byte{c.request, 0, 0, 0, 0x12, 0x34, 0, 1})
+		copy(p[packet.HeadOf(p):], []byte{c.request, 0, 0, 0, 0x12, 0x34, 0, 1})
 		if !f.Take(p) {
 			t.Fatalf("%s isn't taken", c.to)
 		}
 		got := <-answers
-		src, dst, _ := ipstack.Addresses(got)
-		if m := got[ipstack.HeadOf(got):]; src.String() != c.to || dst.String() != c.from || !slices.Equal(append(m[:2:2], m[4:]...), append([]byte{c.reply, 0, 0x12, 0x34, 0, 1}, "payload"...)) {
+		src, dst, _ := packet.Addresses(got)
+		if m := got[packet.HeadOf(got):]; src.String() != c.to || dst.String() != c.from || !slices.Equal(append(m[:2:2], m[4:]...), append([]byte{c.reply, 0, 0x12, 0x34, 0, 1}, "payload"...)) {
 			t.Errorf("%s: % x", c.to, got)
 		}
 	}

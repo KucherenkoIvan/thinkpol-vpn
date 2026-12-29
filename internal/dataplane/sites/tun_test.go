@@ -13,7 +13,7 @@ import (
 
 	wgtun "golang.zx2c4.com/wireguard/tun"
 
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/ipstack"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/packet"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
@@ -84,7 +84,7 @@ func TestABatchIsSorted(t *testing.T) {
 	const from = "100.64.0.7:40000"
 	to := func(a netip.Addr) string { return netip.AddrPortFrom(a, 443).String() }
 	one, two := datagram(from, "198.51.100.1:9"), datagram(from, "198.51.100.2:9")
-	d.batch = [][]byte{datagram(from, to(in)), one, segment(from, to(direct), ipstack.SYN), datagram(from, to(direct)), datagram(from, "240.0.0.9:443"), two}
+	d.batch = [][]byte{datagram(from, to(in)), one, segment(from, to(direct), packet.SYN), datagram(from, to(direct)), datagram(from, "240.0.0.9:443"), two}
 	var carried [][]byte
 	s.Carry(func(p []byte, chain string) {
 		if chain != "nl" {
@@ -104,7 +104,7 @@ func TestABatchIsSorted(t *testing.T) {
 		t.Fatalf("carried: %x", carried)
 	}
 	reset := <-d.got
-	if src, dst, _ := ipstack.Addresses(reset); src != direct || dst != own4 || reset[ipstack.HeadOf(reset)+13]&4 == 0 {
+	if src, dst, _ := packet.Addresses(reset); src != direct || dst != own4 || reset[packet.HeadOf(reset)+13]&4 == 0 {
 		t.Errorf("no reset for the direct site's connection but %x", reset)
 	}
 	b := append(make([]byte, 16), datagram("192.0.2.1:443", from)...)

@@ -12,6 +12,8 @@ import (
 	"github.com/google/nftables"
 	"github.com/google/nftables/binaryutil"
 	"github.com/google/nftables/expr"
+
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/netcfg"
 )
 
 const (
@@ -97,15 +99,6 @@ func checkReversePath(proc string) error {
 	return err
 }
 
-// sysctlOf is the greater of an interface's and of all's, which is what the kernel takes.
-func sysctlOf(proc, ifc, key string) string {
-	value := func(where string) string {
-		b, _ := os.ReadFile(filepath.Join(proc, "sys/net/ipv4/conf", where, key))
-		return strings.TrimSpace(string(b))
-	}
-	return max(value("all"), value(ifc))
-}
-
 // strictReversePath is the interface of a default route that has a strict rp_filter, "" for none.
 func strictReversePath(proc string) (string, error) {
 	routes, err := os.ReadFile(filepath.Join(proc, "net/route")) // the main table's
@@ -117,7 +110,7 @@ func strictReversePath(proc string) (string, error) {
 		if len(f) < 2 || f[1] != "00000000" {
 			continue
 		}
-		if sysctlOf(proc, f[0], "rp_filter") == "1" {
+		if netcfg.StrictReversePath(proc, f[0]) {
 			return f[0], nil
 		}
 	}

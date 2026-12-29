@@ -16,6 +16,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/ipstack"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/ipstack/ipstacktest"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/packet"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/packettest"
 	"github.com/KucherenkoIvan/thinkpol-vpn/lists"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
@@ -64,7 +65,7 @@ func newApp(t *testing.T, direct ...string) *app {
 	t.Helper()
 	a := &app{t: t, engine: make(chan []byte, 1000)}
 	a.Host = ipstacktest.NewHost(t, testMTU, func(p []byte) {
-		_, dst, _ := ipstack.Addresses(p)
+		_, dst, _ := packet.Addresses(p)
 		if !dns.IsSite(dst) && a.d.Take(p) { // here, for the tests' far ends are at the loopback address
 			return
 		}
@@ -111,7 +112,7 @@ func TestTheRulesChange(t *testing.T) {
 	if _, err := c.WriteTo([]byte("who"), net.UDPAddrFromAddrPort(to)); err != nil {
 		t.Fatal(err)
 	}
-	if _, dst, _ := ipstack.Addresses(<-a.engine); dst != to.Addr() {
+	if _, dst, _ := packet.Addresses(<-a.engine); dst != to.Addr() {
 		t.Errorf("the engine got a packet to %v", dst)
 	}
 
@@ -336,25 +337,25 @@ func TestTwoSitesByOnePort(t *testing.T) {
 	answersTo := func(p []byte, want string) {
 		t.Helper()
 		a.sites.Answer(p)
-		if src, _, _ := ipstack.Addresses(p); src != netip.MustParseAddrPort(want).Addr() {
+		if src, _, _ := packet.Addresses(p); src != netip.MustParseAddrPort(want).Addr() {
 			t.Errorf("an answer from %v, want %s", src, want)
 		}
 	}
-	for _, packet := range []func(from, to string) []byte{datagram, func(from, to string) []byte { return segment(from, to, ipstack.SYN) }} {
-		if !a.send(packet(from, one)) || a.send(packet(from, two)) || a.send(packet(from, real)) || !a.send(packet(from, one)) {
+	for _, made := range []func(from, to string) []byte{datagram, func(from, to string) []byte { return segment(from, to, packet.SYN) }} {
+		if !a.send(made(from, one)) || a.send(made(from, two)) || a.send(made(from, real)) || !a.send(made(from, one)) {
 			t.Error("the first has the way, and nobody else")
 		}
-		answersTo(packet(real, from), one)
-		if !a.send(packet("100.64.0.7:40001", two)) {
+		answersTo(made(real, from), one)
+		if !a.send(made("100.64.0.7:40001", two)) {
 			t.Error("another port is refused as well")
 		}
 		for _, e := range a.sites.known {
 			e.used = e.used.Add(-ipstack.UnusedFor)
 		}
-		if !a.send(packet(from, two)) {
+		if !a.send(made(from, two)) {
 			t.Error("refused long after the first")
 		}
-		answersTo(packet(real, from), two)
+		answersTo(made(real, from), two)
 	}
 	a.rules(nil)
 	if len(a.sites.known) != 0 {
@@ -423,11 +424,11 @@ func TestAPortThatWentIntoTheTunnelGoesDirect(t *testing.T) {
 	}})
 	site := netip.AddrPortFrom(a.site("a.example", "192.0.2.1"), 443).String()
 	const from = "100.64.0.7:40000"
-	if !a.send(segment(from, site, ipstack.SYN)) || !a.send(segment(from, site, ipstack.ACK)) {
+	if !a.send(segment(from, site, packet.SYN)) || !a.send(segment(from, site, packet.ACK)) {
 		t.Fatal("the first connection doesn't go into the tunnel")
 	}
 	a.site("a.example", direct.String())
-	if a.send(segment(from, site, ipstack.SYN)) || a.send(segment(from, site, ipstack.ACK)) {
+	if a.send(segment(from, site, packet.SYN)) || a.send(segment(from, site, packet.ACK)) {
 		t.Error("the second one goes into the tunnel")
 	}
 }
@@ -437,8 +438,8 @@ func TestAChecksumIsNeverNone(t *testing.T) {
 	real := netip.MustParseAddr("2001:db8::1")
 	for port := range uint16(1<<16 - 1) {
 		p := datagram(netip.AddrPortFrom(own6, port+1).String(), "[2001:2::1]:443")
-		readdress(p, ipstack.UDP, real, false)
-		if p[ipstack.HeadOf(p)+6] == 0 && p[ipstack.HeadOf(p)+7] == 0 {
+		readdress(p, packet.UDP, real, false)
+		if p[packet.HeadOf(p)+6] == 0 && p[packet.HeadOf(p)+7] == 0 {
 			t.Fatalf("from port %d", port+1)
 		}
 	}
@@ -453,7 +454,7 @@ func TestWhatOfASiteIsDropped(t *testing.T) {
 	fragment[6] = 0x20
 	unknown := datagram("100.64.0.7:40000", to)
 	unknown[9] = 47
-	for what, p := range map[string][]byte{"a fragment": fragment, "GRE": unknown, "of no connection": segment("100.64.0.7:40000", to, ipstack.ACK), "forgotten": datagram("100.64.0.7:40000", "240.0.0.1:443")} {
+	for what, p := range map[string][]byte{"a fragment": fragment, "GRE": unknown, "of no connection": segment("100.64.0.7:40000", to, packet.ACK), "forgotten": datagram("100.64.0.7:40000", "240.0.0.1:443")} {
 		if a.send(p) {
 			t.Errorf("%s has left", what)
 		}

@@ -16,6 +16,7 @@ import (
 	"gvisor.dev/gvisor/pkg/tcpip/stack"
 	"gvisor.dev/gvisor/pkg/tcpip/transport/tcp"
 	"gvisor.dev/gvisor/pkg/tcpip/transport/udp"
+	"gvisor.dev/gvisor/pkg/waiter"
 )
 
 // The ports a stack asks from, which Linux gives no program by itself: its own begin at 32768.
@@ -71,14 +72,14 @@ func (n *Stack) WriteNotify() {
 }
 
 // Take is for a packet that has an IP header.
-func (n *Stack) Take(packet []byte) {
+func (n *Stack) Take(p []byte) {
 	proto := tcpip.NetworkProtocolNumber(ipv4.ProtocolNumber)
-	if packet[0]>>4 == 6 {
+	if p[0]>>4 == 6 {
 		proto = ipv6.ProtocolNumber
 	}
-	p := stack.NewPacketBuffer(stack.PacketBufferOptions{Payload: buffer.MakeWithData(packet)}) // a copy
-	n.ep.InjectInbound(proto, p)
-	p.DecRef()
+	b := stack.NewPacketBuffer(stack.PacketBufferOptions{Payload: buffer.MakeWithData(p)}) // a copy
+	n.ep.InjectInbound(proto, b)
+	b.DecRef()
 }
 
 func (n *Stack) Dial(ctx context.Context, network string, local netip.Addr, to netip.AddrPort) (net.Conn, error) {
@@ -90,9 +91,22 @@ func (n *Stack) Dial(ctx context.Context, network string, local netip.Addr, to n
 	return gonet.DialUDP(n.Stack, &from, &remote, proto)
 }
 
+// Listen lets 16 connections wait to be accepted: they hold memory that nobody counts.
 func (n *Stack) Listen(at netip.AddrPort) (net.Listener, error) {
 	a, proto := full(at)
-	return gonet.ListenTCP(n.Stack, a, proto)
+	var wq waiter.Queue
+	ep, err := n.NewEndpoint(tcp.ProtocolNumber, proto, &wq)
+	if err != nil {
+		return nil, fmt.Errorf("listen at %v: %v", at, err)
+	}
+	if err = ep.Bind(a); err == nil {
+		err = ep.Listen(16)
+	}
+	if err != nil {
+		ep.Close()
+		return nil, fmt.Errorf("listen at %v: %v", at, err)
+	}
+	return gonet.NewTCPListener(n.Stack, &wq, ep), nil
 }
 
 func (n *Stack) ListenPacket(at netip.AddrPort) (net.PacketConn, error) {

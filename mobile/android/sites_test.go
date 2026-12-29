@@ -7,8 +7,8 @@ import (
 	"testing"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/ipstack"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/ipstack/ipstacktest"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/packet"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/lists"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
@@ -46,7 +46,7 @@ func TestASiteOfTheSpaceBefore(t *testing.T) {
 	answered := func(site netip.Addr) {
 		t.Helper()
 		sends(site)
-		if src, _, _ := ipstack.Addresses(h.tuns[len(h.tuns)-1].gets(t)); src != site {
+		if src, _, _ := packet.Addresses(h.tuns[len(h.tuns)-1].gets(t)); src != site {
 			t.Errorf("an answer from %v, want %v", src, site)
 		}
 		<-seen
@@ -80,7 +80,7 @@ func TestASiteIsForTheVPNsApps(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if src, dst, _ := ipstack.Addresses(h.tuns[0].gets(t)); src != site || dst != own4 {
+	if src, dst, _ := packet.Addresses(h.tuns[0].gets(t)); src != site || dst != own4 {
 		t.Errorf("an answer from %v to %v", src, dst)
 	}
 	if len(seen) != 1 || len(asked) != 2 || asked[0] != at {

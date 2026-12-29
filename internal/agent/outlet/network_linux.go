@@ -3,13 +3,12 @@
 package outlet
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net"
 	"net/netip"
-	"os"
 	"slices"
-	"strings"
 	"syscall"
 
 	"github.com/vishvananda/netlink"
@@ -34,8 +33,8 @@ func findNetwork(named string, overlay []netip.Addr) (Network, error) {
 		return n, err
 	}
 	n.On = append(n.On, on...)
-	first, ferr := egress.FindUplink()
-	up, err := first, ferr
+	first, err := egress.FindUplink()
+	up := first
 	if named != "" {
 		i, ierr := egress.FindInterface(named)
 		up, err = i.Uplink, ierr
@@ -59,7 +58,7 @@ func findNetwork(named string, overlay []netip.Addr) (Network, error) {
 	if slices.ContainsFunc(leaves, func(a netip.Addr) bool { return slices.Contains(overlay, a) }) {
 		return n, fmt.Errorf("%w: %s is thinkpol's own", egress.ErrNeedsGateway, up.Name)
 	}
-	if up.Name != first.Name && strict(up.Name) {
+	if up.Name != first.Name && netcfg.StrictReversePath("/proc", up.Name) {
 		return n, fmt.Errorf("%w: rp_filter drops what comes back by %s: run sysctl -w net.ipv4.conf.%s.rp_filter=2", egress.ErrNeedsGateway, up.Name, up.Name)
 	}
 	if err := bindable(up.Name); err != nil {
@@ -83,7 +82,13 @@ func plain(addrs []net.Addr) (out []netip.Addr) {
 // interface, which may have half the internet: an address says its network only where it has
 // one, and IPv6's may not.
 func onLink() (out []netip.Prefix, err error) {
-	routes, err := netlink.RouteListFiltered(netlink.FAMILY_ALL, &netlink.Route{Table: unix.RT_TABLE_MAIN}, netlink.RT_FILTER_TABLE)
+	var routes []netlink.Route
+	for range 10 { // while they change
+		routes, err = netlink.RouteListFiltered(netlink.FAMILY_ALL, &netlink.Route{Table: unix.RT_TABLE_MAIN}, netlink.RT_FILTER_TABLE)
+		if !errors.Is(err, netlink.ErrDumpInterrupted) {
+			break
+		}
+	}
 	if err != nil {
 		return nil, fmt.Errorf("the networks this machine is on: %w", err)
 	}
@@ -103,32 +108,15 @@ func onLink() (out []netip.Prefix, err error) {
 	return out, err
 }
 
-// strict is whether the kernel drops what comes in by an interface that it wouldn't send the
-// answer by. It takes the greater of the two.
-func strict(name string) bool {
-	filter := func(of string) string {
-		b, _ := os.ReadFile("/proc/sys/net/ipv4/conf/" + of + "/rp_filter")
-		return strings.TrimSpace(string(b))
-	}
-	return max(filter("all"), filter(name)) == "1"
-}
-
 func bindable(name string) error {
-	c, err := net.ListenUDP("udp", nil)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = c.Close() }()
-	raw, err := c.SyscallConn()
-	if err != nil {
-		return err
-	}
-	if err := ifbind.ByName(name)("udp4", "", raw); errors.Is(err, unix.EPERM) {
+	c, err := (&net.ListenConfig{Control: ifbind.ByName(name)}).ListenPacket(context.Background(), "udp4", ":0")
+	switch {
+	case errors.Is(err, unix.EPERM):
 		return fmt.Errorf("%w: only the superuser binds to an interface here, as before Linux 5.7", egress.ErrUnsupported)
-	} else if err != nil {
+	case err != nil:
 		return fmt.Errorf("%w: %w", egress.ErrInterfaceDown, err)
 	}
-	return nil
+	return c.Close()
 }
 
 // matters is whether a message may change what findNetwork finds. Other tables than the main

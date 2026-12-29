@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net"
 	"net/netip"
+	"reflect"
 	"slices"
 	"sync/atomic"
 	"syscall"
@@ -19,6 +20,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/ifbind"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/ipstack"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/packet"
 )
 
 const (
@@ -120,6 +122,9 @@ func (o *outlet) set(c supervisor.OutletConfig, n Network) {
 		}
 	}
 	was := o.now.Swap(s)
+	if reflect.DeepEqual(was, s) { // else each router's word on the network empties the resolver's cache
+		return
+	}
 	moved := was.Uplink != n.Uplink || slices.ContainsFunc(was.Leaves, func(a netip.Addr) bool { return !slices.Contains(n.Leaves, a) })
 	if moved {
 		o.EndAll()
@@ -138,16 +143,13 @@ func (o *outlet) set(c supervisor.OutletConfig, n Network) {
 
 // take is for a packet of a member's.
 func (o *outlet) take(p []byte) {
-	_, to, ok := ipstack.Addresses(p)
+	_, to, ok := packet.Addresses(p)
 	switch {
 	case !ok:
 	case slices.Contains(o.now.Load().Addresses, to): // the resolver's, or refused by the stack
 		o.Stack.Take(p)
 	case !o.Take(p):
-		o.Refuse(p)
-		if f, _, ok := ipstack.FlowOf(p); ok && f.Protocol == ipstack.TCP {
-			return
-		}
+		o.Refuse(p) // of TCP: it takes no notice of the next then
 		if u := ipstack.Unreachable(p); u != nil {
 			o.Out(u)
 		}

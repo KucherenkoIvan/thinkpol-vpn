@@ -1,10 +1,11 @@
 package router
 
 import (
-	"encoding/binary"
 	"fmt"
 	"net/netip"
 	"slices"
+
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/packet"
 )
 
 // Route with a nil Egress blocks its destinations, unless it is Direct.
@@ -85,52 +86,17 @@ func (c *compiled) keepsApart(src, dst netip.Addr, p []byte) bool {
 	if !in && !out {
 		return false
 	}
-	from, to, opens, ok := tcpPorts(p)
-	asks := to == c.nodePort && (out || c.listens != nil && c.listens(dst))
-	return !ok || !asks && (from != c.nodePort || opens)
-}
-
-// tcpPorts is not ok for what isn't TCP, and for a fragment. opens: it answers nothing, as
-// a connection's first packet.
-func tcpPorts(p []byte) (from, to uint16, opens, ok bool) {
-	const tcp, ack = 6, 0x10
-	head, protocol := 40, p[6]
-	if p[0]>>4 == 4 {
-		if binary.BigEndian.Uint16(p[6:])&0x3fff != 0 {
-			return 0, 0, false, false
-		}
-		head, protocol = int(p[0]&15)*4, p[9]
-	}
-	if protocol != tcp || len(p) < head+20 {
-		return 0, 0, false, false
-	}
-	t := p[head:]
-	return binary.BigEndian.Uint16(t), binary.BigEndian.Uint16(t[2:]), t[13]&ack == 0, true
+	f, flags, ok := packet.FlowOf(p)
+	asks := f.To.Port() == c.nodePort && (out || c.listens != nil && c.listens(dst))
+	return !ok || f.Protocol != packet.TCP || !asks && (f.From.Port() != c.nodePort || flags&packet.ACK == 0)
 }
 
 const dnsPort = 53
 
-// portAt is the sender's port for i 0 and the receiver's for 2, and 0 for what isn't TCP or
-// UDP, and for a fragment.
-func portAt(p []byte, i int) uint16 {
-	const tcp, udp = 6, 17
-	head, protocol := 40, p[6]
-	if p[0]>>4 == 4 {
-		if binary.BigEndian.Uint16(p[6:])&0x3fff != 0 {
-			return 0
-		}
-		head, protocol = int(p[0]&15)*4, p[9]
-	}
-	if protocol != tcp && protocol != udp || len(p) < head+4 {
-		return 0
-	}
-	return binary.BigEndian.Uint16(p[head+i:])
-}
-
 // leaves is whether the outlet gets the packet. An exit's own packets have addresses that no
 // peer has.
 func (c *compiled) leaves(e *Egress, p []byte) bool {
-	src, dst, ok := addresses(p)
+	src, dst, ok := packet.Addresses(p)
 	if !ok || dst.Is4In6() {
 		return false
 	}
@@ -138,7 +104,8 @@ func (c *compiled) leaves(e *Egress, p []byte) bool {
 		return false
 	}
 	if c.local[dst] {
-		return portAt(p, 2) == dnsPort
+		f, _, _ := packet.FlowOf(p)
+		return f.To.Port() == dnsPort
 	}
 	_, inOverlay := c.overlay.lookup(dst)
 	return !inOverlay
@@ -147,7 +114,7 @@ func (c *compiled) leaves(e *Egress, p []byte) bool {
 // delivers never takes an IPv4-mapped address outside the overlay: no
 // network routes one.
 func (c *compiled) delivers(e *Egress, p []byte) bool {
-	src, dst, ok := addresses(p)
+	src, dst, ok := packet.Addresses(p)
 	if !ok || c.keepsApart(src, dst, p) {
 		return false
 	}

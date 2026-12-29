@@ -7,6 +7,9 @@ import (
 	"fmt"
 	"maps"
 	"net/netip"
+	"os"
+	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -121,7 +124,14 @@ func SitesAnswered() bool { return sitesAnswered("/proc") }
 
 func sitesAnswered(proc string) bool {
 	strict, err := strictReversePath(proc)
-	return err != nil || strict == "" || sysctlOf(proc, strict, "src_valid_mark") == "1"
+	if err != nil || strict == "" {
+		return true
+	}
+	by := func(of string) bool {
+		b, _ := os.ReadFile(filepath.Join(proc, "sys/net/ipv4/conf", of, "src_valid_mark"))
+		return strings.TrimSpace(string(b)) == "1"
+	}
+	return by("all") || by(strict)
 }
 
 func (s *Sites) table() *nftables.Table {

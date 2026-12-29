@@ -43,7 +43,7 @@ type TUN struct {
 	sites  dns.Sites
 	flows  Flows
 	direct *Direct
-	carry  atomic.Pointer[func(packet []byte, chain string)]
+	carry  atomic.Pointer[func(p []byte, chain string)]
 	stop   chan struct{}
 	done   chan struct{}
 
@@ -80,7 +80,7 @@ func (t *TUN) toOS(p []byte) {
 }
 
 // Carry makes it a [dataplane.SiteTUN].
-func (t *TUN) Carry(by func(packet []byte, chain string)) { t.carry.Store(&by) }
+func (t *TUN) Carry(by func(p []byte, chain string)) { t.carry.Store(&by) }
 
 func (t *TUN) Read(bufs [][]byte, sizes []int, offset int) (int, error) {
 	n, err := t.Device.Read(bufs, sizes, offset)

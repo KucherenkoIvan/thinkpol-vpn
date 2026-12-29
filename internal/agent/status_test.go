@@ -1899,3 +1899,23 @@ func exitHandshook(st Status) bool {
 	}
 	return exits > 0
 }
+
+// Whoever reads the status holds its lock and waits for the engine, which waits, while it ends
+// the exit, for the outlet to have reported that.
+func TestAnOutletReportsWhileTheStatusIsRead(t *testing.T) {
+	p := &report{dnsUpstreamsRefused: 1}
+	p.mu.Lock()
+	p.outlet(&supervisor.EgressInfo{Uplink: "eth0"})
+	p.mu.Unlock()
+	if st := p.status(); st.Egress == nil || st.Egress.Uplink != "eth0" || st.DNSUpstreamsRefused != 1 {
+		t.Errorf("an exit's status %+v", st)
+	}
+	p.outlet(&supervisor.EgressInfo{Interface: "wg0", Err: supervisor.EgressInterfaceDown})
+	if got := p.status().Health().Problems; !slices.Contains(got, ProblemEgressInterface) || !slices.Contains(got, ProblemDNSUpstreamRefused) {
+		t.Errorf("its problems %v", got)
+	}
+	p.outlet(nil)
+	if st := p.status(); st.Egress != nil || st.DNSUpstreamsRefused != 0 {
+		t.Errorf("the status of no exit %+v", st)
+	}
+}

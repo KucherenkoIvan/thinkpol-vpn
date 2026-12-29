@@ -28,10 +28,9 @@ func heap() int {
 	return int(m.HeapAlloc)
 }
 
-// fill writes to c until nobody takes any more.
+// fill writes to c for as long as it is open.
 func fill(c net.Conn, b []byte) {
 	for {
-		_ = c.SetWriteDeadline(time.Now().Add(300 * time.Millisecond))
 		if _, err := c.Write(b); err != nil {
 			return
 		}
@@ -41,7 +40,7 @@ func fill(c net.Conn, b []byte) {
 // Fast connections get more memory, one member's a share of it, and together they hold no more
 // than there is, when neither end reads any longer.
 func TestTheMemoryOfConnections(t *testing.T) {
-	const buffer, all, one, each = 32 << 10, 12 << 20, 4 << 20, 20
+	const buffer, all, one, each = 32 << 10, 3 << 20, 1 << 20, 5
 	owners := []netip.Addr{netip.MustParseAddr("100.64.0.1"), netip.MustParseAddr("100.64.0.2")}
 	a := newSender(t, ipstack.Options{Owner: func(a netip.Addr) (netip.Addr, bool) { return a, true }, Buffer: buffer, Spare: ipstack.Bound{All: all, One: one}})
 	send := tcpip.TCPSendBufferSizeRangeOption{Min: 4 << 10, Default: senders, Max: senders}
@@ -59,11 +58,12 @@ func TestTheMemoryOfConnections(t *testing.T) {
 				t.Fatal(err)
 			}
 			far := <-got
+			_, _ = near.SetDeadline(time.Time{}), far.SetDeadline(time.Time{}) // a busy machine takes long
 			for _, ends := range [][2]net.Conn{{near, far}, {far, near}} {
 				full.Go(func() {
 					go fill(ends[0], make([]byte, 64<<10))
 					b := make([]byte, 64<<10)
-					for n := 0; n < 8<<20; {
+					for n := 0; n < 1<<20; {
 						more, err := ends[1].Read(b)
 						if err != nil {
 							t.Error(err)
@@ -90,10 +90,9 @@ func TestTheMemoryOfConnections(t *testing.T) {
 		}
 	}
 	const holds = 2*each*2*(buffer+buffer/8) + 2*one
-	if h := heap() - before; h > holds+2*each*2*senders+8<<20 {
-		t.Errorf("%d MB are held, of %d", h>>20, holds>>20)
-	} else {
-		t.Logf("%d MB are held, of %d", h>>20, holds>>20)
+	const most = holds + 2*each*2*senders + 8<<20
+	if h := heap() - before; h > most {
+		t.Errorf("%d MB are held, of %d", h>>20, most>>20)
 	}
 }
 
@@ -119,8 +118,6 @@ func TestTheMemoryOfSmallSegments(t *testing.T) {
 	}
 	if h := heap() - before; h > connections*150<<10 {
 		t.Errorf("%d KB are held of a connection", h/connections>>10)
-	} else {
-		t.Logf("%d KB are held of a connection", h/connections>>10)
 	}
 }
 

@@ -106,8 +106,8 @@ func TestAnUplinkThatGoes(t *testing.T) {
 	t.Cleanup(o.Close)
 	member = ipstacktest.NewHost(t, 1200, o.take)
 	c := supervisor.OutletConfig{
-		OutletConfig: dataplane.OutletConfig{MTU: 1200, Peers: [][]netip.Addr{{ipstacktest.Own4}}},
-		Allowed:      prefixes("127.0.0.0/8"),
+		OutletConfig:   dataplane.OutletConfig{MTU: 1200, Peers: [][]netip.Addr{{ipstacktest.Own4}}},
+		OutletSettings: supervisor.OutletSettings{Allowed: prefixes("127.0.0.0/8")},
 	}
 	o.set(c, Network{Uplink: loopback, IPv4: true})
 	near, far := member.Ends(t, "127.0.0.1:0")

@@ -77,6 +77,7 @@ Each package's `doc.go` holds its mechanism; this table is the way in.
 | [`dataplane/ifbind`](internal/dataplane/ifbind/doc.go), [`dataplane/trusteddir`](internal/dataplane/trusteddir/doc.go), [`dataplane/nsthread`](internal/dataplane/nsthread/doc.go) | socket binding; trusted directories; namespace threads |
 | [`dataplane/firewall`](internal/dataplane/firewall/doc.go) | the IPv6 leak guard and the kill switch (nftables, pf) |
 | [`dataplane/egress`](internal/dataplane/egress/doc.go) | an exit node's uplink |
+| [`dataplane/packet`](internal/dataplane/packet/packet.go) | reading an IP packet's headers |
 | [`dataplane/ipstack`](internal/dataplane/ipstack/doc.go) | a TCP/IP stack in the process: packets in, sockets out |
 | [`dataplane/sites`](internal/dataplane/sites/doc.go) | a connection goes by its site's name |
 | [`dataplane/dns`](internal/dataplane/dns/doc.go) | the resolver; pointing the OS at it |

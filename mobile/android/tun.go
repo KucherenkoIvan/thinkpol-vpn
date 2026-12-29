@@ -14,6 +14,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/blobs"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/ipstack"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/packet"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/sites"
 )
 
@@ -37,12 +38,12 @@ func (d *vpnTUN) Close() error {
 // tun is a node's TUN over whichever Android has now, or none yet. It hands the node's own
 // stack what is for it: what the phone sends to [Resolver], and what a peer answers.
 type tun struct {
-	take func(packet []byte)
+	take func(p []byte)
 	own  func(netip.Addr) bool
 	// sites are kept from one VPN to the next.
 	sites sites.Flows
 	// carry is the engine's, for a site's packet.
-	carry atomic.Pointer[func(packet []byte, chain string)]
+	carry atomic.Pointer[func(p []byte, chain string)]
 
 	now atomic.Pointer[vpnTUN]
 	// queue has the stack's packets for the overlay. A read that waits for the phone is
@@ -66,7 +67,7 @@ func (t *tun) Events() <-chan wgtun.Event { return t.events }
 func (t *tun) BatchSize() int             { return 1 }
 
 // Carry makes the TUN a [dataplane.SiteTUN].
-func (t *tun) Carry(by func(packet []byte, chain string)) { t.carry.Store(&by) }
+func (t *tun) Carry(by func(p []byte, chain string)) { t.carry.Store(&by) }
 
 func (t *tun) isClosed() bool {
 	select {
@@ -113,13 +114,13 @@ func (t *tun) Close() error {
 	return nil
 }
 
-func (t *tun) send(packet []byte) {
-	if src, _, ok := ipstack.Addresses(packet); ok && src == Resolver {
-		_ = t.toPhone([][]byte{packet}, 0)
+func (t *tun) send(p []byte) {
+	if src, _, ok := packet.Addresses(p); ok && src == Resolver {
+		_ = t.toPhone([][]byte{p}, 0)
 		return
 	}
 	select {
-	case t.queue <- slices.Clone(packet):
+	case t.queue <- slices.Clone(p):
 	default: // as a full network does
 	}
 	if d := t.now.Load(); d != nil {
@@ -158,7 +159,7 @@ func (t *tun) Read(bufs [][]byte, sizes []int, offset int) (int, error) {
 		if d.flows != nil && !d.flows.pass(p) {
 			continue
 		}
-		_, dst, _ := ipstack.Addresses(p)
+		_, dst, _ := packet.Addresses(p)
 		if dst == Resolver {
 			t.take(p)
 			continue
@@ -211,11 +212,11 @@ func (t *tun) toPhone(packets [][]byte, offset int) error {
 // forStack is whether the packet from the overlay is for the node and not for an app: an
 // answer to what the node asks peers, or somebody asking the node for a list.
 func (t *tun) forStack(p []byte) bool {
-	f, _, ok := ipstack.FlowOf(p)
+	f, _, ok := packet.FlowOf(p)
 	if !ok {
 		return false
 	}
-	from, to, isTCP := f.From.Port(), f.To.Port(), f.Protocol == ipstack.TCP
+	from, to, isTCP := f.From.Port(), f.To.Port(), f.Protocol == packet.TCP
 	asked := (from == dns.Port || isTCP && from == blobs.Port) && to >= ipstack.FirstPort && to <= ipstack.LastPort
 	return (asked || isTCP && to == blobs.Port) && t.own(f.To.Addr())
 }

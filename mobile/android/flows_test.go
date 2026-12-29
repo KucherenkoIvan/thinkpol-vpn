@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/bubble"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/ipstack"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/packet"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/packettest"
 )
 
@@ -34,8 +34,8 @@ func TestAnAppOutsideTheVPNSendsNothingIntoIt(t *testing.T) {
 	ping, fragment := datagram("100.64.0.7:40000", "192.0.2.1:9"), datagram("100.64.0.7:40000", "192.0.2.1:9")
 	ping[9], fragment[7] = 1, 1
 	for _, dropped := range [][]byte{
-		datagram("100.64.0.7:40001", "192.0.2.1:9"), segment("100.64.0.7:40001", "192.0.2.1:9", ipstack.SYN), segment("[fd00::7]:40001", "[2001:db8::1]:9", ipstack.SYN),
-		datagram("100.64.0.7:40001", "198.51.100.1:9"), segment("100.64.0.7:40001", "198.51.100.1:9", ipstack.SYN),
+		datagram("100.64.0.7:40001", "192.0.2.1:9"), segment("100.64.0.7:40001", "192.0.2.1:9", packet.SYN), segment("[fd00::7]:40001", "[2001:db8::1]:9", packet.SYN),
+		datagram("100.64.0.7:40001", "198.51.100.1:9"), segment("100.64.0.7:40001", "198.51.100.1:9", packet.SYN),
 		datagram("100.64.0.7:40001", "192.0.0.8:53"), ping, fragment, {0x45},
 	} {
 		if _, err := phone.phone.Write(dropped); err != nil {
@@ -43,7 +43,7 @@ func TestAnAppOutsideTheVPNSendsNothingIntoIt(t *testing.T) {
 		}
 	}
 	for _, passed := range [][]byte{
-		datagram("100.64.0.7:40000", "192.0.2.1:9"), segment("100.64.0.7:40000", "192.0.2.1:9", ipstack.SYN), segment("[fd00::7]:40000", "[2001:db8::1]:9", ipstack.SYN),
+		datagram("100.64.0.7:40000", "192.0.2.1:9"), segment("100.64.0.7:40000", "192.0.2.1:9", packet.SYN), segment("[fd00::7]:40000", "[2001:db8::1]:9", packet.SYN),
 	} {
 		if _, err := phone.phone.Write(passed); err != nil {
 			t.Fatal(err)
@@ -73,19 +73,19 @@ func TestAFlowIsAskedForOnce(t *testing.T) {
 			}
 		}
 		const from, to = "100.64.0.7:40000", "192.0.2.1:443"
-		step("a connection opens", segment(from, to, ipstack.SYN), true, 1)
+		step("a connection opens", segment(from, to, packet.SYN), true, 1)
 		covered = false // the app has closed its socket, and the rest is still to go
 		bubble.Pass(time.Hour)
-		step("goes on", segment(from, to, ipstack.ACK), true, 0)
-		step("another app's on the same ports", segment(from, to, ipstack.SYN), false, 1)
-		step("goes on", segment(from, to, ipstack.ACK), false, 0)
+		step("goes on", segment(from, to, packet.ACK), true, 0)
+		step("another app's on the same ports", segment(from, to, packet.SYN), false, 1)
+		step("goes on", segment(from, to, packet.ACK), false, 0)
 		covered = true // Android didn't know of the VPN yet
 		bubble.Pass(askAgain)
-		step("asked again", segment(from, to, ipstack.ACK), true, 1)
+		step("asked again", segment(from, to, packet.ACK), true, 1)
 
 		covered = false
-		step("the phone's answer to a connection", segment("100.64.0.7:80", to, ipstack.SYN|ipstack.ACK), true, 0)
-		step("goes on without an owner", segment("100.64.0.7:80", to, ipstack.ACK), false, 1)
+		step("the phone's answer to a connection", segment("100.64.0.7:80", to, packet.SYN|packet.ACK), true, 0)
+		step("goes on without an owner", segment("100.64.0.7:80", to, packet.ACK), false, 1)
 		covered = true
 
 		step("a datagram", datagram(from, to), true, 1)

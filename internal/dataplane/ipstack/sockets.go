@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"gvisor.dev/gvisor/pkg/tcpip/header"
+
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/packet"
 )
 
 const (
@@ -33,7 +35,7 @@ type socket struct {
 
 // send is false for what may not go. What doesn't leave at once is dropped, as a full network
 // does.
-func (f *Forwarder) send(of Flow, packet []byte) bool {
+func (f *Forwarder) send(of packet.Flow, p []byte) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	at := port{protocol: of.Protocol, AddrPort: of.From}
@@ -63,7 +65,7 @@ func (f *Forwarder) send(of Flow, packet []byte) bool {
 		go f.answers(at, s)
 	}
 	s.used = time.Now()
-	s.send(payloadOf(of.Protocol, packet), netip.AddrPortFrom(to.At, of.To.Port()))
+	s.send(payloadOf(of.Protocol, p), netip.AddrPortFrom(to.At, of.To.Port()))
 	return true
 }
 
@@ -116,7 +118,7 @@ func (f *Forwarder) waits(at port, s *socket) bool {
 func (f *Forwarder) answers(at port, s *socket) {
 	defer func() { _ = s.Close() }()
 	got := func(b []byte, from netip.AddrPort) {
-		of := Flow{at.protocol, at.AddrPort, from}
+		of := packet.Flow{Protocol: at.protocol, From: at.AddrPort, To: from}
 		t := Target{At: from.Addr()}
 		if at.stands.IsValid() && t.At == s.At {
 			t, of.To = s.Target, netip.AddrPortFrom(at.stands, from.Port())

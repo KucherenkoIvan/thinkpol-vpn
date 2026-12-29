@@ -8,6 +8,8 @@ import (
 	"syscall"
 
 	"golang.org/x/sys/windows"
+
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/packet"
 )
 
 const timedOut = windows.WSAETIMEDOUT
@@ -22,7 +24,7 @@ type conn struct {
 
 // openConn has none for pings.
 func openConn(protocol byte, to netip.Addr, control func(network, address string, c syscall.RawConn) error) (*conn, error) {
-	if protocol != UDP {
+	if protocol != packet.UDP {
 		return nil, errors.ErrUnsupported
 	}
 	var l net.ListenConfig

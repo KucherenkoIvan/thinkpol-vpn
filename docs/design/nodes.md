@@ -53,7 +53,7 @@ A member's machine that isn't Linux leaves out egress and the map's `udp` and `r
 
 - **The outlet** (TP-434, Linux only) has a user of its own and no rights on the machine, as the gate:
   - **Nothing is forwarded,** so it needs no rule in the chains of Docker, ufw or firewalld, and the machine's own traffic goes as before.
-  - **It reaches what a server's members reach,** and neither the machine itself nor the networks it is on, a home's public IPv6 included. `egress.private_prefixes` opens networks, never the machine.
+  - **It reaches what a server's members reach,** and neither the machine itself nor the networks it is on, their public IPv6 included. `egress.private_prefixes` opens networks, never the machine.
   - **The firewall lets its user out** around the tunnel and past the kill switch. In mode LAN there is nothing to pass.
   - **It asks the exit's names** itself, at `egress.dns_upstream` or public resolvers, by the members' way.
   - **It runs only while the node is connected** and both the map and `config.json` allow egress. Without an interface to leave by the status says so, and members are refused at once.

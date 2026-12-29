@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/bubble"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/packet"
 )
 
 // end is one of a connection in a bubble; "EOF" is the other side's end of sending.
@@ -66,7 +67,7 @@ func TestAnUnusedSocketEnds(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer func() { _ = r.Close(); _ = w.Close() }()
-		s, at := &socket{conn: &conn{File: r}, used: time.Now()}, port{protocol: UDP, AddrPort: netip.MustParseAddrPort("100.64.0.7:40000")}
+		s, at := &socket{conn: &conn{File: r}, used: time.Now()}, port{protocol: packet.UDP, AddrPort: netip.MustParseAddrPort("100.64.0.7:40000")}
 		f := &Forwarder{sockets: map[port]*socket{at: s}}
 		bubble.Pass(UnusedFor - 1)
 		if !f.waits(at, s) {
