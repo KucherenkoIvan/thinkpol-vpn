@@ -33,3 +33,4 @@ On Linux in the lab, with connect-on-boot on: `quit`, `start`, and the tunnel is
 ## Log
 - 2026-12-29 created in backlog, at the owner's yes
 - 2026-12-29 backlog → in-progress — owner: agent-start-after-quit, branch: tp-451-start-after-quit
+- 2026-12-29 in-progress → review — `TestKillSwitchUnderSystemd/quit` has every line of "Done when", seen failing without the change; both reviews answered. Not checked: macOS and Windows, on real machines

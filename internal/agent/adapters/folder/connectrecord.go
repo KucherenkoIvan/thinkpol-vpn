@@ -61,7 +61,7 @@ func (r ConnectRecord) Save(connect bool) error {
 	return trusteddir.WriteRecord(d, ConnectRecordFile, connectRecordHeader, boot, connectRecordBody(connect))
 }
 
-// Forget leaves none for this boot.
+// Forget leaves none; its caller is the service as it ends.
 func (r ConnectRecord) Forget() error {
 	d, err := trusteddir.Open(r.Dir)
 	if err != nil {

@@ -14,7 +14,6 @@ import (
 	"github.com/KucherenkoIvan/go-kernel/ddd"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/folder"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/localapi"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/service"
@@ -74,7 +73,8 @@ func TestExitCodeMapsEachFailure(t *testing.T) {
 }
 
 // The service manager restarts an agent by its exit status: after everything but a
-// member's quit. What ends without an error prints nothing into the crash trace.
+// member's quit, which alone drops the boot's connect choice. What ends without an error
+// prints nothing into the crash trace.
 func TestOnlyAQuitEndsTheServiceForGood(t *testing.T) {
 	service := agent.Config{Service: true}
 	failed := errors.New("a failure")
@@ -91,11 +91,15 @@ func TestOnlyAQuitEndsTheServiceForGood(t *testing.T) {
 		{"a stop, run by hand", agent.Config{}, nil, 0},
 		{"a failure", service, failed, exitFailure},
 	} {
-		if got := exitCode(upEnded(c.cfg, folder.ConnectRecord{}, c.err)); got != c.code {
+		forgot := false
+		if got := exitCode(upEnded(c.cfg, func() error { forgot = true; return nil }, c.err)); got != c.code {
 			t.Errorf("%s: exit %d, want %d", c.name, got, c.code)
 		}
+		if forgot != (c.name == "a quit") {
+			t.Errorf("%s: the boot's connect choice dropped: %v", c.name, forgot)
+		}
 	}
-	register(command{path: "stopped-for-test", hidden: true, run: func(context.Context, env, []string) error { return upEnded(service, folder.ConnectRecord{}, nil) }})
+	register(command{path: "stopped-for-test", hidden: true, run: func(context.Context, env, []string) error { return upEnded(service, nil, nil) }})
 	t.Cleanup(func() { delete(commands, "stopped-for-test") })
 	if code, stdout, stderr := runCLI(t, "stopped-for-test"); code != 143 || stdout+stderr != "" {
 		t.Errorf("a clean stop: exit %d, said %q", code, stdout+stderr)
