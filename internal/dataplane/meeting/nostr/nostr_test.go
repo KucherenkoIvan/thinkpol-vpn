@@ -11,9 +11,12 @@ import (
 	"net/netip"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/bubble"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/meeting"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/meeting/nostr/nostrtest"
 )
@@ -86,6 +89,58 @@ func TestNotesReachWhoListensForTheirName(t *testing.T) {
 		t.Errorf("got %q", got)
 	}
 }
+
+// A node that listens stays connected while nobody asks.
+func TestASilentRelayIsKept(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ours, theirs := net.Pipe()
+		s := httptest.NewUnstartedServer(&nostrtest.Relay{})
+		s.Listener = &oneConn{conns: make(chan net.Conn, 1), addr: ours.LocalAddr()}
+		s.Listener.(*oneConn).conns <- theirs
+		s.StartTLS()
+		defer s.Close()
+		roots := x509.NewCertPool()
+		roots.AddCert(s.Certificate())
+		c := opened(t, Relay{URL: "wss://example.com", Roots: roots, Dial: func(context.Context, string, string) (net.Conn, error) { return ours, nil }})
+		ended := make(chan error, 1)
+		go func() {
+			_, err := c.Read()
+			ended <- err
+		}()
+		if err := c.Listen([]string{"name"}); err != nil {
+			t.Fatal(err)
+		}
+		bubble.Pass(time.Hour)
+		select {
+		case err := <-ended:
+			t.Error("ended:", err)
+		default:
+			_ = c.Close()
+			<-ended
+		}
+	})
+}
+
+// oneConn accepts what is in conns.
+type oneConn struct {
+	conns chan net.Conn
+	addr  net.Addr
+	once  sync.Once
+}
+
+func (l *oneConn) Accept() (net.Conn, error) {
+	if c, ok := <-l.conns; ok {
+		return c, nil
+	}
+	return nil, net.ErrClosed
+}
+
+func (l *oneConn) Close() error {
+	l.once.Do(func() { close(l.conns) })
+	return nil
+}
+
+func (l *oneConn) Addr() net.Addr { return l.addr }
 
 func TestARefusalEndsTheConnection(t *testing.T) {
 	r, _ := at(t, &nostrtest.Relay{Refuse: "blocked: not a member"})
