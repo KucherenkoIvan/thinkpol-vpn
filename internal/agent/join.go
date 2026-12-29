@@ -92,6 +92,7 @@ func PrepareNewcomer(cfg Config, logs Logs, plat Platform, version string) (*New
 	n.Spaces.Resume(cfg.otherSpaces(logs.Logger))
 	n.report.spaces = n.Spaces.Others
 	settings := &usecases.SettingsQuery{Choices: choices, Defaults: cfg.Defaults, LinksMarked: plat.LinksMarked}
+	n.report.connectOnBoot = settings.Settings().ConnectOnBoot
 	network := host.NewNetwork(host.NetworkOptions{Namespace: plat.Namespace, Device: &n.plat.Device, Log: logs.Logger,
 		Followed: func() { _ = n.FollowKillSwitch() }}) // how it went is logged, and in the status
 	n.server = joinServer(cfg, logs.Logger, &n.plat, version, network, func() bool { return settings.KillSwitchInNoSpace().AllowsRouter() })

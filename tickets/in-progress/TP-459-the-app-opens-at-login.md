@@ -24,8 +24,9 @@ After a restart thinkpol connects by itself with "Connect at start" on, but noth
 ## Won't handle
 - A user the service doesn't answer: at login the app ends without a word. "Allow this user" is for when they open it.
 - A Linux desktop that shows no such icons: the app is there unseen, and opening it shows its window.
-- On the Mac, the switch turned off elsewhere while the app is closed: the next login opens the app once more, and it ends unseen. Opened by hand, it takes itself out.
+- On the Mac, the switch turned off elsewhere while the app is closed: the next login opens the app once more, and it ends unseen and takes itself out.
 - On the Mac, an app that is deleted and then put back at the same place isn't among the login items again before the switch goes off and on: it can't be told from one that the member took out.
+- On Windows, a user taken out of the group, who may still start the service until the next install: the app stays after two minutes and says that they aren't allowed.
 - The service itself trying again after it missed Windows' limit, on a PC where nobody signs in.
 
 ## Done when
