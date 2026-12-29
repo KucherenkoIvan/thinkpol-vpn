@@ -155,6 +155,7 @@ func (n *Node) runDevice(ctx context.Context, reg *transport.Registry, maps <-ch
 			Blobs:       n.blobs,
 			DNS:         n.cfg.DNS,
 			P2P:         n.p2p,
+			Outlet:      n.deviceOutlet(users),
 			Turns:       n.turns.queue,
 			FollowEvery: n.plat.ReapplyEvery(),
 		},

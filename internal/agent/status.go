@@ -151,6 +151,7 @@ type report struct {
 	engine        *dataplane.Engine
 	listeners     int
 	workers       ports.Workers
+	egress        *ports.Egress // of a device that is an exit
 	connectOnBoot bool
 	// chosen is the member's choice of rules, and switching the one the data
 	// plane is laying out (zero when none); layoutFailed is about chosen.
@@ -339,6 +340,8 @@ func (p *report) statusWith(dp *dataplane.Status) Status {
 	if p.workers != nil {
 		e := p.workers.Egress()
 		s.Workers, s.Egress, s.PublicListeners = p.workers.Workers(), &e, p.workers.Listeners()
+	} else {
+		s.Egress = p.egress
 	}
 	return s
 }

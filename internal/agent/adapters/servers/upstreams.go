@@ -8,9 +8,9 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
 )
 
-// defaultWorkerUpstreams are Quad9 then Cloudflare over IPv4, then both over IPv6
+// DefaultUpstreams are Quad9 then Cloudflare over IPv4, then both over IPv6
 // (docs/design/routing.md "Upstreams").
-var defaultWorkerUpstreams = []netip.AddrPort{
+var DefaultUpstreams = []netip.AddrPort{
 	netip.AddrPortFrom(netip.MustParseAddr("9.9.9.9"), dns.Port),
 	netip.AddrPortFrom(netip.MustParseAddr("1.1.1.1"), dns.Port),
 	netip.AddrPortFrom(netip.MustParseAddr("2620:fe::fe"), dns.Port),
@@ -46,7 +46,7 @@ func (s *Spaces) workerUpstreams(e supervisor.EgressInfo) []netip.AddrPort {
 	}
 	ups := s.DNSUpstreams
 	if len(ups) == 0 {
-		ups = orderForUplink(defaultWorkerUpstreams, e)
+		ups = orderForUplink(DefaultUpstreams, e)
 	}
 	var out, refused []netip.AddrPort
 	for _, a := range ups {

@@ -34,6 +34,10 @@ type Table struct {
 	// Forward egresses also write packets for destinations outside the
 	// overlay to the TUN: the node is its space's exit.
 	Forward []*Egress
+	// Outlet, if set, gets instead what the peers send to destinations outside the overlay,
+	// and to a Local address's DNS port, where the exit's resolver answers. It never waits,
+	// and gives the answers to Router.Answer.
+	Outlet func(bufs [][]byte, offset int)
 	// ExitOnly are the addresses of the peers that only go out through this node. Between
 	// them and a Local address pass connections to NodePort alone, to this node only while
 	// Listens says that thinkpol has the port at that address: another program may.
@@ -59,6 +63,7 @@ type compiled struct {
 	overlay, peers, rules lpm
 	local                 map[netip.Addr]bool
 	forward               map[*Egress]bool
+	outlet                func(bufs [][]byte, offset int)
 	exitOnly              map[netip.Addr]bool
 	nodePort              uint16
 	listens               func(netip.Addr) bool
@@ -104,6 +109,42 @@ func tcpPorts(p []byte) (from, to uint16, opens, ok bool) {
 	return binary.BigEndian.Uint16(t), binary.BigEndian.Uint16(t[2:]), t[13]&ack == 0, true
 }
 
+const dnsPort = 53
+
+// portAt is the sender's port for i 0 and the receiver's for 2, and 0 for what isn't TCP or
+// UDP, and for a fragment.
+func portAt(p []byte, i int) uint16 {
+	const tcp, udp = 6, 17
+	head, protocol := 40, p[6]
+	if p[0]>>4 == 4 {
+		if binary.BigEndian.Uint16(p[6:])&0x3fff != 0 {
+			return 0
+		}
+		head, protocol = int(p[0]&15)*4, p[9]
+	}
+	if protocol != tcp && protocol != udp || len(p) < head+4 {
+		return 0
+	}
+	return binary.BigEndian.Uint16(p[head+i:])
+}
+
+// leaves is whether the outlet gets the packet. An exit's own packets have addresses that no
+// peer has.
+func (c *compiled) leaves(e *Egress, p []byte) bool {
+	src, dst, ok := addresses(p)
+	if !ok || dst.Is4In6() {
+		return false
+	}
+	if of, known := c.peers.lookup(src); !known || of != e {
+		return false
+	}
+	if c.local[dst] {
+		return portAt(p, 2) == dnsPort
+	}
+	_, inOverlay := c.overlay.lookup(dst)
+	return !inOverlay
+}
+
 // delivers never takes an IPv4-mapped address outside the overlay: no
 // network routes one.
 func (c *compiled) delivers(e *Egress, p []byte) bool {
@@ -122,7 +163,7 @@ func (c *compiled) delivers(e *Egress, p []byte) bool {
 }
 
 func (r *Router) compile(t Table) (*compiled, error) {
-	c := &compiled{local: make(map[netip.Addr]bool, len(t.Local)), forward: make(map[*Egress]bool, len(t.Forward)), exitOnly: make(map[netip.Addr]bool, len(t.ExitOnly)), nodePort: t.NodePort, listens: t.Listens, reflect: t.ReflectLocal, localOnly: t.LocalSourcesOnly, way: t.Way}
+	c := &compiled{local: make(map[netip.Addr]bool, len(t.Local)), forward: make(map[*Egress]bool, len(t.Forward)), outlet: t.Outlet, exitOnly: make(map[netip.Addr]bool, len(t.ExitOnly)), nodePort: t.NodePort, listens: t.Listens, reflect: t.ReflectLocal, localOnly: t.LocalSourcesOnly, way: t.Way}
 	for _, e := range t.Forward {
 		if e == nil || e.r != r {
 			return nil, fmt.Errorf("router: forwarding egress of another router")

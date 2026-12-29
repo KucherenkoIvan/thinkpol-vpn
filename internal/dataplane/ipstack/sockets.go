@@ -184,7 +184,11 @@ func (f *Forwarder) openSocket(protocol byte, to netip.Addr) (*socket, error) {
 	}
 	s := &socket{File: os.NewFile(uintptr(fd), "")}
 	if s.raw, err = s.SyscallConn(); err == nil && f.Control != nil {
-		err = f.Control("", "", s.raw)
+		network := "udp6"
+		if to.Is4() {
+			network = "udp4"
+		}
+		err = f.Control(network, netip.AddrPortFrom(to, 0).String(), s.raw)
 	}
 	if err != nil {
 		_ = s.Close()

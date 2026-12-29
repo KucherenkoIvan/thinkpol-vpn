@@ -82,6 +82,10 @@ type EngineConfig struct {
 	// space's exit when its section allows egress: packets for outside the overlay go
 	// to the TUN. And nobody works on the machine, so it needs no resolver of its own.
 	ClosedOff bool
+	// Outlet makes the node its space's exit, when its section allows egress, where it
+	// isn't closed off. It is called with the engine locked: it must not call back into the
+	// engine. Nil: such a node never is.
+	Outlet Outlet
 	// EgressInterface: an endpoint with ByEgressInterface leaves by an interface of its
 	// own here. Without it such an endpoint is skipped.
 	EgressInterface bool
@@ -147,7 +151,7 @@ type Engine struct {
 	ipv6Off  error
 	local    []netip.Addr
 	networks []netip.Prefix
-	exit     bool // the section allows egress and cfg.ClosedOff is set
+	exit     bool // the section allows egress, and the node has a way to be an exit
 	skipped  []Skip
 	lastErr  Step
 	// tracing is nil between Applies.
@@ -341,6 +345,7 @@ func (e *Engine) applyLocked(ctx context.Context, s netmap.Section) error {
 	tr := e.tracing.done(e.lastErr)
 	e.tracing, e.lastApply = nil, &tr
 	e.updateDNS()
+	e.updateOutlet()
 	return err
 }
 
@@ -466,7 +471,7 @@ func (e *Engine) carry(ctx context.Context, node netmap.NodeSettings, oc Overlay
 		e.ifc = &ifc
 	}
 	e.mtu, e.ipv6Off, e.local, e.networks = oc.MTU, oc.IPv6Off, oc.Local, oc.Networks
-	e.exit = e.cfg.ClosedOff && node.Egress
+	e.exit = node.Egress && (e.cfg.ClosedOff || e.cfg.Outlet != nil)
 	err = e.devices.add(want, e.paths, oc.MTU)
 	e.tracing.mark(StepDevices, err)
 	if err != nil {
@@ -503,6 +508,10 @@ func (e *Engine) table() router.Table {
 	}
 	if e.sites != nil {
 		t.Way = e.siteWay(egresses)
+	}
+	if e.exit && !e.cfg.ClosedOff {
+		t.Outlet = e.cfg.Outlet.Send
+		return t
 	}
 	// The space's nodes are the overlay device's peers;
 	// a chain's exit device carries replies from its exit, never
@@ -723,6 +732,9 @@ func (e *Engine) Close() error {
 	devices := e.devices.take()
 	e.mu.Unlock()
 
+	if e.cfg.Outlet != nil {
+		e.cfg.Outlet.Update(OutletConfig{})
+	}
 	var errs []error
 	// Routing goes back to the OS first: nothing goes on into a TUN
 	// that is closing.

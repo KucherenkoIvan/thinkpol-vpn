@@ -51,7 +51,7 @@ type Router struct {
 type Counters struct {
 	Routed     uint64
 	Delivered  uint64 // a failed write counts none
-	Forwarded  uint64 // of Delivered, for the internet (Table.Forward)
+	Forwarded  uint64 // for the internet: of Delivered (Table.Forward), or given to Table.Outlet
 	NotLocal   uint64 // decrypted for a destination not the node's own, or not the peer's (Table.ExitOnly)
 	NoRoute    uint64 // no route, an overlay address no peer has, or a closed egress
 	Blocked    uint64 // routed by a route without an egress, or for a peer of Table.ExitOnly
@@ -256,6 +256,27 @@ func (r *Router) route(buf []byte) {
 		r.c.tooLarge.Add(1)
 	default:
 		e.enqueue(p)
+	}
+}
+
+// Answer takes a packet of the outlet's, a stranger's as far as the router knows: it goes to
+// a peer or nowhere, and comes from the internet or the exit's resolver. It waits for room.
+func (r *Router) Answer(p []byte) {
+	c := r.table.Load()
+	src, dst, ok := addresses(p)
+	if c.outlet == nil || !ok || len(p) > MaxPacket {
+		r.c.malformed.Add(1)
+		return
+	}
+	_, inOverlay := c.overlay.lookup(src.Unmap())
+	if inOverlay && (!c.local[src] || portAt(p, 0) != dnsPort) {
+		r.c.foreignSource.Add(1)
+		return
+	}
+	if e, ok := c.peers.lookup(dst); ok && e != nil && e != direct {
+		e.wait(p)
+	} else {
+		r.c.noRoute.Add(1)
 	}
 }
 

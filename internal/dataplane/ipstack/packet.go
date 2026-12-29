@@ -138,3 +138,27 @@ func answer(f Flow, b []byte) []byte {
 	}
 	return b[start:]
 }
+
+// Unreachable is what the sender of a packet hears where nothing takes it, as if from its
+// destination: nil for what nobody is told about.
+func Unreachable(p []byte) []byte {
+	from, to, ok := Addresses(p)
+	if !ok || to.IsMulticast() || to == netip.AddrFrom4([4]byte{255, 255, 255, 255}) {
+		return nil
+	}
+	protocol, asked := p[6], header.IPv6MinimumMTU-room
+	if to.Is4() {
+		protocol, asked = p[9], header.IPv4MinimumProcessableDatagramSize-room
+	}
+	if _, ping := PingOf(p, false); !ping && (protocol == ICMP4 || protocol == ICMP6) {
+		return nil
+	}
+	b := make([]byte, room, room+header.ICMPv6DstUnreachableMinimumSize+asked)
+	of := Flow{Protocol: ICMP6, From: netip.AddrPortFrom(from, 0), To: netip.AddrPortFrom(to, 0)}
+	m := [header.ICMPv6DstUnreachableMinimumSize]byte{byte(header.ICMPv6DstUnreachable), byte(header.ICMPv6NetworkUnreachable)}
+	if to.Is4() {
+		of.Protocol = ICMP4
+		m[0], m[1] = byte(header.ICMPv4DstUnreachable), byte(header.ICMPv4HostUnreachable)
+	}
+	return answer(of, append(append(b, m[:]...), p[:min(len(p), asked)]...))
+}

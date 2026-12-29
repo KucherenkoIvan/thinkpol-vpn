@@ -12,7 +12,6 @@ import (
 	"net"
 	"os"
 	"sync"
-	"syscall"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -29,7 +28,7 @@ func Run(log *slog.Logger, transports func(options map[string]json.RawMessage) (
 		return fmt.Errorf("gate: %w", err)
 	}
 	defer func() { _ = control.Close() }()
-	if err := confine(); err != nil {
+	if err := program.WithoutRights(); err != nil {
 		return fmt.Errorf("gate: %w", err)
 	}
 	m, err := control.Receive()
@@ -44,7 +43,7 @@ func Run(log *slog.Logger, transports func(options map[string]json.RawMessage) (
 	if err != nil {
 		return fmt.Errorf("gate: %w", err)
 	}
-	g := &gate{shared: newShared(reg, log, time.Now), says: json.NewEncoder(os.NewFile(SaysFD, "says")), workers: map[transport.SpaceID]*workerEnds{}}
+	g := &gate{shared: newShared(reg, log, time.Now), says: json.NewEncoder(os.NewFile(ipc.SaysFD, "says")), workers: map[transport.SpaceID]*workerEnds{}}
 	for {
 		m, err := control.Receive()
 		if errors.Is(err, io.EOF) {
@@ -57,24 +56,6 @@ func Run(log *slog.Logger, transports func(options map[string]json.RawMessage) (
 			return fmt.Errorf("gate: %w", err)
 		}
 	}
-}
-
-// confine checks that the supervisor started the process with nothing, and closes the
-// ways to more.
-func confine() error {
-	hdr := unix.CapUserHeader{Version: unix.LINUX_CAPABILITY_VERSION_3}
-	var caps [2]unix.CapUserData
-	if err := unix.Capget(&hdr, &caps[0]); err != nil {
-		return fmt.Errorf("capget: %w", err)
-	}
-	if held := caps[0].Permitted | caps[1].Permitted; held != 0 || os.Getuid() == 0 {
-		return errors.New("it has rights on the machine")
-	}
-	// The flag is a thread's, and Go runs goroutines across threads.
-	if _, _, e := syscall.AllThreadsSyscall(unix.SYS_PRCTL, unix.PR_SET_NO_NEW_PRIVS, 1, 0); e != 0 {
-		return fmt.Errorf("no_new_privs: %w", e)
-	}
-	return program.Bound()
 }
 
 // LinksMessage is of every space served. The caller closes its file.

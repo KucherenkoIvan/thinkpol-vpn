@@ -105,6 +105,9 @@ const (
 	// MaxFileSize bounds a blob seed and a map (netmap.MaxEnvelopeSize).
 	MaxFileSize = 16 << 20
 	ControlFD   = 3
+	// SaysFD is a pipe that a process without rights writes to its parent on: unlike a socket
+	// it carries no descriptors.
+	SaysFD = ControlFD + 1
 )
 
 type Message struct {

@@ -59,6 +59,9 @@ func New(mtu uint32, out func(packet []byte)) (*Stack, error) {
 	return n, nil
 }
 
+// SetMTU is for the connections that open from now on.
+func (n *Stack) SetMTU(mtu int) { n.ep.SetMTU(uint32(mtu)) }
+
 // WriteNotify is the endpoint's: a packet is ready.
 func (n *Stack) WriteNotify() {
 	if p := n.ep.Read(); p != nil {
