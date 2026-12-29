@@ -56,3 +56,19 @@ func AddressBeside(gateway netip.Addr, index int) (own netip.Addr, err error) {
 	}
 	return own, nil
 }
+
+// IPv4Of are the interface's own, and none where it can't be read.
+func IPv4Of(index int) []netip.Addr {
+	ifc, err := net.InterfaceByIndex(index)
+	if err != nil {
+		return nil
+	}
+	addrs, _ := ifc.Addrs()
+	var out []netip.Addr
+	for _, a := range addrs {
+		if p, err := netip.ParsePrefix(a.String()); err == nil && p.Addr().Is4() {
+			out = append(out, p.Addr())
+		}
+	}
+	return out
+}

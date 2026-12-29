@@ -4,10 +4,7 @@ package routetable
 
 import (
 	"fmt"
-	"net"
 	"net/netip"
-	"slices"
-	"strings"
 	"syscall"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/ifbind"
@@ -41,17 +38,8 @@ func Network() string {
 	if err != nil {
 		return ""
 	}
-	ifc, err := net.InterfaceByIndex(index)
-	if err != nil {
-		return ""
+	if own := netcfg.IPv4Of(index); len(own) > 0 {
+		return fmt.Sprint(index, own)
 	}
-	addrs, err := ifc.Addrs()
-	if err != nil {
-		return ""
-	}
-	four := slices.DeleteFunc(addrs, func(a net.Addr) bool { return strings.Contains(a.String(), ":") })
-	if len(four) == 0 {
-		return ""
-	}
-	return fmt.Sprint(index, four)
+	return ""
 }
