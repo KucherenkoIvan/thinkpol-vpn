@@ -64,6 +64,8 @@ func TestMain(m *testing.M) {
 	switch {
 	case len(os.Args) == 2 && os.Args[1] == "gate":
 		os.Exit(runTestGate())
+	case len(os.Args) == 2 && os.Args[1] == "outlet":
+		os.Exit(runTestOutlet())
 	case os.Getenv("SUPERVISOR_TEST_ESCAPE") != "":
 		os.Exit(runEscapeControl())
 	case os.Getenv("SUPERVISOR_TEST_BAD_KIND") != "":

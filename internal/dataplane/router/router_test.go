@@ -365,6 +365,108 @@ func TestForwardingEgressDeliversTheInternet(t *testing.T) {
 	}
 }
 
+// An exit without the kernel's forwarding: the outlet gets what goes to the internet, and names'
+// questions, and what it gives back goes to a peer or nowhere.
+func TestTheOutlet(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r, ch := newRouter(t)
+		overlay := egress(t, r, "overlay")
+		type port = netip.AddrPort
+		at := netip.MustParseAddrPort
+		udp := func(from, to port) []byte {
+			return append(make([]byte, 16), packettest.UDPDatagram(from, to, []byte("x"))...)
+		}
+		var let [][]byte
+		err := r.SetTable(router.Table{
+			Overlay: []netip.Prefix{prefix("100.64.0.0/10"), prefix("fd00:1::/48")},
+			Local:   []netip.Addr{addr("100.64.0.1"), addr("fd00:1::1")},
+			Peers:   []router.Route{{Prefix: prefix("100.64.0.2/32"), Egress: overlay}, {Prefix: prefix("fd00:1::2/128"), Egress: overlay}},
+			Outlet: func(bufs [][]byte, offset int) {
+				for _, b := range bufs {
+					let = append(let, bytes.Clone(b[offset:]))
+				}
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		peer, peer6 := at("100.64.0.2:4000"), at("[fd00:1::2]:4000")
+		out := [][]byte{
+			udp(peer, at("192.0.2.1:9")), udp(peer6, at("[2001:db8::1]:9")), // the internet
+			udp(peer, at("100.64.0.1:53")), udp(peer6, at("[fd00:1::1]:53")), // the resolver
+		}
+		own := udp(peer, at("100.64.0.1:9"))
+		batch := [][]byte{
+			out[0], own, out[1],
+			udp(peer, at("100.64.0.3:9")),                   // another overlay node
+			udp(peer, at("100.64.0.3:53")),                  // its port 53
+			udp(at("100.64.0.9:4000"), at("192.0.2.1:9")),   // no peer's
+			udp(at("198.51.100.1:4000"), at("192.0.2.1:9")), // a stranger's
+			udp(peer6, at("[::ffff:192.0.2.1]:9")),
+			out[2], out[3],
+		}
+		got := make(chan []byte, 1)
+		go func() { got <- <-ch.Inbound }()
+		if n, err := overlay.Write(batch, 16); n != len(batch) || err != nil {
+			t.Errorf("Write: %d, %v", n, err)
+		}
+		if p := <-got; !bytes.Equal(p, own[16:]) {
+			t.Errorf("the TUN got %x", p)
+		}
+		if len(let) != len(out) {
+			t.Fatalf("the outlet got %d packets", len(let))
+		}
+		for i, p := range out {
+			if !bytes.Equal(let[i], p[16:]) {
+				t.Errorf("the outlet's packet %d is %x", i, let[i])
+			}
+		}
+		if s := overlay.Status(); s.Delivered != 1 || s.Forwarded != 4 {
+			t.Errorf("%+v", s)
+		}
+
+		answers := reads(overlay)
+		for _, c := range []struct {
+			from, to port
+			goes     bool
+		}{
+			{at("192.0.2.1:9"), peer, true},
+			{at("[2001:db8::1]:9"), peer6, true},
+			{at("100.64.0.1:53"), peer, true},
+			{at("100.64.0.1:22"), peer, false},
+			{at("100.64.0.2:53"), peer, false},
+			{at("100.64.0.3:9"), peer, false},
+			{at("[::ffff:100.64.0.3]:9"), peer6, false},
+			{at("192.0.2.1:9"), at("100.64.0.3:9"), false},
+			{at("192.0.2.1:9"), at("198.51.100.1:9"), false},
+			{at("192.0.2.1:9"), at("100.64.0.1:9"), false},
+		} {
+			p := udp(c.from, c.to)[16:]
+			r.Answer(p)
+			synctest.Wait()
+			select {
+			case got := <-answers:
+				if !c.goes || !bytes.Equal(got, p) {
+					t.Errorf("%v to %v: the peer got %x", c.from, c.to, got)
+				}
+			default:
+				if c.goes {
+					t.Errorf("%v to %v: nothing", c.from, c.to)
+				}
+			}
+		}
+		r.Answer([]byte{0x45})
+		if err := r.SetTable(router.Table{Peers: []router.Route{{Prefix: prefix("100.64.0.2/32"), Egress: overlay}}}); err != nil {
+			t.Fatal(err)
+		}
+		r.Answer(udp(at("192.0.2.1:9"), peer)[16:])
+		synctest.Wait()
+		if len(answers) != 0 {
+			t.Error("an answer went on without an outlet")
+		}
+	})
+}
+
 func TestReadHandsOverABatch(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		r, ch := newRouter(t)

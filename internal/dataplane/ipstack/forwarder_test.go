@@ -163,6 +163,9 @@ func TestTheBounds(t *testing.T) {
 	for _, of := range []netip.AddrPort{from(0, 1), from(0, 2), from(0, 3), from(0, 4), from(1, 1), from(1, 2), from(2, 1)} {
 		open[of] = a.Port(t, of)
 		again(open[of], of)
+		if _, n := a.f.Len(); of == from(0, 4) && n != 3 {
+			t.Errorf("%d sockets of one owner", n)
+		}
 	}
 	// 0's first went for its fourth, and its second for 2's first.
 	for of, stays := range map[netip.AddrPort]bool{from(0, 3): true, from(0, 4): true, from(1, 1): true, from(1, 2): true, from(2, 1): true} {
@@ -222,6 +225,36 @@ func TestAnotherNetwork(t *testing.T) {
 	ipstacktest.Ask(t, c, to)
 	if x, y := <-seen, <-seen; x == y {
 		t.Error("the socket of the network before is still used")
+	}
+}
+
+func TestUnreachable(t *testing.T) {
+	var h ipstacktest.Host
+	h = ipstacktest.NewHost(t, mtu, func(p []byte) {
+		if u := ipstack.Unreachable(p); u != nil {
+			go h.Take(u) // the connection is locked while it sends
+		}
+	})
+	for _, to := range []string{"192.0.2.1:80", "[2001:db8::1]:80"} {
+		if _, err := h.Connect(t, netip.MustParseAddrPort(to)); err == nil || !strings.Contains(err.Error(), "no route") && !strings.Contains(err.Error(), "unreachable") {
+			t.Errorf("%s: %v", to, err)
+		}
+	}
+	far := netip.MustParseAddrPort("192.0.2.1:9")
+	if ipstack.Unreachable(datagram(own4, far, 47)) == nil {
+		t.Error("nobody says that another protocol doesn't go")
+	}
+	about := ipstack.Unreachable(datagram(own4, far, ipstack.UDP))
+	for what, p := range map[string][]byte{
+		"an ICMP error": about,
+		"multicast":     datagram(own4, netip.MustParseAddrPort("224.0.0.251:5353"), ipstack.UDP),
+		"multicast 6":   datagram(own6, netip.MustParseAddrPort("[ff02::fb]:5353"), ipstack.UDP),
+		"broadcast":     datagram(own4, netip.MustParseAddrPort("255.255.255.255:9"), ipstack.UDP),
+		"not a packet":  {0x45},
+	} {
+		if ipstack.Unreachable(p) != nil {
+			t.Errorf("%s has an answer", what)
+		}
 	}
 }
 
