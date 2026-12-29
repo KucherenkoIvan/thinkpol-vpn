@@ -21,7 +21,7 @@ Owner, 2026-12-29: a way to connect and disconnect from the app's notification, 
 - After a disconnect the notification stays, with Connect on it, until it is swiped away.
 - Connect works on a locked phone, Disconnect asks to unlock it first.
 - Where a tap can't connect (in no space, or Android hasn't allowed the VPN), it opens the app.
-- The app offers to add the tile, by Android's own question.
+- The tile is added in Android's own menu; the app has no button for it (after trying it).
 
 ## Notes
 - Code: thinkpol-android, branch `tp-439-notification-tile`. The agent didn't change.
@@ -49,3 +49,4 @@ On a phone in a space with the window closed, the notification and the tile each
 - 2026-12-29 backlog → in-progress — owner: agent-tp-439, branch: tp-439-notification-tile
 - 2026-12-29 in-progress → review — thinkpol-android 1792cbe, on its branch of the same name; two reviewers, their findings fixed or under "Won't handle"; checked on an emulator with Android 16, not on a phone. No change to the agent, no lab run
 - 2026-12-29 merged: thinkpol-android 1d96b53; stays in review until the owner's phone has it
+- 2026-12-29 the owner tried it on the phone: the button that offered the tile is out again, thinkpol-android 9755f52
