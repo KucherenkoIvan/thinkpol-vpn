@@ -10,7 +10,7 @@ func init() {
 	register(command{
 		path:    "connect-on-boot",
 		args:    "[-socket path] [on|off]",
-		summary: "show or set whether the service connects this device at boot (off by default; from the next boot)",
+		summary: "show or set whether the service connects this device at boot (off by default; from the next boot, or the next start after a quit)",
 		run:     runConnectOnBoot,
 	})
 }

@@ -32,7 +32,7 @@ type Config struct {
 	// Service: the device keeps its connect choice for the boot
 	// (ConnectRecord), and its connect-on-boot (domain.Settings) decides the
 	// boot's first start.
-	Service   bool   `flag:"service" help:"run as the host's service: the device's connect-on-boot decides a boot's first start, a later start in the same boot comes back as the device was left"`
+	Service   bool   `flag:"service" help:"run as the host's service: the device's connect-on-boot decides a boot's first start and one after a quit, any other in the same boot comes back as the device was left"`
 	APISocket string `flag:"api-socket" help:"the local API's socket, in a directory of its own (on Windows, its pipe); empty: no local API"`
 	// APIGroup is a name or a gid (on Windows a local group's name); if no such
 	// group exists, only root (on Windows an administrator) may use

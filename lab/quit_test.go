@@ -15,8 +15,8 @@ import (
 // with the kill switch on, under the split tunnel whose crash posture would hold
 // it anyway: traffic goes direct, nothing of thinkpol's is left in the firewall,
 // the routes and DNS, and systemd has no restart ahead. Her start brings it back
-// disconnected, the kill switch off. bob, outside the group, can do neither. What
-// anything else ends (a crash is TestServiceUnderSystemd's) comes back by itself.
+// as connect-on-boot says, the kill switch off. bob, outside the group, can do neither. What
+// anything else ends comes back by itself, as she left it.
 func quitAndStart(k *killSwitchLab) {
 	t := k.t
 	dev := k.dev
@@ -92,13 +92,17 @@ func quitAndStart(k *killSwitchLab) {
 	// Anyone else's stop of the agent: systemd starts it again. Its own stop
 	// isn't a failure.
 	restarts := property("NRestarts")
+	restarted := func() {
+		t.Helper()
+		lab.Eventually(t, 60*time.Second, func() error {
+			if got := property("NRestarts"); got == restarts {
+				return fmt.Errorf("NRestarts still %s", got)
+			}
+			return nil
+		})
+	}
 	signalAgent(t, dev, "TERM", 0)
-	lab.Eventually(t, 60*time.Second, func() error {
-		if got := property("NRestarts"); got == restarts {
-			return fmt.Errorf("NRestarts still %s", got)
-		}
-		return nil
-	})
+	restarted()
 	k.state(tunnelStopped)
 	dev.MustExec(t, "systemctl", "stop", "thinkpol.service")
 	down()
@@ -115,6 +119,23 @@ func quitAndStart(k *killSwitchLab) {
 		return nil
 	})
 	k.state(tunnelStopped)
+
+	alice("connect-on-boot", "on")
+	alice("quit")
+	down()
+	alice("start")
+	k.state(tunnelRunning)
+	ping(t, dev, k.s4)
+	if out := k.thinkpol("kill-switch"); !strings.HasPrefix(out, "kill-switch: off") {
+		t.Errorf("connected by a start after a quit: %s", out)
+	}
+	// A disconnect without a quit outlives a crash.
+	alice("disconnect")
+	restarts = property("NRestarts")
+	signalAgent(t, dev, "KILL", 0)
+	restarted()
+	k.state(tunnelStopped)
+	alice("connect-on-boot", "off")
 
 	// After a quit too, a boot starts it.
 	alice("quit")

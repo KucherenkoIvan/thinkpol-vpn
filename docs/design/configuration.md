@@ -174,7 +174,7 @@ What the member chose on this node, in two files: `kill_switch`, `allow_local_ne
 | `exit` | as `split-tunnel`, with the same codes. One the space no longer offers gives way to the space's choice until it is back |
 | `transport` | at once: the link in use carries on until the first of the order answers, or closes if its transport isn't in the order. Turning off the last server that is on disconnects |
 | a phone's apps | at once, by [a new VPN](../../mobile/android/phone.go); a connection that is open may break |
-| `connect-on-boot` | at the next boot |
+| `connect-on-boot` | at the next boot, or the next start after a `quit` |
 | `kill-switch`, `local-network` | at once |
 | a default of the space | with the map that changes it, as the member's own change would. `dns.upstream`: the next time the node connects. A link's timings: on an open link from its next answer on, without closing it; `link_redial_interval_ms` from an endpoint's next dial; `suspend_idle_links` at once, without closing a link in use |
 

@@ -15,6 +15,7 @@ import (
 	"github.com/KucherenkoIvan/go-kernel/grpckit"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/folder"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/localapi"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 )
@@ -70,7 +71,7 @@ func runUp(ctx context.Context, e env, args []string) error {
 			err = runNode(ctx, run, plat)
 		}
 		if !errors.Is(err, agent.ErrRestart) {
-			return upEnded(run.Config, err)
+			return upEnded(run.Config, agent.HostConnectRecord(), err)
 		}
 		trace.LastRun = domain.LastRun{} // it may have been in another space
 		if run.Config, err = configOfStart(e, args, trace); err != nil {
@@ -120,11 +121,18 @@ func configOfStart(e env, args []string, trace *agent.CrashTrace) (agent.Config,
 // manager starts the agent again, unless it is the one that stopped it.
 var errStopped = errors.New("stopped")
 
-// upEnded: under the service only a Quit returns nil (service.ExitStopped).
-func upEnded(cfg agent.Config, err error) error {
+// upEnded: under the service only a Quit returns nil (service.ExitStopped). The boot's
+// connect choice goes with it, here where the local API can't record another: the next start
+// does as connect-on-boot says.
+func upEnded(cfg agent.Config, record folder.ConnectRecord, err error) error {
 	err = agent.CleanStop(err)
 	switch {
 	case errors.Is(err, agent.ErrQuit):
+		if cfg.Service {
+			if err := record.Forget(); err != nil {
+				slog.Error("the next start in this boot won't connect by itself, whatever connect-on-boot says", "err", err)
+			}
+		}
 		return nil
 	case err == nil && cfg.Service:
 		return errStopped

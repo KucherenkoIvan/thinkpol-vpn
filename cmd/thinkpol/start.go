@@ -13,7 +13,7 @@ import (
 func init() {
 	register(command{
 		path:    "start",
-		summary: "start the installed service if it is down; after a quit it comes up disconnected; for the thinkpol group, no root needed",
+		summary: "start the installed service if it is down; after a quit it connects only with connect-on-boot on; for the thinkpol group, no root needed",
 		run:     runStart,
 	})
 }

@@ -84,7 +84,7 @@ func NewConnection(connect, out bool) *Connection {
 
 // StartsConnected is whether a start under the service connects: a later one in the
 // same boot does as the boot's record says, so that neither a crash nor an update
-// undoes what the member chose.
+// undoes what the member chose. A quit leaves no record.
 func StartsConnected(recorded *bool, onBoot bool) bool {
 	if recorded != nil {
 		return *recorded

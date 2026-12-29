@@ -221,6 +221,7 @@
 // after which the manager leaves the service down until the machine's next start
 // or someone's. Every other clean stop is [ExitStopped], so an agent that a stray
 // SIGTERM ends comes back. An install or an update starts a service that was quit.
+// Whoever starts it, it connects as connect-on-boot says.
 //
 // Starting it takes no root for the members of [Group]. The manager holds a
 // socket only they can open: a systemd socket unit, a launchd job of its own.
