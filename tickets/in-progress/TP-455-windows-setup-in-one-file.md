@@ -39,9 +39,27 @@ With the question off, Windows wants to show SmartScreen's warning instead. `SEE
 
 ## Won't handle
 - Windows 10, Windows on ARM, updates that come by themselves.
+- Smart App Control, where it is on: it runs no unsigned program, and offers no way past.
+- An older setup over a newer thinkpol installs the older one.
+- An update ends the app of every user who is signed in, and opens it again only for the one who ran the setup. A folder unpacked from an old zip isn't touched, nor is an app that runs from it.
+- The setup run "as administrator" from the menu takes the administrator for the member.
+- An update that breaks off leaves files of two versions; the same file again puts them right. A setup that is killed leaves its folder in the member's `%TEMP%`.
+- After a removal stay: the group `thinkpol` and `%ProgramData%\thinkpol`, unless the box was ticked; Wintun's driver, which other programs share; when the app last told a user something (`HKCU\Software\thinkpol`), for users who weren't signed in.
+- Two users who run the setup at the same moment in two sessions: one can fail, and the file again puts it right.
 
 ## Done when
 On a clean Windows 11, with a file from a browser: installed, a join link opens the app, updated by a second file, removed from the settings, and nothing of it is left. With Windows' question refused it says so.
+
+## Notes
+- The setup is a small program of our own (thinkpol-tray, `windows/setup`), not an installer tool's (NSIS). It runs as the member, so it knows who they are, can tell a "No" from a failure and opens the app as them, all with the app's code; NSIS would add a tool and a script that runs as an administrator, without the check of every file by its hash.
+- Steps for a clean Windows 11, with the file from a browser. In a terminal, `sc.exe query thinkpol`, `Get-NetFirewallRule -DisplayName 'thinkpol*'` and `reg query HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\thinkpol` tell what is there.
+  1. Open the setup, let Windows' warning pass and answer "No": it says that thinkpol wasn't installed; no service, no `%ProgramFiles%\thinkpol`, no `thinkpol-setup-*` in `%TEMP%`.
+  2. Again with "Yes", and open the file a second time meanwhile: the second says that it is being installed; the first ends with the app open. The service runs, the entry is there, `%TEMP%` is clean.
+  3. A join link opens the app; join and connect.
+  4. The setup again, with the app open and connected: the app opens again, and the space is still there.
+  5. Remove it in the settings: "No" changes nothing (the service runs, the app's settings are there). "Yes" with the box as it is: the app closes, a message says that it is removed, and once that is closed `%ProgramFiles%\thinkpol` is gone, with the service, the entry, the link's key and the firewall's rule; `%ProgramData%\thinkpol` stays.
+  6. Install again: the space is there. Remove with the box ticked: `%ProgramData%\thinkpol` and the group are gone too.
+  7. 1, 2 and 5 as an ordinary user with another administrator's password: `net localgroup thinkpol` names the user, not the administrator. The same with Windows' question on "Never notify".
 
 ## Log
 - 2026-12-29 created in backlog, from the first test with another person: two Windows PCs in two homes, a space without a server
