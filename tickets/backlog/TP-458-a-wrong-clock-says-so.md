@@ -7,7 +7,7 @@ stream: clients
 repo: thinkpol-vpn
 size: S
 depends_on: [TP-455, TP-456]
-refs: [docs/design/transports.md, docs/design/desktop-client.md]
+refs: [docs/design/transports.md#transports, docs/design/desktop-client.md#the-desktop-app]
 owner: ""
 branch: ""
 ---
