@@ -131,6 +131,24 @@ func Bound() error {
 	return nil
 }
 
+// WithoutRights checks that ProcAttr started this process, with nothing, and closes the ways
+// to more.
+func WithoutRights() error {
+	hdr := unix.CapUserHeader{Version: unix.LINUX_CAPABILITY_VERSION_3}
+	var caps [2]unix.CapUserData
+	if err := unix.Capget(&hdr, &caps[0]); err != nil {
+		return fmt.Errorf("capget: %w", err)
+	}
+	if held := caps[0].Permitted | caps[1].Permitted; held != 0 || os.Getuid() == 0 {
+		return errors.New("it has rights on the machine")
+	}
+	// The flag is a thread's, and Go runs goroutines across threads.
+	if _, _, e := syscall.AllThreadsSyscall(unix.SYS_PRCTL, unix.PR_SET_NO_NEW_PRIVS, 1, 0); e != 0 {
+		return fmt.Errorf("no_new_privs: %w", e)
+	}
+	return Bound()
+}
+
 // as runs f with the program's group and user as the ones files are opened with.
 func (p *Program) as(user uint32, f func() error) error {
 	if p.UID == 0 {

@@ -1,5 +1,5 @@
 // Package packettest builds and parses the IPv4 and IPv6 packets data-plane
-// tests send through virtual TUNs: ICMP echo (ping) and UDP, with valid
+// tests send through virtual TUNs: ICMP echo (ping), UDP and TCP, with valid
 // checksums, so a real stack would take them too.
 package packettest
 
@@ -10,6 +10,7 @@ import (
 
 const (
 	ICMPv4 = 1
+	TCP    = 6
 	UDP    = 17
 	ICMPv6 = 58
 )
@@ -49,6 +50,20 @@ func UDPDatagram(src, dst netip.AddrPort, data []byte) []byte {
 	binary.BigEndian.PutUint16(msg[4:], uint16(len(msg)))
 	copy(msg[8:], data)
 	return ip(src.Addr(), dst.Addr(), UDP, msg)
+}
+
+// The flags of a TCP segment that tests need.
+const (
+	SYN = 0x02
+	ACK = 0x10
+)
+
+func TCPSegment(src, dst netip.AddrPort, flags byte) []byte {
+	msg := make([]byte, 20)
+	binary.BigEndian.PutUint16(msg[0:], src.Port())
+	binary.BigEndian.PutUint16(msg[2:], dst.Port())
+	msg[12], msg[13] = 5<<4, flags
+	return ip(src.Addr(), dst.Addr(), TCP, msg)
 }
 
 // Reply answers an ICMP echo request as the destination's stack would.
@@ -156,8 +171,11 @@ func ip(src, dst netip.Addr, proto int, msg []byte) []byte {
 	}
 	body := pkt[len(pkt)-len(msg):]
 	at := 2 // ICMP and ICMPv6
-	if proto == UDP {
+	switch proto {
+	case UDP:
 		at = 6
+	case TCP:
+		at = 16
 	}
 	body[at], body[at+1] = 0, 0
 	c := ^sum(uint32(sum(0, pseudo)), body)

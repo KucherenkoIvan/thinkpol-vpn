@@ -6,8 +6,10 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/servers"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/application/ports"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/supervisor"
@@ -151,6 +153,7 @@ type report struct {
 	engine        *dataplane.Engine
 	listeners     int
 	workers       ports.Workers
+	egress        atomic.Pointer[ports.Egress] // of a device that is an exit; not mu's
 	connectOnBoot bool
 	// chosen is the member's choice of rules, and switching the one the data
 	// plane is laying out (zero when none); layoutFailed is about chosen.
@@ -213,6 +216,17 @@ func (p *report) set(f func(p *report)) {
 	defer p.mu.Unlock()
 	f(p)
 	signal(p.changed)
+}
+
+// outlet doesn't wait for mu: who holds it may wait for the engine, and that waits for this.
+func (p *report) outlet(e *supervisor.EgressInfo) {
+	var out *ports.Egress
+	if e != nil {
+		of := servers.EgressOf(*e)
+		out = &of
+	}
+	p.egress.Store(out)
+	go p.set(func(*report) {})
 }
 
 // changes is for one reader.
@@ -339,6 +353,10 @@ func (p *report) statusWith(dp *dataplane.Status) Status {
 	if p.workers != nil {
 		e := p.workers.Egress()
 		s.Workers, s.Egress, s.PublicListeners = p.workers.Workers(), &e, p.workers.Listeners()
+	} else {
+		if s.Egress = p.egress.Load(); s.Egress == nil && !p.closedOff() {
+			s.DNSUpstreamsRefused = 0
+		}
 	}
 	return s
 }
@@ -503,8 +521,8 @@ const (
 	ProblemSwitchNotAllowed    = Problem(domain.SwitchNotAllowed)
 	// The map has a default for the node that it can't use (Rejected).
 	ProblemDefaultNotUsable = Problem(domain.DefaultNotUsable)
-	// The map has a listener for a member's machine that doesn't run Linux (Rejected).
-	ProblemListenerLinuxOnly = Problem(domain.ListenerLinuxOnly)
+	// The map has a listener or egress for a member's machine that doesn't run Linux (Rejected).
+	ProblemLinuxOnly = Problem(domain.LinuxOnly)
 
 	// A plugin doesn't run (Plugins) and is started again.
 	ProblemTransportPluginDown Problem = "transport_plugin_down"
@@ -633,6 +651,12 @@ func (s Status) Health() Health {
 	if s.DataPlane != nil && s.DataPlane.NamesUnanswered {
 		add(HealthDegraded, ProblemDNSNoAnswer)
 	}
+	if e := s.Egress; e != nil && e.Interface != "" && e.Err != "" {
+		add(HealthDegraded, ProblemEgressInterface)
+	}
+	if s.DNSUpstreamsRefused > 0 {
+		add(HealthDegraded, ProblemDNSUpstreamRefused)
+	}
 	switch s.KillSwitch.Error {
 	case "", domain.KillSwitchNotApplied:
 	case domain.KillSwitchUnsupported:
@@ -671,12 +695,6 @@ func (s Status) serverProblems(add func(HealthLevel, Problem)) {
 			add(HealthDegraded, ProblemLinksRefused)
 			break
 		}
-	}
-	if e := s.Egress; e != nil && e.Interface != "" && e.Err != "" {
-		add(HealthDegraded, ProblemEgressInterface)
-	}
-	if s.DNSUpstreamsRefused > 0 {
-		add(HealthDegraded, ProblemDNSUpstreamRefused)
 	}
 }
 

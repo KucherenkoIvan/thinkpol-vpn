@@ -17,6 +17,7 @@ A new business word enters this page in the commit that brings it into the code.
 | **Telemetry**, **record** | what a node with ingress, relay or egress on tells the admin app of its links and problems, and all of it at one moment, sealed to the app | report, which is what a worker answers its supervisor |
 | **Closed off** | how a node runs that only serves: apart from the rest of its machine, in a container or with a worker for each space. Its `config.json` says so (`isolation`). In the docs and the admin app such a node is a *server*, one that a member uses a *device*; both are only words, and neither the map nor `config.json` has them | server mode |
 | **Gate** | on a server and on a member's Linux machine, the process that reads what strangers send to its public ports, with no rights on the machine | gatekeeper |
+| **Outlet** | on a member's Linux machine that is an exit node, the process that opens the members' connections to the internet, with no rights on the machine | exit process, proxy |
 | **Admin** | runs a space and holds its signing key | operator, administrator |
 | **Member** | uses a space from their nodes | user |
 | **Node's owner** | whose machine it is; may lend it to a space | operator |

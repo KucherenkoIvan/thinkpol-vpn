@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
@@ -217,6 +218,8 @@ type Service struct {
 	records  records
 
 	wakeFetch, wakeListen, wakeMaps chan struct{}
+
+	listening atomic.Pointer[[]netip.AddrPort] // by listenLoop
 }
 
 func New(o Options) *Service {

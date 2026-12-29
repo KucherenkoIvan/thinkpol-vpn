@@ -21,8 +21,8 @@ func MakeNodeKeys(cfg Config, trustFile []byte) ([]byte, error) {
 const allowNone = "none"
 
 // AllowInConfig has the ConfigFile at path let the map turn on the switches listed and
-// no others, or with a plus before the list these too, or with an empty list changes nothing. It returns those allowed then, or for an
-// empty list the mode of a node that doesn't run closed off, which never has egress.
+// no others, or with a plus before the list these too, or with an empty list changes nothing. It returns those allowed then, after the
+// mode of a node that doesn't run closed off.
 func AllowInConfig(path, list string) (string, error) {
 	d, err := folder.OpenDir(filepath.Dir(path))
 	if err != nil {
@@ -37,10 +37,6 @@ func AllowInConfig(path, list string) (string, error) {
 	if err != nil {
 		return "", &ConfigError{Err: fmt.Errorf("%s: %w", path, err)}
 	}
-	c := r.FileConfig
-	if list == "" && c.Isolation == "" {
-		return c.Mode, nil
-	}
 	if list != "" {
 		want := map[string]bool{}
 		names, more := strings.CutPrefix(list, "+")
@@ -49,9 +45,6 @@ func AllowInConfig(path, list string) (string, error) {
 				return "", fmt.Errorf("%q is none of ingress, relay, egress", name)
 			}
 			want[name] = true
-		}
-		if c.Isolation == "" && want["egress"] {
-			return "", fmt.Errorf("%s: this node doesn't run closed off, so it can't have egress", path)
 		}
 		// The file's own keys stay as they are, and none is added.
 		file, err := jsonObject(data)
@@ -82,9 +75,12 @@ func AllowInConfig(path, list string) (string, error) {
 			allowed = append(allowed, name)
 		}
 	}
+	slices.Sort(allowed)
+	if r.Isolation == "" {
+		allowed = slices.Insert(allowed, 0, r.Mode)
+	}
 	if len(allowed) == 0 {
 		return allowNone, nil
 	}
-	slices.Sort(allowed)
 	return strings.Join(allowed, ","), nil
 }

@@ -66,7 +66,7 @@ func (e *Engine) updateDNS() {
 func (e *Engine) dnsConfig() ResolverConfig {
 	c := ResolverConfig{Overlay: slices.Clone(e.networks)}
 	switch {
-	case e.egress:
+	case e.egress && e.cfg.ClosedOff:
 		c.Listen, c.Clients = slices.Clone(e.local), slices.Clone(e.networks)
 		return c
 	case e.cfg.ClosedOff:

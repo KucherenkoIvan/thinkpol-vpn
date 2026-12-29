@@ -4,7 +4,6 @@ import (
 	"errors"
 	"io"
 	"net"
-	"net/netip"
 	"os"
 	"slices"
 	"strings"
@@ -15,6 +14,7 @@ import (
 	"golang.zx2c4.com/wireguard/tun"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/checksum"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/packet"
 )
 
 // MaxPacket bounds packets read from the TUN and egress MTUs. The overlay's
@@ -51,10 +51,10 @@ type Router struct {
 type Counters struct {
 	Routed     uint64
 	Delivered  uint64 // a failed write counts none
-	Forwarded  uint64 // of Delivered, for the internet (Table.Forward)
-	NotLocal   uint64 // decrypted for a destination not the node's own
+	Forwarded  uint64 // for the internet: of Delivered (Table.Forward), or given to Table.Outlet
+	NotLocal   uint64 // decrypted for a destination not the node's own, or not the peer's (Table.ExitOnly)
 	NoRoute    uint64 // no route, an overlay address no peer has, or a closed egress
-	Blocked    uint64 // routed by a route without an egress
+	Blocked    uint64 // routed by a route without an egress, or for a peer of Table.ExitOnly
 	Direct     uint64 // routed by a Direct route
 	Malformed  uint64
 	TooLarge   uint64 // longer than MaxPacket, or than the WireGuard device's buffer
@@ -209,7 +209,7 @@ func (r *Router) read() {
 
 func (r *Router) route(buf []byte) {
 	p := buf[readOffset:]
-	src, dst, ok := addresses(p)
+	src, dst, ok := packet.Addresses(p)
 	if !ok {
 		r.c.malformed.Add(1)
 		return
@@ -231,6 +231,10 @@ func (r *Router) route(buf []byte) {
 		} else {
 			r.c.reflected.Add(1)
 		}
+		return
+	}
+	if c.keepsApart(src, dst, p) {
+		r.c.blocked.Add(1)
 		return
 	}
 	var e *Egress
@@ -255,6 +259,27 @@ func (r *Router) route(buf []byte) {
 	}
 }
 
+// Answer takes a packet of the outlet's, a stranger's as far as the router knows: it goes to
+// a peer or nowhere, and comes from the internet or the exit's resolver. It waits for room.
+func (r *Router) Answer(p []byte) {
+	c := r.table.Load()
+	src, dst, ok := packet.Addresses(p)
+	if c.outlet == nil || !ok || len(p) > MaxPacket {
+		r.c.malformed.Add(1)
+		return
+	}
+	_, inOverlay := c.overlay.lookup(src.Unmap())
+	if of, _, _ := packet.FlowOf(p); inOverlay && (!c.local[src] || of.From.Port() != dnsPort) {
+		r.c.foreignSource.Add(1)
+		return
+	}
+	if e, ok := c.peers.lookup(dst); ok && e != nil && e != direct {
+		e.wait(p)
+	} else {
+		r.c.noRoute.Add(1)
+	}
+}
+
 func (r *Router) Egresses() []EgressStatus {
 	r.mu.Lock()
 	out := make([]EgressStatus, 0, len(r.egresses))
@@ -264,38 +289,4 @@ func (r *Router) Egresses() []EgressStatus {
 	r.mu.Unlock()
 	slices.SortFunc(out, func(a, b EgressStatus) int { return strings.Compare(a.Name, b.Name) })
 	return out
-}
-
-func addresses(p []byte) (src, dst netip.Addr, ok bool) {
-	if len(p) == 0 {
-		return src, dst, false
-	}
-	switch p[0] >> 4 {
-	case 4:
-		if len(p) >= 20 {
-			return netip.AddrFrom4([4]byte(p[12:16])), netip.AddrFrom4([4]byte(p[16:20])), true
-		}
-	case 6:
-		if len(p) >= 40 {
-			return netip.AddrFrom16([16]byte(p[8:24])), netip.AddrFrom16([16]byte(p[24:40])), true
-		}
-	}
-	return src, dst, false
-}
-
-func destination(p []byte) (netip.Addr, bool) {
-	if len(p) == 0 {
-		return netip.Addr{}, false
-	}
-	switch p[0] >> 4 {
-	case 4:
-		if len(p) >= 20 {
-			return netip.AddrFrom4([4]byte(p[16:20])), true
-		}
-	case 6:
-		if len(p) >= 40 {
-			return netip.AddrFrom16([16]byte(p[24:40])), true
-		}
-	}
-	return netip.Addr{}, false
 }

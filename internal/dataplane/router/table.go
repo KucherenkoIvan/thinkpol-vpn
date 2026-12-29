@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"net/netip"
 	"slices"
+
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/packet"
 )
 
 // Route with a nil Egress blocks its destinations, unless it is Direct.
@@ -33,6 +35,16 @@ type Table struct {
 	// Forward egresses also write packets for destinations outside the
 	// overlay to the TUN: the node is its space's exit.
 	Forward []*Egress
+	// Outlet, if set, gets instead what the peers send to destinations outside the overlay,
+	// and to a Local address's DNS port, where the exit's resolver answers. It never waits,
+	// and gives the answers to Router.Answer.
+	Outlet func(bufs [][]byte, offset int)
+	// ExitOnly are the addresses of the peers that only go out through this node. Between
+	// them and a Local address pass connections to NodePort alone, to this node only while
+	// Listens says that thinkpol has the port at that address: another program may.
+	ExitOnly []netip.Addr
+	NodePort uint16
+	Listens  func(netip.Addr) bool
 	// ReflectLocal writes packets read from the TUN for a Local address
 	// back into it. macOS routes its own address on a point-to-point utun
 	// into the utun, so without this the node's processes never reach a
@@ -52,6 +64,10 @@ type compiled struct {
 	overlay, peers, rules lpm
 	local                 map[netip.Addr]bool
 	forward               map[*Egress]bool
+	outlet                func(bufs [][]byte, offset int)
+	exitOnly              map[netip.Addr]bool
+	nodePort              uint16
+	listens               func(netip.Addr) bool
 	reflect, localOnly    bool
 	way                   func() (*Egress, bool)
 }
@@ -64,9 +80,45 @@ func (c *compiled) sendsFrom(src netip.Addr) bool {
 	return src.Is4() || !src.IsLinkLocalUnicast()
 }
 
+// keepsApart: the packet is between the node itself and a peer that only goes out through
+// it, and is neither to thinkpol's port nor an answer from there.
+func (c *compiled) keepsApart(src, dst netip.Addr, p []byte) bool {
+	in, out := c.exitOnly[src] && c.local[dst], c.exitOnly[dst] && c.local[src]
+	if !in && !out {
+		return false
+	}
+	f, flags, ok := packet.FlowOf(p)
+	asks := f.To.Port() == c.nodePort && (out || c.listens != nil && c.listens(dst))
+	return !ok || f.Protocol != packet.TCP || !asks && (f.From.Port() != c.nodePort || flags&packet.ACK == 0)
+}
+
+const dnsPort = 53
+
+// leaves is whether the outlet gets the packet. An exit's own packets have addresses that no
+// peer has.
+func (c *compiled) leaves(e *Egress, p []byte) bool {
+	src, dst, ok := packet.Addresses(p)
+	if !ok || dst.Is4In6() {
+		return false
+	}
+	if of, known := c.peers.lookup(src); !known || of != e {
+		return false
+	}
+	if c.local[dst] {
+		f, _, _ := packet.FlowOf(p)
+		return f.To.Port() == dnsPort
+	}
+	_, inOverlay := c.overlay.lookup(dst)
+	return !inOverlay
+}
+
 // delivers never takes an IPv4-mapped address outside the overlay: no
 // network routes one.
-func (c *compiled) delivers(e *Egress, dst netip.Addr) bool {
+func (c *compiled) delivers(e *Egress, p []byte) bool {
+	src, dst, ok := packet.Addresses(p)
+	if !ok || c.keepsApart(src, dst, p) {
+		return false
+	}
 	if c.local[dst] {
 		return true
 	}
@@ -78,7 +130,7 @@ func (c *compiled) delivers(e *Egress, dst netip.Addr) bool {
 }
 
 func (r *Router) compile(t Table) (*compiled, error) {
-	c := &compiled{local: make(map[netip.Addr]bool, len(t.Local)), forward: make(map[*Egress]bool, len(t.Forward)), reflect: t.ReflectLocal, localOnly: t.LocalSourcesOnly, way: t.Way}
+	c := &compiled{local: make(map[netip.Addr]bool, len(t.Local)), forward: make(map[*Egress]bool, len(t.Forward)), outlet: t.Outlet, exitOnly: make(map[netip.Addr]bool, len(t.ExitOnly)), nodePort: t.NodePort, listens: t.Listens, reflect: t.ReflectLocal, localOnly: t.LocalSourcesOnly, way: t.Way}
 	for _, e := range t.Forward {
 		if e == nil || e.r != r {
 			return nil, fmt.Errorf("router: forwarding egress of another router")
@@ -90,6 +142,9 @@ func (r *Router) compile(t Table) (*compiled, error) {
 			return nil, fmt.Errorf("router: local address %s", a)
 		}
 		c.local[a] = true
+	}
+	for _, a := range t.ExitOnly {
+		c.exitOnly[a] = true
 	}
 	for _, p := range t.Overlay {
 		if err := c.overlay.add(p, nil); err != nil {

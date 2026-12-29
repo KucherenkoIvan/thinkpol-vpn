@@ -52,6 +52,8 @@ type DataPlane struct {
 	// DNS runs the node's resolver on its overlay addresses.
 	DNS bool
 	P2P *P2P // nil: no p2p links
+	// Outlet is dataplane.EngineConfig's.
+	Outlet dataplane.Outlet
 
 	// Turns are the member's requests; nil in a worker.
 	Turns <-chan func(context.Context)
@@ -346,6 +348,7 @@ func (r *Plane) engineConfig(p startPorts, resolver dataplane.Resolver) dataplan
 		Interface:    p.ifc,
 		RouteTable:   p.routes,
 		DNS:          resolver,
+		Outlet:       r.dp.Outlet,
 		Path:         r.dp.Tuning.Path,
 		Log:          r.dp.Log,
 		Rules:        r.settings.Rules,
@@ -364,6 +367,7 @@ func (r *Plane) engineConfig(p startPorts, resolver dataplane.Resolver) dataplan
 		// The current map's lists once held, the previous version until then.
 		cfg.Blobs = func(ref netmap.BlobRef) ([]byte, bool) { return b.Get(ref.SHA256) }
 		cfg.StandIn = b.Latest
+		cfg.Listens = b.Listens
 	}
 	return cfg
 }

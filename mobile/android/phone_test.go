@@ -23,6 +23,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/blobs"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/netcfg"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/packet"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/packettest"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/lists"
@@ -195,7 +196,7 @@ func TestTheEngineReadsThePhoneAndTheNode(t *testing.T) {
 		if _, err := c.Write([]byte("who")); err != nil {
 			t.Fatal(err)
 		}
-		if src, dst, _ := addresses(next(t, got)); src != own4 || dst != peer {
+		if src, dst, _ := packet.Addresses(next(t, got)); src != own4 || dst != peer {
 			t.Errorf("%s: %v to %v", when, src, dst)
 		}
 	}
@@ -210,7 +211,7 @@ func TestTheEngineReadsThePhoneAndTheNode(t *testing.T) {
 	if _, err := second.phone.Write(datagram("100.64.0.7:40000", "192.0.2.1:80")); err != nil {
 		t.Fatal(err)
 	}
-	if _, dst, _ := addresses(next(t, got)); dst != netip.MustParseAddr("192.0.2.1") {
+	if _, dst, _ := packet.Addresses(next(t, got)); dst != netip.MustParseAddr("192.0.2.1") {
 		t.Errorf("the phone's packet: to %v", dst)
 	}
 	if _, err := first.f.Write(nil); err == nil {
@@ -438,7 +439,7 @@ func TestWhenTheVPNIsMadeAnew(t *testing.T) {
 	want.Direct = lists.Local()
 	want.Interim = true
 	enforce("the first half of a change", 4)
-	if p.tun.now.Load().direct.set != want.Direct {
+	if p.tun.now.Load().direct.ways.Load().set != want.Direct {
 		t.Error("the first half has changed nothing")
 	}
 	want.Interim = false

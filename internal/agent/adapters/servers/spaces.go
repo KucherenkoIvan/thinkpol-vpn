@@ -64,7 +64,7 @@ type Spaces struct {
 	LossRedial       map[string]path.LossRedial
 	TransportOptions map[string]json.RawMessage
 	// DNSUpstreams empty is the default public resolvers
-	// (defaultWorkerUpstreams). An upstream the egress refuses, outside
+	// (DefaultUpstreams). An upstream the egress refuses, outside
 	// EgressAllowed, is not configured.
 	DNS           bool
 	DNSUpstreams  []netip.AddrPort
@@ -261,7 +261,10 @@ func (r Reporter) Workers() (out []ports.WorkerStatus) {
 }
 
 func (r Reporter) Egress() ports.Egress {
-	e := r.Of.Egress()
+	return EgressOf(r.Of.Egress())
+}
+
+func EgressOf(e supervisor.EgressInfo) ports.Egress {
 	return ports.Egress{Interface: e.Interface, Uplink: e.Uplink, IPv4: e.IPv4, IPv6: e.IPv6, Forwarding4: e.Forwarding4, Forwarding6: e.Forwarding6, Err: string(e.Err)}
 }
 

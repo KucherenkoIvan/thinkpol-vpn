@@ -27,11 +27,7 @@ type Listener struct {
 	Settings  []byte
 }
 
-// SaysFD is the pipe that the gate writes to its supervisor on, a Said a line: unlike a
-// socket it carries no descriptors.
-const SaysFD = ipc.ControlFD + 1
-
-// Said is how one listener does, or, without Heard, the answer to the supervisor's
+// Said is a line that the gate writes on ipc.SaysFD: how one listener does, or, without Heard, the answer to the supervisor's
 // question for the counters.
 type Said struct {
 	Heard  *Heard

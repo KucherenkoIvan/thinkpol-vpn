@@ -1,7 +1,7 @@
 // Package dataplane is the engine: [Engine] runs one space's data plane in
 // process (router, rules, wg, path and transport under it), configured by
 // one [Engine.Apply] per map. Its subpackages (tun, router, rules, wg,
-// path, transport, netcfg, nsthread, firewall, egress, dns, blobs) are
+// path, transport, netcfg, nsthread, firewall, egress, ipstack, dns, blobs) are
 // plain ports and adapters with no DDD aggregates.
 //
 // OS specifics are per-OS files inside each subpackage. Everything here is

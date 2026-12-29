@@ -17,6 +17,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/ipc"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/program"
 )
 
 // workerAmbientCaps are the capabilities a worker carries across exec: SYS_ADMIN for
@@ -214,6 +215,42 @@ func startOpening(cmd *exec.Cmd, openNS func(pid int) (*os.File, error)) (*proce
 		return nil, err
 	}
 	return p, nil
+}
+
+// startConfined has a thinkpol command run as uid, without rights, and returns too the pipe
+// that it writes on: its socket sends us nothing, so no descriptor of its choice is ever ours.
+func startConfined(command string, uid uint32, log *slog.Logger) (p *process, conn *ipc.Conn, says *os.File, err error) {
+	if err := program.KillUser(uid); err != nil {
+		return nil, nil, nil, err
+	}
+	conn, child, err := ipc.NewChild()
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	defer func() { _ = child.Close() }()
+	says, theirs, err := os.Pipe()
+	if err != nil {
+		_ = conn.Close()
+		return nil, nil, nil, err
+	}
+	defer func() { _ = theirs.Close() }()
+	cmd := exec.Command(selfExe, command)
+	cmd.Args[0] = "thinkpol"
+	cmd.Env, cmd.Dir = []string{}, "/"
+	out := &program.Output{Log: log}
+	cmd.Stdout, cmd.Stderr = out, out
+	cmd.ExtraFiles = []*os.File{child, theirs} // ControlFD, SaysFD
+	cmd.WaitDelay = time.Second
+	cmd.SysProcAttr = program.ProcAttr(uid)
+	if err = conn.SendOnly(); err == nil {
+		p, err = start(cmd)
+	}
+	if err != nil {
+		_ = conn.Close()
+		_ = says.Close()
+		return nil, nil, nil, fmt.Errorf("start: %w", err)
+	}
+	return p, conn, says, nil
 }
 
 func (p *process) kill() {

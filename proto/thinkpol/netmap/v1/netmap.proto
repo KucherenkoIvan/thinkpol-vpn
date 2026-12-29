@@ -314,7 +314,15 @@ message Peer {
   Sleeps sleeps = 7;
   // Present, the peer picks among paths (its `fastest`) and this node follows.
   Follow follow = 8;
+  // Present, the peer only goes out to the internet through this node, all of it or some
+  // sites, and the two don't talk. Between the peer and this node's own overlay addresses
+  // two things pass: what thinkpol's nodes ask each other (TCP 4717, while thinkpol
+  // listens there), and names asked of the exit's own resolver. Only for a node with
+  // egress on.
+  ExitOnly exit_only = 9;
 }
+
+message ExitOnly {}
 
 message Fastest {}
 
