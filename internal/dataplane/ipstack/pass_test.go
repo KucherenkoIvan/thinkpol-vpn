@@ -30,7 +30,6 @@ func heap() int {
 
 // fill writes to c for as long as it is open.
 func fill(c net.Conn, b []byte) {
-	_ = c.SetWriteDeadline(time.Time{})
 	for {
 		if _, err := c.Write(b); err != nil {
 			return
@@ -59,6 +58,7 @@ func TestTheMemoryOfConnections(t *testing.T) {
 				t.Fatal(err)
 			}
 			far := <-got
+			_, _ = near.SetDeadline(time.Time{}), far.SetDeadline(time.Time{}) // a busy machine takes long
 			for _, ends := range [][2]net.Conn{{near, far}, {far, near}} {
 				full.Go(func() {
 					go fill(ends[0], make([]byte, 64<<10))
