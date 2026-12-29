@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/folder"
@@ -135,8 +136,14 @@ func TestAMemberJoinsAnotherSpaceAndSwitches(t *testing.T) {
 		n.p2pMemory().Save([]byte("a way at home"))
 
 		office := newJoinSpace(t)
+		home.deviceSpaceName = "evening"
+		home.publish(&join.Request{MapKey: homeKeys.Map.Public(), WireGuardKey: homeKeys.WireGuard.Public()})
+		if _, err := n.HandInMap(home.envelope); err != nil && !errors.Is(err, domain.ErrMapNotNewer) {
+			t.Fatal(err)
+		}
+		synctest.Wait() // the node takes it
 		_, err := n.Joins.Join(ctx, link(home))
-		if in := new(domain.InSpaceAlreadyError); !errors.Is(err, domain.ErrAlreadyInSpace) || !errors.As(err, &in) || in.ID != n.Spaces.All()[0].ID {
+		if in := new(domain.InSpaceAlreadyError); !errors.Is(err, domain.ErrAlreadyInSpace) || !errors.As(err, &in) || in.ID != home.id || in.Name != "evening" {
 			t.Errorf("a link to the space it is in: %v", err)
 		}
 		if _, err := n.Joins.Join(ctx, link(office)); err != nil {

@@ -30,18 +30,26 @@ In the admin app (thinkpol-admin):
 In both the desktop and the phone's app, and in the terminal:
 9. A machine that an admin removed isn't told so: it only sees that nobody answers. Whoever sends it a new join link to that space gets it no further: the form says "Already in a space", but not which one nor what to do. Leaving first and opening the link again works, and nobody finds it. The app asks "Leave NAME?" there, and on a yes leaves and joins with what is in the form; the service still refuses, and never leaves by itself. `thinkpol join` names the space and the command to leave it.
 
+Seen when the first nine were tried on Windows:
+
+10. The question to leave for a link was cut off after 100 characters, and said that coming back takes a link, which the member had just opened.
+11. `thinkpol join` named the active space by its id.
+12. "Connect at start" was off after joining anew: leaving the last space forgets what the member chose for the machine. The join request carries it over.
+13. "No server answers" where the space has none.
+
 ## Won't handle
 - The canvas and its menus: they get a walk-through of their own.
 - Joining a space anew takes the kill switch off until the machine has joined, as every Leave does; the question says so.
-- The app can't tell that a link was used before: the question says that such a link won't bring the machine back.
+- The app can't tell that a link was used before, and the question doesn't say it: the machine is then out of the space until the admin sends another link.
 - On Windows the desktop app's window closed while the machine leaves: it doesn't join by itself then, and the link has to be opened again.
 - A thinkpol that stays away after the first Publish: the admin app says so after a minute, the time a map has to arrive, not at once.
 - Two spaces of one name: the `thinkpol leave NAME` that `thinkpol join` advises is refused, and says to use the id.
 
 ## Done when
-Each of the nine is right, the first on a real Windows. The admin app's own build puts a thinkpol on a server that says the version `go.mod` names.
+Each of the thirteen is right, the first on a real Windows. The admin app's own build puts a thinkpol on a server that says the version `go.mod` names.
 
 ## Log
 - 2026-12-30 created in backlog, from two rehearsals of a friend's join
 - 2026-12-30 backlog → in-progress — owner: agent-tp-460, branch: tp-460-small-things (also in thinkpol-tray, thinkpol-admin and thinkpol-android)
 - 2026-12-30 in-progress → review — one review by two reviewers, answered: a link refused for its transport is refused before the question to leave; the question says that a used link won't do; a link at rest counts as online
+- 2026-12-30 second round, points 10 to 13, from trying the first nine on Windows; still in review

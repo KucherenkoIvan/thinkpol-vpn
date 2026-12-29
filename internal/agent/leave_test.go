@@ -56,12 +56,12 @@ func TestAMachineLeavesAndJoinsAnotherSpace(t *testing.T) {
 		if err := m.n.StopJoin(); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := m.n.Join(context.Background(), domain.JoinRequest{Link: other.text(), Name: "laptop", LAN: true}); err != nil {
+		if _, err := m.n.Join(context.Background(), domain.JoinRequest{Link: other.text(), Name: "laptop", LAN: true, ConnectOnBoot: new(true)}); err != nil {
 			t.Fatal(err)
 		}
 		m.reaches(domain.JoinWaiting)
 		other.publish(other.request())
-		if got := m.joined(other).Settings(); got.Mode != domain.ModeLAN || got.KillSwitch || got.AllowLocalNetwork {
+		if got := m.joined(other).Settings(); got.Mode != domain.ModeLAN || got.KillSwitch || got.AllowLocalNetwork || !got.ConnectOnBoot {
 			t.Errorf("in the second space: %+v", got)
 		}
 	})

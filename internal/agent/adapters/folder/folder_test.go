@@ -73,12 +73,12 @@ func TestAJoinRecordComesBack(t *testing.T) {
 	if _, err := f.JoinRecord(); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("without one: %v", err)
 	}
-	r := domain.JoinRecord{JoinRequest: domain.JoinRequest{Link: "a link", Name: "laptop", LAN: true, KillSwitch: true},
+	r := domain.JoinRecord{JoinRequest: domain.JoinRequest{Link: "a link", Name: "laptop", LAN: true, KillSwitch: true, ConnectOnBoot: new(true), AllowLocalNetwork: new(false)},
 		JoinKeys: domain.JoinKeys{Map: s.Keys.Map, WireGuard: s.Keys.WireGuard}, Kept: true}
 	if err := f.SaveJoinRecord(r); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := f.JoinRecord(); err != nil || *got != r {
+	if got, err := f.JoinRecord(); err != nil || !reflect.DeepEqual(*got, r) {
 		t.Errorf("%+v, %v", got, err)
 	}
 }

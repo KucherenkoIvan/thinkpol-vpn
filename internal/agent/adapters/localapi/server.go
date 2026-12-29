@@ -223,7 +223,8 @@ func (s *server) ActivateSpace(ctx context.Context, req *localapiv1.ActivateSpac
 }
 
 func (s *server) Join(ctx context.Context, req *localapiv1.JoinRequest) (*localapiv1.JoinResponse, error) {
-	p, err := s.o.Join.Join(ctx, domain.JoinRequest{Link: req.GetLink(), Name: req.GetName(), LAN: req.GetLan(), Tunnel: req.GetTunnel(), KillSwitch: req.GetKillSwitch()})
+	p, err := s.o.Join.Join(ctx, domain.JoinRequest{Link: req.GetLink(), Name: req.GetName(), LAN: req.GetLan(), Tunnel: req.GetTunnel(), KillSwitch: req.GetKillSwitch(),
+		ConnectOnBoot: req.ConnectOnBoot, AllowLocalNetwork: req.AllowLocalNetwork})
 	if err != nil {
 		return nil, err
 	}

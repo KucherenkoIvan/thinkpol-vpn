@@ -12,6 +12,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"strconv"
@@ -954,16 +955,16 @@ func TestAMemberJoinsAndWatches(t *testing.T) {
 	}
 
 	link := agenttest.Link(t)
-	want := domain.JoinRequest{Link: link, Name: "laptop", LAN: true}
+	want := domain.JoinRequest{Link: link, Name: "laptop", LAN: true, ConnectOnBoot: new(true)}
 	ask := func() {
 		t.Helper()
-		p, err := c.Join(ctx, &localapiv1.JoinRequest{Link: link, Name: "laptop", Lan: true})
+		p, err := c.Join(ctx, &localapiv1.JoinRequest{Link: link, Name: "laptop", Lan: true, ConnectOnBoot: new(true)})
 		if err != nil || p.GetState() != localapiv1.JoinState_JOIN_STATE_CONNECTING || time.Until(p.GetUntil().AsTime()) < time.Minute {
 			t.Fatalf("joining: %v, %v", p, err)
 		}
 		s.node.Lock()
 		defer s.node.Unlock()
-		if s.node.Joining.JoinRequest != want {
+		if !reflect.DeepEqual(s.node.Joining.JoinRequest, want) {
 			t.Errorf("the machine was asked %+v, want %+v", s.node.Joining.JoinRequest, want)
 		}
 	}

@@ -284,6 +284,10 @@ message JoinRequest {
   bool tunnel = 4;
   // The kill switch, on once the machine has joined; ignored without tunnel.
   bool kill_switch = 5;
+  // What the member had chosen (Status.sources) before the machine left the link's space to
+  // join it anew: chosen again once it has joined, as Leave may forget it.
+  optional bool connect_on_boot = 6;
+  optional bool allow_local_network = 7;
 }
 
 message JoinResponse {
