@@ -16,7 +16,7 @@ import (
 )
 
 // letInRule is what LetIn finds its rule by, a dead run's too.
-const letInRule = "thinkpol: devices of the space"
+const letInRule = "thinkpol: nodes of the space"
 
 const (
 	errNoSuchRule      = windows.Errno(0x80070002)

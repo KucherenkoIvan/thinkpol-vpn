@@ -30,7 +30,7 @@
 //
 // Windows gives the adapter's network the Public profile, so at each Create a
 // background step sets it to Private, for other programs' rules for such networks to
-// hold on it; the log says how that went. What lets the space's devices in is
+// hold on it; the log says how that went. What lets the space's nodes in is
 // package firewall's LetIn.
 //
 // DefaultName is per OS: "thinkpol0" on Linux; "thinkpol" on Windows; on

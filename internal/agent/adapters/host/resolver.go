@@ -314,7 +314,7 @@ func (n *Network) RestoreSystem() {
 	if !n.inWorker() {
 		n.letIn = nil
 		if err := n.o.Device.letNobodyIn(); err != nil {
-			n.o.Log.Warn("removing the rule that lets the space's devices in from the machine's own firewall failed; the next start tries again", "err", err)
+			n.o.Log.Warn("removing the rule that lets the space's nodes in from the machine's own firewall failed; the next start tries again", "err", err)
 		}
 	}
 	if sys == nil {

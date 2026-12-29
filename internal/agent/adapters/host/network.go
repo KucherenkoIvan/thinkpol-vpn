@@ -33,7 +33,7 @@ type NetworkOptions struct {
 	// marked, for the supervisor's container table to tell them from the interface's own
 	// packets.
 	EgressInterface bool
-	RetryAfter      time.Duration // of what the OS refuses of its resolvers
+	RetryAfter      time.Duration // of what the OS refuses of its resolvers or firewall
 	// DNSPort 0 is 53; DNSListen, if valid, is the one address the resolver listens on and
 	// takes queries from. Tests set them.
 	DNSPort   uint16

@@ -161,7 +161,7 @@ func (d *Device) Clear() []Part {
 		{name: "programs", What: "the way around it of the transports' programs", Err: d.PassUsers(nil, nil)},
 	}
 	if d.LetIn != nil {
-		parts = append(parts, Part{name: "let_in", What: "the rule in the machine's own firewall that lets the space's devices in", Err: d.letNobodyIn()})
+		parts = append(parts, Part{name: "let_in", What: "the rule in the machine's own firewall that lets the space's nodes in", Err: d.letNobodyIn()})
 	}
 	return parts
 }

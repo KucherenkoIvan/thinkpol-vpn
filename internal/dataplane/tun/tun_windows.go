@@ -174,8 +174,8 @@ func awaitIP(luid winipcfg.LUID) error {
 	}
 }
 
-// makePrivate has the Windows firewall treat the TUN's network as a home one:
-// Windows calls it Public, and then a connection another node starts is dropped.
+// makePrivate has the Windows firewall treat the TUN's network as a home one,
+// for other programs' rules for such networks: Windows calls it Public.
 // Windows names the network some seconds after the adapter gets its addresses,
 // and may call it Public once more then, so the script goes on until Private
 // stays. It outlives a killed agent, so it finds the adapter by its GUID each time

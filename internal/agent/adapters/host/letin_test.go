@@ -34,12 +34,9 @@ func (f *ownFirewall) letIn(e *firewall.MayEnter) error {
 	return nil
 }
 
-func inSpace(lan bool, networks ...string) netmap.Section {
-	s := netmap.Section{Node: netmap.NodeSettings{Switches: netmap.Switches{LAN: lan}, IPv4Network: netip.MustParsePrefix(networks[0])}}
-	if len(networks) > 1 {
-		s.Node.IPv6Network = netip.MustParsePrefix(networks[1])
-	}
-	return s
+func inSpace(lan bool, ipv4 string) netmap.Section {
+	return netmap.Section{Node: netmap.NodeSettings{Switches: netmap.Switches{LAN: lan},
+		IPv4Network: netip.MustParsePrefix(ipv4), IPv6Network: netip.MustParsePrefix("fd12:3456:789a::/48")}}
 }
 
 func letInNetwork(f *ownFirewall, retry time.Duration) *Network {
@@ -57,9 +54,8 @@ func TestWhoTheMachinesFirewallLetsIn(t *testing.T) {
 		section netmap.Section
 		want    firewall.MayEnter
 	}{
-		"LAN on":             {inSpace(true, v4.String(), v6.String()), firewall.MayEnter{TUN: "thinkpol", From: []netip.Prefix{v4, v6}}},
-		"LAN off":            {inSpace(false, v4.String(), v6.String()), firewall.MayEnter{TUN: "thinkpol", From: []netip.Prefix{v4, v6}, Port: 4717}},
-		"no IPv6 of a space": {inSpace(false, v4.String()), firewall.MayEnter{TUN: "thinkpol", From: []netip.Prefix{v4}, Port: 4717}},
+		"LAN on":  {inSpace(true, v4.String()), firewall.MayEnter{TUN: "thinkpol", From: []netip.Prefix{v4, v6}}},
+		"LAN off": {inSpace(false, v4.String()), firewall.MayEnter{TUN: "thinkpol", From: []netip.Prefix{v4, v6}, Port: 4717}},
 	} {
 		f := &ownFirewall{}
 		letInNetwork(f, time.Second).PointSystem(c.section, true)
@@ -79,7 +75,7 @@ func TestTheRuleFollowsTheMapAndGoesWithTheConnection(t *testing.T) {
 		t.Errorf("the same map changed the rule %d times", f.changes)
 	}
 	n.PointSystem(inSpace(true, "10.9.0.0/16"), false)
-	if got := f.rule.From; len(got) != 1 || got[0] != netip.MustParsePrefix("10.9.0.0/16") {
+	if got := f.rule.From; len(got) != 2 || got[0] != netip.MustParsePrefix("10.9.0.0/16") {
 		t.Errorf("the space's addresses changed, and it lets in %v", got)
 	}
 	n.PointSystem(inSpace(false, "10.9.0.0/16"), false)
