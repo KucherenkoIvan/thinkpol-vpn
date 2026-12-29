@@ -9,8 +9,8 @@ size: M
 depends_on: [TP-452]
 refs: [docs/design/desktop-client.md#the-desktop-app]
 needs_human: windows
-owner: ""
-branch: ""
+owner: agent-windows
+branch: tp-455-windows-setup
 ---
 
 ## Goal
@@ -46,3 +46,4 @@ On a clean Windows 11, with a file from a browser: installed, a join link opens 
 ## Log
 - 2026-12-29 created in backlog, from the first test with another person: two Windows PCs in two homes, a space without a server
 - 2026-12-29 the cause of the silent Install found on a clean Windows 11: the mark of the web, with Windows' question off and its windows forbidden
+- 2026-12-29 backlog → in-progress — owner: agent-windows, branch: tp-455-windows-setup (in thinkpol-tray too)
