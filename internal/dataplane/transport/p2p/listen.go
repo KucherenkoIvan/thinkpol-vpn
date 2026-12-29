@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/redact"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 )
 
@@ -283,7 +284,7 @@ func (l *listener) punch(in *inbound, from transport.Identity, to []netip.AddrPo
 	}()
 	link, _, err := in.udp.Accept(ctx)
 	if err != nil {
-		l.t.o.Log.Info("no p2p link opened", "from", from, "err", err)
+		l.t.o.Log.Info("no p2p link opened", "from", from, "err", redact.Error(err))
 		_ = in.udp.Close()
 		return
 	}

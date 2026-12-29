@@ -27,7 +27,6 @@ import (
 
 const (
 	searchFor = 1200 * time.Millisecond // a router may take the second MX gives it
-	askTimes  = 3                       // in a search: a question or its answer may get lost
 	openFor   = 2 * time.Second         // the search and the requests: both ends' fit in one Dial
 	// missFor is less than p2p leaves between two ways to a peer: each looks for a router
 	// that didn't answer, which may have been starting.
@@ -140,7 +139,7 @@ func (r *router) search(ctx context.Context, at netip.Addr) (*gateway, error) {
 	}
 	defer func() { _ = c.Close() }()
 	defer context.AfterFunc(ctx, func() { _ = c.Close() })()
-	for range askTimes {
+	for range 3 { // one may get lost, and its answer may take all of searchFor
 		for _, to := range r.ssdp {
 			if !to.Addr().IsValid() {
 				to = netip.AddrPortFrom(at, to.Port())
@@ -148,17 +147,8 @@ func (r *router) search(ctx context.Context, at netip.Addr) (*gateway, error) {
 			_, _ = c.WriteToUDPAddrPort([]byte("M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 1\r\n"+
 				"ST: urn:schemas-upnp-org:device:InternetGatewayDevice:1\r\n\r\n"), to)
 		}
-		_ = c.SetReadDeadline(time.Now().Add(searchFor / askTimes))
-		var location *url.URL
-		if location, err = readLocation(c, at); err == nil {
-			return r.describe(ctx, location, at)
-		}
 	}
-	return nil, err
-}
-
-// readLocation returns where the gateway says its description is.
-func readLocation(c *net.UDPConn, at netip.Addr) (*url.URL, error) {
+	_ = c.SetReadDeadline(time.Now().Add(searchFor))
 	buf := make([]byte, 2048)
 	for {
 		n, from, err := c.ReadFromUDPAddrPort(buf)
@@ -174,7 +164,7 @@ func readLocation(c *net.UDPConn, at netip.Addr) (*url.URL, error) {
 		}
 		_ = resp.Body.Close()
 		if location, err := atGateway(nil, resp.Header.Get("Location"), at); err == nil {
-			return location, nil
+			return r.describe(ctx, location, at)
 		}
 	}
 }

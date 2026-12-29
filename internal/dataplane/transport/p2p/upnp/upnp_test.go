@@ -23,14 +23,15 @@ import (
 type fakeRouter struct {
 	http          *httptest.Server
 	ssdp          *net.UDPConn
-	searches      chan struct{}
+	searches      int
 	requests      chan soap
 	location      string // "": its own
 	control       string
 	onlyPermanent bool
 	conflict      bool
 	silent        bool
-	lost          int // of the first searches
+	lost          int           // of the first questions
+	takes         time.Duration // to answer
 }
 
 type soap struct {
@@ -43,7 +44,7 @@ type soap struct {
 }
 
 func newFakeRouter(t *testing.T) *fakeRouter {
-	f := &fakeRouter{searches: make(chan struct{}, 100), requests: make(chan soap, 100), control: "/control"}
+	f := &fakeRouter{requests: make(chan soap, 100), control: "/control"}
 	f.http = httptest.NewServer(f)
 	t.Cleanup(f.http.Close)
 	var err error
@@ -61,7 +62,6 @@ func (f *fakeRouter) serveSSDP() {
 		if err != nil {
 			return
 		}
-		f.searches <- struct{}{}
 		if f.lost > 0 {
 			f.lost--
 			continue
@@ -69,6 +69,7 @@ func (f *fakeRouter) serveSSDP() {
 		if f.silent || !strings.HasPrefix(string(buf[:n]), "M-SEARCH * HTTP/1.1\r\n") {
 			continue
 		}
+		time.Sleep(f.takes) //nolint:forbidigo // a router's own pace, on real sockets
 		location := f.location
 		if location == "" {
 			location = f.http.URL + "/desc.xml"
@@ -155,7 +156,10 @@ func newSocket(t *testing.T) *socket {
 func (*socket) port() uint16 { return 40001 }
 
 func (f *fakeRouter) asker(t *testing.T) (*router, *socket) {
-	r := newRouter(listenLoopback, nil, slog.New(slog.DiscardHandler))
+	r := newRouter(func(ctx context.Context) (*net.UDPConn, error) {
+		f.searches++
+		return listenLoopback(ctx)
+	}, nil, slog.New(slog.DiscardHandler))
 	r.ssdp = []netip.AddrPort{f.ssdp.LocalAddr().(*net.UDPAddr).AddrPort()}
 	go f.serveSSDP()
 	return r, newSocket(t)
@@ -198,8 +202,8 @@ func TestTheRouterOpensAPort(t *testing.T) {
 			if q := f.next(t, "DeletePortMapping"); q.Port != s.port() || q.Proto != "UDP" {
 				t.Errorf("deleted %+v", q)
 			}
-			if len(f.searches) != 1 {
-				t.Errorf("%d searches", len(f.searches))
+			if f.searches != 1 {
+				t.Errorf("%d searches", f.searches)
 			}
 		})
 	}
@@ -224,28 +228,25 @@ func TestARouterNotBelieved(t *testing.T) {
 			change(f, &n)
 			r, s := f.asker(t)
 			r.client.Transport = onlyLoopback{t, r.client.Transport}
-			searches := 0
 			for range 2 {
 				if got := r.Open(context.Background(), s.ctx, n, s.port()); got.IsValid() {
 					t.Fatalf("got %v", got)
-				}
-				if searches == 0 {
-					searches = len(f.searches)
 				}
 			}
 			if len(f.requests) != 0 {
 				t.Error("asked for a port")
 			}
-			if len(f.searches) != searches {
-				t.Errorf("%d searches, then %d in all", searches, len(f.searches))
+			if f.searches != 1 {
+				t.Errorf("%d searches on one network", f.searches)
 			}
 		})
 	}
 }
 
-func TestALostSearchIsRepeated(t *testing.T) {
+// A router may take the second that MX gives it.
+func TestASlowRouterIsFoundThoughAQuestionIsLost(t *testing.T) {
 	f := newFakeRouter(t)
-	f.lost = askTimes - 1
+	f.lost, f.takes = 1, 900*time.Millisecond
 	r, s := f.asker(t)
 	if got := r.Open(context.Background(), s.ctx, loopbackNetwork, s.port()); !got.IsValid() {
 		t.Error("no port")
