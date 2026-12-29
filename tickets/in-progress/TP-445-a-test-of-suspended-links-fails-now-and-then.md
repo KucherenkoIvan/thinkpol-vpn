@@ -8,8 +8,8 @@ repo: thinkpol-vpn
 size: S
 depends_on: [TP-436]
 refs: []
-owner: ""
-branch: ""
+owner: agent-suspended-links
+branch: tp-445-suspended-links-test
 ---
 
 ## Goal
@@ -24,3 +24,4 @@ The order of events behind it is known and written here, a test forces it, and 5
 
 ## Log
 - 2026-12-29 created in backlog, seen while TP-444 was checked
+- 2026-12-29 backlog → in-progress — owner: agent-suspended-links, branch: tp-445-suspended-links-test
