@@ -3,7 +3,7 @@ id: TP-272
 title: "The worker sandbox leaves an empty thinkpol-root dir in /tmp on each start"
 milestone: later
 area: agent
-stream: core
+stream: isolation
 repo: thinkpol-vpn
 size: S
 depends_on: []

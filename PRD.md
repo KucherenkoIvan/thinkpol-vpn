@@ -99,7 +99,7 @@ Milestones as in [Release plan](#release-plan). Priority: **must** for the MVP, 
 | N4 | Direct device-to-device paths via hole punching, relay as fallback; a space-level setting | later | — |
 | N5 | A server node serves several spaces; each gets its own isolated network stack on the node (addresses, routes, firewall, NAT, keys); no traffic or route crosses spaces | must | M4; the agent is structured for it from M0 |
 | N6 | Spaces sharing a node share its public address and port; the transport's authentication decides which space a connection belongs to | must | M4 |
-| N7 | Bandwidth cap per guest space, set by the node owner; fair share between spaces under load | must | M4 |
+| N7 | Bandwidth cap per guest space, set by the node owner; fair share between spaces under load | later (owner, 2026-12-29) | — |
 | N8 | Per-node **allow ingress**, **relay** and **allow egress** settings, all off by default and changeable without reinstalling. A node with relay or egress on and ingress off stays hidden from nodes with none of the three on (owner, 2026-12-28); without relay, it forwards no other node's traffic (owner, 2026-12-13) | must | M1 |
 | N9 | Chains are valid only if the first hop allows ingress and relay, every hop in between relay, and the last egress (for a guest space: as granted); for a hop group, every member. The last hop is one server, never a hop group: when it dies, the chain stops (owner, 2026-12-23) | must | M3 |
 
@@ -153,7 +153,7 @@ Milestones as in [Release plan](#release-plan). Priority: **must** for the MVP, 
 | D7 | Join a space from an invite link or QR code without a terminal; the device stays pending until the admin approves it | must | M5 |
 | D8 | CLI covering everything the tray does | must | M1 |
 | D9 | Enrolled in several spaces, one active at a time | must | M5 |
-| D10 | When the entry node in use belongs to another space, the tray shows `owned by <space>` | must | M5 |
+| D10 | When the entry node in use belongs to another space, the tray shows `owned by <space>` | later (owner, 2026-12-29) | — |
 
 ### Control plane and admin panel
 
@@ -168,7 +168,7 @@ Milestones as in [Release plan](#release-plan). Priority: **must** for the MVP, 
 | A7 | Canvas view: nodes, links, transports, chains; live state on top; editing topology on the canvas. A link's transport is changeable from the panel without reinstalling anything (from C3, owner, 2026-11-16) | must: view + live state, the transport change; should: other editing | M4 |
 | A8 | Dashboards: node health, connected devices, traffic rates, transports in use, active routes, failures per transport and entry node | must | M4 |
 | A9 | Signed agent updates distributed through the network | should | M4 |
-| A10 | Hosting grants: a node owner offers a node to another space with a bandwidth cap and the ingress/egress the guest may use, that space's admin accepts, the node owner can revoke. Guest admins see their own slice's health only; node-level control (updates, grants) stays with the node owner | must | M4 |
+| A10 | Hosting grants: a node owner offers a node to another space with a bandwidth cap and the ingress/egress the guest may use, that space's admin accepts, the node owner can revoke. Guest admins see their own slice's health only; node-level control (updates, grants) stays with the node owner | later (owner, 2026-12-29) | — |
 | A11 | Offline recovery key per space: rotates a lost or stolen signing key without re-creating the space, and decrypts admin app backups | must | M4 |
 
 ## Non-functional requirements
@@ -196,7 +196,7 @@ Milestones as in [Release plan](#release-plan). Priority: **must** for the MVP, 
 | M2 | Disguise | `reality` transport with probe fallback, censor lab v1; kill switch and connect-on-boot on macOS/Linux (TP-048, TP-046) |
 | M2w | Windows CLI (a detour, owner, 2026-12-12) | A Windows device at parity with macOS and Linux from the CLI, built after coalescing (TP-320, TP-304, TP-337), the configuration revision (TP-308, TP-310–TP-319), TP-338 and TP-307, TP-301, TP-336, TP-257 (owner, 2026-12-13: coalescing is the priority; Windows is then built on the new configuration layout once), beside the rest of M3 and not part of it (owner, 2026-12-23): both route layouts, leak guard, kill switch, DNS, connect-on-boot, the service, the local API ([windows](docs/design/windows.md#the-detour)). The tray stays M5 |
 | M3 | Chains | Multi-hop chains, hop groups with failover; lab whitelist mode (chains through an allowlisted entry node): deferred: whitelist mode is under research (owner, 2026-11-07) |
-| M4 | Control plane | Admin app on go-kernel: spaces, members, invites, SSH provisioning, map gossip, hosting grants and shared nodes, node safety, telemetry, admin panel with canvas and dashboards |
+| M4 | Control plane | Admin app on go-kernel: spaces, members, invites, SSH provisioning, map gossip, node safety, telemetry, admin panel with canvas and dashboards |
 | M5 | Desktop client | Tray app on macOS, Linux, Windows; invite links; space switcher (kill-switch and connect-on-boot toggles in the tray; Windows enforcement moves to M2w, owner, 2026-12-12) |
 | — | **MVP = M0–M5** | |
 | next | Android | Client on Android (data plane already buildable for mobile) |
@@ -207,7 +207,7 @@ Milestones as in [Release plan](#release-plan). Priority: **must** for the MVP, 
 1. **Lab:** no outside tool in the lab takes `reality` for a tunnel, and a stranger probing a `reality` server gets the website's own answer. How its records differ from a browser's is reported, not judged; the weak spots accepted are RR31, RR65 and RR67. A real censored network is tried by hand before a release (owner, 2026-12-23). Whitelist mode is under research (owner, 2026-11-07).
 2. **Daily use:** once a disguised transport passes the lab's outside tools (M2), the author replaces VLESS + Reality on macOS for a month without falling back.
 3. **Hand-off:** one family member or friend installs, joins and uses it without help.
-4. **Sharing:** a second space runs through the author's entry node, and the lab confirms nothing crosses between the two.
+4. **Sharing** (after the MVP; owner, 2026-12-29)**:** a second space runs through the author's entry node, and the lab confirms nothing crosses between the two.
 
 ## Risks
 
