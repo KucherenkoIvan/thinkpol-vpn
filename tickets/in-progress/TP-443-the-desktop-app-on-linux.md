@@ -25,6 +25,15 @@ Pictures of the real window, light and dark, for the owner, before the rest is b
 ## Done when
 On Ubuntu a member installs it without a terminal, joins a space by a link, picks a mode, an exit and a transport, switches spaces, and quits. The eye shows the states it shows on the other two. Where the desktop has no place for the eye, the window does everything alone.
 
+## Won't handle
+- The package isn't signed: Ubuntu calls it unknown (owner, 2026-12-29).
+- PCs with ARM: the package is for amd64.
+- A desktop with no place for the eye: the window does everything, and nothing asks for an extension.
+- An app that runs while the package is removed says "Not running" until it is quit.
+- An install that fails leaves the package half-configured and the old service running; `dpkg --configure -a` or the next install finishes it.
+- A join link stands in the app's command line, as on the other two, where the user's own programs could read it anyway.
+
 ## Log
 - 2026-12-29 created in backlog
 - 2026-12-29 backlog → in-progress — owner: agent-clients, branch: tp-443-linux (here and in thinkpol-tray)
+- 2026-12-29 the owner chose the mock-up's row height; built: the window, the eye, `thinkpol.deb`. Checked in containers with systemd on Ubuntu 24.04 and 26.04: install over a node set up by hand, update, a cut-off and a failed update, removal, "Allow this user", a join link with and without the app running
