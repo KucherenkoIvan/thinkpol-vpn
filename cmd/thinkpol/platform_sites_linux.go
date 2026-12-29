@@ -10,6 +10,7 @@ import (
 	wgtun "golang.zx2c4.com/wireguard/tun"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/host"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/firewall"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/sites"
@@ -25,9 +26,16 @@ func openSites(d wgtun.Device, name string, renew time.Duration, log *slog.Logge
 	if err != nil {
 		return nil, err
 	}
-	t, err := sites.NewTUN(d, sites.Options{Kernel: k, Renew: renew, Reaches: host.Reaches(routetable.SocketControl()), Answered: firewall.SitesAnswered, Log: log})
+	t, err := sites.NewTUN(d, sites.Options{Kernel: k, Renew: renew, Reaches: host.Reaches(routetable.SocketControl()), Hindered: hindered, Log: log})
 	if err != nil {
 		return nil, errors.Join(err, k.Close())
 	}
 	return t, nil
+}
+
+func hindered() string {
+	if firewall.SitesAnswered() {
+		return ""
+	}
+	return string(dataplane.SitesUnanswered)
 }

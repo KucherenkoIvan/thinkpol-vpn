@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"net"
 	"net/netip"
 	"os"
 	"reflect"
@@ -153,7 +154,7 @@ func TestOnlyADeviceInModeTunnelHasSiteAddresses(t *testing.T) {
 			kernel, table := &kernelOfSites{}, &wantsTable{}
 			o := NetworkOptions{Log: slog.New(slog.DiscardHandler), Namespace: space, Device: &Device{
 				OpenSites: func(d wgtun.Device, _ string, renew time.Duration, log *slog.Logger) (*sites.TUN, error) {
-					return sites.NewTUN(d, sites.Options{Kernel: kernel, Renew: renew, Log: log, Answered: func() bool { return false }})
+					return sites.NewTUN(d, sites.Options{Kernel: kernel, Renew: renew, Log: log, Hindered: func() string { return "unanswered" }})
 				},
 			}}
 			if c.worker {
@@ -239,28 +240,31 @@ func TestDirectSitesHaveATUNOfTheirOwn(t *testing.T) {
 	if err := c.got.Validate(); err != nil {
 		t.Error(err)
 	}
-	four := both
-	four.Addrs = both.Addrs[:1]
-	for _, tc := range []struct {
-		goos string
-		c    dataplane.InterfaceConfig
-		want string
-	}{
-		{"darwin", both, "[240.0.0.0/6 dev tun0 2001:2::/49 dev tun0 2001:2:0:8000::/49 dev tun0]"},
-		{"darwin", four, "[240.0.0.0/6 dev tun0]"},
-		{"windows", both, "[]"},
-	} {
-		if got := fmt.Sprint(tunnelledSites(tc.goos, tc.c)); got != tc.want {
-			t.Errorf("%s: %s", tc.goos, got)
-		}
-	}
 
 	n.routes = newRouteTable(table, domain.ModeTunnel, n.sites, func() {})
 	if err := n.routes.Enforce(t.Context(), dataplane.RouteTableWant{TUN: "tun0"}); err != nil {
 		t.Fatal(err)
 	}
 	r := NewKillSwitch(n.o.Device, n, n.o.Log).rules(domain.MayLeave{Tunnel: true})
+	if got := fmt.Sprint(table.wants[0].Tunnelled); got != "[240.0.0.0/6 2001:2::/48]" {
+		t.Errorf("into the tunnel's TUN: %s", got)
+	}
 	if table.wants[0].SitesTUN != "utun9" || r.SitesTUN != "utun9" {
 		t.Errorf("the route table has %q, the kill switch %q", table.wants[0].SitesTUN, r.SitesTUN)
+	}
+}
+
+func TestAnotherProgramHasTheSitesRange(t *testing.T) {
+	for addr, taken := range map[string]bool{
+		"240.0.0.9/30": true, "244.1.2.3/16": true, "2001:2::5/64": true,
+		"192.0.2.10/24": false, "2001:db8::1/64": false, "fe80::1/64": false, sites.OwnAddress().String(): false,
+	} {
+		ip, network, err := net.ParseCIDR(addr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := SitesTaken([]net.Addr{&net.IPNet{IP: ip, Mask: network.Mask}}); got != taken {
+			t.Errorf("%s: %v", addr, got)
+		}
 	}
 }

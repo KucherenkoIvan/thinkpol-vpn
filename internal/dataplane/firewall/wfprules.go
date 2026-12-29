@@ -33,7 +33,7 @@ type wfpRule struct {
 	// dnsClient is Windows' own DNS client (the service Dnscache), whatever port
 	// it asks on.
 	dnsClient bool
-	tun       bool     // the flow is the TUN's; a forwarded packet leaves by it
+	tun       bool     // the flow is a TUN's; a forwarded packet leaves by it
 	icmp6     []uint16 // message types
 	udpPort   uint16   // this machine's
 	ports     []uint16 // the other end's

@@ -468,6 +468,43 @@ func TestAnOverlaysRoutesSeenAsForeignAreNothingAhead(t *testing.T) {
 	}
 }
 
+// The site addresses that aren't the direct sites' own go into the TUN, whatever wider route
+// another program has, and while it is down nowhere.
+func TestTunnelledSites(t *testing.T) {
+	six := pfx("2001:2::/48")
+	for goos, tc := range map[string]struct {
+		all, tunnelled netip.Prefix
+		want, down     []string
+	}{
+		"windows": {pfx("198.18.0.0/15"), pfx("198.18.0.0/16"), []string{"198.18.0.0/16 dev utun7", "2001:2::/49 dev utun7", "2001:2:0:8000::/49 dev utun7"}, nil},
+		"darwin":  {pfx("240.0.0.0/5"), pfx("240.0.0.0/6"), []string{"240.0.0.0/7 dev utun7", "242.0.0.0/7 dev utun7", "2001:2::/48 dev utun7", "unreachable 240.0.0.0/5"}, []string{"unreachable 240.0.0.0/7", "unreachable 242.0.0.0/7", "unreachable 2001:2::/48"}},
+	} {
+		s := home()
+		s.Routes = append(s.Routes, netcfg.Route{Dst: pfx("198.16.0.0/12"), Interface: "other"}, netcfg.Route{Dst: pfx("240.0.0.0/4"), Interface: "other"})
+		s.Held = append(s.Held, pfx("198.16.0.0/12"), pfx("240.0.0.0/4"))
+		w := routetable.Want{TUN: "utun7", SitesTUN: "utun9", Tunnelled: []netip.Prefix{tc.tunnelled, six}, Overlay: append(slices.Clone(overlay), tc.all, six),
+			Direct: localPlus(t, tc.all.String()), IPv6: true}
+		got := routes(routetable.LayoutOf(goos, w, s).Config)
+		for _, r := range tc.want {
+			if !got[r] {
+				t.Errorf("%s: no %q", goos, r)
+			}
+		}
+		for r := range got {
+			if p, err := netip.ParsePrefix(strings.Fields(r)[0]); err == nil && p.Bits() > tc.all.Bits() && tc.all.Contains(p.Addr()) && !tc.tunnelled.Contains(p.Addr()) {
+				t.Errorf("%s: %q for a direct site", goos, r)
+			}
+		}
+		s.Links = slices.DeleteFunc(slices.Clone(s.Links), func(l netcfg.Link) bool { return l.Name == "utun7" })
+		got = routes(routetable.LayoutOf(goos, w, s).Config)
+		for _, r := range tc.down {
+			if !got[r] {
+				t.Errorf("%s: no %q without the TUN", goos, r)
+			}
+		}
+	}
+}
+
 // The direct sites' own TUN has addresses of the overlay's networks: its routes are none of
 // another program's.
 func TestTheDirectSitesTUNIsNothingAhead(t *testing.T) {

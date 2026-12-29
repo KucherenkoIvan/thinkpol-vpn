@@ -99,6 +99,8 @@ const (
 	SitesRefused SitesProblem = "refused"
 	// SitesUnanswered: Linux's strict rp_filter drops what answers.
 	SitesUnanswered SitesProblem = "unanswered"
+	// SitesTaken: another program has addresses of their range (Windows).
+	SitesTaken SitesProblem = "taken"
 )
 
 // RouteTableTriggers counts re-applies: Change, a burst of routing events;

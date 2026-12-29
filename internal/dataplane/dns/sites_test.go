@@ -129,6 +129,44 @@ func TestAnAddressStandsForOneSite(t *testing.T) {
 	})
 }
 
+// An address whose site is forgotten is kept back until every other one has been given, and one in
+// use for good, whatever the clock does.
+func TestAnAddressIsKeptBack(t *testing.T) {
+	range4, numbers := siteRange4, siteNumbers
+	defer func() { siteRange4, siteNumbers = range4, numbers }()
+	siteRange4, siteNumbers = netip.MustParsePrefix("198.18.0.0/18"), 1<<13
+	synctest.Test(t, func(t *testing.T) {
+		s, real := &Sites{}, netip.MustParseAddr("192.0.2.1")
+		inUse, first := s.Address("in use", real), s.Address("first", real)
+		given := map[netip.Addr]bool{inUse: true, first: true}
+		for i := 0; ; i++ {
+			bubble.Pass(time.Hour)
+			a := s.Address(fmt.Sprint(i), real)
+			if name, _ := s.At(inUse); name != "in use" {
+				t.Fatalf("the one in use is %q's", name)
+			}
+			if a == first {
+				break
+			}
+			if given[a] {
+				t.Fatalf("%v again after %d", a, len(given))
+			}
+			given[a] = true
+		}
+		if want := int(siteNumbers) - 3; len(given) != want {
+			t.Errorf("given again after %d, want %d", len(given), want)
+		}
+	})
+}
+
+// Windows has no way to an address in 240.0.0.0/4.
+func TestTheRangeOnWindows(t *testing.T) {
+	windows := siteRangeOf("windows")
+	if windows.Overlaps(netip.MustParsePrefix("240.0.0.0/4")) || windows.Overlaps(siteRangeOf("darwin")) || siteRangeOf("darwin") != siteRangeOf("linux") {
+		t.Errorf("%v on Windows, %v on a Mac", windows, siteRangeOf("darwin"))
+	}
+}
+
 // Both of a site's addresses stand for it, and no site has one that is a TUN's or a network's.
 func TestADirectSitesOtherAddress(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {

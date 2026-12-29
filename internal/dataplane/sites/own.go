@@ -13,6 +13,7 @@ import (
 
 	wgtun "golang.zx2c4.com/wireguard/tun"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/ipstack"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/packet"
 )
@@ -20,6 +21,12 @@ import (
 // OwnMTU is of a TUN for direct sites alone. Their connections end in this process, so their
 // packets needn't fit any network, and the work is by the packet.
 const OwnMTU = 9000
+
+// OwnAddress is that TUN's.
+func OwnAddress() netip.Prefix {
+	of := dns.DirectSites()
+	return netip.PrefixFrom(of.Addr().Next(), of.Bits())
+}
 
 // Own is a computer's whose kernel can't take a direct site's packets around the tunnel (macOS,
 // Windows): this process opens their connections, by Control.
@@ -53,7 +60,7 @@ func (o *Own) options(goes func(ipstack.Target) bool) ipstack.Options {
 		Sockets:     ipstack.Bound{All: 512, One: 512},
 		Goes: func(t ipstack.Target) bool {
 			ok := goes(t)
-			if ok && t.Name != "" {
+			if ok && t.Name != "" && o.Passage != nil {
 				o.mu.Lock()
 				defer o.mu.Unlock()
 				o.used[t.At] = time.Now()

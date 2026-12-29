@@ -79,18 +79,6 @@ func NewSites(tun string, timeout time.Duration) (*Sites, error) {
 	return newSites(-1, tun, timeout)
 }
 
-func NewSitesInNamespace(path, tun string, timeout time.Duration) (*Sites, error) {
-	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_CLOEXEC, 0)
-	if err != nil {
-		return nil, fmt.Errorf("firewall: namespace %s: %w", path, err)
-	}
-	s, err := newSites(fd, tun, timeout)
-	if err != nil {
-		_ = unix.Close(fd)
-	}
-	return s, err
-}
-
 func newSites(netns int, tun string, timeout time.Duration) (*Sites, error) {
 	s := &Sites{netns: netns, tun: tun, timeout: timeout}
 	if err := s.build(nil); err != nil {
@@ -207,9 +195,6 @@ func (s *Sites) Close() error {
 		return err
 	}
 	s.closed = true
-	if s.netns >= 0 {
-		_ = unix.Close(s.netns)
-	}
 	return nil
 }
 

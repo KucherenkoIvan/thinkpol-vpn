@@ -144,11 +144,15 @@ func (p *pair) goes(t *testing.T, from, to, want string) opened {
 
 func (p *pair) sites(t *testing.T, timeout time.Duration) *firewall.Sites {
 	t.Helper()
-	s, err := firewall.NewSitesInNamespace("/run/netns/"+p.dev, "thinkpol0", timeout)
+	ns, err := unix.Open("/run/netns/"+p.dev, unix.O_RDONLY|unix.O_CLOEXEC, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = s.Close() })
+	s, err := firewall.NewSitesIn(ns, "thinkpol0", timeout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = s.Close(), unix.Close(ns) })
 	return s
 }
 

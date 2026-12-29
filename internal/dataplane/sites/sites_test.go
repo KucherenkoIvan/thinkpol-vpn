@@ -412,6 +412,69 @@ func TestASitesConnectionAndAChange(t *testing.T) {
 	}
 }
 
+// An address that is another site's by now takes no open connection there: what is known goes on
+// to the site that it began with, and what isn't is refused.
+func TestAnAddressThatIsGivenAgain(t *testing.T) {
+	const from = "100.64.0.7:40000"
+	r := rules{"tunnel.example": nl, "direct.example": netmap.Direct, "other.example": nl}
+	again := func(a *app, later *dns.Sites, at netip.Addr) {
+		t.Helper()
+		for i := 0; later.Address("other.example", netip.MustParseAddr("127.0.0.2")) != at; i++ {
+			later.Forget()
+			if i > 1000 {
+				t.Fatal("never given again")
+			}
+		}
+		a.d.sites = later
+	}
+
+	start := func() (*app, *dns.Sites) { // the second gives an address of the first's in a moment
+		later := &dns.Sites{}
+		later.Address("earlier", netip.MustParseAddr("192.0.2.9"))
+		a := newApp(t)
+		a.rules(r)
+		a.site("earlier", "192.0.2.9")
+		return a, later
+	}
+	a, later := start()
+	at := a.site("tunnel.example", "192.0.2.1")
+	site := netip.AddrPortFrom(at, 443).String()
+	if !a.send(segment(from, site, packet.SYN)) {
+		t.Fatal("no connection")
+	}
+	again(a, later, at)
+	p := segment(from, site, packet.ACK)
+	if !a.send(p) {
+		t.Error("the open connection is refused")
+	}
+	if _, dst, _ := packet.Addresses(p); dst != netip.MustParseAddr("192.0.2.1") {
+		t.Errorf("it goes to %v", dst)
+	}
+	a.sites.known = nil
+	if a.send(segment(from, site, packet.ACK)) || a.d.count(true) != 0 {
+		t.Error("one that is forgotten goes on")
+	}
+
+	a, later = start()
+	to, got := ipstacktest.FarEnd(t, "127.0.0.1:0")
+	at = a.site("direct.example", "127.0.0.1")
+	near, err := a.Connect(t, netip.AddrPortFrom(at, to.Port()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	far := <-got
+	again(a, later, at)
+	if _, err := near.Write([]byte("x")); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := far.Read(make([]byte, 1)); n != 1 {
+		t.Errorf("the open direct connection: %v", err)
+	}
+	if name, real := a.d.sites.At(at); name != "other.example" || real != netip.MustParseAddr("127.0.0.2") {
+		t.Errorf("the address is %q's at %v", name, real)
+	}
+}
+
 // The site's real address may change to one that goes direct, and a port is used again.
 func TestAPortThatWentIntoTheTunnelGoesDirect(t *testing.T) {
 	a := newApp(t)

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
-	"runtime"
 	"slices"
 	"sync"
 
@@ -35,25 +34,9 @@ func (o overlayInterface) Apply(ctx context.Context, c dataplane.InterfaceConfig
 	}
 	cfg := netcfg.Config{Interfaces: []netcfg.Interface{{Name: c.Name, Addrs: addrs, MTU: c.MTU, Up: c.Up}}}
 	if own := o.n.sites.Own(); own != nil {
-		of := dns.DirectSites()
-		cfg.Interfaces = append(cfg.Interfaces, netcfg.Interface{Name: own.Name, Addrs: []netip.Prefix{netip.PrefixFrom(of.Addr().Next(), of.Bits())}, MTU: sites.OwnMTU, Up: c.Up})
-		cfg.Routes = tunnelledSites(runtime.GOOS, c)
+		cfg.Interfaces = append(cfg.Interfaces, netcfg.Interface{Name: own.Name, Addrs: []netip.Prefix{sites.OwnAddress()}, MTU: sites.OwnMTU, Up: c.Up})
 	}
 	return o.c.Apply(ctx, cfg)
-}
-
-// tunnelledSites has the TUN get the site addresses that aren't of the direct sites' own, ahead
-// of the route table's refusal of them all. Windows' has them by the routes for every address.
-func tunnelledSites(goos string, c dataplane.InterfaceConfig) (out []netcfg.Route) {
-	for _, p := range dns.SiteRanges() {
-		for _, half := range netcfg.ConnectedRoutes(p) {
-			carried := slices.ContainsFunc(c.Addrs, func(a netip.Prefix) bool { return a.Addr().Is4() == half.Addr().Is4() })
-			if goos == "darwin" && carried && half != dns.DirectSites() {
-				out = append(out, netcfg.Route{Dst: half, Interface: c.Name})
-			}
-		}
-	}
-	return out
 }
 
 func (o overlayInterface) Close() error { return o.c.Close() }
@@ -103,16 +86,16 @@ func (t *routeTable) wantOf(w dataplane.RouteTableWant) routetable.Want {
 	if t.mode == domain.ModeLAN {
 		return routetable.Want{Mode: routetable.ModeLAN, TUN: w.TUN, Nodes: w.Nodes, IPv6: w.IPv6, Bypass: w.Bypass, Learned: t.learned, Apps: w.Apps}
 	}
-	overlay, sitesTUN := w.Overlay, ""
+	overlay, sitesTUN, tunnelled := w.Overlay, "", []netip.Prefix(nil)
 	if t.sites != nil {
 		if own := t.sites.Own(); own != nil {
-			sitesTUN = own.Name
+			sitesTUN, tunnelled = own.Name, dns.TunnelledSites()
 		}
 		// As the overlay's: the TUN's ahead of every other route, and refused while it is down.
 		overlay = slices.Concat(overlay, dns.SiteRanges())
 	}
 	return routetable.Want{
-		TUN: w.TUN, SitesTUN: sitesTUN, Overlay: overlay, Direct: w.Direct, Bypass: w.Bypass, IPv6: w.IPv6,
+		TUN: w.TUN, SitesTUN: sitesTUN, Tunnelled: tunnelled, Overlay: overlay, Direct: w.Direct, Bypass: w.Bypass, IPv6: w.IPv6,
 		Upstreams: t.upstreams, Users: t.users, Learned: t.learned, ListArrived: w.ListArrived, Interim: w.Interim, Apps: w.Apps, Sites: w.Sites,
 	}
 }

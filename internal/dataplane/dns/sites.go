@@ -3,6 +3,7 @@ package dns
 import (
 	"encoding/binary"
 	"net/netip"
+	"runtime"
 	"slices"
 	"sync"
 	"time"
@@ -13,13 +14,22 @@ import (
 )
 
 // Reserved ranges that no network routes and nothing else here uses.
-var siteRange4, siteRange6 = netip.MustParsePrefix("240.0.0.0/5"), netip.MustParsePrefix("2001:2::/48")
+var siteRange4, siteRange6 = siteRangeOf(runtime.GOOS), netip.MustParsePrefix("2001:2::/48")
+
+// siteRangeOf is the range for benchmarks on Windows, which takes no address from 240.0.0.0/4.
+func siteRangeOf(goos string) netip.Prefix {
+	if goos == "windows" {
+		return netip.MustParsePrefix("198.18.0.0/15")
+	}
+	return netip.MustParsePrefix("240.0.0.0/5")
+}
 
 const (
 	maxSites = 4096 // about 1 MB
-	// Numbers follow the clock, one in 10 ms, so that a node that starts again gives none
-	// that an app still has for another site. They repeat after a week.
-	siteTick = 10 * time.Millisecond
+	// Numbers begin where the clock is, one in 20 ms, and are given in turn. So a run gives none
+	// again before all the others, and a node that starts again none that an app may still have
+	// for another site: for 15 days, and for 22 minutes on Windows, whose range is small.
+	siteTick = 20 * time.Millisecond
 )
 
 // siteNumbers are as many as half of siteRange4 has: see DirectSite.
@@ -55,6 +65,11 @@ func DirectSite(a netip.Addr) netip.Addr {
 // DirectSites is the upper half of the IPv4 range.
 func DirectSites() netip.Prefix {
 	return netip.PrefixFrom(DirectSite(siteRange4.Addr()), siteRange4.Bits()+1)
+}
+
+// TunnelledSites are the rest of SiteRanges.
+func TunnelledSites() []netip.Prefix {
+	return []netip.Prefix{netip.PrefixFrom(siteRange4.Addr(), siteRange4.Bits()+1), siteRange6}
 }
 
 func IsSite(a netip.Addr) bool { return siteRange4.Contains(a) || siteRange6.Contains(a) }
@@ -141,7 +156,11 @@ func (s *Sites) add(name string) *site {
 		delete(s.byNumber, oldest.number)
 	}
 	st := &site{name: name}
-	for s.last = max(s.last+1, time.Now().UnixNano()/int64(siteTick)); ; s.last++ {
+	if s.last == 0 {
+		s.last = time.Now().UnixNano() / int64(siteTick)
+	}
+	for {
+		s.last++
 		st.number = uint32(s.last % int64(siteNumbers))
 		// Not the first two, the network's and the TUN's, nor the last, its broadcast one.
 		if s.byNumber[st.number] == nil && st.number > 1 && st.number < siteNumbers-1 {

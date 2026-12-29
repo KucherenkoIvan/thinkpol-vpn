@@ -977,7 +977,7 @@ message EntryNodeTransport {
   bool fallback_only = 2;
 }
 
-// AddressRule is a device's own, for a prefix or, on a phone, a site.
+// AddressRule is a device's own, for a prefix or a site.
 message AddressRule {
   // An address or a prefix; the status has it as a prefix in canonical form.
   string prefix = 1;

@@ -1,12 +1,9 @@
-//go:build darwin
+//go:build darwin || windows
 
 package main
 
 import (
 	"errors"
-	"log/slog"
-	"net/netip"
-	"time"
 
 	wgtun "golang.zx2c4.com/wireguard/tun"
 
@@ -16,16 +13,15 @@ import (
 )
 
 // openOwnSites has the direct sites come by a TUN of their own.
-func openOwnSites(d wgtun.Device, name string, renew time.Duration, reaches func(netip.Addr) bool, p sites.Passage, log *slog.Logger) (*sites.TUN, error) {
+func openOwnSites(d wgtun.Device, name string, p sites.Passage, o sites.Options) (*sites.TUN, error) {
 	own, err := tun.Create(name, sites.OwnMTU)
 	if err != nil {
 		return nil, err
 	}
-	name, err = own.Name()
-	if err == nil {
+	o.Own = &sites.Own{TUN: own, Control: routetable.SocketControl(), Passage: p}
+	if o.Own.Name, err = own.Name(); err == nil {
 		var t *sites.TUN
-		if t, err = sites.NewTUN(d, sites.Options{Renew: renew, Reaches: reaches, Log: log,
-			Own: &sites.Own{TUN: own, Name: name, Control: routetable.SocketControl(), Passage: p}}); err == nil {
+		if t, err = sites.NewTUN(d, o); err == nil {
 			return t, nil
 		}
 	}

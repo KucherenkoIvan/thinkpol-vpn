@@ -26,7 +26,7 @@ func openSites(d wgtun.Device, _ string, renew time.Duration, log *slog.Logger) 
 	if err != nil {
 		return nil, err
 	}
-	t, err := openOwnSites(d, tun.DefaultName, renew, func(netip.Addr) bool { return false }, passage{routetable.SiteRoutes{Configurator: c}}, log)
+	t, err := openOwnSites(d, tun.DefaultName, passage{routetable.SiteRoutes{Configurator: c}}, sites.Options{Renew: renew, Reaches: func(netip.Addr) bool { return false }, Log: log})
 	if err != nil {
 		return nil, errors.Join(err, c.Close())
 	}

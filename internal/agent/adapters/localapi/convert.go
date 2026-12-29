@@ -187,8 +187,9 @@ func rulesSkipped(mode domain.Mode, dp *dataplane.Status) (out []*localapiv1.Ski
 		}
 	}
 	why := map[dataplane.SitesProblem]string{
-		dataplane.SitesRefused:    "the system's firewall doesn't take their addresses, so they don't open; retrying",
+		dataplane.SitesRefused:    "the system doesn't take their addresses, so they don't open; retrying",
 		dataplane.SitesUnanswered: "a strict rp_filter drops their answers: run sysctl -w net.ipv4.conf.all.src_valid_mark=1",
+		dataplane.SitesTaken:      "another program has addresses in 198.18.0.0/15, which they need: stop it, or have it use others",
 	}[dp.RouteTable.Sites]
 	if why != "" {
 		out = append(out, &localapiv1.Skip{Item: "sites that go direct by name", Reason: why})

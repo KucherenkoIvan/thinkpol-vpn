@@ -65,7 +65,7 @@ func newTestTUN(t *testing.T, r rules) (*TUN, *osTUN, *fakeKernel) {
 	t.Helper()
 	d, k := &osTUN{got: make(chan []byte, 10)}, &fakeKernel{has: map[netip.Addr]netip.Addr{}}
 	s, err := NewTUN(d, Options{Kernel: k, Renew: 10 * time.Second, Log: slog.New(slog.DiscardHandler),
-		Reaches: func(a netip.Addr) bool { return a == netip.MustParseAddr("2001:db8::1") }, Answered: func() bool { return true }})
+		Reaches: func(a netip.Addr) bool { return a == netip.MustParseAddr("2001:db8::1") }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -173,7 +173,7 @@ func (k *renewed) Set(direct map[netip.Addr]netip.Addr) error {
 // On the real clock: the stack's goroutines don't let a bubble's go by.
 func TestTheKernelIsToldAgain(t *testing.T) {
 	k := &renewed{fakeKernel: fakeKernel{has: map[netip.Addr]netip.Addr{}}, told: make(chan map[netip.Addr]netip.Addr)}
-	s, err := NewTUN(&osTUN{}, Options{Kernel: k, Renew: time.Millisecond, Log: slog.New(slog.DiscardHandler), Answered: func() bool { return true }})
+	s, err := NewTUN(&osTUN{}, Options{Kernel: k, Renew: time.Millisecond, Log: slog.New(slog.DiscardHandler)})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -26,15 +26,16 @@ type Kernel interface {
 }
 
 type Options struct {
-	// Own is in place of Kernel and Answered.
+	// Own is in place of Kernel.
 	Own    *Own
 	Kernel Kernel
 	// Renew is how often the kernel, or Own.Passage, is told again.
 	Renew time.Duration
 	// Reaches is whether this machine has a way around the tunnel to an IPv6 address.
 	Reaches func(netip.Addr) bool
-	// Answered is whether what a direct site answers gets here.
-	Answered func() bool
+	// Hindered is what else keeps direct sites from working on this computer, as
+	// [dataplane.SitesProblem] has it. Nil is nothing.
+	Hindered func() string
 	Log      *slog.Logger
 }
 
@@ -56,8 +57,8 @@ type TUN struct {
 	ways   Ways
 	closed bool
 	failed error // the kernel's last answer
-	// unanswered is Options.Answered's, while a site goes direct.
-	unanswered bool
+	// hindered is Options.Hindered's, while a site goes direct.
+	hindered string
 }
 
 // refusals are what the stack sends here: resets.
@@ -180,17 +181,20 @@ func (t *TUN) set() error {
 	if t.closed {
 		return nil
 	}
-	if t.o.Own != nil {
-		t.direct.Recheck() // which says what is in use
-		return t.tell(t.o.Own.open(netip.Addr{}))
-	}
 	direct := map[netip.Addr]netip.Addr{}
 	t.sites.Each(func(name string, site, real netip.Addr) {
 		if t.goesDirect(name, real) {
 			direct[site] = real
 		}
 	})
-	t.unanswered = len(direct) > 0 && !t.o.Answered()
+	t.hindered = ""
+	if len(direct) > 0 && t.o.Hindered != nil {
+		t.hindered = t.o.Hindered()
+	}
+	if t.o.Own != nil {
+		t.direct.Recheck() // which says what is in use
+		return t.tell(t.o.Own.open(netip.Addr{}))
+	}
 	return t.tell(t.o.Kernel.Set(direct))
 }
 
@@ -211,13 +215,10 @@ func (t *TUN) tell(err error) error {
 func (t *TUN) Problem() string {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	switch {
-	case t.failed != nil:
+	if t.failed != nil {
 		return "refused"
-	case t.unanswered:
-		return "unanswered"
 	}
-	return ""
+	return t.hindered
 }
 
 func (t *TUN) renew() {

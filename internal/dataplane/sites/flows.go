@@ -19,8 +19,8 @@ import (
 const maxFlows = 2048
 
 // Flows are the connections to sites that go into the tunnel: a packet gets the site's
-// real address on the way out, and an answer the address that the app knows. A packet in fragments and an ICMP error have no ports:
-// those of a site are dropped.
+// real address on the way out, and an answer the address that the app knows. A packet in
+// fragments and an ICMP error have no ports: those of a site are dropped.
 type Flows struct {
 	mu sync.Mutex
 	// known has each by the app's packets as they come, and as they leave: site addresses
