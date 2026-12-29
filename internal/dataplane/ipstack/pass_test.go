@@ -80,7 +80,7 @@ func TestTheMemoryOfConnections(t *testing.T) {
 	grown := map[netip.Addr]int{}
 	for _, e := range a.f.Stack.RegisteredEndpoints() {
 		ep := e.(*tcp.Endpoint)
-		from, _ := netip.AddrFromSlice(ep.TransportEndpointInfo.ID.RemoteAddress.AsSlice())
+		from, _ := netip.AddrFromSlice(ep.ID.RemoteAddress.AsSlice())
 		o := ep.SocketOptions()
 		grown[from] += int(o.GetReceiveBufferSize()+2*o.GetSendBufferSize()) - 2*buffer
 	}

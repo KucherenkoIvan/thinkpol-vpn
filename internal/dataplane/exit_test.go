@@ -2,10 +2,14 @@ package dataplane_test
 
 import (
 	"net/netip"
+	"slices"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/packettest"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/memory"
 )
 
@@ -50,6 +54,78 @@ func TestAnExitForwardsItsPeersInternetTraffic(t *testing.T) {
 			})
 		})
 	}
+}
+
+// outlet is an internet that answers pings, for as long as the engine has it on.
+type outlet struct {
+	mu     sync.Mutex
+	config dataplane.OutletConfig
+}
+
+func (o *outlet) Update(c dataplane.OutletConfig) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.config = c
+}
+
+func (o *outlet) now() dataplane.OutletConfig {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.config
+}
+
+func (o *outlet) Send(bufs [][]byte, offset int) {
+	c := o.now()
+	for _, b := range bufs {
+		if reply, ok := packettest.Reply(b[offset:]); ok && c.Answer != nil {
+			go c.Answer(reply)
+		}
+	}
+}
+
+// A machine that somebody works on gives its peers' internet traffic to its outlet, nothing of
+// it to its own network stack, and no outlet runs without egress or an engine.
+func TestAnExitThatSomebodyWorksOn(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		net := memory.NewNetwork(memory.Datagram)
+		a, s, b := m0()
+		withChain(t, a, s, "default -> chain:nl")
+		exitServer(s, true)
+		o := &outlet{}
+		s.outlet = o
+		for _, nd := range []*node{s, a, b} {
+			nd.start(t, net)
+		}
+		internet := []netip.Addr{netip.MustParseAddr("192.0.2.80"), netip.MustParseAddr("2001:db8::80")}
+		for _, dst := range internet {
+			ping(t, a, dst)
+		}
+		if st := s.engine.Status(); !st.Exit || st.Router.Delivered != 0 {
+			t.Errorf("status: exit %v, %d packets to the machine's own stack", st.Exit, st.Router.Delivered)
+		}
+		c := o.now()
+		if !slices.Equal(c.Addresses, []netip.Addr{s.v4, s.v6}) || !slices.Equal(c.Networks, []netip.Prefix{space4, space6}) || c.MTU != s.engine.Status().MTU {
+			t.Errorf("the outlet has %+v", c)
+		}
+		if want := [][]netip.Addr{{a.v4, a.v6}, {b.v4, b.v6}}; !slices.EqualFunc(c.Peers, want, slices.Equal) {
+			t.Errorf("the outlet's peers are %v, want %v", c.Peers, want)
+		}
+
+		s.section.Node.Egress = false
+		s.apply(t)
+		if s.engine.Status().Exit || len(o.now().Addresses) != 0 || tryPing(a, internet[0], time.Second) {
+			t.Error("with egress off it is still an exit")
+		}
+		s.section.Node.Egress = true
+		s.apply(t)
+		ping(t, a, internet[0])
+		if err := s.engine.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if len(o.now().Addresses) != 0 {
+			t.Error("the outlet outlives the engine")
+		}
+	})
 }
 
 // Turning egress off under a running exit stops the forwarding at once.

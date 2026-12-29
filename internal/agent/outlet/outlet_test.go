@@ -3,11 +3,16 @@
 package outlet
 
 import (
+	"io"
+	"log/slog"
+	"net"
 	"net/netip"
 	"testing"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/supervisor"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/ipstack/ipstacktest"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/packettest"
 )
 
 func prefixes(of ...string) (ps []netip.Prefix) {
@@ -72,4 +77,69 @@ func TestWhatMembersReach(t *testing.T) {
 			t.Errorf("%s without IPv6: %v", c.to, only4.goes(a))
 		}
 	}
+}
+
+// Members leave by the uplink while there is one, and hear at once when there is none.
+func TestAnUplinkThatGoes(t *testing.T) {
+	var loopback string
+	all, err := net.Interfaces()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, i := range all {
+		if i.Flags&net.FlagLoopback != 0 {
+			loopback = i.Name
+		}
+	}
+	var member ipstacktest.Host
+	back := make(chan []byte, 10)
+	o, err := newOutlet(func(p []byte) {
+		if _, _, _, datagram := packettest.UDPData(parsed(p)); datagram || p[9] == 1 {
+			back <- append([]byte(nil), p...)
+			return
+		}
+		member.Take(p)
+	}, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(o.Close)
+	member = ipstacktest.NewHost(t, 1200, o.take)
+	c := supervisor.OutletConfig{
+		OutletConfig: dataplane.OutletConfig{MTU: 1200, Peers: [][]netip.Addr{{ipstacktest.Own4}}},
+		Allowed:      prefixes("127.0.0.0/8"),
+	}
+	o.set(c, Network{Uplink: loopback, IPv4: true})
+	near, far := member.Ends(t, "127.0.0.1:0")
+	if _, err := near.Write([]byte("hello")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.ReadFull(far, make([]byte, 5)); err != nil {
+		t.Fatal(err)
+	}
+	echo, _ := ipstacktest.Echo(t, "127.0.0.1:0", make([]byte, 1000))
+	from := netip.AddrPortFrom(ipstacktest.Own4, 4000)
+	o.take(packettest.UDPDatagram(from, echo, make([]byte, 500))) // its answer is too large
+	o.take(packettest.UDPDatagram(from, echo, []byte("fits")))
+	if _, _, data, ok := packettest.UDPData(parsed(<-back)); !ok || len(data) != 1004 {
+		t.Errorf("the first answer has %d bytes", len(data))
+	}
+
+	o.set(c, Network{})
+	if _, err := near.Read(make([]byte, 1)); err == nil {
+		t.Error("a connection outlives its uplink")
+	}
+	at := far.LocalAddr().(*net.TCPAddr).AddrPort()
+	if _, err := member.Connect(t, at); err == nil {
+		t.Error("a connection opens without an uplink")
+	}
+	o.take(packettest.UDPDatagram(from, echo, []byte("fits")))
+	if p := <-back; p[9] != 1 {
+		t.Errorf("a datagram that goes nowhere is answered by protocol %d", p[9])
+	}
+}
+
+func parsed(p []byte) packettest.Packet {
+	of, _ := packettest.Parse(p)
+	return of
 }

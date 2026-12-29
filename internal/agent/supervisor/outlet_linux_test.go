@@ -3,7 +3,6 @@
 package supervisor_test
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -494,32 +493,5 @@ func TestTheOutletsMemory(t *testing.T) {
 				t.Errorf("more than its share: %s", line)
 			}
 		}
-	}
-}
-
-// TestOutletThroughput is of the outlet and the ways to it alone, without WireGuard.
-func TestOutletThroughput(t *testing.T) {
-	l := startOutlet(t, nil)
-	l.says("up0", "")
-	server := exec.Command("ip", "netns", "exec", "world", "iperf3", "-s")
-	if err := server.Start(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = server.Process.Kill(); _ = server.Wait() })
-	time.Sleep(500 * time.Millisecond) //nolint:forbidigo // iperf3 doesn't say when it listens
-	for _, c := range []string{"", "-R", "-P 8", "-P 8 -R"} {
-		args := append([]string{"netns", "exec", "member", "iperf3", "-c", world4, "-t", "5", "-O", "1", "-J"}, strings.Fields(c)...)
-		out, err := exec.Command("ip", args...).Output()
-		var r struct {
-			End struct {
-				Got struct {
-					Rate float64 `json:"bits_per_second"`
-				} `json:"sum_received"`
-			}
-		}
-		if err != nil || json.Unmarshal(out, &r) != nil {
-			t.Fatalf("iperf3 %s: %v\n%s", c, err, out)
-		}
-		t.Logf("iperf3 %s: %.0f Mbit/s", c, r.End.Got.Rate/1e6)
 	}
 }

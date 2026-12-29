@@ -71,6 +71,7 @@ type node struct {
 	section   netmap.Section
 	blobs     func(netmap.BlobRef) ([]byte, bool) // for EngineConfig.Blobs
 	closedOff bool                                // for EngineConfig.ClosedOff
+	outlet    dataplane.Outlet                    // for EngineConfig.Outlet
 	suspends  bool                                // for EngineConfig.SuspendIdleLinks
 	routes    dataplane.RouteTable                // for EngineConfig.RouteTable
 	standIn   func(netmap.BlobKind, string) (netmap.BlobRef, []byte, bool)
@@ -136,7 +137,7 @@ func (nd *node) start(t *testing.T, net *memory.Network) {
 	ch := tuntest.NewChannelTUN()
 	cfg := dataplane.EngineConfig{
 		ID: nd.id, Space: testSpace, WireGuardKey: nd.key, Registry: reg, TUN: ch.TUN(), Path: fastPaths, Blobs: nd.blobs, StandIn: nd.standIn, DNS: nd.dns,
-		ClosedOff:  nd.closedOff,
+		ClosedOff: nd.closedOff, Outlet: nd.outlet,
 		RouteTable: nd.routes, SuspendIdleLinks: nd.suspends,
 	}
 	if nd.sites {

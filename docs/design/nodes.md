@@ -1,6 +1,6 @@
 # thinkpol-vpn — One rank of nodes
 
-Approved by the owner, 2026-12-27; steps 1 and 2 below are built (TP-395, TP-396). The entry point is [DESIGN.md](../../DESIGN.md).
+Approved by the owner, 2026-12-27; all four steps below are built. The entry point is [DESIGN.md](../../DESIGN.md).
 
 A node has five switches in the map, set by the space's admin. There is no kind beside them.
 
@@ -43,10 +43,24 @@ A member's machine that isn't Linux leaves out egress and the map's `udp` and `r
   - **The member's own traffic never waits for it:** what the gate doesn't take at once is lost, as on a network. A gate that hangs or ends costs only those who come in.
   - **In mode LAN** it listens on the interface of the default route alone: another VPN may have the machine's traffic then. With Wi-Fi and a cable that is one of the two, and the log says which.
   - **The machine's own firewall is its owner's:** where one (ufw, firewalld) closes the port, nobody comes in, and thinkpol doesn't open it. A strict reverse path filter (`rp_filter` 1) keeps the listeners closed in mode tunnel; the log names the setting.
+- **Egress** leaves another way for each way a node runs, always by the default route's interface or by `egress.interface`:
+
+  | The node runs | Its members' internet traffic |
+  |---|---|
+  | in a container | the container's kernel forwards it, with NAT |
+  | with a worker for each space | the kernel forwards it out of the space's own namespace, with NAT ([server agent](server-agent.md#server-agent-one-worker-per-space)) |
+  | on a machine that somebody works on | a third process, the **outlet**, ends the connections and opens its own |
+
+- **The outlet** (TP-434, Linux only) has a user of its own and no rights on the machine, as the gate:
+  - **Nothing is forwarded,** so it needs no rule in the chains of Docker, ufw or firewalld, and the machine's own traffic goes as before.
+  - **It reaches what a server's members reach,** and neither the machine itself nor the networks it is on, a home's public IPv6 included. `egress.private_prefixes` opens networks, never the machine.
+  - **The firewall lets its user out** around the tunnel and past the kill switch. In mode LAN there is nothing to pass.
+  - **It asks the exit's names** itself, at `egress.dns_upstream` or public resolvers, by the members' way.
+  - **It runs only while the node is connected** and both the map and `config.json` allow egress. Without an interface to leave by the status says so, and members are refused at once.
 
 ## Steps
 
 1. The kinds go: TP-395, built. Nothing new works yet. The map's format changed, so all nodes of a space are updated together.
 2. Any node can be an entry and a relay by `p2p`: TP-396, built. A space whose nodes are all at home needs no way from each to each other: with [STUN and Nostr](overlay.md#when-the-spaces-servers-cant-be-reached) on it needs no server.
 3. The gate, on Linux: on a server TP-063, on a member's computer TP-413, both built.
-4. Any Linux node can be an exit node: TP-434 (owner, 2026-12-28). Until then egress needs a node that runs closed off.
+4. Any Linux node can be an exit node: TP-434 (owner, 2026-12-28), built.
