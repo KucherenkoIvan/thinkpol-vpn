@@ -1,12 +1,12 @@
 ---
 id: TP-067
 title: "Resource footprint and system requirements"
-milestone: later
+milestone: M5
 area: lab
 stream: verification
 repo: thinkpol-vpn
 size: S
-depends_on: [TP-012]
+depends_on: [TP-012, TP-051]
 refs: [PRD#non-functional-requirements, docs/design/server-agent.md#server-agent-one-worker-per-space]
 owner: ""
 branch: ""
@@ -14,6 +14,10 @@ branch: ""
 
 ## Goal
 Measure what thinkpol needs to run, so that README can state minimal and recommended system requirements for nodes and clients. Today these are estimates only.
+
+## Decisions
+- Owner, 2026-12-29: measured right when v1 is tagged. It is the last step before the tag, on the very code that gets it, so README's numbers are v1's.
+- The limits for a worker (`MemoryMax`, `PidsMax`) change what runs on a server, so the full lab runs once more after them and before the tag.
 
 ## Scope
 - A lab test or `make` target that runs a 2-hop chain (device → relay → exit) with each node container limited to 1 vCPU and 512 MB. It records:
@@ -45,6 +49,12 @@ Measure what thinkpol needs to run, so that README can state minimal and recomme
   - exit in a container capped at 0.75 CPU: download held at the cap (70-77%), ~94 Mbit/s goodput, i.e. roughly 125 Mbit/s per vCPU; memory peak 72 MiB
   - latency under load: idle tunnel RTT +21 ms over direct; under download, ~170 ms of extra queueing in front of the saturated exit (networkQuality RPM 157 vs 313 direct)
 
+- **Small servers (2026-12-29; an experiment, a relay alone in a container, one space, two devices, `udp`):**
+  - 256 MB: 570 Mbit/s. 64 MB: 569 Mbit/s, memory peak 63 MB
+  - 64 MB with a quarter of a core: 84 Mbit/s; with a tenth: 25 Mbit/s
+  - 48 MB: the kernel killed a process once for lack of memory. 40 MB and less: unusable
+  - so memory sets the floor and the processor sets the speed; a real single board is still to be measured
+
 ## Log
 - 2026-10-14 created in backlog
 - 2026-10-15 docs (independent review 2026-10-15): MemoryMax/PidsMax/FairShare defaults mandatory in scope; acceptance and notes on fork-bomb and reply-path flooding
@@ -52,3 +62,4 @@ Measure what thinkpol needs to run, so that README can state minimal and recomme
 - 2026-10-15 docs (backlog grooming): milestone M3; FairShare out of scope (TP-040); refs fixed
 - 2026-10-15 docs (backlog grooming, review fixes): PRD ref slug; reply-path note points at TP-040
 - 2026-11-07 milestone → later (owner's MVP cut: README numbers)
+- 2026-12-29 later → backlog, milestone M5: the owner wants it measured right when v1 is tagged
