@@ -135,7 +135,8 @@ func TestAMemberJoinsAnotherSpaceAndSwitches(t *testing.T) {
 		n.p2pMemory().Save([]byte("a way at home"))
 
 		office := newJoinSpace(t)
-		if _, err := n.Joins.Join(ctx, link(home)); !errors.Is(err, domain.ErrAlreadyInSpace) {
+		_, err := n.Joins.Join(ctx, link(home))
+		if in := new(domain.InSpaceAlreadyError); !errors.Is(err, domain.ErrAlreadyInSpace) || !errors.As(err, &in) || in.ID != n.Spaces.All()[0].ID {
 			t.Errorf("a link to the space it is in: %v", err)
 		}
 		if _, err := n.Joins.Join(ctx, link(office)); err != nil {

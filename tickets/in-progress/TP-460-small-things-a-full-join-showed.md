@@ -27,11 +27,14 @@ In the admin app (thinkpol-admin):
 7. A line that is dropped between two cards makes no link and says nothing for 10 seconds when thinkpol on this computer isn't in the space. Then it says that thinkpol runs another space, also where it is in none.
 8. The thinkpol that the admin app puts on servers says "dev" as its version: the Makefile asks for the version from inside the module's own folder, where Go has none to tell.
 
+In both the desktop and the phone's app, and in the terminal:
+9. A machine that an admin removed isn't told so: it only sees that nobody answers. Whoever sends it a new join link to that space gets it no further: the form says "Already in a space", but not which one nor what to do. Leaving first and opening the link again works, and nobody finds it. The app asks "Leave NAME?" there, and on a yes leaves and joins with what is in the form; the service still refuses, and never leaves by itself. `thinkpol join` names the space and the command to leave it.
+
 ## Won't handle
 - The canvas and its menus: they get a walk-through of their own.
 
 ## Done when
-Each of the eight is right, the first on a real Windows. The admin app's own build puts a thinkpol on a server that says the version `go.mod` names.
+Each of the nine is right, the first on a real Windows. The admin app's own build puts a thinkpol on a server that says the version `go.mod` names.
 
 ## Log
 - 2026-12-30 created in backlog, from two rehearsals of a friend's join

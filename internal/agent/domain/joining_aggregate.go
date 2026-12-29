@@ -202,8 +202,8 @@ func (j *Joining) Join(r JoinRequest, transports []string, in Spaces, fresh Join
 			return nil, fmt.Errorf("%w: %w", ErrBadJoinName, err)
 		}
 	}
-	if in.Find(link.Space) != nil {
-		return nil, ErrAlreadyInSpace
+	if s := in.Find(link.Space); s != nil {
+		return nil, &InSpaceAlreadyError{Space: *s}
 	}
 	if transports != nil && !slices.Contains(transports, link.Server.Transport) {
 		return nil, ErrConfigDiffers
