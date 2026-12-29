@@ -13,6 +13,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
 )
 
 // An elevated install takes the app from a folder where others may write.
@@ -33,17 +35,19 @@ func TestOnlyTheAppsOwnFilesAreInstalled(t *testing.T) {
 			put(t, dir, "sub/ui.dll", "evil")
 			put(t, dir, appList, sum("evil")+"  sub/ui.dll\n")
 		}, false},
-		{"the app not in the list", func(string, *App) {}, false},
+		{"the app not in the list", func(dir string, a *App) {
+			list := sum("the service") + "  " + filepath.Base(BinaryPath) + "\n"
+			put(t, dir, appList, list)
+			a.List = sum(list)
+		}, false},
 		{"the service replaced", func(dir string, _ *App) { put(t, dir, filepath.Base(BinaryPath), "evil") }, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newFakeHost(t)
 			in, _ := h.installer(SCM{})
 			dir := filepath.Join(t.TempDir(), "unpacked")
-			list := sum("ui") + "  sub/ui.dll\n" + sum("the service") + "  " + filepath.Base(BinaryPath) + "\n"
-			if tc.name != "the app not in the list" {
-				list += sum("app") + "  " + appProgram + "\n"
-			}
+			list := sum("ui") + "  sub/ui.dll\n" + sum("the service") + "  " + filepath.Base(BinaryPath) + "\n" +
+				sum("app") + "  " + appProgram + "\n"
 			put(t, dir, appList, list)
 			put(t, dir, "sub/ui.dll", "ui")
 			put(t, dir, filepath.Base(BinaryPath), "the service")
@@ -83,6 +87,29 @@ func TestOnlyTheAppsOwnFilesAreInstalled(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestAnUninstallKeepsTheSpacesUnlessTheyGoToo(t *testing.T) {
+	h := newFakeHost(t)
+	in, _ := h.installer(SCM{})
+	if err := in.Install(context.Background(), Options{}); err != nil {
+		t.Fatal(err)
+	}
+	put(t, in.path(agent.DefaultDataDir), "space/node.key", "key")
+	if err := in.Uninstall(context.Background(), false); err != nil {
+		t.Fatal(err)
+	}
+	_, group := h.groups[Group]
+	if _, err := os.Lstat(filepath.Join(in.path(agent.DefaultDataDir), "space/node.key")); err != nil || !group {
+		t.Fatalf("the key: %v, the group is there: %v", err, group)
+	}
+	if err := in.RemoveSpaces(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	_, group = h.groups[Group]
+	if _, err := os.Lstat(in.path(agent.DefaultDataDir)); err == nil || group {
+		t.Fatalf("the files: %v, the group is there: %v", err, group)
 	}
 }
 

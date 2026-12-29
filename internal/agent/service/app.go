@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -9,6 +10,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
 )
 
 // App is the desktop app, installed from the folder that its setup unpacked it to. Others
@@ -108,4 +111,16 @@ func (in Installer) removeApp() error {
 		in.say("warning: the app's place in the Start menu, its links or its entry among the installed apps stay: %v", err)
 	}
 	return in.clearApp(nil)
+}
+
+// RemoveSpaces removes what Uninstall leaves on Windows: the node's keys, maps and
+// settings, and the group.
+func (in Installer) RemoveSpaces(ctx context.Context) error {
+	err := os.RemoveAll(in.path(agent.DefaultDataDir))
+	_, gerr := in.Run(ctx, "net.exe", "localgroup", Group, "/delete")
+	if err := errors.Join(err, gerr); err != nil {
+		return fmt.Errorf("the service is removed, but not all of its spaces, keys and settings: %w", err)
+	}
+	in.say("removed the group %s, and this node's spaces, keys and settings", Group)
+	return nil
 }

@@ -41,10 +41,12 @@ With the question off, Windows wants to show SmartScreen's warning instead. `SEE
 - Windows 10, Windows on ARM, updates that come by themselves.
 - Smart App Control, where it is on: it runs no unsigned program, and offers no way past.
 - An older setup over a newer thinkpol installs the older one.
-- An update ends the app of every user who is signed in, and opens it again only for the one who ran the setup. A folder unpacked from an old zip isn't touched, nor is an app that runs from it.
+- An update ends the app of every user who is signed in, and opens it again only for the one who ran the setup. A folder unpacked from an old zip isn't touched; an app that runs from it is ended too.
 - The setup run "as administrator" from the menu takes the administrator for the member.
-- An update that breaks off leaves files of two versions; the same file again puts them right. A setup that is killed leaves its folder in the member's `%TEMP%`.
+- An update that breaks off leaves files of two versions; the same file again puts them right. A setup that is killed, or a virus scanner that holds a file for longer than five seconds, leaves its folder in the member's `%TEMP%`.
 - After a removal stay: the group `thinkpol` and `%ProgramData%\thinkpol`, unless the box was ticked; Wintun's driver, which other programs share; when the app last told a user something (`HKCU\Software\thinkpol`), for users who weren't signed in.
+- An app that Windows won't end keeps its folder until the next restart. One that is ended can leave its icon in the taskbar until the mouse is over it.
+- A message that nobody closes for five minutes goes; the setup or the app then says only that `thinkpol.exe` ended with 0x4f.
 - Two users who run the setup at the same moment in two sessions: one can fail, and the file again puts it right.
 
 ## Done when
@@ -65,3 +67,4 @@ On a clean Windows 11, with a file from a browser: installed, a join link opens 
 - 2026-12-29 created in backlog, from the first test with another person: two Windows PCs in two homes, a space without a server
 - 2026-12-29 the cause of the silent Install found on a clean Windows 11: the mark of the web, with Windows' question off and its windows forbidden
 - 2026-12-29 backlog → in-progress — owner: agent-windows, branch: tp-455-windows-setup (in thinkpol-tray too)
+- 2026-12-29 in-progress → review — built and reviewed; not run on Windows yet: the steps in the Notes are left

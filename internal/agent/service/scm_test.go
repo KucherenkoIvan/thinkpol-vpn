@@ -181,6 +181,8 @@ func (h *fakeHost) net(args []string) (string, error) {
 		h.groups[group] = nil
 	case add && len(args) == 4 && exists && !slices.Contains(members, args[2]):
 		h.groups[group] = append(members, args[2])
+	case exists && args[len(args)-1] == "/delete":
+		delete(h.groups, group)
 	case !add && exists:
 		return "Aliasname " + group + "\r\n\r\nMitglieder\r\n\r\n-----\r\n" + strings.Join(members, "\r\n") + "\r\nDer Befehl wurde ausgeführt.\r\n", nil
 	default:

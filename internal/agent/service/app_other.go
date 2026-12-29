@@ -2,8 +2,6 @@
 
 package service
 
-import "context"
-
 const onceInGroup = " from their next login"
 
 // appDir is Windows': elsewhere the desktop app isn't installed with the service.
@@ -15,7 +13,5 @@ func unregisterApp() error { return nil }
 
 func endApp() {}
 
-// Say is Windows' too, as RemoveSpaces is.
+// Say is Windows' too.
 func Say(string, bool) error { return nil }
-
-func RemoveSpaces(context.Context) error { return nil }

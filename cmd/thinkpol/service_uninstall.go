@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"flag"
-	"fmt"
 	"runtime"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/service"
@@ -55,8 +54,5 @@ func uninstallService(ctx context.Context, e env, force, spaces bool) error {
 	if err := in.Uninstall(ctx, force); err != nil || !spaces {
 		return err
 	}
-	if err := service.RemoveSpaces(ctx); err != nil {
-		return fmt.Errorf("the service is removed, but not all of its spaces, keys and settings: %w", err)
-	}
-	return nil
+	return in.RemoveSpaces(ctx)
 }

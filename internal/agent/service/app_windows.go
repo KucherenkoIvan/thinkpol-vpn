@@ -13,7 +13,6 @@ import (
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 
-	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/winhost"
 )
 
@@ -91,34 +90,14 @@ func appShortcut() (string, error) {
 }
 
 // endApp ends the app for every user who is signed in: its files are about to change or
-// go. One that can't be ended keeps them, under other names (eraseOrLater).
+// go. One that can't be ended keeps them, under other names (eraseOrLater). An elevated
+// PowerShell may end another user's program; this one would have to ask for that right.
 func endApp() {
-	snapshot, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
-	if err != nil {
-		return
-	}
-	defer func() { _ = windows.CloseHandle(snapshot) }()
-	entry := windows.ProcessEntry32{Size: uint32(unsafe.Sizeof(windows.ProcessEntry32{}))}
-	for err = windows.Process32First(snapshot, &entry); err == nil; err = windows.Process32Next(snapshot, &entry) {
-		endIfApp(entry.ProcessID)
-	}
-}
-
-func endIfApp(pid uint32) {
-	p, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION|windows.PROCESS_TERMINATE|windows.SYNCHRONIZE, false, pid)
-	if err != nil {
-		return
-	}
-	defer func() { _ = windows.CloseHandle(p) }()
-	path := make([]uint16, windows.MAX_LONG_PATH)
-	n := uint32(len(path))
-	if err := windows.QueryFullProcessImageName(p, 0, &path[0], &n); err != nil ||
-		!strings.EqualFold(filepath.Dir(windows.UTF16ToString(path[:n])), appDir) {
-		return
-	}
-	if windows.TerminateProcess(p, 0) == nil {
-		_, _ = windows.WaitForSingleObject(p, 5000)
-	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	name := quoted(strings.TrimSuffix(appProgram, ".exe"))
+	_, _ = winhost.PowerShell(ctx, "$ErrorActionPreference = 'SilentlyContinue'; Stop-Process -Force -Name "+name+
+		"; Wait-Process -Timeout 10 -Name "+name)
 }
 
 var sendMessage = windows.NewLazySystemDLL("wtsapi32.dll").NewProc("WTSSendMessageW")
@@ -142,12 +121,4 @@ func Say(text string, failed bool) error {
 		return errors.New("nobody closed the message")
 	}
 	return nil
-}
-
-// RemoveSpaces removes what Uninstall leaves of the node: its keys, maps and settings,
-// and the group.
-func RemoveSpaces(ctx context.Context) error {
-	err := os.RemoveAll(agent.DefaultDataDir)
-	_, gerr := runTool(ctx, "net.exe", "localgroup", Group, "/delete")
-	return errors.Join(err, gerr)
 }
