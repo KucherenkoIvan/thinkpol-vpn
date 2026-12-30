@@ -1,36 +1,27 @@
-# thinkpol-vpn — Censor lab design
+# The lab and device tests
 
-How the disguise is judged, and how what the lab can't show is tested on real devices. The entry point is [DESIGN.md](../../DESIGN.md); `RRn` are rows of [RESIDUAL-RISKS.md](../../RESIDUAL-RISKS.md).
+How thinkpol is tested where a unit test can't reach. How to run the lab is in [lab/README.md](../../lab/README.md). [DESIGN.md](../../DESIGN.md) is the index; `RRn` are [known gaps](../../RESIDUAL-RISKS.md).
 
-## Censor lab
+## The lab
 
-The test suite: devices, servers, an "internet" target and a real site for camouflage, each a set of Linux namespaces inside one Docker container, joined by a router. The links delay, lose and limit unless a test says why not. The router is where a censor would sit: it captures what crosses.
+Devices, servers, an "internet" target and a website for `reality` to imitate, each a set of Linux namespaces inside one Docker container, joined by a router. The links delay, lose and limit unless a test says why not. The router captures what crosses, so a test can look at what an observer on the path would see.
 
-The lab has no censor of its own (owner, 2026-12-22): one we write tests our own guesses. Three checks judge the disguise instead:
+- **Links and paths:** what happens when a link, a hop or a direction dies, under traffic and idle.
+- **What bypasses the tunnel:** routes, DNS, the IPv6 guard and the kill switch on Linux, also after a crash.
+- **Isolation:** two spaces share an entry node, and every attempt to reach from one into the other fails.
+- **Strangers:** whatever a non-member sends a `reality` server, the answer is the website's; anything else fails the run.
 
-- **Tools we didn't write.** nDPI, with its heuristics for obfuscated traffic, and OpenGFW read captures of a real browser's traffic, carried by each transport. Either one taking `reality` for a tunnel fails the run, and so does one that misses what it is known to catch (plain WireGuard; for nDPI, a plain TLS tunnel too), since its silence would say nothing.
-- **A real browser beside it.** The same pages loaded by the same Chrome without a tunnel: the sizes, rate and timing of our records next to the browser's own. There is no pass mark; a person reads it.
-- **A stranger's probes.** Whatever a non-member sends a `reality` server, it answers as the camouflage site does; anything else fails the run. That holds for connections the server hands to a worker too: a stranger's never reach one, and a worker takes as many ChangeCipherSpec records as the listener itself.
+`make lab-dpi` has public tools for reading traffic, and a real browser without a tunnel beside it, look at each transport. A pass says no more than that what anybody can download doesn't recognise it.
 
-`make lab-dpi` prints the first two ([lab/README.md](../../lab/README.md), "Outside tools").
-
-**What it proves is little.** These tools are not a real censor: they are public, look at one connection at a time, and name what their authors met. nDPI always notices that a plain TLS tunnel's hello names no web protocol, which `reality`'s does, but finds the TLS inside it only in some runs; OpenGFW never did, so its word on `reality` says little. A pass says that `reality` isn't caught by what anyone can download, not that it can't be caught, and the browser's table shows plain differences no tool here looks for (RR65, RR93).
-
-The lab also checks two things that aren't about the disguise:
-- **Isolation:** two spaces share an entry node, and every attempt to reach across fails.
-- **Seizure:** a snapshot of a node's disk and memory is searched for member IPs, names and destinations.
+What the lab can't show: other systems than Linux, a real network, and how a filter in the real world behaves.
 
 ## Device testing
 
-What the lab can't show (macOS's routing socket, mDNSResponder, pf, sudo) is shown on a real Mac by `devicetest` ([lab/devicetest](../../lab/devicetest/doc.go)), a Go tool in this repository that a person runs.
+What only a real Mac can show (its routing socket, its resolver, pf) is tested with [`devicetest`](../../lab/devicetest/doc.go), a tool in this repository.
 
-Decisions:
-
-- **Record, don't judge.** A run saves evidence (root reads, a capture, snapshots, `thinkpol diag`, timestamps) and never decides PASS or FAIL; an agent judges the evidence afterwards, and a judgement that recurs becomes a Go test over a recorded fixture or a `diag` field.
-- **Go, in this repository**, against Python or keeping bash. Go calls the product's own readers (firewall's pf readers, trusteddir, netcfg's default-route lookup, the lab's pcap reader) where Python or bash would re-parse what the product writes and drift from it. Its safety machinery gets real tests: real processes, kill -9 and fsync on any machine, real root in lab nodes. A static binary runs under sudo with no interpreter to set up. Python would be quicker for one-off steps; a plan is data, so it needs neither.
-- **A frozen safety core** ([lab/devicetest/safety](../../lab/devicetest/safety/doc.go)) is the only root code, in a binary of its own that links no plan: typed changes, each with its undo synced to a journal before it is made, a dead-man process, and a restore that compares the Mac with its baseline and keeps a run pending until it is clean, or, in a later boot, until nothing of the run's can be left (RESET-BY-REBOOT) or a person closes it by name (FORGOTTEN); neither is ever CLEAN. It is pinned by a hash test; changing it takes its own ticket and the owner's approval.
-- **Plans are data,** one per ticket, and do only what they list; a ticket's plan is never bigger than its change.
-- **A broken recorder is caught before any change:** the capture must see a marker, miss a filtered one and decode through the evidence path within 10 s.
-- **Private stays private:** evidence lives outside every git checkout, and what names a server will come from a private file, read only by plans that need it.
-- **One terminal,** every line timestamped; physical steps are asked for there.
-- **Reboot tests print a recovery sheet;** the harness installs nothing that acts at boot.
+- **It records and doesn't judge.** A run saves evidence: what root reads, a capture, snapshots, `thinkpol diag`, times. A judgement that recurs becomes a Go test over a recorded fixture, or a field of `diag`.
+- **It calls the product's own readers,** so the two can't drift apart.
+- **Only a small core runs as root** ([lab/devicetest/safety](../../lab/devicetest/safety/doc.go)), as a binary of its own. Each change to the Mac has its undo written to a journal first, a second process restores everything if the first one dies, and a run stays open until the Mac is as it was. A test pins the core by its hash, so no change to it goes unnoticed.
+- **Plans are data,** and do only what they list.
+- **A broken recorder is caught before any change:** the capture has to see a marker first.
+- **Evidence stays outside every git checkout.**

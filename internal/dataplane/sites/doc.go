@@ -1,7 +1,7 @@
 // Package sites has a connection go by the name of its site: where a rule by name decides, the
 // resolver answers with an address of the device's own that stands for the site
 // ([dns.Sites]), and here a packet to such an address goes where the rules send that site
-// (docs/design/routing.md "And it goes by a site's name").
+// (docs/design/routing.md "Sites by name").
 //
 //   - [Flows] has a site's packets into a tunnel carry its real address there, and the answers
 //     the one that the app knows.

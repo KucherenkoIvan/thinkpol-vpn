@@ -13,7 +13,7 @@ import (
 )
 
 // BSD sysexits.h's codes, a contract scripts branch on
-// (docs/design/api-overview.md, "Verdicts"). exitCode alone picks one.
+// (docs/design/api-overview.md, "Exit codes"). exitCode alone picks one.
 const (
 	exitOK          = 0
 	exitFailure     = 1  // not reached, even failing closed

@@ -1,12 +1,12 @@
 # The lab
 
-Where every Linux networking test runs, and where outside tools judge the disguise ([lab.md](../docs/design/lab.md#censor-lab)). All it needs is Docker and Go; nothing in the lab touches the host's network stack.
+Where every test of Linux networking runs. What it is for is in [the design docs](../docs/design/lab.md). All it needs is Docker and Go; nothing in the lab touches the host's network stack.
 
 ```sh
 make lab-test     # everything that needs the lab, in minutes (V=1 shows each test's time)
 make lab-gotest PKG=./internal/dataplane/netcfg/... RUN=TestRoutes   # one package (SKIP=regexp, COUNT=n, LAB_TIMEOUT=d)
 make lab-gotest PKG=./lab RUN=TestChains   # one lab test
-make lab-dpi      # what outside traffic-inspection tools call each transport, beside a real browser (see "Outside tools")
+make lab-dpi      # what public tools for reading traffic call each transport, beside a real browser (see "Outside tools")
 make lab-perf     # the tests that judge speed: with nothing else on the machine
 make lab-down     # remove what this checkout's runs left
 ```
@@ -15,11 +15,16 @@ make lab-down     # remove what this checkout's runs left
 
 **Outside tools.** `make lab-dpi` runs `TestOutsideTools` (`dpi_test.go`; `make lab-test` runs it too) and prints two tables. A headless Chrome on device-a loads the same two pages from the same nginx site every time, one browse-like (22 objects in four bursts, with pauses) and one 10 MB download: straight to the camouflage site, or through a tunnel. The router captures each load on connections of its own, and [nDPI](https://github.com/ntop/nDPI)'s `ndpiReader`, its heuristics for obfuscated traffic on, and OpenGFW read the capture offline. The first table is what each tool calls it, and what nDPI saw when it flags a tunnel: no web protocol in the greeting, or a tunnel inside; the second is the sizes, rate and gaps of the TLS records (datagrams for `udp` and WireGuard) beside the browser's own, for a person to read. The test fails when a tool takes `reality` for a tunnel or for TLS that isn't a website's, and when a tool misses what it is known to catch: plain WireGuard, the browser's TLS and, for nDPI, a plain TLS tunnel. `udp` is expected to be recognised, or to look like nothing known.
 
-The tools and Chrome are pinned in `lab/Dockerfile`, run as separate programs in the nodes and reach nothing outside the lab. nDPI is built from a commit of its repository. OpenGFW's repository is gone from GitHub: its last release, v0.4.1, comes from the Go module proxy, which can't be updated any more. What the tables prove is in [lab.md](../docs/design/lab.md#censor-lab).
+The tools and Chrome are pinned in `lab/Dockerfile`, run as separate programs in the nodes and reach nothing outside the lab. nDPI is built from a commit of its repository. OpenGFW's repository is gone from GitHub: its last release, v0.4.1, comes from the Go module proxy, which can't be updated any more.
 
 **Strangers.** `TestAStrangerGetsTheSitesAnswer` sends a `reality` server what someone who isn't a member could (random bytes, plain HTTP, TLS hellos, ChangeCipherSpec records after one, a member's connection replayed) and fails unless the server answers and ends the connection as the camouflage site does, over IPv4 and IPv6.
 
-**The smallest space** is `TestM0`: two devices and a server ping each other over IPv4 and IPv6, the devices through the server, and nothing at the router looks like WireGuard.
+**The basics.** `TestM0` builds a space of two devices and a server from [`maps/m0.yaml`](maps/m0.yaml), once with the server reached over IPv4 and once over IPv6, and checks that
+
+- the devices reach the server, and each other through it, over the space's IPv4 and IPv6;
+- the traffic between the devices really goes through the server, and never straight across the network that they share;
+- the server runs the space in one worker, in network, user, PID and mount namespaces of its own and without root;
+- no datagram at the router looks like WireGuard. `TestCaptureFlagsRawWireGuard` keeps that check honest: plain WireGuard, captured the same way, is found.
 
 ## How it is built
 
@@ -42,9 +47,9 @@ The tools and Chrome are pinned in `lab/Dockerfile`, run as separate programs in
 device-a, device-b ── [devices] ── router ── [servers] ── server-1, server-2, internet
 ```
 
-`lab.Standard()`: networks `devices` and `servers` (dual-stack), the `router` on both with forwarding on, devices and servers routing through it, `internet` (the target for egress and "direct" traffic) on the servers side. Servers have forwarding on too (relays, exit nodes). Everything between the two sides crosses the router: that is where packets are captured, as a censor would see them.
+`lab.Standard()`: networks `devices` and `servers` (dual-stack), the `router` on both with forwarding on, devices and servers routing through it, `internet` (the target for egress and "direct" traffic) on the servers side. Servers have forwarding on too (relays, exit nodes). Everything between the two sides crosses the router: that is where packets are captured, as an observer on the path would see them.
 
-`lab.Upstream()` adds a `camouflage` node on a network of its own, `world`, joined by the router: a server's connection to it crosses the router too, where a censor would see it. `lab.StartCamouflage(t, l)` runs the camouflage site there: nginx, TLS 1.2 and 1.3, HTTP/2 and HTTP/1.1, on port 443 of both its addresses, with a certificate for `camouflage.example.net` (and `www.example.net`) signed by the lab CA. The image makes the lab CA when it is built and puts it in the system roots, so every node verifies the site as it would a real one: a reality listener's certificate check passes, and REALITY's own detection learns the site's post-handshake records. It is the target reality's listener splices to, and the site a stranger's probes and the browser are compared on.
+`lab.Upstream()` adds a `camouflage` node on a network of its own, `world`, joined by the router: a server's connection to it crosses the router too, where an observer would see it. `lab.StartCamouflage(t, l)` runs the camouflage site there: nginx, TLS 1.2 and 1.3, HTTP/2 and HTTP/1.1, on port 443 of both its addresses, with a certificate for `camouflage.example.net` (and `www.example.net`) signed by the lab CA. The image makes the lab CA when it is built and puts it in the system roots, so every node verifies the site as it would a real one: a reality listener's certificate check passes, and REALITY's own detection learns the site's post-handshake records. It is the target reality's listener splices to, and the site a stranger's probes and the browser are compared on.
 
 ## Writing a lab test
 
@@ -110,7 +115,7 @@ The `thinkpol` the lab puts in its nodes runs WireGuard's timers sped up, by 10 
 
 The build fails if `device/constants.go`'s constants change (one missing, renamed or added), so an upgrade of wireguard-go can't run real timers there unnoticed. It checks that file only: a timer written as a literal elsewhere in wireguard-go would keep real time unnoticed.
 
-Every lab test runs with these timers, and so does product code that derives from them: at the default factor the exit handshake deadline (`dataplane.ExitHandshakeDeadline`, 3 × REKEY_TIMEOUT) is 1.5 s, WireGuard gives up a handshake after 9 s (REKEY_ATTEMPT_TIME) and drops a session after 18 s (REJECT_AFTER_TIME). The real values are proven only by a full lab at real time, `THINKPOL_LAB_WG_TIMER_SCALE=1 make lab-test`. `TestLinksStayUpAtProductionTimings` runs a second build, unscaled, in every run.
+Every lab test runs with these timers, and so does product code that derives from them: at the default factor the exit handshake deadline (`dataplane.ExitHandshakeDeadline`, 3 × REKEY_TIMEOUT) is 1.5 s, WireGuard gives up a handshake after 9 s (REKEY_ATTEMPT_TIME) and drops a session after 18 s (REJECT_AFTER_TIME). Only a full run at real time, `THINKPOL_LAB_WG_TIMER_SCALE=1 make lab-test`, tests the real values. `TestLinksStayUpAtProductionTimings` runs a second build, unscaled, in every run.
 
 At the default factor a tunnel rekeys every 12 s.
 

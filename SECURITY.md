@@ -13,7 +13,7 @@ Say what you did, what happened, on which system, and on which commit or version
 - a way to take over the service, from the network or as another user of the computer
 - a server that tells a stranger on a `reality` link that thinkpol runs there
 
-Not a security hole, because it is known and written down: what the project says it [doesn't hide](https://github.com/KucherenkoIvan/thinkpol-vpn#what-it-hides-and-what-it-doesnt), and what somebody can do who already is root or administrator on the machine. More gaps are known than that page names. If yours is one of them, the answer says so.
+Not a security hole, because it is known and written down: what the project says it [doesn't hide](https://github.com/KucherenkoIvan/thinkpol-vpn#what-it-hides-and-what-it-doesnt), and what somebody can do who already is root or administrator on the machine. The same goes for the [known gaps](RESIDUAL-RISKS.md), unless you found that one reaches further than it says there.
 
 If you aren't sure, report it. If it belongs to another repository of the project, it is moved there.
 

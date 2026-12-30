@@ -49,7 +49,7 @@ If one server is both the first and the last, it learns both. This is no anonymi
 
 What goes through the space is decided by the admin's rules and the member's own choice. The rest leaves your device as it would without thinkpol. On a computer, the **kill switch** stops internet traffic while the connection to the space is down. It is on when a computer joins with its internet traffic going through the space, and its member can turn it off. Android has a setting of its own for this.
 
-There are known gaps. Some traffic gets past the kill switch while the computer starts, and other firewall software, or containers and virtual machines with a network card of their own, can get around it. On macOS, and sometimes on Windows, a route set by another program or by the local network can carry traffic between two nodes outside the tunnel, unencrypted.
+There are known gaps. Some traffic gets past the kill switch while the computer starts, and other firewall software, or containers and virtual machines with a network card of their own, can get around it. On macOS, and sometimes on Windows, a route set by another program or by the local network can carry traffic between two nodes outside the tunnel, unencrypted. All of them are in [the list of known gaps](RESIDUAL-RISKS.md).
 
 ## Without a server
 
@@ -116,6 +116,8 @@ In this repository, `internal/dataplane` moves the packets, `internal/agent` is 
 
 ## Docs
 
+- [How it works, and why](DESIGN.md): the design, with an index of what to read for what
+- [Known gaps](RESIDUAL-RISKS.md): what it doesn't hold, when, and why
 - [Running a space by hand](docs/runbook-by-hand.md), without the admin's app: files, servers, updates, and what to do when something is wrong
 - [Writing a transport](docs/writing-a-transport.md): a kind of link of your own, in any language with gRPC
 - [The lab](lab/README.md)

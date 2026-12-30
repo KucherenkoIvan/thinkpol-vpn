@@ -10,7 +10,7 @@ import (
 )
 
 // TestTheCLIExitsBySysexits drives the CLI on a real device for the exit
-// codes scripts branch on (docs/design/api-overview.md, "Verdicts"):
+// codes scripts branch on (docs/design/api-overview.md, "Exit codes"):
 // `connect` that comes up without DNS protection exits 1, prints the
 // status and names dns_not_protected on stderr, and the tunnel stays up;
 // mallory, outside the local API's group, gets 77; with the agent

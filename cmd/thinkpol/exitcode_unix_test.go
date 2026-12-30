@@ -71,7 +71,7 @@ type apiCommandLine struct {
 }
 
 // Every command exits by sysexits (docs/design/api-overview.md,
-// "Verdicts"), in each case that applies to it: success 0, bad arguments
+// "Exit codes"), in each case that applies to it: success 0, bad arguments
 // 64, a missing input 66, the service down 69, busy 75, permission denied
 // 77, a bad configuration 78, and 1, printing the status, when the state
 // wasn't reached or was in part (a kill switch toggle kept while the

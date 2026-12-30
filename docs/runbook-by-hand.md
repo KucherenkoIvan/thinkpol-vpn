@@ -8,16 +8,11 @@ the map, restarting a node after a reboot, updating a binary, and keeping
 the nodes' clocks in agreement. What the admin app does by itself
 is in [its guide](https://github.com/KucherenkoIvan/thinkpol-admin/blob/master/docs/guide.md).
 
-**Read this before you set up a server inside Russia.** Running an entry node
-there is a legal risk to you, the person it belongs to, not only a server
-you may lose. Since 2025 article 13.52 of the administrative code fines the
-owner of hardware or software that gives access to blocked resources,
-private persons included. Since 26 June 2026 a hosting provider must stop
-serving such an owner (law 210-FZ), and users report virtual machines closed
-on suspicion of VPN use. Decide who takes that risk before the first step,
-and treat such an entry node as disposable: nothing on it that you can't lose,
-and another entry node in every device's list. This isn't legal advice, and the
-law changes.
+**Find out first whether you may.** In some countries it is forbidden to run
+such a network, to let others use it, or to use one, and a hosting provider may
+end your contract over it. The risk is yours and that of whoever a server
+belongs to. If a server may be taken from you, keep nothing on it that you
+can't lose, and give every device another entry node.
 
 ## What lives where
 
@@ -109,7 +104,7 @@ The spec (`spec.yaml`) describing the space lives next to `keys/`;
 
 Never copy `space.key`, `recovery.key` or `link-secrets.json` onto a node: the agent refuses to
 start when it finds a space's private key among its files, and a
-node that could sign maps breaks the trust model. A node needs only its own
+node that could sign maps could take over the space. A node needs only its own
 `<name>.key` (as `node.key`), `space.pub` and `map.bin`.
 
 Key files are text, one `field: "value"` line per value, and every key
@@ -143,7 +138,7 @@ then starts disconnected for the rest of the boot. On a device, whether
 the service connects at boot is the member's choice: `thinkpol
 connect-on-boot on|off`, run by a member of the `thinkpol` group without
 root, from the next boot or start after a quit (off by default). Both refuse
-while an agent you started by hand holds the host lock: stop it first. Package `agent/service` has the unit and why it is so.
+while an agent you started by hand holds the host lock: stop it first. [Package `agent/service`](../internal/agent/service/doc.go) has the unit and why it is so.
 
 When systemd captures the agent's stderr, journald stores it on disk. The admin
 app keeps the journal in memory on a machine it sets up; by hand, put
@@ -191,8 +186,8 @@ the machine's `PATH`, so both work in any window opened afterwards.
 ## Running a relay in a container
 
 A server can run in a plain Docker container in container mode
-(`"isolation": "container"`, docs/design/server-agent.md "Container
-mode"): the container is its one space's isolation, so it needs no
+(`"isolation": "container"`,
+[container mode](design/server-agent.md#container-mode)): the container is its one space's isolation, so it needs no
 SYS_ADMIN, no AppArmor or seccomp exception and no writable /proc/sys. One
 container serves one space; a second space is another container. The
 image holds the `thinkpol` binary at `/usr/local/bin/thinkpol`, mode 0755
@@ -385,18 +380,6 @@ its peer has a private address, add that address to
 `egress.private_prefixes` (`192.0.2.1/32`): without it members' name
 lookups fail, and the status says nothing about it.
 
-**Example: Cloudflare WARP**, which is free. The tool that makes a WireGuard
-configuration for it, [`wgcf`](https://github.com/ViRb3/wgcf), is unofficial:
-Cloudflare can end an account made with it, and then members have no internet
-until you make a new one the same way.
-
-```sh
-wgcf register   # an account, in wgcf-account.toml
-wgcf generate   # the configuration, wgcf-profile.conf
-```
-
-Edit `wgcf-profile.conf` as above and save it as `/etc/wireguard/exit0.conf`.
-
 ## Rotating and distributing the map
 
 The nodes follow the newest map they are given. To change the network you
@@ -497,7 +480,7 @@ A node the new map removes isn't told, and gets nothing from the others.
 
 Notes:
 
-- Every node gets the same file: the envelope is signed for the whole
+- Every node gets the same file: the file is signed for the whole
   space, and each node can open only its own sealed section inside it.
 - Two nodes on different maps link to each other as long as both maps have the
   link with the same addresses and server names, the same end dialing (of two
@@ -527,7 +510,7 @@ has until you give it a new one.
 ## Updating a binary over SSH
 
 Updates are carried by hand, one node at a time, with
-`thinkpol service update` (macOS and Linux, as root). It checks the new
+`thinkpol service update`, as root. It checks the new
 binary runs on the node, keeps the installed one, installs the new one and
 restarts the agent, waits up to a minute (`-wait`) for the agent to be
 back as it was (a device connected if it was, a server serving with its
@@ -597,13 +580,13 @@ ssh root@<node> /usr/local/bin/thinkpol service update -rollback
 A second `-rollback` undoes the first. The restart is the whole outage:
 keys and map are on disk, and the agent refuses to start twice on one
 host, so a stray manual run changes nothing. On a device the restart's
-stop fails closed like a crash (docs/design/security.md, "Kill switch").
+stop fails closed like a crash ([kill switch](design/security.md#kill-switch)).
 
 ## Clocks
 
 Transports rely on clocks: nodes' clocks must agree within five minutes,
 and `udp` drops datagrams sealed further from its own clock than that
-(docs/design/transports.md, "The map says, the engine converts, the transport decides"). A
+([transports](design/transports.md#transports)). A
 node whose clock is off by more cannot link to its peers.
 
 - **Linux nodes:** install and enable chrony (any NTP client will do;

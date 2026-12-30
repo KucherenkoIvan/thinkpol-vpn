@@ -13,7 +13,7 @@ import (
 )
 
 // A setting is `<setting> [value]` (docs/design/api-overview.md,
-// "Verdicts"): with no value the command prints the setting alone, and whose word it is if the agent says, with
+// "Commands"): with no value the command prints the setting alone, and whose word it is if the agent says, with
 // one it sets it and prints the status that shows it.
 func TestASettingIsShownWithNoValueAndSetWithOne(t *testing.T) {
 	st := connectedDevice()

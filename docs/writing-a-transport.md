@@ -173,6 +173,10 @@ thinkpol keygen -out keys server laptop
 tpol-admin map build -keys keys -out map.bin spec.yaml
 ```
 
+This makes both machines' private keys here, which is good enough to try a transport. For a
+space that you mean to use, run `thinkpol keygen` on each machine and copy only its
+`<name>.pub` to `keys`.
+
 **2. The space's files, on both machines,** as root. Copy `map.bin`, `keys/space.pub` and the
 machine's own key there, `keys/server.key` or `keys/laptop.key`, and nothing else from
 `keys`. On the server:

@@ -16,7 +16,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/lab"
 )
 
-// TestM0 runs the smallest space with a relay (lab/maps/m0.yaml): with
+// TestM0 is the basics (lab/README.md): with
 // `thinkpol up` on server-1, device-a and device-b and a map made by
 // `tpol-admin`, devices ping server-1 directly and each other through
 // server-1 as relay, over overlay IPv4 and IPv6; server-1 runs the space in
