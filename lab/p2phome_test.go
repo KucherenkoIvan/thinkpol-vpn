@@ -229,6 +229,29 @@ func TestTwoHomeRelaysFindAThirdNode(t *testing.T) {
 	}
 }
 
+// TestAComputerBesideTheServerIsReached: "neighbor", in device-c's home, is the space's server
+// (lab/maps/p2pbeside.yaml), and sees device-c from inside. device-b has a link to
+// each of the two, and none of the three routers opens a port.
+func TestAComputerBesideTheServerIsReached(t *testing.T) {
+	t.Parallel()
+	l, space := closedHomes(t, "p2pbeside.yaml")
+	server, c, b := l.Node("neighbor"), l.Node(deviceC), l.Node(lab.DeviceB)
+	space.builder.MustExec(t, "sh", "-ec", "cd /tmp/m0 && thinkpol keygen -out keys neighbor >/dev/null")
+	space.env = append(space.env, "NEIGHBOR_IPV4="+server.IPv4(netHomeC).String())
+	envelope, version := space.build(t)
+	for _, n := range []*lab.Node{server, c} {
+		space.install(t, n, n.Name, envelope)
+		configure(t, n, `{"ingress": {}}`)
+		startUp(t, n)
+	}
+	waitStatusFor(t, c, time.Minute, nil, mapApplied(version), activeLink("udp"))
+	space.install(t, b, b.Name, envelope)
+	startUp(t, b)
+	for _, to := range []string{"100.64.0.1", "100.64.0.2"} {
+		reaches(t, b, netip.MustParseAddr(to), homesMeet)
+	}
+}
+
 type homeMachine struct {
 	*lab.Node
 	network string

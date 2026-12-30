@@ -6,8 +6,8 @@
 // # P2P links
 //
 // [P2P] binds the p2p transport's ports to their adapters: a socket; who can tell it
-// its address (the space's servers, else the map's STUN servers); who takes its
-// question to the far end (package blobs while a path to it is up, else package
+// its public address (the space's servers, or where none of them can, the map's STUN
+// servers); who takes its question to the far end (package blobs while a path to it is up, else package
 // meeting at the map's Nostr relays); the network's gateway; what it remembers (a file, a
 // worker's by its supervisor); and leave to send to the addresses it learned. On a
 // server the supervisor gives leave. A device checks them by the same rules (package
@@ -26,10 +26,10 @@
 // (package path) and never comes to its TUN, so neither the OS nor its firewall sees it.
 //
 // The STUN servers and Nostr relays are reached by the physical network too, and only at the
-// addresses the map has; a node without a p2p link has none. A device turns to them
-// when it dials and has no tunnel, but looks for no device without ingress at the meeting
-// place: none listens there. A server, and a device with ingress on, listens there while a
-// peer that may open a p2p link to it is missing (p2pPlan.missing), and a minute longer.
+// addresses the map has; a node without a p2p link has none. A device turns to
+// the relays when it dials and has no tunnel, but looks for no device without ingress at
+// the meeting place: none listens there. A server, and a device with ingress on, listens
+// there while a peer that may open a p2p link to it is missing (p2pPlan.missing), and a minute longer.
 //
 // A place in the map of a node with ingress on is a peer to p2p as well, while the engine
 // has it open ([dataplane.Engine.OpenPlaces]): both ends know it by the join link's

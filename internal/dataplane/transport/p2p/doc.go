@@ -28,10 +28,13 @@
 // address. So one router that lets strangers in is enough where the other end's
 // address isn't known, or changes with every destination.
 //
-// The addresses, at most 8, IPv4 only: the one an observer sees (up to 3 are asked at a
-// time, and those of the next group only once nobody in the one before answered), the
-// router's outside address with a port it was asked to open, and the machine's own, for
-// two in one house.
+// The addresses, at most 8, IPv4 only: the one an observer sees, the router's outside
+// address with a port it was asked to open, and the machine's own, for two in one house.
+//
+// Up to 3 observers are asked at a time. One that sees an address the internet can't reach
+// (a private one, or a provider's 100.64.0.0/10) is on this side of the router: the address
+// is offered too, but the others are still waited for, for a second and a half. Once
+// all of a group have answered so, or that time is over, the next group is asked.
 //
 // # Without a tunnel
 //

@@ -1,0 +1,29 @@
+# The lab's map of two homes, one with the space's server and a computer beside it:
+# device-b reaches each of them by p2p alone. Development tooling; the format is in
+# `tpol-admin map spec`.
+
+space:
+  ipv4: 100.64.0.0/10 # the tests know the nodes' addresses
+  stun: ["${INTERNET_IPV4}:3478"]
+  nostr: ["wss://www.example.net"]
+
+nodes:
+  - name: neighbor
+    endpoints:
+      - udp://${NEIGHBOR_IPV4}:4500
+    ingress: true
+  - name: device-c
+    ingress: true
+  - name: device-b
+
+paths:
+  - [device-c, neighbor]
+  - [device-b, neighbor]
+  - [device-b, device-c]
+
+links:
+  - {between: [device-b, neighbor], transports: [p2p]}
+  - {between: [device-b, device-c], transports: [p2p]}
+
+rules:
+  - default -> block

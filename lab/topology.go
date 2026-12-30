@@ -17,6 +17,9 @@ type Topology struct {
 // Network is a lab network: an IPv4 /24 and a unique-local IPv6 /64.
 type Network struct {
 	Name string
+	// Public gives it documentation addresses (192.0.2.0/24), which count as the internet's,
+	// not private ones: for one network of a lab.
+	Public bool
 }
 
 // NodeSpec declares one node: root with NET_ADMIN, NET_RAW and SYS_ADMIN,

@@ -110,8 +110,12 @@ func newLab(topo Topology) *Lab {
 				panic(fmt.Sprintf("lab topology: node %q is on undeclared network %q", spec.Name, network))
 			}
 			// The same in every lab: no two can reach each other.
+			ip := [4]byte{172, 20, byte(k), byte(i + 2)}
+			if topo.Networks[k].Public {
+				ip = [4]byte{192, 0, 2, byte(i + 2)}
+			}
 			n.addrs[network] = NodeAddr{
-				IPv4: netip.AddrFrom4([4]byte{172, 20, byte(k), byte(i + 2)}),
+				IPv4: netip.AddrFrom4(ip),
 				IPv6: netip.MustParseAddr(fmt.Sprintf("fd1a:b000:0:%x::%x", k, i+2)),
 			}
 		}

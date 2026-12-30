@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
+	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
 const (
@@ -23,11 +24,13 @@ const (
 type observing struct {
 	transport.Drop
 	groups [][]Observer
-	seen   chan netip.AddrPort
+	seen   chan sighting
 }
 
+type sighting struct{ by, at netip.AddrPort }
+
 func (t *Transport) newObserving() *observing {
-	o := &observing{seen: make(chan netip.AddrPort, 1)}
+	o := &observing{seen: make(chan sighting, maxObservers)}
 	if t.o.Observers == nil {
 		return o
 	}
@@ -45,8 +48,8 @@ func (o *observing) Datagram(d []byte, _ net.Addr) {
 		for _, ob := range g {
 			if seen, ok := ob.Answer(d); ok {
 				select {
-				case o.seen <- seen:
-				default: // one is enough
+				case o.seen <- sighting{ob.At(), seen}:
+				default: // nobody waits for it
 				}
 				return
 			}
@@ -54,24 +57,45 @@ func (o *observing) Datagram(d []byte, _ net.Addr) {
 	}
 }
 
-func (o *observing) ask(ctx context.Context, s *socket) netip.AddrPort {
+// ask returns the address that s has outside, and the first that an observer on this side
+// of the router saw.
+func (o *observing) ask(ctx context.Context, s *socket) (outside, inside netip.AddrPort) {
 	for _, g := range o.groups {
-		for i := range askTimes {
-			for j := range min(len(g), maxObservers) {
-				ob := g[(i*maxObservers+j)%len(g)]
+		silent := g
+		for range askTimes {
+			n := min(len(silent), maxObservers)
+			for _, ob := range silent[:n] {
 				// Not one of the far end's addresses: past Allow.
 				_ = s.BatchConn.WriteBatch([][]byte{ob.Question()}, net.UDPAddrFromAddrPort(ob.At()))
 			}
-			select {
-			case seen := <-o.seen:
-				return seen
-			case <-ctx.Done():
-				return netip.AddrPort{}
-			case <-time.After(askEvery):
+			silent = slices.Concat(silent[n:], silent[:n]) // a copy: Datagram reads g
+			// One that is silent yet may be the one outside.
+			for again := time.After(askEvery); again != nil && len(silent) > 0; {
+				select {
+				case seen := <-o.seen:
+					if fromOutside(seen.at.Addr()) {
+						return seen.at, inside
+					}
+					if !inside.IsValid() {
+						inside = seen.at
+					}
+					silent = slices.DeleteFunc(silent, func(ob Observer) bool { return ob.At() == seen.by })
+				case <-ctx.Done():
+					return netip.AddrPort{}, inside
+				case <-again:
+					again = nil
+				}
 			}
 		}
 	}
-	return netip.AddrPort{}
+	return netip.AddrPort{}, inside
+}
+
+// fromOutside is whether ip can be reached from the internet: not where a provider gives its
+// customers addresses of its own.
+func fromOutside(ip netip.Addr) bool {
+	ip = ip.Unmap()
+	return ip.IsGlobalUnicast() && !ip.IsPrivate() && !netmap.CGNAT.Contains(ip)
 }
 
 // gather returns the addresses the socket may be reached at.
@@ -85,8 +109,8 @@ func (t *Transport) gather(ctx context.Context, s *socket, o *observing) []netip
 		}
 		mapped <- t.o.Router.Open(ctx, s.ctx, n, s.port())
 	}()
-	seen := o.ask(ctx, s)
-	return offered([]netip.AddrPort{seen, <-mapped, netip.AddrPortFrom(n.Local, s.port())})
+	outside, inside := o.ask(ctx, s)
+	return offered([]netip.AddrPort{outside, inside, <-mapped, netip.AddrPortFrom(n.Local, s.port())})
 }
 
 // offered are the addresses that could be a machine's, the first maxOffered.

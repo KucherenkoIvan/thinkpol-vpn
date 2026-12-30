@@ -35,7 +35,7 @@ Each space has IPv4 from `100.64.0.0/10`, a /24 that follows from its random id 
 The transport `p2p` ([mechanism](../../internal/dataplane/transport/p2p/doc.go)) opens a way between two nodes behind home routers, over IPv4 only. It is one more transport in a link's list, so the others remain the fallback. The space's admin turns it on for each link.
 
 - **The two ends agree through the tunnel.** One sends its addresses and a one-time secret inside the space, by a way that already works, and gets the other's back. Nobody in between can read them. What runs over the new way is `udp`.
-- **A node learns its public address from the space's own servers.** Only where none of them answers does it ask the STUN servers that the space names.
+- **A node learns its public address from the space's own servers.** Only where none of them answers, or those that do are on its own side of the router, does it ask the STUN servers that the space names.
 - **It asks its own router to open a port** by UPnP, for as long as the link lives.
 - **No way opens** where both routers use another port for every destination. Attempts then get rarer, up to half an hour apart, until the network changes.
 - **An address learned from the other end is believed narrowly.** Only that attempt's own socket may send there, never to ports below 1024 or into the space itself. A server also refuses the networks it is on. A device doesn't, because two devices in one house meet there (RR105).
@@ -50,7 +50,7 @@ A device away from home can still find its server at home. It tries the tunnel, 
 - **The last way.** For a day after a `p2p` link closed, both nodes can use its ports, its secret and the other's address again, also after a restart. A listening server sends a packet every 16 to 24 s so that its router goes on letting the other in (RR107).
 - **A meeting place** ([mechanism](../../internal/dataplane/meeting/doc.go)) is a public Nostr relay where the two leave notes for each other. The notes are encrypted and named with keys that only the two have. The relay can lose, repeat or invent notes; that costs time and opens nothing. What it and others learn is in RR106.
 - **Both are the space's settings,** `stun` and `nostr` under `space` in the [spec](glossary.md#the-space), and off unless set. Each is a list of the admin's own, or `on` for a list of public ones that comes with the [admin app](https://github.com/KucherenkoIvan/thinkpol-admin/blob/master/internal/devmap/outside.go). With both off, a node sends nothing to anybody outside its space for this.
-- **They are asked only when needed.** The dialling end asks once there has been no working tunnel for 15 s, then ever more rarely, up to half an hour apart. A server, or a device with ingress on, listens there only while a node that could come this way is missing. So a new meeting can take about 4 minutes.
+- **They are asked only when needed.** STUN servers are asked when a link is to open and no server of the space tells the public address. The dialling end turns to the Nostr relays once there has been no working tunnel for 15 s, then ever more rarely, up to half an hour apart. A server, or a device with ingress on, listens there only while a node that could come this way is missing. So a new meeting can take about 4 minutes.
 - **A machine can join this way too,** by a join link to a home computer. In a space without a server its first map comes the same way.
 - **It doesn't** cross a network that blocks UDP between homes, nor bring two devices without ingress together, as neither listens.
 

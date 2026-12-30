@@ -243,8 +243,8 @@ func serversOf(s netmap.Section, reg *transport.Registry) (out []path.Endpoint) 
 	return out
 }
 
-// observers are the space's servers, and only where none of them answers those outside
-// the space.
+// observers are the space's servers, then the STUN servers, for where none of the first
+// sees this node's public address.
 func (d *P2P) observers() [][]p2p.Observer {
 	p := d.plan()
 	if p == nil {

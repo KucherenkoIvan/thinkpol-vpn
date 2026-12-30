@@ -53,7 +53,7 @@ func homes(t *testing.T, oneProvider bool, other lab.NodeSpec, third ...lab.Node
 	t.Helper()
 	behindB := providerB
 	topo := lab.Topology{
-		Networks: []lab.Network{{Name: lab.NetServers}, {Name: providerA}, {Name: lab.NetDevices}, {Name: netHome}},
+		Networks: []lab.Network{{Name: lab.NetServers, Public: true}, {Name: providerA}, {Name: lab.NetDevices}, {Name: netHome}},
 		Nodes: []lab.NodeSpec{
 			{Name: providerA, Networks: []string{lab.NetServers, providerA}, Forward: true},
 			{Name: homeRouterA, Networks: []string{providerA, lab.NetDevices}, Gateway: providerA, Forward: true},

@@ -73,7 +73,7 @@ type Options struct {
 	// Router nil: no port is opened.
 	Router Router
 	// Observers are asked how they see that socket, which must reach them without
-	// Allow: each group only where the one before it didn't answer.
+	// Allow: each group only where nobody in the one before it saw it from outside.
 	Observers func() [][]Observer
 	// Tunnel is the courier wherever it is ready. Nil: nowhere.
 	Tunnel Courier

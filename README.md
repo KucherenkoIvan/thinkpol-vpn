@@ -53,7 +53,7 @@ There are known gaps. Some traffic gets past the kill switch while the computer 
 
 ## Without a server
 
-Two machines at home can find each other through public STUN servers, which tell a machine its public address, and public Nostr relays, which carry short encrypted notes between the two. Both are run by strangers. They see your machines' addresses, the Nostr relays also see which two belong together, and the notes can be recognised as thinkpol's. Both are off until the admin turns them on, and are used when two machines can't reach each other through a server of the space, or it has none. This doesn't work on networks that block UDP between homes, nor with some pairs of home routers.
+Two machines at home can find each other through public STUN servers, which tell a machine its public address, and public Nostr relays, which carry short encrypted notes between the two. Both are run by strangers. They see your machines' addresses, the Nostr relays also see which two belong together, and the notes can be recognised as thinkpol's. Both are off until the admin turns them on, and are used when two machines can't reach each other through a server of the space, or it has none. A STUN server is also asked when none of the space's servers can tell a machine its public address, as when the only one is in the same home. This doesn't work on networks that block UDP between homes, nor with some pairs of home routers.
 
 ## What it runs on
 
