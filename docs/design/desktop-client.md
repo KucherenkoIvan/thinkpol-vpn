@@ -29,7 +29,7 @@ A computer can be in several spaces but runs **one at a time**: a switch stops t
 - **Joining:** a click on a join link opens the app's join window: the computer's name, two switches (other nodes, internet through the space) and the kill switch, which is on whenever internet is. Joining takes the computer out of the space it runs at once; it is in none until the admin has approved, and the member can go back meanwhile. A link to a space that the computer is in already asks to leave that one first.
 - **Leave** takes the computer out of a space, after a question. Leaving the active one turns the kill switch off.
 - **Another user of the computer:** the service answers only the group it was installed for. The app offers others "Allow this user", which takes an administrator's password; on Windows that is the installation again.
-- **Installing.** On Windows one file installs or updates the service and the app for every user, and Windows' settings remove them. On Linux both are one package. Removing thinkpol keeps the computer's spaces and keys, unless the question on Windows is answered otherwise.
+- **Installing.** On Windows one file installs or updates the service and the app for every user, and Windows' settings remove them. On Linux both are one package. On the Mac the app, from Applications, installs the service that it has in it, and updates an older one; a command removes it. Removing thinkpol keeps the computer's spaces and keys, unless the question on Windows is answered otherwise.
 
 ## The local API
 
