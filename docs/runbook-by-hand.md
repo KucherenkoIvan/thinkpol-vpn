@@ -5,11 +5,8 @@ A space can run without the admin app's page: its maps are built with
 ([thinkpol-admin](https://github.com/KucherenkoIvan/thinkpol-admin)) and
 copied to the nodes by hand. This is the runbook for that: rotating
 the map, restarting a node after a reboot, updating a binary, and keeping
-the nodes' clocks in agreement. What the admin app does or will do (SSH
-provisioning, building maps, signed updates, dashboards) is out of scope
-here; the design refs are PRD A4/A5,
-[docs/design/control-plane.md](design/control-plane.md#the-signed-map) and
-[docs/design/server-agent.md](design/server-agent.md#server-agent-one-worker-per-space).
+the nodes' clocks in agreement. What the admin app does by itself
+is in [its guide](https://github.com/KucherenkoIvan/thinkpol-admin/blob/master/docs/guide.md).
 
 **Read this before you set up a server inside Russia.** Running an entry node
 there is a legal risk to you, the person it belongs to, not only a server
@@ -20,7 +17,7 @@ serving such an owner (law 210-FZ), and users report virtual machines closed
 on suspicion of VPN use. Decide who takes that risk before the first step,
 and treat such an entry node as disposable: nothing on it that you can't lose,
 and another entry node in every device's list. This isn't legal advice, and the
-law changes ([PRD](../PRD.md#risks)).
+law changes.
 
 ## What lives where
 
@@ -267,7 +264,7 @@ of the host's namespaces (`--pid host`, `--userns host` and the like).
 **The network is the container's alone.** The worker holds NET_ADMIN in
 the container's namespace, so a worker taken over could take another
 endpoint's address on the same Docker network (its MAC or IP, gratuitous
-ARP) and receive that endpoint's traffic (RESIDUAL-RISKS.md RR68). On a
+ARP) and receive that endpoint's traffic. On a
 network with no other container there is nobody to impersonate. Never
 use the default bridge, which every container without `--network`
 shares, nor `--network host`: the server refuses to start in the host's
@@ -529,15 +526,14 @@ has until you give it a new one.
 
 ## Updating a binary over SSH
 
-Signed updates distributed through the network come later
-(TP-044). Until then, updates are hand-carried, one node at a time, with
+Updates are carried by hand, one node at a time, with
 `thinkpol service update` (macOS and Linux, as root). It checks the new
 binary runs on the node, keeps the installed one, installs the new one and
 restarts the agent, waits up to a minute (`-wait`) for the agent to be
 back as it was (a device connected if it was, a server serving with its
 workers ready), and puts the installed binary back if it isn't. It never
 touches the node's settings, keys, map or a member's choices. A relay that runs
-in a container is updated by replacing its image instead (TP-297).
+in a container is updated by replacing its image instead.
 
 1. Build or download the binary for the node's platform (`make build` from
    the revision you trust; verify a release's checksum with whatever
@@ -561,13 +557,9 @@ in a container is updated by replacing its image instead (TP-297).
    A device's kill switch is off unless `config.json` or the member's own
    choice turns it on.
 
-   A binary that kept everything in one state directory (`config.json` in
-   `/var/lib/thinkpol`) can't be updated this way: see "Moving a
-   space to this release" below.
-
 2. Update. The installed binary runs the update, by its full path (root's
-   `PATH` over ssh on macOS doesn't include `/usr/local/bin`). A binary
-   from before TP-298 has no `service update`: run the staged one's,
+   `PATH` over ssh on macOS doesn't include `/usr/local/bin`). An older
+   binary may have no `service update`: run the staged one's,
    `"$staging/thinkpol" service update "$staging/thinkpol"`, the first
    time:
 
@@ -615,7 +607,8 @@ and `udp` drops datagrams sealed further from its own clock than that
 node whose clock is off by more cannot link to its peers.
 
 - **Linux nodes:** install and enable chrony (any NTP client will do;
-  provisioning sets this up automatically from M4, TP-038):
+  on a server that the admin app set up, the system's own time
+  service is on already):
 
   ```sh
   apt install chrony           # Debian/Ubuntu; service unit: chrony
@@ -627,14 +620,14 @@ node whose clock is off by more cannot link to its peers.
 - **Devices:** keep the OS's own automatic date and time on (macOS and
   Windows do this by default).
 
-- **Spotting a clock that is off:** `thinkpol status` has no clock
-  problem yet (TP-090). The symptom is links that never come up between
+- **Spotting a clock that is off:** `thinkpol status` doesn't
+  report it. The symptom is links that never come up between
   nodes on the same map version. Compare the clocks of both ends
   (`date -u` on each, `chronyc tracking` on Linux), fix the one that is
   off, and leave the map alone; no restart is needed. A smaller error
   shows only right after a node's agent starts: a peer dialing it whose
   clock runs behind the node's gets no link for as long as it is behind
-  (at most five minutes; RESIDUAL-RISKS.md RR34).
+  (at most five minutes).
 
 ## When something is wrong
 

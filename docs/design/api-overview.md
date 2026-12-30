@@ -432,7 +432,7 @@ Both exit 0. `thinkpol help | less` works, but `thinkpol status -h | less` doesn
 ### F14. Docs and code disagree
 
 - There is no user-facing CLI reference: README shows only `version`, and the runbook covers the dev and service commands. This file is the first complete list.
-- Node keys missing from the docs. Method: every tracked `.md` outside `tickets/` (this overview and its reference left out) and every package `doc.go` was searched for `THINKPOL_<KEY>` and for `-<flag>` as a whole word.
+- Node keys missing from the docs. Method: every tracked `.md` (this overview and its reference left out) and every package `doc.go` was searched for `THINKPOL_<KEY>` and for `-<flag>` as a whole word.
   - By env name, 9 of the 14 keys appear in no doc: `THINKPOL_STATE_DIR`, `THINKPOL_MAP`, `THINKPOL_INTERFACE`, `THINKPOL_LINK_MTU`, `THINKPOL_API_SOCKET`, `THINKPOL_API_GROUP`, `THINKPOL_DNS`, `THINKPOL_DNS_UPSTREAM`, `THINKPOL_EGRESS_ALLOWED`. Six of them are documented under their flag only (the table in [Node keys](#node-keys)).
   - Counting a key as documented when either its env name or its flag appears, 3 keys appear nowhere but their flag help: `-interface` (`THINKPOL_INTERFACE`), `-link-mtu` (`THINKPOL_LINK_MTU`) and `-dns` (`THINKPOL_DNS`).
 - `up -log-level`'s help says "logs go to stderr only", but the same lines go to the ring that `thinkpol logs` reads.

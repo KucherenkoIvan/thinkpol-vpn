@@ -2,7 +2,7 @@
 
 r7, 2026-12-12, approved by the owner.
 
-How a Windows device meets what a macOS or Linux device does on master today (built by the tickets [below](#tickets)). Entry point: [DESIGN.md](../../DESIGN.md); `RRn` are [RESIDUAL-RISKS.md](../../RESIDUAL-RISKS.md) rows; `[n]` are [sources](#appendix-sources); "decision n" is in [Decided](#decided); the device is [the owner's machine](#the-owners-machine). A0's program is [`cmd/thinkpol-probe`](../../cmd/thinkpol-probe/main_windows.go); its checklist and plan B are where [TP-326's Notes](../../tickets/done/TP-326-windows-groundwork-and-probe.md#notes) say.
+How a Windows device meets what a macOS or Linux device does on master today (built by the tickets [below](#tickets)). Entry point: [DESIGN.md](../../DESIGN.md); `RRn` are [RESIDUAL-RISKS.md](../../RESIDUAL-RISKS.md) rows; `[n]` are [sources](#appendix-sources); "decision n" is in [Decided](#decided); the device is [the owner's machine](#the-owners-machine). A0's program is [`cmd/thinkpol-probe`](../../cmd/thinkpol-probe/main_windows.go).
 
 ## The detour
 
@@ -170,7 +170,7 @@ TP-330 needs nothing before it; the rest go in this order. Each ticket files the
 
 ### The first reach
 
-W3's session B1, step by step in [TP-328's Notes](../../tickets/review/TP-328-windows-first-reach.md#notes): the Windows node joins the space's map with links over `reality` and `udp` to a Linux server with ingress on, which the Mac also links to (there were no links between devices yet; macOS can't be a server); `thinkpol prepare <folder>` puts the binary, the node's key, `space.pub` and the map where `up` takes them; then ping and ssh to the Mac by address and by name, once per transport, and again with the other Wintun client's TUN on ([coexistence](#coexistence)).
+W3's session B1: the Windows node joins the space's map with links over `reality` and `udp` to a Linux server with ingress on, which the Mac also links to (there were no links between devices yet; macOS can't be a server); `thinkpol prepare <folder>` puts the binary, the node's key, `space.pub` and the map where `up` takes them; then ping and ssh to the Mac by address and by name, once per transport, and again with the other Wintun client's TUN on ([coexistence](#coexistence)).
 
 Windows → Mac works. Mac → Windows works with LAN on ([inbound](#inbound-the-windows-firewall)), where a program listens (no sshd runs by default).
 

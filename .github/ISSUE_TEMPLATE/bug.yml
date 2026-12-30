@@ -1,0 +1,56 @@
+name: Something doesn't work
+description: A bug, or a page of the docs that is wrong
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This page is public, and stays in copies even if you delete it. **Never paste:**
+
+        - key files, or anything out of them, recovery keys and backups
+        - join links and join codes
+        - maps (`map.bin`), `spec.yaml` as it is, and `link-secrets.json`
+        - real addresses and names: IP addresses, hosts, people, machines
+        - a report or log that you haven't read from beginning to end
+
+        Put examples in their place, such as `192.0.2.1` and `example.net`.
+        A security hole goes to the Security tab, "Report a vulnerability", not here.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: how
+    attributes:
+      label: How can somebody else see it?
+      description: The steps from the beginning.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: "The output of `thinkpol version`, or the commit."
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System
+      description: "The operating system and its version, and whether the machine is a server or a member's computer."
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Output
+      description: "`thinkpol status`, `thinkpol logs` or `thinkpol report`. Only the lines that matter, read before you paste them."
+      render: text
+  - type: checkboxes
+    id: read
+    attributes:
+      label: Before you send it
+      options:
+        - label: I have read everything I pasted, and it has no keys, join links, maps or real addresses.
+          required: true

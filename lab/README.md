@@ -127,7 +127,7 @@ They depend on what else the machine does, so they check `THINKPOL_LAB_PERF` (se
 | [`pcap`](pcap/pcap.go), [`ip`](ip/ip.go) | the pcap reader and IP decoder every capture is read with: the lab's and the device-test harness's |
 | [`labdns`](labdns/main.go) | the stand-in for resolvers out in the world: answers every name with fixed addresses and prints who asked what |
 | [`labmeet`](labmeet/main.go) | the stand-in for a public Nostr relay and a public STUN server: prints who comes to it |
-| [`devicetest`](devicetest/doc.go), `devicetest/devicetest-root` | the device-test harness for real Macs, run by the owner only: what a run guarantees, how a plan is written; its root side, a binary of its own linking only the frozen core in [`devicetest/safety`](devicetest/safety/doc.go) |
+| [`devicetest`](devicetest/doc.go), `devicetest/devicetest-root` | the device-test harness for real Macs: what a run guarantees, how a plan is written; its root side, a binary of its own linking only the frozen core in [`devicetest/safety`](devicetest/safety/doc.go) |
 
 ## Environment
 
