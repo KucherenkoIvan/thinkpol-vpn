@@ -76,7 +76,7 @@ func testPlatform() Platform {
 		LockHost:      func() (func(), error) { return func() {}, nil },
 		ConnectRecord: &memConnectRecord{},
 		Ways: engine.DeviceWays{Control: host.PhysicalControl, Physical: host.PhysicalNetwork, Attached: learned.Attached,
-			Awaited: host.LinksNeedRoutes},
+			Awaited: !host.LinksMarked},
 		Inspect: Inspector{
 			Interface: func(string) netcfg.InterfaceReport {
 				return netcfg.InterfaceReport{Unreadable: "no interfaces in this test"}

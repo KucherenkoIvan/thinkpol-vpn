@@ -13,8 +13,8 @@
 // server the supervisor gives leave. A device checks them by the same rules (package
 // learned) and binds the socket to the physical network, as it does the links' (package
 // routetable, "The links' sockets"). On Linux the kill switch and the routes know the socket by
-// the links' mark, on Windows by the program; on macOS the [Plane] first has a scoped
-// route and the kill switch's rule in place for each address, and leave waits for them.
+// the links' mark; on macOS and Windows the [Plane] first has the kill switch's rule in
+// place for each address, on macOS a scoped route too, and leave waits for them.
 // With the kill switch on and local network off the router isn't asked for a port.
 //
 // The far end is a server or another device. A device whose map lets a peer in over

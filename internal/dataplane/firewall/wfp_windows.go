@@ -184,6 +184,9 @@ func (r wfpRule) conditions(forwarded bool, agent string, dnsClient *windows.SEC
 	if r.agent {
 		is(wf.FieldALEAppID, agent)
 	}
+	if r.system {
+		is(wf.FieldALEAppID, "System")
+	}
 	if r.dnsClient {
 		is(wf.FieldALEUserID, dnsClient)
 	}
@@ -201,9 +204,11 @@ func (r wfpRule) conditions(forwarded bool, agent string, dnsClient *windows.SEC
 	for _, typ := range r.icmp6 {
 		is(wf.FieldIPLocalPort, typ) // where Windows has an ICMP message's type
 	}
-	if r.udpPort != 0 {
-		is(wf.FieldIPProtocol, wf.IPProtoUDP)
-		is(wf.FieldIPLocalPort, r.udpPort)
+	if r.proto != 0 {
+		is(wf.FieldIPProtocol, wf.IPProto(r.proto))
+	}
+	if r.localPort != 0 {
+		is(wf.FieldIPLocalPort, r.localPort)
 	}
 	for _, p := range r.ports {
 		is(wf.FieldIPRemotePort, p)

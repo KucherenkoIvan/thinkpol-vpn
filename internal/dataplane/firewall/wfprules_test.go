@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/netip"
 	"slices"
+	"syscall"
 	"testing"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
@@ -14,11 +15,12 @@ import (
 
 // wfpFlow is what Windows knows of a flow, or of a forwarded packet, when it asks.
 type wfpFlow struct {
-	who       string // "agent", "dnscache" or any other program
+	who       string // "agent", "dnscache", "system" or any other program
 	tun       bool   // it leaves or arrives by the TUN, not the network card
 	to        string // the other end; loopback is told by it
 	port      uint16
-	localPort uint16 // of UDP
+	localPort uint16
+	tcp       bool   // else UDP, where the ports matter
 	icmp6     uint16 // the message's type
 	inbound   bool
 
@@ -43,9 +45,9 @@ func (f wfpFlow) passes(rules []wfpRule) bool {
 	}
 	for _, r := range rules {
 		if slices.Contains(r.layers, layer) &&
-			(!r.loopback || to.IsLoopback()) && (!r.agent || f.who == "agent") && (!r.dnsClient || f.who == "dnscache") &&
+			(!r.loopback || to.IsLoopback()) && (!r.agent || f.who == "agent") && (!r.system || f.who == "system") && (!r.dnsClient || f.who == "dnscache") &&
 			(!r.tun || f.tun) && (!r.fromTUN || f.fromTUN) && (r.icmp6 == nil || slices.Contains(r.icmp6, f.icmp6)) &&
-			(r.udpPort == 0 || r.udpPort == f.localPort) && (r.ports == nil || slices.Contains(r.ports, f.port)) &&
+			(r.proto == 0 || (r.proto == syscall.IPPROTO_TCP) == f.tcp) && (r.localPort == 0 || r.localPort == f.localPort) && (r.ports == nil || slices.Contains(r.ports, f.port)) &&
 			in(r.to, to) && in(r.from, from) {
 			return !r.block
 		}
@@ -224,6 +226,54 @@ func TestWindowsKillSwitchLetsOutOnlyItsRules(t *testing.T) {
 	}
 }
 
+// Beside a program that takes packets and sends them again, thinkpol's come back as
+// Windows' own: they pass to where its links go, and nothing else of Windows' does, nor
+// another program's to the same places.
+func TestTheWindowsKillSwitchPassesThinkpolsPacketsSentAgain(t *testing.T) {
+	const peer, home, stun, relay = "192.0.2.77", "192.168.1.30", "203.0.113.34", "203.0.113.44"
+	way := func(from uint16, to string, port uint16) LearnedWay {
+		return LearnedWay{From: from, To: netip.AddrPortFrom(netip.MustParseAddr(to), port)}
+	}
+	relayWay, dnsWay := way(0, relay, 443), way(0, relay, 853)
+	relayWay.TCP, dnsWay.TCP = true, true
+	learned := []LearnedWay{way(0, stun, 3478), relayWay, dnsWay, way(40001, peer, 50123), way(40001, home, 40002), way(40001, peer, 50124)}
+	for _, r := range sentAgain(learned) {
+		if len(slices.Compact(slices.SortedFunc(slices.Values(r.to), netip.Prefix.Compare))) != len(r.to) {
+			t.Errorf("a filter has an address twice: %v", r.to)
+		}
+	}
+	own := []wfpFlow{
+		{to: peer, port: 50123, localPort: 40001}, {to: peer, port: 50124, localPort: 40001}, {to: home, port: 40002, localPort: 40001},
+		{to: stun, port: 3478, localPort: 40001}, {to: relay, port: 443, localPort: 51000, tcp: true},
+	}
+	for _, up := range []KillSwitchRules{{TUN: "thinkpol", Learned: learned}, {Learned: learned}} {
+		rules, none := killSwitchFilters(up), killSwitchFilters(KillSwitchRules{TUN: up.TUN})
+		var cases []wfpCase
+		for _, f := range own {
+			f.who = "system"
+			cases = append(cases, wfpCase{"sent again", f, true})
+			if f.passes(none) {
+				t.Errorf("%+v passes without a way there", f)
+			}
+			f.inbound = true
+			cases = append(cases, wfpCase{"begun by the other end", f, false})
+			for _, who := range []string{"app", "dnscache"} {
+				f.who, f.inbound = who, false
+				cases = append(cases, wfpCase{"another program's, " + who, f, false})
+			}
+		}
+		checkFlows(t, "the kill switch", rules, append(cases, []wfpCase{
+			{"from another port", wfpFlow{who: "system", to: peer, port: 50123, localPort: 40003}, false},
+			{"to another port", wfpFlow{who: "system", to: peer, port: 443, localPort: 40001}, false},
+			{"by TCP", wfpFlow{who: "system", to: peer, port: 50123, localPort: 40001, tcp: true}, false},
+			{"to elsewhere", wfpFlow{who: "system", to: "203.0.113.80", port: 443, localPort: 51000, tcp: true}, false},
+			{"over IPv6", wfpFlow{who: "system", to: "2001:db8::80", port: 443, localPort: 51000, tcp: true}, false},
+			{"a lookup", wfpFlow{who: "system", to: stun, port: 53, localPort: 51000}, false},
+			{"a lookup over TLS, though a way", wfpFlow{who: "system", to: relay, port: 853, localPort: 51000, tcp: true}, false},
+		}...))
+	}
+}
+
 // A flow must pass both the guard and the kill switch, so neither may stop what the
 // other is there to let through.
 func TestTheWindowsGuardAndKillSwitchLeaveEachOtherRoom(t *testing.T) {
@@ -245,7 +295,8 @@ func TestTheWindowsGuardAndKillSwitchLeaveEachOtherRoom(t *testing.T) {
 }
 
 // Two countries' lists: no filter has more addresses than Windows was seen to take,
-// none is lost, and there is a name for each filter (Windows' half refuses more).
+// none is lost, and there is a name for each filter (Windows' half refuses more), with
+// as many p2p links as a device may have (learned.Grants).
 func TestWindowsTakesACountrySizedSet(t *testing.T) {
 	var b lists.Builder
 	const n = 25_000
@@ -257,9 +308,16 @@ func TestWindowsTakesACountrySizedSet(t *testing.T) {
 		}
 	}
 	direct, _ := b.Build()
+	var ways []LearnedWay
+	for link := range uint16(32) {
+		for a := range byte(8) {
+			ways = append(ways, LearnedWay{From: 40000 + link, To: netip.AddrPortFrom(netip.AddrFrom4([4]byte{192, 0, 2, a}), 50000+uint16(a)+link)})
+		}
+	}
+	ways = append(ways, LearnedWay{To: netip.MustParseAddrPort("203.0.113.34:3478")}, LearnedWay{TCP: true, To: netip.MustParseAddrPort("203.0.113.44:443")})
 	for set, rules := range map[string][]wfpRule{
 		"the guard":       guardFilters(routetable.Exempt{TUN: "thinkpol", Direct: direct, Overlay: mustPrefixes("100.64.0.0/24", "fd12:3456:789a::/48")}),
-		"the kill switch": killSwitchFilters(KillSwitchRules{TUN: "thinkpol", Allow: addresses(t, "198.51.100.7/32"), Direct: direct}),
+		"the kill switch": killSwitchFilters(KillSwitchRules{TUN: "thinkpol", Allow: addresses(t, "198.51.100.7/32"), Direct: direct, Learned: ways}),
 	} {
 		filters, held := 0, 0
 		for _, r := range rules {

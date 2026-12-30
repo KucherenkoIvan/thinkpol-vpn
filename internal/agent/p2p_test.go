@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
-	"runtime"
 	"slices"
 	"sync/atomic"
 	"testing"
@@ -13,6 +12,7 @@ import (
 	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/engine"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/host"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/bubble"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/blobs"
@@ -32,12 +32,12 @@ func aps(all ...string) (out []netip.AddrPort) {
 	return out
 }
 
-// On a Mac an address learned from a peer has its route and its rule in the kill switch
-// before the transport sends there, and neither once it is given back or the device
-// disconnects.
+// On a Mac and on Windows an address learned from a peer has its rule in the kill switch,
+// on a Mac its route too, before the transport sends there, and neither once it is given
+// back or the device disconnects.
 func TestADevicesLearnedAddressesComeAndGo(t *testing.T) {
-	if runtime.GOOS != "darwin" {
-		t.Skip("elsewhere the mark, or the program, is enough")
+	if host.LinksMarked {
+		t.Skip("elsewhere the mark is enough")
 	}
 	synctest.Test(t, func(t *testing.T) {
 		s := newTestSpace(t)
@@ -46,7 +46,7 @@ func TestADevicesLearnedAddressesComeAndGo(t *testing.T) {
 			t.Fatal(err)
 		}
 		startNode(t, reg, s.a, s.verified(t, 1))
-		host := &breakHost{}
+		routesNeeded, host := host.LinksNeedRoutes, &breakHost{}
 		on := true
 		b := startDevice(t, s, reg, true, host.opt(nil), deviceOpt{node: func(n *Node) { _ = n.state.choices.Change(domain.Choices{KillSwitch: &on}) }})
 		b.tunnel(t, domain.ConnectionRunning)
@@ -56,11 +56,15 @@ func TestADevicesLearnedAddressesComeAndGo(t *testing.T) {
 		}
 		allow := b.node.p2p.Allow
 		to := aps("192.0.2.77:50123")
+		var routed []netip.Addr
+		if routesNeeded {
+			routed = []netip.Addr{to[0].Addr()}
+		}
 		release, err := allow(t.Context(), 40001, to)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if routes, ways := host.want().Learned, host.rules().Learned; !slices.Equal(routes, []netip.Addr{to[0].Addr()}) ||
+		if routes, ways := host.want().Learned, host.rules().Learned; !slices.Equal(routes, routed) ||
 			!slices.Equal(ways, []firewall.LearnedWay{{From: 40001, To: to[0]}}) {
 			t.Errorf("allowed with %v and %v in place", routes, ways)
 		}

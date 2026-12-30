@@ -33,8 +33,8 @@ type KillSwitchRules struct {
 	// Windows lets all of thinkpol out.
 	Upstreams []netip.AddrPort
 	// Learned are the p2p links' ways, and those to the map's STUN servers and Nostr
-	// relays, for macOS, as Upstreams
-	// are.
+	// relays: for macOS, and for Windows where another program sends thinkpol's packets
+	// again.
 	Learned []LearnedWay
 	// NoDNS are destinations DNS (UDP and TCP ports 53 and 853) is refused to
 	// even where Allow lets the rest out, so the OS's own resolvers (a home
@@ -43,7 +43,8 @@ type KillSwitchRules struct {
 	NoDNS *lists.Set
 }
 
-// LearnedWay lets root's UDP, or TCP, to one address and port, IPv4.
+// LearnedWay lets root's UDP, or TCP, to one address and port, IPv4. On Windows it is
+// the system's.
 type LearnedWay struct {
 	TCP  bool
 	From uint16 // the local port, 0 for any

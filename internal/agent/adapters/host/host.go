@@ -56,8 +56,7 @@ type Device struct {
 	// production. The lab's kill-switch test shortens it.
 	KillSwitchReapply time.Duration
 	// LinksMarked: the kill switch and the routes know the links' sockets by a mark
-	// (Linux). LinksNeedRoutes: each address a link dials needs a route, and a p2p link's a
-	// rule in the kill switch too (macOS).
+	// (Linux). LinksNeedRoutes: each address a link dials needs a route (macOS).
 	LinksMarked, LinksNeedRoutes bool
 	// OpenSites has a TUN keep sites apart by their names and tell the OS's kernel of the
 	// direct ones every renew. Nil: rules by name decide no connection. ClearSites removes

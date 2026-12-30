@@ -117,8 +117,8 @@ type DeviceWays struct {
 	// Physical is this machine's address on the physical network, and its gateway's; zero
 	// without one.
 	Physical func() (local, gateway netip.Addr)
-	// Awaited: each address needs a route and a rule of the kill switch before a socket may
-	// send to it, which the plane puts in place (opened). Elsewhere the kill switch and
+	// Awaited: each address needs a rule of the kill switch, on a Mac a route too, before a
+	// socket may send to it, which the plane puts in place (opened). Elsewhere the kill switch and
 	// the routes know the socket itself.
 	Awaited bool
 	// Attached is learned.Attached, but where the OS doesn't let this process ask (Android).

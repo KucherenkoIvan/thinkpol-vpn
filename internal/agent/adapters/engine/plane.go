@@ -439,8 +439,8 @@ func (r *Plane) followP2P(engine *dataplane.Engine) {
 	r.dp.P2P.follow(r.dp.Member.Map().Header().SpaceID, r.dialed(), r.dp.Registry, engine, r.dp.Blobs)
 }
 
-// openP2PLinks puts in place what a Mac's p2p links may send to, those outside the
-// space included, and takes away what they gave back.
+// openP2PLinks puts in place what a device's p2p links may send to, those outside the
+// space included, where the kill switch has to know (DeviceWays.Awaited), and takes away what they gave back.
 func (r *Plane) openP2PLinks(ctx context.Context) {
 	if r.dp.P2P.changed() == nil {
 		return

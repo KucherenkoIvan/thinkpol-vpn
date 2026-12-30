@@ -783,6 +783,7 @@
 //
 //	permit  loopback; thinkpol.exe; the TUN (connected)
 //	block   Windows' DNS client to anything but multicast; remote ports 53 and 853
+//	permit  the system, to Learned alone (connecting, IPv4)
 //	permit  Allow and Direct
 //	permit  DHCP: UDP 68 with 67, and 546 with 547 at ff02::1:2 or fe80::/10
 //	permit  neighbour and router discovery (ICMPv6 133-137)
@@ -797,6 +798,16 @@
 // machine is held as the machine's own are; and as each Apply changes every
 // place Windows asks at, the flows open before it, whoever began them, are
 // asked about again at their next packet.
+//
+// A program may take packets out of the system and send them again (those built on the
+// WinDivert driver do). Windows asks about such a packet anew, as the system's
+// (process 4), whoever's it was. By then it has passed once as its own program's, so
+// what is refused never gets there. thinkpol's come back to an entry node by Allow, and
+// to a p2p link's far end, a STUN server or a Nostr relay by Learned: the address, the
+// port and, of a p2p link, its socket's port on this machine. A filter holds all of one
+// local port's, so any of its addresses passes with any of their ports. The system's
+// other traffic stays refused, and thinkpol's own to direct sites and resolvers with it
+// (RESIDUAL-RISKS.md RR116).
 //
 // After a crash the set stays as it was, as on macOS: the TUN's filters name
 // an adapter that is gone, by its LUID and its index, and the direct destinations stay reachable until

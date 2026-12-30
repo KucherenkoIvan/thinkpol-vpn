@@ -5,6 +5,7 @@ package firewall
 import (
 	"net/netip"
 	"slices"
+	"syscall"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/lists"
@@ -30,12 +31,16 @@ type wfpRule struct {
 
 	loopback bool
 	agent    bool // the running program's file
+	// system is Windows itself, and any packet that a program took out of the system
+	// and sent again: Windows no longer knows whose it was.
+	system bool
 	// dnsClient is Windows' own DNS client (the service Dnscache), whatever port
 	// it asks on.
 	dnsClient bool
 	tun       bool     // the flow is a TUN's; a forwarded packet leaves by it
 	icmp6     []uint16 // message types
-	udpPort   uint16   // this machine's
+	proto     uint8
+	localPort uint16
 	ports     []uint16 // the other end's
 	to        []netip.Prefix
 
@@ -113,6 +118,29 @@ func guardFilters(e routetable.Exempt) []wfpRule {
 	}))
 }
 
+// sentAgain passes thinkpol's own packets that another program took and sent again, by
+// where they go: a program's own to there is refused when the program sends it, before
+// anyone can take it. A filter for each local port, as there are names for few.
+func sentAgain(ways []LearnedWay) (out []wfpRule) {
+	for _, w := range ways {
+		r := wfpRule{name: "thinkpol's, sent again", layers: []wfpLayer{connect4}, system: true, proto: syscall.IPPROTO_UDP, localPort: w.From}
+		if w.TCP {
+			r.proto = syscall.IPPROTO_TCP
+		}
+		i := slices.IndexFunc(out, func(o wfpRule) bool { return o.proto == r.proto && o.localPort == r.localPort })
+		if i < 0 {
+			i, out = len(out), append(out, r)
+		}
+		if to := netip.PrefixFrom(w.To.Addr(), 32); !slices.Contains(out[i].to, to) {
+			out[i].to = append(out[i].to, to)
+		}
+		if !slices.Contains(out[i].ports, w.To.Port()) {
+			out[i].ports = append(out[i].ports, w.To.Port())
+		}
+	}
+	return out
+}
+
 // killSwitchFilters are the kill switch's, the first that matches deciding. Mark,
 // Upstreams and NoDNS have no filter: thinkpol passes as a program, and other
 // programs' DNS not at all.
@@ -124,11 +152,11 @@ func killSwitchFilters(r KillSwitchRules) []wfpRule {
 	allowed4, allowed6 := byFamily(allowed.Prefixes())
 	// Not the local network: a forwarded packet's port can't be told, so it may be a lookup.
 	forwarded4, forwarded6 := byFamily(allowed.Minus(lists.Local()).Prefixes())
-	return finish(r.TUN, slices.Concat(wfpShared, []wfpRule{
+	return finish(r.TUN, slices.Concat(wfpShared, sentAgain(r.Learned), []wfpRule{
 		{name: "allowed, IPv4", layers: ipv4Layers, to: allowed4},
 		{name: "allowed, IPv6", layers: ipv6Layers, to: allowed6},
-		{name: "DHCP", layers: ipv4Layers, udpPort: 68, ports: []uint16{67}},
-		{name: "DHCPv6", layers: ipv6Layers, udpPort: 546, ports: []uint16{547}, to: mustPrefixes("ff02::1:2/128", "fe80::/10")},
+		{name: "DHCP", layers: ipv4Layers, proto: syscall.IPPROTO_UDP, localPort: 68, ports: []uint16{67}},
+		{name: "DHCPv6", layers: ipv6Layers, proto: syscall.IPPROTO_UDP, localPort: 546, ports: []uint16{547}, to: mustPrefixes("ff02::1:2/128", "fe80::/10")},
 		{name: "IPv6 neighbours", layers: ipv6Layers, icmp6: neighbourDiscovery},
 		{name: "IPv6 multicast listeners", layers: ipv6Layers, icmp6: multicastListeners, to: mustPrefixes("ff00::/8", "fe80::/10")},
 		{name: "forwarded into the tunnel", layers: forwardLayers, tun: true},

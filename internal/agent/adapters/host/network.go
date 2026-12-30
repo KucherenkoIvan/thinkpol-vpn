@@ -186,8 +186,8 @@ func (n *Network) Changed() <-chan struct{} {
 	return n.routes.rt.Changed()
 }
 
-// Learn has ways reached by the physical network, and past the kill switch from its next
-// Hold on.
+// Learn has ways reached by the physical network, by a route each where links need one,
+// and past the kill switch from its next Hold on.
 func (n *Network) Learn(ctx context.Context, ways []learned.Way) {
 	defer n.o.Followed()
 	var pass []firewall.LearnedWay
@@ -200,7 +200,7 @@ func (n *Network) Learn(ctx context.Context, ways []learned.Way) {
 	n.learned = pass
 	routes := n.routes
 	n.mu.Unlock()
-	if routes == nil {
+	if routes == nil || !n.o.Device.LinksNeedRoutes {
 		return
 	}
 	if err := routes.SetLearned(ctx, addrs); err != nil {

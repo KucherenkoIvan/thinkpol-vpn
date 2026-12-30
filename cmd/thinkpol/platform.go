@@ -48,7 +48,7 @@ func platform() agent.Platform {
 		LockHost:      agent.HostLock,
 		ConnectRecord: agent.HostConnectRecord(),
 		Ways: engine.DeviceWays{Control: host.PhysicalControl, Physical: host.PhysicalNetwork, Attached: learned.Attached,
-			Awaited: host.LinksNeedRoutes},
+			Awaited: !host.LinksMarked},
 		Inspect: agent.Inspector{
 			Interface:  netcfg.InspectInterface,
 			Routes:     netcfg.Inspect,
