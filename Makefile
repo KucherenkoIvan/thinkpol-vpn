@@ -45,7 +45,9 @@ BUF_BREAKING_AGAINST ?= master
 # cgo is off unless a target turns it on (test-race).
 export CGO_ENABLED := 0
 
-.PHONY: help build build-windows test test-race plugin-test lint vulncheck nocgo proto-check fmt proto tools lab lab-test lab-perf lab-gotest lab-dpi lab-down lab-seccomp lab-seccomp-check
+release dist: export GOWORK := off
+
+.PHONY: help build build-windows release dist test test-race plugin-test lint vulncheck nocgo proto-check fmt proto tools lab lab-test lab-perf lab-gotest lab-dpi lab-down lab-seccomp lab-seccomp-check
 
 help: ## list targets
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-17s %s\n", $$1, $$2}'
@@ -71,11 +73,29 @@ build-windows: $(WINTUN_ZIP) ## build bin/thinkpol.exe, with wintun.dll inside, 
 	GOOS=windows GOARCH=amd64 go build -trimpath -tags wintun_embed -ldflags "-X main.version=$(VERSION)" -o bin/thinkpol.exe ./cmd/thinkpol
 	GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-X main.version=$(VERSION)" -o bin/thinkpol-probe.exe ./cmd/thinkpol-probe
 
+# VERSION=v0.5.0-try makes them without a tag. After the build the checkout is
+# looked at again: nothing may have changed meanwhile.
+RELEASE_VERSION = python3 -B release/files.py version $(if $(filter command,$(origin VERSION)),--try '$(VERSION)') .
+
+release: ## the files of a version for its release page, into dist/
+	@version=$$($(RELEASE_VERSION)) && $(MAKE) --no-print-directory VERSION=$$version dist && $(RELEASE_VERSION)
+
+dist:
+	mkdir -p dist
+	for arch in amd64 arm64; do \
+		out=bin/release/$$arch && mkdir -p $$out && export GOOS=linux GOARCH=$$arch && \
+		go build -trimpath -ldflags "-s -w -X main.version=$(VERSION)" -o $$out/thinkpol ./cmd/thinkpol && \
+		python3 -B release/files.py licences --text LICENSE --go . ./cmd/thinkpol linux/$$arch > $$out/licences.txt && \
+		python3 -B release/files.py pack dist/thinkpol-linux-$$arch.tar.gz $$out/thinkpol $$out/licences.txt || exit 1; \
+	done
+	python3 -B release/files.py check dist $(VERSION) .
+
 # test, test-race, lab-test and lab-gotest start with this, because lab/devicetest/safety refuses group-writable dirs: under a group-writable umask (0002) its tests' temp dirs are refused and they fail.
 TEST_UMASK := umask 022
 
 test: ## unit tests (lab tests skip outside the lab)
 	$(TEST_UMASK) && go test ./... && cd mobile && go test ./...
+	python3 -B release/files_test.py
 
 test-race: ## unit tests with the race detector (needs cgo)
 	$(TEST_UMASK) && CGO_ENABLED=1 go test -race ./... && cd mobile && CGO_ENABLED=1 go test -race ./...

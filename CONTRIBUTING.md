@@ -4,13 +4,13 @@ This is a personal project, kept up in spare time. Small fixes are welcome as th
 
 ## Build and test
 
-You need Git, `make` and [Go](https://go.dev/dl/) 1.21 or later. `make` downloads the Go version that `go.mod` names, and the linters.
+You need Git, `make`, Python 3 and [Go](https://go.dev/dl/) 1.21 or later. `make` downloads the Go version that `go.mod` names, and the linters.
 
 ```sh
 make build    # bin/thinkpol
 make test     # unit tests, without root
 make lint     # format, linters for every system, known vulnerabilities; needs the network
-make help     # everything else; build-windows also needs Python 3
+make help     # everything else
 ```
 
 Code that changes routes, firewalls or network interfaces is tested only inside the [lab](lab/README.md), which needs Docker. Never try it on your own computer's network. `make lab-gotest PKG=./lab RUN='^TestM0$'` runs one lab test, `make lab-test` all of them, in minutes.
