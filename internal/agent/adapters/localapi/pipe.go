@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/KucherenkoIvan/thinkpol-vpn/apisocket"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/winpipe"
 )
 
 // The parts of the Windows pipe that decide who gets in, apart from the calls so
@@ -25,7 +25,7 @@ func pipeSDDL(group string, members []string) string {
 		return sddl
 	}
 	for _, sid := range append([]string{group}, members...) {
-		sddl += fmt.Sprintf("(A;;%#x;;;%s)", apisocket.PipeClientRights, sid)
+		sddl += fmt.Sprintf("(A;;%#x;;;%s)", winpipe.ClientRights, sid)
 	}
 	return sddl
 }
@@ -44,6 +44,6 @@ func tokenCaller(user string, groups []tokenGroup) Caller {
 			c.Groups = append(c.Groups, g.sid)
 		}
 	}
-	c.Admin = slices.Contains(c.Groups, apisocket.Administrators)
+	c.Admin = slices.Contains(c.Groups, winpipe.Administrators)
 	return c
 }

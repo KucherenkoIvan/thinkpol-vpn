@@ -21,14 +21,16 @@ func checkName(name string, maxLen int, dashLast bool) bool {
 	return true
 }
 
-// Zones are where a space's overlay names resolve, each name in every one of them.
-// The first is the main one, to show and to search. `.internal` is reserved for
-// private use, so they never hide a real domain.
+// Zones returns the DNS zones that a space's nodes have their names in, by the space's name:
+// the node laptop of the space home is laptop.home.tpol.internal, and also
+// laptop.home.thinkpol.internal. The first zone is the one to show. The top-level domain
+// internal is reserved for private use, so no name on the internet is hidden.
 func Zones(space string) []string {
 	return []string{space + ".tpol.internal", space + ".thinkpol.internal"}
 }
 
-// CheckLabel checks a node's or a space's overlay name.
+// CheckLabel returns an error if name can't be a node's or a space's: 1 to 63 lowercase letters,
+// digits and dashes, beginning and ending with a letter or digit.
 func CheckLabel(name string) error {
 	if checkName(name, maxLabel, false) {
 		return nil

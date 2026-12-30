@@ -15,46 +15,51 @@ import (
 	netmapv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/netmap/v1"
 )
 
-// Defaults are what a node runs with where neither its member nor its config.json says
-// (docs/design/configuration.md "Defaults from the space"). Nil, or empty, is none.
+// Defaults are the settings that a node runs with where its user and its own configuration say
+// nothing. Nil, or empty, is no default. All but the last two are only for a node that somebody
+// uses ([Defaults.WithoutMember]).
 type Defaults struct {
-	// All but the last two are for a node with a member (WithoutMember).
-	KillSwitch, AllowLocalNetwork, ConnectOnBoot *bool
-	SuspendIdleLinks                             *bool
-	SplitTunnel                                  string // one of SplitTunnels
-	// Apps are the only ones of a phone that use the tunnel (IsApp).
-	Apps           []string
-	DNSUpstreams   []netip.AddrPort
+	KillSwitch        *bool // while the node isn't connected, nothing leaves the machine
+	AllowLocalNetwork *bool // the private networks it is on go direct, past the kill switch too
+	ConnectOnBoot     *bool
+	SuspendIdleLinks  *bool    // a link that carries nothing is closed until it is needed
+	SplitTunnel       string   // one of [SplitTunnels]
+	Apps              []string // the only apps of a phone that use the VPN ([IsApp])
+	DNSUpstreams      []netip.AddrPort
+	// RedialInterval is how often one endpoint is dialed at most
+	// (linksettings.RedialIntervalFits).
 	RedialInterval *time.Duration
 	Links          map[string]LinkTiming // by transport
 }
 
-// LinkTiming is what somebody set of a transport's timings; the transport's own hold for
-// the rest.
+// LinkTiming is the timings of a transport's links. A nil one is the transport's own.
+// linksettings.WakeupLimitFits and linksettings.IdleCheckFits say what they mean and may be.
 type LinkTiming struct {
 	WakeupLimit *time.Duration
 	IdleCheck   *IdleCheck
 }
 
-// IdleCheck is the range that the wait before a check of a quiet link is drawn from.
+// IdleCheck is the range from which the wait before a check of a quiet link is drawn.
 type IdleCheck struct{ Min, Max time.Duration }
 
-// The split tunnels a member can pick.
+// The split tunnels: which internet traffic goes through the space.
 const (
-	SplitTunnelSpace          = "space"
-	SplitTunnelOff            = "off"
-	SplitTunnelDomesticDirect = "domestic-direct"
+	SplitTunnelSpace          = "space"           // what the section's rules say
+	SplitTunnelOff            = "off"             // all of it
+	SplitTunnelDomesticDirect = "domestic-direct" // all but that to [RulePresets].Domestic
 )
 
+// SplitTunnels are all of them.
 var SplitTunnels = []string{SplitTunnelSpace, SplitTunnelOff, SplitTunnelDomesticDirect}
 
 var app = regexp.MustCompile(`^[A-Za-z]\w*(\.[A-Za-z]\w*)+$`)
 
-// IsApp is whether name can be an Android app's package.
+// IsApp reports whether name can be the package name of an Android app, as "com.example.app".
 func IsApp(name string) bool { return len(name) <= 255 && app.MatchString(name) }
 
-// Usable is d without the values no node can use, and the keys that config.json has for
-// those. Build refuses them; a node takes the rest.
+// Usable returns d without the values that no node can use, and the names of those, as the
+// program's configuration file has them. [Build] refuses such values, but a node drops them and
+// goes on.
 func (d Defaults) Usable() (Defaults, []string) {
 	var bad []string
 	if d.SplitTunnel != "" && !slices.Contains(SplitTunnels, d.SplitTunnel) {
@@ -90,8 +95,8 @@ func (d Defaults) Usable() (Defaults, []string) {
 	return d, bad
 }
 
-// WithoutMember is d with only what a node that runs closed off can use, and the keys of
-// the rest that d has.
+// WithoutMember returns only those of d that are for a node nobody uses, such as a server, and
+// the names of the others that d has.
 func (d Defaults) WithoutMember() (Defaults, []string) {
 	var left []string
 	for _, o := range []struct {

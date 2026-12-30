@@ -4,12 +4,24 @@
 // - protoc             (unknown)
 // source: thinkpol/plugin/v1/plugin.proto
 
-// What a transport plugin and thinkpol say to each other. A plugin is a program
-// that carries packets between two machines, in any language with gRPC:
-// docs/writing-a-transport.md takes you from nothing to a running link.
+// What a transport plugin and thinkpol say to each other. thinkpol is a VPN, and a transport is
+// how the encrypted packets of a link between two of its machines get from one to the other. A
+// plugin is a transport of your own: a program in any language with gRPC.
 //
-// thinkpol starts the program, once for all links of its transport, and calls it.
-// The program is a gRPC server on a Unix socket; it never calls thinkpol.
+// thinkpol starts the program on both machines, once for all links of its transport, and calls
+// it. The program is the gRPC server, on a Unix socket, and never calls thinkpol. Its start is
+// go-plugin's handshake (github.com/hashicorp/go-plugin): thinkpol names a directory in the
+// environment variable PLUGIN_UNIX_SOCKET_DIR, and the program makes its socket there and writes
+// one line to standard output, 1|1|unix|/the/socket's/path|grpc. It ends when its standard input
+// ends. Fix gRPC's receive window at 64 KiB a call: left alone it grows to megabytes, and a slow
+// link's packets wait there, where thinkpol can't drop them.
+//
+// In Go the package transportplugin of the same module does all of that, and you implement
+// TransportServiceServer. Embed UnimplementedTransportServiceServer in it, so that it still builds
+// when a method is added.
+//
+// The VPN's configuration, which its admin signs, is its map. It has the addresses, the secrets
+// and your settings, and thinkpol passes them to you.
 
 package pluginv1
 
@@ -34,8 +46,10 @@ const (
 // TransportServiceClient is the client API for TransportService service.
 //
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
+//
+// TransportService is what a plugin serves. thinkpol makes several calls at a time.
 type TransportServiceClient interface {
-	// Describe is the first call, and comes again every few seconds: a plugin that
+	// Describe is the first call, and comes again every 10 seconds: a plugin that
 	// doesn't answer within 5 seconds is killed and started again.
 	Describe(ctx context.Context, in *DescribeRequest, opts ...grpc.CallOption) (*DescribeResponse, error)
 	// Listen waits for the links other machines dial. thinkpol calls it only on a
@@ -49,7 +63,7 @@ type TransportServiceClient interface {
 	// a space gives up after three of those in a row. Any other failure is tried again.
 	//
 	// A call can end though nothing is wrong. The machine that dialed may suspend a link once
-	// nobody has sent anything for a few minutes, on a phone at rest for some seconds: both
+	// nobody has sent anything for a few minutes, on a phone at rest for 16 seconds or more: both
 	// machines say so (LinkRequest's suspended) and end the call. The next packet opens a new
 	// link: a new call, with the same credential, at any time and many times a day. The user's
 	// first packets wait for it for as long as it may take, about 12 seconds and twice your
@@ -105,8 +119,10 @@ type TransportService_LinkClient = grpc.BidiStreamingClient[LinkRequest, LinkRes
 // TransportServiceServer is the server API for TransportService service.
 // All implementations must embed UnimplementedTransportServiceServer
 // for forward compatibility.
+//
+// TransportService is what a plugin serves. thinkpol makes several calls at a time.
 type TransportServiceServer interface {
-	// Describe is the first call, and comes again every few seconds: a plugin that
+	// Describe is the first call, and comes again every 10 seconds: a plugin that
 	// doesn't answer within 5 seconds is killed and started again.
 	Describe(context.Context, *DescribeRequest) (*DescribeResponse, error)
 	// Listen waits for the links other machines dial. thinkpol calls it only on a
@@ -120,7 +136,7 @@ type TransportServiceServer interface {
 	// a space gives up after three of those in a row. Any other failure is tried again.
 	//
 	// A call can end though nothing is wrong. The machine that dialed may suspend a link once
-	// nobody has sent anything for a few minutes, on a phone at rest for some seconds: both
+	// nobody has sent anything for a few minutes, on a phone at rest for 16 seconds or more: both
 	// machines say so (LinkRequest's suspended) and end the call. The next packet opens a new
 	// link: a new call, with the same credential, at any time and many times a day. The user's
 	// first packets wait for it for as long as it may take, about 12 seconds and twice your

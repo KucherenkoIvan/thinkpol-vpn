@@ -9,8 +9,8 @@ import (
 	"github.com/Microsoft/go-winio"
 	"golang.org/x/sys/windows"
 
-	"github.com/KucherenkoIvan/thinkpol-vpn/apisocket"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/winhost"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/winpipe"
 )
 
 const pipeBuffer = 64 << 10
@@ -37,7 +37,7 @@ func Listen(path string, p Policy) (net.Listener, error) {
 // read: from then on a client that asked for dynamic tracking is whoever wrote the
 // bytes last read, and until then it is no one.
 func callerOf(conn net.Conn) (Caller, error) {
-	h, err := apisocket.PipeHandle(conn)
+	h, err := winpipe.Handle(conn)
 	if err != nil {
 		return Caller{}, err
 	}

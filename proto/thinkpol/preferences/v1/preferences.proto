@@ -1,23 +1,27 @@
 syntax = "proto3";
 
+// The file in which a thinkpol VPN's service keeps what the user of the machine has chosen, such
+// as the kill switch or the exit. Only the service reads and writes it, and its place and its
+// fields may change: a program that wants to show or change a choice asks the service, over the
+// API of the package thinkpol.localapi.v1.
 package thinkpol.preferences.v1;
 
-// Preferences is preferences.pb: the member's choices, each unset
-// until the member makes it (docs/design/configuration.md "preferences.pb").
+// Preferences is the whole file. A choice is unset until the user makes it.
 message Preferences {
   optional bool connect_on_boot = 1;
-  // A value this binary doesn't know is read as SPLIT_TUNNEL_OFF.
+  // Which internet traffic goes through the VPN. An unknown value is read as
+  // SPLIT_TUNNEL_OFF.
   optional SplitTunnel split_tunnel = 2;
   optional bool kill_switch = 3;
   optional bool allow_local_network = 4;
   optional RouteScope mode = 5;
-  // A chain's name.
+  // The way out to the internet, by its name in the VPN.
   optional string exit = 6;
   reserved 7;
-  // In order, ahead of the split tunnel's rules. Present, they stand in for
-  // config.json's.
+  // In order, ahead of the split tunnel's rules. Present, they stand in for those of the
+  // machine's configuration file.
   AddressRules address_rules = 8;
-  // By the entry node's id in hex; none for automatic.
+  // How to connect to a node, by its id in hex; none for automatic.
   map<string, TransportChoice> transport_choices = 9;
   // A phone's.
   Apps apps = 10;
@@ -29,45 +33,54 @@ message Apps {
   repeated string names = 1;
 }
 
+// TransportChoice is how to connect to one node.
 message TransportChoice {
+  // Not at all.
   bool off = 1;
   // The only transports tried, in this order.
   repeated string order = 2;
 }
 
-// The mode. Its type keeps its old name: with another, buf breaking wants another field
-// number, and the member's stored mode would be lost.
+// RouteScope is the mode: what the machine sends into the VPN.
 enum RouteScope {
   ROUTE_SCOPE_UNSPECIFIED = 0;
+  // Internet traffic too.
   ROUTE_SCOPE_TUNNEL = 1;
+  // Only what goes to the VPN's own machines.
   ROUTE_SCOPE_LAN = 2;
 }
 
+// AddressRules are the user's own rules, the first that matches first.
 message AddressRules {
   repeated AddressRule rules = 1;
 }
 
+// AddressRule is where traffic to a prefix or a site goes.
 message AddressRule {
-  // Canonical text form.
+  // In the canonical text form, such as 192.0.2.0/24.
   string prefix = 1;
   AddressAction action = 2;
   // Instead of a prefix: a domain suffix, in ASCII.
   string name = 3;
 }
 
+// AddressAction is what an AddressRule does.
 enum AddressAction {
   ADDRESS_ACTION_UNSPECIFIED = 0;
+  // Around the VPN.
   ADDRESS_ACTION_DIRECT = 1;
+  // Through the VPN.
   ADDRESS_ACTION_TUNNEL = 2;
   ADDRESS_ACTION_BLOCK = 3;
 }
 
+// SplitTunnel is which internet traffic goes through the VPN.
 enum SplitTunnel {
   SPLIT_TUNNEL_UNSPECIFIED = 0;
-  // What the space's rules say.
+  // What the rules of the VPN's admin say.
   SPLIT_TUNNEL_SPACE = 1;
   // Everything but the local ranges into the tunnel.
   SPLIT_TUNNEL_OFF = 2;
-  // As off, but the space's domestic list goes direct too.
+  // As off, but the addresses that the admin lists as domestic go around it too.
   SPLIT_TUNNEL_DOMESTIC_DIRECT = 3;
 }

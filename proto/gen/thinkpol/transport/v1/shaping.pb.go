@@ -21,17 +21,12 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// Shaping is how one end of a link shapes what it sends: the size and
-// rhythm a censor sees (PRD C6). The map carries it per link and per end,
-// next to the transport's own settings: on an endpoint for the dialing end,
-// on an inbound link for the listening end. Receivers undo any shaping from
-// the wire format alone, so the two ends never negotiate and need not
-// agree.
+// Shaping is how one end of a link changes the sizes and the timing of what it sends. Each end
+// has its own, and the two need not agree: the receiver undoes any shaping without being told of
+// it. Empty means none.
 //
-// A node refuses a link whose shaping it can't honour, never shapes less
-// than asked: an unknown field or enum value here, or a setting its
-// transport doesn't implement, rejects the link. New settings are new
-// fields; empty bytes or an empty message mean no shaping.
+// An end that can't do what is asked refuses the link and never shapes less. That goes for an
+// unknown field here, and for a setting that its transport doesn't have.
 type Shaping struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Padding grows each unit the transport puts on the wire (a datagram, a

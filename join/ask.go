@@ -16,21 +16,23 @@ import (
 
 // Both are lengths WireGuard's data messages have: 32 bytes over a multiple of 16.
 const (
-	AskSize    = 32 + SealedSize
-	AnswerSize = 256
+	askSize    = 32 + SealedSize
+	answerSize = 256
 )
 
 var (
 	errAsk    = errors.New("join: malformed ask")
 	errAnswer = errors.New("join: malformed answer")
-	// ErrWithdrawn is the cause that ends the asking of a machine whose member stopped joining.
+	// ErrWithdrawn is for the machine's program: the cause to cancel its asking with when its
+	// user stops joining. No function here returns it.
 	ErrWithdrawn = errors.New("join: withdrawn")
 )
 
-// Tag tells one machine from another at a place, without telling the server its
-// key: the server has the key only once the map does.
+// Tag tells the server one machine from another, without telling it the machine's key. The
+// server learns that only from the map.
 type Tag [32]byte
 
+// MachineTag is the tag of the machine with the WireGuard public key k, always the same one.
 func MachineTag(k netmap.WireGuardKey) Tag {
 	return sha256.Sum256(append([]byte("thinkpol-vpn join machine v1"), k[:]...))
 }
@@ -38,37 +40,45 @@ func MachineTag(k netmap.WireGuardKey) Tag {
 // Ask is what a machine sends the server.
 type Ask struct {
 	Machine Tag
-	Sealed  [SealedSize]byte
+	Sealed  [SealedSize]byte // what [Request.Seal] returned; all zeros in a withdrawal
 }
 
+// Encode returns the ask's 544 bytes.
 func (a Ask) Encode() []byte { return append(a.Machine[:], a.Sealed[:]...) }
 
-// Withdrawal is the ask of a machine whose join request is withdrawn. The place stays its own:
-// it alone may ask there again.
+// Withdrawal is the ask that takes a machine's join request back, until it is approved. The
+// place stays that machine's: it alone may ask there again.
 func Withdrawal(machine Tag) Ask { return Ask{Machine: machine} }
 
+// Withdraws reports whether the ask is a [Withdrawal].
 func (a Ask) Withdraws() bool { return a.Sealed == [SealedSize]byte{} }
 
+// DecodeAsk is the server's end of [Ask.Encode]. It checks the size alone: only the admin app
+// can tell what is in the sealed request.
 func DecodeAsk(b []byte) (Ask, error) {
-	if len(b) != AskSize {
+	if len(b) != askSize {
 		return Ask{}, fmt.Errorf("%w: %d bytes", errAsk, len(b))
 	}
 	return Ask{Machine: Tag(b[:32]), Sealed: [SealedSize]byte(b[32:])}, nil
 }
 
+// Outcome is what the server says to an ask. Zero is none.
 type Outcome uint8
 
 const (
-	// Kept: the join request waits for the admin.
+	// Kept: the join request waits for the admin. Ask again later.
 	Kept Outcome = iota + 1
 	// Used: another machine asked first, or has the place.
 	Used
+	// Approved: the machine is in the map, and the answer has an [Approval].
 	Approved
+	// Declined: the admin said no.
 	Declined
 	// Ended: the link's end date has passed.
 	Ended
 )
 
+// String is the outcome's name in lowercase, such as "kept".
 func (o Outcome) String() string {
 	switch o {
 	case Kept:
@@ -85,33 +95,36 @@ func (o Outcome) String() string {
 	return fmt.Sprintf("Outcome(%d)", uint8(o))
 }
 
+// Answer is what the server answers an [Ask] with.
 type Answer struct {
 	Outcome Outcome
-	// Approval is set with Approved only.
+	// Approval is set with Approved, and nil with every other outcome.
 	Approval *Approval
 }
 
 // Approval is what the machine needs to open the tunnel to the server and fetch
 // its first map there.
 type Approval struct {
-	Node netmap.NodeID
-	// IPv4 and IPv6 are the machine's addresses, with their networks' lengths.
+	Node netmap.NodeID // the machine's id in the space
+	// IPv4 and IPv6 are the machine's addresses in the space, each with the length of the
+	// space's network, such as 100.64.0.7/24.
 	IPv4, IPv6 netip.Prefix
 	Server     netmap.NodeID
 	ServerKey  netmap.WireGuardKey
-	// ServerAddresses are the server's overlay addresses.
+	// ServerAddresses are the server's addresses in the space, at least one.
 	ServerAddresses []netip.Addr
-	// SealedCredential is what SealCredential made of the secret that connects the
-	// machine from now on, over the link's transport.
+	// SealedCredential is the secret that the machine connects to the server with from now
+	// on, in place of the link's, as [SealCredential] sealed it.
 	SealedCredential []byte
 }
 
-// SealCredential keeps the machine's own secret from whoever else has the link, which
-// is all it takes to read what passes at the place.
+// SealCredential seals the machine's own secret to its WireGuard key, in an anonymous NaCl box.
+// Whoever else has the join link can read an answer, and must not learn the secret from it.
 func SealCredential(machine netmap.WireGuardKey, credential []byte) ([]byte, error) {
 	return box.SealAnonymous(nil, credential, (*[32]byte)(&machine), rand.Reader)
 }
 
+// Credential opens SealedCredential with the private half of the key it was sealed to.
 func (a Approval) Credential(machine netmap.WireGuardPrivateKey) ([]byte, error) {
 	public := machine.Public()
 	c, ok := box.OpenAnonymous(nil, a.SealedCredential, (*[32]byte)(&public), (*[32]byte)(&machine))
@@ -121,7 +134,9 @@ func (a Approval) Credential(machine netmap.WireGuardPrivateKey) ([]byte, error)
 	return c, nil
 }
 
-// Encode returns AnswerSize bytes.
+// Encode returns the answer's 256 bytes, or an error if the approval is too long for them. It
+// doesn't check that the answer makes sense: [DecodeAnswer] refuses one with an unknown outcome,
+// or with an approval where the outcome isn't [Approved].
 func (a Answer) Encode() ([]byte, error) {
 	pb := &joinv1.Answer{Outcome: joinv1.Outcome(a.Outcome)}
 	if p := a.Approval; p != nil {
@@ -144,16 +159,18 @@ func (a Answer) Encode() ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if len(b) >= AnswerSize {
+	if len(b) >= answerSize {
 		return nil, fmt.Errorf("%w: %d bytes", errAnswer, len(b))
 	}
-	return pad(b, AnswerSize), nil
+	return pad(b, answerSize), nil
 }
 
-// DecodeAnswer refuses an outcome it doesn't know.
+// DecodeAnswer is the machine's end of [Answer.Encode]. It takes only an outcome it knows, and
+// an approval only with every part, with addresses inside a space's range and the server's
+// addresses in the same networks as the machine's.
 func DecodeAnswer(b []byte) (Answer, error) {
 	var pb joinv1.Answer
-	if len(b) != AnswerSize {
+	if len(b) != answerSize {
 		return Answer{}, fmt.Errorf("%w: %d bytes", errAnswer, len(b))
 	}
 	if b, ok := unpad(b); !ok || proto.Unmarshal(b, &pb) != nil {

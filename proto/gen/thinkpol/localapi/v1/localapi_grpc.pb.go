@@ -4,23 +4,46 @@
 // - protoc             (unknown)
 // source: thinkpol/localapi/v1/localapi.proto
 
-// The local service API: how the CLI and the tray app control the node
-// agent on the same machine, over a Unix socket in a directory of its own
-// (docs/design/desktop-client.md "Desktop client"). Nothing in it is a public address, a private key
-// or a secret (PRD S1, S4): nodes and spaces are opaque ids (hex),
-// addresses are the overlay's, and what failed is named from fixed
-// vocabularies. The exceptions: Diagnose's host parts, root's only, and
-// what a caller hands in or passes on to the admin app, sealed or not:
-// Join's link, HandInMap's and HandInFirstMap's map, a WaitingJoinRequest, the member's own
-// AddressRules.
+// The local API of thinkpol, a VPN: how the command and the desktop app on a computer see and
+// control the thinkpol service that runs there. It is gRPC over a Unix socket, or on Windows a
+// named pipe, and reaches no other computer. In Go the package apisocket of the same module knows
+// where it is and connects.
 //
-// Who may call what is the service's: the socket's directory admits root
-// and the `thinkpol` group; every call checks the caller's credentials
-// again, and gives the group TailLogs and Diagnose without what is root's.
+// # Words
 //
-// A call that is refused fails with the refusal's code as the status's message;
-// the status's details have a google.rpc.ErrorInfo with the code as its reason
-// and what the refusal says besides as its metadata.
+// A space is one private network with its own admin, and a node a machine in it. A machine can be
+// in several spaces and runs one of them, the active one. The map is the space's configuration,
+// which its admin signs, and publishes with the admin app. A member is the person who uses the
+// machine. A device is a node that a member uses. A server is one that only works for others, and
+// it runs closed off: apart from the rest of its machine, in a container or with a worker process
+// for each space. Calls that are for a device fail on such a node with the code "closed_off".
+//
+// Nodes are linked. An entry node is one that this node has a link to itself, and an exit is a way
+// out to the internet, by its name. The overlay is the space's own network inside the VPN: its
+// addresses, and the interface (TUN) that carries them. The data plane is the part of the service
+// that carries packets, and an Apply is its taking over of a new map. The preferences are a file
+// of the service's with what the member chose, config.json is the file with what the machine's
+// owner set, and diag is the command that prints what Diagnose returns.
+//
+// # Who may call
+//
+// The service decides, for every call, by the user that the system says is calling. Root (on
+// Windows an administrator) may call everything. By default the members of the group thinkpol may
+// too, but get TailLogs and Diagnose without the parts that are root's. Others can't connect.
+//
+// # What it tells
+//
+// Nodes and spaces are ids in hex, addresses are the overlay's, and what failed is a code from a
+// fixed list. No public address, private key or secret is in an answer, with these exceptions: the
+// host parts of Diagnose, which are root's, and what a caller has handed in or passes on to the
+// admin app.
+//
+// # Refusals
+//
+// A call that is refused fails with a gRPC status whose message is the refusal's code, such as
+// "unknown_space". The status's details have a google.rpc.ErrorInfo with the code as its reason,
+// and what else the refusal says as its metadata. The comments of the calls name the codes. New
+// codes may come: show one that you don't know as it is.
 
 package localapiv1
 
@@ -68,6 +91,8 @@ const (
 // LocalServiceClient is the client API for LocalService service.
 //
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
+//
+// LocalService is the API. The answers of most calls have the status after them.
 type LocalServiceClient interface {
 	// GetStatus reports the node's state.
 	GetStatus(ctx context.Context, in *GetStatusRequest, opts ...grpc.CallOption) (*GetStatusResponse, error)
@@ -217,8 +242,7 @@ type LocalServiceClient interface {
 	// admin app, on a device. FAILED_PRECONDITION "closed_off" on a node that runs closed off,
 	// INVALID_ARGUMENT "unknown_node" for an id the node's map doesn't have.
 	WatchServers(ctx context.Context, in *WatchServersRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[WatchServersResponse], error)
-	// Join asks to join a space by a link (docs/design/control-plane.md "A
-	// device joins by a link") and returns at once. The service goes on with
+	// Join asks to join a space by a link, the text that its admin sent, and returns at once. The service goes on with
 	// it until it is over or StopJoin, whoever watches. The same link again
 	// changes nothing, its name and switches included; another one replaces it.
 	//
@@ -243,8 +267,8 @@ type LocalServiceClient interface {
 	// The machine stays in no space. FAILED_PRECONDITION "already_in_space" once it is in one,
 	// "closed_off".
 	StopJoin(ctx context.Context, in *StopJoinRequest, opts ...grpc.CallOption) (*StopJoinResponse, error)
-	// MakeKeys makes the keys of the computer that a space begins on
-	// (docs/design/control-plane.md "A new space") and returns the public ones; asked
+	// MakeKeys makes the keys of the computer that a new space begins on, the one with the admin
+	// app, and returns the public ones; asked
 	// again, the same ones. The private ones stay with the service. In no space it ends a
 	// joining by a link. It works in a space too, which goes on until HandInFirstMap.
 	// FAILED_PRECONDITION "closed_off", and "files_elsewhere" in a space, as ActivateSpace.
@@ -566,6 +590,8 @@ func (c *localServiceClient) HandInFirstMap(ctx context.Context, in *HandInFirst
 // LocalServiceServer is the server API for LocalService service.
 // All implementations must embed UnimplementedLocalServiceServer
 // for forward compatibility.
+//
+// LocalService is the API. The answers of most calls have the status after them.
 type LocalServiceServer interface {
 	// GetStatus reports the node's state.
 	GetStatus(context.Context, *GetStatusRequest) (*GetStatusResponse, error)
@@ -715,8 +741,7 @@ type LocalServiceServer interface {
 	// admin app, on a device. FAILED_PRECONDITION "closed_off" on a node that runs closed off,
 	// INVALID_ARGUMENT "unknown_node" for an id the node's map doesn't have.
 	WatchServers(*WatchServersRequest, grpc.ServerStreamingServer[WatchServersResponse]) error
-	// Join asks to join a space by a link (docs/design/control-plane.md "A
-	// device joins by a link") and returns at once. The service goes on with
+	// Join asks to join a space by a link, the text that its admin sent, and returns at once. The service goes on with
 	// it until it is over or StopJoin, whoever watches. The same link again
 	// changes nothing, its name and switches included; another one replaces it.
 	//
@@ -741,8 +766,8 @@ type LocalServiceServer interface {
 	// The machine stays in no space. FAILED_PRECONDITION "already_in_space" once it is in one,
 	// "closed_off".
 	StopJoin(context.Context, *StopJoinRequest) (*StopJoinResponse, error)
-	// MakeKeys makes the keys of the computer that a space begins on
-	// (docs/design/control-plane.md "A new space") and returns the public ones; asked
+	// MakeKeys makes the keys of the computer that a new space begins on, the one with the admin
+	// app, and returns the public ones; asked
 	// again, the same ones. The private ones stay with the service. In no space it ends a
 	// joining by a link. It works in a space too, which goes on until HandInFirstMap.
 	// FAILED_PRECONDITION "closed_off", and "files_elsewhere" in a space, as ActivateSpace.

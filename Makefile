@@ -88,10 +88,12 @@ plugin-test: ## test a transport plugin's program: PROGRAM=/path/to/it (docs/wri
 	@test -x "$$THINKPOL_PLUGIN" || { echo "PROGRAM=/path/to/the/program is required" >&2; exit 2; }
 	$(TEST_UMASK) && go test -count=1 -run '^TestConformance$$' ./internal/dataplane/transport/program $(if $(V),-v)
 
-lint: $(TOOLS_STAMP) ## gofmt, archcheck, then go vet + golangci-lint per OS (lab tests included), the Android build, the no-cgo check and vulncheck
+lint: $(TOOLS_STAMP) ## gofmt, the exported packages' pages, archcheck, then go vet + golangci-lint per OS (lab tests included), the Android build, the no-cgo check and vulncheck
 	@goroot=$$(go env GOROOT) || exit 1; \
 	out=$$("$$goroot/bin/gofmt" -l . 2>&1) || { echo "$$out"; exit 1; }; \
 	if [ -n "$$out" ]; then echo "gofmt needed:"; echo "$$out"; exit 1; fi
+	@echo "the exported packages' pages lead nowhere a reader can't go"
+	@go test ./internal/docpages
 	@echo "archcheck: go-kernel's architecture docs"
 	@$(TOOLS)/archcheck
 	@for os in $(LINT_GOOS); do \
@@ -137,11 +139,16 @@ nocgo: ## fail if the data plane, the map or the lists depend on cgo
 fmt: ## format everything
 	"$$(go env GOROOT)/bin/gofmt" -w .
 
+# protoc-gen-go leaves a blank line between a schema's comment and the package
+# clause, so the Go package would have no documentation. One file of a package
+# is enough: not the _grpc one, which has the same comment.
+PROTO_DOCS = find $(1) -name '*.pb.go' ! -name '*_grpc.pb.go' -exec perl -0pi -e 's|(\n// source: \S+\n\n(?://[^\n]*\n)+)\n(package )|$$1$$2|' {} +
+
 proto-check: $(TOOLS_STAMP) ## buf lint, proto/gen up to date, no wire-breaking change against $(BUF_BREAKING_AGAINST)
 	@if [ -z "$$(find proto -name '*.proto' -not -path 'proto/gen/*')" ]; then echo "proto: no .proto files yet"; exit 0; fi; \
 	(cd proto && $(TOOLS)/buf lint) || exit 1; \
 	tmp=$$(mktemp -d) || exit 1; trap 'rm -rf "$$tmp"' EXIT; \
-	(cd proto && PATH="$(TOOLS):$$PATH" $(TOOLS)/buf generate -o "$$tmp") || exit 1; \
+	(cd proto && PATH="$(TOOLS):$$PATH" $(TOOLS)/buf generate -o "$$tmp") && $(call PROTO_DOCS,"$$tmp") || exit 1; \
 	if ! diff -r "$$tmp/gen" proto/gen >/dev/null; then echo "proto/gen is stale, run make proto:"; diff -r "$$tmp/gen" proto/gen | head -20; exit 1; fi; \
 	if git ls-tree -r --name-only "$(BUF_BREAKING_AGAINST)" -- proto 2>/dev/null | grep -v '^proto/gen/' | grep -q '\.proto$$'; then \
 		echo "buf breaking against $(BUF_BREAKING_AGAINST)"; \
@@ -150,7 +157,7 @@ proto-check: $(TOOLS_STAMP) ## buf lint, proto/gen up to date, no wire-breaking 
 
 proto: $(TOOLS_STAMP) ## lint the protobuf schemas and regenerate proto/gen
 	@if [ -z "$$(find proto -name '*.proto' -not -path 'proto/gen/*')" ]; then echo "proto: no .proto files yet"; exit 0; fi; \
-	cd proto && $(TOOLS)/buf lint && PATH="$(TOOLS):$$PATH" $(TOOLS)/buf generate
+	(cd proto && $(TOOLS)/buf lint && PATH="$(TOOLS):$$PATH" $(TOOLS)/buf generate) && $(call PROTO_DOCS,proto/gen)
 
 tools: $(TOOLS_STAMP) ## install the pinned dev tools into bin/tools
 

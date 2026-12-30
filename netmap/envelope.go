@@ -18,13 +18,21 @@ import (
 	netmapv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/netmap/v1"
 )
 
+// Every format keeps the format number and the header, with its layout, where
+// format 1 had them (fields 1 and 2 of the body), so any node can tell which
+// space and version a newer envelope is of. Fields that older nodes may ignore
+// are added without a bump. Those they must not ignore are rolled out per
+// section ([SectionReader]). Format 2 has the five switches in place of a
+// node's kind. Nothing reads format 1: a node moved across by a cutover, its
+// binary and its map replaced together.
+
 const (
+	// Format is the number of the one format that this package reads and writes.
 	Format = 2
-	// MaxEnvelopeSize keeps a gossiped envelope from making a node allocate
-	// without limit.
+	// MaxEnvelopeSize is the length in bytes of the longest map.
 	MaxEnvelopeSize = 16 << 20
-	// MaxVersion leaves room for any real space and stays exact in a float64
-	// (JSON, JavaScript).
+	// MaxVersion is the highest version that [Build] gives a map. It is exact in a float64,
+	// for JSON and JavaScript.
 	MaxVersion = 1 << 53
 
 	// signatureContext is an Ed25519ctx context. The recovery key signs with
@@ -33,34 +41,41 @@ const (
 )
 
 var (
-	ErrMalformed    = errors.New("netmap: malformed map")
+	// ErrMalformed: the bytes are no map, or one that breaks the format's rules.
+	ErrMalformed = errors.New("netmap: malformed map")
+	// ErrBadSignature: the key that is trusted didn't sign it.
 	ErrBadSignature = errors.New("netmap: bad signature")
-	// ErrUnsupportedFormat: the envelope is of another format than this node's, or
-	// its section needs a newer reader.
+	// ErrUnsupportedFormat: the map is of another format than [Format], or the section needs
+	// a newer reader than [SectionReader]. A newer version of the program may read it.
 	ErrUnsupportedFormat = errors.New("netmap: unsupported map format")
-	ErrNotRecipient      = errors.New("netmap: no section for this node key")
-	ErrOtherSpace        = errors.New("netmap: map of another space")
-	// ErrKeysChanged: another recovery key, or another signing key in one key epoch.
-	ErrKeysChanged     = errors.New("netmap: space keys changed")
-	ErrNotNewer        = errors.New("netmap: map version not newer")
+	// ErrNotRecipient: the map has no section for the key. The node isn't in the space, or
+	// no more.
+	ErrNotRecipient = errors.New("netmap: no section for this node key")
+	// ErrOtherSpace: the map is of another space than the one trusted or running.
+	ErrOtherSpace = errors.New("netmap: map of another space")
+	// ErrKeysChanged: another recovery key, or another signing key in the same key epoch.
+	ErrKeysChanged = errors.New("netmap: space keys changed")
+	// ErrNotNewer: the map is as old as the running one, or older.
+	ErrNotNewer = errors.New("netmap: map version not newer")
+	// ErrInvalidContents: [Build] or [SignRecovery] was given what no map may have.
 	ErrInvalidContents = errors.New("netmap: invalid map contents")
-	// ErrUnverified: a *Map that didn't come from Verify or Next.
+	// ErrUnverified: a *Map that didn't come from [Verify] or [Map.Next].
 	ErrUnverified = errors.New("netmap: map not verified")
 
 	errSectionsExceedEnvelope = errors.New("the sections alone exceed the envelope size limit")
 )
 
-// Trust is what a node trusts for a space: it starts from an invite and then
-// follows the space's maps ([Map.Trust]).
+// Trust is what [Verify] checks a map against. A node gets its first one with its keys or its
+// invitation; [Map.Trust] is the one after a map.
 type Trust struct {
-	// SpaceID may be zero: any space is accepted.
-	SpaceID    SpaceID
-	SigningKey ed25519.PublicKey
-	// RecoveryKey may be empty: any is accepted.
-	RecoveryKey ed25519.PublicKey
+	SpaceID SpaceID // zero: any space
+	// SigningKey must be set. With a RecoveryKey it may be an old one: the map brings the
+	// record that names its own.
+	SigningKey  ed25519.PublicKey
+	RecoveryKey ed25519.PublicKey // empty: any, and only SigningKey may have signed
 }
 
-// Header is the public part of a map, readable by anyone holding the envelope.
+// Header is the part of a map that anybody can read who has its bytes.
 type Header struct {
 	SpaceID SpaceID
 	// KeyEpoch is 0 for the space's first signing key and grows with every
@@ -69,26 +84,27 @@ type Header struct {
 	Version     uint64
 	SigningKey  ed25519.PublicKey
 	RecoveryKey ed25519.PublicKey
-	// Blobs are every blob the space uses, unnamed: the set relays cache.
+	// Blobs are all the lists, of addresses or of sites, that the space uses, without their names.
 	Blobs []BlobRef
 }
 
-// Order is (KeyEpoch, Version) in one number, which nodes tell each other: a newer
-// map has a higher one. Epochs and versions past 32 bits, which no admin app makes,
-// all count as the highest.
+// Order is the key epoch and the version in one number, higher for a newer map. Either counts
+// as the highest from 2^32-1 on, so give maps lower ones.
 func (h Header) Order() uint64 {
 	return min(h.KeyEpoch, math.MaxUint32)<<32 | min(h.Version, math.MaxUint32)
 }
 
+// BlobKind is what a list has in it.
 type BlobKind uint8
 
 const (
-	BlobGeoIP BlobKind = iota + 1
-	BlobGeoSite
+	BlobGeoIP   BlobKind = iota + 1 // IP addresses, in the encoding of package lists
+	BlobGeoSite                     // sites' names, which this version can't read: a rule on them matches nothing
 )
 
 func (k BlobKind) known() bool { return k == BlobGeoIP || k == BlobGeoSite }
 
+// String is the kind as it stands in rules: "geoip" or "geosite".
 func (k BlobKind) String() string {
 	switch k {
 	case BlobGeoIP:
@@ -100,18 +116,22 @@ func (k BlobKind) String() string {
 }
 
 const (
-	// MaxBlobSize is well above real lists: a few hundred KB.
+	// MaxBlobSize is the length in bytes of the longest list a node takes. Real ones have a
+	// few hundred KB.
 	MaxBlobSize = 16 << 20
-	// ServerMaxHeldSize bounds all the header's blobs together, which a server
-	// holds in memory. A map builder keeps the header within it.
+	// ServerMaxHeldSize is the most that all of a header's lists together may have, as a node
+	// that serves others holds them in memory. Build doesn't check it: the caller does.
 	ServerMaxHeldSize = 16 << 20
 )
 
+// BlobRef names a list by its content. The list itself, a blob, isn't in the map: a node gets it
+// from another one.
 type BlobRef struct {
 	Kind   BlobKind
-	SHA256 [32]byte
-	Size   uint64
-	// Name is how rules refer to the blob; set in sections only.
+	SHA256 [32]byte // of the blob
+	Size   uint64   // of the blob, in bytes
+	// Name is what rules call the list, such as "nl". It is set in sections and empty in the
+	// header.
 	Name string
 }
 
@@ -122,7 +142,7 @@ func (h Header) clone() Header {
 	return h
 }
 
-// Map is a verified envelope: only [Verify] and [Map.Next] make a usable one.
+// Map is a map whose signature was checked. Only [Verify] and [Map.Next] make a usable one.
 type Map struct {
 	verified bool
 	raw      []byte
@@ -137,6 +157,7 @@ func (m *Map) usable() error {
 	return nil
 }
 
+// Header returns a copy of the map's public part.
 func (m *Map) Header() Header {
 	if m.usable() != nil {
 		return Header{}
@@ -144,6 +165,7 @@ func (m *Map) Header() Header {
 	return m.header.clone()
 }
 
+// Trust returns what to check later maps of the space against: this map's keys.
 func (m *Map) Trust() Trust {
 	if m.usable() != nil {
 		return Trust{}
@@ -152,8 +174,7 @@ func (m *Map) Trust() Trust {
 	return Trust{SpaceID: h.SpaceID, SigningKey: h.SigningKey, RecoveryKey: h.RecoveryKey}
 }
 
-// Bytes returns the exact envelope bytes. Never re-encode a map: the signature
-// covers these bytes.
+// Bytes returns a copy of the bytes that [Verify] was given.
 func (m *Map) Bytes() []byte {
 	if m.usable() != nil {
 		return nil
@@ -161,8 +182,8 @@ func (m *Map) Bytes() []byte {
 	return bytes.Clone(m.raw)
 }
 
-// SectionCount includes dummies: a power of two that tells only which bucket the
-// number of nodes falls in.
+// SectionCount returns how many sections the map has, dummies included. It is an upper bound
+// of the number of nodes.
 func (m *Map) SectionCount() int {
 	if m.usable() != nil {
 		return 0
@@ -170,6 +191,8 @@ func (m *Map) SectionCount() int {
 	return len(m.sections)
 }
 
+// Next verifies the bytes of another map against m's [Trust] and returns it if [Accept] takes it
+// after m. A map from anybody can be tried: with an error, stay with m.
 func (m *Map) Next(envelope []byte) (*Map, error) {
 	if err := m.usable(); err != nil {
 		return nil, err
@@ -184,19 +207,23 @@ func (m *Map) Next(envelope []byte) (*Map, error) {
 	return candidate, nil
 }
 
+// Contents is what [Build] makes a map of.
 type Contents struct {
-	SpaceID     SpaceID
+	SpaceID SpaceID
+	// Version is higher than that of every map before, and not 0.
 	Version     uint64
 	RecoveryKey ed25519.PublicKey
-	// Recovery is what [SignRecovery] made for the signing key, nil for the
-	// space's first one. The key epoch is the record's.
-	Recovery   []byte
+	// Recovery is what [SignRecovery] made for the signing key, and nil for the space's first
+	// one. The map's key epoch is the record's, else 0.
+	Recovery []byte
+	// Blobs are all the lists that sections name, without their names.
 	Blobs      []BlobRef
 	Recipients []Recipient
 }
 
+// Recipient is one node in [Contents].
 type Recipient struct {
-	Key     NodePublicKey
+	Key     NodePublicKey // the node's map key
 	Section Section
 }
 
@@ -275,8 +302,9 @@ func placesOnce(recipients []Recipient) error {
 	return nil
 }
 
-// Build seals afresh on every call, so no section is shared between two
-// envelopes.
+// Build returns the bytes of a map, signed with signingKey. They are other ones each time, with
+// the same contents too. It refuses contents that a node couldn't use or that contradict each
+// other, such as a rule for a chain that isn't there, with [ErrInvalidContents].
 func Build(signingKey ed25519.PrivateKey, c Contents) ([]byte, error) {
 	header, err := contentsHeader(signingKey, c)
 	if err != nil {
@@ -441,11 +469,11 @@ func signBody(signingKey ed25519.PrivateKey, header *Header, sealed [][]byte, re
 	return env, nil
 }
 
-// Verify checks the signature over the exact body bytes before anything inside
-// is decoded. With a recovery key trusted, the signing key is the one its record
-// names, if the envelope carries one, and trust.SigningKey otherwise. Without one
-// the trusted key must have signed, as for a machine that joins by a link.
+// Verify checks the bytes of a map, which may come from anybody, against trust, and returns the
+// map. The signing key it asks for is trust's, or with a recovery key in trust the one that the
+// map's recovery record names. It doesn't compare the map with one before it: [Map.Next] does.
 func Verify(envelope []byte, trust Trust) (*Map, error) {
+	// The signature over the exact body bytes is checked before anything inside is decoded.
 	if len(trust.SigningKey) != ed25519.PublicKeySize {
 		return nil, fmt.Errorf("netmap: trusted signing key of %d bytes", len(trust.SigningKey))
 	}
@@ -516,8 +544,8 @@ func Verify(envelope []byte, trust Trust) (*Map, error) {
 	return &Map{verified: true, raw: envelope, header: header, sections: sections}, nil
 }
 
-// SpaceOf is the space that an envelope says it is of, zero if it says none. Nobody has
-// verified it.
+// SpaceOf returns the space that the bytes say they are a map of, or zero. Nothing is verified:
+// use it only to choose the [Trust] to verify them with.
 func SpaceOf(envelope []byte) SpaceID {
 	var b netmapv1.Body
 	if body, _, _, err := parseEnvelope(envelope); err != nil || proto.Unmarshal(body, &b) != nil {
@@ -567,7 +595,8 @@ func consumeBytesField(b []byte, want protowire.Number) (value, rest []byte, err
 	return value, b[n:], nil
 }
 
-// Open runs only the reader checks; policy is Build's.
+// Open returns the section sealed to key's public half. It is [ErrNotRecipient] if there is none.
+// The section is well formed, but the rules that only [Build] applies aren't checked again.
 func (m *Map) Open(key NodePrivateKey) (Section, error) {
 	if err := m.usable(); err != nil {
 		return Section{}, err
@@ -625,8 +654,9 @@ func (m *Map) Open(key NodePrivateKey) (Section, error) {
 	return s, nil
 }
 
-// Accept takes maps from Verify, which is where the trusted signing key is
-// checked; [Map.Next] does both. A nil current accepts any candidate.
+// Accept returns nil if candidate may follow current: a map of the same space and recovery key,
+// with a higher key epoch, or in the same epoch with the same signing key and a higher version.
+// Both must come from [Verify], which has checked the signatures. Any map may follow a nil one.
 func Accept(current, candidate *Map) error {
 	if err := candidate.usable(); err != nil {
 		return err

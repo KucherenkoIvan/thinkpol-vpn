@@ -4,10 +4,11 @@
 // 	protoc        (unknown)
 // source: thinkpol/join/v1/join.proto
 
-// How a machine that is not in a space yet asks to join it
-// (docs/design/control-plane.md "A device joins by a link"). Only the join
-// package reads or writes it (depguard enforces this).
-
+// The messages by which a machine asks to join a space, a private network of the thinkpol VPN. Go
+// programs use the package join of the same module instead: it seals, pads and checks these
+// messages, and without that they are of no use. Here is only their form.
+//
+// Ids are 8 bytes for a machine in a space, its node id, and 16 for a space. Keys are 32 bytes.
 package joinv1
 
 import (
@@ -25,17 +26,18 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+// Outcome is what the server says.
 type Outcome int32
 
 const (
 	Outcome_OUTCOME_UNSPECIFIED Outcome = 0
 	// The join request waits for the admin.
 	Outcome_OUTCOME_KEPT Outcome = 1
-	// Another machine asked first, or has the place.
+	// Another machine has used the link.
 	Outcome_OUTCOME_USED     Outcome = 2
 	Outcome_OUTCOME_APPROVED Outcome = 3
 	Outcome_OUTCOME_DECLINED Outcome = 4
-	// The place's end date has passed.
+	// The link's end date has passed.
 	Outcome_OUTCOME_ENDED Outcome = 5
 )
 
@@ -86,16 +88,17 @@ func (Outcome) EnumDescriptor() ([]byte, []int) {
 	return file_thinkpol_join_v1_join_proto_rawDescGZIP(), []int{0}
 }
 
-// Link is what thinkpol://join/ carries, in base64url without padding. Every
-// field but shaping is required, the address or what stands in for it.
+// Link is an invitation for one machine: the text thinkpol://join/ and this message in base64url
+// without padding. Every field but settings and shaping is required, and either the address or
+// the last three.
 type Link struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The server's address and port, as netip.AddrPort marshals them. Empty over p2p:
-	// the two ends find each other by the last three fields.
+	// The server's address, 4 or 16 bytes, then its port, 2 bytes, the low one first. Empty with
+	// the transport p2p, where the two ends find each other by the last three fields.
 	Address []byte `protobuf:"bytes,1,opt,name=address,proto3" json:"address,omitempty"`
-	// How to dial it, as an Endpoint of the map has it.
+	// How to connect to it: "udp", "reality" or "p2p".
 	Transport string `protobuf:"bytes,2,opt,name=transport,proto3" json:"transport,omitempty"`
-	// The secret of this one place.
+	// The secret of this one link.
 	Credential []byte `protobuf:"bytes,3,opt,name=credential,proto3" json:"credential,omitempty"`
 	Settings   []byte `protobuf:"bytes,4,opt,name=settings,proto3" json:"settings,omitempty"`
 	Shaping    []byte `protobuf:"bytes,5,opt,name=shaping,proto3" json:"shaping,omitempty"`
@@ -106,10 +109,10 @@ type Link struct {
 	AdminPublicKey []byte `protobuf:"bytes,8,opt,name=admin_public_key,json=adminPublicKey,proto3" json:"admin_public_key,omitempty"`
 	// Unix seconds.
 	Until int64 `protobuf:"varint,9,opt,name=until,proto3" json:"until,omitempty"`
-	// The server's WireGuard key. With the credential, a WireGuard private key then, it
-	// makes the keys of the notes the two leave for each other.
+	// The server's WireGuard key. With p2p the credential is a WireGuard private key, and the
+	// two make the keys of the notes they leave for each other.
 	ServerWireguardPublicKey []byte `protobuf:"bytes,10,opt,name=server_wireguard_public_key,json=serverWireguardPublicKey,proto3" json:"server_wireguard_public_key,omitempty"`
-	// As the space's map has them; addresses as netip.AddrPort marshals them.
+	// Public servers by which the two find each other. Addresses are as in address.
 	StunServers   [][]byte      `protobuf:"bytes,11,rep,name=stun_servers,json=stunServers,proto3" json:"stun_servers,omitempty"`
 	NostrRelays   []*NostrRelay `protobuf:"bytes,12,rep,name=nostr_relays,json=nostrRelays,proto3" json:"nostr_relays,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -230,6 +233,7 @@ func (x *Link) GetNostrRelays() []*NostrRelay {
 	return nil
 }
 
+// NostrRelay is a public server of the Nostr protocol, where the two ends leave sealed notes.
 type NostrRelay struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Url           string                 `protobuf:"bytes,1,opt,name=url,proto3" json:"url,omitempty"`
@@ -282,22 +286,22 @@ func (x *NostrRelay) GetAddress() []byte {
 	return nil
 }
 
-// Request is a join request, padded and sealed to the admin app (an anonymous NaCl box). The
-// strings are the machine's own words.
+// Request is a join request. It is padded and sealed to the admin app's key, in an anonymous NaCl
+// box. The strings are the machine's own words.
 type Request struct {
 	state              protoimpl.MessageState `protogen:"open.v1"`
 	WireguardPublicKey []byte                 `protobuf:"bytes,1,opt,name=wireguard_public_key,json=wireguardPublicKey,proto3" json:"wireguard_public_key,omitempty"`
-	// The key the machine's map section will be sealed to.
+	// The X25519 key that the machine's part of the space's configuration will be sealed to.
 	MapPublicKey []byte `protobuf:"bytes,2,opt,name=map_public_key,json=mapPublicKey,proto3" json:"map_public_key,omitempty"`
 	Host         string `protobuf:"bytes,3,opt,name=host,proto3" json:"host,omitempty"`
 	System       string `protobuf:"bytes,4,opt,name=system,proto3" json:"system,omitempty"`
-	// thinkpol's.
+	// Of the machine's thinkpol.
 	Version string `protobuf:"bytes,5,opt,name=version,proto3" json:"version,omitempty"`
 	// The name its user asks for; empty for none.
 	Name string `protobuf:"bytes,6,opt,name=name,proto3" json:"name,omitempty"`
-	// Mode lan: reach the space's nodes and be reached by them.
+	// Reach the space's machines and be reached by them.
 	Lan bool `protobuf:"varint,7,opt,name=lan,proto3" json:"lan,omitempty"`
-	// Mode tunnel: internet traffic through the space.
+	// Send the machine's internet traffic through the space.
 	Tunnel        bool `protobuf:"varint,8,opt,name=tunnel,proto3" json:"tunnel,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -389,7 +393,7 @@ func (x *Request) GetTunnel() bool {
 	return false
 }
 
-// Answer is the server's to a machine that asked, padded to one size.
+// Answer is what the server answers a machine that asked. It is padded to one size.
 type Answer struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Outcome Outcome                `protobuf:"varint,1,opt,name=outcome,proto3,enum=thinkpol.join.v1.Outcome" json:"outcome,omitempty"`
@@ -447,13 +451,12 @@ func (x *Answer) GetApproval() *Approval {
 // which it fetches its first map.
 type Approval struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The machine's own id, and its overlay addresses with their networks'
-	// lengths, as netip.Prefix marshals them.
+	// The machine's own id, and its addresses in the space: 4 or 16 bytes, then one with the
+	// length of the space's network.
 	Node      []byte `protobuf:"bytes,1,opt,name=node,proto3" json:"node,omitempty"`
 	AddressV4 []byte `protobuf:"bytes,2,opt,name=address_v4,json=addressV4,proto3" json:"address_v4,omitempty"`
 	AddressV6 []byte `protobuf:"bytes,3,opt,name=address_v6,json=addressV6,proto3" json:"address_v6,omitempty"`
-	// The server: its id, WireGuard key and overlay addresses (as netip.Addr
-	// marshals them).
+	// The server's id, WireGuard key and addresses in the space, 4 or 16 bytes each.
 	Server                   []byte   `protobuf:"bytes,4,opt,name=server,proto3" json:"server,omitempty"`
 	ServerWireguardPublicKey []byte   `protobuf:"bytes,5,opt,name=server_wireguard_public_key,json=serverWireguardPublicKey,proto3" json:"server_wireguard_public_key,omitempty"`
 	ServerAddresses          [][]byte `protobuf:"bytes,6,rep,name=server_addresses,json=serverAddresses,proto3" json:"server_addresses,omitempty"`

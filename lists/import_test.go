@@ -75,12 +75,12 @@ func gz(t *testing.T, b []byte) []byte {
 
 func importOK(t *testing.T, src []byte, f Format, only ...string) map[string][]string {
 	t.Helper()
-	got, err := Import(bytes.NewReader(src), f, only)
+	got, err := importLists(bytes.NewReader(src), f, only)
 	if err != nil {
 		t.Fatal(err)
 	}
 	out := map[string][]string{}
-	for _, l := range BuildAll(got) {
+	for _, l := range buildAll(got) {
 		out[l.Name] = strs(l.Set.Prefixes())
 	}
 	return out
@@ -135,11 +135,11 @@ func TestImportDBIP(t *testing.T) {
 // twice, and the same addresses from either source, give the same hash.
 func TestSameInputSameHash(t *testing.T) {
 	hash := func(src []byte, f Format) [32]byte {
-		got, err := Import(bytes.NewReader(src), f, []string{"ru"})
+		got, err := importLists(bytes.NewReader(src), f, []string{"ru"})
 		if err != nil {
 			t.Fatal(err)
 		}
-		return BuildAll(got)[0].SHA256
+		return buildAll(got)[0].SHA256
 	}
 	dat := v2flyDat(fixtureV2fly...)
 	a, b := hash(dat, FormatV2flyGeoIP), hash(slices.Clone(dat), FormatV2flyGeoIP)
@@ -179,19 +179,19 @@ func TestImportErrors(t *testing.T) {
 		{"broken gzip", []byte{0x1f, 0x8b, 0, 0}, FormatDBIPCSV, nil, nil},
 	}
 	for _, c := range cases {
-		_, err := Import(bytes.NewReader(c.src), c.f, c.only)
+		_, err := importLists(bytes.NewReader(c.src), c.f, c.only)
 		if err == nil || c.want != nil && !errors.Is(err, c.want) {
 			t.Errorf("%s: %v", c.name, err)
 		}
 	}
 	// An entry nobody asked for is skipped unchecked.
 	src0 := v2flyDat(v2flyFixture{code: "geolocation-!cn", cidrs: []string{"1.0.0.0/8"}}, fixtureV2fly[1])
-	if _, err := Import(bytes.NewReader(src0), FormatV2flyGeoIP, []string{"by"}); err != nil {
+	if _, err := importLists(bytes.NewReader(src0), FormatV2flyGeoIP, []string{"by"}); err != nil {
 		t.Errorf("skipped bad name: %v", err)
 	}
 	// A reversed entry nobody asked for is skipped, not an error.
 	src := v2flyDat(v2flyFixture{code: "RU", cidrs: []string{"1.0.0.0/8"}, reverse: true}, fixtureV2fly[1])
-	if _, err := Import(bytes.NewReader(src), FormatV2flyGeoIP, []string{"by"}); err != nil {
+	if _, err := importLists(bytes.NewReader(src), FormatV2flyGeoIP, []string{"by"}); err != nil {
 		t.Errorf("skipped reverse entry: %v", err)
 	}
 }
@@ -217,14 +217,14 @@ func TestImportStopsAtSizeCap(t *testing.T) {
 	maxSourceSize = 64
 	big := []byte(strings.Repeat("1.0.0.0,1.0.0.255,RU\n", 10))
 	for _, src := range [][]byte{big, gz(t, big)} {
-		if _, err := Import(bytes.NewReader(src), FormatDBIPCSV, nil); !errors.Is(err, errSourceTooLarge) {
+		if _, err := importLists(bytes.NewReader(src), FormatDBIPCSV, nil); !errors.Is(err, errSourceTooLarge) {
 			t.Errorf("over the cap: %v", err)
 		}
-		if _, err := Import(bytes.NewReader(src), FormatV2flyGeoIP, nil); !errors.Is(err, errSourceTooLarge) {
+		if _, err := importLists(bytes.NewReader(src), FormatV2flyGeoIP, nil); !errors.Is(err, errSourceTooLarge) {
 			t.Errorf("over the cap: %v", err)
 		}
 	}
-	if _, err := Import(bytes.NewReader(big[:63]), FormatDBIPCSV, nil); err != nil {
+	if _, err := importLists(bytes.NewReader(big[:63]), FormatDBIPCSV, nil); err != nil {
 		t.Errorf("under the cap: %v", err)
 	}
 }
@@ -238,7 +238,7 @@ func TestFormatFromPath(t *testing.T) {
 		"x.mmdb":                        "",
 		"csv":                           "",
 	} {
-		got, err := FormatFromPath(path)
+		got, err := formatFromPath(path)
 		if got != want || (err == nil) != (want != "") {
 			t.Errorf("%s: %q, %v", path, got, err)
 		}
@@ -250,11 +250,11 @@ func FuzzImportV2fly(f *testing.F) {
 	f.Add(v2flyDat(fixtureV2fly...))
 	f.Add(v2flyCIDR("RU", []byte{1, 2, 3, 4}, 33))
 	f.Fuzz(func(t *testing.T, src []byte) {
-		lists, err := Import(bytes.NewReader(src), FormatV2flyGeoIP, nil)
+		lists, err := importLists(bytes.NewReader(src), FormatV2flyGeoIP, nil)
 		if err != nil {
 			return
 		}
-		for _, l := range BuildAll(lists) {
+		for _, l := range buildAll(lists) {
 			if netmap.CheckListName(l.Name) != nil {
 				t.Fatalf("bad name %q", l.Name)
 			}
@@ -278,12 +278,12 @@ func TestImportLeavesOutMappedIPv6(t *testing.T) {
 			t.Fatalf("%s: a mapped entry leaked into IPv4", name)
 		}
 	}
-	v2, err := Import(bytes.NewReader(v2flyDat(fixtureV2fly...)), FormatV2flyGeoIP, nil)
+	v2, err := importLists(bytes.NewReader(v2flyDat(fixtureV2fly...)), FormatV2flyGeoIP, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	check(v2, "private", []string{"10.0.0.0/8", "fc00::/7"})
-	db, err := Import(strings.NewReader(fixtureDBIP), FormatDBIPCSV, nil)
+	db, err := importLists(strings.NewReader(fixtureDBIP), FormatDBIPCSV, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -302,18 +302,18 @@ func TestImportStopsAtEntryCap(t *testing.T) {
 	defer func(n int) { maxEntries = n }(maxEntries)
 	maxEntries = 3
 	csv3 := "1.0.0.0,1.0.0.255,RU\n2.0.0.0,2.0.0.255,DE\n3.0.0.0,3.0.0.255,RU\n"
-	if _, err := Import(strings.NewReader(csv3), FormatDBIPCSV, nil); err != nil {
+	if _, err := importLists(strings.NewReader(csv3), FormatDBIPCSV, nil); err != nil {
 		t.Fatalf("at the cap: %v", err)
 	}
 	// Rows of lists not kept count too.
-	if _, err := Import(strings.NewReader(csv3+"4.0.0.0,4.0.0.255,DE\n"), FormatDBIPCSV, []string{"ru"}); !errors.Is(err, errTooManyEntries) {
+	if _, err := importLists(strings.NewReader(csv3+"4.0.0.0,4.0.0.255,DE\n"), FormatDBIPCSV, []string{"ru"}); !errors.Is(err, errTooManyEntries) {
 		t.Fatalf("over the cap: %v", err)
 	}
 	dat := v2flyDat(v2flyFixture{code: "RU", cidrs: []string{"1.0.0.0/8", "2.0.0.0/8"}}, v2flyFixture{code: "BY", cidrs: []string{"3.0.0.0/8", "4.0.0.0/8"}})
-	if _, err := Import(bytes.NewReader(dat), FormatV2flyGeoIP, []string{"ru"}); err != nil {
+	if _, err := importLists(bytes.NewReader(dat), FormatV2flyGeoIP, []string{"ru"}); err != nil {
 		t.Fatalf("under the cap: %v", err)
 	}
-	if _, err := Import(bytes.NewReader(dat), FormatV2flyGeoIP, nil); !errors.Is(err, errTooManyEntries) {
+	if _, err := importLists(bytes.NewReader(dat), FormatV2flyGeoIP, nil); !errors.Is(err, errTooManyEntries) {
 		t.Fatalf("over the cap: %v", err)
 	}
 }

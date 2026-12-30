@@ -343,7 +343,7 @@ func testApproval() *Approval {
 
 func TestAskAndAnswerRoundTrip(t *testing.T) {
 	ask := Ask{Machine: MachineTag(netmap.WireGuardKey{1}), Sealed: [SealedSize]byte{1, 2, 3}}
-	if b := ask.Encode(); len(b) != AskSize {
+	if b := ask.Encode(); len(b) != askSize {
 		t.Errorf("an ask of %d bytes", len(b))
 	} else if got, err := DecodeAsk(b); err != nil || got != ask {
 		t.Errorf("ask: %v", err)
@@ -353,7 +353,7 @@ func TestAskAndAnswerRoundTrip(t *testing.T) {
 	}
 	for _, want := range []Answer{{Outcome: Kept}, {Outcome: Used}, {Approved, testApproval()}, {Outcome: Declined}, {Outcome: Ended}} {
 		b, err := want.Encode()
-		if err != nil || len(b) != AnswerSize {
+		if err != nil || len(b) != answerSize {
 			t.Fatalf("%v: %d bytes, %v", want.Outcome, len(b), err)
 		}
 		if got, err := DecodeAnswer(b); err != nil || !reflect.DeepEqual(got, want) {
@@ -387,7 +387,7 @@ func TestApprovalKeepsTheMachinesSecret(t *testing.T) {
 }
 
 func TestAskAndAnswerRefusals(t *testing.T) {
-	for _, n := range []int{0, AskSize - 1, AskSize + 1} {
+	for _, n := range []int{0, askSize - 1, askSize + 1} {
 		if _, err := DecodeAsk(make([]byte, n)); err == nil {
 			t.Errorf("an ask of %d bytes", n)
 		}
@@ -401,11 +401,11 @@ func TestAskAndAnswerRefusals(t *testing.T) {
 		}
 		return b
 	}
-	raw := func(pb *joinv1.Answer) []byte { return pad(marshal(t, pb), AnswerSize) }
+	raw := func(pb *joinv1.Answer) []byte { return pad(marshal(t, pb), answerSize) }
 	for name, in := range map[string][]byte{
 		"empty":                        nil,
-		"zeros":                        make([]byte, AnswerSize),
-		"another size":                 pad(marshal(t, &joinv1.Answer{Outcome: 1}), AnswerSize+1),
+		"zeros":                        make([]byte, answerSize),
+		"another size":                 pad(marshal(t, &joinv1.Answer{Outcome: 1}), answerSize+1),
 		"no outcome":                   raw(&joinv1.Answer{}),
 		"unknown outcome":              raw(&joinv1.Answer{Outcome: 6}),
 		"an outcome past a byte":       raw(&joinv1.Answer{Outcome: 256 + 1}),

@@ -21,29 +21,24 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// Settings of a reality listener, an entry node's public TCP listener. A
-// device's credential on it is its short id: exactly 8 bytes, a shared
-// secret, carried as the link's credential and verifier, not here.
+// Settings of a reality listener, a TCP port that links are made to. The credential of a link is
+// its short id, 8 random bytes that both ends know. It isn't here but in the link.
 type RealityListenSettings struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The listener's X25519 private key, 32 bytes. Devices dial with its
-	// public key.
+	// The listener's X25519 private key, 32 bytes. The dialing end has its public half.
 	PrivateKey []byte `protobuf:"bytes,1,opt,name=private_key,json=privateKey,proto3" json:"private_key,omitempty"`
-	// The camouflage target, an IP literal and port: whatever fails
-	// authentication is spliced to it, raw and whole, and every connection's
-	// handshake imitates it. Chosen per node, never fleet-wide.
+	// An ordinary TLS site, as an IP address and port. A connection that doesn't prove that it
+	// may link is passed on to it as it is, and the handshake of the others looks like its.
 	Target string `protobuf:"bytes,2,opt,name=target,proto3" json:"target,omitempty"`
-	// The server names (SNI) a ClientHello may carry; the target serves
-	// them. At least one.
+	// The server names (SNI) that a connection may ask for, at least one. The target must serve
+	// them.
 	ServerNames []string `protobuf:"bytes,3,rep,name=server_names,json=serverNames,proto3" json:"server_names,omitempty"`
-	// How far a ClientHello's sealed time may be from the listener's clock,
-	// in seconds, which is also how long a sealed session id is remembered
-	// against replays. 0 means the default, five minutes, which is also the
-	// most.
+	// How far the clocks of the two ends may be apart, in seconds. The first message of a
+	// connection is refused when it comes again in that time. 0 is the default of five minutes,
+	// which is also the most.
 	TimeWindowS uint32 `protobuf:"varint,4,opt,name=time_window_s,json=timeWindowS,proto3" json:"time_window_s,omitempty"`
-	// The key before private_key, 32 bytes, or empty: hellos sealed to either
-	// are served. It admits nobody by itself: that is the short id's, which
-	// has an end date.
+	// The key before private_key, 32 bytes, or empty. It is accepted beside the new one, for
+	// dialing ends that don't have that yet.
 	PreviousPrivateKey []byte `protobuf:"bytes,5,opt,name=previous_private_key,json=previousPrivateKey,proto3" json:"previous_private_key,omitempty"`
 	unknownFields      protoimpl.UnknownFields
 	sizeCache          protoimpl.SizeCache
@@ -114,15 +109,14 @@ func (x *RealityListenSettings) GetPreviousPrivateKey() []byte {
 	return nil
 }
 
-// Settings of the dialing end of a reality link: a device's endpoint.
+// Settings of the dialing end of a reality link.
 type RealityDialSettings struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The server name (SNI) the ClientHello carries: one of the listener's.
+	// The server name (SNI) to ask for, one of the listener's.
 	ServerName string `protobuf:"bytes,1,opt,name=server_name,json=serverName,proto3" json:"server_name,omitempty"`
 	// The listener's X25519 public key, 32 bytes.
 	PublicKey []byte `protobuf:"bytes,2,opt,name=public_key,json=publicKey,proto3" json:"public_key,omitempty"`
-	// The browser whose ClientHello the dialer imitates. "chrome", the
-	// default when empty, is the only one so far.
+	// The browser whose first TLS message is sent. Empty is "chrome", and there is no other.
 	Fingerprint   string `protobuf:"bytes,3,opt,name=fingerprint,proto3" json:"fingerprint,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -179,7 +173,7 @@ func (x *RealityDialSettings) GetFingerprint() string {
 	return ""
 }
 
-// Settings of the listening end of a reality link. None yet.
+// Settings of the listening end of one reality link. It has none.
 type RealityInboundSettings struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields

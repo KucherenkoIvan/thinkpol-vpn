@@ -13,15 +13,16 @@ import (
 
 const recoveryContext = "thinkpol-vpn recovery v1"
 
-// Recovery is the one thing a recovery key says: from KeyEpoch, never 0, on the
-// space's signing key is this one.
+// Recovery is the one statement that a recovery key signs: from this key epoch on, the space's
+// signing key is this one. Epoch 0 is the space's first signing key and has no record.
 type Recovery struct {
 	SpaceID    SpaceID
 	KeyEpoch   uint64
 	SigningKey ed25519.PublicKey
 }
 
-// SignRecovery returns the record for [Contents].
+// SignRecovery returns the signed record for [Contents].Recovery. Nodes take the epoch only if it
+// is higher than the one they are in.
 func SignRecovery(recoveryKey ed25519.PrivateKey, r Recovery) ([]byte, error) {
 	if len(recoveryKey) != ed25519.PrivateKeySize {
 		return nil, fmt.Errorf("%w: recovery key of %d bytes", ErrInvalidContents, len(recoveryKey))
@@ -38,6 +39,8 @@ func SignRecovery(recoveryKey ed25519.PrivateKey, r Recovery) ([]byte, error) {
 	return sign(recoveryKey, recoveryContext, record)
 }
 
+// OpenRecovery checks a record that [SignRecovery] made and returns what it says. Its errors are
+// [ErrMalformed] and [ErrBadSignature].
 func OpenRecovery(signed []byte, recoveryKey ed25519.PublicKey) (Recovery, error) {
 	if len(recoveryKey) != ed25519.PublicKeySize {
 		return Recovery{}, fmt.Errorf("netmap: recovery key of %d bytes", len(recoveryKey))

@@ -7,28 +7,20 @@ import (
 	"fmt"
 )
 
-// The blob is a Set's one canonical encoding, so its SHA-256 names the set:
-// the same addresses always give the same bytes, whatever the source.
-//
-//	magic    "TPIP"
-//	version  0x01
-//	count4   uvarint, then count4 IPv4 prefixes
-//	count6   uvarint, then count6 IPv6 prefixes
-//
-// A prefix is its length in bits (one byte) followed by the first
-// ceil(bits/8) bytes of its address, host bits zero. Prefixes are the set's
-// minimal list ([Set.Prefixes]), and no IPv6 prefix overlaps ::ffff:0:0/96
-// ([ErrMappedIPv6]). Not compressed: compressors' output can change between
-// versions, the hash must not.
+// The package comment has the format. It isn't compressed: compressors' output
+// can change between versions, the hash must not.
 const (
 	blobMagic   = "TPIP"
 	blobVersion = 1
 )
 
+// ErrMalformedBlob is what [Decode] returns for bytes that aren't the one encoding of a set.
 var ErrMalformedBlob = errors.New("lists: malformed blob")
 
+// ErrUnsupportedBlob is what [Decode] returns for a blob of another version of the format.
 var ErrUnsupportedBlob = errors.New("lists: unsupported blob version")
 
+// Blob returns the set's one encoding, as the package comment describes it.
 func (s *Set) Blob() []byte {
 	out := append([]byte(blobMagic), blobVersion)
 	var spans [2][]span
@@ -62,8 +54,8 @@ func appendPrefix(out []byte, f family, first u128, bits int) []byte {
 	return append(out, addr[:(bits+7)/8]...)
 }
 
-// Decode accepts only the canonical encoding, so a decoded set encodes back to
-// the same bytes and the same hash.
+// Decode reads what [Set.Blob] made. It refuses every other encoding of the same set, so a
+// decoded set encodes back to the same bytes. It is safe on bytes from a stranger.
 func Decode(blob []byte) (*Set, error) {
 	rest, ok := bytes.CutPrefix(blob, []byte(blobMagic))
 	if !ok || len(rest) == 0 {

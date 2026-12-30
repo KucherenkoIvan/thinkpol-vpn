@@ -13,190 +13,199 @@ import (
 	netmapv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/netmap/v1"
 )
 
-// SectionReader is the section reader this package implements. Raise it, and
-// mark the sections that use a new field, when older nodes must not silently
-// ignore the field. A node that refuses its section keeps its last map and
-// stops taking newer ones (revocations included), so a field whose absence
-// fails open is better kept out of the map by Build, as ingress is.
+// Raise it, and mark the sections that use a new field, when older nodes must
+// not silently ignore the field. A node that refuses its section keeps its last
+// map and stops taking newer ones (revocations included), so a field whose
+// absence fails open is better kept out of the map by Build, as ingress is.
+
+// SectionReader is the number of the section reader in this package. [Map.Open] refuses a
+// section that needs a higher one, with [ErrUnsupportedFormat].
 const SectionReader = 1
 
-// Section is one node's need-to-know part of the map.
+// Section is the part of the map for one node: what it needs to know, and nothing of the rest
+// of the space.
 type Section struct {
-	// MinReader is what Open read, for inspection; Build ignores it.
+	// MinReader is the reader that the section needs. [Map.Open] sets it; [Build] ignores it.
 	MinReader uint32
 
 	Node NodeSettings
-	// Peers are end-to-end WireGuard peers; Links and Inbound are adjacent nodes.
-	Peers   []Peer
+	// Peers are the nodes that this one exchanges encrypted traffic with, over whatever nodes
+	// lie between.
+	Peers []Peer
+	// Links are the neighbors that this node connects to, and Inbound those that connect to it.
 	Links   []Link
 	Inbound []InboundLink
-	// Places are for machines that aren't in the space yet.
+	// Places are for machines that aren't in the space yet, on a node with ingress on.
 	Places []Place
-	// Routes are for relayed packets.
+	// Routes say where to pass on the traffic of others, on a node with relay on.
 	Routes []Route
-	// Each blob is in the header too.
+	// Blobs are the lists that Rules and Presets name. Each is in the header too.
 	Blobs []BlobRef
-	// Rules are in order: the first that matches a destination decides it. The
-	// node's member may override them (dataplane/rules).
+	// Rules say which internet traffic goes where, in order: the first that matches decides,
+	// and the last must match all. Like Chains and Presets they are for a node with tunnel on.
+	// Its user may pick another split tunnel ([RulePresets]).
 	Rules   []Rule
 	Chains  []Chain
 	Presets RulePresets
-	// SpaceName makes the zones of the space's overlay names ([Zones]). Names are
-	// only for nodes with LAN or tunnel on.
+	// SpaceName is the space's name, of which [Zones] makes the DNS zones of its nodes. This
+	// name and the nodes' are only for a node with LAN or tunnel on.
 	SpaceName string
-	// Outside is for nodes with a p2p link only.
+	// Outside is only for a node with a link of the transport "p2p".
 	Outside Outside
-	// TelemetryKey is the admin app's, for a node with ingress, relay or egress on to seal
-	// its telemetry to (package telemetry). Zero: it makes none.
+	// TelemetryKey is the key of the admin's program that a node with ingress, relay or egress
+	// on seals its reports to (package telemetry). Zero: it makes none.
 	TelemetryKey NodePublicKey
 }
 
+// NodeSettings are what the node itself is.
 type NodeSettings struct {
 	ID NodeID
 	Switches
-	IPv4, IPv6 netip.Addr
-	// The space's overlay ranges. Not on the wire: the masked network of each
-	// address, which is sent with its network's length.
+	// IPv4 and IPv6 are the node's addresses in the space, and IPv4Network and IPv6Network the
+	// space's networks around them ([IsOverlayIPv4], [IsOverlayIPv6]). All four are set.
+	IPv4, IPv6               netip.Addr
 	IPv4Network, IPv6Network netip.Prefix
 	Listeners                []Listener
-	// MaxOverlayMTU is what the links further on the node's paths carry, 0 when there are none.
+	// MaxOverlayMTU is the longest packet, in bytes, that the links past the node's neighbors
+	// carry; 0 when there are none.
 	MaxOverlayMTU uint32
-	// Name is a DNS label.
-	Name     string
-	Defaults Defaults
+	Name          string // empty, or as [CheckLabel] wants it
+	Defaults      Defaults
 }
 
-// AcceptsInbound is checked by readers too, though Build lets no such link into the
-// map: a guest space's map is not the node owner's to trust.
+// AcceptsInbound reports whether the node may take connections by in: its ingress is on, or
+// the link needs none. [Build] lets no other link into a map, but a node that serves another
+// admin's space should ask too.
 func (n *NodeSettings) AcceptsInbound(in InboundLink) bool {
 	return n.Ingress || in.WithoutIngress
 }
 
+// Listener is where a node takes connections.
 type Listener struct {
-	Transport string
-	// Address may have an unspecified IP: every address of its family. The
+	Transport string // as [CheckTransport] wants it
+	// Address may have an unspecified IP address: then it is every address of its family. The
 	// zero value is none, for a transport that needs none.
 	Address netip.AddrPort
-	// Settings are transport-owned, encoded by the transport (camouflage
-	// target, certificate source).
+	// Settings are the transport's own, at most 4096 bytes. This package doesn't read them.
 	Settings []byte
 }
 
-// Peer is an end-to-end WireGuard peer.
+// Peer is a node that this one exchanges encrypted traffic with.
 type Peer struct {
 	ID           NodeID
 	WireGuardKey WireGuardKey
-	Addresses    []netip.Addr
-	// Paths are in priority order, which is the order failover follows.
+	Addresses    []netip.Addr // in the space
+	// Paths are the ways to it, the one to prefer first.
 	Paths []Path
-	// Fastest: this node puts the path with the shortest round trip first, and the
-	// peer follows.
+	// Fastest: this node prefers the path with the shortest round trip instead, and the peer,
+	// which has Follow set for this node, answers by the same.
 	Fastest bool
-	// Follow: the peer picks among Paths (its Fastest).
-	Follow bool
-	// Sleeps: the peer may, as a phone does, so it is left alone while there is no
-	// traffic with it. One that lets others in doesn't.
+	Follow  bool
+	// Sleeps: the peer may, as a phone does. Leave it alone while there is no traffic with it.
 	Sleeps bool
-	// ExitOnly: the peer goes out to the internet through this node, and the two don't
-	// talk. Between it and this node's own addresses pass only thinkpol's own questions and
-	// names for the exit's resolver.
+	// ExitOnly: the peer goes out to the internet through this node, and the two don't talk
+	// otherwise.
 	ExitOnly bool
-	// Name is a DNS label: a node is named only to those that have it as a peer.
-	Name string
+	Name     string // empty, or as [CheckLabel] wants it
 }
 
-// Path is named by its first hop: an adjacent node, or the peer itself for a
-// direct link. Relays route the rest by destination.
+// Path is a way to a peer. It is named by the neighbor it begins with, which is the peer itself
+// where the two have a link. The nodes further on know the rest ([Route]).
 type Path struct {
 	FirstHop NodeID
 }
 
-// Link is an adjacent node this node dials.
+// Link is a neighbor that this node connects to.
 type Link struct {
 	Peer NodeID
-	// Endpoints are in priority order.
+	// Endpoints are the ways to connect, the one to prefer first, at least one. Those with
+	// FallbackOnly come last.
 	Endpoints []Endpoint
-	// Suspend, unless nil, goes ahead of what the two nodes say.
+	// Suspend says whether the link is closed while it carries nothing. Nil leaves it to the
+	// two nodes.
 	Suspend *bool
 }
 
+// Endpoint is one way to connect to a neighbor.
 type Endpoint struct {
-	Transport string
-	// Address is never a host name: the admin app resolves names, so nodes
-	// never ask DNS at dial time, past the tunnel. The zero value is none, for a
-	// transport that needs none.
-	Address    netip.AddrPort
+	Transport string // as [CheckTransport] wants it
+	// Address is an IP address and a port, never a name, so that a node asks no DNS server
+	// before it is connected. The zero value is none, for a transport that needs none.
+	Address netip.AddrPort
+	// Credential is the secret that the node proves who it is with, 1 to 1024 bytes.
 	Credential []byte
-	// Settings are transport-owned, encoded by the transport (certificate pin,
-	// SNI, WebSocket path).
+	// Settings are the transport's own, at most 4096 bytes. For the built-in transports
+	// package linksettings has them.
 	Settings []byte
-	// Shaping is for what this node sends on the link, an encoded
-	// thinkpol.transport.v1.Shaping (empty for none).
+	// Shaping is how the node pads and delays what it sends on the link: an encoded Shaping
+	// message of this module's package proto/gen/thinkpol/transport/v1. Empty is not at all.
 	Shaping []byte
-	// LinkMTU is the MTU of the network under the link, IP header included; 0
-	// for the transport's default.
+	// LinkMTU is the MTU of the network under the link, with the IP header; 0 is the
+	// transport's default.
 	LinkMTU uint32
-	// Previous is nil for none.
+	// Previous is the credential before this one, or nil.
 	Previous *PreviousCredential
-	// FallbackOnly: the node's member may not pick it.
+	// FallbackOnly: it is tried only while the others fail, and the node's user can't pick it.
 	FallbackOnly bool
-	// ByEgressInterface: dialed by the node's egress interface alone.
+	// ByEgressInterface: connect through the network interface that the node lets internet
+	// traffic out by. Only for a node with LAN and tunnel off.
 	ByEgressInterface bool
 }
 
-// PreviousCredential is a link's credential before the space's secrets last
-// changed: until Until it links nodes of which only one has the new map.
+// PreviousCredential is what a link had before its secret last changed. Until its end it still
+// connects two nodes of which only one has the new map.
 type PreviousCredential struct {
 	Credential []byte
-	// Settings go with it, on an Endpoint only.
+	// Settings are those that went with it, in an [Endpoint] only.
 	Settings []byte
-	// Until has whole seconds.
+	// Until is its end, to the second.
 	Until time.Time
 }
 
-// InboundLink lets an adjacent node connect to this node's listener.
+// InboundLink is a neighbor that may connect to this node's listeners.
 type InboundLink struct {
 	Peer NodeID
-	// WithoutIngress: it is accepted with ingress off too ([WithoutIngress]).
+	// WithoutIngress: the node takes it with ingress off too. The function [WithoutIngress]
+	// says when a map may have that.
 	WithoutIngress bool
 	Transport      string
-	// Credential is the transport's verifier for the peer's credential: a
-	// hash or public key where the transport allows, so a seized node can't
-	// impersonate its peers; for a symmetric transport, the shared secret.
+	// Credential is what the transport checks the neighbor's credential by: a hash or a public
+	// key where it can, the same secret with the built-in ones. No two links of a node with the
+	// same transport have the same.
 	Credential []byte
 	Settings   []byte
-	Shaping    []byte
+	Shaping    []byte // for what this node sends, as in [Endpoint]
 	LinkMTU    uint32
-	// Previous is accepted beside Credential; nil for none.
+	// Previous is taken too until its end; nil is none.
 	Previous *PreviousCredential
 }
 
-// Place lets a machine that isn't in the space yet connect to this node and ask
-// to join, and nothing else. Once the machine is approved it is a [Peer] of the same id
-// beside the place, which stays for it to hear so. The node ends the place when the
-// machine has come in by its own credential, or at Until.
+// Place lets one machine that isn't in the space yet connect to this node and ask to join, and
+// nothing else (package join). An approved machine is in the section as a [Peer] with the same
+// id. The place stays beside it, so that the machine can hear of it, until the machine has
+// connected by its own credential, or until Until.
 type Place struct {
-	// Node is the id the machine will have.
+	// Node is the id that the machine will have.
 	Node      NodeID
 	Transport string
-	// Credential, Settings and Shaping are as an InboundLink's. Over p2p the credential
-	// is a WireGuard private key, which the machine meets the node by.
+	// Credential, Settings and Shaping are as in an [InboundLink]. With the transport "p2p" the
+	// credential is a WireGuard private key made for the place.
 	Credential []byte
 	Settings   []byte
 	Shaping    []byte
-	// Until has whole seconds.
+	// Until is its end, to the second.
 	Until time.Time
-	// Declined: whoever asks is told so. The place stays until its end for that
-	// alone.
+	// Declined: the admin said no, and the place stays only to tell the machine.
 	Declined bool
 }
 
+// Route is where a node with relay on passes on the traffic for one node.
 type Route struct {
 	Destination NodeID
-	// NextHops are in priority order; several for a hop group in the middle of
-	// a chain. One equal to Destination delivers directly.
+	// NextHops are the neighbors to pass it to, the one to prefer first. It may be Destination
+	// itself.
 	NextHops []NodeID
-	// Follow: the destination picks among NextHops (Peer.Fastest).
+	// Follow: answer by the way that the destination picks ([Peer].Fastest).
 	Follow bool
 }
 
@@ -204,22 +213,26 @@ const (
 	maxTransportName = 32
 	maxCredential    = 1024
 	maxSettings      = 4096
-	// MaxPlaces is a node's: each may cost it a request's memory.
+	// MaxPlaces is the most places a node may have.
 	MaxPlaces = 32
 )
 
-// The ranges a space's overlay networks live in: RFC 6598, and RFC 4193's
-// locally assigned half.
+// The ranges that spaces take their networks from: the shared address space of RFC 6598, and the
+// locally assigned half of RFC 4193's unique local addresses.
 var (
 	CGNAT = netip.MustParsePrefix("100.64.0.0/10")
 	ULA   = netip.MustParsePrefix("fd00::/8")
 )
 
+// IsOverlayIPv4 reports whether p can be a space's IPv4 network: a prefix inside [CGNAT], without
+// bits set past its length.
 func IsOverlayIPv4(p netip.Prefix) bool {
 	return p.IsValid() && p.Addr().Is4() && p == p.Masked() &&
 		CGNAT.Contains(p.Addr()) && p.Bits() >= CGNAT.Bits()
 }
 
+// IsOverlayIPv6 reports whether p can be a space's IPv6 network: a /48 inside [ULA], without bits
+// set past its length.
 func IsOverlayIPv6(p netip.Prefix) bool {
 	return p.IsValid() && p.Addr().Is6() && !p.Addr().Is4In6() && p == p.Masked() &&
 		ULA.Contains(p.Addr()) && p.Bits() == 48
@@ -616,7 +629,8 @@ func (s *Section) validateBlobs(headerBlobs []BlobRef) error {
 	return nil
 }
 
-// CheckTransport is an error for a name no map may give a transport.
+// CheckTransport returns an error if name can't be a transport's: 1 to 32 lowercase letters, digits
+// and dashes, beginning with a letter.
 func CheckTransport(name string) error {
 	if name == "" || len(name) > maxTransportName {
 		return fmt.Errorf("transport name %q", name)
@@ -762,7 +776,7 @@ func presence[T any](on bool) *T {
 
 // sectionFromProto decodes strictly: exact lengths and canonical text forms, so
 // a value has one encoding. Unknown fields are ignored: new fields are added
-// without a reader bump (doc.go "Format changes"). The caller checks
+// without a reader bump. The caller checks
 // wellFormed.
 func sectionFromProto(pb *netmapv1.Section) (Section, error) {
 	var s Section
@@ -1034,7 +1048,7 @@ func parseAddr(s string) (netip.Addr, error) {
 	return a, nil
 }
 
-// AddrPortString is a in the map's form: empty for no address.
+// AddrPortString returns a as text, and an empty string for the zero value.
 func AddrPortString(a netip.AddrPort) string {
 	if !a.IsValid() {
 		return ""

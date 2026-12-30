@@ -23,23 +23,28 @@ var linkEncoding = base64.RawURLEncoding
 // maxLink is several times a real link's length.
 const maxLink = 2048
 
+// ErrLink is what [ParseLink] and [Link.Encode] return for a link with a part missing, damaged or
+// out of bounds.
 var ErrLink = errors.New("join: not a whole join link")
 
-// Link reserves a place in a space for one machine, on one server or home computer; Server is either.
+// Link is an invitation for one machine: how to reach a server of the space and ask there. All
+// fields must be set, ServerKey and Outside only as they say.
 type Link struct {
-	// Server is how to reach the server. Its LinkMTU and Previous aren't in the
-	// text. Over p2p the credential is a WireGuard private key made for this place.
+	// Server is how to reach the server: one of the transports of package linksettings, its
+	// address, settings and secret. LinkMTU and Previous don't get into the text. With the
+	// transport linksettings.P2P there is no address, and the secret is a WireGuard private
+	// key made for this link.
 	Server netmap.Endpoint
-	// ServerKey and Outside are for p2p only: what the machine and the server find each
-	// other by.
+	// ServerKey, the server's WireGuard key, and Outside, public servers that help two
+	// machines find each other, are set with the transport linksettings.P2P and no other.
 	ServerKey netmap.WireGuardKey
 	Outside   netmap.Outside
 	Space     netmap.SpaceID
-	// SigningKey is the space's: the machine takes only a map it signed.
+	// SigningKey is the space's public signing key: the machine takes only a map it signed.
 	SigningKey ed25519.PublicKey
-	// Admin is the admin app's key, which requests are sealed to.
+	// Admin is the app's key: what [Request.Seal] takes.
 	Admin netmap.NodePublicKey
-	// Until has whole seconds. ParseLink reads a link that has ended too.
+	// Until is the end date, to the second.
 	Until time.Time
 }
 
@@ -84,7 +89,7 @@ func checkDial(e netmap.Endpoint) error {
 	return fmt.Errorf("transport %q", e.Transport)
 }
 
-// Encode returns the link's text.
+// Encode returns the link's text, or [ErrLink] if [ParseLink] wouldn't take it back.
 func (l Link) Encode() (string, error) {
 	if err := l.check(); err != nil {
 		return "", err
@@ -115,7 +120,8 @@ func (l Link) Encode() (string, error) {
 	return text, nil
 }
 
-// ParseLink takes the text as pasted, with space around it or line breaks in it.
+// ParseLink reads a link's text as somebody pasted it, with spaces around it or line breaks in
+// it. It doesn't compare Until with the clock: the caller does.
 func ParseLink(text string) (Link, error) {
 	text = strings.Join(strings.Fields(text), "")
 	body, ok := strings.CutPrefix(text, linkPrefix)

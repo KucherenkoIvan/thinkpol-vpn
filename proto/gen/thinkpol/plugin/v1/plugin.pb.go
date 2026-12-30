@@ -4,13 +4,24 @@
 // 	protoc        (unknown)
 // source: thinkpol/plugin/v1/plugin.proto
 
-// What a transport plugin and thinkpol say to each other. A plugin is a program
-// that carries packets between two machines, in any language with gRPC:
-// docs/writing-a-transport.md takes you from nothing to a running link.
+// What a transport plugin and thinkpol say to each other. thinkpol is a VPN, and a transport is
+// how the encrypted packets of a link between two of its machines get from one to the other. A
+// plugin is a transport of your own: a program in any language with gRPC.
 //
-// thinkpol starts the program, once for all links of its transport, and calls it.
-// The program is a gRPC server on a Unix socket; it never calls thinkpol.
-
+// thinkpol starts the program on both machines, once for all links of its transport, and calls
+// it. The program is the gRPC server, on a Unix socket, and never calls thinkpol. Its start is
+// go-plugin's handshake (github.com/hashicorp/go-plugin): thinkpol names a directory in the
+// environment variable PLUGIN_UNIX_SOCKET_DIR, and the program makes its socket there and writes
+// one line to standard output, 1|1|unix|/the/socket's/path|grpc. It ends when its standard input
+// ends. Fix gRPC's receive window at 64 KiB a call: left alone it grows to megabytes, and a slow
+// link's packets wait there, where thinkpol can't drop them.
+//
+// In Go the package transportplugin of the same module does all of that, and you implement
+// TransportServiceServer. Embed UnimplementedTransportServiceServer in it, so that it still builds
+// when a method is added.
+//
+// The VPN's configuration, which its admin signs, is its map. It has the addresses, the secrets
+// and your settings, and thinkpol passes them to you.
 package pluginv1
 
 import (
@@ -64,6 +75,7 @@ func (*DescribeRequest) Descriptor() ([]byte, []int) {
 	return file_thinkpol_plugin_v1_plugin_proto_rawDescGZIP(), []int{0}
 }
 
+// DescribeResponse is what thinkpol has to know about the transport.
 type DescribeResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Your transport's name and version, for people to read.
@@ -147,6 +159,7 @@ func (x *DescribeResponse) GetIdleCheck() *IdleCheck {
 	return nil
 }
 
+// IdleCheck is how long a quiet link waits for its check.
 // Each wait is drawn at random between min and max: 5 seconds to 10 minutes. The checks
 // don't keep a link open that thinkpol closes because nobody sends anything (see Link).
 type IdleCheck struct {
@@ -201,6 +214,7 @@ func (x *IdleCheck) GetMaxSeconds() uint32 {
 	return 0
 }
 
+// ListenRequest is what a listener needs.
 // The first message has address, settings and options; every message has all the
 // peers, and replaces the ones before it. Answer the first within 5 seconds, with an
 // empty message or by ending the call with what went wrong.
@@ -210,7 +224,8 @@ type ListenRequest struct {
 	Address string `protobuf:"bytes,1,opt,name=address,proto3" json:"address,omitempty"`
 	// Your own settings for a listener, as whoever made the map wrote them.
 	Settings []byte `protobuf:"bytes,2,opt,name=settings,proto3" json:"settings,omitempty"`
-	// transports.<name>.options of this machine's config: a JSON object.
+	// The options that this machine's owner wrote for the transport in thinkpol's configuration
+	// file: a JSON object.
 	OptionsJson string `protobuf:"bytes,3,opt,name=options_json,json=optionsJson,proto3" json:"options_json,omitempty"`
 	// Who may connect. Let nobody else in.
 	Peers         []*Peer `protobuf:"bytes,4,rep,name=peers,proto3" json:"peers,omitempty"`
@@ -276,6 +291,7 @@ func (x *ListenRequest) GetPeers() []*Peer {
 	return nil
 }
 
+// Peer is another machine that may connect.
 type Peer struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Say this number when this peer connects. It stays the peer's for the call.
@@ -330,6 +346,7 @@ func (x *Peer) GetCredential() []byte {
 	return nil
 }
 
+// ListenResponse announces a connection.
 // The first message is empty and says that you listen. Any other one is a peer that
 // connected; more empty ones mean nothing.
 type ListenResponse struct {
@@ -388,6 +405,7 @@ func (x *ListenResponse) GetLink() uint64 {
 	return 0
 }
 
+// LinkRequest is what goes out on a link.
 // The first message has dial or accept and says which link the call is; all others
 // have packets, but for the last one of a link that is suspended.
 type LinkRequest struct {
@@ -496,6 +514,7 @@ func (*LinkRequest_Dial) isLinkRequest_Link() {}
 
 func (*LinkRequest_Accept) isLinkRequest_Link() {}
 
+// Dial is what it takes to open a link.
 type Dial struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The other machine's address, as the map says it: an IP address and port, or empty.
@@ -504,7 +523,8 @@ type Dial struct {
 	Credential []byte `protobuf:"bytes,2,opt,name=credential,proto3" json:"credential,omitempty"`
 	// Your own settings for this link, from the map.
 	Settings []byte `protobuf:"bytes,3,opt,name=settings,proto3" json:"settings,omitempty"`
-	// transports.<name>.options of this machine's config: a JSON object.
+	// The options that this machine's owner wrote for the transport in thinkpol's configuration
+	// file: a JSON object.
 	OptionsJson   string `protobuf:"bytes,4,opt,name=options_json,json=optionsJson,proto3" json:"options_json,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -568,6 +588,7 @@ func (x *Dial) GetOptionsJson() string {
 	return ""
 }
 
+// LinkResponse is what comes in from a link.
 // The first message is empty and says that the link is open.
 type LinkResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`

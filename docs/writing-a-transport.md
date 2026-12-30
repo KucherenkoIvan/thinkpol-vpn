@@ -1,6 +1,7 @@
 # Writing a transport
 
-A transport carries packets between two nodes. Yours can be a program of its own, in
+thinkpol is a VPN between the machines of one private network, called a space: its nodes. A
+transport carries packets between two nodes. Yours can be a program of its own, in
 any language with gRPC: a transport plugin. thinkpol starts it on both machines, gives it
 encrypted packets on one and wants the same packets on the other. It may lose, delay and
 reorder them, as any network does.
@@ -10,8 +11,8 @@ reorder them, as any network does.
 - A whole plugin, over TCP: [in Go](../examples/transport-go/main.go) and
   [in Python](../examples/transport-python/transport.py). The two understand each other.
 
-Both machines run Linux: a device, and a server in a container. Elsewhere thinkpol refuses
-to start with a plugin in its config.
+Both machines run Linux: a device, which somebody uses, and a server in a container. Elsewhere
+thinkpol refuses to start with a plugin in its config.
 
 ## What the program does
 
@@ -64,12 +65,13 @@ date. Use the code for nothing else.
 ## Links come and go
 
 thinkpol closes a link that works once nobody has sent anything for a while, and opens
-another when there is something to say. The machine that dials decides that. What the map says
-of the link goes first. Else it closes every link if its own
-[`suspend_idle_links`](design/configuration.md#configjson) is on, as on phones, and the link
-to a device that may sleep, one with ingress off. A server's links to the others stay. The
-times are [in `path`](../internal/dataplane/path/doc.go), "Suspended
-links".
+another when there is something to say. The machine that dials decides that, after 3 minutes
+without a packet, or on a phone whose screen is off after 16 seconds at first, and
+up to 3 minutes for a link that is soon needed again. What the map says of the
+link goes first; the map is the space's configuration, which its admin signs. Else the machine
+closes every link if `suspend_idle_links` is `true` in its own `config.json`, as it is on
+phones, and the link to a device that lets nobody connect to it, since such a device may sleep.
+A server's links to other servers stay.
 
 - **Opening a link has to be cheap and quick.** It happens many times a day, at any time, and
   the user's first packets wait for it, for as long as it may take: about 12 seconds, and
@@ -98,7 +100,9 @@ A link that breaks while you refuse is dialed again.
   opens no raw sockets and reads no files but those everybody can.
 - **One folder it can write to,** gone when it ends: its working directory, `HOME` and
   `TMPDIR`.
-- **512 MiB of memory and 256 threads.** Under pressure it's the first the kernel kills.
+- **512 MiB of memory,** and 4096 threads together with every other plugin on the machine. The
+  container below has less for everything in it: 512 MiB and 512 processes and threads.
+  Under pressure it's the first the kernel kills.
 - **The network as it is without the tunnel,** also with the kill switch on. That holds for
   your program alone, so a program that carries other programs' traffic opens a way around
   the kill switch. In a server's container it reaches the internet, but no private
@@ -134,16 +138,15 @@ What the tests don't tell you:
 - `Replay` is skipped. If somebody on the way records a connection's first bytes and sends
   them again, they shouldn't get in, nor learn what your program is: test that yourself.
 - `BadCredential` checks that a stranger doesn't get in, not what the stranger sees.
-- The tests named after shaping and `Overhead` check thinkpol, not your program: a plugin has
-  no shaping settings of the map's.
+- The tests named after shaping, the padding and delays that the map can ask of a built-in
+  transport, and `Overhead` check thinkpol, not your program: a plugin has no such settings.
 - They want an open link and each packet within 5 seconds. A slower transport can't pass
   them as they are.
 
 ## Run it
 
 You need both machines, thinkpol, and `tpol-admin` from
-[thinkpol-admin](https://github.com/KucherenkoIvan/thinkpol-admin), which makes the map: the
-signed file that tells nodes about each other. Here the server is 192.0.2.1 and the
+[thinkpol-admin](https://github.com/KucherenkoIvan/thinkpol-admin), which makes the map. Here the server is 192.0.2.1 and the
 transport is called `pass-through`; yours is called what you like.
 
 **1. The map.** On your own computer, in an empty folder, write `spec.yaml`:
@@ -196,18 +199,27 @@ its interpreter may have file capabilities (`setcap`).
 options, a JSON object that the program gets as it is.
 
 **4. The server's container.** Its image has thinkpol at `/usr/local/bin/thinkpol` and
-whatever your program needs. In [the runbook's run
-line](runbook-by-hand.md#running-a-relay-in-a-container), change these (`--init`
-clears away what your program started and left):
+whatever your program needs. This runs it, once its config is there (`--init` clears away what
+your program started and left):
 
 ```sh
-  --init \
+docker network create thinkpol
+docker run -d --name thinkpol --restart unless-stopped --init \
+  --network thinkpol \
+  --cap-drop ALL --cap-add NET_ADMIN --cap-add SETUID --cap-add SETGID --cap-add KILL \
+  --device /dev/net/tun \
+  --read-only --tmpfs /run --tmpfs /tmp \
+  --security-opt no-new-privileges \
+  --sysctl net.ipv4.conf.all.rp_filter=2 --sysctl net.ipv4.conf.default.rp_filter=2 \
+  --sysctl net.ipv4.ip_forward=1 --sysctl net.ipv6.conf.all.forwarding=1 \
+  --sysctl net.ipv4.ip_unprivileged_port_start=0 \
+  --memory 512m --pids-limit 512 \
   -v /etc/thinkpol:/etc/thinkpol -v /var/lib/thinkpol:/var/lib/thinkpol \
   -p 7000:7000/tcp your-image thinkpol up
 ```
 
-Before that, run it twice with `--rm` instead of `-d --restart unless-stopped`, and at its
-end, instead of `thinkpol up`:
+So first make the config. Run the same line twice with `--rm` instead of `-d --restart
+unless-stopped`, and at its end, instead of `thinkpol up`:
 
 ```sh
 thinkpol config init -isolation container -allow ingress -transports udp

@@ -4,24 +4,46 @@
 // 	protoc        (unknown)
 // source: thinkpol/localapi/v1/localapi.proto
 
-// The local service API: how the CLI and the tray app control the node
-// agent on the same machine, over a Unix socket in a directory of its own
-// (docs/design/desktop-client.md "Desktop client"). Nothing in it is a public address, a private key
-// or a secret (PRD S1, S4): nodes and spaces are opaque ids (hex),
-// addresses are the overlay's, and what failed is named from fixed
-// vocabularies. The exceptions: Diagnose's host parts, root's only, and
-// what a caller hands in or passes on to the admin app, sealed or not:
-// Join's link, HandInMap's and HandInFirstMap's map, a WaitingJoinRequest, the member's own
-// AddressRules.
+// The local API of thinkpol, a VPN: how the command and the desktop app on a computer see and
+// control the thinkpol service that runs there. It is gRPC over a Unix socket, or on Windows a
+// named pipe, and reaches no other computer. In Go the package apisocket of the same module knows
+// where it is and connects.
 //
-// Who may call what is the service's: the socket's directory admits root
-// and the `thinkpol` group; every call checks the caller's credentials
-// again, and gives the group TailLogs and Diagnose without what is root's.
+// # Words
 //
-// A call that is refused fails with the refusal's code as the status's message;
-// the status's details have a google.rpc.ErrorInfo with the code as its reason
-// and what the refusal says besides as its metadata.
-
+// A space is one private network with its own admin, and a node a machine in it. A machine can be
+// in several spaces and runs one of them, the active one. The map is the space's configuration,
+// which its admin signs, and publishes with the admin app. A member is the person who uses the
+// machine. A device is a node that a member uses. A server is one that only works for others, and
+// it runs closed off: apart from the rest of its machine, in a container or with a worker process
+// for each space. Calls that are for a device fail on such a node with the code "closed_off".
+//
+// Nodes are linked. An entry node is one that this node has a link to itself, and an exit is a way
+// out to the internet, by its name. The overlay is the space's own network inside the VPN: its
+// addresses, and the interface (TUN) that carries them. The data plane is the part of the service
+// that carries packets, and an Apply is its taking over of a new map. The preferences are a file
+// of the service's with what the member chose, config.json is the file with what the machine's
+// owner set, and diag is the command that prints what Diagnose returns.
+//
+// # Who may call
+//
+// The service decides, for every call, by the user that the system says is calling. Root (on
+// Windows an administrator) may call everything. By default the members of the group thinkpol may
+// too, but get TailLogs and Diagnose without the parts that are root's. Others can't connect.
+//
+// # What it tells
+//
+// Nodes and spaces are ids in hex, addresses are the overlay's, and what failed is a code from a
+// fixed list. No public address, private key or secret is in an answer, with these exceptions: the
+// host parts of Diagnose, which are root's, and what a caller has handed in or passes on to the
+// admin app.
+//
+// # Refusals
+//
+// A call that is refused fails with a gRPC status whose message is the refusal's code, such as
+// "unknown_space". The status's details have a google.rpc.ErrorInfo with the code as its reason,
+// and what else the refusal says as its metadata. The comments of the calls name the codes. New
+// codes may come: show one that you don't know as it is.
 package localapiv1
 
 import (
@@ -842,7 +864,7 @@ type WatchServersResponse struct {
 	// everyone, until each has asked again.
 	Waiting []*WaitingJoinRequest `protobuf:"bytes,3,rep,name=waiting,proto3" json:"waiting,omitempty"`
 	// What it recorded of itself since its earlier answer, oldest first, at most some 15
-	// minutes back. Only the admin app's key opens them (telemetry.Open).
+	// minutes back. Only the admin app's key opens them (Go package telemetry of this module).
 	Records [][]byte `protobuf:"bytes,4,rep,name=records,proto3" json:"records,omitempty"`
 	// One made for this answer, with figures; only if asked for, and it isn't in records later.
 	Now           []byte `protobuf:"bytes,5,opt,name=now,proto3" json:"now,omitempty"`
@@ -919,7 +941,7 @@ type WaitingJoinRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The id its place has in the map.
 	Place string `protobuf:"bytes,1,opt,name=place,proto3" json:"place,omitempty"`
-	// Only the admin app's key opens it (join.OpenRequest).
+	// Only the admin app's key opens it (Go package join of this module).
 	Sealed        []byte `protobuf:"bytes,2,opt,name=sealed,proto3" json:"sealed,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2849,7 +2871,7 @@ type TailLogsResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Lines as the agent wrote them; render them sanitized all the same.
 	Lines []string `protobuf:"bytes,1,rep,name=lines,proto3" json:"lines,omitempty"`
-	// Lines dropped from the ring before they could be sent.
+	// Lines that were overwritten before they could be sent: the log keeps only the newest.
 	Missed        uint64 `protobuf:"varint,2,opt,name=missed,proto3" json:"missed,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2979,8 +3001,9 @@ func (x *DiagnoseResponse) GetDiagnostics() *Diagnostics {
 	return nil
 }
 
-// Diagnostics is `thinkpol diag`'s snapshot: the evidence a device run
-// records. `thinkpol diag` writes it as JSON with these field names
+// Diagnostics is a snapshot of what the node changed on its host, for people to look at: show it,
+// and don't build on the names in it. The agent is the thinkpol service, and an owner is one of its
+// parts that changes something on the host and records that, to take it back. `thinkpol diag` writes it as JSON with these field names
 // (snake_case) and every field present, unset ones as their zero value
 // or null, but a guard's or a kill switch's `present`, left out when it
 // couldn't be told. A part the agent couldn't read has `unreadable` set
@@ -2993,7 +3016,7 @@ type Diagnostics struct {
 	// meaning changes; not when a field is added. `unreadable` texts are
 	// free-form, and the values of enumerated strings (a route's type, an
 	// Apply's step) may grow without a bump. This is the service's; the
-	// CLI's JSON carries the CLI's own (the localapi package doc's "JSON").
+	// command's JSON carries the command's own.
 	SchemaVersion uint32                 `protobuf:"varint,1,opt,name=schema_version,json=schemaVersion,proto3" json:"schema_version,omitempty"`
 	TakenAt       *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=taken_at,json=takenAt,proto3" json:"taken_at,omitempty"`
 	// The agent's OS ("linux", "darwin") and version; in a snapshot taken
@@ -3567,8 +3590,8 @@ type DiagRoutes struct {
 	state      protoimpl.MessageState `protogen:"open.v1"`
 	Unreadable string                 `protobuf:"bytes,1,opt,name=unreadable,proto3" json:"unreadable,omitempty"`
 	Routes     []*DiagRoute           `protobuf:"bytes,2,rep,name=routes,proto3" json:"routes,omitempty"`
-	// macOS: routes carrying RTF_PROTO2, the flag the agent's owners mark
-	// theirs with, that no owner's record names: another program's, or
+	// macOS: routes with the kernel's flag RTF_PROTO2, by which the owners mark
+	// theirs, that no owner's record names: another program's, or
 	// what an agent left without recording it (owner "").
 	UnrecordedProto2 []*DiagRoute `protobuf:"bytes,3,rep,name=unrecorded_proto2,json=unrecordedProto2,proto3" json:"unrecorded_proto2,omitempty"`
 	unknownFields    protoimpl.UnknownFields
@@ -5310,7 +5333,8 @@ func (x *Space) GetUnreadable() bool {
 
 type Status struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// How config.json has the node run closed off: "container", "supervisor", or
+	// How the node runs closed off: "container", "supervisor", which is a
+	// process with rights that starts a worker without them for each space, or
 	// empty for a node that doesn't.
 	Isolation string `protobuf:"bytes,30,opt,name=isolation,proto3" json:"isolation,omitempty"`
 	// The active space; empty in none.
@@ -6375,8 +6399,8 @@ type DataPlane struct {
 	LastApplyError string      `protobuf:"bytes,4,opt,name=last_apply_error,json=lastApplyError,proto3" json:"last_apply_error,omitempty"`
 	Peers          []*Peer     `protobuf:"bytes,5,rep,name=peers,proto3" json:"peers,omitempty"`
 	Neighbors      []*Neighbor `protobuf:"bytes,6,rep,name=neighbors,proto3" json:"neighbors,omitempty"`
-	// One per WireGuard device: "overlay", and a chain's name per chain
-	// (TP-030).
+	// One per WireGuard device: "overlay", and one for each chain, a way out to the internet, by
+	// its name.
 	Egresses []*Egress `protobuf:"bytes,7,rep,name=egresses,proto3" json:"egresses,omitempty"`
 	// What the map held that the node can't use, and why.
 	Skipped []*Skip `protobuf:"bytes,8,rep,name=skipped,proto3" json:"skipped,omitempty"`
@@ -6390,7 +6414,8 @@ type DataPlane struct {
 	// ".guard") and the routing events its watcher counted by kind
 	// ("route_table.events.links", ".addresses", ".routes", ".own_routes",
 	// ".rules", ".lost"), and how often the overlay interface was re-applied
-	// after its link came up ("interface.reapplies").
+	// after its link came up ("interface.reapplies"). They are for people to
+	// look at: names come and go with versions.
 	Counters map[string]uint64 `protobuf:"bytes,10,rep,name=counters,proto3" json:"counters,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"varint,2,opt,name=value"`
 	// The overlay's TUN, by the name the OS gave it.
 	Interface     string `protobuf:"bytes,11,opt,name=interface,proto3" json:"interface,omitempty"`
@@ -6625,8 +6650,8 @@ type Neighbor struct {
 	// clock; unset unless up. Compare it with other instants rather than
 	// subtracting up_for from a later clock reading.
 	UpSince *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=up_since,json=upSince,proto3" json:"up_since,omitempty"`
-	// Fresh connections dialed to a dialed node because the link was degraded
-	// (path's doc, "Switching").
+	// Fresh connections dialed to the node because the link had got worse than a
+	// new one might be.
 	Redials uint64 `protobuf:"varint,8,opt,name=redials,proto3" json:"redials,omitempty"`
 	// Unset unless down.
 	DownSince *timestamppb.Timestamp `protobuf:"bytes,12,opt,name=down_since,json=downSince,proto3" json:"down_since,omitempty"`
@@ -6755,8 +6780,8 @@ type Link struct {
 	BytesOut   uint64               `protobuf:"varint,11,opt,name=bytes_out,json=bytesOut,proto3" json:"bytes_out,omitempty"`
 	// Frames this link dropped: its packet or control lane was full
 	// (queue_full), its lane for WireGuard handshake messages and keepalives
-	// was (wg_control_queue_full), or CoDel dropped a packet that waited too
-	// long (queue_expired). The node's totals are the counters
+	// was (wg_control_queue_full), or a packet waited too long
+	// (queue_expired). The node's totals are the counters
 	// path.queue_full, path.wg_control_queue_full and path.queue_expired.
 	QueueFull          uint64 `protobuf:"varint,12,opt,name=queue_full,json=queueFull,proto3" json:"queue_full,omitempty"`
 	WgControlQueueFull uint64 `protobuf:"varint,13,opt,name=wg_control_queue_full,json=wgControlQueueFull,proto3" json:"wg_control_queue_full,omitempty"`
@@ -6765,14 +6790,13 @@ type Link struct {
 	// before one: tens of seconds old on an idle link. rtt is the probes'
 	// smoothed one, or a refresh's own; a link busy both ways sends none by itself.
 	MinRtt *durationpb.Duration `protobuf:"bytes,17,opt,name=min_rtt,json=minRtt,proto3" json:"min_rtt,omitempty"`
-	// Its transport's verdict on it as the node last asked
-	// (docs/design/link-health.md): only a dialed link that carries the
+	// Its transport's verdict on it as the node last asked. Only a dialed link that carries the
 	// traffic is asked.
 	Health LinkHealth `protobuf:"varint,18,opt,name=health,proto3,enum=thinkpol.localapi.v1.LinkHealth" json:"health,omitempty"`
 	// Why it isn't healthy, as its transport says: "loss".
 	HealthReason string `protobuf:"bytes,19,opt,name=health_reason,json=healthReason,proto3" json:"health_reason,omitempty"`
 	// What its transport shows of it, read for this status; each
-	// transport's keys are its own (reality's: its package doc). reality's:
+	// transport's keys are its own. reality's:
 	// resent_share, the share of the bytes its outer connection sent that
 	// were resent over the latest window judged (a fraction, left out
 	// before one and where the OS gives no counters); unsent_bound, the

@@ -20,18 +20,19 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
+// Format is a kind of database that [BuildFile] reads.
 type Format string
 
 const (
-	// FormatV2flyGeoIP is v2fly's geoip.dat: a GeoIPList protobuf, as
-	// published by v2fly/geoip and compatible projects.
+	// FormatV2flyGeoIP is geoip.dat, a protocol buffer as github.com/v2fly/geoip and
+	// compatible projects publish it.
 	FormatV2flyGeoIP Format = "v2fly"
 	// FormatDBIPCSV is DB-IP's "IP to Country Lite" CSV: start,end,country.
 	FormatDBIPCSV Format = "dbip"
 )
 
-// Attribution is what a source's license asks to show with lists built
-// from it, wherever they're shown or passed on.
+// Attribution returns the notice that the source's license asks to show with lists built from
+// it, wherever they are shown or passed on. It is empty for an unknown format.
 func (f Format) Attribution() string {
 	switch f {
 	case FormatDBIPCSV:
@@ -42,7 +43,7 @@ func (f Format) Attribution() string {
 	return ""
 }
 
-func FormatFromPath(path string) (Format, error) {
+func formatFromPath(path string) (Format, error) {
 	switch filepath.Ext(strings.TrimSuffix(strings.ToLower(path), ".gz")) {
 	case ".dat":
 		return FormatV2flyGeoIP, nil
@@ -62,15 +63,16 @@ var (
 
 var errTooManyEntries = errors.New("lists: too many entries in the source")
 
+// ErrUnknownName is what [BuildFile] returns when the source has no list of a name asked for.
 var ErrUnknownName = errors.New("lists: no such list in the source")
 
-// Import reads a source, gzipped or not, into one Builder per list name (a
+// importLists reads a source, gzipped or not, into one Builder per list name (a
 // country code, lowercase; v2fly sources also have names such as "private").
 // IPv6 entries stay IPv6, also in IPv4-mapped notation; one overlapping
 // ::ffff:0:0/96 is left out and counted in [Stats.Skipped]: DB-IP's reserved ZZ
 // range ::–1fff:… is one. With only non-empty, other entries are skipped
 // unchecked.
-func Import(r io.Reader, f Format, only []string) (map[string]*Builder, error) {
+func importLists(r io.Reader, f Format, only []string) (map[string]*Builder, error) {
 	keep := func(string) bool { return true }
 	if len(only) > 0 {
 		for _, name := range only {
@@ -114,17 +116,17 @@ func Import(r io.Reader, f Format, only []string) (map[string]*Builder, error) {
 	return out, nil
 }
 
-// List is one built list, a blob the map references.
+// List is one list that [BuildFile] built.
 type List struct {
 	Name   string
 	Set    *Set
-	Blob   []byte
-	SHA256 [32]byte
+	Blob   []byte   // the set's encoding, which is in the file
+	SHA256 [32]byte // of Blob
 	Stats  Stats
 }
 
-// BuildAll returns the lists in name order.
-func BuildAll(lists map[string]*Builder) []List {
+// buildAll returns the lists in name order.
+func buildAll(lists map[string]*Builder) []List {
 	out := make([]List, 0, len(lists))
 	for _, name := range slices.Sorted(maps.Keys(lists)) {
 		set, st := lists[name].Build()

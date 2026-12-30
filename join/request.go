@@ -19,37 +19,40 @@ import (
 	joinv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/join/v1"
 )
 
-// SealedSize is every sealed join request's.
+// SealedSize is the length in bytes of every sealed join request.
 const SealedSize = 512
 
 // maxText bounds each of a join request's strings, in bytes.
 const maxText = 64
 
 var (
+	// ErrRequest is what [OpenRequest] returns for bytes that aren't a request sealed to this
+	// key, or whose keys can't be used.
 	ErrRequest = errors.New("join: not a join request this key can open")
-	// ErrNothingAsked: neither lan nor tunnel.
+	// ErrNothingAsked is what [Request.Seal] returns with both LAN and Tunnel off.
 	ErrNothingAsked = errors.New("join: neither lan nor tunnel is asked for")
 )
 
-// Request is what a machine tells the admin app about itself. Its strings are at
-// most 64 bytes, printable: the rest is cut, by both ends.
+// Request is what a machine tells the admin app about itself. Its strings are for the admin to
+// read: both ends drop what isn't printable and cut them to 64 bytes.
 type Request struct {
 	WireGuardKey netmap.WireGuardKey
-	// MapKey is the key the machine's map section will be sealed to.
+	// MapKey is the public key that the machine's own part of the map will be sealed to.
 	MapKey netmap.NodePublicKey
-	Host   string
-	System string
-	// Version is thinkpol's.
+	Host   string // the machine's own name
+	System string // its operating system
+	// Version is that of the machine's thinkpol.
 	Version string
-	// Name is what the machine's user asks to be called; empty for no wish. It
-	// may not be a name a map takes (netmap.CheckLabel).
+	// Name is what the machine's user asks to be called in the space; empty for no wish. It
+	// may be one that no map takes: check it with netmap.CheckLabel.
 	Name string
-	// LAN: reach the space's nodes and be reached by them. Tunnel:
-	// internet traffic through the space.
+	// LAN asks to reach the space's nodes and be reached by them, Tunnel to send the
+	// machine's internet traffic through the space. At least one is on.
 	LAN, Tunnel bool
 }
 
-// Seal gives other bytes each time, always SealedSize of them.
+// Seal returns the request sealed to the app's key: [SealedSize] bytes, other ones each time. It
+// doesn't check the request's keys; [OpenRequest] does.
 func (r Request) Seal(admin netmap.NodePublicKey) ([]byte, error) {
 	if !r.LAN && !r.Tunnel {
 		return nil, ErrNothingAsked
@@ -65,8 +68,9 @@ func (r Request) Seal(admin netmap.NodePublicKey) ([]byte, error) {
 	return box.SealAnonymous(nil, pad(b, SealedSize-box.AnonymousOverhead), (*[32]byte)(&admin), rand.Reader)
 }
 
-// OpenRequest's request is a stranger's: only its keys are checked, and its
-// strings made fit to show. Whether both switches are off is for the caller.
+// OpenRequest opens a sealed request with the private half of the app's key. Anybody who has
+// the join link can make one, so believe nothing in it before the [Code] was compared. Its keys
+// are checked, and its strings are fit to show. LAN and Tunnel may both be off.
 func OpenRequest(admin netmap.NodePrivateKey, sealed []byte) (Request, error) {
 	if len(sealed) != SealedSize {
 		return Request{}, fmt.Errorf("%w: %d bytes", ErrRequest, len(sealed))
@@ -112,10 +116,11 @@ const (
 	codeMemory = 64 << 10 // KiB
 )
 
-// Code is the six digits both people compare, as `417 702`: of the machine's
-// keys, the space and the place, which the place's credential stands for. It
-// takes about a second and 64 MiB on purpose: a server that throws the real
-// request away and sends its own can't quickly find keys with the same code.
+// Code is the six digits that both people compare, such as "417 702". credential is the secret
+// in the link's Server, and the keys are the machine's, as in its [Request]. Both ends get the
+// same digits from the same input. The digits are made with Argon2id and take about a second and
+// 64 MiB on purpose, so that nobody on the way can quickly find other keys with the same ones.
+// Don't call it where that would block a user interface.
 func Code(space netmap.SpaceID, credential []byte, wireGuard netmap.WireGuardKey, mapKey netmap.NodePublicKey) string {
 	return code(space, credential, wireGuard, mapKey, codePasses, codeMemory)
 }

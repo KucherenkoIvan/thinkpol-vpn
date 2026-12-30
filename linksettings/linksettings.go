@@ -12,33 +12,37 @@ import (
 	transportv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/transport/v1"
 )
 
-// The transports' names in the map.
+// The names of the built-in transports.
 const (
 	UDP     = "udp"
 	Reality = "reality"
 	P2P     = "p2p"
 )
 
-// NeedsAddress reports whether a transport's endpoints and listeners are an IP
-// and a port. One this package doesn't know may do without.
+// NeedsAddress reports whether the transport's endpoints and listeners are an IP address and a
+// port: true for [UDP] and [Reality], false for [P2P] and for a name this package doesn't know,
+// which may need none.
 func NeedsAddress(transport string) bool { return transport == UDP || transport == Reality }
 
 const (
-	// MinSecretSize is of udp's credential, the secret both ends share.
+	// MinSecretSize is the least length in bytes of udp's credential, a random secret that
+	// both ends share.
 	MinSecretSize = 32
-	// ShortIDSize is the size of reality's credential: the short id a device
-	// seals into its ClientHello, a shared secret.
+	// ShortIDSize is the length in bytes of reality's credential, the short id: a random
+	// secret that both ends share. The dialing end sends it encrypted in its first message.
 	ShortIDSize = 8
-	// KeySize is the size of a reality listener's X25519 keys.
+	// KeySize is the length in bytes of a reality listener's X25519 keys, private and public.
 	KeySize = 32
-	// FingerprintChrome is the ClientHello reality's dialer imitates by default.
+	// FingerprintChrome names the browser whose first TLS message reality's dialing end sends.
+	// It is the default and the only one.
 	FingerprintChrome = "chrome"
-	// MinLinkMTU leaves the overlay its minimum of 576 on an unshaped udp link,
-	// the built-in transport with the most overhead (dataplane's tests check it).
+	// MinLinkMTU is the least MTU to give the network under a link. It leaves the packets
+	// inside a udp link 576 bytes, the least that IPv4 may be given.
 	MinLinkMTU = 756
 )
 
-// The bounds of a link's timings, in config.json and in the map.
+// The bounds of a link's timings, which [WakeupLimitFits], [IdleCheckFits] and
+// [RedialIntervalFits] check.
 const (
 	MaxWakeupLimit    = 30 * time.Second
 	MinIdleCheck      = 5 * time.Second
@@ -46,28 +50,36 @@ const (
 	MaxRedialInterval = time.Hour
 )
 
+// WakeupLimitFits reports whether d can be a link's wakeup limit: how much longer than usual an
+// answer may take, as from a phone that has to wake up, before the link counts as dead. Whole
+// seconds, from 0 to [MaxWakeupLimit].
 func WakeupLimitFits(d time.Duration) bool {
 	return d >= 0 && d <= MaxWakeupLimit && d%time.Second == 0
 }
 
-// IdleCheckFits is about a range that both ends of a link are given in whole seconds.
+// IdleCheckFits reports whether a wait between least and most can be a link's idle check: how
+// long a link is quiet, drawn anew each time, before one end asks the other whether it is still
+// there. Whole seconds, from [MinIdleCheck] to [MaxIdleCheck], least not above most.
 func IdleCheckFits(least, most time.Duration) bool {
 	return MinIdleCheck <= least && least <= most && most <= MaxIdleCheck && least%time.Second == 0 && most%time.Second == 0
 }
 
+// RedialIntervalFits reports whether d can be a redial interval: an endpoint is dialed at most
+// once in that time. Whole milliseconds, from 0, which is no limit, to [MaxRedialInterval].
 func RedialIntervalFits(d time.Duration) bool {
 	return d >= 0 && d <= MaxRedialInterval && d%time.Millisecond == 0
 }
 
+// ErrReality is what the checks of a reality link return for settings that no link can have.
 var ErrReality = errors.New("reality: unusable settings")
 
 func invalid(format string, args ...any) error {
 	return fmt.Errorf("%w: %s", ErrReality, fmt.Sprintf(format, args...))
 }
 
-// ParseEndpoint checks what a dialer dials: an IP literal and a port, neither
-// unset. Not for listen addresses, which may be unspecified. An IPv4-mapped
-// address is returned as IPv4.
+// ParseEndpoint reads an address to dial: an IP address, never a name, and a port, as in
+// "192.0.2.1:443" or "[2001:db8::1]:443". The unspecified address and port 0 are errors, so it
+// isn't for addresses to listen on. An IPv4 address in IPv6's notation is returned as IPv4.
 func ParseEndpoint(endpoint string) (netip.AddrPort, error) {
 	ap, err := netip.ParseAddrPort(endpoint)
 	if err != nil {
@@ -79,6 +91,8 @@ func ParseEndpoint(endpoint string) (netip.AddrPort, error) {
 	return netip.AddrPortFrom(ap.Addr().Unmap(), ap.Port()), nil
 }
 
+// CheckUDPDial checks the dialing end of a [UDP] link: its endpoint, a credential of at least
+// [MinSecretSize] bytes, and settings that decode as a UdpDialSettings; nil settings are fine.
 func CheckUDPDial(endpoint string, credential, settings []byte) error {
 	if _, err := ParseEndpoint(endpoint); err != nil {
 		return fmt.Errorf("udp: endpoint: %w", err)
@@ -89,6 +103,8 @@ func CheckUDPDial(endpoint string, credential, settings []byte) error {
 	return proto.Unmarshal(settings, &transportv1.UdpDialSettings{})
 }
 
+// CheckUDPInbound checks what the listening end has of one [UDP] link: a verifier of at least
+// [MinSecretSize] bytes, and settings that decode as a UdpInboundSettings; nil ones are fine.
 func CheckUDPInbound(verifier, settings []byte) error {
 	if len(verifier) < MinSecretSize {
 		return fmt.Errorf("udp: verifier is %d bytes, need at least %d", len(verifier), MinSecretSize)
@@ -96,11 +112,12 @@ func CheckUDPInbound(verifier, settings []byte) error {
 	return proto.Unmarshal(settings, &transportv1.UdpInboundSettings{})
 }
 
-// P2PSettings are a p2p endpoint's: the node to ask for a way, by its address
-// in the space.
+// P2PSettings returns the settings of the dialing end of a [P2P] link: the address inside the
+// VPN of the machine that it leads to.
 func P2PSettings(peer netip.Addr) []byte { return []byte(peer.String()) }
 
-// ParseP2PDial returns whom to ask.
+// ParseP2PDial checks the dialing end of a [P2P] link and returns the address that [P2PSettings]
+// was given. The endpoint must be empty, and the credential at least [MinSecretSize] bytes.
 func ParseP2PDial(endpoint string, credential, settings []byte) (netip.Addr, error) {
 	if endpoint != "" {
 		return netip.Addr{}, fmt.Errorf("p2p: endpoint %q: want none, the two ends find each other", endpoint)
@@ -112,13 +129,17 @@ func ParseP2PDial(endpoint string, credential, settings []byte) (netip.Addr, err
 	return peer, CheckUDPInbound(credential, nil)
 }
 
+// RealityDial is the dialing end of a [Reality] link, as [ParseRealityDial] reads it.
 type RealityDial struct {
 	Endpoint   netip.AddrPort
 	ShortID    [ShortIDSize]byte
-	ServerName string
-	ServerKey  *ecdh.PublicKey
+	ServerName string          // the site's name in the TLS handshake
+	ServerKey  *ecdh.PublicKey // the listener's X25519 key
 }
 
+// ParseRealityDial checks and reads the dialing end of a [Reality] link: its endpoint, a short id
+// as the credential, and settings that are a RealityDialSettings with a server name, a public
+// key of [KeySize] bytes and no fingerprint but [FingerprintChrome].
 func ParseRealityDial(endpoint string, credential, settings []byte) (RealityDial, error) {
 	var d RealityDial
 	var err error
@@ -147,6 +168,7 @@ func ParseRealityDial(endpoint string, credential, settings []byte) (RealityDial
 	return d, nil
 }
 
+// ParseShortID reads a [Reality] link's credential, which is [ShortIDSize] bytes.
 func ParseShortID(b []byte) ([ShortIDSize]byte, error) {
 	var id [ShortIDSize]byte
 	if len(b) != ShortIDSize {
@@ -156,6 +178,8 @@ func ParseShortID(b []byte) ([ShortIDSize]byte, error) {
 	return id, nil
 }
 
+// CheckRealityInbound checks what the listening end has of one [Reality] link: the short id and
+// settings that decode as a RealityInboundSettings; nil ones are fine.
 func CheckRealityInbound(verifier, settings []byte) error {
 	if _, err := ParseShortID(verifier); err != nil {
 		return err
@@ -166,11 +190,15 @@ func CheckRealityInbound(verifier, settings []byte) error {
 	return nil
 }
 
-// OverlayMTU is the overlay MTU an unshaped link leaves: what dataplane's
-// OverlayBudget works out from the transport itself, whose tests compare the
-// two. linkMTU is the map's link_mtu, 0 for none. TCP segments reality's packets
-// to fit the path, so no link_mtu applies to it.
+// OverlayMTU returns the longest packet, in bytes, that fits into a link: what is left of
+// linkMTU, the MTU of the network under it, after the transport's and WireGuard's headers, and at
+// most 8134. It is
+// for a link without shaping, the padding and delays that a link may add. linkMTU is 0 where
+// nobody set one: then udp counts with 1460. A reality link leaves 1370 whatever linkMTU is, as
+// TCP cuts the packets to fit. It counts every other transport as udp.
 func OverlayMTU(transport string, linkMTU int) int {
+	// dataplane's OverlayBudget works the same out from the transport itself, and its tests
+	// compare the two.
 	if transport == Reality {
 		return 1370
 	}

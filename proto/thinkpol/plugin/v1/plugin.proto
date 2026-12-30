@@ -1,15 +1,28 @@
 syntax = "proto3";
 
-// What a transport plugin and thinkpol say to each other. A plugin is a program
-// that carries packets between two machines, in any language with gRPC:
-// docs/writing-a-transport.md takes you from nothing to a running link.
+// What a transport plugin and thinkpol say to each other. thinkpol is a VPN, and a transport is
+// how the encrypted packets of a link between two of its machines get from one to the other. A
+// plugin is a transport of your own: a program in any language with gRPC.
 //
-// thinkpol starts the program, once for all links of its transport, and calls it.
-// The program is a gRPC server on a Unix socket; it never calls thinkpol.
+// thinkpol starts the program on both machines, once for all links of its transport, and calls
+// it. The program is the gRPC server, on a Unix socket, and never calls thinkpol. Its start is
+// go-plugin's handshake (github.com/hashicorp/go-plugin): thinkpol names a directory in the
+// environment variable PLUGIN_UNIX_SOCKET_DIR, and the program makes its socket there and writes
+// one line to standard output, 1|1|unix|/the/socket's/path|grpc. It ends when its standard input
+// ends. Fix gRPC's receive window at 64 KiB a call: left alone it grows to megabytes, and a slow
+// link's packets wait there, where thinkpol can't drop them.
+//
+// In Go the package transportplugin of the same module does all of that, and you implement
+// TransportServiceServer. Embed UnimplementedTransportServiceServer in it, so that it still builds
+// when a method is added.
+//
+// The VPN's configuration, which its admin signs, is its map. It has the addresses, the secrets
+// and your settings, and thinkpol passes them to you.
 package thinkpol.plugin.v1;
 
+// TransportService is what a plugin serves. thinkpol makes several calls at a time.
 service TransportService {
-  // Describe is the first call, and comes again every few seconds: a plugin that
+  // Describe is the first call, and comes again every 10 seconds: a plugin that
   // doesn't answer within 5 seconds is killed and started again.
   rpc Describe(DescribeRequest) returns (DescribeResponse);
 
@@ -25,7 +38,7 @@ service TransportService {
   // a space gives up after three of those in a row. Any other failure is tried again.
   //
   // A call can end though nothing is wrong. The machine that dialed may suspend a link once
-  // nobody has sent anything for a few minutes, on a phone at rest for some seconds: both
+  // nobody has sent anything for a few minutes, on a phone at rest for 16 seconds or more: both
   // machines say so (LinkRequest's suspended) and end the call. The next packet opens a new
   // link: a new call, with the same credential, at any time and many times a day. The user's
   // first packets wait for it for as long as it may take, about 12 seconds and twice your
@@ -36,6 +49,7 @@ service TransportService {
 
 message DescribeRequest {}
 
+// DescribeResponse is what thinkpol has to know about the transport.
 message DescribeResponse {
   // Your transport's name and version, for people to read.
   string name = 1;
@@ -54,6 +68,7 @@ message DescribeResponse {
   IdleCheck idle_check = 5;
 }
 
+// IdleCheck is how long a quiet link waits for its check.
 // Each wait is drawn at random between min and max: 5 seconds to 10 minutes. The checks
 // don't keep a link open that thinkpol closes because nobody sends anything (see Link).
 message IdleCheck {
@@ -61,6 +76,7 @@ message IdleCheck {
   uint32 max_seconds = 2;
 }
 
+// ListenRequest is what a listener needs.
 // The first message has address, settings and options; every message has all the
 // peers, and replaces the ones before it. Answer the first within 5 seconds, with an
 // empty message or by ending the call with what went wrong.
@@ -71,13 +87,15 @@ message ListenRequest {
   // Your own settings for a listener, as whoever made the map wrote them.
   bytes settings = 2;
 
-  // transports.<name>.options of this machine's config: a JSON object.
+  // The options that this machine's owner wrote for the transport in thinkpol's configuration
+  // file: a JSON object.
   string options_json = 3;
 
   // Who may connect. Let nobody else in.
   repeated Peer peers = 4;
 }
 
+// Peer is another machine that may connect.
 message Peer {
   // Say this number when this peer connects. It stays the peer's for the call.
   uint64 id = 1;
@@ -86,6 +104,7 @@ message Peer {
   bytes credential = 2;
 }
 
+// ListenResponse announces a connection.
 // The first message is empty and says that you listen. Any other one is a peer that
 // connected; more empty ones mean nothing.
 message ListenResponse {
@@ -98,6 +117,7 @@ message ListenResponse {
   uint64 link = 2;
 }
 
+// LinkRequest is what goes out on a link.
 // The first message has dial or accept and says which link the call is; all others
 // have packets, but for the last one of a link that is suspended.
 message LinkRequest {
@@ -120,6 +140,7 @@ message LinkRequest {
   bool suspended = 4;
 }
 
+// Dial is what it takes to open a link.
 message Dial {
   // The other machine's address, as the map says it: an IP address and port, or empty.
   string address = 1;
@@ -130,10 +151,12 @@ message Dial {
   // Your own settings for this link, from the map.
   bytes settings = 3;
 
-  // transports.<name>.options of this machine's config: a JSON object.
+  // The options that this machine's owner wrote for the transport in thinkpol's configuration
+  // file: a JSON object.
   string options_json = 4;
 }
 
+// LinkResponse is what comes in from a link.
 // The first message is empty and says that the link is open.
 message LinkResponse {
   // Packets that came from the other machine, each exactly as it was sent: up to

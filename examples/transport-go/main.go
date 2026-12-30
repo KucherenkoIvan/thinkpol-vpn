@@ -1,6 +1,13 @@
-// Transport-go is the smallest whole transport plugin: it passes packets through a
-// TCP connection as they are. It hides nothing from anybody on the way, and whoever
-// records its first bytes can connect with them again.
+// Transport-go is an example of a transport plugin for thinkpol, a VPN: a program that carries
+// the VPN's encrypted packets between two machines. This one passes them through a TCP connection
+// as they are, each behind its length in 2 bytes, and begins with the SHA-256 of the link's
+// secret.
+//
+// It is for reading and copying, not for use: it hides nothing from anybody on the way, and
+// whoever records its first bytes can connect with them again.
+//
+// thinkpol starts it, as the package transportplugin explains. It takes no arguments and no
+// options, and its links need an address with a port.
 package main
 
 import (

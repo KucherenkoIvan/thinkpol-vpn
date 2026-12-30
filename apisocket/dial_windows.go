@@ -2,18 +2,25 @@ package apisocket
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net"
 
 	"github.com/Microsoft/go-winio"
 	"golang.org/x/sys/windows"
+
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/winpipe"
 )
 
-// Dial checks on every connection that an administrator or SYSTEM made the
-// pipe. The server may learn who the client is, not act as it.
+// Dial connects to the service that listens at path, as [Default] names it. The caller closes
+// the connection. ctx bounds the dialing alone.
+//
+// On Windows Dial also checks on every connection that the pipe belongs to the administrators,
+// and returns an error if another program has taken its name. Elsewhere it makes no such
+// check: the socket's directory keeps others out, so name only a path in a directory that
+// nobody but root can write to.
 func Dial(ctx context.Context, path string) (net.Conn, error) {
-	conn, err := winio.DialPipeAccessImpLevel(ctx, path, PipeClientRights, winio.PipeImpLevelIdentification)
+	// At this level the server may learn who the client is, not act as it.
+	conn, err := winio.DialPipeAccessImpLevel(ctx, path, winpipe.ClientRights, winio.PipeImpLevelIdentification)
 	if err != nil {
 		return nil, err
 	}
@@ -25,7 +32,7 @@ func Dial(ctx context.Context, path string) (net.Conn, error) {
 }
 
 func checkOwner(conn net.Conn) error {
-	h, err := PipeHandle(conn)
+	h, err := winpipe.Handle(conn)
 	if err != nil {
 		return err
 	}
@@ -37,16 +44,8 @@ func checkOwner(conn net.Conn) error {
 	if err != nil {
 		return fmt.Errorf("reading the pipe's owner: %w", err)
 	}
-	if owner.String() != Administrators {
+	if owner.String() != winpipe.Administrators {
 		return fmt.Errorf("the pipe is %s's, not the administrators': it isn't the thinkpol service's", owner)
 	}
 	return nil
-}
-
-func PipeHandle(conn net.Conn) (windows.Handle, error) {
-	c, ok := conn.(interface{ Fd() uintptr })
-	if !ok {
-		return 0, errors.New("not a named pipe connection")
-	}
-	return windows.Handle(c.Fd()), nil
 }

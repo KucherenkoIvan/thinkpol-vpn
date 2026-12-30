@@ -18,7 +18,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/agenttest"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/trusteddir"
 	"github.com/KucherenkoIvan/thinkpol-vpn/keyfile"
-	"github.com/KucherenkoIvan/thinkpol-vpn/mobile/android"
+	"github.com/KucherenkoIvan/thinkpol-vpn/mobile/internal/android"
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 

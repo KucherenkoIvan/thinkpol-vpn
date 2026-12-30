@@ -11,18 +11,20 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
 )
 
-// NodeKeys never leave the node, except to its own sandboxed workers over their
-// sockets.
+// NodeKeys are a node's id and private keys. They stay on the node.
 type NodeKeys struct {
 	ID        netmap.NodeID
 	Map       netmap.NodePrivateKey
 	WireGuard netmap.WireGuardPrivateKey
 }
 
-// String keeps the keys out of logs and error messages.
-func (k NodeKeys) String() string   { return "NodeKeys(" + k.ID.String() + ", redacted)" }
+// String shows the id alone, so that the keys stay out of logs.
+func (k NodeKeys) String() string { return "NodeKeys(" + k.ID.String() + ", redacted)" }
+
+// GoString is String, for %#v.
 func (k NodeKeys) GoString() string { return k.String() }
 
+// NewNodeKeys makes a new node's id and keys and writes nothing.
 func NewNodeKeys() NodeKeys {
 	k := NodeKeys{Map: netmap.GenerateNodeKey(), WireGuard: netmap.GenerateWireGuardKey()}
 	for k.ID.IsZero() {
@@ -31,8 +33,10 @@ func NewNodeKeys() NodeKeys {
 	return k
 }
 
-// GenerateNodes makes each node's NodeKeyFile and NodePublicFile in dir, all or
-// none of them, as Write does.
+// GenerateNodes makes the keys of one new node per name and writes <name>.key and <name>.pub
+// for each into dir, which it creates if there is none. It returns the keys in the order of
+// names. It writes all the files or none, as [Write] does. No names, one named twice, or one
+// that [CheckName] refuses are an error.
 func GenerateNodes(dir string, names []string) ([]NodeKeys, error) {
 	if len(names) == 0 {
 		return nil, errors.New("no node names")
@@ -60,12 +64,16 @@ func GenerateNodes(dir string, names []string) ([]NodeKeys, error) {
 	return keys, Write(files...)
 }
 
-// Only the node gets its key file; the map builder reads the public one.
-func NodeKeyFile(name string) string    { return name + ".key" }
+// NodeKeyFile is the name [GenerateNodes] gives a node's private file. On the node itself the
+// file is called node.key.
+func NodeKeyFile(name string) string { return name + ".key" }
+
+// NodePublicFile is the name [GenerateNodes] gives a node's public file.
 func NodePublicFile(name string) string { return name + ".pub" }
 
-// CheckName holds a node's name to overlay names' rules even when the space has
-// no name; it names the node's key files too.
+// CheckName says why name can't be a node's: it must be 1 to 63 lowercase letters, digits and
+// dashes that begin and end with a letter or digit, and not "space" or "recovery", whose key
+// files are the space's.
 func CheckName(name string) error {
 	if err := netmap.CheckLabel(name); err != nil {
 		return fmt.Errorf("node %w", err)

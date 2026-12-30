@@ -25,28 +25,27 @@ func cmpSpan(a, b span) int {
 	return 0
 }
 
-// Builder collects prefixes and ranges, in any order and overlapping freely. The
-// zero Builder is ready to use.
+// Builder collects prefixes and ranges for a [Set]. The zero Builder is ready to use.
 type Builder struct {
 	spans   [2][]span
 	input   [2]int
 	skipped int
 }
 
+// ErrInvalidPrefix is for a prefix or a range that isn't one: a zero netip.Prefix, ends of two
+// families, a last address before the first.
 var ErrInvalidPrefix = errors.New("lists: invalid prefix")
 
-// ErrMappedIPv6 is an IPv6 entry overlapping ::ffff:0:0/96, the IPv4-mapped
-// addresses. Lists hold IPv4 only as IPv4, so one IPv6 entry (::/0) can never put
-// all of IPv4 into a list, and [Set.Contains] can look a mapped address up as
-// IPv4 without ambiguity.
+// ErrMappedIPv6 is for an IPv6 prefix or range that overlaps ::ffff:0:0/96, IPv4's addresses in
+// IPv6's notation. Add those as IPv4.
 var ErrMappedIPv6 = errors.New("lists: IPv6 entry overlaps the IPv4-mapped range ::ffff:0:0/96")
 
 var mapped = span{u128{0, 0xffff << 32}, u128{0, 0xffff<<32 | 0xffffffff}}
 
 func overlapsMapped(s span) bool { return !s.last.less(mapped.first) && !mapped.last.less(s.first) }
 
-// AddPrefix ignores p's host bits. An IPv6 prefix stays IPv6, even in IPv4-mapped
-// notation.
+// AddPrefix adds every address of p, whose host bits it ignores. The errors are
+// [ErrInvalidPrefix] and [ErrMappedIPv6]; the Builder is then as it was.
 func (b *Builder) AddPrefix(p netip.Prefix) error {
 	if !p.IsValid() {
 		return fmt.Errorf("%w: %v", ErrInvalidPrefix, p)
@@ -62,7 +61,8 @@ func (b *Builder) AddPrefix(p netip.Prefix) error {
 	return nil
 }
 
-// AddRange is inclusive. IPv6 stays IPv6, as in [Builder.AddPrefix].
+// AddRange adds first, last and every address between them, both of one family. Its errors are
+// those of [Builder.AddPrefix].
 func (b *Builder) AddRange(first, last netip.Addr) error {
 	if !first.IsValid() || !last.IsValid() || first.Zone() != "" || last.Zone() != "" {
 		return fmt.Errorf("%w: range %v-%v", ErrInvalidPrefix, first, last)
@@ -80,7 +80,7 @@ func (b *Builder) AddRange(first, last netip.Addr) error {
 	return nil
 }
 
-// AddSet counts s in [Stats] as its prefixes.
+// AddSet adds every address of s. In [Stats] each of its prefixes counts as one added.
 func (b *Builder) AddSet(s *Set) {
 	if s == nil {
 		return
@@ -93,17 +93,20 @@ func (b *Builder) AddSet(s *Set) {
 	}
 }
 
+// Stats are the numbers of one [Builder.Build].
 type Stats struct {
 	// Added4 and Added6 count what was added: prefixes and ranges, one each.
-	Added4, Added6       int
+	Added4, Added6 int
+	// Prefixes4 and Prefixes6 count the set's prefixes, the fewest that cover it.
 	Prefixes4, Prefixes6 int
-	Addresses4           uint64
-	// Skipped counts entries an importer left out over [ErrMappedIPv6].
+	// Addresses4 counts the set's IPv4 addresses.
+	Addresses4 uint64
+	// Skipped counts entries of a database that [BuildFile] left out over [ErrMappedIPv6].
 	Skipped int
 }
 
-// Build merges overlapping and adjacent ranges, so the set is the unique minimal
-// list of prefixes covering the same addresses. The Builder stays usable.
+// Build returns the set of everything added so far, with overlapping and adjacent ranges
+// merged. The Builder stays usable: add more and build again.
 func (b *Builder) Build() (*Set, Stats) {
 	s := &Set{}
 	for f := range b.spans {
@@ -174,9 +177,8 @@ type Set struct {
 	spans [2][]span
 }
 
-// Contains ignores zones. An IPv4-mapped address is looked up as the IPv4 address
-// it maps: a set holds no IPv6 inside ::ffff:0:0/96, so that is the only lookup
-// that can match.
+// Contains reports whether a is in the set. It ignores a's zone, and looks up an IPv4 address in
+// IPv6's notation as IPv4. The zero Addr is in no set.
 func (s *Set) Contains(a netip.Addr) bool {
 	if s == nil || !a.IsValid() {
 		return false
@@ -187,8 +189,8 @@ func (s *Set) Contains(a netip.Addr) bool {
 	return i < len(spans) && !v.less(spans[i].first)
 }
 
-// Prefixes returns the set as its minimal list of prefixes, IPv4 first, each
-// family in address order.
+// Prefixes returns the fewest prefixes that cover the set, IPv4 first, each family in the order
+// of its addresses.
 func (s *Set) Prefixes() []netip.Prefix {
 	if s == nil {
 		return nil
@@ -204,11 +206,11 @@ func (s *Set) Prefixes() []netip.Prefix {
 	return out
 }
 
-// Range is inclusive.
+// Range is the addresses from First to Last, both included.
 type Range struct{ First, Last netip.Addr }
 
-// Ranges is in Prefixes' order. Ranges are never adjacent, so there are fewer than
-// prefixes: what an interval set in a firewall wants.
+// Ranges returns the set as ranges, in the order of [Set.Prefixes]. No two of them touch, so
+// there are never more than prefixes: good for a firewall that takes intervals.
 func (s *Set) Ranges() []Range {
 	if s == nil {
 		return nil
@@ -222,6 +224,7 @@ func (s *Set) Ranges() []Range {
 	return out
 }
 
+// Minus returns the addresses of s that aren't in t.
 func (s *Set) Minus(t *Set) *Set {
 	out := &Set{}
 	if s == nil {
@@ -257,12 +260,15 @@ func (s *Set) Minus(t *Set) *Set {
 	return out
 }
 
+// Intersect returns the addresses that are in both.
 func (s *Set) Intersect(t *Set) *Set { return s.Minus(s.Minus(t)) }
 
+// IsEmpty reports whether the set has no address.
 func (s *Set) IsEmpty() bool {
 	return s == nil || len(s.spans[fam4]) == 0 && len(s.spans[fam6]) == 0
 }
 
+// Equal reports whether both have the same addresses.
 func (s *Set) Equal(t *Set) bool {
 	var a, b [2][]span
 	if s != nil {

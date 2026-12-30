@@ -1,5 +1,40 @@
-// Package mobile is the agent for `gomobile bind`: the core of the Android app, a process of
-// its own that the app's holder starts. Its other side is that repository's.
+// Package mobile is the thinkpol VPN's service as a library for an Android app. Bind it with
+// gomobile, which makes a Java or Kotlin library of it: that is why its functions take and return
+// only strings, numbers, bytes and interfaces.
+//
+// It is for an app that is to be a node, a machine of a private network called a space. To control
+// a thinkpol that is installed on a computer, use the package apisocket of the module
+// github.com/KucherenkoIvan/thinkpol-vpn instead.
+//
+// # What the app has to do
+//
+// Three parts work together, best as three processes:
+//
+//   - the window, which the user sees. It speaks the local API through [Core.Call] and
+//     [Core.Watch];
+//   - the holder, the app's VpnService, which Android knows as the VPN. It implements [Holder];
+//   - the core, which has one [Core] from [NewCore] and runs it with [Core.Run]. It is outside
+//     the VPN, so exclude the app from it.
+//
+// Run returns when the core is done: after [Core.Stop], after the user's Quit, or with an error. In
+// each case end the process. After an error start a new one, and leave the VPN up meanwhile, so
+// that nothing goes around it. Tell the core with [Core.SetNetwork] when the phone changes networks
+// and with [Core.Rest] when its screen goes off or on.
+//
+// # The local API
+//
+// Call and Watch take the name of a method of LocalService and its request, and return its
+// answer, all as JSON in the mapping of protocol buffers (proto3). The methods and messages, with
+// their comments, are in the package proto/gen/thinkpol/localapi/v1 of the module named above. A
+// machine in no space yet has the API too, and joins by the method Join.
+//
+// # Errors, goroutines and other systems
+//
+// Every method may be called from several threads at once, except SetNetwork: one call of it at a
+// time. A [Core] comes from NewCore; the zero one isn't usable. The errors of Call and Watch, and
+// the end of a stream, are a JSON object with code, details and message, as [Core.Call] says. Other
+// errors are texts. The package builds on macOS too, for tests, but the
+// core can't take over a VPN.
 package mobile
 
 import (
@@ -31,24 +66,39 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/trusteddir"
-	"github.com/KucherenkoIvan/thinkpol-vpn/mobile/android"
+	"github.com/KucherenkoIvan/thinkpol-vpn/mobile/internal/android"
 )
 
-// Holder is the app's process that Android knows as the VPN.
+// Holder is the app's VpnService, as the core sees it. The app implements it. The core may call
+// it from several threads at once.
 type Holder interface {
-	// SetUp makes the VPN that vpn describes (JSON, android.VPN) and returns its TUN's
-	// descriptor, which is the core's from then on. The one that is up with the same vpn
-	// stays, and its descriptor is returned.
+	// SetUp makes the VPN that vpn describes and returns the file descriptor of its
+	// interface, which is the core's from then on: detach it. If the VPN that is up was made
+	// from the same vpn, keep it and return its descriptor. vpn is a JSON object:
+	//
+	//	addresses  the interface's addresses, as prefixes
+	//	routes     the prefixes that go into the VPN
+	//	excluded   parts of routes that stay outside
+	//	resolver   the address of the DNS server to set
+	//	search     the DNS search domains
+	//	mtu        the interface's MTU
+	//	apps       the package names of the only apps that it is for; none: every app
+	//
+	// The names are those of VpnService.Builder's methods, more or less. A list may be null.
 	SetUp(vpn string) (int, error)
+	// TakeDown leaves the phone without a VPN. Without one it does nothing.
 	TakeDown() error
-	// Covers is whether the VPN is for the app that has this socket (addresses of 4 or 16
-	// bytes). Only asked while the VPN is for some apps.
+	// Covers says whether the VPN is for the app that has this connection, as
+	// ConnectivityManager.getConnectionOwnerUid tells it: protocol is the IP protocol's number,
+	// from the phone's end, and addresses have 4 or 16 bytes. False where nobody has it. The
+	// core asks only while the VPN is for some apps.
 	Covers(protocol int, from []byte, fromPort int, to []byte, toPort int) bool
-	// SitesChanged says that sites go another way from now on (android.Holder).
+	// SitesChanged says that some sites go another way from now on. Have apps ask for
+	// names again, as after a change of networks.
 	SitesChanged()
 }
 
-// Core is this process's node, or its joining.
+// Core is the phone's node, or, while it is in no space, its joining one.
 type Core struct {
 	dir, version string
 	logs         agent.Logs
@@ -62,7 +112,9 @@ type Core struct {
 	stop         context.CancelFunc
 }
 
-// NewCore's dir is the app's alone and holds everything the node keeps. The core runs once.
+// NewCore returns a core that keeps everything in dir, its keys too: a directory that is the app's
+// alone, with a path short enough for a Unix socket in it, some 80 bytes. version is the app's,
+// which the local API reports. Make one core a process, and run it once.
 func NewCore(dir, version string, h Holder) (*Core, error) {
 	c := &Core{dir: dir, version: version, holder: h}
 	c.ctx, c.stop = context.WithCancel(context.Background())
@@ -88,9 +140,8 @@ var processLogs = sync.OnceValues(func() (agent.Logs, error) {
 
 func (c *Core) socket() string { return filepath.Join(c.dir, "api", "api.sock") }
 
-// Run runs the active space's node, or a machine in no space that may join one, until
-// Stop (nil), a member's Quit (nil) or a failure. The process then ends, and a holder that is
-// there starts another.
+// Run runs the node, or in no space waits for one to join, and returns when that is over: nil after
+// [Core.Stop] and after the user's Quit, an error otherwise. End the process then.
 func (c *Core) Run() error {
 	defer func() { _ = c.api.Close() }()
 	if err := c.run(); err != nil && !errors.Is(err, agent.ErrQuit) {
@@ -155,14 +206,15 @@ func (c *Core) config() (agent.Config, error) {
 	return cfg, err
 }
 
+// Stop has [Core.Run] return. The VPN stays as it is.
 func (c *Core) Stop() { c.stop() }
 
 // restWithin is how long the phone stays awake for its links to be suspended, which takes
 // some 20 s without traffic.
 const restWithin = time.Minute
 
-// Rest says whether the phone rests, its screen off. With resting it returns once the phone
-// may sleep.
+// Rest tells the core whether the phone rests, with its screen off. With resting it returns once
+// the phone may sleep, after a minute at the latest: hold a wake lock until then.
 func (c *Core) Rest(resting bool) {
 	ctx, cancel := context.WithTimeout(c.ctx, restWithin)
 	defer cancel()
@@ -171,9 +223,11 @@ func (c *Core) Rest(resting bool) {
 	}
 }
 
-// SetNetwork is the phone's network without the VPN: what Android calls it, the phone's IPv4
-// address in it as a prefix, its gateway, and its resolvers, separated by spaces. Empty:
-// there is none. One call at a time.
+// SetNetwork tells the core of the network that the phone is on, not counting the VPN: Android's
+// name for it, the phone's IPv4 address in it as a prefix such as 192.0.2.7/24, the gateway's
+// address, and the addresses of its DNS servers, separated by spaces. What there is none of is
+// empty, and without a network all are. Call it at the start and on every change, one call at a
+// time. An address that can't be read is an error, and the core goes on with the network before.
 func (c *Core) SetNetwork(name, address, gateway, resolvers string) error {
 	var n android.Network
 	var err error

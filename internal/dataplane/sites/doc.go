@@ -6,7 +6,7 @@
 //   - [Flows] has a site's packets into a tunnel carry its real address there, and the answers
 //     the one that the app knows.
 //   - [Direct] opens the connections to direct sites itself, by sockets outside the tunnel. A
-//     phone's do ([package android]).
+//     phone's do.
 //   - [TUN] is a computer's: the kernel takes a direct site's packets around the tunnel by
 //     itself ([Kernel]), and the rest come by the TUN. Where the kernel can't, on macOS and
 //     Windows, direct sites have a TUN of their own ([Own]), and this process opens their
@@ -26,6 +26,4 @@
 // doesn't know it (yet), its packets come to the TUN, which refuses them. With [Own] that TUN
 // opens the ones that go direct by now, and Own's refuses those that don't any more. While no agent runs
 // there is no TUN, and the routes refuse them.
-//
-// [package android]: https://pkg.go.dev/github.com/KucherenkoIvan/thinkpol-vpn/mobile/android
 package sites

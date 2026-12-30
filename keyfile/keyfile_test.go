@@ -41,7 +41,7 @@ func TestFilesAreTheDesignsLayout(t *testing.T) {
 		"space.key":    {"space-id", "ipv6-network", "signing-private-key"},
 		"recovery.key": {"space-id", "recovery-private-key"},
 	}
-	all := Files()
+	all := []File{NodeKey(), NodePublic(), SpacePublic(), SpaceKey(), RecoveryKey()}
 	if len(all) != len(want) {
 		t.Fatalf("%d files, want %d", len(all), len(want))
 	}
@@ -57,8 +57,7 @@ func TestFilesAreTheDesignsLayout(t *testing.T) {
 	// The layouts are copies: changing one changes no file.
 	NodeKey().Fields()[0] = MapPublicKey()
 	Fields()[0] = MapPublicKey()
-	Files()[0] = SpaceKey()
-	if NodeKey().Fields()[0] != NodeID() || Fields()[0] != NodeID() || Files()[0].Name != "node.key" {
+	if NodeKey().Fields()[0] != NodeID() || Fields()[0] != NodeID() {
 		t.Fatal("a returned slice aliases the table")
 	}
 }
@@ -69,7 +68,7 @@ func TestFilesAreTheDesignsLayout(t *testing.T) {
 func TestValueTakesOnlyItsOwnKind(t *testing.T) {
 	const hex = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff"
 	for _, f := range Fields() {
-		if got, err := f.Value(f.Format(hex)); err != nil || got != hex {
+		if got, err := f.Value(f.format(hex)); err != nil || got != hex {
 			t.Errorf("%s: %q, %v", f.Name, got, err)
 		}
 		for _, o := range Fields() {

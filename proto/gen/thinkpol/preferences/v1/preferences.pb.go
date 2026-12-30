@@ -4,6 +4,10 @@
 // 	protoc        (unknown)
 // source: thinkpol/preferences/v1/preferences.proto
 
+// The file in which a thinkpol VPN's service keeps what the user of the machine has chosen, such
+// as the kill switch or the exit. Only the service reads and writes it, and its place and its
+// fields may change: a program that wants to show or change a choice asks the service, over the
+// API of the package thinkpol.localapi.v1.
 package preferencesv1
 
 import (
@@ -21,14 +25,15 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// The mode. Its type keeps its old name: with another, buf breaking wants another field
-// number, and the member's stored mode would be lost.
+// RouteScope is the mode: what the machine sends into the VPN.
 type RouteScope int32
 
 const (
 	RouteScope_ROUTE_SCOPE_UNSPECIFIED RouteScope = 0
-	RouteScope_ROUTE_SCOPE_TUNNEL      RouteScope = 1
-	RouteScope_ROUTE_SCOPE_LAN         RouteScope = 2
+	// Internet traffic too.
+	RouteScope_ROUTE_SCOPE_TUNNEL RouteScope = 1
+	// Only what goes to the VPN's own machines.
+	RouteScope_ROUTE_SCOPE_LAN RouteScope = 2
 )
 
 // Enum value maps for RouteScope.
@@ -72,13 +77,16 @@ func (RouteScope) EnumDescriptor() ([]byte, []int) {
 	return file_thinkpol_preferences_v1_preferences_proto_rawDescGZIP(), []int{0}
 }
 
+// AddressAction is what an AddressRule does.
 type AddressAction int32
 
 const (
 	AddressAction_ADDRESS_ACTION_UNSPECIFIED AddressAction = 0
-	AddressAction_ADDRESS_ACTION_DIRECT      AddressAction = 1
-	AddressAction_ADDRESS_ACTION_TUNNEL      AddressAction = 2
-	AddressAction_ADDRESS_ACTION_BLOCK       AddressAction = 3
+	// Around the VPN.
+	AddressAction_ADDRESS_ACTION_DIRECT AddressAction = 1
+	// Through the VPN.
+	AddressAction_ADDRESS_ACTION_TUNNEL AddressAction = 2
+	AddressAction_ADDRESS_ACTION_BLOCK  AddressAction = 3
 )
 
 // Enum value maps for AddressAction.
@@ -124,15 +132,16 @@ func (AddressAction) EnumDescriptor() ([]byte, []int) {
 	return file_thinkpol_preferences_v1_preferences_proto_rawDescGZIP(), []int{1}
 }
 
+// SplitTunnel is which internet traffic goes through the VPN.
 type SplitTunnel int32
 
 const (
 	SplitTunnel_SPLIT_TUNNEL_UNSPECIFIED SplitTunnel = 0
-	// What the space's rules say.
+	// What the rules of the VPN's admin say.
 	SplitTunnel_SPLIT_TUNNEL_SPACE SplitTunnel = 1
 	// Everything but the local ranges into the tunnel.
 	SplitTunnel_SPLIT_TUNNEL_OFF SplitTunnel = 2
-	// As off, but the space's domestic list goes direct too.
+	// As off, but the addresses that the admin lists as domestic go around it too.
 	SplitTunnel_SPLIT_TUNNEL_DOMESTIC_DIRECT SplitTunnel = 3
 )
 
@@ -179,22 +188,22 @@ func (SplitTunnel) EnumDescriptor() ([]byte, []int) {
 	return file_thinkpol_preferences_v1_preferences_proto_rawDescGZIP(), []int{2}
 }
 
-// Preferences is preferences.pb: the member's choices, each unset
-// until the member makes it (docs/design/configuration.md "preferences.pb").
+// Preferences is the whole file. A choice is unset until the user makes it.
 type Preferences struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	ConnectOnBoot *bool                  `protobuf:"varint,1,opt,name=connect_on_boot,json=connectOnBoot,proto3,oneof" json:"connect_on_boot,omitempty"`
-	// A value this binary doesn't know is read as SPLIT_TUNNEL_OFF.
+	// Which internet traffic goes through the VPN. An unknown value is read as
+	// SPLIT_TUNNEL_OFF.
 	SplitTunnel       *SplitTunnel `protobuf:"varint,2,opt,name=split_tunnel,json=splitTunnel,proto3,enum=thinkpol.preferences.v1.SplitTunnel,oneof" json:"split_tunnel,omitempty"`
 	KillSwitch        *bool        `protobuf:"varint,3,opt,name=kill_switch,json=killSwitch,proto3,oneof" json:"kill_switch,omitempty"`
 	AllowLocalNetwork *bool        `protobuf:"varint,4,opt,name=allow_local_network,json=allowLocalNetwork,proto3,oneof" json:"allow_local_network,omitempty"`
 	Mode              *RouteScope  `protobuf:"varint,5,opt,name=mode,proto3,enum=thinkpol.preferences.v1.RouteScope,oneof" json:"mode,omitempty"`
-	// A chain's name.
+	// The way out to the internet, by its name in the VPN.
 	Exit *string `protobuf:"bytes,6,opt,name=exit,proto3,oneof" json:"exit,omitempty"`
-	// In order, ahead of the split tunnel's rules. Present, they stand in for
-	// config.json's.
+	// In order, ahead of the split tunnel's rules. Present, they stand in for those of the
+	// machine's configuration file.
 	AddressRules *AddressRules `protobuf:"bytes,8,opt,name=address_rules,json=addressRules,proto3" json:"address_rules,omitempty"`
-	// By the entry node's id in hex; none for automatic.
+	// How to connect to a node, by its id in hex; none for automatic.
 	TransportChoices map[string]*TransportChoice `protobuf:"bytes,9,rep,name=transport_choices,json=transportChoices,proto3" json:"transport_choices,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	// A phone's.
 	Apps          *Apps `protobuf:"bytes,10,opt,name=apps,proto3" json:"apps,omitempty"`
@@ -341,9 +350,11 @@ func (x *Apps) GetNames() []string {
 	return nil
 }
 
+// TransportChoice is how to connect to one node.
 type TransportChoice struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Off   bool                   `protobuf:"varint,1,opt,name=off,proto3" json:"off,omitempty"`
+	// Not at all.
+	Off bool `protobuf:"varint,1,opt,name=off,proto3" json:"off,omitempty"`
 	// The only transports tried, in this order.
 	Order         []string `protobuf:"bytes,2,rep,name=order,proto3" json:"order,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -394,6 +405,7 @@ func (x *TransportChoice) GetOrder() []string {
 	return nil
 }
 
+// AddressRules are the user's own rules, the first that matches first.
 type AddressRules struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Rules         []*AddressRule         `protobuf:"bytes,1,rep,name=rules,proto3" json:"rules,omitempty"`
@@ -438,9 +450,10 @@ func (x *AddressRules) GetRules() []*AddressRule {
 	return nil
 }
 
+// AddressRule is where traffic to a prefix or a site goes.
 type AddressRule struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Canonical text form.
+	// In the canonical text form, such as 192.0.2.0/24.
 	Prefix string        `protobuf:"bytes,1,opt,name=prefix,proto3" json:"prefix,omitempty"`
 	Action AddressAction `protobuf:"varint,2,opt,name=action,proto3,enum=thinkpol.preferences.v1.AddressAction" json:"action,omitempty"`
 	// Instead of a prefix: a domain suffix, in ASCII.

@@ -23,7 +23,11 @@ var localPrefixes = []string{
 	"ff00::/8",           // multicast
 }
 
-// Local is the built-in set of local ranges.
+// Local returns the addresses of the network around a machine: the private ranges 10.0.0.0/8,
+// 172.16.0.0/12, 192.168.0.0/16 and fc00::/7, link-local 169.254.0.0/16 and fe80::/10, multicast
+// 224.0.0.0/4 and ff00::/8, and the broadcast address 255.255.255.255. It has neither loopback nor
+// 100.64.0.0/10, the shared range of internet providers, which thinkpol VPNs take their own
+// addresses from.
 var Local = sync.OnceValue(func() *Set {
 	var b Builder
 	for _, p := range localPrefixes {
@@ -35,8 +39,7 @@ var Local = sync.OnceValue(func() *Set {
 	return s
 })
 
-// All is every address a list can hold: not ::ffff:0:0/96, whose addresses are
-// looked up as IPv4 (see [Set.Contains]).
+// All returns every address that a set can hold: all of IPv4, and all of IPv6 but ::ffff:0:0/96.
 var All = sync.OnceValue(func() *Set {
 	var b Builder
 	for _, r := range [][2]string{

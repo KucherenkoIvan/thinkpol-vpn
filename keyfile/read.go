@@ -56,27 +56,30 @@ func keyFields(path string, data []byte, layout File) (map[string]string, error)
 	return fields, nil
 }
 
-// Text is the node's own key file.
+// Text returns the text of the node's private file, node.key.
 func (k NodeKeys) Text() []byte {
 	return NodeKey().Text("This node's own: private, they never leave it", map[Field]string{
 		NodeID(): k.ID.String(), MapPrivateKey(): hex.EncodeToString(k.Map[:]), WireGuardPrivateKey(): hex.EncodeToString(k.WireGuard[:]),
 	})
 }
 
+// TrustText returns the text of space.pub.
 func TrustText(t netmap.Trust) []byte {
 	return SpacePublic().Text("The space's public ones: every map is verified with them", map[Field]string{
 		SpaceID(): t.SpaceID.String(), SigningPublicKey(): hex.EncodeToString(t.SigningKey), RecoveryPublicKey(): hex.EncodeToString(t.RecoveryKey),
 	})
 }
 
-// PublicText is what the admin's folder has of a node.
+// PublicText returns the text of the node's public file.
 func (k NodeKeys) PublicText() []byte {
 	return NodePublic().Text("Id and public keys of a node, for the map builder", map[Field]string{
 		NodeID(): k.ID.String(), MapPublicKey(): k.Map.Public().String(), WireGuardPublicKey(): k.WireGuard.Public().String(),
 	})
 }
 
-// ParseNodeKeys has path for its errors alone.
+// ParseNodeKeys reads the text of a node.key. path is for its errors alone. It refuses an
+// unknown field, a missing, repeated or empty one, a value of another kind or length, and an
+// id of zeros.
 func ParseNodeKeys(path string, data []byte) (NodeKeys, error) {
 	f, err := keyFields(path, data, NodeKey())
 	if err != nil {
@@ -99,7 +102,7 @@ func ParseNodeKeys(path string, data []byte) (NodeKeys, error) {
 	return k, nil
 }
 
-// ParseTrust is ParseNodeKeys for the space's public file.
+// ParseTrust reads the text of a space.pub as [ParseNodeKeys] does a node.key.
 func ParseTrust(path string, data []byte) (netmap.Trust, error) {
 	f, err := keyFields(path, data, SpacePublic())
 	if err != nil {

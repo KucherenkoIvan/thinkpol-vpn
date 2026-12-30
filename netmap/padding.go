@@ -5,10 +5,10 @@ import (
 	"math/bits"
 )
 
-// Padding hides the number of nodes and what each node does (S6): the section
+// Padding hides the number of nodes and what each node does: the section
 // count and the sections' one shared length are powers of two.
 //
-// minSectionSize covers the PRD's scale (10 servers, 20 devices) with room to
+// minSectionSize covers a space of 10 servers and 20 devices with room to
 // spare, so such spaces all look alike; a much larger space moves to a bigger
 // bucket, which is the residual leak. The section limits allow more than
 // MaxEnvelopeSize, which is the one that binds.

@@ -9,16 +9,18 @@ import (
 	"runtime"
 )
 
-// Contents is a key file to write.
+// Contents is a key file to write with [Write].
 type Contents struct {
 	Path    string
-	Comment string // the file's first line
+	Comment string // one line for people, without its full stop, at the file's top
 	Layout  File
-	Values  map[Field]string // one for each of the layout's fields, as Field.Format takes it
+	Values  map[Field]string // without prefixes, exactly one for each of Layout's fields
 }
 
-// Write is all or nothing: no file is replaced, and nothing is left behind on
-// failure. The files are durable once it returns.
+// Write writes all the files or none. It fails if one of them exists, creates missing
+// directories with mode 0700, and removes what it has written if a later file fails. Once it
+// returns nil the files survive a power cut. It takes the values as they are: whether they are
+// good hex is for the caller.
 func Write(files ...Contents) (err error) {
 	for _, f := range files {
 		if _, err := os.Lstat(f.Path); !errors.Is(err, fs.ErrNotExist) {
@@ -61,11 +63,12 @@ func Write(files ...Contents) (err error) {
 	return nil
 }
 
-// Text is the file as Write lays it out.
+// Text returns the file's text as [Write] writes it. values are without prefixes; a field
+// without a value gets an empty one, which no reader takes.
 func (f File) Text(comment string, values map[Field]string) []byte {
 	b := []byte("# thinkpol keys. " + comment + ".\n")
 	for _, field := range f.fields {
-		b = fmt.Appendf(b, "%s: %q\n", field.Name, field.Format(values[field]))
+		b = fmt.Appendf(b, "%s: %q\n", field.Name, field.format(values[field]))
 	}
 	return b
 }

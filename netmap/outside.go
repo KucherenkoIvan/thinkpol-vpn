@@ -9,24 +9,28 @@ import (
 	netmapv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/netmap/v1"
 )
 
-// Outside is who outside the space helps its nodes find each other when they reach
-// none of its servers. Zero: nobody hears of them.
+// Outside is the public servers that help two nodes find each other when they reach no node
+// that could. Zero is none: then nobody outside the space hears of them.
 type Outside struct {
-	// STUN servers tell a node its outside address.
+	// STUN servers (RFC 8489) tell a node the address that others see it at.
 	STUN []netip.AddrPort
-	// NostrRelays pass on the nodes' sealed notes. All sections have them in one order.
+	// NostrRelays, servers of the Nostr protocol, pass on sealed notes between nodes. Give
+	// them to every section in the same order.
 	NostrRelays []NostrRelay
 }
 
+// NostrRelay is one server of [Outside].
 type NostrRelay struct {
 	URL string // wss://host[:port][/path]
-	// Address is the host's: nodes ask no DNS.
+	// Address is the host's IPv4 address and port, as nodes ask no DNS for it.
 	Address netip.AddrPort
 }
 
 // maxOutside is of each.
 const maxOutside = 16
 
+// Validate returns an error for more than 16 servers of a kind, one listed twice, an address
+// that isn't IPv4 with a port, or a URL that [CheckNostrURL] refuses.
 func (o Outside) Validate() error {
 	if len(o.STUN) > maxOutside || len(o.NostrRelays) > maxOutside {
 		return fmt.Errorf("%d STUN servers and %d Nostr relays, at most %d of each", len(o.STUN), len(o.NostrRelays), maxOutside)
@@ -60,6 +64,8 @@ func checkOutside(a netip.AddrPort) error {
 	return nil
 }
 
+// CheckNostrURL returns an error if s isn't a relay's address: a wss URL of at most 256 bytes with
+// a host, and without a user or a fragment.
 func CheckNostrURL(s string) error {
 	u, err := url.Parse(s)
 	if err != nil {

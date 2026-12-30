@@ -1,27 +1,51 @@
 syntax = "proto3";
 
-// The local service API: how the CLI and the tray app control the node
-// agent on the same machine, over a Unix socket in a directory of its own
-// (docs/design/desktop-client.md "Desktop client"). Nothing in it is a public address, a private key
-// or a secret (PRD S1, S4): nodes and spaces are opaque ids (hex),
-// addresses are the overlay's, and what failed is named from fixed
-// vocabularies. The exceptions: Diagnose's host parts, root's only, and
-// what a caller hands in or passes on to the admin app, sealed or not:
-// Join's link, HandInMap's and HandInFirstMap's map, a WaitingJoinRequest, the member's own
-// AddressRules.
+// The local API of thinkpol, a VPN: how the command and the desktop app on a computer see and
+// control the thinkpol service that runs there. It is gRPC over a Unix socket, or on Windows a
+// named pipe, and reaches no other computer. In Go the package apisocket of the same module knows
+// where it is and connects.
 //
-// Who may call what is the service's: the socket's directory admits root
-// and the `thinkpol` group; every call checks the caller's credentials
-// again, and gives the group TailLogs and Diagnose without what is root's.
+// # Words
 //
-// A call that is refused fails with the refusal's code as the status's message;
-// the status's details have a google.rpc.ErrorInfo with the code as its reason
-// and what the refusal says besides as its metadata.
+// A space is one private network with its own admin, and a node a machine in it. A machine can be
+// in several spaces and runs one of them, the active one. The map is the space's configuration,
+// which its admin signs, and publishes with the admin app. A member is the person who uses the
+// machine. A device is a node that a member uses. A server is one that only works for others, and
+// it runs closed off: apart from the rest of its machine, in a container or with a worker process
+// for each space. Calls that are for a device fail on such a node with the code "closed_off".
+//
+// Nodes are linked. An entry node is one that this node has a link to itself, and an exit is a way
+// out to the internet, by its name. The overlay is the space's own network inside the VPN: its
+// addresses, and the interface (TUN) that carries them. The data plane is the part of the service
+// that carries packets, and an Apply is its taking over of a new map. The preferences are a file
+// of the service's with what the member chose, config.json is the file with what the machine's
+// owner set, and diag is the command that prints what Diagnose returns.
+//
+// # Who may call
+//
+// The service decides, for every call, by the user that the system says is calling. Root (on
+// Windows an administrator) may call everything. By default the members of the group thinkpol may
+// too, but get TailLogs and Diagnose without the parts that are root's. Others can't connect.
+//
+// # What it tells
+//
+// Nodes and spaces are ids in hex, addresses are the overlay's, and what failed is a code from a
+// fixed list. No public address, private key or secret is in an answer, with these exceptions: the
+// host parts of Diagnose, which are root's, and what a caller has handed in or passes on to the
+// admin app.
+//
+// # Refusals
+//
+// A call that is refused fails with a gRPC status whose message is the refusal's code, such as
+// "unknown_space". The status's details have a google.rpc.ErrorInfo with the code as its reason,
+// and what else the refusal says as its metadata. The comments of the calls name the codes. New
+// codes may come: show one that you don't know as it is.
 package thinkpol.localapi.v1;
 
 import "google/protobuf/duration.proto";
 import "google/protobuf/timestamp.proto";
 
+// LocalService is the API. The answers of most calls have the status after them.
 service LocalService {
   // GetStatus reports the node's state.
   rpc GetStatus(GetStatusRequest) returns (GetStatusResponse);
@@ -173,8 +197,7 @@ service LocalService {
   // INVALID_ARGUMENT "unknown_node" for an id the node's map doesn't have.
   rpc WatchServers(WatchServersRequest) returns (stream WatchServersResponse);
 
-  // Join asks to join a space by a link (docs/design/control-plane.md "A
-  // device joins by a link") and returns at once. The service goes on with
+  // Join asks to join a space by a link, the text that its admin sent, and returns at once. The service goes on with
   // it until it is over or StopJoin, whoever watches. The same link again
   // changes nothing, its name and switches included; another one replaces it.
   //
@@ -200,8 +223,8 @@ service LocalService {
   // "closed_off".
   rpc StopJoin(StopJoinRequest) returns (StopJoinResponse);
 
-  // MakeKeys makes the keys of the computer that a space begins on
-  // (docs/design/control-plane.md "A new space") and returns the public ones; asked
+  // MakeKeys makes the keys of the computer that a new space begins on, the one with the admin
+  // app, and returns the public ones; asked
   // again, the same ones. The private ones stay with the service. In no space it ends a
   // joining by a link. It works in a space too, which goes on until HandInFirstMap.
   // FAILED_PRECONDITION "closed_off", and "files_elsewhere" in a space, as ActivateSpace.
@@ -260,7 +283,7 @@ message WatchServersResponse {
   // everyone, until each has asked again.
   repeated WaitingJoinRequest waiting = 3;
   // What it recorded of itself since its earlier answer, oldest first, at most some 15
-  // minutes back. Only the admin app's key opens them (telemetry.Open).
+  // minutes back. Only the admin app's key opens them (Go package telemetry of this module).
   repeated bytes records = 4;
   // One made for this answer, with figures; only if asked for, and it isn't in records later.
   bytes now = 5;
@@ -269,7 +292,7 @@ message WatchServersResponse {
 message WaitingJoinRequest {
   // The id its place has in the map.
   string place = 1;
-  // Only the admin app's key opens it (join.OpenRequest).
+  // Only the admin app's key opens it (Go package join of this module).
   bytes sealed = 2;
 }
 
@@ -479,7 +502,7 @@ message TailLogsRequest {
 message TailLogsResponse {
   // Lines as the agent wrote them; render them sanitized all the same.
   repeated string lines = 1;
-  // Lines dropped from the ring before they could be sent.
+  // Lines that were overwritten before they could be sent: the log keeps only the newest.
   uint64 missed = 2;
 }
 
@@ -489,8 +512,9 @@ message DiagnoseResponse {
   Diagnostics diagnostics = 1;
 }
 
-// Diagnostics is `thinkpol diag`'s snapshot: the evidence a device run
-// records. `thinkpol diag` writes it as JSON with these field names
+// Diagnostics is a snapshot of what the node changed on its host, for people to look at: show it,
+// and don't build on the names in it. The agent is the thinkpol service, and an owner is one of its
+// parts that changes something on the host and records that, to take it back. `thinkpol diag` writes it as JSON with these field names
 // (snake_case) and every field present, unset ones as their zero value
 // or null, but a guard's or a kill switch's `present`, left out when it
 // couldn't be told. A part the agent couldn't read has `unreadable` set
@@ -502,7 +526,7 @@ message Diagnostics {
   // meaning changes; not when a field is added. `unreadable` texts are
   // free-form, and the values of enumerated strings (a route's type, an
   // Apply's step) may grow without a bump. This is the service's; the
-  // CLI's JSON carries the CLI's own (the localapi package doc's "JSON").
+  // command's JSON carries the command's own.
   uint32 schema_version = 1;
   google.protobuf.Timestamp taken_at = 2;
   // The agent's OS ("linux", "darwin") and version; in a snapshot taken
@@ -612,8 +636,8 @@ message DiagApplyStep {
 message DiagRoutes {
   string unreadable = 1;
   repeated DiagRoute routes = 2;
-  // macOS: routes carrying RTF_PROTO2, the flag the agent's owners mark
-  // theirs with, that no owner's record names: another program's, or
+  // macOS: routes with the kernel's flag RTF_PROTO2, by which the owners mark
+  // theirs, that no owner's record names: another program's, or
   // what an agent left without recording it (owner "").
   repeated DiagRoute unrecorded_proto2 = 3;
 }
@@ -873,7 +897,8 @@ message Space {
 }
 
 message Status {
-  // How config.json has the node run closed off: "container", "supervisor", or
+  // How the node runs closed off: "container", "supervisor", which is a
+  // process with rights that starts a worker without them for each space, or
   // empty for a node that doesn't.
   string isolation = 30;
   // The active space; empty in none.
@@ -1146,8 +1171,8 @@ message DataPlane {
   string last_apply_error = 4;
   repeated Peer peers = 5;
   repeated Neighbor neighbors = 6;
-  // One per WireGuard device: "overlay", and a chain's name per chain
-  // (TP-030).
+  // One per WireGuard device: "overlay", and one for each chain, a way out to the internet, by
+  // its name.
   repeated Egress egresses = 7;
   // What the map held that the node can't use, and why.
   repeated Skip skipped = 8;
@@ -1161,7 +1186,8 @@ message DataPlane {
   // ".guard") and the routing events its watcher counted by kind
   // ("route_table.events.links", ".addresses", ".routes", ".own_routes",
   // ".rules", ".lost"), and how often the overlay interface was re-applied
-  // after its link came up ("interface.reapplies").
+  // after its link came up ("interface.reapplies"). They are for people to
+  // look at: names come and go with versions.
   map<string, uint64> counters = 10;
   // The overlay's TUN, by the name the OS gave it.
   string interface = 11;
@@ -1197,8 +1223,8 @@ message Neighbor {
   // clock; unset unless up. Compare it with other instants rather than
   // subtracting up_for from a later clock reading.
   google.protobuf.Timestamp up_since = 7;
-  // Fresh connections dialed to a dialed node because the link was degraded
-  // (path's doc, "Switching").
+  // Fresh connections dialed to the node because the link had got worse than a
+  // new one might be.
   uint64 redials = 8;
   reserved 2, 9, 10, 11;
   reserved "up", "redials_moved", "redials_kept", "suspended";
@@ -1240,27 +1266,26 @@ message Link {
   uint64 bytes_out = 11;
   // Frames this link dropped: its packet or control lane was full
   // (queue_full), its lane for WireGuard handshake messages and keepalives
-  // was (wg_control_queue_full), or CoDel dropped a packet that waited too
-  // long (queue_expired). The node's totals are the counters
+  // was (wg_control_queue_full), or a packet waited too long
+  // (queue_expired). The node's totals are the counters
   // path.queue_full, path.wg_control_queue_full and path.queue_expired.
   uint64 queue_full = 12;
   uint64 wg_control_queue_full = 13;
   uint64 queue_expired = 14;
-  // Moved into diag under the same names (reality's).
+  // Are in diag now, under the same names.
   reserved 15, 16;
   reserved "resent_share", "unsent_bound";
   // The shortest round trip of its latest few seconds of samples, zero
   // before one: tens of seconds old on an idle link. rtt is the probes'
   // smoothed one, or a refresh's own; a link busy both ways sends none by itself.
   google.protobuf.Duration min_rtt = 17;
-  // Its transport's verdict on it as the node last asked
-  // (docs/design/link-health.md): only a dialed link that carries the
+  // Its transport's verdict on it as the node last asked. Only a dialed link that carries the
   // traffic is asked.
   LinkHealth health = 18;
   // Why it isn't healthy, as its transport says: "loss".
   string health_reason = 19;
   // What its transport shows of it, read for this status; each
-  // transport's keys are its own (reality's: its package doc). reality's:
+  // transport's keys are its own. reality's:
   // resent_share, the share of the bytes its outer connection sent that
   // were resent over the latest window judged (a fraction, left out
   // before one and where the OS gives no counters); unsent_bound, the

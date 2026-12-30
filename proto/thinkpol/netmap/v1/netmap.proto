@@ -1,10 +1,16 @@
-// The signed map (docs/design/control-plane.md "The signed map"). Only netmap
-// reads or writes it (depguard enforces this); it owns the invariants below.
 syntax = "proto3";
 
+// The form of a thinkpol VPN's map: its whole configuration, signed by its admin, with a sealed
+// section for each of its machines. Go programs use the package netmap of the same module
+// instead: it signs, seals, pads and checks, and a map read without it is a map that nobody has
+// verified.
+//
+// A space is one private network with its own admin, a node a machine in it, and the overlay the
+// network of the space's own addresses. A node's id is 8 random bytes. Text forms of addresses
+// are the canonical ones, such as 192.0.2.1:443, and any other is refused.
 package thinkpol.netmap.v1;
 
-// Envelope is what is stored and gossiped. The signature is Ed25519ctx
+// Envelope is what is stored and what nodes pass on to each other. The signature is Ed25519ctx
 // (RFC 8032) by the space's signing key, context "thinkpol-vpn netmap v1",
 // over the exact bytes of `body`: verifiers never re-encode Body.
 //
@@ -25,8 +31,7 @@ message Envelope {
 //
 // Frozen across formats: field 1 is always the format and field 2 always a
 // Header with this layout, so any reader can tell which space and version a
-// newer envelope is, even when it can't read the rest (netmap's doc.go "Format
-// changes").
+// newer envelope is, even when it can't read the rest.
 message Body {
   uint32 format = 1;
   Header header = 2;
@@ -47,20 +52,20 @@ message Header {
   uint64 version = 3;
   // Ed25519 public key that signs this envelope.
   bytes signing_public_key = 4;
-  // Ed25519 public key of the space's offline recovery key (PRD A11).
+  // Ed25519 public key of the space's recovery key, which is kept offline.
   bytes recovery_public_key = 5;
-  // Every blob the space uses: the set relays cache and pass on. Hashes of
-  // public lists are visible to every node holding the envelope (accepted).
+  // Every blob the space uses. Their hashes are visible to whoever holds the envelope.
   repeated BlobRef blobs = 6;
 }
 
+// BlobKind is what a list has in it: IP addresses or sites.
 enum BlobKind {
   BLOB_KIND_UNSPECIFIED = 0;
   BLOB_KIND_GEOIP = 1;
   BLOB_KIND_GEOSITE = 2;
 }
 
-// BlobRef names a blob by content (TP-016, TP-017).
+// BlobRef names a blob, a list of addresses or sites, by its content.
 message BlobRef {
   BlobKind kind = 1;
   bytes sha256 = 2;
@@ -78,8 +83,8 @@ message SealedSection {
   bytes sealed = 1;
 }
 
-// Section is one node's need-to-know part of the map
-// (docs/design/security.md "Node safety"): only what that node uses, with every node known by an opaque id.
+// Section is the part of the map for one node: only what that node uses, with every other node
+// known by an opaque id.
 // Before sealing it is padded ISO/IEC 7816-4 style (0x80, then zeros) to the
 // length shared by every section of the envelope.
 message Section {
@@ -107,16 +112,14 @@ message Section {
   // The blobs this node uses, named; each is in the header.
   repeated BlobRef blobs = 10;
   // The space's default routing rules, in order: the first that matches a
-  // destination decides it (docs/design/routing.md "Routing rules and DNS"). The
-  // node's member may override them. Only a node with tunnel on has rules, chains
+  // destination decides it. The node's user may override them. Only a node with tunnel on has rules, chains
   // and presets.
   repeated Rule routing_rules = 11;
   // The chains rules send traffic through.
   repeated Chain chains = 12;
   // What the node's rule presets are built from.
   RulePresets rule_presets = 13;
-  // Overlay names, only for a node with LAN or tunnel on
-  // (docs/design/security.md "Node safety"). Absent: no overlay names.
+  // Overlay names, only for a node with LAN or tunnel on. Absent: none.
   DNS dns = 15;
   // An entry node's places for machines that aren't in the space yet.
   repeated Place places = 16;
@@ -141,8 +144,7 @@ message NostrRelay {
   string address = 2;
 }
 
-// DNS is what a node needs for overlay names (`<node>.<space>.tpol.internal`,
-// docs/design/routing.md "Routing rules and DNS").
+// DNS is what a node needs for overlay names, `<node>.<space>.tpol.internal`.
 message DNS {
   // The node's own name in its space's zone, a DNS label.
   string hostname = 1;
@@ -150,6 +152,7 @@ message DNS {
   string space_name = 2;
 }
 
+// MatchKind is what a rule looks at.
 enum MatchKind {
   MATCH_KIND_UNSPECIFIED = 0;
   // Every destination.
@@ -160,12 +163,15 @@ enum MatchKind {
   MATCH_KIND_CIDR = 3;
   // The GeoIP list the section's geoip blob named `value` holds.
   MATCH_KIND_GEOIP = 4;
-  // Domain matchers are kept but not enforced in route-table mode.
+  // A domain name, and in the next one also every name below it. A node that can't decide by
+  // name reports such a rule as not enforced.
   MATCH_KIND_DOMAIN = 5;
   MATCH_KIND_DOMAIN_SUFFIX = 6;
+  // The list of sites in the section's geosite blob named `value`.
   MATCH_KIND_GEOSITE = 7;
 }
 
+// ActionKind is what a rule does.
 enum ActionKind {
   ACTION_KIND_UNSPECIFIED = 0;
   // Around the tunnel, through the physical network.
@@ -175,7 +181,7 @@ enum ActionKind {
   ACTION_KIND_BLOCK = 3;
 }
 
-// Rule is `match → action`, e.g. `geoip:ru → direct`.
+// Rule is `match → action`, such as `geoip:nl → direct`.
 message Rule {
   MatchKind match = 1;
   // The matcher's argument: a prefix (cidr), a list name (geoip, geosite)
@@ -206,6 +212,7 @@ message RulePresets {
   repeated string exits = 3;
 }
 
+// NodeSettings are what the node itself is.
 message NodeSettings {
   // 8 random bytes, unique within the space.
   bytes id = 1;
@@ -219,8 +226,7 @@ message NodeSettings {
   // which the node can't see; 0 when it has none. The node goes lower when its
   // own links need it.
   uint32 max_overlay_mtu = 14;
-  // The node's five switches (docs/design/nodes.md): each is on when its message
-  // is present.
+  // The node's five switches: each is on when its message is present.
   Ingress ingress = 15;
   Relay relay = 16;
   Egress egress = 17;
@@ -235,31 +241,29 @@ message NodeSettings {
   reserved 2 to 10, 13;
 }
 
-// Other nodes may connect to it. Absent: it accepts only links that say so
+// Ingress: other nodes may connect to it. Absent: it accepts only links that say so
 // (InboundLink.without_ingress).
 message Ingress {}
 
-// It passes on other nodes' traffic (has routes).
+// Relay: it passes on other nodes' traffic, by its routes.
 message Relay {}
 
-// Internet traffic may leave the space from it.
+// Egress: internet traffic may leave the space from it.
 message Egress {}
 
-// It reaches the space's nodes and they reach it.
+// LAN: it reaches the space's nodes and they reach it.
 message LAN {}
 
-// Its own internet traffic goes through the space.
+// Tunnel: its own internet traffic goes through the space.
 message Tunnel {}
 
-// Defaults are what the node runs with where neither its member nor its config.json
-// says (docs/design/configuration.md "Defaults from the space"): the admin's, for the
-// space or for this node, which it doesn't say. Each is there or not. The node drops
-// one it can't use and takes the rest.
+// Defaults are the settings that the node runs with where neither its user nor its own
+// configuration file says anything. Each is there or not. The node drops one it can't use and
+// takes the rest.
 message Defaults {
-  // The first five, suspend_idle_links and apps are for a node with a member; one that runs
-  // closed off has none.
+  // The first five, suspend_idle_links and apps are only for a node that somebody uses.
   optional bool kill_switch = 1;
-  // As the local API names it; empty: none.
+  // "space", "off" or "domestic-direct"; empty: no default.
   string split_tunnel = 2;
   optional bool allow_local_network = 3;
   optional bool connect_on_boot = 4;
@@ -285,16 +289,17 @@ message IdleCheck {
   uint32 max_seconds = 2;
 }
 
+// Listener is where the node takes connections.
 message Listener {
   string transport = 1;
   // ip:port to bind, canonical text form; an unspecified IP (0.0.0.0, ::)
   // binds every address of that family. Empty for a transport that needs none.
   string address = 2;
-  // Transport-owned settings (camouflage target, certificate source, …),
-  // encoded by the transport.
+  // The transport's own settings, as it encodes them.
   bytes settings = 3;
 }
 
+// Peer is a node that this one exchanges encrypted traffic with, over whatever nodes lie between.
 message Peer {
   bytes id = 1;
   // WireGuard (Curve25519) public key, 32 bytes.
@@ -314,18 +319,19 @@ message Peer {
   Sleeps sleeps = 7;
   // Present, the peer picks among paths (its `fastest`) and this node follows.
   Follow follow = 8;
-  // Present, the peer only goes out to the internet through this node, all of it or some
-  // sites, and the two don't talk. Between the peer and this node's own overlay addresses
-  // two things pass: what thinkpol's nodes ask each other (TCP 4717, while thinkpol
-  // listens there), and names asked of the exit's own resolver. Only for a node with
-  // egress on.
+  // Present, the peer only goes out to the internet through this node, and the two don't talk
+  // otherwise. Between them pass only thinkpol's own questions (which node has which map and lists) and names asked of
+  // the exit's resolver. Only for a node with egress on.
   ExitOnly exit_only = 9;
 }
 
+// ExitOnly: see Peer.
 message ExitOnly {}
 
+// Fastest: see Peer.
 message Fastest {}
 
+// Sleeps: see Peer.
 message Sleeps {}
 
 // Path is a candidate way to reach a peer, named by its first hop: an
@@ -335,6 +341,7 @@ message Path {
   bytes first_hop = 1;
 }
 
+// Link is a neighbor that this node connects to.
 message Link {
   bytes peer = 1;
   // Ways to reach the peer, in priority order.
@@ -345,16 +352,15 @@ message Link {
   optional bool suspend = 3;
 }
 
+// Endpoint is one way to connect to a neighbor.
 message Endpoint {
   string transport = 1;
-  // ip:port to dial, canonical text form. Never a host name: the admin app
-  // resolves names, so nodes never ask DNS at dial time, past the tunnel.
-  // Empty for a transport that needs none.
+  // ip:port to dial, canonical text form. Never a host name, so that a node asks no DNS server
+  // before it is connected. Empty for a transport that needs none.
   string address = 2;
   // Transport-specific credential for this link.
   bytes credential = 3;
-  // Transport-owned settings (certificate pin, SNI, WebSocket path, …),
-  // encoded by the transport.
+  // The transport's own settings, as it encodes them.
   bytes settings = 4;
   // How this node shapes what it sends on the link: an encoded
   // thinkpol.transport.v1.Shaping; empty for none.
@@ -365,11 +371,10 @@ message Endpoint {
   // What to dial the same address with while the far end still has the map
   // before the credential changed.
   PreviousCredential previous = 7;
-  // The node's member may not put it first. It comes after the endpoints
-  // that aren't.
+  // Tried only while the others fail. It comes after the endpoints that aren't.
   bool fallback_only = 8;
-  // Dialed by the node's egress interface (config.json's egress.interface) alone;
-  // a node without one skips it.
+  // Dialed only through the network interface that the node lets internet traffic out by. A
+  // node without one skips it.
   bool by_egress_interface = 9;
 }
 
@@ -384,17 +389,18 @@ message PreviousCredential {
   int64 until = 3;
 }
 
+// InboundLink is a neighbor that may connect to this node's listeners.
 message InboundLink {
   bytes peer = 1;
-  // Present, the link needs no ingress on this node (docs/design/nodes.md "What
-  // follows from the switches"). Absent, a node with ingress off refuses it.
+  // Present, the link needs no ingress on this node. Absent, a node with ingress off refuses
+  // it.
   WithoutIngress without_ingress = 10;
   string transport = 3;
-  // The transport's verifier for the peer's credential: a hash or public
-  // key where the transport allows, so a seized node can't impersonate its
-  // peers (PRD S1); for a symmetric transport, the shared secret itself.
+  // What the transport checks the peer's credential by: a hash or public key where the
+  // transport allows, so that a stolen node can't pass for its peers; for a symmetric
+  // transport, the shared secret itself.
   bytes credential = 4;
-  // Transport-owned settings for this link, encoded by the transport.
+  // The transport's own settings for this link, as it encodes them.
   bytes settings = 5;
   // How this node shapes what it sends on the link: an encoded
   // thinkpol.transport.v1.Shaping; empty for none.
@@ -409,8 +415,7 @@ message InboundLink {
 }
 
 // Place lets a machine that isn't in the space yet connect to the entry
-// node and ask to join, and nothing else (docs/design/control-plane.md "A device joins
-// by a link"). Once the machine is approved it is a peer of the same id, and the
+// node and ask to join, and nothing else. Once the machine is approved it is a peer of the same id, and the
 // node ends the place when it has come in.
 message Place {
   // The id the machine will have.
@@ -427,22 +432,24 @@ message Place {
   Declined declined = 7;
 }
 
+// Declined: see Place.
 message Declined {}
 
-// An empty message, not a bool, like every marker in the section: presence is the
-// setting, and a marker can take fields later without a new field number.
+// WithoutIngress: see InboundLink. It is an empty message and not a bool, like every marker in the
+// section: a marker can take fields later without a new field number.
 message WithoutIngress {}
 
 // Route sends relayed packets for one destination to adjacent next hops.
 message Route {
   bytes destination = 1;
-  // In priority order; several for a hop group in the middle of a chain. A
+  // In priority order; several where any of a few servers can be the next in a chain. A
   // next hop equal to the destination delivers directly.
   repeated bytes next_hops = 2;
   // Present, the destination picks among next_hops: its peer has `fastest`.
   Follow follow = 3;
 }
 
+// Follow: see Peer and Route.
 message Follow {}
 
 // SignedRecoveryRecord is signed by the space's recovery key, Ed25519ctx with

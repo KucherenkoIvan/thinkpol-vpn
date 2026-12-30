@@ -11,23 +11,25 @@ import (
 	netmapv1 "github.com/KucherenkoIvan/thinkpol-vpn/proto/gen/thinkpol/netmap/v1"
 )
 
-// Rule is one routing rule (docs/design/routing.md "Routing rules and DNS").
-// Rules are ordered and the first that matches a destination decides it.
+// Rule says where traffic to some destinations goes. Rules are in order, and the first that
+// matches a destination decides.
 type Rule struct {
 	Match  Match
 	Action Action
 }
 
+// MatchKind is what a rule looks at. A section may have a kind from a newer version, unknown
+// here.
 type MatchKind uint8
 
 const (
-	MatchDefault MatchKind = iota + 1
-	MatchLocal             // the built-in local ranges (LANs, link-local, multicast)
-	MatchCIDR
-	MatchGeoIP        // a GeoIP list, by the name of the section's geoip blob
-	MatchDomain       // a domain name, exactly
-	MatchDomainSuffix // a domain and every name under it
-	MatchGeoSite      // a geosite list, by the name of the section's geosite blob
+	MatchDefault      MatchKind = iota + 1 // every destination
+	MatchLocal                             // the ranges of a local network, multicast included
+	MatchCIDR                              // a prefix
+	MatchGeoIP                             // a GeoIP list, by the name of the section's geoip blob
+	MatchDomain                            // a domain name, exactly
+	MatchDomainSuffix                      // a domain and every name under it
+	MatchGeoSite                           // a geosite list, by the name of the section's geosite blob
 )
 
 var matchNames = [...]string{
@@ -37,6 +39,7 @@ var matchNames = [...]string{
 
 func (k MatchKind) known() bool { return k >= MatchDefault && k <= MatchGeoSite }
 
+// String is the kind as [ParseMatch] reads it, such as "cidr".
 func (k MatchKind) String() string {
 	if k.known() {
 		return matchNames[k]
@@ -44,20 +47,22 @@ func (k MatchKind) String() string {
 	return "MatchKind(" + strconv.Itoa(int(k)) + ")"
 }
 
-// ByName matchers can't be enforced by routes: only by the DNS resolver and,
-// later, in userspace mode.
+// ByName reports whether the kind looks at a destination's name, which an IP packet doesn't
+// show, rather than at its address.
 func (k MatchKind) ByName() bool {
 	return k == MatchDomain || k == MatchDomainSuffix || k == MatchGeoSite
 }
 
+// Match is which destinations a rule is for.
 type Match struct {
 	Kind   MatchKind
-	Prefix netip.Prefix
-	// Value is a list name or a domain; for an unknown kind, its argument as
-	// the map has it.
+	Prefix netip.Prefix // for MatchCIDR alone
+	// Value is the list's name or the domain, and empty for a kind that needs none. For an
+	// unknown kind it is what the map has.
 	Value string
 }
 
+// String is the match as [ParseMatch] reads it.
 func (m Match) String() string {
 	switch m.Kind {
 	case MatchDefault, MatchLocal:
@@ -68,16 +73,18 @@ func (m Match) String() string {
 	return m.Kind.String() + ":" + m.Value
 }
 
+// ActionKind is what a rule does.
 type ActionKind uint8
 
 const (
-	ActionDirect ActionKind = iota + 1 // around the tunnel, through the physical network
-	ActionChain                        // through a chain
-	ActionBlock
+	ActionDirect ActionKind = iota + 1 // around the space, by the ordinary internet
+	ActionChain                        // through a chain of the space
+	ActionBlock                        // nowhere: it is refused
 )
 
 func (k ActionKind) known() bool { return k >= ActionDirect && k <= ActionBlock }
 
+// String is "direct", "chain" or "block".
 func (k ActionKind) String() string {
 	switch k {
 	case ActionDirect:
@@ -90,19 +97,22 @@ func (k ActionKind) String() string {
 	return "ActionKind(" + strconv.Itoa(int(k)) + ")"
 }
 
-// Action is compared with ==: equal actions send traffic the same way.
+// Action is what happens to the traffic. Compare actions with ==.
 type Action struct {
 	Kind  ActionKind
-	Chain string
+	Chain string // a [Chain]'s name, for ActionChain alone
 }
 
+// The actions that need no name.
 var (
 	Direct = Action{Kind: ActionDirect}
 	Block  = Action{Kind: ActionBlock}
 )
 
+// ToChain is the action that sends traffic through the chain called name.
 func ToChain(name string) Action { return Action{Kind: ActionChain, Chain: name} }
 
+// String is the action as [ParseRule] reads it.
 func (a Action) String() string {
 	if a.Kind == ActionChain {
 		return "chain:" + a.Chain
@@ -110,24 +120,24 @@ func (a Action) String() string {
 	return a.Kind.String()
 }
 
+// String is the rule as [ParseRule] reads it.
 func (r Rule) String() string { return r.Match.String() + " -> " + r.Action.String() }
 
-// Chain is a named way out to the internet. Its exit node is a WireGuard peer; the
-// hops to it are the peer's paths.
+// Chain is a way out to the internet, by its name. Its exit node is one of the section's peers,
+// and the ways there are that [Peer]'s Paths.
 type Chain struct {
 	Name     string
 	ExitNode NodeID
 }
 
-// RulePresets are what a node's rule presets are built from: "everything"
-// sends all but the local ranges through Chain; "all but domestic" also keeps
-// the GeoIP list Domestic out of the tunnel. An empty field makes the presets
-// that need it unavailable.
+// RulePresets are what the node needs for a split tunnel that its user picks in place of the
+// section's rules: [SplitTunnelOff] sends all but local traffic through Chain, and
+// [SplitTunnelDomesticDirect] also lets the addresses of the list Domestic go direct. Without the
+// field that it needs, a split tunnel can't be picked.
 type RulePresets struct {
-	// Domestic names a geoip blob of the section, e.g. a country code.
-	Domestic string
+	Domestic string // the name of a list of kind [BlobGeoIP], such as a country's
 	Chain    string
-	// Exits are the chains the node's member may pick, the usual one first.
+	// Exits are the names of the chains that the user may pick, the usual one first.
 	Exits []string
 }
 
@@ -141,8 +151,9 @@ const (
 // lie inside ::ffff:0:0/96, and one around it (::/0) matches all of IPv6 but it.
 var mappedRange = netip.MustParsePrefix("::ffff:0:0/96")
 
-// ParseRule reads `<match> -> <action>` (or with `→`), e.g.
-// `geoip:ru -> direct`. The result passes Check.
+// ParseRule reads a rule as "<match> -> <action>", such as "geoip:nl -> direct". The match is what
+// [ParseMatch] reads, and the action is "direct", "block" or "chain:<name>". For -> the arrow →
+// does too.
 func ParseRule(s string) (Rule, error) {
 	m, a, ok := strings.Cut(s, "->")
 	if !ok {
@@ -155,13 +166,17 @@ func ParseRule(s string) (Rule, error) {
 	if err != nil {
 		return Rule{}, err
 	}
-	action, err := ParseAction(strings.TrimSpace(a))
+	action, err := parseAction(strings.TrimSpace(a))
 	if err != nil {
 		return Rule{}, err
 	}
 	return Rule{Match: match, Action: action}, nil
 }
 
+// ParseMatch reads which destinations a rule is for: "default", "local", "cidr:192.0.2.0/24",
+// "geoip:<list>", "domain:<name>", "domain-suffix:<name>" or "geosite:<list>". A domain gets
+// lowercase and loses a dot at its end; one with other letters must be in its xn-- form. A prefix
+// with bits set past its length is an error.
 func ParseMatch(s string) (Match, error) {
 	kind, arg, hasArg := strings.Cut(s, ":")
 	var m Match
@@ -194,7 +209,7 @@ func ParseMatch(s string) (Match, error) {
 	return m, nil
 }
 
-func ParseAction(s string) (Action, error) {
+func parseAction(s string) (Action, error) {
 	var a Action
 	switch kind, name, _ := strings.Cut(s, ":"); {
 	case s == "direct":
@@ -212,9 +227,9 @@ func ParseAction(s string) (Action, error) {
 	return a, nil
 }
 
-// Check is the builder's rule. Readers don't apply it: a node keeps a rule it
+// check is the builder's rule. Readers don't apply it: a node keeps a rule it
 // can't enforce and reports it.
-func (r Rule) Check() error {
+func (r Rule) check() error {
 	if err := r.Match.check(); err != nil {
 		return fmt.Errorf("rule %s: %w", r, err)
 	}
@@ -268,6 +283,8 @@ func (a Action) check() error {
 	return nil
 }
 
+// CheckListName returns an error if name can't be a list's: 1 to 32 lowercase letters, digits and
+// dashes, beginning with a letter or digit.
 func CheckListName(name string) error {
 	if checkName(name, maxListName, true) {
 		return nil
@@ -275,6 +292,7 @@ func CheckListName(name string) error {
 	return fmt.Errorf("list name %q: use 1-%d lowercase letters, digits and dashes, starting with a letter or digit", name, maxListName)
 }
 
+// CheckChainName returns an error if name can't be a chain's. The rule is [CheckListName]'s.
 func CheckChainName(name string) error {
 	if checkName(name, maxChainName, true) {
 		return nil
@@ -362,7 +380,7 @@ func (s *Section) validateRules() error {
 		chains[c.Name] = true
 	}
 	for _, r := range s.Rules {
-		if err := r.Check(); err != nil {
+		if err := r.check(); err != nil {
 			return err
 		}
 		switch {
@@ -399,9 +417,11 @@ func listBlobKind(k MatchKind) BlobKind {
 	return BlobGeoIP
 }
 
+// NamesAList reports whether Value is the name of a list.
 func (m Match) NamesAList() bool { return m.Kind == MatchGeoIP || m.Kind == MatchGeoSite }
 
-// EndsWithDefault passes an empty list: with no rules nothing enters the tunnel.
+// EndsWithDefault reports whether every destination has a rule: the last one matches all. No
+// rules at all are fine too: then nothing goes through the space.
 func EndsWithDefault(rules []Rule) bool {
 	return len(rules) == 0 || rules[len(rules)-1].Match.Kind == MatchDefault
 }

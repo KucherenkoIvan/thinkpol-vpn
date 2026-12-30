@@ -23,52 +23,64 @@ const (
 	maxLinks    = 256
 	maxProblems = 64
 	maxCode     = 64
-	// MaxSealedSize is the longest sealed record.
+	// MaxSealedSize is the length in bytes of the longest sealed record.
 	MaxSealedSize = 64 << 10
 	minSealedSize = 256
 )
 
+// ErrRecord is what [Open] returns for a record it doesn't take, whatever the reason.
 var ErrRecord = errors.New("telemetry: not a record this key can open")
 
+// Record is what a node says of itself at one moment.
 type Record struct {
 	// Node is who says it.
 	Node netmap.NodeID
-	// At is by the node's clock, as is every time here.
-	At       time.Time
-	Links    []Link
+	// At is when, by the node's clock, to the millisecond.
+	At time.Time
+	// Links has one for each neighbor, at most 256.
+	Links []Link
+	// Problems are the codes of what is wrong with the node, at most 64; none is good news.
 	Problems []string
 }
 
-// Link is the node's with one neighbor.
+// Link is the node's link with one neighbor.
 type Link struct {
 	Neighbor netmap.NodeID
 	State    State
 	// Since is when it came up or went down; zero where the node doesn't know.
 	Since time.Time
-	// Transport is empty without a link.
+	// Transport is how the link goes over the wire, such as "udp"; empty without a link.
 	Transport string
-	// LastFailure is a code; empty where none failed.
+	// LastFailure is why the link last failed; empty where it never did.
 	LastFailure string
-	// Figures are only in a record made for somebody who is looking.
+	// Figures are nil in most records: a node adds them while somebody looks.
 	Figures *Figures
 }
 
+// State is how a link is. Zero is no state, and [Open] refuses it.
 type State uint8
 
 const (
+	// Up: the neighbor answers.
 	Up State = iota + 1
+	// Down: it doesn't.
 	Down
 	// Suspended: closed because nobody has anything to say. Nothing is wrong.
 	Suspended
 )
 
+// Figures are what a link measures.
 type Figures struct {
-	RoundTrip time.Duration
-	// Bytes are since the link in use opened: two records give the speed.
+	RoundTrip time.Duration // to the neighbor and back, at most an hour
+	// BytesIn and BytesOut count from when the link last opened: two records give the speed.
 	BytesIn, BytesOut uint64
 }
 
-// Seal pads to a power of two, so the length says little about how much is wrong.
+// Seal returns the record sealed to app, the admin app's public key; the bytes are other ones
+// each time. Of more than 256 links it keeps 256, the ones that are down first, and of more
+// than 64 problems the first 64. It doesn't check the rest: [Open] refuses a record
+// with a state or a code that isn't one, or with a neighbor twice. A record that is longer than
+// [MaxSealedSize] is an error.
 func (r Record) Seal(app netmap.NodePublicKey) ([]byte, error) {
 	links := slices.Clone(r.Links)
 	slices.SortStableFunc(links, func(a, b Link) int {
@@ -106,8 +118,8 @@ func downFirst(l Link) int {
 	return 1
 }
 
-// Open opens a record that node handed over, and refuses one that another node made. What
-// the node says is checked for its form alone.
+// Open opens a sealed record with app, the admin app's private key, and checks its form. node is
+// who handed it over: a record that names another is refused.
 func Open(app netmap.NodePrivateKey, node netmap.NodeID, sealed []byte) (Record, error) {
 	if len(sealed) > MaxSealedSize {
 		return Record{}, fmt.Errorf("%w: %d bytes", ErrRecord, len(sealed))

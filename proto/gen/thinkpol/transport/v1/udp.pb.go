@@ -4,9 +4,14 @@
 // 	protoc        (unknown)
 // source: thinkpol/transport/v1/udp.proto
 
-// Transport-owned settings: the map carries them as opaque bytes, the
-// admin app encodes them and the transport's adapter decodes them.
-
+// The settings of the links of a thinkpol VPN, as each transport has them. A transport is how a
+// link between two machines looks on the wire. Here are the settings of two that are built in: udp,
+// which sends datagrams, and reality, a TCP connection with a TLS handshake.
+//
+// The VPN's signed configuration, its map, carries these messages encoded, as the settings and the
+// shaping of an endpoint, a listener or an inbound link. Use them to build a map, together with
+// the Go package linksettings of the same module, which checks them. All of a transport's machines
+// must understand a field before a map may have it.
 package transportv1
 
 import (
@@ -24,7 +29,7 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// Settings of a udp listener. None yet.
+// Settings of a udp listener. It has none.
 type UdpListenSettings struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -61,7 +66,7 @@ func (*UdpListenSettings) Descriptor() ([]byte, []int) {
 	return file_thinkpol_transport_v1_udp_proto_rawDescGZIP(), []int{0}
 }
 
-// Settings of the dialing end of a udp link. None yet.
+// Settings of the dialing end of a udp link. It has none.
 type UdpDialSettings struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -98,7 +103,7 @@ func (*UdpDialSettings) Descriptor() ([]byte, []int) {
 	return file_thinkpol_transport_v1_udp_proto_rawDescGZIP(), []int{1}
 }
 
-// Settings of the listening end of a udp link. None yet.
+// Settings of the listening end of a udp link. It has none.
 type UdpInboundSettings struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields

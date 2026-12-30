@@ -1,54 +1,57 @@
-// Package lists is the GeoIP list format: importers (v2fly geoip.dat, DB-IP
-// Lite country CSV), CIDR aggregation and the content-addressed blob the map
-// references (docs/design/routing.md "Lists"). Built offline by `tpol-admin
-// lists build`, distributed by dataplane/blobs, read by
-// the rules (dataplane/rules), whose compiled table the router enforces. Pure Go, buildable for Android.
+// Package lists makes, stores and searches sets of IP addresses, such as "every address in a
+// country". It reads two public GeoIP databases, reduces a set to the fewest prefixes, and
+// encodes it so that equal sets have equal bytes.
 //
-// # Sources
+// It is made for the routing rules of the thinkpol VPN, which send the addresses of a list one
+// way and the rest another, but knows nothing of rules. Use it where many prefixes have to be
+// merged, subtracted or looked up quickly. For a lookup that gives a value for each prefix, use
+// a routing table instead: a [Set] only says whether an address is in it.
 //
-// Lists are built from files the admin downloads, either v2fly's
-// geoip.dat or DB-IP's "IP to Country Lite" CSV (CC BY 4.0); the build
-// prints the attribution the source asks for ([Format.Attribution]). Nothing
-// here touches the network, no third-party data lives in the repository,
-// and nodes never fetch lists from outside the network: they get them from
-// their peers (dataplane/blobs). v2fly's geosite lists (names, not
-// addresses) have a blob kind in the map but no importer yet.
+// # Sets
+//
+// Collect prefixes and ranges in a [Builder], in any order, overlapping freely, and call
+// [Builder.Build]. The result is a [Set], which never changes: [Set.Contains] is one binary
+// search, [Set.Prefixes] and [Set.Ranges] list it, and [Set.Minus] and [Set.Intersect] make new
+// ones. [Local] and [All] are built in.
+//
+// IPv4 and IPv6 are kept apart. An IPv6 prefix or range that overlaps ::ffff:0:0/96, the
+// notation of IPv4 addresses in IPv6, is refused with [ErrMappedIPv6]. So no IPv6 entry, not
+// even ::/0, puts IPv4 addresses into a set by accident, and Contains looks up ::ffff:192.0.2.1
+// as 192.0.2.1.
 //
 // # Blobs
 //
-// One blob holds one list (a country, or a v2fly name such as "private") as
-// its minimal set of IPv4 and IPv6 prefixes. Its encoding (see [Set.Blob])
-// is canonical: the same addresses always give the same bytes, so the
-// SHA-256 in the map's BlobRef is stable for the same input whatever the
-// source, and however it was ordered, overlapped or split. The map names
-// the blob with the list's name and kind geoip; rules say `geoip:<name>`.
+// [Set.Blob] encodes a set, and [Decode] reads it. A set has exactly one encoding, whatever its
+// source and order were, so the SHA-256 of a blob can name the set. The format:
 //
-// IPv4 lives only in the IPv4 family. No list holds IPv6 overlapping
-// ::ffff:0:0/96, the IPv4-mapped addresses: builders refuse it
-// ([ErrMappedIPv6]), importers leave it out and count it, [Decode] rejects
-// it. So no IPv6 entry (::/0, ::ffff:0:0/96) can put all of IPv4 into a
-// list, and [Set.Contains] looks a mapped address up as IPv4.
+//	"TPIP"   4 bytes
+//	version  1 byte, 0x01
+//	count    of the IPv4 prefixes, as an unsigned varint, then the prefixes
+//	count    of the IPv6 prefixes, the same, then the prefixes
 //
-//	importers: Import(r, format, only) → map[name]*Builder
-//	aggregate: Builder.Build() → *Set, Stats (prefix counts before/after)
-//	encode:    Set.Blob() → bytes; sha256 of those names the blob
-//	read:      Decode(blob) → *Set (canonical only); Set.Contains, Set.Prefixes
-//	combine:   Builder.AddSet (union), Set.Minus (difference), Set.Intersect
-//	built in:  Local (the local ranges), All (every address)
+// A prefix is its length in bits, in one byte, then as many bytes of the address as hold those
+// bits, the rest of the last one zero. The prefixes are the fewest that cover the set, in order.
+// Decode refuses any other encoding of the same set.
 //
-// # Built-in sets
+// # Databases
 //
-// [Local] is what routing rules call `local`, fixed in code rather than
-// downloaded: destinations on the physical network, which can't usefully go
-// through an exit node and hide nothing from a censor when they don't. It holds
-// the LANs (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, fc00::/7),
-// link-local (169.254.0.0/16, fe80::/10), multicast (224.0.0.0/4,
-// ff00::/8) and the limited broadcast 255.255.255.255. It never holds
-// 100.64.0.0/10, the overlay's range: the space's own networks are decided
-// before any rule, and other CGNAT addresses aren't a LAN. Loopback (the OS
-// handles it before any route) and reserved ranges are out too. [All] is
-// every address a list can hold: all of IPv4, and all of IPv6 but
-// ::ffff:0:0/96.
+// [BuildFile] reads a database that you have downloaded and writes a blob for each list in it:
+//
+//   - [FormatV2flyGeoIP], the geoip.dat of the v2fly project: countries, and names such as
+//     "private";
+//   - [FormatDBIPCSV], the "IP to Country Lite" CSV of DB-IP: countries.
+//
+// A list is called by the source's name for it in lowercase, for a country its two letters.
+// The package downloads nothing and brings no data. Both databases have licenses that ask for a
+// notice wherever the lists are passed on: [Format.Attribution] is its text. A source of more
+// than 256 MiB unpacked, or of more than 4,194,304 entries, is refused.
+//
+// # Errors, zero values and goroutines
+//
+// The errors are wrapped: test for [ErrInvalidPrefix], [ErrMappedIPv6], [ErrMalformedBlob],
+// [ErrUnsupportedBlob] and [ErrUnknownName] with errors.Is. The zero Builder is ready to use, and
+// a nil *Set is the empty set. A Set may be read from several goroutines. A Builder may not be
+// used from two at once.
 //
 //archcheck:ports-only tpol-admin imports it too
 //archcheck:domain-may-import what may leave past the kill switch is a set of addresses, and this is what one is here

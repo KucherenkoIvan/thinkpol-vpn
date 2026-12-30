@@ -4,10 +4,9 @@
 // 	protoc        (unknown)
 // source: thinkpol/telemetry/v1/telemetry.proto
 
-// What a node with ingress, relay or egress on tells the admin app
-// (docs/design/security.md "Node safety"). Only the telemetry package reads or writes
-// it (depguard enforces this).
-
+// What a server of a thinkpol VPN tells the program of the VPN's admin: how its links are and what
+// is wrong with it. Go programs use the package telemetry of the same module instead, which seals,
+// opens and checks a record. Here is only its form.
 package telemetryv1
 
 import (
@@ -25,6 +24,7 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+// LinkState is how a link is.
 type LinkState int32
 
 const (
@@ -78,9 +78,9 @@ func (LinkState) EnumDescriptor() ([]byte, []int) {
 	return file_thinkpol_telemetry_v1_telemetry_proto_rawDescGZIP(), []int{0}
 }
 
-// Record is how a node's links and the node itself were at one moment, padded and
-// sealed to the admin app. It names nodes by id and holds no address, name or
-// destination.
+// Record is how a machine of the VPN, a node, and its links were at one moment. It is padded and
+// sealed to the admin's program. It names nodes by their ids of 8 bytes and holds no address, name
+// or destination.
 type Record struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Who says it.
@@ -88,7 +88,7 @@ type Record struct {
 	// Unix milliseconds, by the node's clock, as every time here.
 	At    int64   `protobuf:"varint,2,opt,name=at,proto3" json:"at,omitempty"`
 	Links []*Link `protobuf:"bytes,3,rep,name=links,proto3" json:"links,omitempty"`
-	// What is wrong with the node, codes as in the local API's Health.problems.
+	// What is wrong with the node, in codes such as no_link_up.
 	Problems      []string `protobuf:"bytes,4,rep,name=problems,proto3" json:"problems,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -161,7 +161,7 @@ type Link struct {
 	Since int64 `protobuf:"varint,3,opt,name=since,proto3" json:"since,omitempty"`
 	// Of the link in use; empty without one.
 	Transport string `protobuf:"bytes,4,opt,name=transport,proto3" json:"transport,omitempty"`
-	// Why the latest one failed, a code as in the local API's Neighbor.last_failure.
+	// Why the latest one failed, a code such as no_answer.
 	LastFailure string `protobuf:"bytes,5,opt,name=last_failure,json=lastFailure,proto3" json:"last_failure,omitempty"`
 	// Only in a record made for somebody who is looking.
 	Figures       *Figures `protobuf:"bytes,6,opt,name=figures,proto3" json:"figures,omitempty"`
@@ -241,6 +241,7 @@ func (x *Link) GetFigures() *Figures {
 	return nil
 }
 
+// Figures are what a link measures.
 type Figures struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Microseconds; 0 before the first measurement.

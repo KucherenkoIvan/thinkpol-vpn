@@ -6,12 +6,13 @@ import (
 	"strings"
 )
 
+// Field is one line of a key file. Compare fields with ==.
 type Field struct {
-	Name string
+	Name string // as in the file, such as node-id
 	// Prefix names the value's kind; empty for a value that isn't a key
 	// (the IPv6 network).
 	Prefix string
-	// Kind is for messages.
+	// Kind names it for people, such as "a node id".
 	Kind string
 }
 
@@ -31,32 +32,55 @@ var (
 	recoveryPublicKey   = Field{Name: "recovery-public-key", Prefix: "tprecpk:", Kind: "a recovery public key"}
 )
 
-func NodeID() Field              { return nodeID }
-func MapPrivateKey() Field       { return mapPrivateKey }
-func MapPublicKey() Field        { return mapPublicKey }
+// NodeID is the field node-id.
+func NodeID() Field { return nodeID }
+
+// MapPrivateKey is map-private-key: it opens the node's part of the map.
+func MapPrivateKey() Field { return mapPrivateKey }
+
+// MapPublicKey is map-public-key: the node's part of the map is sealed to it.
+func MapPublicKey() Field { return mapPublicKey }
+
+// WireGuardPrivateKey is wireguard-private-key.
 func WireGuardPrivateKey() Field { return wireGuardPrivateKey }
-func WireGuardPublicKey() Field  { return wireGuardPublicKey }
-func SpaceID() Field             { return spaceID }
-func IPv6Network() Field         { return ipv6Network }
-func SigningPrivateKey() Field   { return signingPrivateKey }
-func SigningPublicKey() Field    { return signingPublicKey }
-func RecoveryPrivateKey() Field  { return recoveryPrivateKey }
-func RecoveryPublicKey() Field   { return recoveryPublicKey }
+
+// WireGuardPublicKey is wireguard-public-key.
+func WireGuardPublicKey() Field { return wireGuardPublicKey }
+
+// SpaceID is space-id.
+func SpaceID() Field { return spaceID }
+
+// IPv6Network is ipv6-network, the one field whose value has no prefix.
+func IPv6Network() Field { return ipv6Network }
+
+// SigningPrivateKey is signing-private-key, which signs maps.
+func SigningPrivateKey() Field { return signingPrivateKey }
+
+// SigningPublicKey is signing-public-key.
+func SigningPublicKey() Field { return signingPublicKey }
+
+// RecoveryPrivateKey is recovery-private-key.
+func RecoveryPrivateKey() Field { return recoveryPrivateKey }
+
+// RecoveryPublicKey is recovery-public-key.
+func RecoveryPublicKey() Field { return recoveryPublicKey }
 
 var fields = []Field{
 	nodeID, mapPrivateKey, mapPublicKey, wireGuardPrivateKey, wireGuardPublicKey,
 	spaceID, ipv6Network, signingPrivateKey, signingPublicKey, recoveryPrivateKey, recoveryPublicKey,
 }
 
+// Fields returns every field there is.
 func Fields() []Field { return slices.Clone(fields) }
 
-// A File is one key file's layout: its fields, in the order keygen writes them.
-// A reader takes each of them once and nothing else.
+// File is the layout of one kind of key file: its fields in the order they are written. A
+// file holds each of them once and no other.
 type File struct {
-	Name   string
+	Name   string // the file's usual name; for a node's public file, the pattern "<name>.pub"
 	fields []Field
 }
 
+// Fields returns the file's fields in order.
 func (f File) Fields() []Field { return slices.Clone(f.fields) }
 
 // A node's NodeKey is <name>.key on the machine that makes keys and node.key in
@@ -69,22 +93,29 @@ var (
 	recoveryKey = File{"recovery.key", []Field{spaceID, recoveryPrivateKey}}
 )
 
-func NodeKey() File     { return nodeKey }
-func NodePublic() File  { return nodePublic }
+// NodeKey is a node's private file.
+func NodeKey() File { return nodeKey }
+
+// NodePublic is a node's public file, for whoever builds the map.
+func NodePublic() File { return nodePublic }
+
+// SpacePublic is what a node checks a map with.
 func SpacePublic() File { return spacePublic }
-func SpaceKey() File    { return spaceKey }
+
+// SpaceKey is the admin's: it signs maps.
+func SpaceKey() File { return spaceKey }
+
+// RecoveryKey is the admin's to keep offline: it can name another signing key.
 func RecoveryKey() File { return recoveryKey }
 
-var files = []File{nodeKey, nodePublic, spacePublic, spaceKey, recoveryKey}
+// format takes v as hex, or the network.
+func (f Field) format(v string) string { return f.Prefix + v }
 
-func Files() []File { return slices.Clone(files) }
-
-// Format takes v as hex, or the network.
-func (f Field) Format(v string) string { return f.Prefix + v }
-
-// Value strips f's prefix off s. A value typed as another field's is refused, in
-// a field without a prefix too. Errors are fragments, for the caller to put after
-// the file, line and field, and never quote the value: it may be a private key.
+// Value returns s without f's prefix, and refuses one with another field's prefix or, where f
+// has one, with none. It doesn't look at the rest: whether that is hex of the right length is
+// for the caller. The error is the end of a sentence, to follow the file, line and field, as
+// in "holds a map public key (tpmappk:), not a map private key (tpmapsk:)". It never quotes s,
+// which may be a private key.
 func (f Field) Value(s string) (string, error) {
 	if f.Prefix != "" {
 		if v, ok := strings.CutPrefix(s, f.Prefix); ok {

@@ -36,8 +36,13 @@ func dialAPI(socket string) (*grpc.ClientConn, error) {
 		grpc.WithConnectParams(grpc.ConnectParams{Backoff: backoff.Config{BaseDelay: 50 * time.Millisecond, Multiplier: 1.6, MaxDelay: time.Second}, MinConnectTimeout: time.Second}))
 }
 
-// Call's error is a JSON object: the code the node refused with and its details, or else the
-// code failed, and a message.
+// Call calls a method of LocalService that has one answer, such as "GetStatus", with its request as
+// JSON ("{}" for an empty one), and returns the answer as JSON. It waits until the core serves the
+// API, so call it from a thread that may wait.
+//
+// The error's text is a JSON object: code is what the core refused with, such as "no_space", or
+// "failed" for everything else, details is a map of strings with what else the refusal says, and
+// message is a text for the log.
 func (c *Core) Call(method, request string) (string, error) {
 	m, in, err := parse(method, request, false)
 	if err != nil {
@@ -54,17 +59,25 @@ func (c *Core) Call(method, request string) (string, error) {
 	return string(b), asJSON(err)
 }
 
-// Sink gets a stream's messages, then its end once, whose error is as Call's and empty for
-// one that just ended: the node stopped, went from joining to its space, or left it.
+// Sink gets what a stream sends. The app implements it.
 type Sink interface {
+	// Next gets one message, as JSON. The next one waits until it returns.
 	Next(message string)
+	// End is called once, after the last message. err is as the error of [Core.Call], and empty
+	// for a stream that just ended: it was stopped, or the node stopped, joined or left a
+	// space. Then watch again.
 	End(err string)
 }
 
+// Stream is a call of [Core.Watch] that goes on.
 type Stream struct{ stop context.CancelFunc }
 
+// Stop ends the stream. Its [Sink] still gets End.
 func (s *Stream) Stop() { s.stop() }
 
+// Watch calls a method of LocalService that sends many answers, such as "WatchStatus", and returns
+// at once. to gets them until the stream ends. The error is as [Core.Call]'s, and only for a method
+// or a request that there isn't: everything later comes to the Sink's End.
 func (c *Core) Watch(method, request string, to Sink) (*Stream, error) {
 	m, in, err := parse(method, request, true)
 	if err != nil {
