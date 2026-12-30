@@ -567,8 +567,8 @@ func TestOpenChecksOnlyWellFormedness(t *testing.T) {
 	}
 }
 
-// TestPaddingHidesSections checks S6 over many generated maps: the section
-// count depends only on its power-of-two bucket, every section of an
+// TestPaddingHidesSections checks that an envelope hides how many sections it has and
+// whose, over many generated maps: the section count depends only on its power-of-two bucket, every section of an
 // envelope has the same length, dummies have the same structure as real
 // sealed boxes, and real sections land in uniformly random positions.
 func TestPaddingHidesSections(t *testing.T) {
@@ -622,7 +622,7 @@ func TestPaddingHidesSections(t *testing.T) {
 func TestSectionLengthHidesRole(t *testing.T) {
 	sealedSize := func(m *Map) int { return len(m.sections[0]) - box.AnonymousOverhead }
 
-	// The PRD's scale fits the smallest bucket, servers and devices alike.
+	// The scale that thinkpol is for (DESIGN.md "Limits") fits the smallest bucket, servers and devices alike.
 	prd := newFixture(t, 10, 20)
 	if got := sealedSize(prd.verify(t, prd.build(t))); got != minSectionSize {
 		t.Errorf("a PRD-scale space uses %d-byte sections, want %d", got, minSectionSize)

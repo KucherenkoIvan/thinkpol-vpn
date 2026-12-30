@@ -150,7 +150,7 @@ func TestUpExitsByATraceItCouldNotDrop(t *testing.T) {
 }
 
 // up sends grpc's log to the agent's, and under -service sends nothing
-// to a regular file stderr that isn't the trace (PRD S2).
+// to a regular file stderr that isn't the trace, and in a container nothing at all: both stay on the disk.
 func TestUpRoutesItsLog(t *testing.T) {
 	keepUpGlobals(t)
 	up := func(t *testing.T, stderr io.Writer, extra ...string) {
@@ -167,6 +167,13 @@ func TestUpRoutesItsLog(t *testing.T) {
 		up(t, &out)
 		if !strings.Contains(out.String(), "a grpc failure") {
 			t.Fatalf("log:\n%s", out.String())
+		}
+	})
+	t.Run("in a container", func(t *testing.T) {
+		var out bytes.Buffer
+		up(t, &out, "-isolation", "container", "-allow", "relay", "-transports", "udp")
+		if out.Len() > 0 {
+			t.Fatalf("on stderr:\n%s", out.String())
 		}
 	})
 	for _, service := range []bool{false, true} {
@@ -195,7 +202,8 @@ func TestUpRoutesItsLog(t *testing.T) {
 func TestTheServiceWaitsForItsFirstMap(t *testing.T) {
 	keepUpGlobals(t)
 	state, _ := m0Node(t, "server-1")
-	writeConfigFile(t, state, serverSampleConfig)
+	// Not in a container: there its log isn't on stderr, which this test reads.
+	writeConfigFile(t, state, strings.Replace(serverSampleConfig, `"container"`, `"supervisor"`, 1))
 	if err := os.Remove(mapPath(state)); err != nil {
 		t.Fatal(err)
 	}

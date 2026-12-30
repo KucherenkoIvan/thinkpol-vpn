@@ -136,7 +136,7 @@ func TestContainerTransportPlugin(t *testing.T) {
 		}
 	}
 	up := startUp(t, server)
-	waitLog(t, up, workerApplied(plan.version()))
+	waitLog(t, followLog(t, server), workerApplied(plan.version()))
 	upA := startUp(t, devA)
 	startUp(t, devB)
 	devices := []*lab.Node{devA, devB}
@@ -231,7 +231,8 @@ func TestContainerPluginRefusesToSuspend(t *testing.T) {
 	for _, n := range []*lab.Node{server, dev} {
 		addPlugin(t, n, "labplugin")
 	}
-	far := startUp(t, server)
+	startUp(t, server)
+	far := followLog(t, server)
 	waitLog(t, far, workerApplied(plan.version()))
 	near := startUp(t, dev)
 	s4, _ := space.overlay(1)

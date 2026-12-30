@@ -540,8 +540,8 @@ func pinTo(t *testing.T, cpus string) {
 }
 
 // TestSharedListenerThroughput measures what the shared listener carries
-// with the supervisor and both workers pinned to one CPU (PRD
-// Performance: ≥ 50 Mbit/s on a 1-vCPU node): one-way into a worker, then
+// with the supervisor and both workers pinned to one CPU (at
+// least 50 Mbit/s on a server with one): one-way into a worker, then
 // an echo through it (both directions at once), with 1400-byte packets
 // from dialers on other CPUs. Two spaces are served, the second idle. It
 // measures only under make lab-perf (THINKPOL_LAB_PERF=1); make lab-test
@@ -855,7 +855,7 @@ func mustCPUs(t *testing.T) int {
 type throughput struct{ loss, workerLoss, oneWay, echo float64 }
 
 // meetsTargets: under 0.5% loss at 100 Mbit/s, at least 50 Mbit/s one way
-// and each way through the echo (PRD Performance, on one CPU).
+// and each way through the echo, on one CPU.
 func (m throughput) meetsTargets() bool {
 	return m.loss < 0.005 && m.workerLoss < 0.005 && m.oneWay >= 50 && m.echo >= 50
 }

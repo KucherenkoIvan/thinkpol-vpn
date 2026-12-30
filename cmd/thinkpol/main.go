@@ -1,5 +1,5 @@
 // Command thinkpol is the one thinkpol-vpn binary: node agent, client
-// service, CLI and admin panel.
+// service and CLI.
 //
 // Command files are composition roots: they parse flags, build adapters and
 // call into internal/, nothing more. A command returns an error and never

@@ -275,9 +275,9 @@ func (k *dpiLab) startServer(spec string) netip.AddrPort {
 	k.space.install(t, k.dev, "device-a", envelope)
 	configure(t, k.server, containerIsolation)
 	configure(t, k.dev)
-	up := startUp(t, k.server)
+	startUp(t, k.server)
 	waitStatusFor(t, k.server, 90*time.Second, nil, closedOff(true), mapApplied(version))
-	waitLog(t, up, workerApplied(version))
+	waitLog(t, followLog(t, k.server), workerApplied(version))
 	s4, _ := k.space.overlay(1)
 	return netip.AddrPortFrom(s4, tunnelledPort)
 }

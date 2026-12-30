@@ -33,7 +33,7 @@ type sendQueueLab struct {
 	space               *m0Space
 	iperf               *lab.Process
 	devUp               *lab.Process // device-a's agent, the cell's
-	serverUp            *lab.Process
+	serverLog           *lab.Process
 }
 
 // newSendQueueLab starts the send queue's lab.
@@ -59,9 +59,10 @@ func newSendQueueLabOn(t *testing.T, spec string) *sendQueueLab {
 	target, _ := space.overlay(1)
 	k := &sendQueueLab{t: t, router: router, dev: dev, server: server, ifaces: ifaces, target: target, version: version, space: space}
 	configure(t, server, containerIsolation)
-	k.serverUp = startUp(t, server)
+	startUp(t, server)
 	waitStatus(t, server, closedOff(true), mapApplied(version))
-	waitLog(t, k.serverUp, workerApplied(version))
+	k.serverLog = followLog(t, server)
+	waitLog(t, k.serverLog, workerApplied(version))
 	return k
 }
 
@@ -78,11 +79,11 @@ func (k *sendQueueLab) run(rate float64, d time.Duration, args ...string) sendQu
 	}
 	stop := k.up(rate, sendQueueRTT, args...)
 	defer stop()
-	devFrom, serverFrom := len(k.devUp.Output()), len(k.serverUp.Output())
+	devFrom, serverFrom := len(k.devUp.Output()), len(k.serverLog.Output())
 	c := measureSendQueue(t, k.dev, k.target.String(), d)
 	c.rate = rate
 	// Read before the agent stops, which closes its link.
-	for _, out := range []string{k.devUp.Output()[devFrom:], k.serverUp.Output()[serverFrom:]} {
+	for _, out := range []string{k.devUp.Output()[devFrom:], k.serverLog.Output()[serverFrom:]} {
 		c.closed = append(c.closed, linkClosed.FindAllString(out, -1)...)
 	}
 	return c

@@ -99,19 +99,21 @@
 // or refused.
 //
 // The agent's log ([NewLogs]) is observability's text logger, writing to
-// stderr and to an in-memory [logring.Ring] of [LogRingSize], at the
+// an in-memory [logring.Ring] of [LogRingSize] and mostly to stderr too, at the
 // node's own level ([Config.LogLevel]: config.json's log_level or
 // -log-level), never go-kernel's LOG_LEVEL. grpc's own log joins it
 // (grpckit.SetGRPCLogger) instead of going to stderr. The agent writes it
-// to no file (PRD S2): under a device's service stderr is the crash trace
+// to no file: under a device's service stderr is the crash trace
 // and the log goes only to the ring ([CrashTrace.LogOutput]), as it does
-// under `up -service` whenever stderr is any other regular file. Under
+// under `up -service` whenever stderr is any other regular file, and always
+// with isolation container: Docker keeps a container's stderr in a file, a
+// terminal's too. There stderr has only the error `up` exits with, and a panic. Under
 // systemd a server's stderr is the journal, which keeps the log on disk
 // unless the journal is volatile, as the admin app makes it on a machine it
 // sets up. The local API serves the whole ring to root only, since debug lines may
 // quote the map.
 //
-// A device's crash trace is PRD S2's one exception: `up` first thing, before anything of the
+// A device's crash trace is the one thing of its output on a disk: `up` first thing, before anything of the
 // run writes to stderr, reads what the runs before left there ([TakeCrashTrace], package
 // crashtrace) and drops it unless config.json says that the node doesn't run closed off, or
 // the machine is in no space yet ([KeepsCrashTrace]): even of the start's own error a node
@@ -154,8 +156,7 @@
 // ("tunnel" or "lan"). With one it runs closed off: the supervisor and a worker per
 // space, each running the same data plane with the supervisor's shared listeners
 // as its inbound. That needs Linux, and on macOS and Windows the node refuses to
-// start so. Windows refuses mode "tunnel" too, naming "lan": it has no leak guard
-// yet.
+// start so.
 //
 // How it runs is the node's own, never the map's: config.json's "isolation", or
 // -isolation over it. A node that starts removed from its space runs the same way,
@@ -223,7 +224,7 @@
 // The service runs `up -service` ([Config.Service]), under which a device keeps its
 // connect choice for the boot ([ports.ConnectRecord]: [ConnectRecordFile] next to
 // the host's agent lock, stamped with the boot session). The first start of a boot, and one after a
-// quit, which leaves no record, goes by connect-on-boot (PRD D5: off unless the member, or
+// quit, which leaves no record, goes by connect-on-boot (off unless the member, or
 // the owner's default, turns it on), a later one by the record: a crash and the service's
 // restart neither drop a connected member (whose traffic would go direct)
 // nor undo their disconnect or rollback. Each Connect, Disconnect and [Rollback] is

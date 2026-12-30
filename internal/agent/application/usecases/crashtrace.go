@@ -92,9 +92,10 @@ func (c *CrashTraceCommands) detach() error {
 }
 
 // LogOutput is stderr unless that is on the disk: the trace file would hold the whole run's
-// log, and so would any other file a service's definition sends it to (PRD S2).
-func (c *CrashTraceCommands) LogOutput(stderr io.Writer, service bool) io.Writer {
-	if c.Tracing || service && c.File.StderrIsFile() {
+// log, and so would any other file a service's definition sends it to. In a container
+// stderr is a pipe or a terminal whose other end Docker keeps in a file.
+func (c *CrashTraceCommands) LogOutput(stderr io.Writer, service, container bool) io.Writer {
+	if c.Tracing || container || service && c.File.StderrIsFile() {
 		return io.Discard
 	}
 	return stderr

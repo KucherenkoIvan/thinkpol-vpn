@@ -48,6 +48,6 @@ func cutAtRune(b []byte) []byte {
 }
 
 // KeepsCrashTrace is whether a run may leave a trace on the disk: a node that runs closed
-// off keeps none (PRD S2). known is whether the node is known not to run so beyond this
+// off keeps none, for whoever takes its disk to find. known is whether the node is known not to run so beyond this
 // run: how a flag alone has it run isn't enough, the service's next start isn't given it.
 func KeepsCrashTrace(closedOff, known bool) bool { return !closedOff && known }

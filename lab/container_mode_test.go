@@ -3,6 +3,7 @@
 package lab_test
 
 import (
+	"errors"
 	"fmt"
 	"net/netip"
 	"os"
@@ -33,6 +34,8 @@ func containerLab(t *testing.T, topo lab.Topology) *lab.Lab {
 // TestContainerRelay runs server-1 in container mode in a real container
 // (containerLab), and device-a and device-b link through it over reality: a
 // ping each way and a TCP transfer device to device, relayed by its worker.
+// Docker's file of what the container writes has why a start failed, and of the run after
+// it, with a link lost and back, nothing: that is in `thinkpol logs`.
 func TestContainerRelay(t *testing.T) {
 	l := containerLab(t, lab.Upstream().WithConfined(lab.Server1).Only(lab.Router, lab.DeviceA, lab.DeviceB, lab.Server1, lab.Camouflage))
 	server, devA, devB := l.Node(lab.Server1), l.Node(lab.DeviceA), l.Node(lab.DeviceB)
@@ -50,13 +53,25 @@ func TestContainerRelay(t *testing.T) {
 	// The runbook's command for a container's config.json: it takes the
 	// container for one, and what it writes starts the server.
 	server.MustExec(t, "rm", configPath)
+	asFirst := append([]string{"sh", "-c", `exec "$@" >/proc/1/fd/1 2>/proc/1/fd/2`, "sh"}, upCommand(nil)...)
+	if _, err := execResult(server, execTimeout, asFirst...); err == nil {
+		t.Fatal("it starts without a config.json")
+	}
+	var refusal string
+	lab.Eventually(t, execTimeout, func() error { // Docker writes its file on its own time
+		if refusal = dockerLog(t, server); !strings.HasSuffix(refusal, "\n") {
+			return errors.New("nothing in Docker's file of the start that failed")
+		}
+		return nil
+	})
 	server.MustExec(t, "thinkpol", "config", "init", "-isolation", "container", "-allow", "ingress,relay", "-transports", "reality")
 	server.MustExec(t, "thinkpol", "config", "check")
 
-	up := startUp(t, server)
+	server.Start(t, asFirst...)
 	waitStatus(t, server, closedOff(true), mapApplied(version))
-	waitLog(t, up, workerApplied(version))
-	startUp(t, devA)
+	log := followLog(t, server)
+	waitLog(t, log, workerApplied(version))
+	upA := startUp(t, devA)
 	startUp(t, devB)
 	waitStatus(t, devA, mapApplied(version))
 	waitStatus(t, devB, mapApplied(version))
@@ -70,8 +85,28 @@ func TestContainerRelay(t *testing.T) {
 	transfer(t, devA, devB, b4)
 	transfer(t, devB, devA, a6)
 
+	_ = upA.Stop()
+	waitLog(t, log, linkClosed.String())
+	startUp(t, devA)
+	waitStatus(t, devA, mapApplied(version), linkUp)
+	ping(t, devA, b4)
+	waitLog(t, log, `(?s)`+linkClosed.String()+`.*msg="link up"`)
+	if got := dockerLog(t, server); got != refusal {
+		t.Errorf("Docker's file has more than the start that failed:\n%s", got)
+	}
+
 	checkContainerWorker(t, server)
 	server.MustExec(t, "nft", "list", "chain", "inet", supervisor.TableName, "worker_out")
+}
+
+func dockerLog(t *testing.T, n *lab.Node) string {
+	t.Helper()
+	out, err := n.DockerLog(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("docker logs of %s:\n%s", n.Name, out)
+	return out
 }
 
 // TestContainerExit runs server-2, device-a's exit, in container mode in a
@@ -103,11 +138,10 @@ func TestContainerExit(t *testing.T) {
 	}
 	configure(t, s1, allowed)
 	configure(t, s2, allowed, containerIsolation)
-	up := map[string]*lab.Process{}
-	for name, n := range nodes {
-		up[name] = startUp(t, n)
+	for _, n := range nodes {
+		startUp(t, n)
 	}
-	waitLog(t, up["server-2"], `msg="map applied" .*version=`+version+` .*egress=on `)
+	waitLog(t, followLog(t, s2), `msg="map applied" .*version=`+version+` .*egress=on `)
 	waitStatus(t, s2, mapApplied(version))
 	waitStatus(t, devA, mapApplied(version))
 

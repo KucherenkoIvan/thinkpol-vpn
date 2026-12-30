@@ -929,7 +929,7 @@ func TestADefinitionChangedByHandIsReported(t *testing.T) {
 
 // A device's definition names its crash trace, which its install makes
 // anew, empty and 0600, before the service starts; a server's names none,
-// and its install removes a trace a device left (PRD S2), after the old
+// and its install removes a trace a device left, after the old
 // service stopped (its agent may write one as it dies). A node whose mode
 // changed is installed anew without a warning: its definition is
 // this version's.

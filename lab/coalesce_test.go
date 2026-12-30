@@ -111,7 +111,7 @@ func (k *coalesceLab) start(arm string) {
 	configure(t, k.devB, coalesceConfig(arm))
 	relay := startUp(t, k.relay)
 	waitStatus(t, k.relay, closedOff(true), mapApplied(k.version))
-	waitLog(t, relay, workerApplied(k.version))
+	waitLog(t, followLog(t, k.relay), workerApplied(k.version))
 	k.procs = []*lab.Process{relay, startUp(t, k.devA), startUp(t, k.devB)}
 	waitStatus(t, k.devA, mapApplied(k.version), linkUp)
 	waitStatus(t, k.devB, mapApplied(k.version), linkUp)

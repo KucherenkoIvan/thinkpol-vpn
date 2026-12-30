@@ -4,7 +4,7 @@
 // They are in the data directory, beside three other places, each wiped for its own
 // reason (docs/design/configuration.md "Four places"):
 //
-//	<data>/space/   what makes the machine a node of its space (PRD S1):
+//	<data>/space/   what makes the machine a node of its space:
 //	  node.key        its id and private keys
 //	  space.pub       the space's public keys: what every map is verified against
 //	  map.bin         the latest map: only the node's own section is readable

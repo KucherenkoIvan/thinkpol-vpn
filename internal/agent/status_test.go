@@ -1312,7 +1312,7 @@ func (h *hostTouches) count(plat *Platform) {
 }
 
 // On the built-in defaults, a node whose map turns on ingress and egress, with a
-// listener, doesn't run closed off, so it runs nothing of that map (PRD A4): it opens no listener, so the
+// listener, doesn't run closed off, so it runs nothing of that map, which can't make it serve: it opens no listener, so the
 // device that links to it gets no link and nothing is relayed or
 // forwarded, and it leaves the host alone: no TUN, route, resolver or
 // clean-up. Its status and log say why and what to set.

@@ -1,6 +1,6 @@
 // Package udp is the baseline transport: one datagram per packet, sealed
 // with keys derived from the link secret. WireGuard's headers never appear on
-// the wire (C1), but timing shows through untouched, packet sizes do unless
+// the wire, but timing shows through untouched, packet sizes do unless
 // the link pads, and a link's datagrams all start with the same connection
 // id for an hour: unlike reality, it isn't disguised.
 //

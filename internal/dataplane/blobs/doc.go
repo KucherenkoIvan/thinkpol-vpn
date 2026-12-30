@@ -1,7 +1,7 @@
 // Package blobs fetches content-addressed files (lists, later releases)
 // from peers by hash, verifies, caches and serves them, with no outside
-// server (PRD R9, A9; docs/design/routing.md "Lists"). It also carries the
-// newest map between a device and its servers (PRD A5; "Maps" below), tells the
+// server (docs/design/routing.md "Lists"). It also carries the
+// newest map between a device and its servers ("Maps" below), tells the
 // admin's device what a server knows ("A server's news"), and brings the question for
 // a p2p link to a peer ("P2P links").
 //

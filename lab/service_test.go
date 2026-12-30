@@ -57,7 +57,7 @@ func agentWorkers(t *testing.T, n *lab.Node) []string {
 }
 
 // TestServiceUnderSystemd installs device-a as a service in a node that
-// runs systemd, and checks what PRD D5 and the crash posture ask of it:
+// runs systemd, and checks how it starts and comes back:
 // it starts at boot, connect-on-boot is off until alice, a member of the
 // group and not root, turns it on (and off again), an update (`service
 // update`) over the running agent and a crash both come back as the member left it
@@ -280,7 +280,7 @@ esac
 	state(tunnelRunning)
 	ping(t, dev, s4)
 
-	// The crash trace (PRD S2's device exception): a kill leaves nothing on
+	// The crash trace: a kill leaves nothing on
 	// stderr, so the restarted agent shows no crash. A Go crash (SIGQUIT:
 	// the runtime's trace, exit 2) leaves its trace in the file, root's
 	// 0600; the restarted agent shows it (alice's status says so, root's

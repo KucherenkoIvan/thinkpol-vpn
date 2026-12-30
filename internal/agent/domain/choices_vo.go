@@ -25,7 +25,7 @@ const (
 // space's admin in the map; nil is no choice. One to make or change is Choices with that
 // one alone.
 type Choices struct {
-	// ConnectOnBoot is PRD D5.
+	// ConnectOnBoot is whether the first start of a boot, and one after a quit, connects.
 	ConnectOnBoot *bool
 	Mode          *Mode
 	SplitTunnel   *rules.SplitTunnel

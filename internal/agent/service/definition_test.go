@@ -89,7 +89,7 @@ func TestTheLaunchdPlistRunsTheAgentAndRestartsIt(t *testing.T) {
 			if _, ok := d["EnvironmentVariables"]; ok {
 				t.Error("EnvironmentVariables is set")
 			}
-			// The agent writes no log to disk (PRD S2): stdout goes
+			// The agent writes no log to disk: stdout goes
 			// nowhere, stderr only to a device's crash trace.
 			if _, ok := d["StandardOutPath"]; ok {
 				t.Error("StandardOutPath is set")

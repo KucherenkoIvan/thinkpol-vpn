@@ -141,17 +141,18 @@ func TestAFileThatCantBeKeptInBoundsIsDetached(t *testing.T) {
 	}
 }
 
-// The log goes nowhere while stderr is the trace, or any file under the service.
+// The log goes nowhere while stderr is the trace, any file under the service, or a container's.
 func TestTheLogStaysOffTheDisk(t *testing.T) {
 	var stderr bytes.Buffer
 	for name, tc := range map[string]struct {
-		f                *traceFile
-		service, discard bool
+		f                           *traceFile
+		service, container, discard bool
 	}{
-		"the trace":                 {&traceFile{links: 1}, false, true},
-		"a file under the service":  {&traceFile{text: boom, another: true}, true, true},
-		"a file by hand":            {&traceFile{text: boom, another: true}, false, false},
-		"no file under the service": {&traceFile{text: boom, another: true, detached: true}, true, false},
+		"the trace":                 {&traceFile{links: 1}, false, false, true},
+		"a file under the service":  {&traceFile{text: boom, another: true}, true, false, true},
+		"a file by hand":            {&traceFile{text: boom, another: true}, false, false, false},
+		"no file under the service": {&traceFile{text: boom, another: true, detached: true}, true, false, false},
+		"no file in a container":    {&traceFile{text: boom, another: true, detached: true}, false, true, true},
 	} {
 		c := &usecases.CrashTraceCommands{File: tc.f}
 		if err := errors.Join(c.Take(), c.KeepIf(true), c.Release()); err != nil {
@@ -160,7 +161,7 @@ func TestTheLogStaysOffTheDisk(t *testing.T) {
 		if tc.f.another && tc.f.text != boom {
 			t.Errorf("%s: the trace that isn't this run's holds %q", name, tc.f.text)
 		}
-		if got := c.LogOutput(&stderr, tc.service); (got == io.Discard) != tc.discard || !tc.discard && got != io.Writer(&stderr) {
+		if got := c.LogOutput(&stderr, tc.service, tc.container); (got == io.Discard) != tc.discard || !tc.discard && got != io.Writer(&stderr) {
 			t.Errorf("%s: the log goes to %T", name, got)
 		}
 	}

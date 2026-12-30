@@ -12,7 +12,7 @@ import (
 )
 
 // CrashTraceFile, in the data directory, is where the service of a node that doesn't run closed off sends
-// the agent's stderr (PRD S2's one exception; package crashtrace). A server's service names none.
+// the agent's stderr (the one output of its that a disk keeps; package crashtrace). A server's service names none.
 const CrashTraceFile = "crash-trace"
 
 type CrashTrace = usecases.CrashTraceCommands

@@ -163,6 +163,13 @@ func waitLog(t *testing.T, p *lab.Process, pattern string) {
 	})
 }
 
+// followLog follows the log of a node that runs closed off: in container mode it writes none to stderr.
+func followLog(t *testing.T, n *lab.Node) *lab.Process {
+	t.Helper()
+	waitStatus(t, n, closedOff(true))
+	return n.Start(t, "thinkpol", "logs", "-n", "1000", "-f")
+}
+
 // workerApplied matches the log line of a server's worker applying map
 // version, any version if it is "". The status has no worker's map version:
 // a server's map_version is the supervisor's, which its workers apply

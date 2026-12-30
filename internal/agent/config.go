@@ -44,9 +44,10 @@ type Config struct {
 	// agent runs in as its one space's isolation, needing no SYS_ADMIN
 	// (docs/design/server-agent.md "Container mode"). Empty: the node runs one
 	// space's engine in-process, on the machine's own TUN and sockets. The node's
-	// owner says it, never the map (PRD A4).
+	// owner says it, never the map: a map may
+	// not make a member's machine serve.
 	Isolation supervisor.Isolation
-	// Logs go to stderr and an in-memory ring, never to a file (PRD S2).
+	// LogLevel is the log's (Logs).
 	LogLevel string
 	// Interface empty is the platform's default (tun.DefaultName).
 	Interface string
@@ -69,7 +70,7 @@ type Config struct {
 	Defaults domain.Choices
 	// FailClosedAfterCrash keeps the kill switch's rules in place after a
 	// crash with split tunnel "off" or "domestic-direct" even with
-	// the toggle off (PRD D4, "Crash posture").
+	// the toggle off (the crash posture: docs/design/security.md "Kill switch").
 	FailClosedAfterCrash bool
 	// LossRedial is each transport's transports.<name>.redial
 	// (docs/design/link-health.md "Configuration").

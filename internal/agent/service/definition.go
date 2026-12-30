@@ -176,7 +176,7 @@ func systemdStderr(crashTrace string) string {
 }
 
 // LaunchdPlist sets no StandardOutPath, and StandardErrorPath only for a
-// device's crash trace: the agent writes no log to disk (PRD S2).
+// device's crash trace: the agent writes no log to disk.
 func LaunchdPlist(d Definition) []byte {
 	var b bytes.Buffer
 	b.WriteString(`<?xml version="1.0" encoding="UTF-8"?>

@@ -167,7 +167,7 @@ func findGroup(name string) (string, error) {
 	gid := name
 	if _, err := strconv.ParseUint(name, 10, 32); err != nil {
 		g, err := user.LookupGroup(name)
-		if errors.As(err, new(user.UnknownGroupError)) {
+		if errors.As(err, new(user.UnknownGroupError)) || errors.Is(err, fs.ErrNotExist) { // a container's image may have no /etc/group
 			// The pure-Go lookup reads /etc/group only; macOS keeps its
 			// groups in Directory Services.
 			return systemGroup(name), nil

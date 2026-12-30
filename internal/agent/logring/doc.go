@@ -1,4 +1,4 @@
-// Package logring keeps an agent's logs in memory only (PRD S2): a bounded
+// Package logring keeps an agent's logs in memory only, so that no disk has them: a bounded
 // ring of lines, oldest dropped first, gone when the process exits.
 //
 // A [Ring] is an io.Writer that splits what it gets into lines, so a slog
@@ -8,7 +8,7 @@
 // following the log ([Ring.Since]) gets every line once and is told how
 // many were dropped before it read them.
 //
-// The node agent writes its log here besides stderr (agent.NewLogs), and
+// The node agent writes its log here (agent.NewLogs), and
 // the local API serves it whole to root only (TailLogs). Nothing of it is written
 // to disk but by a person who saves a report.
 //

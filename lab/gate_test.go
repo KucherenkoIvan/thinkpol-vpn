@@ -45,9 +45,9 @@ func TestLinksOutliveTheGate(t *testing.T) {
 			}
 			configure(t, server, fmt.Sprintf(`{"isolation": %q}`, isolation))
 			writePrivate(t, devB, configPath, []byte(`{"mode": "tunnel", "transports": {"udp": {}}}`))
-			up := startUp(t, server)
+			startUp(t, server)
 			waitStatus(t, server, mapApplied(version))
-			waitLog(t, up, workerApplied(version))
+			waitLog(t, followLog(t, server), workerApplied(version))
 			startUp(t, devA)
 			startUp(t, devB)
 			waitStatus(t, devA, activeLink("reality"), linksTo(1))

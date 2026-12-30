@@ -87,7 +87,7 @@
 //
 // # The last run
 //
-// A node that runs closed off keeps no trace of a crash on its disk (PRD S2), and neither
+// A node that runs closed off keeps no trace of a crash on its disk, for whoever takes it to find, and neither
 // does one that isn't known to be a member's ([KeepsCrashTrace]). Of a [LastRun] the head is
 // kept, as text.
 //

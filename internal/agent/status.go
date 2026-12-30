@@ -20,7 +20,7 @@ import (
 )
 
 // Status is a node's state as the local API reports it. It holds no public address,
-// key or secret (PRD S1, S4): nodes are the space's opaque ids, with the names the
+// key or secret: nodes are the space's opaque ids, with the names the
 // node's own section gives them, addresses are the overlay's or local-network's
 // private subnets, and whatever
 // failed is named from fixed vocabularies.

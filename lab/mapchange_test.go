@@ -40,7 +40,7 @@ add rule inet nomaps output tcp dport 4717 drop`)
 	toServer := func(envelope []byte, version string) {
 		t.Helper()
 		putMap(t, k.server, envelope)
-		waitLog(t, k.serverUp, workerApplied(version))
+		waitLog(t, k.serverLog, workerApplied(version))
 		waitStatus(t, k.server, mapApplied(version))
 	}
 	toDevice := func(envelope []byte, version string) {

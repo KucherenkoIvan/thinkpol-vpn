@@ -1,5 +1,5 @@
-// Package service installs the node agent as the host's service (PRD D2,
-// D5): a systemd unit on Linux, a launchd daemon on macOS, a service on
+// Package service installs the node agent as the host's service: a
+// systemd unit on Linux, a launchd daemon on macOS, a service on
 // Windows (`thinkpol service install`, `uninstall`). It changes the host only
 // through the [Installer]'s paths and its service manager's tools ([System]:
 // [Systemd], [Launchd], [SCM]), so tests run it against a temporary root and a
@@ -150,7 +150,7 @@
 // variable: the node's settings are in its config.json (agent.ConfigFile),
 // the member's, connect-on-boot among them, in its preferences.pb.
 // -service has the device's connect-on-boot decide a
-// boot's first start and one after a quit (off unless the member turns it on, PRD D5) and
+// boot's first start and one after a quit (off unless the member turns it on) and
 // keep its connect choice for the boot, so any other start in the same boot (after a
 // crash, a restart) comes back as the device was left, whatever
 // connect-on-boot says (package agent, "A device's connection"). Both
@@ -186,7 +186,7 @@
 // there and no trace is kept. The agent reads the file at each start,
 // makes it root's 0600 and empties it once the node has the trace, and
 // logs only to its ring there (package agent), so the file holds the
-// last run's crash, nothing more (PRD S2's device exception). A server's
+// last run's crash, nothing more. A server's
 // sets no stderr: launchd's goes nowhere on disk, systemd's to the
 // journal. Neither sets stdout (StandardOutPath,
 // StandardOutput): the agent writes nothing there. Install picks the

@@ -17,12 +17,13 @@ const LogRingSize = 256 << 10
 
 const LogService = "thinkpol"
 
-// Logs go to the process's stderr and an in-memory ring, never to a file (PRD S2;
-// under systemd stderr is the journal, which provisioning makes volatile).
+// Logs go to an in-memory ring and, where that isn't kept on the disk ([CrashTrace.LogOutput]),
+// to the process's stderr, never to a file (under systemd stderr is the journal, which
+// provisioning makes volatile).
 type Logs struct {
 	*slog.Logger
 	Ring *logring.Ring
-	// out is stderr and Ring.
+	// out is Ring, and stderr where the log goes there.
 	out io.Writer
 }
 

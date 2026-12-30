@@ -208,11 +208,11 @@ your program started and left):
 
 ```sh
 docker network create thinkpol
-docker run -d --name thinkpol --restart unless-stopped --init \
+docker run -d --name thinkpol --restart unless-stopped --init --log-driver none \
   --network thinkpol \
   --cap-drop ALL --cap-add NET_ADMIN --cap-add SETUID --cap-add SETGID --cap-add KILL \
   --device /dev/net/tun \
-  --read-only --tmpfs /run --tmpfs /tmp \
+  --read-only --tmpfs /run:mode=0755 --tmpfs /tmp \
   --security-opt no-new-privileges \
   --sysctl net.ipv4.conf.all.rp_filter=2 --sysctl net.ipv4.conf.default.rp_filter=2 \
   --sysctl net.ipv4.ip_forward=1 --sysctl net.ipv6.conf.all.forwarding=1 \
@@ -241,7 +241,8 @@ ping <that address>
 A newer program goes in with `plugin add` again, and `plugin remove pass-through` takes it
 out. thinkpol takes either when it restarts.
 
-If the link doesn't come up, `thinkpol status` names the problem and `thinkpol up` prints
-the rest. A program that never dialed is `no_start` (it didn't write its line or serve its
+If the link doesn't come up, `thinkpol status` names the problem and `thinkpol logs` has
+the rest, on the server as `docker exec thinkpol thinkpol logs`. If the container doesn't start,
+run its line with `--rm` instead of `-d --restart unless-stopped`: it prints why. A program that never dialed is `no_start` (it didn't write its line or serve its
 socket, or the log names a system setting that keeps its replies out) or `refused`
 (somebody else could change its file).

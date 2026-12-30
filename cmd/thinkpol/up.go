@@ -17,6 +17,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/localapi"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/supervisor"
 )
 
 func init() {
@@ -47,13 +48,13 @@ func runUp(ctx context.Context, e env, args []string) error {
 	if err != nil {
 		return err
 	}
-	logs, err := agent.NewLogs(cfg.LogLevel, trace.LogOutput(e.stderr, cfg.Service))
+	logs, err := agent.NewLogs(cfg.LogLevel, trace.LogOutput(e.stderr, cfg.Service, cfg.Isolation == supervisor.IsolationContainer))
 	if err != nil {
 		return err
 	}
 	// nsthread logs through slog's default.
 	slog.SetDefault(logs.Logger)
-	// gRPC's errors would go to stderr: under the service the crash trace.
+	// gRPC's errors would go to stderr: under the service the crash trace, in a container Docker's file.
 	setGRPCLogger(logs.Logger)
 	plat, err := runPlatform()
 	if err != nil {

@@ -116,7 +116,7 @@ line is refused, never used. `node.key` holds `node-id: "tpnid:…"`,
 are in [the configuration design's table](design/configuration.md#the-space-directory).
 
 The server agent is `thinkpol up`, run as root on the VPS. It serves the
-space whenever it runs; its log goes to stderr and an in-memory ring
+space whenever it runs; its log goes to stderr (but not in container mode) and an in-memory ring
 (`thinkpol logs`, whole to root only), never to disk by the agent's own hand. Run it
 as a service: `thinkpol service install`, as root, copies the binary to
 `/usr/local/bin/thinkpol`, writes the systemd unit `thinkpol.service`,
@@ -223,11 +223,11 @@ docker network create thinkpol-relay
 Then the container:
 
 ```sh
-docker run -d --name thinkpol-relay --restart unless-stopped \
+docker run -d --name thinkpol-relay --restart unless-stopped --log-driver none \
   --network thinkpol-relay \
   --cap-drop ALL --cap-add NET_ADMIN --cap-add SETUID --cap-add SETGID --cap-add KILL \
   --device /dev/net/tun \
-  --read-only --tmpfs /run --tmpfs /tmp \
+  --read-only --tmpfs /run:mode=0755 --tmpfs /tmp \
   --security-opt no-new-privileges \
   --sysctl net.ipv4.conf.all.rp_filter=2 --sysctl net.ipv4.conf.default.rp_filter=2 \
   --sysctl net.ipv4.ip_forward=1 --sysctl net.ipv6.conf.all.forwarding=1 \
@@ -286,7 +286,16 @@ mode the container's cgroup is its worker's, so they bound what a worker
 taken over can take from the host. Size them for the space's traffic.
 
 `docker exec thinkpol-relay thinkpol status` shows the relay as on any
-server (one worker, no veth); `docker logs thinkpol-relay` its log. To
+server (one worker, no veth), and `docker exec thinkpol-relay thinkpol logs`
+its log, which is only in the node's memory. Docker would keep what the container
+writes to stderr in a file: that is only the error that `thinkpol up` ends with and
+a panic, and `--log-driver none` keeps those off the disk too. If the container
+doesn't start or keeps restarting, remove it and run the line with `--rm` in
+place of `-d --restart unless-stopped`: it prints the reason. If it runs
+and `thinkpol status` finds no service, `/run` in it is probably not root's alone to
+write to (`mode=0755` above): then thinkpol carries traffic, but nothing can ask it. An older thinkpol
+wrote its log to stderr: remove such a container, which deletes Docker's file of it,
+and make it anew. To
 update the binary, build a new image and recreate the container: the
 volumes keep the node's files. A map rotation copies `map.bin` into the data
 volume's `space/` the same way as onto a server (staged, then renamed over the old one).

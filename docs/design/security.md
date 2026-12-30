@@ -93,7 +93,7 @@ What somebody finds on a server that they take or inspect:
 | Program and service definition | They show that thinkpol runs there |
 | Keys | The node's own, and the space's public ones. The private ones were made on the node |
 | Map | The node's own part, opened: the addresses and secrets of its links, and ids. **No names, no rules that it doesn't apply itself, no other node's secrets** |
-| Logs | None written by thinkpol. They stay in memory. Under systemd what it prints goes to the system's journal too, which the admin app sets to stay in memory on a machine that it sets up |
+| Logs | None written by thinkpol. They stay in memory. Under systemd what it prints goes to the system's journal too, which the admin app sets to stay in memory on a machine that it sets up. In container mode thinkpol prints only the error that it ends with and a crash, and the run line has Docker keep neither |
 | Telemetry | Only in memory, at most 15 minutes of it, each record encrypted to the admin app. It says which links are up, by which transport and what is wrong, in codes. Never a public address or a destination |
 
 A device's part of the map also names the nodes it may reach. What a node keeps on disk is in [the four places](configuration.md#four-places), which only root can read or change: whoever could replace the space's keys would choose the maps that the node believes. Workers can't read them; the supervisor gives them what they need. Besides, a node writes down what it changed on the computer, so that the next start can undo it after a crash. On macOS that includes the entry nodes' addresses (RR52).

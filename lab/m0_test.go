@@ -22,7 +22,7 @@ import (
 // server-1 as relay, over overlay IPv4 and IPv6; server-1 runs the space in
 // a worker of its own; the relayed traffic goes through server-1 and never
 // straight from device to device; and nothing on the wire at the router
-// looks like WireGuard (C1). It runs once with server-1 reachable over
+// looks like WireGuard. It runs once with server-1 reachable over
 // IPv4 (m0.yaml as is: its IPv4 endpoint comes first) and once over IPv6
 // only (m0.yaml without the IPv4 endpoint).
 func TestM0(t *testing.T) {

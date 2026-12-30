@@ -132,7 +132,7 @@
 // keepalives) would show through any wrapper, and only the transport knows
 // what traffic it imitates. So traffic shape (padding, batching, timing,
 // cover traffic) is part of the transport's contract and never the layers
-// above's business (PRD C6): they never pad. The contract is [Shaping],
+// above's business: they never pad. The contract is [Shaping],
 // encoded in the map as thinkpol.transport.v1.Shaping, whose rules live in
 // package internal/shaping.
 //

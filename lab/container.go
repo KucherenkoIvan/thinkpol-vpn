@@ -21,8 +21,9 @@ var tooMuch = regexp.MustCompile(`--privileged|--(pid|ipc|uts|userns|mount|volum
 // line docs/runbook-by-hand.md gives, so that the lab proves that
 // very line. What differs: the hub's network namespace, which holds
 // nothing but this node's interface, stands in for the Docker network and
-// its published port, tmpfs for the volumes, and the lab's image, idle, for
-// the node owner's.
+// its published port, tmpfs for the volumes, the lab's image, idle, for
+// the node owner's, and Docker's usual log driver for none, so that a test sees what a
+// run line without it would leave on the disk (DockerLog).
 func (n *Node) runContainer(ctx context.Context) error {
 	root, err := Root()
 	if err != nil {
@@ -43,6 +44,7 @@ func (n *Node) runContainer(ctx context.Context) error {
 	for _, r := range [][2]string{
 		{"--name thinkpol-relay --restart unless-stopped", "--name " + n.containerName() + " --label " + labelRoot + "=" + root +
 			" -e PATH=" + nodePath + " -v " + bin + ":" + BinDir + ":ro -v " + root + ":" + SrcDir + ":ro"},
+		{"--log-driver none", "--log-driver json-file"},
 		{"--network thinkpol-relay", "--network container:" + hub},
 		{"-v thinkpol-config:/etc/thinkpol -v thinkpol-data:/var/lib/thinkpol", "--tmpfs /etc/thinkpol --tmpfs /var/lib/thinkpol:exec"},
 		{"-p 443:443/tcp thinkpol thinkpol up", os.Getenv(hubImageEnv) + " sleep infinity"},
@@ -54,4 +56,10 @@ func (n *Node) runContainer(ctx context.Context) error {
 	}
 	_, err = run(ctx, nil, "docker", append([]string{"run", "-d", "--rm"}, strings.Fields(line)...)...)
 	return err
+}
+
+// DockerLog is what Docker keeps in a file of what the container's first process wrote.
+func (n *Node) DockerLog(ctx context.Context) (string, error) {
+	res, err := run(ctx, nil, "docker", "logs", n.containerName())
+	return res.Stdout + res.Stderr, err
 }

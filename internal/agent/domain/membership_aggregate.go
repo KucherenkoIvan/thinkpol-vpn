@@ -83,8 +83,8 @@ func OpenSection(m *netmap.Map, key netmap.NodePrivateKey, node netmap.NodeID) (
 	return s, nil
 }
 
-// Fits is whether a node that runs closed off, or doesn't, does what s asks of it
-// (PRD A4). Ask before narrowing: a map that asks a member's machine to serve is a
+// Fits is whether a node that runs closed off, or doesn't, does what s asks of it:
+// only its owner has a node serve, never the map. Ask before narrowing: a map that asks a member's machine to serve is a
 // mistake to say, not one to run the rest of.
 func Fits(closedOff bool, s netmap.Section) bool {
 	if closedOff {

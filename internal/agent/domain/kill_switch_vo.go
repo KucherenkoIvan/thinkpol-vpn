@@ -14,7 +14,7 @@ import (
 type KillSwitchSettings struct {
 	On, AllowLocalNetwork bool
 	// FailClosed: with the toggle off, a device whose split tunnel isn't the space's
-	// still lets nothing out after a crash (PRD D4, "Crash posture").
+	// still lets nothing out after a crash (the crash posture).
 	FailClosed       bool
 	SpaceSplitTunnel bool
 	// ModeLAN has no kill switch.

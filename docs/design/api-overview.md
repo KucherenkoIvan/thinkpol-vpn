@@ -170,7 +170,7 @@ Everything in them is root's and closed to everybody else (files 0600, directori
 | `<data>/crash-trace` | on a device: what the last run left when it crashed. Never the log | the system's service manager |
 | `<cache>/blobs/<space id>/` | lists fetched from servers | the service |
 
-**The log** is kept in memory. `thinkpol logs` reads it, and no file holds it. On a server under systemd, stderr goes to the system's journal too, which is on disk unless it is set to stay in memory ([running a space by hand](../runbook-by-hand.md#what-lives-where) says how).
+**The log** is kept in memory. `thinkpol logs` reads it, and no file holds it. In container mode nothing of it goes to stderr, which Docker keeps in a file: only the error that `thinkpol up` ends with and a crash do. On a server under systemd, stderr goes to the system's journal too, which is on disk unless it is set to stay in memory ([running a space by hand](../runbook-by-hand.md#what-lives-where) says how).
 
 While it runs, in `/run/thinkpol` (macOS `/private/var/db/thinkpol`):
 

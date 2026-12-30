@@ -178,7 +178,7 @@ func TestDNSFollowsTheRules(t *testing.T) {
 	tunnelNamesAskedOnlyOfTheExit(t, domestic, foreign, server)
 }
 
-// TestDNSFollowsTheRulesOnAServerExit is the R4 leak check with the exit
+// TestDNSFollowsTheRulesOnAServerExit checks for DNS leaks with the exit
 // running closed off: its resolver asks its upstream on the internet
 // node, and the foreign resolver sees the queries from the exit's own
 // address. device-a resolves tunnel-bound names through it and leaks
