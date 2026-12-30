@@ -191,8 +191,9 @@ def pack(archive, files):
 
 
 def unpacked(file, into):
-    """Unpacks a file, and what is packed in it, into a folder."""
+    """Unpacks a file, and what is packed in it, into a folder. What it unpacked, and the owners named there."""
     into.mkdir(parents=True)
+    archives, owners = [file], set()
     safely = {"filter": "data"} if hasattr(tarfile, "data_filter") else {}
     if file.suffix == ".dmg":
         with tempfile.TemporaryDirectory() as at:
@@ -204,8 +205,11 @@ def unpacked(file, into):
     elif file.suffix == ".exe":
         # The setup has its files as one .tar.xz in it. Its code has the first six bytes too.
         data = file.read_bytes()
-        with tarfile.open(fileobj=io.BytesIO(lzma.LZMADecompressor().decompress(data[data.index(b"\xfd7zXZ\0\0\4"):]))) as files:
+        start, xz = data.index(b"\xfd7zXZ\0\0\4"), lzma.LZMADecompressor()
+        with tarfile.open(fileobj=io.BytesIO(xz.decompress(data[start:]))) as files:
             files.extractall(into, **safely)
+            owners.update(owner for entry in files for owner in (entry.uname, entry.gname))
+        (into / "the setup's own code").write_bytes(data[:start] + xz.unused_data)
     elif file.suffix in (".apk", ".zip"):
         with zipfile.ZipFile(file) as files:
             files.extractall(into)
@@ -213,20 +217,24 @@ def unpacked(file, into):
         # Not by a Mac's tar, which would hide the ._ files that a Mac's tar adds.
         with tarfile.open(file) as files:
             files.extractall(into, **safely)
+            owners.update(owner for entry in files for owner in (entry.uname, entry.gname))
     else:
         # macOS's tar reads a .deb too.
         says("tar", "-xf", str(file.resolve()), "-C", str(into))
         for part in into.glob("*.tar.*"):
-            unpacked(part, into / part.name.split(".")[0])
+            more = unpacked(part, into / part.name.split(".")[0])
+            archives += more[0]
+            owners |= more[1]
+    return archives, owners
 
 
 def check(folder, released, checkouts):
     folder = Path(folder)
     # /tmp is on every machine, a Mac's folder for the same is one user's.
     machine = {str(Path.home()), tempfile.gettempdir(), *(str(Path(checkout).resolve()) for checkout in checkouts)} - {"/tmp"}
-    own = [re.escape(name.encode(code)) for name in machine for code in ("utf-8", "utf-16-le")]
-    own.append(rb"(?<![A-Za-z0-9])" + re.escape(getpass.getuser().encode()) + rb"(?![A-Za-z0-9])")
-    own = re.compile(b"|".join(own))
+    places = b"|".join(re.escape(name.encode(code)) for name in machine for code in ("utf-8", "utf-16-le"))
+    user = rb"(?<![A-Za-z0-9])" + re.escape(getpass.getuser().encode()) + rb"(?![A-Za-z0-9])"
+    own = re.compile(places + b"|" + user)
     # v0.5.0-try isn't v0.5.0.
     number = re.compile(b"|".join(re.escape(released.removeprefix("v").encode(code)) + b"(?!" + "-".encode(code) + b"[a-z0-9])" for code in ("utf-8", "utf-16-le")))
     wrong, sums = [], []
@@ -234,13 +242,17 @@ def check(folder, released, checkouts):
     files = sorted(folder.iterdir())
     for file in files:
         with tempfile.TemporaryDirectory() as at:
-            unpacked(file, Path(at, "all"))
-            inside = [f for f in Path(at, "all").rglob("*") if f.is_file() and not f.is_symlink()]
+            archives, owners = unpacked(file, Path(at, "all"))
+            everything = list(Path(at, "all").rglob("*"))
+            inside = [f for f in everything if f.is_file() and not f.is_symlink()]
+            names = {str(f.relative_to(at)) for f in everything} | {os.readlink(f) for f in everything if f.is_symlink()}
+            wrong += [f"{file.name} names something of this machine: {name}" for name in sorted(names | owners) if own.search(name.encode())]
             wrong += [f"{file.name}: a Mac added {f.relative_to(at)}" for f in inside if f.name.startswith("._")]
             says_version = False
             for f in [file, *inside]:
                 data, name = f.read_bytes(), f"{file.name}: {f.relative_to(at) if f != file else 'itself'}"
-                for found in list(own.finditer(data))[:3]:
+                # Compressed bytes have any short name in them sooner or later.
+                for found in list(re.finditer(places if f in archives else own, data))[:3]:
                     around = data[max(0, found.start() - 60):found.end() + 60]
                     wrong.append(f"{name} has something of this machine in it: {around!r}")
                 has = bool(number.search(data))

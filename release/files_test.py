@@ -1,5 +1,6 @@
-import getpass, subprocess, tempfile, unittest
+import getpass, random, re, subprocess, tarfile, tempfile, unittest
 from pathlib import Path
+from unittest import mock
 
 import files
 
@@ -99,14 +100,41 @@ class Check(unittest.TestCase):
         self.check()
         subprocess.run(["shasum", "-a", "256", "-c", "SHA256SUMS"], cwd=self.at / "dist", check=True, capture_output=True)
 
+    def test_a_users_name_among_compressed_bytes_is_chance(self):
+        digits = bytes(random.Random(1).choices(b"01", k=200_000)) # nothing that is packed has the name
+        for archive in ("one.tar.gz", "two.zip"):
+            with self.subTest(archive):
+                self.packed(archive, program=b"v0.5.0 " + digits)
+                name = re.search(rb"(?<![A-Za-z0-9])[a-z]{2}(?![A-Za-z0-9])", (self.at / "dist" / archive).read_bytes())
+                with mock.patch.object(getpass, "getuser", return_value=name.group().decode()):
+                    self.check()
+                (self.at / "dist" / archive).unlink()
+
+    def test_refuses_the_user_as_an_owner(self):
+        self.packed("one.tar.gz")
+        for whose in ("uname", "gname"):
+            with self.subTest(whose), mock.patch.object(getpass, "getuser", return_value="somebody"):
+                with tarfile.open(self.at / "dist/one.tar.gz", "w:gz") as packed:
+                    for file in ("thinkpol", "licences.txt"):
+                        entry = tarfile.TarInfo(file)
+                        entry.size = (self.at / file).stat().st_size
+                        setattr(entry, whose, "somebody")
+                        with open(self.at / file, "rb") as data:
+                            packed.addfile(entry, data)
+                with self.assertRaises(SystemExit):
+                    self.check()
+
     def test_refuses(self):
         beside = self.at / "._thinkpol"
         beside.write_bytes(b"what a Mac's tar adds")
         home, user = str(Path.home()).encode(), getpass.getuser().encode()
+        named = self.at / f"by {user.decode()}.txt"
+        named.write_bytes(b"")
         for why, wrong in {
             "the home folder": {"program": b"v0.5.0 " + home + b"/x"},
             "the home folder, as Windows writes": {"program": b"v0.5.0 " + home.decode().encode("utf-16-le")},
             "the user's name": {"program": b"v0.5.0 (" + user + b")"},
+            "the user's name, as a file's": {"more": [named]},
             "the checkout": {"program": b"v0.5.0 " + str((self.at / "checkout").resolve()).encode()},
             "another version": {"program": b"v0.4.0"},
             "a version for trying": {"program": b"v0.5.0-try"},
