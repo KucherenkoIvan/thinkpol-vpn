@@ -2,24 +2,26 @@
 
 r7, 2026-12-12, approved by the owner.
 
-How a Windows device meets what a macOS or Linux device does on master today (built by the tickets [below](#tickets)). Entry point: [DESIGN.md](../../DESIGN.md); `RRn` are [RESIDUAL-RISKS.md](../../RESIDUAL-RISKS.md) rows; `[n]` are [sources](#appendix-sources); "decision n" is in [Decided](#decided); the device is [the owner's machine](#the-owners-machine). A0's program is [`cmd/thinkpol-probe`](../../cmd/thinkpol-probe/main_windows.go).
+How a Windows device meets what a macOS or Linux device does on master today. Entry point: [DESIGN.md](../../DESIGN.md); `RRn` are [RESIDUAL-RISKS.md](../../RESIDUAL-RISKS.md) rows; `[n]` are [sources](#appendix-sources); "decision n" is in [Decided](#decided). The program that asks a Windows machine what this design rests on is [`cmd/thinkpol-probe`](../../cmd/thinkpol-probe/main_windows.go).
 
 ## The detour
 
-**A Windows CLI at parity with macOS and Linux** (owner, 2026-12-12), on the new configuration layout, built alongside what is left before M3 (owner, 2026-12-23). The first goal is the owner reaching their Mac from Windows over the tunnel.
+**A Windows CLI at parity with macOS and Linux** (owner, 2026-12-12), on the new configuration layout, built alongside what is left before M3 (owner, 2026-12-23).
 
 | In | Out |
 |---|---|
 | every `thinkpol` command that applies to a device (below) | the tray (TP-049), invite links, the space switcher: M5 stays the desktop client |
 | both route layouts: modes `tunnel` and `lan` ([routing](routing.md#mode-lan), TP-296) | a Windows server (`mode` `"server"` is refused as on macOS: exit 1, `ErrUnsupported`) |
-| the IPv6 leak guard; the kill switch with the local network allowed and the crash posture | Windows 10 and Windows on ARM (decision 8; the owner's machine is x64) |
+| the IPv6 leak guard; the kill switch with the local network allowed and the crash posture | Windows 10 and Windows on ARM (decision 8) |
 | DNS; connect-on-boot; the service: install, update, uninstall, restart on failure | forwarding for other machines: master's devices don't offer it (no subnet-router mode, [milestones](milestones.md#out-of-scope-for-now)); what Windows forwards on its own (hotspot, ICS) is only confined by the kill switch, as `forwardRules` does on Linux |
 | the local API over a named pipe; status, logs, diag (online and offline), rollback, the crash trace | |
 | every transport: `reality`, `udp` | |
 
 **Commands.** `up`, `connect`, `disconnect`, `status`, `spaces`, `logs`, `diag`, `rollback`, `kill-switch`, `local-network`, `connect-on-boot`, `split-tunnel`, `service install|update|uninstall`, `version`. `keygen` builds on Windows already and isn't a device command; `worker` is a Linux server's. Windows has no SIGHUP: a new map is taken within the map poll (5 s), which needs nothing new.
 
-**Testing** (decided 2026-11-15, unchanged). The owner proves Windows on one real device: no CI runners, no VMs. Each adapter has a pure half (layouts, rule rendering, policies, definitions), unit-tested with fakes on every OS, and a thin OS half proven in device sessions. Nothing is built on WFP behaviour A0 hasn't shown; where A0 says no, plan B says what changes.
+**Testing.** Each adapter has a pure half (layouts, rule rendering, policies, definitions), unit-tested with fakes on every OS, and a thin OS half that only a real Windows machine can prove. Not proven: the guard and the kill switch on a network with native IPv6 (RR13, RR15), Hyper-V guests (RR79), and a machine that forwards for others (RR88).
+
+**What it needs of Windows.** These have to be there and running: BFE and WFP, Defender Firewall, the network-list service (network category), the service control manager, the NRPT.
 
 ## Seams
 
@@ -45,7 +47,7 @@ Windows keeps its files as Linux and macOS do ([configuration](configuration.md#
 
 ## TUN
 
-Built (TP-328): [`tun`](../../internal/dataplane/tun/doc.go). Its GUID is derived from the name, so the LUID, the interface's registry key and its firewall profile should stay the same across runs (A1 confirms the LUID). An elevated `up` from Downloads fails: the DLL is written and loaded beside the binary, in a folder only administrators can change.
+Built (TP-328): [`tun`](../../internal/dataplane/tun/doc.go). Its GUID is derived from the name, so the LUID, the interface's registry key and its firewall profile should stay the same across runs (not proven for the LUID). An elevated `up` from Downloads fails: the DLL is written and loaded beside the binary, in a folder only administrators can change.
 
 - **Offloads.** Wintun has none, and its `BatchSize` is 1, which the router already takes (`router/router.go:186`). TP-299 measured Linux's TUN offloads making no difference, so nothing replaces them.
 - **Leftovers.** The binding has Create, Open, Close and Uninstall, and Close removes only an adapter this process created [2]. A crash's adapter, if one survives, is reused by the restart's create (`tun/tun_windows.go:66-67` in the pinned wireguard-go), so netcfg flushes its addresses and routes itself. Rollback and uninstall leave it: it has no session, `rollback` and `diag` list it, and the next create reuses it.
@@ -53,16 +55,16 @@ Built (TP-328): [`tun`](../../internal/dataplane/tun/doc.go). Its GUID is derive
 
 ## Addresses, MTU and routes
 
-- **Built (TP-328):** [`netcfg`](../../internal/dataplane/netcfg/doc.go) on winipcfg [3], and (TP-334) mode `tunnel`'s and `lan`'s layouts in [`routetable`](../../internal/dataplane/routetable/doc.go). A1 records whether Windows takes an IPv6 MTU below 1280, which netcfg never sets.
+- **Built (TP-328):** [`netcfg`](../../internal/dataplane/netcfg/doc.go) on winipcfg [3], and (TP-334) mode `tunnel`'s and `lan`'s layouts in [`routetable`](../../internal/dataplane/routetable/doc.go). netcfg never sets an IPv6 MTU below 1280.
 - **mode `lan`**: the links' sockets are bound to the physical adapter, DNS upstreams follow the OS, as on macOS and Linux; the guard isn't loaded, and the kill switch isn't applied.
-- **Equal prefixes.** Windows keeps two routes to one prefix and takes the lower metric (route plus interface). Ours is 0 on both (A1 records whether Windows takes it). A foreign one no higher is `overlay_routes_ahead` in `lan`, and under `tunnel` one of a halve's or a host's length counts in `Ahead` (RR22).
+- **Equal prefixes.** Windows keeps two routes to one prefix and takes the lower metric (route plus interface). Ours is 0 on both. A foreign one no higher is `overlay_routes_ahead` in `lan`, and under `tunnel` one of a halve's or a host's length counts in `Ahead` (RR22).
 
 **mode `tunnel`**: built (TP-334), macOS's layout without rejects or upstream routes: [`routetable`](../../internal/dataplane/routetable/doc.go) "Windows: split routes", [`netcfg`](../../internal/dataplane/netcfg/doc.go) "Windows". What the design didn't have:
-- **A second adapter**, `thinkpol-sites`, for the sites that go direct by name (TP-440): [routing.md](routing.md#dns) "On macOS and Windows". Not run on a PC yet.
+- **A second adapter**, `thinkpol-sites`, for the sites that go direct by name (TP-440): [routing.md](routing.md#dns) "On macOS and Windows". Not proven on a real machine.
 - **No route record.** Our routes outside the adapter carry a metric no one else uses, and are told by it.
 - **No re-bind of a link's UDP socket** when the default route changes: the link is redialled, and binds anew.
 
-What Windows takes with thousands of direct routes [5] is measured in the ticket's session (decision 14).
+How long Windows takes with thousands of direct routes [5] isn't measured (decision 14).
 
 - **Lost.** Copying winipcfg; `route.exe`/`netsh` (slow, text, no events); a WFP "route" (needs a callout driver).
 
@@ -88,11 +90,11 @@ What Windows takes with thousands of direct routes [5] is measured in the ticket
 
 ## Inbound: the Windows firewall
 
-- Wintun's network is unidentified, so Windows gives it the Public profile. Defender's inbound blocks sit in their own sublayer and beat our soft permits [16], whatever the layout. So a flow the Mac starts (ping, ssh to Windows) needs a rule in Windows' own firewall; Windows → Mac works without, as replies pass by state.
+- Wintun's network is unidentified, so Windows gives it the Public profile. Defender's inbound blocks sit in their own sublayer and beat our soft permits [16], whatever the layout. So a flow another node starts (ping, ssh to Windows) needs a rule in Windows' own firewall; one that Windows starts works without, as replies pass by state.
 - **Built (TP-452): one rule of ours** ([`firewall`](../../internal/dataplane/firewall/doc.go), "Letting the space in"), on the TUN alone and from the space's addresses alone. With LAN on it lets them reach every program; with LAN off, only `thinkpol.exe` on the maps' port. It lives as long as the connection.
 - **What Windows was told to block stays blocked:** a block rule wins over ours, and so does "Block all incoming connections". That is why the rule isn't a hard permit in the filtering platform, which would override those too.
 - **Built (decision 21, TP-328):** [`tun`](../../internal/dataplane/tun/doc.go) sets the TUN network's category to Private at each create, as Tailscale does [47]. So other programs' rules for Private networks hold on it too, with LAN off as well.
-- **The first-run prompt.** The resolver listens on the TUN's addresses, so the first `up` from a terminal makes Defender ask about `thinkpol.exe`; the answer stays as a rule for that path. Allow it on private networks: Cancel leaves a rule that blocks `thinkpol.exe`, which wins over ours, so no device gets the space's maps from this one, and a p2p link opens only if this machine is the end that dials ([which one](nodes.md#what-follows-from-the-switches): never one with ingress on, towards one without). Whoever answered Cancel removes the `thinkpol.exe` rules in `wf.msc`. The question itself isn't tried on a real PC yet; one that runs the service had no rule for `thinkpol.exe`, so it hadn't asked there.
+- **The first-run prompt.** The resolver listens on the TUN's addresses, so the first `up` from a terminal makes Defender ask about `thinkpol.exe`; the answer stays as a rule for that path. Allow it on private networks: Cancel leaves a rule that blocks `thinkpol.exe`, which wins over ours, so no device gets the space's maps from this one, and a p2p link opens only if this machine is the end that dials ([which one](nodes.md#what-follows-from-the-switches): never one with ingress on, towards one without). Whoever answered Cancel removes the `thinkpol.exe` rules in `wf.msc`. The question itself isn't proven on a real machine.
 
 ## Firewall: two owners
 
@@ -105,10 +107,10 @@ What Windows takes with thousands of direct routes [5] is measured in the ticket
 
 Built (TP-331): [`service`](../../internal/agent/service/doc.go), "Windows"; it installs the desktop app too (TP-427). Left out of the first design, as `service install` or a restart puts the same cases right: `failureflag` (it counts only from the next boot, so before it a stop would not have been followed by a restart; the agent ends without reporting STOPPED instead), the intended-stop marker (a service control of our own says it), preshutdown (a stop cut short is a crash), the displaced copy's name in the journal, and `sidtype`.
 
-- **BFE.** `net stop bfe` stops its dependents first, thinkpol among them, while BFE still runs; the restart starts BFE again. A0 proves the order; failing that, `sc.exe start thinkpol` or a restart brings it back (RR78).
+- **BFE.** `net stop bfe` stops its dependents first, thinkpol among them, while BFE still runs; the restart starts BFE again. The order isn't proven; should it fail, `sc.exe start thinkpol` or a restart brings it back (RR78).
 - **The engine.** The agent reports RUNNING at once, so nothing it waits for is a start timeout; the service depends on BFE, so the firewall is there before it. A stop cut short by a shutdown aborts any WFP transaction in flight, leaving the set whole. A stop leaves the down shape ("a stop is not a disconnect").
-- **Connect-on-boot** is a preference in `preferences.pb`: the boot session tells a boot's first start from a restart. A Fast Startup power-on resumes the hibernated agent rather than starting it, so connect-on-boot doesn't fire there: the agent comes back as it was left, as after sleep (A0 confirms).
-- **Fast Startup.** Windows' default "Shut down" hibernates the kernel session; "Restart" and `shutdown /s` don't [21]. A Fast Startup power-on is expected to keep the process, static objects, boot key, adapter and routes; A0 proves which survive.
+- **Connect-on-boot** is a preference in `preferences.pb`: the boot session tells a boot's first start from a restart. A Fast Startup power-on resumes the hibernated agent rather than starting it, so connect-on-boot doesn't fire there: the agent comes back as it was left, as after sleep (not proven).
+- **Fast Startup.** Windows' default "Shut down" hibernates the kernel session; "Restart" and `shutdown /s` don't [21]. A Fast Startup power-on is expected to keep the process, static objects, boot key, adapter and routes; which survive isn't proven.
 - **Lost.** A scheduled task (no restart or stop semantics); NSSM, WinSW (a third-party SYSTEM binary in front of ours); changes through `svc/mgr` (no command to show when one fails).
 
 ## Crash posture, boot session, recovery
@@ -130,7 +132,7 @@ taskkill /F /IM thinkpol.exe
 
 What shows the machine's state without thinkpol: `netsh wfp show filters`, `route print`, `Get-DnsClientServerAddress`, `Get-DnsClientNrptPolicy`, `Resolve-DnsName` (not `nslookup`, which ignores NRPT [10]), `pktmon` [13].
 
-After fixing or reinstalling: `sc.exe config thinkpol start= auto`, then `sc.exe start thinkpol`. With the service disabled no start puts the kill switch back, so rollback needs no new options (decision 19). **A full restart** (Start → Power → Restart, or `shutdown /r /t 0`) clears the static objects, the boot session, the adapter and probably the routes, when the toggle is off. **"Shut down" is not a way out** while Fast Startup is on (A0 settles it).
+After fixing or reinstalling: `sc.exe config thinkpol start= auto`, then `sc.exe start thinkpol`. With the service disabled no start puts the kill switch back, so rollback needs no new options (decision 19). **A full restart** (Start → Power → Restart, or `shutdown /r /t 0`) clears the static objects, the boot session, the adapter and probably the routes, when the toggle is off. **"Shut down" is not a way out** while Fast Startup is on (not proven).
 
 ## Local API over a named pipe
 
@@ -140,80 +142,31 @@ Built (TP-330): [`localapi`](../../internal/agent/adapters/localapi/doc.go), "On
 
 [config-revision.md](config-revision.md) lists Windows' locations, approved by its Q7: `config.json` and `preferences.pb` in `%ProgramData%\thinkpol\`, the space in `space\`, the cache in `cache\blobs\`, runtime records under `run\` keyed by boot. On Windows only the paths differ: each is a constant in a `_windows.go` file, the trusted-directory check takes any directory, and install applies the same DACL to each new one. Nothing Windows-only reads `config.json` or `preferences.pb` itself (the agent's files do), so the Windows tickets take the files as they find them.
 
-## Tickets
+## Coexistence
 
-Six tickets (2026-12-23), each a whole feature; the table is the design's own cut, which they fold together:
-
-| Ticket | Parts | What works after it |
+| Other software | What can clash | Holds by design |
 |---|---|---|
-| TP-326 | W1 | `thinkpol.exe` builds; the probe (A0) says what the owner's machine allows |
-| TP-328 | W2, W3, W4 | [the first reach](#the-first-reach), mode `lan` |
-| TP-330 | W5 | the commands from an ordinary terminal |
-| TP-331 | W6, W7 | the service, update and rollback |
-| TP-334 | W8, W9 | mode `tunnel`, without leaks |
-| TP-076 | W10, W11 | the kill switch, `diag` for it |
-
-TP-330 needs nothing before it; the rest go in this order. Each ticket files the residual rows it ships (the RR table's Ticket column) and the Windows wording of existing rows it changes. Windows files sit behind build tags.
-
-| Id | Size | Depends | What | Proved by |
-|---|---|---|---|---|
-| W1 | M | — | Built: `make build-windows`, `trusteddir`, `BootSession`, the A0 probe (`cmd/thinkpol-probe`) | session A0 |
-| W2 | M | W1 | Built: Wintun, netcfg on winipcfg, `ifbind` and `blobs.bindTo` | session A1 (LUID across runs, MTU change, equal-prefix metrics, the adapter after `taskkill /F`) |
-| W3 | M | W2 | Built: a Windows device in mode `lan`, its files and locks, the names, the TUN network Private | session B1, [the first reach](#the-first-reach) |
-| W4 | S | W3 | Built: `SIO_TCP_INFO` for TP-303's loss redial | session B1 shows the resent share in `diag` |
-| W5 | M | W3 | Local API over the named pipe (`ServerHandshake`, the owner check); one policy for every OS; the group; RR43's Windows wording | unit: `Policy` over principals and the DACL string, every OS; session B2: status, connect, disconnect, spaces, the settings commands and diag from an unelevated member's terminal; `logs` from an elevated one (admin-only, as on macOS and Linux) |
-| W6, W7 | — | W5 | Built (TP-331): the service, `service update` and `-rollback`, the crash trace, offline `diag` | session B3: TP-331's Notes |
-| W8, W9 | L | W7 | Built (TP-334): mode `tunnel`, its guard and DNS; what the design had and it does without is under [Addresses](#addresses-mtu-and-routes), [DNS](#dns) and [Firewall](#firewall-two-owners) | session C1: TP-334's Notes |
-| W10, W11 | M | W9 | Built (TP-076): the kill switch, and `diag` for it and the service; what the design had and it does without is under [Firewall](#firewall-two-owners) | session C2: TP-076's Notes |
-
-**Device sessions** (four instead of the seven first planned): A0 after TP-326; the first reach (A1, B1) after TP-328; B2 and B3 after TP-331; C1 after TP-334; C2 (with C3's `diag`) after TP-076. Sessions before W6 run the agent from an elevated terminal, from `%ProgramFiles%\thinkpol` (W2's directory check; W3–W5 need no WFP); WFP probes before the service run as a SYSTEM scheduled task (`schtasks /ru SYSTEM`) from the installed path, so the agent permit matches.
-
-### The first reach
-
-W3's session B1: the Windows node joins the space's map with links over `reality` and `udp` to a Linux server with ingress on, which the Mac also links to (there were no links between devices yet; macOS can't be a server); `thinkpol prepare <folder>` puts the binary, the node's key, `space.pub` and the map where `up` takes them; then ping and ssh to the Mac by address and by name, once per transport, and again with the other Wintun client's TUN on ([coexistence](#coexistence)).
-
-Windows → Mac works. Mac → Windows works with LAN on ([inbound](#inbound-the-windows-firewall)), where a program listens (no sshd runs by default).
-
-## The owner's machine
-
-Facts (owner, 2026-12-12); only what this device has gets proven.
-
-| | |
-|---|---|
-| Hardware, OS | x64; a stripped Windows 11 build, edition unknown; Smart App Control state unknown |
-| Virtualisation | no WSL2, Docker or Hyper-V: RR79 stays unproven |
-| Network | no native IPv6 at home: neighbour discovery and MLD past the kill switch (RR13) and RR15's Windows half stay unproven; no forwarding: RR88 stays unproven |
-| Other VPNs | two other VPN clients: one using Wintun with its own WFP filters (a TUN mode), one with its own virtual adapter |
-
-A stripped build may lack services a stock one has, so A0 first records the edition and Smart App Control's state and checks that BFE and WFP, Defender Firewall, the network-list service (network category), the service control manager and the NRPT are present and working.
-
-### Coexistence
-
-| Other software | What can clash | Holds by design | Checked |
-|---|---|---|---|
-| another Wintun user | the adapter pool, name or GUID; `wintun.dll` loaded by both; the driver | our pool is `thinkpol` and our GUID is derived from our name; each process loads its own DLL from its own directory; the driver is shared, and the newest installed serves both | A0 lists adapters; A1 creates ours beside theirs |
-| another TUN holding the default route | under `tunnel`, two default layouts | mode `lan` runs beside another full-tunnel VPN (TP-296's purpose): node host routes outrank its default; `tunnel` needs the other client's TUN mode off | B1 step 4 with the other TUN on |
-| another client's WFP filters | sublayer weights: a hard permit or a block in its sublayer decides before or beside ours (RR78) | `lan` uses no WFP; under `tunnel` the guard and kill switch are proven only with the other TUN mode off | A0 lists providers and sublayers; `diag` lists others' `0xFFFF` sublayers and hard permits |
-| another virtual adapter's routes | routes overlapping the overlay's networks or the split | a foreign route with a metric no higher counts as ahead (`overlay_routes_ahead`, or `Ahead`) | A0 lists adapters and their routes |
-| a proxy client with addresses in 198.18.0.0/15 | thinkpol's addresses for sites are there (TP-440) | health says `entries_skipped` and the status which; one of the two programs has to stop | the ticket's session |
+| another Wintun user | the adapter pool, name or GUID; `wintun.dll` loaded by both; the driver | our pool is `thinkpol` and our GUID is derived from our name; each process loads its own DLL from its own directory; the driver is shared, and the newest installed serves both |
+| another TUN holding the default route | under `tunnel`, two default layouts | mode `lan` runs beside another full-tunnel VPN: node host routes outrank its default; `tunnel` needs the other program's TUN off |
+| another program's WFP filters | sublayer weights: a hard permit or a block in its sublayer decides before or beside ours (RR78) | `lan` uses no WFP; under `tunnel` the guard and kill switch aren't proven beside another full tunnel. `diag` lists others' `0xFFFF` sublayers and hard permits |
+| another virtual adapter's routes | routes overlapping the overlay's networks or the split | a foreign route with a metric no higher counts as ahead (`overlay_routes_ahead`, or `Ahead`) |
+| a program with addresses in 198.18.0.0/15 | thinkpol's addresses for sites are there (TP-440) | health says `entries_skipped` and the status which; one of the two programs has to stop |
 
 Another full tunnel is not refused: our routes are more specific than its default and lower than its halves, so they win, and the log names its adapter ([`routetable`](../../internal/dataplane/routetable/doc.go)). Whether both work is up to the other's firewall.
 
 ## Decided
 
-The owner's answers, 2026-12-12:
 - (8) Windows 11 only.
-- (9) The device sessions as [listed](#tickets): A0, A1, B1–B3, C1–C3.
 - (10) Boot window: static objects, gone at a full restart (RR77); persistent down-shape filters go with RR59 as one cross-OS ticket later.
 - (11) WFP library: `github.com/tailscale/wf` at a pinned commit; it does what the guard needs.
 - (12) `wintun.dll`: fetched by pinned hash, embedded behind the build tag, verified and rewritten at start; shipping it beside the binary is TP-051's, at M5.
-- (13) Unsigned for the owner-only CLI; signing for members is TP-051's (M5).
-- (14) Slow direct routes (RR82): decided after C1; meanwhile accepted, tunnelled while they install.
+- (13) The CLI is unsigned; signing for members is TP-051's (M5).
+- (14) Slow direct routes (RR82) are accepted: tunnelled while they install.
 - (16) Under `tunnel`, DNS goes only through the tunnel: no local network or direct-set resolver while connected (RR85), stated in security.md.
-- (17) The device doesn't forward: the forwarding checks stay unproven, and RR88 says so.
+- (17) Forwarding for other machines isn't offered, and what the kill switch does with it is unproven (RR88).
 - (18) Forwarded clients get no local network address but the entry nodes, for now. As built (TP-076), an entry node on the local network isn't theirs either: the firewall isn't told which of the allowed addresses are entry nodes, and they reach it through the tunnel.
 - (19) No Start-menu shortcut and no new rollback options: [recovery](#recovery) disables the service first.
-- (21) The TUN network set to Private at each create (W3).
+- (21) The TUN network set to Private at each create.
 
 Dropped: **15** (the tray and a stopped service): the tray is out of the detour; it returns with TP-049. Until then the service keeps Windows' default DACL.
 

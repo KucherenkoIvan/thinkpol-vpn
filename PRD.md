@@ -13,8 +13,8 @@ A self-hosted virtual network for people behind a censor: your devices and a few
 
 | Role | Who | Needs |
 |---|---|---|
-| **Admin** | Runs one space: holds its signing key, rents its nodes, invites its members. The author runs a personal space; a family or friends' space has its own admin | Full control of the space's nodes, chains and rules; visibility into what gets blocked and where; changes without editing config files on servers |
-| **Member** | Friends and family, invited once the network proves itself; not technical | Install, accept an invite, toggle on; never see a terminal |
+| **Admin** | Runs one space: holds its signing key, rents its nodes, invites its members. A family or a group of friends has a space of its own | Full control of the space's nodes, chains and rules; visibility into what gets blocked and where; changes without editing config files on servers |
+| **Member** | Friends and family; not technical | Install, accept an invite, toggle on; never see a terminal |
 | **Node owner** | An admin whose server node also serves other spaces, which is how scarce whitelisted entry nodes get shared | Share a node without exposing their own space; cap and revoke what others use |
 
 Scale is small on purpose: a handful of servers, up to ~20 devices per space, a few spaces sharing a node. **No large-scale distribution**, no public service, no billing.
@@ -204,10 +204,10 @@ Milestones as in [Release plan](#release-plan). Priority: **must** for the MVP, 
 
 ## Success metrics
 
-1. **Lab:** no outside tool in the lab takes `reality` for a tunnel, and a stranger probing a `reality` server gets the website's own answer. How its records differ from a browser's is reported, not judged; the weak spots accepted are RR31, RR65 and RR67. A real censored network is tried by hand before a release (owner, 2026-12-23). Whitelist mode is under research (owner, 2026-11-07).
-2. **Daily use:** once a disguised transport passes the lab's outside tools (M2), the author replaces VLESS + Reality on macOS for a month without falling back.
+1. **Lab:** no outside tool in the lab takes `reality` for a tunnel, and a stranger probing a `reality` server gets the website's own answer. How its records differ from a browser's is reported, not judged; the weak spots accepted are RR31, RR65 and RR67. Whitelist mode is under research (owner, 2026-11-07).
+2. **Daily use:** once a disguised transport passes the lab's outside tools (M2), it carries a device's whole traffic for a month without falling back to another tool.
 3. **Hand-off:** one family member or friend installs, joins and uses it without help.
-4. **Sharing** (after the MVP; owner, 2026-12-29)**:** a second space runs through the author's entry node, and the lab confirms nothing crosses between the two.
+4. **Sharing** (after the MVP; owner, 2026-12-29)**:** a second space runs through another space's entry node, and the lab confirms nothing crosses between the two.
 
 ## Risks
 
@@ -221,7 +221,7 @@ Milestones as in [Release plan](#release-plan). Priority: **must** for the MVP, 
 | Running an entry node inside Russia exposes its owner | Since 2025 KoAP article 13.52 fines the owner of hardware or software that gives access to blocked resources, private persons included; since 26 June 2026 a hosting provider must stop serving such an owner (law 210-FZ), and users report virtual machines closed on suspicion of VPN use. An in-country entry node is a legal risk to whoever runs it, not only a seizure risk: the docs say so before anyone sets one up, and such entry nodes are treated as disposable (ephemeral nodes later) |
 | A shared node is lost or its node owner stops cooperating | Guest spaces keep alternative entry nodes in their hop groups; revocation is clean on both sides |
 | Scope: this is several products in one | Milestones each deliver something usable; the lab defines "done"; the MVP excludes mobile and direct paths |
-| Windows (Wintun, routing, service install) eats time | A bounded detour (M2w; owner, 2026-12-12), after coalescing and the configuration revision (owner, 2026-12-13): the CLI only, the tray stays M5; serial tickets, each keeping master green; proven on one real device, no CI runners or VMs; sizes planned at 1.5–2x |
+| Windows (Wintun, routing, service install) eats time | A bounded detour (M2w; owner, 2026-12-12), after coalescing and the configuration revision (owner, 2026-12-13): the CLI only, the tray stays M5; serial tickets, each keeping master green; sizes planned at 1.5–2x |
 | The canvas editor clashes with go-kernel's server-rendered `webui` | Canvas as a JS island inside htmx pages; record it as a kernel lesson (provisional; the frontend stack is revisited in TP-086) |
 
 ## Decisions

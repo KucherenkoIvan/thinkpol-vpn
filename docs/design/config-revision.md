@@ -61,7 +61,7 @@ In the words of that day: since TP-395 (2026-12-27) `isolation` stands for `mode
 - **`config init`:** a device gets both transports; a server needs `-roles` and `-transports`, and on a bare host `-isolation supervisor`; `service install` passes them.
 - **Permissions:** files 0600, directories 0700; group- or world-readable state is refused.
 - **preferences.pb:** edited as a proto message; an unknown `split_tunnel` is `off`; a corrupt file exits 78.
-- **The old sources are ignored, not refused** (2026-12-13): "new version doesn't need to understand old format at all". Nothing looks for an old file or variable.
+- **The old sources are ignored, not refused** (2026-12-13). Nothing looks for an old file or variable.
 - **The map's new sections** replaced the old ones in one release, with `min_reader` 2: an older node refuses a new map and a new node an old one, so a node moves across with its binary and its map together.
 
 **Link health:** its keys are [link-health](link-health.md#configuration)'s (amended by its r4 and r5).
