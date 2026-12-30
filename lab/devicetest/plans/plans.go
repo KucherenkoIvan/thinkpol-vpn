@@ -1,7 +1,6 @@
-// Package plans holds one device-test plan per ticket (lab/devicetest/plan):
+// Package plans holds the device-test plans (lab/devicetest/plan):
 // functions returning data, so nothing here runs unless the user side
-// asks for a plan. Each records; none judges. A ticket's plan is never
-// bigger than the ticket's own change.
+// asks for a plan. Each records; none judges.
 package plans
 
 import (
@@ -11,7 +10,9 @@ import (
 )
 
 // All are the plans.
-func All() []plan.Plan { return []plan.Plan{selfTest(), tp085(), tp096(), tp143(), tp294()} }
+func All() []plan.Plan {
+	return []plan.Plan{selfTest(), realityConnect(), guardListings(), skipListings(), skipNoticed()}
+}
 
 // selfTest is the self-test alone: the capture checked, no change of a
 // plan's (the self-test's own harmless change goes through the journal and

@@ -229,8 +229,7 @@
 //
 // # Diagnostics
 //
-// Diagnose (`thinkpol diag`) is the evidence a device run records and is
-// judged by afterwards (TP-091): one snapshot, [localapiv1.Diagnostics],
+// Diagnose (`thinkpol diag`) is one snapshot, [localapiv1.Diagnostics],
 // in which every part says why if the agent couldn't read it
 // (`unreadable`, free text, with nothing else set), so "nothing there"
 // and "couldn't look" stay apart. It records; it doesn't judge: the
@@ -302,7 +301,7 @@
 // group's snapshot has each of them unreadable, "root only", and the
 // agent doesn't read them for it.
 //
-// Without the agent (TP-133), root's `diag` takes the snapshot itself
+// Without the agent, root's `diag` takes the snapshot itself
 // ([DiagnoseOrReadHost], [agent.DiagnoseHost]): when nothing accepts the
 // socket's connection (no socket, or a dead agent's), `agent` is
 // `not_running`, and it exits 0, the snapshot being all there is to
@@ -354,9 +353,7 @@
 // What the CLI prints for a script, `status -json` ([WriteJSON]) and
 // `diag` ([WriteDiagnostics]), follows one convention, opt-in with
 // `-json` (`diag` has no text form yet); a person's output stays text.
-// TP-181 gives the other commands `-json` in it, and every field added
-// to the status (TP-048's kill switch and local-network toggles, say)
-// follows it:
+// Every field added to the status follows it:
 //
 //   - the schema's own field names, snake_case (`space_id`,
 //     `schema_version`), so the JSON says what the local API's message

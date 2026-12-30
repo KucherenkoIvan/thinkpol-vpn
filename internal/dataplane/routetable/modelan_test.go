@@ -261,7 +261,7 @@ func TestModeLANOnLinuxLooksUpTheNodeAddressesAlone(t *testing.T) {
 }
 
 // mainFirst is where a looks up under another VPN's rules ahead of 5299,
-// NetBird's: `lookup main suppress_prefixlength 0`, then its own table,
+// as wg-quick's: `lookup main suppress_prefixlength 0`, then its own table,
 // whose default goes into its TUN (othervpn0). main holds that VPN's /16
 // around the node addresses and cfg's routes in main; the most specific
 // route there, the lowest metric among equals, answers unless it is a
@@ -294,7 +294,7 @@ func mainFirst(cfg netcfg.Config, a netip.Addr) string {
 }
 
 // Beside another VPN whose rules look main up before 5299 and then its
-// own table with a default in it (NetBird with an exit node), the node
+// own table with a default in it, the node
 // addresses still go into the TUN, or are dropped while it is down; its
 // subnet around them and everything else stay its own.
 func TestModeLANOnLinuxAnswersAheadOfAnotherVPNsRules(t *testing.T) {

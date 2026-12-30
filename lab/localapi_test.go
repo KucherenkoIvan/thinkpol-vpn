@@ -194,7 +194,7 @@ func TestLocalAPI(t *testing.T) {
 	})
 
 	t.Run("the group sets the split tunnel, the service stores it", func(t *testing.T) {
-		// The M0 map has no chain to build "off" from: the choice
+		// The map (lab/maps/m0.yaml) has no chain to build "off" from: the choice
 		// is kept and enforced failing closed, and the CLI says so.
 		res, err := cli(t, devA, as(aliceUID, apiGID, "split-tunnel", "off"))
 		if err == nil || !strings.Contains(res.Stderr, "enforced failing closed") {

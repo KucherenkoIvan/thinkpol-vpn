@@ -14,13 +14,13 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/memory"
 )
 
-// chain is dev → RU1|RU2 → MID1|MID2 → NL, on links with delay and loss.
+// chain is dev → ENTRY1|ENTRY2 → MID1|MID2 → EXIT, on links with delay and loss.
 type chain struct {
 	*fabric
 	t       *testing.T
 	dev     string
-	d, nl   *rawBind
-	toNL    conn.Endpoint
+	d, exit *rawBind
+	toExit  conn.Endpoint
 	toDev   conn.Endpoint
 	pathMsg func(from, to string, kind byte) bool // a path message to lose
 	mu      sync.Mutex
@@ -45,23 +45,23 @@ func eachChain(t *testing.T, test func(t *testing.T, c *chain)) {
 func newChain(t *testing.T, dev string) *chain {
 	f := newFabric(t, memory.Datagram, memory.Latency(15*time.Millisecond))
 	c := &chain{fabric: f, t: t, dev: dev, probes: map[string]int{}}
-	f.add(dev, "RU1", "RU2", "MID1", "MID2", "NL")
-	rus, mids := []string{"RU1", "RU2"}, []string{"MID1", "MID2"}
-	for _, ru := range rus {
-		f.dial(dev, ru)
-		f.route(ru, "NL", mids...)
-		f.route(ru, dev, dev)
+	f.add(dev, "ENTRY1", "ENTRY2", "MID1", "MID2", "EXIT")
+	entries, mids := []string{"ENTRY1", "ENTRY2"}, []string{"MID1", "MID2"}
+	for _, entry := range entries {
+		f.dial(dev, entry)
+		f.route(entry, "EXIT", mids...)
+		f.route(entry, dev, dev)
 		for _, mid := range mids {
-			f.dial(ru, mid)
+			f.dial(entry, mid)
 		}
 	}
 	for _, mid := range mids {
-		f.dial(mid, "NL")
-		f.route(mid, "NL", "NL")
-		f.route(mid, dev, rus...)
+		f.dial(mid, "EXIT")
+		f.route(mid, "EXIT", "EXIT")
+		f.route(mid, dev, entries...)
 	}
-	c.d, c.nl = f.bind(dev, peer("NL", rus...)), f.bind("NL", peer(dev, mids...))
-	c.toNL, c.toDev = c.d.endpoint(t, "NL"), c.nl.endpoint(t, dev)
+	c.d, c.exit = f.bind(dev, peer("EXIT", entries...)), f.bind("EXIT", peer(dev, mids...))
+	c.toExit, c.toDev = c.d.endpoint(t, "EXIT"), c.exit.endpoint(t, dev)
 	rng := rand.New(rand.NewPCG(1, 2))
 	f.setDrop(func(from, to string, frame []byte) bool {
 		c.mu.Lock()
@@ -99,9 +99,9 @@ const (
 // step is one round of a request every step, each answered as it arrives. It
 // reports whether an answer came back.
 func (c *chain) step(dir flow) bool {
-	asks, answers, to := c.d, c.nl, &c.toNL
+	asks, answers, to := c.d, c.exit, &c.toExit
 	if dir == download {
-		asks, answers, to = c.nl, c.d, &c.toDev
+		asks, answers, to = c.exit, c.d, &c.toDev
 	}
 	_ = asks.Send([][]byte{wgMsg("request")}, *to)
 	pass(step)
@@ -133,7 +133,7 @@ func (c *chain) recovers(dir flow, limit time.Duration) time.Duration {
 			return since
 		}
 		if time.Since(start) > limit+4*time.Second {
-			c.t.Fatalf("no answers within %v (device on %s, exit on %s)", limit, c.d.current("NL"), c.nl.current(c.dev))
+			c.t.Fatalf("no answers within %v (device on %s, exit on %s)", limit, c.d.current("EXIT"), c.exit.current(c.dev))
 		}
 	}
 }
@@ -157,19 +157,19 @@ func TestAChainSurvivesABreakAnywhere(t *testing.T) {
 		entry  string // the device ends up on it
 		within time.Duration
 	}{
-		{"entry dead", func(c *chain) { c.kill("RU1", c.dev, "MID1", "MID2") }, "RU2", 5 * time.Second},
-		{"entry cut from the device only", func(c *chain) { c.kill("RU1", c.dev) }, "RU2", 5 * time.Second},
-		{"entry cut from both relays", func(c *chain) { c.kill("RU1", "MID1", "MID2") }, "RU2", 8 * time.Second},
+		{"entry dead", func(c *chain) { c.kill("ENTRY1", c.dev, "MID1", "MID2") }, "ENTRY2", 5 * time.Second},
+		{"entry cut from the device only", func(c *chain) { c.kill("ENTRY1", c.dev) }, "ENTRY2", 5 * time.Second},
+		{"entry cut from both relays", func(c *chain) { c.kill("ENTRY1", "MID1", "MID2") }, "ENTRY2", 8 * time.Second},
 		{"entry cut from both relays, saying nothing", func(c *chain) {
-			c.kill("RU1", "MID1", "MID2")
-			c.lose(func(from, _ string, _ byte) bool { return from == "RU1" })
-		}, "RU2", 9 * time.Second},
-		{"relay dead", func(c *chain) { c.kill("MID1", "RU1", "RU2", "NL") }, "RU1", 5 * time.Second},
-		{"relay cut from the exit", func(c *chain) { c.kill("MID1", "NL") }, "RU1", 8 * time.Second},
+			c.kill("ENTRY1", "MID1", "MID2")
+			c.lose(func(from, _ string, _ byte) bool { return from == "ENTRY1" })
+		}, "ENTRY2", 9 * time.Second},
+		{"relay dead", func(c *chain) { c.kill("MID1", "ENTRY1", "ENTRY2", "EXIT") }, "ENTRY1", 5 * time.Second},
+		{"relay cut from the exit", func(c *chain) { c.kill("MID1", "EXIT") }, "ENTRY1", 8 * time.Second},
 		{"entry cut from both relays, relay cut from the exit", func(c *chain) {
-			c.kill("RU1", "MID1", "MID2")
-			c.kill("MID1", "NL")
-		}, "RU2", 8 * time.Second},
+			c.kill("ENTRY1", "MID1", "MID2")
+			c.kill("MID1", "EXIT")
+		}, "ENTRY2", 8 * time.Second},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			for _, dir := range []flow{upload, download} {
@@ -178,21 +178,21 @@ func TestAChainSurvivesABreakAnywhere(t *testing.T) {
 						for range 20 {
 							c.step(dir)
 						}
-						if hop := c.d.current("NL"); hop != "RU1" {
-							t.Fatalf("starts on %s, want RU1", hop)
+						if hop := c.d.current("EXIT"); hop != "ENTRY1" {
+							t.Fatalf("starts on %s, want ENTRY1", hop)
 						}
-						_, before, _ := c.d.Current(id("NL"))
+						_, before, _ := c.d.Current(id("EXIT"))
 						tc.breaks(c)
 						took := c.recovers(dir, tc.within)
 						t.Logf("answered again after %v", took)
-						if hop := c.d.current("NL"); hop != tc.entry {
+						if hop := c.d.current("EXIT"); hop != tc.entry {
 							t.Errorf("ends on %s, want %s", hop, tc.entry)
 						}
-						_, since, works := c.d.Current(id("NL"))
+						_, since, works := c.d.Current(id("EXIT"))
 						if !works {
 							t.Error("the path in use doesn't count as working")
 						}
-						if tc.entry == "RU1" && since != before {
+						if tc.entry == "ENTRY1" && since != before {
 							t.Error("the device left an entry that still had a way on")
 						}
 						// It stays there: what is tried again meanwhile is probed, not
@@ -203,7 +203,7 @@ func TestAChainSurvivesABreakAnywhere(t *testing.T) {
 								lost++
 							}
 						}
-						if hop := c.d.current("NL"); hop != tc.entry || lost > 60 {
+						if hop := c.d.current("EXIT"); hop != tc.entry || lost > 60 {
 							t.Errorf("100 s later on %s with %d of 500 rounds lost, want %s and what the links lose", hop, lost, tc.entry)
 						}
 						if n := c.written(c.dev) - probes; n > 25 {
@@ -220,13 +220,13 @@ func TestAChainSurvivesABreakAnywhere(t *testing.T) {
 // that is left. One break takes under 8 s; a cut soon after another may leave
 // the only way marked as failed, which takes longer.
 func TestAChainFindsTheWayThatIsLeft(t *testing.T) {
-	links := [][2]string{{"dev", "RU1"}, {"dev", "RU2"}, {"RU1", "MID1"}, {"RU1", "MID2"}, {"RU2", "MID1"}, {"RU2", "MID2"}, {"MID1", "NL"}, {"MID2", "NL"}}
+	links := [][2]string{{"dev", "ENTRY1"}, {"dev", "ENTRY2"}, {"ENTRY1", "MID1"}, {"ENTRY1", "MID2"}, {"ENTRY2", "MID1"}, {"ENTRY2", "MID2"}, {"MID1", "EXIT"}, {"MID2", "EXIT"}}
 	connected := func(cut []bool) bool {
 		reached := map[string]bool{"dev": true}
 		for i, l := range links { // in the order of the hops
 			reached[l[1]] = reached[l[1]] || reached[l[0]] && !cut[i]
 		}
-		return reached["NL"]
+		return reached["EXIT"]
 	}
 	var worst time.Duration
 	for seed := range uint64(60) {
@@ -271,16 +271,16 @@ func TestARelayWithNoWayBackSaysSo(t *testing.T) {
 		for _, dev := range []string{"D", "Z"} {
 			t.Run(fmt.Sprintf("%s download %v", dev, dir), func(t *testing.T) {
 				inBubble(t, memory.Datagram, func(t *testing.T, f *fabric) {
-					f.add(dev, "S1", "S2", "NL")
-					for _, l := range [][2]string{{dev, "S1"}, {dev, "S2"}, {"S1", "S2"}, {"S1", "NL"}, {"S2", "NL"}} {
+					f.add(dev, "S1", "S2", "EXIT")
+					for _, l := range [][2]string{{dev, "S1"}, {dev, "S2"}, {"S1", "S2"}, {"S1", "EXIT"}, {"S2", "EXIT"}} {
 						f.dial(l[0], l[1])
 					}
-					f.route("S1", "NL", "S2", "NL")
+					f.route("S1", "EXIT", "S2", "EXIT")
 					f.route("S1", dev, dev)
-					f.route("S2", "NL", "NL")
+					f.route("S2", "EXIT", "EXIT")
 					f.route("S2", dev, dev)
-					c := &chain{fabric: f, t: t, dev: dev, d: f.bind(dev, peer("NL", "S2", "S1")), nl: f.bind("NL", peer(dev, "S2", "S1"))}
-					c.toNL, c.toDev = c.d.endpoint(t, "NL"), c.nl.endpoint(t, dev)
+					c := &chain{fabric: f, t: t, dev: dev, d: f.bind(dev, peer("EXIT", "S2", "S1")), exit: f.bind("EXIT", peer(dev, "S2", "S1"))}
+					c.toExit, c.toDev = c.d.endpoint(t, "EXIT"), c.exit.endpoint(t, dev)
 					for range 20 {
 						c.step(dir)
 					}
@@ -308,11 +308,11 @@ func TestADeadExitStopsTheChainUntilItIsBack(t *testing.T) {
 		for range 20 {
 			c.step(upload)
 		}
-		c.kill("NL", "MID1", "MID2")
+		c.kill("EXIT", "MID1", "MID2")
 		for range 50 {
 			c.step(upload)
 		}
-		if _, _, works := c.d.Current(id("NL")); works {
+		if _, _, works := c.d.Current(id("EXIT")); works {
 			t.Error("a chain to a dead exit counts as working")
 		}
 		before := c.written(c.dev)
@@ -322,12 +322,12 @@ func TestADeadExitStopsTheChainUntilItIsBack(t *testing.T) {
 		if n := c.written(c.dev) - before; n == 0 || n > 45 {
 			t.Errorf("the device sent %d probes in a minute of asking a dead exit", n)
 		}
-		c.cutLink("NL", "MID1", false)
-		c.cutLink("NL", "MID2", false)
-		c.waitUp("MID1", "NL")
-		c.waitUp("MID2", "NL")
+		c.cutLink("EXIT", "MID1", false)
+		c.cutLink("EXIT", "MID2", false)
+		c.waitUp("MID1", "EXIT")
+		c.waitUp("MID2", "EXIT")
 		t.Logf("answered again %v after the exit's links came up", c.recovers(upload, 10*time.Second))
-		if _, _, works := c.d.Current(id("NL")); !works {
+		if _, _, works := c.d.Current(id("EXIT")); !works {
 			t.Error("the path in use doesn't count as working")
 		}
 	})
@@ -341,14 +341,14 @@ func TestAChainReturnsToTheFirstMembers(t *testing.T) {
 		node string
 		cut  []string
 	}{
-		{"entry cut from both relays", "RU1", []string{"MID1", "MID2"}},
-		{"relay cut from the exit", "MID1", []string{"NL"}},
+		{"entry cut from both relays", "ENTRY1", []string{"MID1", "MID2"}},
+		{"relay cut from the exit", "MID1", []string{"EXIT"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			eachChain(t, func(t *testing.T, c *chain) {
 				onFirst := func() bool {
-					next, _, _ := c.node(c.d.current("NL")).Route(id("NL"))
-					return c.d.current("NL") == "RU1" && next == id("MID1")
+					next, _, _ := c.node(c.d.current("EXIT")).Route(id("EXIT"))
+					return c.d.current("EXIT") == "ENTRY1" && next == id("MID1")
 				}
 				for range 20 {
 					c.step(upload)
@@ -401,23 +401,23 @@ func TestOnlyUnansweredProbesMoveTheTraffic(t *testing.T) {
 				// move the traffic rightly.
 				n := map[string]int{}
 				c.lose(func(from, to string, kind byte) bool {
-					if from != "RU1" || kind != tc.lost {
+					if from != "ENTRY1" || kind != tc.lost {
 						return false
 					}
 					n[to]++
 					return n[to]%2 == 1
 				})
 				for range 600 { // a minute of a stream nothing answers
-					_ = c.d.Send([][]byte{wgMsg("one way")}, c.toNL)
+					_ = c.d.Send([][]byte{wgMsg("one way")}, c.toExit)
 					pass(step)
 				}
-				if hop := c.d.current("NL"); hop != "RU1" {
+				if hop := c.d.current("EXIT"); hop != "ENTRY1" {
 					t.Errorf("a lost probe moved the traffic to %s", hop)
 				}
 				if c.written(c.dev) == 0 {
 					t.Error("a stream nothing answers wasn't probed for")
 				}
-				if n := c.written("NL"); n > c.written(c.dev) {
+				if n := c.written("EXIT"); n > c.written(c.dev) {
 					t.Errorf("the exit, which only receives, wrote %d path messages for the device's %d probes", n, c.written(c.dev))
 				}
 			})
@@ -435,16 +435,16 @@ func TestQuietPathsAreNotProbed(t *testing.T) {
 				c.step(download)
 			}
 			// The last word is the device's acknowledgement.
-			_ = c.nl.Send([][]byte{wgMsg("last data")}, c.toDev)
+			_ = c.exit.Send([][]byte{wgMsg("last data")}, c.toDev)
 			pass(50 * time.Millisecond)
 			if r, ok := c.d.drain(); ok {
 				_ = c.d.Send([][]byte{wgMsg("last ack")}, r.ep)
 			}
 			pass(9 * time.Second)
-			_ = c.nl.Send([][]byte{make([]byte, 32)}, c.toDev) // WireGuard's keepalive
+			_ = c.exit.Send([][]byte{make([]byte, 32)}, c.toDev) // WireGuard's keepalive
 			pass(time.Duration(rand.IntN(60)) * time.Second)
 		}
-		if hop := c.d.current("NL"); hop != "RU1" {
+		if hop := c.d.current("EXIT"); hop != "ENTRY1" {
 			t.Errorf("pauses moved the traffic to %s", hop)
 		}
 		// A lost packet may be asked after; quiet itself isn't.

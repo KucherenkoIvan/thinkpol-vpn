@@ -20,7 +20,7 @@ func TestTheDecodeCheckNeedsThePositiveMarkerAndNotTheNegative(t *testing.T) {
 		t.Errorf("the recorded decode: %v", err)
 	}
 	for name, err := range map[string]error{
-		// Device run 4's bug: a decode to empty text.
+		// A decode to empty text.
 		"empty text":             decodedMarkers(nil, positive, negative, nil),
 		"tcpdump failed":         decodedMarkers(text, positive, negative, errors.New("exit status 1")),
 		"the filtered one shows": decodedMarkers(text, positive, positive, nil),

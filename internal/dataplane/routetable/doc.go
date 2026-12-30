@@ -82,7 +82,7 @@
 // routing: the kernel routes them out of their interface, by main's
 // default route if nothing else matches. Confining them is the
 // firewall's: for IPv6 the [Guard] below; IPv4's bound sockets leave by
-// main's default route until the kill switch (TP-048), a separate owner
+// main's default route but for the kill switch, a separate owner
 // with its own table. Forwarded traffic is never bound to an interface,
 // and rule 5301 keeps it in the tunnel.
 //
@@ -109,8 +109,8 @@
 //     each. A lookup that finds no node address goes on to the rules
 //     after it and main; no rule 5298, 5300 or 5301. Main holds the same
 //     two routes per node address, for another VPN's rules ahead of 5299
-//     that look main up before their own table's default (NetBird's
-//     `lookup main suppress_prefixlength 0`, wg-quick's): main's host
+//     that look main up before their own table's default (wg-quick's
+//     `lookup main suppress_prefixlength 0`): main's host
 //     routes answer first. A node address main already holds a foreign
 //     host route for ([netcfg.Survey.Held]) gets no copy there. A dead
 //     TUN, a crash included, leaves the unreachable routes in both: the
@@ -230,8 +230,8 @@
 // debounce after the routing socket's event). Blocking a foreign host
 // route is the firewall's, as are interface-bound sockets and sockets
 // routed by their source address: for IPv6 the leak guard's pf anchor
-// refuses all of them on the physical interfaces (package firewall; not
-// yet proven on a network with native IPv6: RR15, TP-096); IPv4's are
+// refuses all of them on the physical interfaces (package firewall;
+// untested on a network with native IPv6: RR15); IPv4's are
 // held only while the kill switch is in place (RR21).
 //
 // No route of ours takes an identity another route holds
@@ -296,7 +296,7 @@
 //
 // The same upstreams, with their ports, are what the leak guard exempts
 // for DNS ([Exempt.Upstreams], [GuardFor]), for a guard on an OS without
-// socket marks (TP-078): one source for both. The engine never sees them:
+// socket marks: one source for both. The engine never sees them:
 // the agent's adapter of the engine's route-table port adds them to the
 // Want, from the resolver's upstreams and the system's when they change.
 // Linux needs no routes for them: their sockets carry the mark.
@@ -342,7 +342,7 @@
 //
 // # The leak guard
 //
-// For IPv6 the route table carries a leak guard (TP-021), the [Guard]
+// For IPv6 the route table carries a leak guard, the [Guard]
 // port: the agent fills it with package firewall's adapter (nftables on
 // Linux, a pf anchor on macOS; routetable never imports firewall), and
 // [GuardFor] says what it exempts: exactly what the table throws (the
@@ -370,10 +370,10 @@
 // and a failed shrink narrows it to the new set: the device's IPv6 to
 // the prefixes dropped is refused until an Apply works (where the guard
 // is enforced), while IPv4 to them still goes direct by the old routes
-// (RR14; IPv4 is the kill switch's, TP-048), and so, on Linux, does IPv6
+// (RR14; IPv4 is the kill switch's), and so, on Linux, does IPv6
 // the device forwards: the nftables guard hooks only the device's own
 // output. macOS's pf filters forwarded packets on their way out too, so
-// it probably refuses them; that is unverified (TP-096). A change that
+// it probably refuses them; that is unverified. A change that
 // drops some prefixes and adds others exempts only those it keeps:
 // neither an added one, whose routes aren't in, nor a dropped one, which
 // the rules now tunnel; likewise an upstream. The engine's fallback to
@@ -392,7 +392,7 @@
 // first Enforce that fails: in the agent that fails the start, whose
 // undo closes the Enforcer, and its Close removes the guard and the
 // routes, a crashed run's included, whether or not this Enforcer ever
-// applied them (TP-157). The start is then retried with nothing of ours
+// applied them. The start is then retried with nothing of ours
 // in place (RR20).
 //
 // The guard has a status of its own ([dataplane.RouteTableStatus.GuardEnforced],
@@ -430,7 +430,6 @@
 // the agent starts again, bound sockets included (the guard stays too);
 // IPv4 flows, as with the kill switch off. The next start's first Apply
 // that works takes the guard over with the new rules'; one that fails
-// removes it with the routes (the leak guard, above). That is the M1
-// behaviour; the decided posture is stricter (docs/design/security.md
-// "Kill switch").
+// removes it with the routes (the leak guard, above). The kill switch is
+// stricter (docs/design/security.md "Kill switch").
 package routetable

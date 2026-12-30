@@ -24,8 +24,8 @@
 // (docs/design/routing.md "DNS"). With [Table.ReflectLocal] (set on macOS only; elsewhere the OS
 // never hands the TUN such packets), the router writes a packet read
 // from the TUN whose source and destination are both the node's own
-// addresses back into the TUN, and the OS takes it in as its own, the
-// way Tailscale does on macOS. Anything else for a local address (a
+// addresses back into the TUN, and the OS takes it in as its
+// own. Anything else for a local address (a
 // source injected on the TUN, a peer's address) is never delivered as if
 // WireGuard had authenticated it.
 //

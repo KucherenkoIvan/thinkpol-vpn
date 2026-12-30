@@ -293,7 +293,7 @@ func newRealityDialer() dialer {
 	return dialer{Node: netmap.NodeID(randomBytes(8)), Secret: randomBytes(reality.ShortIDSize)}
 }
 
-// TP-201's acceptance: two spaces on one server behind one reality
+// Two spaces on one server behind one reality
 // listener. The short id selects the space, and the connection goes to
 // that space's worker, which completes REALITY's handshake in its sandbox
 // (with the target's records the gate learned) and carries packets

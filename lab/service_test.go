@@ -189,7 +189,7 @@ func TestServiceUnderSystemd(t *testing.T) {
 	ping(t, dev, s4)
 
 	// The runbook's binary update, `service update`, over the running,
-	// connected agent (TP-298). Another version (the lab's build with its
+	// connected agent. Another version (the lab's build with its
 	// version string replaced, so the wait checks the agent runs the new
 	// one) comes back connected; the replaced binary is kept beside it,
 	// root's 0755.

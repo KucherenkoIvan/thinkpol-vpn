@@ -39,8 +39,8 @@ func blobService(tn *blobstest.Net, store blobs.Store, log *slog.Logger, answers
 func TestTheDataPlaneFetchesAndKeepsBlobs(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := newTestSpace(t)
-		data, ref := s.withList(t, "ru", "192.0.2.0/24", "2001:db8::/32")
-		for _, text := range []string{"geoip:ru -> direct", "default -> block"} {
+		data, ref := s.withList(t, "dm", "192.0.2.0/24", "2001:db8::/32")
+		for _, text := range []string{"geoip:dm -> direct", "default -> block"} {
 			r, err := netmap.ParseRule(text)
 			if err != nil {
 				t.Fatal(err)
@@ -69,8 +69,8 @@ func TestTheDataPlaneFetchesAndKeepsBlobs(t *testing.T) {
 			dp := b.status().DataPlane
 			return dp != nil && dp.Rules.Direct4 == 1 && dp.Rules.Direct6 == 1
 		})
-		if r, got, ok := dpB.Blobs.Latest(netmap.BlobGeoIP, "ru"); !ok || r != ref || !bytes.Equal(got, data) {
-			t.Errorf("device: Latest(geoip, ru) = %v, %v", r, ok)
+		if r, got, ok := dpB.Blobs.Latest(netmap.BlobGeoIP, "dm"); !ok || r != ref || !bytes.Equal(got, data) {
+			t.Errorf("device: Latest(geoip, dm) = %v, %v", r, ok)
 		}
 		if st := dpB.Blobs.Status(); st.Fetched != 1 || st.Wanted != 1 {
 			t.Errorf("device: %+v", st)
@@ -115,13 +115,13 @@ func names(t *testing.T, dir string) []string {
 func TestServerSeedsItsWorker(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := newTestSpace(t)
-		ru, ref := s.withList(t, "ru", "192.0.2.0/24")
+		dm, ref := s.withList(t, "dm", "192.0.2.0/24")
 		at := located(s.nodeDir(t, s.a, 1)).folder()
 		dir := at.Seeds()
 		if err := os.Mkdir(dir, 0o700); err != nil {
 			t.Fatal(err)
 		}
-		writeFile(t, filepath.Join(dir, hex.EncodeToString(ref.SHA256[:])), ru, 0o600)
+		writeFile(t, filepath.Join(dir, hex.EncodeToString(ref.SHA256[:])), dm, 0o600)
 
 		sup := &fakeSupervisor{}
 		runServerSpacesIn(t, s, sup, func(ss *servers.Spaces) { ss.Seeds = at.ReadSeeds })
@@ -131,10 +131,10 @@ func TestServerSeedsItsWorker(t *testing.T) {
 			t.Fatal("no seeds for the worker")
 		}
 		got := sp[0].Seeds()
-		if len(got) != 1 || !bytes.Equal(got[0], ru) {
+		if len(got) != 1 || !bytes.Equal(got[0], dm) {
 			t.Fatalf("the worker's seeds: %d", len(got))
 		}
-		if bytes.Contains(sp[0].Config, ru) || bytes.Contains(sp[0].Config, []byte(base64.StdEncoding.EncodeToString(ru))) {
+		if bytes.Contains(sp[0].Config, dm) || bytes.Contains(sp[0].Config, []byte(base64.StdEncoding.EncodeToString(dm))) {
 			t.Error("the seed rides in the worker's config")
 		}
 
@@ -147,7 +147,7 @@ func TestServerSeedsItsWorker(t *testing.T) {
 		base.On.BlobNet = blobs.Net{Listen: tn.Listen, Dial: tn.Dial}
 		sess := newFakeSession(s.id)
 		sess.Seeds = worker.NewSeeds()
-		sess.Seeds.Add(ru)
+		sess.Seeds.Add(dm)
 		sess.config <- sp[0].Config
 		served := make(chan error, 1)
 		go func() { served <- serveSpace(base.Log, base)(w.ctx, sess.Session) }()
@@ -169,14 +169,14 @@ func TestServerSeedsItsWorker(t *testing.T) {
 	})
 }
 
-// Map v1 named ru = A, which the device stored; v2 names ru = B. Restarted
+// Map v1 named dm = A, which the device stored; v2 names dm = B. Restarted
 // without peers, the device uses A until B is verified.
 func TestAStoredListOutlivesARestartUntilItsSuccessorArrives(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := newTestSpace(t)
-		a, refA := s.withList(t, "ru", "192.0.2.0/24")
-		_, refB := s.withList(t, "ru-next", "198.51.100.0/24")
-		refB.Name = "ru"
+		a, refA := s.withList(t, "dm", "192.0.2.0/24")
+		_, refB := s.withList(t, "dm-next", "198.51.100.0/24")
+		refB.Name = "dm"
 		d := folder.Cache{Dir: located(s.nodeDir(t, s.b, 1)).blobDir(), Log: slog.New(slog.DiscardHandler)}
 		if err := d.Save(refA, a); err != nil {
 			t.Fatal(err)
@@ -192,7 +192,7 @@ func TestAStoredListOutlivesARestartUntilItsSuccessorArrives(t *testing.T) {
 		go func() { defer close(done); svc.Run(ctx) }()
 		defer func() { cancel(); <-done }()
 		svc.Update(blobs.Plan{Want: []netmap.BlobRef{refB}})
-		soon(t, func() bool { r, _, ok := svc.Latest(netmap.BlobGeoIP, "ru"); return ok && r == refA })
+		soon(t, func() bool { r, _, ok := svc.Latest(netmap.BlobGeoIP, "dm"); return ok && r == refA })
 		bubble.Pass(time.Second)
 		if got := d.Load(refA); !bytes.Equal(got, a) {
 			t.Fatal("A pruned before B arrived")
@@ -205,7 +205,7 @@ func TestAStoredListOutlivesARestartUntilItsSuccessorArrives(t *testing.T) {
 func TestADisconnectedDeviceKeepsItsLists(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := newTestSpace(t)
-		data, ref := s.withList(t, "ru", "192.0.2.0/24")
+		data, ref := s.withList(t, "dm", "192.0.2.0/24")
 		_, reg := memoryRegistry(t)
 		startNode(t, reg, s.a, s.verified(t, 1))
 		b := startDevice(t, s, reg, true, deviceOpt{prepare: func(c *Config, _ *Platform) {

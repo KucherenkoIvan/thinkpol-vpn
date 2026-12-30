@@ -1572,12 +1572,12 @@ func TestADialThatFailedBesideALinkIsNeighborDown(t *testing.T) {
 func TestExitsAreGradedByTheirHandshakes(t *testing.T) {
 	now := time.Date(2020, 1, 1, 12, 0, 0, 0, time.UTC)
 	const deadline = dataplane.ExitHandshakeDeadline
-	var nl, de, relay, dev netmap.NodeID
-	nl[0], de[0], relay[0], dev[0] = 1, 2, 3, 4
+	var exit2, exit1, relay, dev netmap.NodeID
+	exit2[0], exit1[0], relay[0], dev[0] = 1, 2, 3, 4
 	upFor := func(n netmap.NodeID, d time.Duration) path.NeighborStatus {
 		return path.NeighborStatus{Node: path.NodeID(n), State: path.Up, UpFor: d}
 	}
-	downNeighbor := path.NeighborStatus{Node: path.NodeID(nl)}
+	downNeighbor := path.NeighborStatus{Node: path.NodeID(exit2)}
 	pendingFor := func(n, hop netmap.NodeID, d time.Duration) dataplane.PeerStatus {
 		return dataplane.PeerStatus{ID: n, Exit: true, FirstHop: hop, HandshakePendingSince: now.Add(-d), FirstInitiationSinceLinkUp: now.Add(-d), LastHandshake: now.Add(-time.Minute)}
 	}
@@ -1599,10 +1599,10 @@ func TestExitsAreGradedByTheirHandshakes(t *testing.T) {
 	idle := func(n netmap.NodeID) dataplane.PeerStatus {
 		return dataplane.PeerStatus{ID: n, Exit: true, FirstHop: n, LastHandshake: now.Add(-time.Hour)}
 	}
-	both := []path.NeighborStatus{upFor(nl, time.Hour), upFor(de, time.Hour)}
+	both := []path.NeighborStatus{upFor(exit2, time.Hour), upFor(exit1, time.Hour)}
 	exitDown := Health{HealthDown, []Problem{ProblemExitNodeNoHandshake}}
 	exitDegraded := Health{HealthDegraded, []Problem{ProblemExitNodeNoHandshake}}
-	defNL, defDE := [2]netmap.NodeID{nl, nl}, [2]netmap.NodeID{de, de}
+	defExit2, defExit1 := [2]netmap.NodeID{exit2, exit2}, [2]netmap.NodeID{exit1, exit1}
 	for _, tc := range []struct {
 		name      string
 		neighbors []path.NeighborStatus
@@ -1610,35 +1610,35 @@ func TestExitsAreGradedByTheirHandshakes(t *testing.T) {
 		def       [2]netmap.NodeID // the default exits (IPv4, IPv6); zero: direct
 		want      Health
 	}{
-		{"default direct, a chain's exit dead", both, []dataplane.PeerStatus{dead(nl), live(de)}, [2]netmap.NodeID{}, exitDegraded},
-		{"default nl dead, de idle", both, []dataplane.PeerStatus{dead(nl), idle(de)}, defNL, exitDown},
-		{"default nl dead, de live", both, []dataplane.PeerStatus{dead(nl), live(de)}, defNL, exitDown},
-		{"default nl live, de dead", both, []dataplane.PeerStatus{live(nl), dead(de)}, defNL, exitDegraded},
-		{"all live under steady traffic", both, []dataplane.PeerStatus{live(nl), live(de)}, defNL, Health{}},
-		{"all idle", both, []dataplane.PeerStatus{idle(nl), idle(de)}, defNL, Health{}},
-		{"default nl pending for less than the deadline", both, []dataplane.PeerStatus{pendingFor(nl, nl, deadline-time.Second)}, defNL, Health{}},
-		{"default nl pending for a millisecond less than the deadline when read", both, []dataplane.PeerStatus{pendingFor(nl, nl, deadline-time.Millisecond)}, defNL, Health{}},
-		{"default nl dead behind a relay", []path.NeighborStatus{upFor(relay, time.Hour)}, []dataplane.PeerStatus{pendingFor(nl, relay, time.Hour)}, defNL, exitDown},
-		{"default nl's first hop down: the neighbor's problem only", []path.NeighborStatus{downNeighbor},
-			[]dataplane.PeerStatus{{ID: nl, Exit: true, HandshakePendingSince: now.Add(-time.Hour)}}, defNL, Health{HealthDown, []Problem{ProblemNoLinkUp}}},
-		{"default nl's first hop down, its last hop kept", []path.NeighborStatus{downNeighbor, upFor(de, time.Hour)},
-			[]dataplane.PeerStatus{firstSinceLinkUp(nl, never), live(de)}, defNL, Health{HealthDegraded, []Problem{ProblemNeighborDown}}},
-		{"default nl dead behind the only relay, which works", []path.NeighborStatus{upFor(relay, time.Hour)},
-			[]dataplane.PeerStatus{pendingFor(nl, netmap.NodeID{}, time.Hour)}, defNL, exitDown},
-		{"default nl's first hop back, retried since for less than the deadline", []path.NeighborStatus{upFor(nl, deadline-time.Second)},
-			[]dataplane.PeerStatus{firstSinceLinkUp(nl, deadline-2*time.Second)}, defNL, Health{}},
-		{"default nl's first hop back, retried since for the deadline", []path.NeighborStatus{upFor(nl, deadline+time.Second)},
-			[]dataplane.PeerStatus{firstSinceLinkUp(nl, deadline)}, defNL, exitDown},
-		{"default nl's first hop back for long, no initiation since", []path.NeighborStatus{upFor(nl, time.Hour)},
-			[]dataplane.PeerStatus{firstSinceLinkUp(nl, never)}, defNL, Health{}},
-		{"default nl's first hop back for long, traffic resumed just now", []path.NeighborStatus{upFor(nl, 20*time.Second)},
-			[]dataplane.PeerStatus{firstSinceLinkUp(nl, 0)}, defNL, Health{}},
-		{"default nl given up on while its first hop stayed up", []path.NeighborStatus{upFor(nl, time.Hour)},
-			[]dataplane.PeerStatus{firstSinceLinkUp(nl, time.Hour-time.Second)}, defNL, exitDown},
-		{"both families' background through de, de dead, nl idle", both, []dataplane.PeerStatus{idle(nl), dead(de)}, defDE, exitDown},
-		{"IPv6's background through de, de dead, nl live", both, []dataplane.PeerStatus{live(nl), dead(de)}, [2]netmap.NodeID{nl, de}, exitDown},
+		{"default direct, a chain's exit dead", both, []dataplane.PeerStatus{dead(exit2), live(exit1)}, [2]netmap.NodeID{}, exitDegraded},
+		{"default exit2 dead, exit1 idle", both, []dataplane.PeerStatus{dead(exit2), idle(exit1)}, defExit2, exitDown},
+		{"default exit2 dead, exit1 live", both, []dataplane.PeerStatus{dead(exit2), live(exit1)}, defExit2, exitDown},
+		{"default exit2 live, exit1 dead", both, []dataplane.PeerStatus{live(exit2), dead(exit1)}, defExit2, exitDegraded},
+		{"all live under steady traffic", both, []dataplane.PeerStatus{live(exit2), live(exit1)}, defExit2, Health{}},
+		{"all idle", both, []dataplane.PeerStatus{idle(exit2), idle(exit1)}, defExit2, Health{}},
+		{"default exit2 pending for less than the deadline", both, []dataplane.PeerStatus{pendingFor(exit2, exit2, deadline-time.Second)}, defExit2, Health{}},
+		{"default exit2 pending for a millisecond less than the deadline when read", both, []dataplane.PeerStatus{pendingFor(exit2, exit2, deadline-time.Millisecond)}, defExit2, Health{}},
+		{"default exit2 dead behind a relay", []path.NeighborStatus{upFor(relay, time.Hour)}, []dataplane.PeerStatus{pendingFor(exit2, relay, time.Hour)}, defExit2, exitDown},
+		{"default exit2's first hop down: the neighbor's problem only", []path.NeighborStatus{downNeighbor},
+			[]dataplane.PeerStatus{{ID: exit2, Exit: true, HandshakePendingSince: now.Add(-time.Hour)}}, defExit2, Health{HealthDown, []Problem{ProblemNoLinkUp}}},
+		{"default exit2's first hop down, its last hop kept", []path.NeighborStatus{downNeighbor, upFor(exit1, time.Hour)},
+			[]dataplane.PeerStatus{firstSinceLinkUp(exit2, never), live(exit1)}, defExit2, Health{HealthDegraded, []Problem{ProblemNeighborDown}}},
+		{"default exit2 dead behind the only relay, which works", []path.NeighborStatus{upFor(relay, time.Hour)},
+			[]dataplane.PeerStatus{pendingFor(exit2, netmap.NodeID{}, time.Hour)}, defExit2, exitDown},
+		{"default exit2's first hop back, retried since for less than the deadline", []path.NeighborStatus{upFor(exit2, deadline-time.Second)},
+			[]dataplane.PeerStatus{firstSinceLinkUp(exit2, deadline-2*time.Second)}, defExit2, Health{}},
+		{"default exit2's first hop back, retried since for the deadline", []path.NeighborStatus{upFor(exit2, deadline+time.Second)},
+			[]dataplane.PeerStatus{firstSinceLinkUp(exit2, deadline)}, defExit2, exitDown},
+		{"default exit2's first hop back for long, no initiation since", []path.NeighborStatus{upFor(exit2, time.Hour)},
+			[]dataplane.PeerStatus{firstSinceLinkUp(exit2, never)}, defExit2, Health{}},
+		{"default exit2's first hop back for long, traffic resumed just now", []path.NeighborStatus{upFor(exit2, 20*time.Second)},
+			[]dataplane.PeerStatus{firstSinceLinkUp(exit2, 0)}, defExit2, Health{}},
+		{"default exit2 given up on while its first hop stayed up", []path.NeighborStatus{upFor(exit2, time.Hour)},
+			[]dataplane.PeerStatus{firstSinceLinkUp(exit2, time.Hour-time.Second)}, defExit2, exitDown},
+		{"both families' background through exit1, exit1 dead, exit2 idle", both, []dataplane.PeerStatus{idle(exit2), dead(exit1)}, defExit1, exitDown},
+		{"IPv6's background through exit1, exit1 dead, exit2 live", both, []dataplane.PeerStatus{live(exit2), dead(exit1)}, [2]netmap.NodeID{exit2, exit1}, exitDown},
 		{"a device peer pending for long", []path.NeighborStatus{upFor(dev, time.Hour)},
-			[]dataplane.PeerStatus{{ID: dev, FirstHop: dev, HandshakePendingSince: now.Add(-time.Hour)}}, defNL, Health{}},
+			[]dataplane.PeerStatus{{ID: dev, FirstHop: dev, HandshakePendingSince: now.Add(-time.Hour)}}, defExit2, Health{}},
 	} {
 		dp := &dataplane.Status{ReadAt: now, Neighbors: tc.neighbors, Peers: tc.peers, Rules: dataplane.RuleStatus{DefaultExitNodes: tc.def}}
 		s := Status{Connection: domain.ConnectionRunning, DataPlane: dp}
@@ -1657,8 +1657,8 @@ func TestAnExitThatNeverHandshakesIsExitNoHandshake(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := newTestSpace(t)
 		_, reg := memoryRegistry(t)
-		s.deviceChains, s.serverEgress = []netmap.Chain{{Name: "nl", ExitNode: s.a.ID}}, true
-		r, err := netmap.ParseRule("default -> chain:nl")
+		s.deviceChains, s.serverEgress = []netmap.Chain{{Name: "exit2", ExitNode: s.a.ID}}, true
+		r, err := netmap.ParseRule("default -> chain:exit2")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1727,8 +1727,8 @@ func TestAnExitPendingAcrossARedialIsGradedFromTheNextInitiation(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		s.deviceChains, s.serverEgress = []netmap.Chain{{Name: "nl", ExitNode: s.a.ID}}, true
-		r, err := netmap.ParseRule("default -> chain:nl")
+		s.deviceChains, s.serverEgress = []netmap.Chain{{Name: "exit2", ExitNode: s.a.ID}}, true
+		r, err := netmap.ParseRule("default -> chain:exit2")
 		if err != nil {
 			t.Fatal(err)
 		}

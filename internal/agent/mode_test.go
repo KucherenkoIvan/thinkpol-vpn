@@ -21,8 +21,8 @@ import (
 
 // withExit gives device b a way out to the internet, through a.
 func (s *testSpace) withExit() {
-	s.deviceChains, s.serverEgress = []netmap.Chain{{Name: "nl", ExitNode: s.a.ID}}, true
-	s.devicePresets = netmap.RulePresets{Chain: "nl"}
+	s.deviceChains, s.serverEgress = []netmap.Chain{{Name: "exit2", ExitNode: s.a.ID}}, true
+	s.devicePresets = netmap.RulePresets{Chain: "exit2"}
 }
 
 // breakHost keeps what the kill switch held each time the routes went away or
@@ -101,7 +101,7 @@ func TestAConnectedDeviceChangesItsMode(t *testing.T) {
 		"local network":   {on: true, local: true, tunnel: "connected"},
 		"kill switch off": {tunnel: "none"},
 		"crash posture":   {split: rules.SplitTunnelOff, tunnel: "connected"},
-		"no presets":      {space: []netmap.Rule{{Match: netmap.Match{Kind: netmap.MatchDefault}, Action: netmap.ToChain("nl")}}, tunnel: "none"},
+		"no presets":      {space: []netmap.Rule{{Match: netmap.Match{Kind: netmap.MatchDefault}, Action: netmap.ToChain("exit2")}}, tunnel: "none"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {

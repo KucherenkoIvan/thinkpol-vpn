@@ -1,4 +1,4 @@
-# The route-table lab map (TP-018): device-a picks "domestic-direct" with
+# The route-table lab map: device-a picks "domestic-direct" with
 # `thinkpol split-tunnel`; the space's domestic list DM_LIST holds a "domestic" site
 # (on the internet node), and its chain exits at server-1. Development
 # tooling; the format is in `tpol-admin map spec`.

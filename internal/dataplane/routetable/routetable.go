@@ -291,8 +291,8 @@ func PolicyRouting(w Want, s netcfg.Survey) netcfg.Config {
 //	table main:   the same two routes per node address
 //
 // The copies in main are for another VPN's rules ahead of 5299 that look main
-// up first and then their own table with a default in it (NetBird's,
-// wg-quick's): main's host routes answer before that default does. A node
+// up first and then their own table with a default in it (as
+// wg-quick's do): main's host routes answer before that default does. A node
 // address someone else's route in main holds (s.Held) gets no copy: the kernel
 // refuses a second route with its destination and metric, and that route
 // answers there anyway.

@@ -14,14 +14,14 @@ import (
 )
 
 var (
-	nl       = netmap.ToChain("nl")
-	de       = netmap.ToChain("de")
-	overlay  = []netip.Prefix{netip.MustParsePrefix("100.64.0.0/16"), netip.MustParsePrefix("fd00:1:2::/48")}
-	ruList   = []string{"77.88.0.0/18", "5.255.255.0/24", "2a02:6b8::/32"}
-	inRU     = []string{"77.88.8.8", "5.255.255.5", "2a02:6b8::feed:ff"}
-	outRU    = []string{"8.8.8.8", "2001:4860:4860::8888"}
-	overlay4 = "100.64.0.7"
-	overlay6 = "fd00:1:2::7"
+	exit2       = netmap.ToChain("exit2")
+	exit1       = netmap.ToChain("exit1")
+	overlay     = []netip.Prefix{netip.MustParsePrefix("100.64.0.0/16"), netip.MustParsePrefix("fd00:1:2::/48")}
+	listed      = []string{"203.0.113.0/24", "192.0.2.0/24", "2001:db8:77::/48"}
+	inList      = []string{"203.0.113.200", "192.0.2.5", "2001:db8:77::feed:ff"}
+	outsideList = []string{"8.8.8.8", "2001:4860:4860::8888"}
+	overlay4    = "100.64.0.7"
+	overlay6    = "fd00:1:2::7"
 )
 
 // mustRules parses one rule per line, the space's.
@@ -91,52 +91,52 @@ func TestCompile(t *testing.T) {
 	}{
 		{
 			name:  "a wider prefix first shadows a narrower one",
-			rules: "cidr:10.0.0.0/8 -> chain:nl\ncidr:10.1.0.0/16 -> direct\ndefault -> block",
-			want:  want{nl: {"10.1.2.3", "10.0.0.0", "10.255.255.255"}, netmap.Block: {"11.0.0.0", "9.255.255.255", "2001:db8::1"}},
+			rules: "cidr:10.0.0.0/8 -> chain:exit2\ncidr:10.1.0.0/16 -> direct\ndefault -> block",
+			want:  want{exit2: {"10.1.2.3", "10.0.0.0", "10.255.255.255"}, netmap.Block: {"11.0.0.0", "9.255.255.255", "2001:db8::1"}},
 		},
 		{
 			name:  "a narrower prefix first carves a hole in a wider one",
-			rules: "cidr:10.1.0.0/16 -> direct\ncidr:10.0.0.0/8 -> chain:nl\ndefault -> block",
-			want:  want{netmap.Direct: {"10.1.0.0", "10.1.255.255"}, nl: {"10.0.255.255", "10.2.0.0"}, netmap.Block: {"8.8.8.8"}},
+			rules: "cidr:10.1.0.0/16 -> direct\ncidr:10.0.0.0/8 -> chain:exit2\ndefault -> block",
+			want:  want{netmap.Direct: {"10.1.0.0", "10.1.255.255"}, exit2: {"10.0.255.255", "10.2.0.0"}, netmap.Block: {"8.8.8.8"}},
 		},
 		{
 			name:  "IPv6, and IPv4-mapped addresses as IPv4",
-			rules: "cidr:2001:db8::/32 -> direct\ncidr:2001:db8:1::/48 -> block\ncidr:192.0.2.0/24 -> block\ndefault -> chain:nl",
+			rules: "cidr:2001:db8::/32 -> direct\ncidr:2001:db8:1::/48 -> block\ncidr:192.0.2.0/24 -> block\ndefault -> chain:exit2",
 			want: want{
 				netmap.Direct: {"2001:db8::1", "2001:db8:1::1", "2001:db8:ffff:ffff:ffff:ffff:ffff:ffff"},
-				nl:            {"2001:db9::", "2001:db7:ffff:ffff:ffff:ffff:ffff:ffff", "::", "::ffff:8.8.8.8", "8.8.8.8"},
+				exit2:         {"2001:db9::", "2001:db7:ffff:ffff:ffff:ffff:ffff:ffff", "::", "::ffff:8.8.8.8", "8.8.8.8"},
 				netmap.Block:  {"::ffff:192.0.2.1", "192.0.2.255"},
 			},
 		},
 		{
 			name:  "an IPv6 prefix around the IPv4-mapped range leaves IPv4 alone",
-			rules: "cidr:::/0 -> block\ncidr:::/80 -> direct\ndefault -> chain:nl",
+			rules: "cidr:::/0 -> block\ncidr:::/80 -> direct\ndefault -> chain:exit2",
 			want: want{
 				netmap.Block: {"2001:db8::1", "::", "::fffe:ffff:ffff", "::1:0:0:0", "ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff"},
-				nl:           {"::ffff:8.8.8.8", "8.8.8.8", "0.0.0.0", "255.255.255.255"},
+				exit2:        {"::ffff:8.8.8.8", "8.8.8.8", "0.0.0.0", "255.255.255.255"},
 			},
 		},
 		{
 			name:  "::/80 ends where the mapped range does",
-			rules: "cidr:::/80 -> block\ndefault -> chain:nl",
-			want:  want{netmap.Block: {"::", "::fffe:ffff:ffff"}, nl: {"::ffff:1.2.3.4", "::1:0:0:0", "2001:db8::1"}},
+			rules: "cidr:::/80 -> block\ndefault -> chain:exit2",
+			want:  want{netmap.Block: {"::", "::fffe:ffff:ffff"}, exit2: {"::ffff:1.2.3.4", "::1:0:0:0", "2001:db8::1"}},
 		},
 		{
 			name:  "a tunnelled name rule undercut by a later direct rule is flagged",
-			rules: "domain-suffix:example.com -> chain:de\ndomain:a.example.ru -> direct\ngeoip:ru -> direct\ngeosite:x -> block\ndefault -> chain:nl",
-			lists: map[string][]string{"ru": ruList},
-			want:  want{netmap.Direct: inRU, nl: outRU},
+			rules: "domain-suffix:example.com -> chain:exit1\ndomain:a.example.org -> direct\ngeoip:dm -> direct\ngeosite:x -> block\ndefault -> chain:exit2",
+			lists: map[string][]string{"dm": listed},
+			want:  want{netmap.Direct: inList, exit2: outsideList},
 			skipped: []Skip{
 				{OriginSpace, 0, ReasonByNameUndercut}, {OriginSpace, 1, ReasonByName}, {OriginSpace, 3, ReasonByName},
 			},
 		},
 		{
 			name:  "domestic-direct",
-			rules: "local -> direct\ngeoip:ru -> direct\ndefault -> chain:nl",
-			lists: map[string][]string{"ru": ruList},
+			rules: "local -> direct\ngeoip:dm -> direct\ndefault -> chain:exit2",
+			lists: map[string][]string{"dm": listed},
 			want: want{
-				netmap.Direct: append([]string{"192.168.1.1", "10.0.0.1", "fe80::1", "ff02::fb", "224.0.0.251", "255.255.255.255"}, inRU...),
-				nl:            append([]string{"100.65.0.1", "127.0.0.1", "172.32.0.1"}, outRU...),
+				netmap.Direct: append([]string{"192.168.1.1", "10.0.0.1", "fe80::1", "ff02::fb", "224.0.0.251", "255.255.255.255"}, inList...),
+				exit2:         append([]string{"100.65.0.1", "127.0.0.1", "172.32.0.1"}, outsideList...),
 			},
 		},
 		{
@@ -150,46 +150,46 @@ func TestCompile(t *testing.T) {
 		},
 		{
 			name:  "domain matchers are kept but not enforced",
-			rules: "domain-suffix:example.com -> chain:de\ngeosite:youtube -> block\ndomain:mail.example.ru -> direct\ngeoip:ru -> direct\ndefault -> chain:nl",
-			lists: map[string][]string{"ru": ruList},
-			want:  want{netmap.Direct: inRU, nl: outRU},
+			rules: "domain-suffix:example.com -> chain:exit1\ngeosite:video -> block\ndomain:mail.example.org -> direct\ngeoip:dm -> direct\ndefault -> chain:exit2",
+			lists: map[string][]string{"dm": listed},
+			want:  want{netmap.Direct: inList, exit2: outsideList},
 			skipped: []Skip{
 				{OriginSpace, 0, ReasonByNameUndercut}, {OriginSpace, 1, ReasonByNameUndercut}, {OriginSpace, 2, ReasonByName},
 			},
 		},
 		{
 			name:    "a direct list not there yet matches nothing",
-			rules:   "geoip:ru -> direct\nlocal -> direct\ndefault -> chain:nl",
-			want:    want{nl: append(inRU, outRU...), netmap.Direct: {"192.168.0.1"}},
+			rules:   "geoip:dm -> direct\nlocal -> direct\ndefault -> chain:exit2",
+			want:    want{exit2: append(inList, outsideList...), netmap.Direct: {"192.168.0.1"}},
 			skipped: []Skip{{OriginSpace, 0, ReasonNoList}},
 		},
 		{
 			name:    "after a tunnelled list not there yet, nothing goes direct",
-			rules:   "geoip:de -> chain:de\nlocal -> direct\ngeoip:ru -> direct\ndefault -> chain:nl",
-			lists:   map[string][]string{"ru": ruList},
-			want:    want{nl: append(append([]string{"192.168.0.1"}, inRU...), outRU...)},
+			rules:   "geoip:ag -> chain:exit1\nlocal -> direct\ngeoip:dm -> direct\ndefault -> chain:exit2",
+			lists:   map[string][]string{"dm": listed},
+			want:    want{exit2: append(append([]string{"192.168.0.1"}, inList...), outsideList...)},
 			skipped: []Skip{{OriginSpace, 0, ReasonNoList}, {OriginSpace, 1, ReasonAfterUnknown}, {OriginSpace, 2, ReasonAfterUnknown}},
 		},
 		{
 			name:    "a name rule's missing chain is reported too",
-			rules:   "domain:a.test -> chain:de\ndomain:b.test -> chain:nl\ndefault -> chain:nl",
-			chains:  []string{"nl"},
-			want:    want{nl: outRU},
+			rules:   "domain:a.test -> chain:exit1\ndomain:b.test -> chain:exit2\ndefault -> chain:exit2",
+			chains:  []string{"exit2"},
+			want:    want{exit2: outsideList},
 			skipped: []Skip{{OriginSpace, 0, ReasonNoChain}, {OriginSpace, 0, ReasonByName}, {OriginSpace, 1, ReasonByName}},
 		},
 		{
 			name:    "a missing chain is reported whether or not the list is there",
-			rules:   "geoip:de -> chain:de\ndefault -> chain:nl",
-			chains:  []string{"nl"},
-			want:    want{nl: outRU},
+			rules:   "geoip:ag -> chain:exit1\ndefault -> chain:exit2",
+			chains:  []string{"exit2"},
+			want:    want{exit2: outsideList},
 			skipped: []Skip{{OriginSpace, 0, ReasonNoChain}, {OriginSpace, 0, ReasonNoList}},
 		},
 		{
 			name:    "a chain that can't carry traffic blocks",
-			rules:   "geoip:ru -> chain:de\nlocal -> direct\ndefault -> chain:nl",
-			lists:   map[string][]string{"ru": ruList},
-			chains:  []string{"nl"},
-			want:    want{netmap.Block: inRU, nl: outRU, netmap.Direct: {"10.9.9.9"}},
+			rules:   "geoip:dm -> chain:exit1\nlocal -> direct\ndefault -> chain:exit2",
+			lists:   map[string][]string{"dm": listed},
+			chains:  []string{"exit2"},
+			want:    want{netmap.Block: inList, exit2: outsideList, netmap.Direct: {"10.9.9.9"}},
 			skipped: []Skip{{OriginSpace, 0, ReasonNoChain}},
 		},
 		{
@@ -298,9 +298,9 @@ func longestMatch(routes []Route, a netip.Addr) netmap.Action {
 }
 
 func TestEffectiveOverridesAndPresets(t *testing.T) {
-	space := mustRules(t, "local -> direct\ngeoip:ru -> direct\ncidr:198.51.100.0/24 -> block\ndefault -> chain:nl")
-	presets := netmap.RulePresets{Domestic: "ru", Chain: "nl"}
-	o := Options{Overlay: overlay, GeoIP: geoip(t, map[string][]string{"ru": ruList})}
+	space := mustRules(t, "local -> direct\ngeoip:dm -> direct\ncidr:198.51.100.0/24 -> block\ndefault -> chain:exit2")
+	presets := netmap.RulePresets{Domestic: "dm", Chain: "exit2"}
+	o := Options{Overlay: overlay, GeoIP: geoip(t, map[string][]string{"dm": listed})}
 	type want map[netmap.Action][]string
 	tests := []struct {
 		name        string
@@ -313,52 +313,52 @@ func TestEffectiveOverridesAndPresets(t *testing.T) {
 	}{
 		{
 			name: "the space's rules", presets: presets,
-			want: want{netmap.Direct: append([]string{"192.168.1.1"}, inRU...), nl: outRU, netmap.Block: {"198.51.100.1"}},
+			want: want{netmap.Direct: append([]string{"192.168.1.1"}, inList...), exit2: outsideList, netmap.Block: {"198.51.100.1"}},
 		},
 		{
 			name:    "local rules go first",
-			local:   "cidr:77.88.8.0/24 -> chain:nl\ncidr:198.51.100.7/32 -> direct\ncidr:8.8.8.0/24 -> block",
+			local:   "cidr:203.0.113.192/26 -> chain:exit2\ncidr:198.51.100.7/32 -> direct\ncidr:8.8.8.0/24 -> block",
 			presets: presets,
 			want: want{
-				nl:            {"77.88.8.8", "1.1.1.1"},
-				netmap.Direct: {"77.88.0.1", "198.51.100.7", "192.168.1.1"},
+				exit2:         {"203.0.113.200", "1.1.1.1"},
+				netmap.Direct: {"203.0.113.1", "198.51.100.7", "192.168.1.1"},
 				netmap.Block:  {"8.8.8.8", "198.51.100.8"},
 			},
 		},
 		{
-			name: "a local default leaves the space's rules nothing", local: "default -> chain:de", presets: presets,
-			want: want{de: {"192.168.1.1", "1.1.1.1", "5.255.255.5", "198.51.100.1"}},
+			name: "a local default leaves the space's rules nothing", local: "default -> chain:exit1", presets: presets,
+			want: want{exit1: {"192.168.1.1", "1.1.1.1", "192.0.2.5", "198.51.100.1"}},
 		},
 		{
 			name: "off", split: SplitTunnelOff, presets: presets,
-			want: want{netmap.Direct: {"192.168.1.1", "fe80::1"}, nl: append(append([]string{"198.51.100.1"}, inRU...), outRU...)},
+			want: want{netmap.Direct: {"192.168.1.1", "fe80::1"}, exit2: append(append([]string{"198.51.100.1"}, inList...), outsideList...)},
 		},
 		{
 			name: "domestic-direct", split: SplitTunnelDomesticDirect, presets: presets,
-			want: want{netmap.Direct: append([]string{"192.168.1.1"}, inRU...), nl: append([]string{"198.51.100.1"}, outRU...)},
+			want: want{netmap.Direct: append([]string{"192.168.1.1"}, inList...), exit2: append([]string{"198.51.100.1"}, outsideList...)},
 		},
 		{
-			name: "a preset with local rules on top", split: SplitTunnelOff, local: "geoip:ru -> direct", presets: presets,
-			want: want{netmap.Direct: inRU, nl: outRU},
+			name: "a preset with local rules on top", split: SplitTunnelOff, local: "geoip:dm -> direct", presets: presets,
+			want: want{netmap.Direct: inList, exit2: outsideList},
 		},
 		{
 			name: "off on a map without rules", space: []netmap.Rule{}, split: SplitTunnelOff,
-			presets: netmap.RulePresets{Chain: "nl"},
-			want:    want{netmap.Direct: {"192.168.1.1"}, nl: append(append([]string{"198.51.100.1"}, inRU...), outRU...)},
+			presets: netmap.RulePresets{Chain: "exit2"},
+			want:    want{netmap.Direct: {"192.168.1.1"}, exit2: append(append([]string{"198.51.100.1"}, inList...), outsideList...)},
 		},
 		{
 			name: "domestic-direct without a domestic list is off, not the space's rules", split: SplitTunnelDomesticDirect,
-			presets: netmap.RulePresets{Chain: "nl"}, unavailable: true,
-			want: want{netmap.Direct: {"192.168.1.1"}, nl: append(append([]string{"198.51.100.1"}, inRU...), outRU...)},
+			presets: netmap.RulePresets{Chain: "exit2"}, unavailable: true,
+			want: want{netmap.Direct: {"192.168.1.1"}, exit2: append(append([]string{"198.51.100.1"}, inList...), outsideList...)},
 		},
 		{
 			name: "a preset without a chain keeps the local network and blocks the rest", split: SplitTunnelOff,
-			presets: netmap.RulePresets{Domestic: "ru"}, unavailable: true,
-			want: want{netmap.Direct: {"192.168.1.1", "fe80::1"}, netmap.Block: append(append([]string{"198.51.100.1"}, inRU...), outRU...)},
+			presets: netmap.RulePresets{Domestic: "dm"}, unavailable: true,
+			want: want{netmap.Direct: {"192.168.1.1", "fe80::1"}, netmap.Block: append(append([]string{"198.51.100.1"}, inList...), outsideList...)},
 		},
 		{
 			name: "on a map without rules or presets, too", space: []netmap.Rule{}, split: SplitTunnelDomesticDirect, unavailable: true,
-			want: want{netmap.Direct: {"10.0.0.1"}, netmap.Block: append(inRU, outRU...)},
+			want: want{netmap.Direct: {"10.0.0.1"}, netmap.Block: append(inList, outsideList...)},
 		},
 	}
 	for _, tt := range tests {
@@ -398,11 +398,11 @@ func TestToExitIsTheExitInUse(t *testing.T) {
 		split          SplitTunnel
 		want           netmap.Action
 	}{
-		"the default rule's":                {space: "cidr:192.0.2.0/24 -> chain:de\ndefault -> chain:nl", want: nl},
-		"the default rule's, with a preset": {space: "default -> chain:nl", presets: "de", want: nl},
-		"the preset's":                      {space: "default -> chain:nl", presets: "de", split: SplitTunnelOff, want: de},
-		"all else direct":                   {space: "default -> direct", presets: "nl", want: nl},
-		"no rules":                          {presets: "nl", want: nl},
+		"the default rule's":                {space: "cidr:192.0.2.0/24 -> chain:exit1\ndefault -> chain:exit2", want: exit2},
+		"the default rule's, with a preset": {space: "default -> chain:exit2", presets: "exit1", want: exit2},
+		"the preset's":                      {space: "default -> chain:exit2", presets: "exit1", split: SplitTunnelOff, want: exit1},
+		"all else direct":                   {space: "default -> direct", presets: "exit2", want: exit2},
+		"no rules":                          {presets: "exit2", want: exit2},
 		"none":                              {space: "default -> direct", want: netmap.Block},
 	} {
 		entries, err := Effective(mustRules(t, tc.space), netmap.RulePresets{Chain: tc.presets}, Local{SplitTunnel: tc.split, Rules: own})
@@ -435,15 +435,15 @@ func TestOwnRulesInASpaceWithoutRulesLeaveTheRestDirect(t *testing.T) {
 func TestAllowLocalNetworkIsARuleAheadOfAll(t *testing.T) {
 	lan := []netip.Prefix{netip.MustParsePrefix("192.168.1.0/24"), netip.MustParsePrefix("fd00:1::/64")}
 	overlay := []netip.Prefix{netip.MustParsePrefix("100.64.0.0/10")}
-	presets := netmap.RulePresets{Chain: "nl"}
+	presets := netmap.RulePresets{Chain: "exit2"}
 	for name, tc := range map[string]struct {
 		space string
 		local Local
 	}{
-		"space":                               {space: "default -> chain:nl"},
-		"space that tunnels the subnet":       {space: "cidr:192.168.0.0/16 -> chain:nl\ndefault -> direct"},
-		"a rule whose addresses aren't known": {space: "geoip:ru -> chain:nl\ndefault -> block"},
-		"own rules":                           {space: "default -> direct", local: Local{Rules: mustRules(t, "default -> chain:nl")}},
+		"space":                               {space: "default -> chain:exit2"},
+		"space that tunnels the subnet":       {space: "cidr:192.168.0.0/16 -> chain:exit2\ndefault -> direct"},
+		"a rule whose addresses aren't known": {space: "geoip:dm -> chain:exit2\ndefault -> block"},
+		"own rules":                           {space: "default -> direct", local: Local{Rules: mustRules(t, "default -> chain:exit2")}},
 		"off":                                 {local: Local{SplitTunnel: SplitTunnelOff}},
 		"no rules":                            {},
 	} {
@@ -464,10 +464,10 @@ func TestAllowLocalNetworkIsARuleAheadOfAll(t *testing.T) {
 }
 
 func TestPresetRules(t *testing.T) {
-	p := netmap.RulePresets{Domestic: "ru", Chain: "nl"}
+	p := netmap.RulePresets{Domestic: "dm", Chain: "exit2"}
 	for preset, want := range map[SplitTunnel]string{
-		SplitTunnelOff:            "local -> direct; default -> chain:nl",
-		SplitTunnelDomesticDirect: "local -> direct; geoip:ru -> direct; default -> chain:nl",
+		SplitTunnelOff:            "local -> direct; default -> chain:exit2",
+		SplitTunnelDomesticDirect: "local -> direct; geoip:dm -> direct; default -> chain:exit2",
 		SplitTunnelSpace:          "cidr:10.0.0.0/8 -> block",
 	} {
 		rs, err := PresetRules(preset, mustRules(t, "cidr:10.0.0.0/8 -> block"), p)
@@ -487,9 +487,9 @@ func TestPresetRules(t *testing.T) {
 		s    netmap.RulePresets
 		want string
 	}{
-		{SplitTunnelOff, netmap.RulePresets{Domestic: "ru"}, "local -> direct; default -> block"},
+		{SplitTunnelOff, netmap.RulePresets{Domestic: "dm"}, "local -> direct; default -> block"},
 		{SplitTunnelDomesticDirect, netmap.RulePresets{}, "local -> direct; default -> block"},
-		{SplitTunnelDomesticDirect, netmap.RulePresets{Chain: "nl"}, "local -> direct; default -> chain:nl"},
+		{SplitTunnelDomesticDirect, netmap.RulePresets{Chain: "exit2"}, "local -> direct; default -> chain:exit2"},
 		{SplitTunnel(9), p, "local -> direct; default -> block"},
 	} {
 		rs, err := PresetRules(tc.p, mustRules(t, "default -> direct"), tc.s)
@@ -603,7 +603,7 @@ func (g *gen) ruleList() ([]Entry, Options) {
 		func() netmap.Match { return netmap.Match{Kind: 42, Value: "x"} },
 	}
 	actions := []netmap.Action{
-		netmap.Direct, netmap.Direct, netmap.Direct, netmap.Block, nl, nl, de,
+		netmap.Direct, netmap.Direct, netmap.Direct, netmap.Block, exit2, exit2, exit1,
 		netmap.ToChain("down"), {Kind: 9}, {Kind: netmap.ActionChain},
 	}
 	var entries []Entry
@@ -706,22 +706,22 @@ func (g *gen) describe(entries []Entry) string {
 }
 
 // BenchmarkCompileCountry compiles "domestic-direct" with a list the size
-// of RU's (12.9k IPv4 and 10.1k IPv6 prefixes).
+// of a large country's.
 func BenchmarkCompileCountry(b *testing.B) {
 	rng := rand.New(rand.NewPCG(1, 2))
 	var lb lists.Builder
-	for range 12900 {
+	for range 13000 {
 		p, _ := netip.AddrFrom4([4]byte{byte(rng.IntN(224)), byte(rng.IntN(256)), byte(rng.IntN(256)), 0}).Prefix(16 + rng.IntN(9))
 		_ = lb.AddPrefix(p)
 	}
-	for range 10100 {
+	for range 10000 {
 		var a [16]byte
 		a[0], a[1], a[2], a[3] = 0x2a, byte(rng.IntN(256)), byte(rng.IntN(256)), byte(rng.IntN(256))
 		p, _ := netip.AddrFrom16(a).Prefix(29 + rng.IntN(20))
 		_ = lb.AddPrefix(p)
 	}
 	country, _ := lb.Build()
-	entries := entriesOf(mustRules(b, "local -> direct\ngeoip:ru -> direct\ndefault -> chain:nl"), OriginSpace)
+	entries := entriesOf(mustRules(b, "local -> direct\ngeoip:dm -> direct\ndefault -> chain:exit2"), OriginSpace)
 	o := Options{Overlay: overlay, GeoIP: func(string) (*lists.Set, bool) { return country, true }}
 	b.ResetTimer()
 	var tab *Table
@@ -739,9 +739,9 @@ func TestBackgroundIsWhatTakesTheMostAddresses(t *testing.T) {
 		name, rules string
 		want        [2]netmap.Action
 	}{
-		{"the default rule", "local -> direct\ndefault -> chain:nl", [2]netmap.Action{nl, nl}},
-		{"both families before the default", "cidr:0.0.0.0/0 -> chain:de\ncidr:::/0 -> chain:de\ndefault -> chain:nl", [2]netmap.Action{de, de}},
-		{"one family before the default", "cidr:0.0.0.0/0 -> chain:de\ndefault -> chain:nl", [2]netmap.Action{de, nl}},
+		{"the default rule", "local -> direct\ndefault -> chain:exit2", [2]netmap.Action{exit2, exit2}},
+		{"both families before the default", "cidr:0.0.0.0/0 -> chain:exit1\ncidr:::/0 -> chain:exit1\ndefault -> chain:exit2", [2]netmap.Action{exit1, exit1}},
+		{"one family before the default", "cidr:0.0.0.0/0 -> chain:exit1\ndefault -> chain:exit2", [2]netmap.Action{exit1, exit2}},
 	} {
 		o := Options{Overlay: overlay}
 		if got := Compile(entriesOf(mustRules(t, tc.rules), OriginSpace), o).Background(); got != tc.want {

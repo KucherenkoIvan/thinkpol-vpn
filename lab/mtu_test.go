@@ -18,8 +18,8 @@ import (
 // too big" leaves it, as on a path where those are filtered). On udp's
 // default network MTU the overlay is 1280 and its full-size packets cross:
 // a ping of 1280 bytes with DF set, and a TCP upload at the default MSS.
-// The control is the old budget, 1500 in the map for its links (the
-// default before TP-300): an overlay of 1320, whose full-size datagrams
+// The control is Ethernet's 1500 in the map for its links: an overlay of
+// 1320, whose full-size datagrams
 // (1480 bytes over IPv4) the path loses, so the ping fails and the upload
 // stalls. Where the router's word does come back, the sender's kernel fragments
 // them and the upload crosses.
@@ -28,10 +28,10 @@ func TestTCPCrossesAUDPLinkOnAnMTU1450Underlay(t *testing.T) {
 	l := lab.Start(t, tunnelTopology)
 	router, dev, server := l.Node(lab.Router), l.Node(lab.DeviceA), l.Node(lab.Server1)
 	router.MustExec(t, "sh", "-ec", fmt.Sprintf(`ip link set %s mtu 1450
-nft add table inet tp300
-nft add chain inet tp300 out '{ type filter hook output priority 0; }'
-nft add rule inet tp300 out icmp type destination-unreachable icmp code frag-needed drop
-nft add rule inet tp300 out icmpv6 type packet-too-big drop`, router.Interface(lab.NetServers)))
+nft add table inet labmtu
+nft add chain inet labmtu out '{ type filter hook output priority 0; }'
+nft add rule inet labmtu out icmp type destination-unreachable icmp code frag-needed drop
+nft add rule inet labmtu out icmpv6 type packet-too-big drop`, router.Interface(lab.NetServers)))
 
 	space := newM0Space(t, router, server)
 	router.MustExec(t, "sh", "-ec", `sed 's/^    relay: true$/&\n    link_mtu: 1500/' /src/lab/maps/m0.yaml > /tmp/m0/mtu1500.yaml
@@ -47,12 +47,12 @@ grep -q 'link_mtu: 1500' /tmp/m0/mtu1500.yaml`)
 		cross bool
 	}{
 		{"udp's default", space.spec, 1280, false, true},
-		{"the old 1500", "/tmp/m0/mtu1500.yaml", 1320, false, false},
-		{"the old 1500, told", "/tmp/m0/mtu1500.yaml", 1320, true, true},
+		{"1500", "/tmp/m0/mtu1500.yaml", 1320, false, false},
+		{"1500, told", "/tmp/m0/mtu1500.yaml", 1320, true, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			if c.told {
-				router.MustExec(t, "nft", "delete", "table", "inet", "tp300")
+				router.MustExec(t, "nft", "delete", "table", "inet", "labmtu")
 			}
 			space.spec = c.spec
 			envelope, version := space.build(t)

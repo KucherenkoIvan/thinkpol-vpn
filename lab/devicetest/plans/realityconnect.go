@@ -6,14 +6,14 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/lab/devicetest/plan"
 )
 
-// tp085 captures the physical interface, unfiltered, while the owner
-// connects over reality (TP-029: the TLS hello to the exit node), looks up one
-// direct and one tunnel-bound name (TP-085: which queries show on the
+// realityConnect captures the physical interface, unfiltered, while the
+// tester connects over reality (the TLS hello to the exit node), looks up one
+// direct and one tunnel-bound name (which queries show on the
 // wire), browses, and disconnects. It runs with the kill switch OFF: on,
 // it likely refuses the self-test's marker, and the core's restore knows
 // nothing of its pf reference or anchor. The baseline is taken
 // disconnected, so the run disconnects before its restore compares pf.
-// Nothing here names the exit node: the owner's notes and the capture say
+// Nothing here names the exit node: the tester's notes and the capture say
 // which server and names were used. Under the presets every name goes
 // through the tunnel (GeoIP never decides a name), so the direct name
 // needs a domain or domain-suffix rule that says direct. It runs with the
@@ -22,7 +22,7 @@ import (
 // (the listing's last lines and the line before the restore say so).
 // Each ask's prompt says how much of the budget is left, and before and
 // after each, a marker checks the capture still records.
-func tp085() plan.Plan {
+func realityConnect() plan.Plan {
 	ask := func(name, text string, ops ...plan.Op) plan.Step {
 		return plan.Step{Name: name, Ops: append([]plan.Op{plan.Ask(text)}, ops...)}
 	}

@@ -1,4 +1,4 @@
-# The lab's map of two devices that reach each other by a p2p link (TP-381), and
+# The lab's map of two devices that reach each other by a p2p link, and
 # through server-1 without one. Development tooling; the format is in
 # `tpol-admin map spec`.
 

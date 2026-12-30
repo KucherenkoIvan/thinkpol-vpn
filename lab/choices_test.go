@@ -21,20 +21,20 @@ import (
 // picked but takes over.
 func TestAMemberPicksTheExitAndTheTransports(t *testing.T) {
 	t.Parallel()
-	l := lab.Start(t, lab.Upstream().With(server(serverNL), server(serverDE)).
-		Only(lab.Router, lab.DeviceA, serverNL, serverDE, lab.Internet, lab.Camouflage))
+	l := lab.Start(t, lab.Upstream().With(server(serverExit2), server(serverExit1)).
+		Only(lab.Router, lab.DeviceA, serverExit2, serverExit1, lab.Internet, lab.Camouflage))
 	router, dev, inet := l.Node(lab.Router), l.Node(lab.DeviceA), l.Node(lab.Internet)
 	addr := func(name string) netip.Addr { return l.Node(name).IPv4(lab.NetServers) }
 
 	space := &m0Space{builder: inet, spec: "/src/lab/maps/choices.yaml", env: []string{
-		"NL_IPV4=" + addr(serverNL).String(), "DE_IPV4=" + addr(serverDE).String(),
+		"EXIT2_IPV4=" + addr(serverExit2).String(), "EXIT1_IPV4=" + addr(serverExit1).String(),
 		"CAMOUFLAGE_IPV4=" + lab.StartCamouflage(t, l)[0].Addr().String(),
 	}}
 	inet.MustExec(t, "sh", "-ec", `mkdir -p /tmp/m0 && cd /tmp/m0
 		tpol-admin space keygen -out keys >/dev/null
-		thinkpol keygen -out keys server-nl server-de server-us device-a >/dev/null`)
+		thinkpol keygen -out keys server-exit2 server-exit1 server-exit3 device-a >/dev/null`)
 	envelope, version := space.build(t)
-	for _, name := range []string{serverNL, serverDE} {
+	for _, name := range []string{serverExit2, serverExit1} {
 		n := l.Node(name)
 		space.install(t, n, name, envelope)
 		configure(t, n, egressTo(netip.PrefixFrom(addr(name), 24).Masked()))
@@ -43,8 +43,8 @@ func TestAMemberPicksTheExitAndTheTransports(t *testing.T) {
 	space.install(t, dev, lab.DeviceA, envelope)
 	startUp(t, dev)
 	st := waitStatus(t, dev, mapApplied(version), reach(2, 2))
-	if offered := fmt.Sprint(st.Exits); offered != "[{nl} {de}]" || st.Exit != "nl" {
-		t.Errorf("exits %s, in use %q, want nl and de, on nl", offered, st.Exit)
+	if offered := fmt.Sprint(st.Exits); offered != "[{exit2} {exit1}]" || st.Exit != "exit2" {
+		t.Errorf("exits %s, in use %q, want exit2 and exit1, on exit2", offered, st.Exit)
 	}
 
 	inet.Start(t, "socat", "TCP-LISTEN:5001,reuseaddr,fork", "SYSTEM:echo $SOCAT_PEERADDR")
@@ -98,15 +98,15 @@ nft add rule inet choices cut ip saddr %[1]s %[2]s sport %[3]s drop`, addr(serve
 		router.MustExec(t, "nft", "delete", "table", "inet", "choices")
 	}
 
-	lab.Eventually(t, 60*time.Second, func() error { return seenAt(serverNL) })
-	dev.MustExec(t, "thinkpol", "exit", "de")
-	leavesAt(serverDE)
-	refused(64, "exit", "us")
-	leavesAt(serverDE)
+	lab.Eventually(t, 60*time.Second, func() error { return seenAt(serverExit2) })
+	dev.MustExec(t, "thinkpol", "exit", "exit1")
+	leavesAt(serverExit1)
+	refused(64, "exit", "exit3")
+	leavesAt(serverExit1)
 	dev.MustExec(t, "thinkpol", "exit", "-auto")
-	leavesAt(serverNL)
+	leavesAt(serverExit2)
 
-	// sent is what the router saw go to server-nl since the last call, but for
+	// sent is what the router saw go to server-exit2 since the last call, but for
 	// ICMP: the kernel's answer when the server's packets meet a closed port.
 	sent := func() (udpDials, tcp, all int) {
 		t.Helper()
@@ -122,7 +122,7 @@ table inet seen {
 		ip daddr %[1]s udp dport 4500 add @dials { udp sport }
 	}
 }
-EOF`, addr(serverNL)))
+EOF`, addr(serverExit2)))
 		_, dials, _ := strings.Cut(out, "elements = {")
 		dials, _, _ = strings.Cut(dials, "}")
 		var packets [2]int
@@ -132,11 +132,11 @@ EOF`, addr(serverNL)))
 		return len(regexp.MustCompile(`\d+`).FindAllString(dials, -1)), packets[1], packets[0]
 	}
 
-	waitStatus(t, dev, linkOver(serverNL, "reality"))
-	dev.MustExec(t, "thinkpol", "transport", serverNL, "udp")
-	waitStatusFor(t, dev, backBound, nil, linkOver(serverNL, "udp"))
-	leavesAt(serverNL)
-	cut(serverNL, "udp 4500", func() {
+	waitStatus(t, dev, linkOver(serverExit2, "reality"))
+	dev.MustExec(t, "thinkpol", "transport", serverExit2, "udp")
+	waitStatusFor(t, dev, backBound, nil, linkOver(serverExit2, "udp"))
+	leavesAt(serverExit2)
+	cut(serverExit2, "udp 4500", func() {
 		waitStatusFor(t, dev, deadBound, nil, reach(1, 2))
 		sent()
 		dials := 0
@@ -152,32 +152,32 @@ EOF`, addr(serverNL)))
 		})
 		waitStatus(t, dev, reach(1, 2))
 	})
-	waitStatusFor(t, dev, backBound, nil, linkOver(serverNL, "udp"))
+	waitStatusFor(t, dev, backBound, nil, linkOver(serverExit2, "udp"))
 
-	dev.MustExec(t, "thinkpol", "transport", serverNL, "off")
+	dev.MustExec(t, "thinkpol", "transport", serverExit2, "off")
 	waitStatus(t, dev, reach(1, 1), health("down", "exit_node_no_handshake"))
-	dev.MustExec(t, "thinkpol", "exit", "de")
-	leavesAt(serverDE)
+	dev.MustExec(t, "thinkpol", "exit", "exit1")
+	leavesAt(serverExit1)
 	// A start dials every server at once.
 	dev.MustExec(t, "thinkpol", "disconnect")
 	sent()
 	dev.MustExec(t, "thinkpol", "connect")
-	waitStatus(t, dev, linkOver(serverDE, "reality"), reach(1, 1))
-	leavesAt(serverDE)
+	waitStatus(t, dev, linkOver(serverExit1, "reality"), reach(1, 1))
+	leavesAt(serverExit1)
 	if _, _, all := sent(); all > 0 {
 		t.Errorf("%d packets to a server that is off", all)
 	}
 
-	refused(1, "transport", serverDE, "udp")
-	waitStatus(t, dev, linkOver(serverDE, "reality"))
-	cut(serverDE, "tcp 443", func() {
-		waitStatusFor(t, dev, deadBound, nil, linkOver(serverDE, "udp"))
-		leavesAt(serverDE)
+	refused(1, "transport", serverExit1, "udp")
+	waitStatus(t, dev, linkOver(serverExit1, "reality"))
+	cut(serverExit1, "tcp 443", func() {
+		waitStatusFor(t, dev, deadBound, nil, linkOver(serverExit1, "udp"))
+		leavesAt(serverExit1)
 	})
-	waitStatusFor(t, dev, backBound, nil, linkOver(serverDE, "reality"))
+	waitStatusFor(t, dev, backBound, nil, linkOver(serverExit1, "reality"))
 
-	dev.MustExec(t, "thinkpol", "transport", serverDE, "off")
+	dev.MustExec(t, "thinkpol", "transport", serverExit1, "off")
 	waitStatus(t, dev, tunnelStopped)
 	dev.MustExec(t, "thinkpol", "connect")
-	waitStatus(t, dev, linkOver(serverDE, "reality"), reach(1, 1))
+	waitStatus(t, dev, linkOver(serverExit1, "reality"), reach(1, 1))
 }

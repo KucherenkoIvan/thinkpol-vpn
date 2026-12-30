@@ -13,7 +13,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/lab"
 )
 
-// serverEgressSpec is the M0 map with server-1 an exit: its space's
+// serverEgressSpec is lab/maps/m0.yaml with server-1 an exit: its space's
 // egress makes its supervisor turn the root namespace's forwarding on.
 const serverEgressSpec = `space: {ipv4: 100.64.0.0/10} # the test knows the nodes' addresses
 nodes:
@@ -78,8 +78,7 @@ func TestServiceUninstallAfterAServerCrash(t *testing.T) {
 	envelope, _ := space.build(t)
 	space.install(t, server, "server-1", envelope)
 	space.install(t, dev, "device-a", envelope)
-	// The service runs `up -service`: config.json alone has it run closed off
-	// (TP-111).
+	// The service runs `up -service`: config.json alone has it run closed off.
 	t.Logf("install:\n%s", server.MustExec(t, "/opt/thinkpol/bin/thinkpol", "service", "install"))
 	startUp(t, dev)
 	s4, _ := space.overlay(1)

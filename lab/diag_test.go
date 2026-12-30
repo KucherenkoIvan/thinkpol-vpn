@@ -416,7 +416,7 @@ func TestDiagShowsWhatTheHostHolds(t *testing.T) {
 	startResolved(t, dev, router.IPv4(lab.NetServers))
 
 	srv := startUp(t, server)
-	// The crash posture (TP-048) would put the kill switch in place under
+	// The crash posture would put the kill switch in place under
 	// "domestic-direct", and its chain would refuse the guard's test
 	// ping before the guard's counts it: both are last at output.
 	up := startUp(t, dev, "-fail-closed-after-crash=false")
@@ -620,7 +620,7 @@ func TestDiagShowsWhatTheHostHolds(t *testing.T) {
 		}
 	})
 
-	// Next to last: it stops the agent (TP-133). A stopped agent keeps
+	// Next to last: it stops the agent. A stopped agent keeps
 	// its socket, which the kernel still connects, and nothing of it runs,
 	// as after a crash with the service manager held off: root's diag
 	// waits on it, says so, then reads the host itself and exits 69.
@@ -652,7 +652,7 @@ func TestDiagShowsWhatTheHostHolds(t *testing.T) {
 		}
 	})
 
-	// Last: it kills the agent (TP-133), stopped or not: a stopped
+	// Last: it kills the agent, stopped or not: a stopped
 	// process takes SIGKILL.
 	t.Run("after a SIGKILL root's diag reads what the agent left", func(t *testing.T) {
 		dev.MustExec(t, "pkill", "-KILL", "-f", "thinkpol up")

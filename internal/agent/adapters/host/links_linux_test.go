@@ -26,24 +26,24 @@ func TestALinkReachesAContainerOnTheSameComputer(t *testing.T) {
 			t.Fatalf("%v: %s", err, out)
 		}
 	}
-	for _, name := range []string{"tp399-host", "tp399-server"} {
+	for _, name := range []string{"links-host", "links-server"} {
 		t.Cleanup(func() { _ = exec.Command("ip", "netns", "del", name).Run() })
 	}
-	sh(`ip netns add tp399-host
-ip netns add tp399-server
-host="ip -n tp399-host" server="ip -n tp399-server"
+	sh(`ip netns add links-host
+ip netns add links-server
+host="ip -n links-host" server="ip -n links-server"
 $host link set lo up
 $host link add eth9 type dummy
 $host link set eth9 up
 $host addr add 192.0.2.10/24 dev eth9
 $host route add default via 192.0.2.1
-$host link add bridge9 type veth peer name eth0 netns tp399-server
+$host link add bridge9 type veth peer name eth0 netns links-server
 $host link set bridge9 up
 $host addr add 198.51.100.1/24 dev bridge9
 $server link set eth0 up
 $server addr add 198.51.100.2/24 dev eth0
 $server route add default via 198.51.100.1
-ip netns exec tp399-host nft -f - <<EOF
+ip netns exec links-host nft -f - <<EOF
 table ip published {
 	chain output {
 		type nat hook output priority -100
@@ -70,7 +70,7 @@ EOF`)
 		}()
 		<-done
 	}
-	in("tp399-server", func() {
+	in("links-server", func() {
 		l, err := net.Listen("tcp4", ":8444")
 		if err != nil {
 			t.Error(err)
@@ -103,7 +103,7 @@ EOF`)
 			}
 		}()
 	})
-	in("tp399-host", func() {
+	in("links-host", func() {
 		to := netip.MustParseAddrPort("192.0.2.10:8444")
 		for _, network := range []string{"tcp", "udp"} {
 			d := net.Dialer{Control: PhysicalControl, Timeout: 5 * time.Second}

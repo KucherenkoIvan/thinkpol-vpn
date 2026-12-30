@@ -614,7 +614,7 @@ func stillPending(run string) string {
 		"devicetest restore -forget %s closes it (FORGOTTEN, never CLEAN)", name, forget)
 }
 
-// reportRestore prints root-restore's answer (out) for the owner: the
+// reportRestore prints root-restore's answer (out) for the tester: the
 // result, then what it means. CLEAN, nothing pending, RESET-BY-REBOOT and
 // FORGOTTEN let the next run start, each said for what it is; any other
 // verdict keeps the run pending and blocks the next.

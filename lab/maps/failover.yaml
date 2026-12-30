@@ -2,18 +2,18 @@
 # Development tooling; the format is in `tpol-admin map spec`.
 
 nodes:
-  - name: server-ru1
+  - name: server-entry1
     lan: false
     tunnel: false
     endpoints:
-      - udp://${RU1_IPV4}:4500
+      - udp://${ENTRY1_IPV4}:4500
     ingress: true
     relay: true
-  - name: server-ru2
+  - name: server-entry2
     lan: false
     tunnel: false
     endpoints:
-      - udp://${RU2_IPV4}:4500
+      - udp://${ENTRY2_IPV4}:4500
     ingress: true
     relay: true
   - name: server-mid
@@ -22,20 +22,20 @@ nodes:
     endpoints:
       - udp://${MID_IPV4}:4500
     relay: true
-  - name: server-nl
+  - name: server-exit2
     lan: false
     tunnel: false
     endpoints:
-      - udp://${NL_IPV4}:4500
+      - udp://${EXIT2_IPV4}:4500
     egress: true
   - name: device-a
 
 paths:
-  - [device-a, [server-ru1, server-ru2], server-mid, server-nl]
+  - [device-a, [server-entry1, server-entry2], server-mid, server-exit2]
 
 rules:
-  - default -> chain:nl
+  - default -> chain:exit2
 
 chains:
-  - name: nl
-    exit_node: server-nl
+  - name: exit2
+    exit_node: server-exit2

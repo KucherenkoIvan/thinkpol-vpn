@@ -37,7 +37,7 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends openssh-server openssh-client systemd-timesyncd \
  && systemctl disable ssh.service \
  && rm -rf /var/lib/apt/lists/*
-# iperf3: the send queue's throughput cells (TP-302). Noninteractive: its
+# iperf3: the send queue's throughput cells. Noninteractive: its
 # package asks whether to run a daemon (no).
 RUN apt-get update \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends iperf3 \

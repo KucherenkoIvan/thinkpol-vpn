@@ -70,7 +70,7 @@ func ping(src, dst string) []byte { return packettest.Echo(addr(src), addr(dst),
 func TestRoutesEachDestinationToItsEgress(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		r, ch := newRouter(t)
-		overlay, exit := egress(t, r, "overlay"), egress(t, r, "chain-de")
+		overlay, exit := egress(t, r, "overlay"), egress(t, r, "chain-exit1")
 		err := r.SetTable(router.Table{
 			Overlay: []netip.Prefix{prefix("100.64.0.0/16"), prefix("fd00:1::/48")},
 			Peers: []router.Route{

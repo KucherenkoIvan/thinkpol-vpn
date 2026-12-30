@@ -11,20 +11,20 @@ import (
 	"time"
 )
 
-func TestAFolderPerRunNamedByDateAndTicket(t *testing.T) {
+func TestAFolderPerRunNamedByDateAndPlan(t *testing.T) {
 	base := filepath.Join(t.TempDir(), "thinkpol-evidence")
 	now := time.Date(2026, 10, 23, 9, 0, 0, 0, time.Local)
 	var term bytes.Buffer
 	var paths []string
 	for range 3 {
-		f, err := Create(base, "TP-096", now, &term)
+		f, err := Create(base, "selftest", now, &term)
 		if err != nil {
 			t.Fatal(err)
 		}
 		paths = append(paths, filepath.Base(f.Path))
 		_ = f.Close()
 	}
-	if strings.Join(paths, " ") != "2026-10-23-TP-096 2026-10-23-TP-096-2 2026-10-23-TP-096-3" {
+	if strings.Join(paths, " ") != "2026-10-23-selftest 2026-10-23-selftest-2 2026-10-23-selftest-3" {
 		t.Errorf("folders %v", paths)
 	}
 	if fi, err := os.Stat(filepath.Join(base, paths[0])); err != nil || fi.Mode().Perm() != 0o700 {
@@ -37,7 +37,7 @@ func TestNoEvidenceInAGitCheckout(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(repo, ".git"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Create(filepath.Join(repo, "a", "evidence"), "TP-096", time.Now(), &bytes.Buffer{}); err == nil {
+	if _, err := Create(filepath.Join(repo, "a", "evidence"), "selftest", time.Now(), &bytes.Buffer{}); err == nil {
 		t.Fatal("created inside a git checkout")
 	}
 	if _, err := os.Stat(filepath.Join(repo, "a")); !os.IsNotExist(err) {
@@ -47,7 +47,7 @@ func TestNoEvidenceInAGitCheckout(t *testing.T) {
 
 func TestOneTerminalWithTimestamps(t *testing.T) {
 	var term bytes.Buffer
-	f, err := Create(t.TempDir(), "TP-096", time.Now(), &term)
+	f, err := Create(t.TempDir(), "selftest", time.Now(), &term)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +83,7 @@ func TestOneTerminalWithTimestamps(t *testing.T) {
 // can't be claimed over a missing file.
 func TestAFailedWriteIsCountedAndSaid(t *testing.T) {
 	var term bytes.Buffer
-	f, err := Create(t.TempDir(), "TP-900", time.Now(), &term)
+	f, err := Create(t.TempDir(), "selftest", time.Now(), &term)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +97,7 @@ func TestAFailedWriteIsCountedAndSaid(t *testing.T) {
 	if f.Failed() != 3 || !strings.Contains(term.String(), "evidence: a.txt not written") {
 		t.Errorf("failed %d:\n%s", f.Failed(), term.String())
 	}
-	// The owner's answer goes to notes.md too: that write counts.
+	// The tester's answer goes to notes.md too: that write counts.
 	if err := os.Mkdir(filepath.Join(f.Path, "notes.md"), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -109,7 +109,7 @@ func TestAFailedWriteIsCountedAndSaid(t *testing.T) {
 // Choose records the choice a line made, never the line: the word, enter,
 // not the word, or the end of input.
 func TestChooseRecordsOnlyTheChoice(t *testing.T) {
-	f, err := Create(t.TempDir(), "TP-096", time.Now(), &bytes.Buffer{})
+	f, err := Create(t.TempDir(), "selftest", time.Now(), &bytes.Buffer{})
 	if err != nil {
 		t.Fatal(err)
 	}

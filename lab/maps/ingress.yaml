@@ -1,4 +1,4 @@
-# The lab's ingress map (TP-013): server-2 is reached by device-a through
+# The lab's ingress map: server-2 is reached by device-a through
 # server-1, and by device-b directly while SERVER_2_INGRESS is true and
 # DEVICE_B_DIALS is server-2. With server-2's ingress off the build refuses
 # that (no map gives a device the address of a server with ingress off), so

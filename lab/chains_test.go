@@ -17,10 +17,10 @@ import (
 )
 
 const (
-	serverRU  = "server-ru"
-	serverMid = "server-mid"
-	serverNL  = "server-nl"
-	serverDE  = "server-de"
+	serverEntry = "server-entry"
+	serverMid   = "server-mid"
+	serverExit2 = "server-exit2"
+	serverExit1 = "server-exit1"
 )
 
 func server(name string) lab.NodeSpec {
@@ -39,15 +39,15 @@ func via(relay string) statusCheck {
 }
 
 // TestChains runs lab/maps/chains.yaml: device-a's
-// traffic leaves at server-nl, behind two relays, and at server-de at the
-// same time, names included. Whatever happens, server-nl killed included, no
+// traffic leaves at server-exit2, behind two relays, and at server-exit1 at the
+// same time, names included. Whatever happens, server-exit2 killed included, no
 // packet of a chain leaves anywhere but at its exit.
 func TestChains(t *testing.T) {
 	t.Parallel()
-	l := lab.Start(t, lab.Upstream().With(server(serverRU), server(serverMid), server(serverNL), server(serverDE)).
-		Only(lab.Router, lab.DeviceA, serverRU, serverMid, serverNL, serverDE, lab.Internet, lab.Camouflage))
-	devA, inet, mid, nl := l.Node(lab.DeviceA), l.Node(lab.Internet), l.Node(serverMid), l.Node(serverNL)
-	servers := []*lab.Node{l.Node(serverRU), mid, nl, l.Node(serverDE)}
+	l := lab.Start(t, lab.Upstream().With(server(serverEntry), server(serverMid), server(serverExit2), server(serverExit1)).
+		Only(lab.Router, lab.DeviceA, serverEntry, serverMid, serverExit2, serverExit1, lab.Internet, lab.Camouflage))
+	devA, inet, mid, exit2 := l.Node(lab.DeviceA), l.Node(lab.Internet), l.Node(serverMid), l.Node(serverExit2)
+	servers := []*lab.Node{l.Node(serverEntry), mid, exit2, l.Node(serverExit1)}
 
 	// The internet's addresses aren't private, which an exit would refuse.
 	addr := netip.MustParseAddr
@@ -58,8 +58,8 @@ func TestChains(t *testing.T) {
 		exits    [2]netip.Addr
 		exitNode *lab.Node
 	}{
-		{"nl", addr("203.0.113.80"), addr("2001:db8:5::80"), [2]netip.Addr{addr("203.0.113.3"), addr("2001:db8:5::3")}, nl},
-		{"de", addr("203.0.113.90"), addr("2001:db8:5::90"), [2]netip.Addr{addr("203.0.113.4"), addr("2001:db8:5::4")}, l.Node(serverDE)},
+		{"exit2", addr("203.0.113.80"), addr("2001:db8:5::80"), [2]netip.Addr{addr("203.0.113.3"), addr("2001:db8:5::3")}, exit2},
+		{"exit1", addr("203.0.113.90"), addr("2001:db8:5::90"), [2]netip.Addr{addr("203.0.113.4"), addr("2001:db8:5::4")}, l.Node(serverExit1)},
 	}
 	unavailable := addr("203.0.113.100")
 	addAddrs := func(n *lab.Node, addrs ...netip.Addr) {
@@ -90,13 +90,13 @@ func TestChains(t *testing.T) {
 	waitLog(t, names, "listening on :5353/udp")
 
 	space := &m0Space{builder: inet, spec: "/src/lab/maps/chains.yaml", env: []string{
-		"RU_IPV4=" + servers[0].IPv4(lab.NetServers).String(), "MID_IPV4=" + mid.IPv4(lab.NetServers).String(),
-		"NL_IPV4=" + nl.IPv4(lab.NetServers).String(), "DE_IPV4=" + servers[3].IPv4(lab.NetServers).String(),
+		"ENTRY_IPV4=" + servers[0].IPv4(lab.NetServers).String(), "MID_IPV4=" + mid.IPv4(lab.NetServers).String(),
+		"EXIT2_IPV4=" + exit2.IPv4(lab.NetServers).String(), "EXIT1_IPV4=" + servers[3].IPv4(lab.NetServers).String(),
 		"CAMOUFLAGE_IPV4=" + lab.StartCamouflage(t, l)[0].Addr().String(),
 	}}
 	inet.MustExec(t, "sh", "-ec", `mkdir -p /tmp/m0 && cd /tmp/m0
 		tpol-admin space keygen -out keys >/dev/null
-		thinkpol keygen -out keys server-ru server-mid server-nl server-de server-us device-a >/dev/null`)
+		thinkpol keygen -out keys server-entry server-mid server-exit2 server-exit1 server-exit3 device-a >/dev/null`)
 	envelope, version := space.build(t)
 
 	// What udp's default link MTU counts on (1460 in IPv6 terms) and no more.
@@ -109,7 +109,7 @@ func TestChains(t *testing.T) {
 		up[n] = startUp(t, n)
 	}
 	space.install(t, devA, "device-a", envelope)
-	configure(t, devA, fmt.Sprintf(`{"defaults": {"routing_rules": ["cidr:%s/32 -> chain:us", "domain-suffix:us.test -> chain:us"]}}`, unavailable))
+	configure(t, devA, fmt.Sprintf(`{"defaults": {"routing_rules": ["cidr:%s/32 -> chain:exit3", "domain-suffix:exit3.test -> chain:exit3"]}}`, unavailable))
 	devA.WriteFile(t, "/etc/resolv.conf", osResolvConf(resolver))
 
 	device := devA.Capture(t, "")
@@ -140,12 +140,12 @@ func TestChains(t *testing.T) {
 	for _, s := range sites {
 		works(s.v4)
 		works(s.v6)
-		if s.chain == "de" { // which a rule by name decides
-			mustReachSite(t, devA, "www.de.test", foreignA, s.exits[0])
-			mustReachSite(t, devA, "www.de.test", foreignAAAA, s.exits[1])
+		if s.chain == "exit1" { // which a rule by name decides
+			mustReachSite(t, devA, "www.exit1.test", foreignA, s.exits[0])
+			mustReachSite(t, devA, "www.exit1.test", foreignAAAA, s.exits[1])
 		} else {
-			mustResolve(t, devA, "www.nl.test", false, foreignA)
-			mustResolve(t, devA, "www.nl.test", true, foreignAAAA)
+			mustResolve(t, devA, "www.exit2.test", false, foreignA)
+			mustResolve(t, devA, "www.exit2.test", true, foreignAAAA)
 		}
 		// Full-size packets both ways: the device's first link carries larger
 		// ones than the links behind it.
@@ -163,28 +163,28 @@ func TestChains(t *testing.T) {
 	if ok, out := fetch(unavailable, "/", blocked); ok {
 		t.Errorf("a rule naming a chain the device doesn't have let its traffic through: %q", out)
 	}
-	wantNoAnswer(t, devA, "www.us.test", "a name of a chain the device doesn't have")
+	wantNoAnswer(t, devA, "www.exit3.test", "a name of a chain the device doesn't have")
 	if st, err := readStatus(devA, execTimeout); err != nil || !st.hasProblem("rule_chain_unavailable") {
 		t.Errorf("status doesn't say a rule names a chain the device doesn't have: %v, %v", st.Health, err)
 	}
 
-	nl.MustExec(t, "pkill", "-KILL", "-f", "thinkpol")
-	<-up[nl].Done()
+	exit2.MustExec(t, "pkill", "-KILL", "-f", "thinkpol")
+	<-up[exit2].Done()
 	for _, a := range []netip.Addr{sites[0].v4, sites[0].v6} {
 		if ok, out := fetch(a, "/", blocked); ok {
 			t.Errorf("%s answered with its exit dead: %q", a, out)
 		}
 	}
-	wantNoAnswer(t, devA, "down.nl.test", "a name of a chain whose exit is dead")
+	wantNoAnswer(t, devA, "down.exit2.test", "a name of a chain whose exit is dead")
 	works(sites[1].v4)
 	works(sites[1].v6)
-	mustReachSite(t, devA, "up.de.test", foreignA, sites[1].exits[0])
+	mustReachSite(t, devA, "up.exit1.test", foreignA, sites[1].exits[0])
 	waitStatusFor(t, devA, exitNoHandshakeBound(), nil, problem("exit_node_no_handshake"), via(""))
 
-	up[nl] = startUp(t, nl)
+	up[exit2] = startUp(t, exit2)
 	works(sites[0].v4)
 	works(sites[0].v6)
-	mustResolve(t, devA, "again.nl.test", false, foreignA)
+	mustResolve(t, devA, "again.exit2.test", false, foreignA)
 
 	for _, c := range []*lab.Capture{device, relay, internet} {
 		if err := c.Complete(); err != nil {
@@ -211,7 +211,7 @@ func TestChains(t *testing.T) {
 			t.Errorf("the middle relay saw plaintext: %v → %v:%d", p.Src, p.Dst, p.DstPort)
 		}
 	}
-	if relayed[servers[0].IPv4(lab.NetServers)] < 100 || relayed[nl.IPv4(lab.NetServers)] < 100 {
+	if relayed[servers[0].IPv4(lab.NetServers)] < 100 || relayed[exit2.IPv4(lab.NetServers)] < 100 {
 		t.Errorf("the middle relay carried %v packets: the capture proves nothing", relayed)
 	}
 
@@ -274,24 +274,24 @@ const transferSize = 4_000_000
 // startTwoEntries starts everything but the device.
 func startTwoEntries(t *testing.T, spec string) *twoEntries {
 	t.Helper()
-	const ru1, ru2 = "server-ru1", "server-ru2"
-	l := lab.Start(t, lab.Upstream().With(server(ru1), server(ru2), server(serverMid), server(serverNL)).
-		Only(lab.Router, lab.DeviceA, ru1, ru2, serverMid, serverNL, lab.Internet, lab.Camouflage))
+	const entry1, entry2 = "server-entry1", "server-entry2"
+	l := lab.Start(t, lab.Upstream().With(server(entry1), server(entry2), server(serverMid), server(serverExit2)).
+		Only(lab.Router, lab.DeviceA, entry1, entry2, serverMid, serverExit2, lab.Internet, lab.Camouflage))
 	dev, inet, mid := l.Node(lab.DeviceA), l.Node(lab.Internet), l.Node(serverMid)
-	servers := []*lab.Node{l.Node(ru1), l.Node(ru2), mid, l.Node(serverNL)}
+	servers := []*lab.Node{l.Node(entry1), l.Node(entry2), mid, l.Node(serverExit2)}
 	ip := func(n *lab.Node) string { return n.IPv4(lab.NetServers).String() }
 
 	inet.MustExec(t, "sh", "-ec", fmt.Sprintf("head -c %d /dev/urandom > /var/www/html/big && echo hi > /var/www/html/index.html && nginx", transferSize))
 	inet.Start(t, "socat", "-u", "TCP-LISTEN:5001,reuseaddr", "CREATE:/tmp/got")
 	space := &m0Space{builder: inet, spec: "/src/lab/maps/" + spec, env: []string{
-		"RU1_IPV4=" + ip(servers[0]), "RU2_IPV4=" + ip(servers[1]), "MID_IPV4=" + ip(mid), "NL_IPV4=" + ip(servers[3]),
+		"ENTRY1_IPV4=" + ip(servers[0]), "ENTRY2_IPV4=" + ip(servers[1]), "MID_IPV4=" + ip(mid), "EXIT2_IPV4=" + ip(servers[3]),
 		"CAMOUFLAGE_IPV4=" + lab.StartCamouflage(t, l)[0].Addr().String(),
 	}}
 	inet.MustExec(t, "sh", "-ec", `mkdir -p /tmp/m0 && cd /tmp/m0
 		tpol-admin space keygen -out keys >/dev/null
-		thinkpol keygen -out keys server-ru1 server-ru2 server-mid server-nl device-a >/dev/null`)
+		thinkpol keygen -out keys server-entry1 server-entry2 server-mid server-exit2 device-a >/dev/null`)
 	c := &twoEntries{dev: dev, inet: inet, mid: mid, router: l.Node(lab.Router), servers: servers, up: map[*lab.Node]*lab.Process{}, site: "http://" + ip(inet)}
-	for _, n := range []string{ru1, ru2} {
+	for _, n := range []string{entry1, entry2} {
 		id := regexp.MustCompile(`node-id: "tpnid:([0-9a-f]+)"`).FindSubmatch(space.file(t, "keys/"+n+".pub"))
 		if id == nil {
 			t.Fatalf("no node id for %s", n)
@@ -499,13 +499,13 @@ func TestADeviceStartsOnTheFastestEntry(t *testing.T) {
 	}
 
 	// 100 ms more from the first entry to the relay, and to nothing else.
-	ru1 := c.servers[0]
-	ru1.MustExec(t, "sh", "-ec", fmt.Sprintf(`tc qdisc del dev %[1]s root
+	entry1 := c.servers[0]
+	entry1.MustExec(t, "sh", "-ec", fmt.Sprintf(`tc qdisc del dev %[1]s root
 		tc qdisc add dev %[1]s root handle 1: prio priomap 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
 		tc qdisc add dev %[1]s parent 1:1 netem delay 20ms
 		tc qdisc add dev %[1]s parent 1:2 netem delay 120ms
 		tc filter add dev %[1]s parent 1: protocol ip prio 1 u32 match ip dst %[2]s/32 flowid 1:2`,
-		ru1.Interface(lab.NetServers), c.mid.IPv4(lab.NetServers)))
+		entry1.Interface(lab.NetServers), c.mid.IPv4(lab.NetServers)))
 	c.startDevice(t)
 	c.movesTo(t, 1, 10*time.Second)
 

@@ -63,7 +63,7 @@ func fakeHelper(in io.Reader, out io.Writer) {
 	}
 }
 
-// typing is the owner's terminal: one line a read, each after its hook,
+// typing is the tester's terminal: one line a read, each after its hook,
 // then the end of input.
 type typing struct {
 	lines  []string
@@ -89,7 +89,7 @@ type stepsRun struct {
 }
 
 // newStepsRun is a runner for p's steps alone, its evidence in a
-// temporary folder; input reads what the owner types.
+// temporary folder; input reads what the tester types.
 func newStepsRun(t *testing.T, p plan.Plan, input func(*runner) io.Reader) stepsRun {
 	t.Helper()
 	if err := p.Validate(); err != nil {
@@ -264,7 +264,7 @@ func TestAChangePassedOverLeavesANoteInItsStep(t *testing.T) {
 }
 
 // fakeRun runs p whole, the test binary's fakeHelper as its helper
-// (nothing runs as root, nothing reaches the host), the owner typing
+// (nothing runs as root, nothing reaches the host), the tester typing
 // typed; it returns the evidence folder, run.json and the terminal.
 func fakeRun(t *testing.T, p plan.Plan, typed string) (string, runRecord, string) {
 	t.Helper()
@@ -301,7 +301,7 @@ func fakeRun(t *testing.T, p plan.Plan, typed string) (string, runRecord, string
 // A step whose change was refused is never counted as changed or as
 // recorded: the last line and run.json count the steps that made their
 // change, the read-only ones and the refused or failed ones apart from
-// the restore's verdict, whatever the owner answered to go on.
+// the restore's verdict, whatever the tester answered to go on.
 func TestTheLastLineCountsOnlyTheChangesMade(t *testing.T) {
 	read := plan.Read("pfctl", "-s", "Interfaces", "-v")
 	skip := func(name, iface string) plan.Step {
@@ -347,7 +347,7 @@ func TestTheLastLineCountsOnlyTheChangesMade(t *testing.T) {
 }
 
 // A yes or continue prompt records which choice it took, never what was
-// typed: at the first prompt the owner may type the sudo password early.
+// typed: at the first prompt the tester may type the sudo password early.
 // An ask's note is kept as typed.
 func TestAPromptForAWordRecordsOnlyTheChoice(t *testing.T) {
 	const typed = "s3cret-typed-early"

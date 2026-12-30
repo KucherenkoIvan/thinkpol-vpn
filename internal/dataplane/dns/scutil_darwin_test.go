@@ -152,7 +152,7 @@ func TestScutilSetScript(t *testing.T) {
 	}
 }
 
-// scutilShowsEmptyStrings is what scutil printed on a Mac (2026-10-19)
+// scutilShowsEmptyStrings is what scutil prints on a Mac
 // for `d.init`, `d.add DomainName ""`, `d.add SearchDomains * ""`,
 // `d.show`: its scratch dictionary only, no store touched. Note the space
 // after each colon.

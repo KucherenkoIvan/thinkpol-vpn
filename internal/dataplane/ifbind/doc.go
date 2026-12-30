@@ -24,8 +24,8 @@
 // on-link subnet, routes via its gateway (route-table enforcement's
 // endpoint and direct routes) and routes scoped to it (RTF_IFSCOPE). The
 // primary interface has no scoped default route of its own, so for
-// anything else the kernel answers EHOSTUNREACH (seen on a device:
-// `ping -b en0` to a tunneled address). That is why route-table
+// anything else, such as `ping -b en0` to a tunneled address, the kernel
+// answers EHOSTUNREACH. That is why route-table
 // enforcement gives each direct DNS upstream a host route scoped to
 // the physical interface.
 package ifbind

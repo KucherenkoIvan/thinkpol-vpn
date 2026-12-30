@@ -294,7 +294,7 @@ func TestListenerFollowsARebindingDialer(t *testing.T) {
 // A listener restarted while a tap's capture is still fresh, as a node in
 // a node that isn't closed off restarts, refuses what was sealed before it started: the
 // capture opens no link and reaches only the camouflage, and the dialer,
-// sending on with the same sender, gets through at once (TP-069).
+// sending on with the same sender, gets through at once.
 func TestRestartThenReplayWithinTheWindow(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := newFixture(t)

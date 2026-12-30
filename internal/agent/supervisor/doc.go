@@ -89,9 +89,9 @@
 // sets it as its own RLIMIT_NPROC whether or not the cgroup exists; memory
 // has no rlimit fallback.
 //
-// Not yet: production builds set no MemoryMax or PidsMax (the node agent
+// Production builds set no MemoryMax or PidsMax (the node agent
 // builds Options without them), so a worker's cgroup has no limits and no
-// rlimit is set; see TP-067.
+// rlimit is set.
 //
 // # The root namespace keeps the spaces apart
 //

@@ -123,7 +123,7 @@ func (f *Folder) Logf(format string, a ...any) {
 }
 
 // Ask prints question after the time and reads a line of answer, the
-// owner's note: both go into the transcript and notes.md. A prompt for a
+// tester's note: both go into the transcript and notes.md. A prompt for a
 // fixed word is Choose's.
 func (f *Folder) Ask(in *bufio.Reader, question string) (string, error) {
 	answer, err := f.read(in, question)
@@ -138,7 +138,7 @@ func (f *Folder) Ask(in *bufio.Reader, question string) (string, error) {
 // is what was typed, "enter" for an empty line, "not <word>" for anything
 // else, and "end of input" when the input ended with nothing typed (with
 // the error). Only that goes into the transcript and notes.md, never what
-// was typed: at a prompt for a word, the owner may type a password early.
+// was typed: at a prompt for a word, the tester may type a password early.
 func (f *Folder) Choose(in *bufio.Reader, question, word string) (string, error) {
 	answer, err := f.read(in, question)
 	choice := "not " + word

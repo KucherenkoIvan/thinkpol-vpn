@@ -10,13 +10,13 @@ import (
 )
 
 // The fixtures in testdata/scutil are `scutil --dns` listings; no test
-// runs scutil. Those named recorded-* are a Mac's (the 2026-10-24 device
-// run), byte for byte but for the addresses and names, replaced by
+// runs scutil. Those named recorded-* were printed by a real Mac,
+// byte for byte but for the addresses and names, replaced by
 // documentation ones (the router's resolver 192.0.2.1, the
 // node's resolver 198.51.100.2 and 2001:db8:1::2, the overlay's domain
 // example.net): before connecting, connected, and connected by the
-// service right after a boot. The rest are built for what no device has
-// printed: another VPN's supplemental resolver, no resolver at all, a
+// service right after a boot. The rest are built by hand:
+// another VPN's supplemental resolver, no resolver at all, a
 // line the parser can't place.
 func scutilFixture(t *testing.T, name string) []byte {
 	t.Helper()

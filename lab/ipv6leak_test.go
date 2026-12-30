@@ -11,7 +11,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/lab"
 )
 
-// TestNoIPv6LeavesAroundTheTunnel is TP-021's capture: while device-a is
+// TestNoIPv6LeavesAroundTheTunnel captures at the router: while device-a is
 // connected ("domestic-direct", lab/maps/routetable.yaml), no IPv6
 // packet leaves its physical interface but to what the rules send direct
 // (the domestic site, the lab's own unique-local networks, the link
@@ -19,8 +19,8 @@ import (
 // interface (`ping -I`, `curl --interface`), which routing can't keep in
 // the tunnel; not with the overlay too small for IPv6; not after a crash,
 // until the next start removes the guard. The exit has no IPv6 uplink
-// (its lab address is unique local), so tunneled IPv6 is refused there
-// (TP-014): either way, it never goes around.
+// (its lab address is unique local), so tunneled IPv6 is refused there:
+// either way, it never goes around.
 func TestNoIPv6LeavesAroundTheTunnel(t *testing.T) {
 	t.Parallel()
 	l := lab.Start(t, abroadTopology)

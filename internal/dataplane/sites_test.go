@@ -43,7 +43,7 @@ func TestTheRouteTableHearsWhereSitesGo(t *testing.T) {
 		net := memory.NewNetwork(memory.Datagram)
 		a, s, b := m0()
 		at, blocked := netip.MustParseAddr("198.51.100.7"), netip.MustParseAddr("192.0.2.7")
-		named := []string{"cidr:192.0.2.0/24 -> block", "domain-suffix:a.example -> direct", "default -> chain:nl"}
+		named := []string{"cidr:192.0.2.0/24 -> block", "domain-suffix:a.example -> direct", "default -> chain:exit2"}
 		withChain(t, a, s, named...)
 		rt, other := &fakeRouteTable{}, &fakeRouteTable{}
 		a.routes, b.routes, a.sites = rt, other, true
@@ -69,7 +69,7 @@ func TestTheRouteTableHearsWhereSitesGo(t *testing.T) {
 			t.Error("the site's address goes direct whatever its name")
 		}
 
-		withChain(t, a, s, "domain-suffix:b.example -> direct", "default -> chain:nl")
+		withChain(t, a, s, "domain-suffix:b.example -> direct", "default -> chain:exit2")
 		if err := a.engine.Apply(context.Background(), a.section); err != nil {
 			t.Fatal(err)
 		}
@@ -81,7 +81,7 @@ func TestTheRouteTableHearsWhereSitesGo(t *testing.T) {
 			t.Errorf("before the router changes, a.example goes %v", got)
 		}
 
-		withChain(t, a, s, "default -> chain:nl")
+		withChain(t, a, s, "default -> chain:exit2")
 		if err := a.engine.Apply(context.Background(), a.section); err != nil {
 			t.Fatal(err)
 		}
@@ -100,7 +100,7 @@ func TestASiteGoesItsOwnWay(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		net := memory.NewNetwork(memory.Datagram)
 		a, s, _ := m0()
-		withChain(t, a, s, "domain-suffix:a.example -> chain:nl", "default -> direct")
+		withChain(t, a, s, "domain-suffix:a.example -> chain:exit2", "default -> direct")
 		var way atomic.Pointer[string]
 		a.sites, a.way = true, func() (string, bool) {
 			if w := way.Load(); w != nil {
@@ -111,7 +111,7 @@ func TestASiteGoesItsOwnWay(t *testing.T) {
 		s.start(t, net)
 		a.start(t, net)
 		at := netip.MustParseAddr("198.51.100.7")
-		for want, w := range map[string]*string{sentDirect: nil, exitOf(s): new("nl"), sentBlocked: new("de")} {
+		for want, w := range map[string]*string{sentDirect: nil, exitOf(s): new("exit2"), sentBlocked: new("exit1")} {
 			way.Store(w)
 			if got := routeOf(t, a, at); got != want {
 				t.Errorf("%s, want %s", got, want)

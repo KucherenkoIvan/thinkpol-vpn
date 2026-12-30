@@ -206,7 +206,7 @@ func (nd *labNode) ping(t *testing.T, dst netip.Addr) {
 	}
 }
 
-// startM0InNamespaces runs M0's three nodes in namespaces named after
+// startM0InNamespaces runs m0's three nodes in namespaces named after
 // prefix, each on a real TUN, linked by udp over the lab node's loopbacks.
 func startM0InNamespaces(t *testing.T, prefix string) (*labNode, *labNode, *labNode) {
 	t.Helper()
@@ -253,12 +253,12 @@ func startM0InNamespaces(t *testing.T, prefix string) (*labNode, *labNode, *labN
 
 // Two nodes in separate namespaces ping each other over overlay IPv4 and
 // IPv6, directly and through a third as relay, with the kernel's own ping:
-// TUN, router, WireGuard, path layer and udp, as in M0's acceptance.
+// TUN, router, WireGuard, path layer and udp.
 func TestNamespacesPingOverTheOverlay(t *testing.T) {
 	if os.Getenv("THINKPOL_LAB") == "" {
 		t.Skip("needs the lab")
 	}
-	la, ls, lb := startM0InNamespaces(t, "tp008")
+	la, ls, lb := startM0InNamespaces(t, "relay")
 	a, s, b := la.node, ls.node, lb.node
 	nodes := map[*node]*labNode{a: la, s: ls, b: lb}
 
@@ -338,7 +338,7 @@ func TestTheOverlayComesBackAfterALinkBounce(t *testing.T) {
 	if os.Getenv("THINKPOL_LAB") == "" {
 		t.Skip("needs the lab")
 	}
-	a, s, b := startM0InNamespaces(t, "tp059")
+	a, s, b := startM0InNamespaces(t, "bounce")
 	a.ping(t, s.v4)
 	a.ping(t, b.v6)
 	addrs := func() string {

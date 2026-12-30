@@ -14,17 +14,16 @@ import (
 )
 
 // The fixtures in testdata/pfctl are pfctl's listings as the guard reads
-// them; no test here runs pfctl. Those named recorded-* are a Mac's
-// (the 2026-10-24 device run; recorded-interfaces-v-lo0-skip.txt is the
-// 2026-11-30 one on macOS 26, the stdout of `pfctl -s Interfaces -v`
-// after `set skip on lo0`, unedited), byte for byte but for what would
-// identify it: References' tokens are other values
+// them; no test here runs pfctl. Those named recorded-* were printed by a
+// real Mac (recorded-interfaces-v-lo0-skip.txt by macOS 26, the stdout of
+// `pfctl -s Interfaces -v` after `set skip on lo0`, unedited), byte for
+// byte but for what would identify it: References' tokens are other values
 // of the same width, and the exempt table keeps its layout with
 // documentation prefixes in place of the real ones. The missing anchor's
 // and the missing table's answers were read with stdout and stderr
 // together, ALTQ chatter filtered out; every other listing is stdout
 // alone (the ALTQ chatter came on stderr).
-// The rest are built for what no device has printed: a rule per kind the
+// The rest are built by hand: a rule per kind the
 // guard can load (an upstream's included), skipped interfaces, a bypassed
 // main ruleset, References in other layouts, listings cut or out of
 // order. Their rules are the guard's own as the fake pf lists them
@@ -619,7 +618,7 @@ func TestInspectKillSwitchWithoutPfctlSaysSo(t *testing.T) {
 
 // A SIGKILLed agent leaves the guard's and the kill switch's anchors
 // loaded and their pf references recorded, never closed: what root's
-// diag reads without the agent (TP-133), through the same entries
+// diag reads without the agent, through the same entries
 // (InspectIPv6Guard's and InspectKillSwitch's, their pfctl a fake here),
 // in a process that never ran either. Both anchors show with their rules
 // and both references as recorded and still held, and the read changes

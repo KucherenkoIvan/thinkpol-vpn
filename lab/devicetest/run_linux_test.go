@@ -55,13 +55,13 @@ func runAsRoot(t *testing.T, p plan.Plan, phys string) labRun {
 	return runAsRootTyping(t, p, phys, "yes\n")
 }
 
-// runAsRootTyping runs p with typed as the owner's terminal input.
+// runAsRootTyping runs p with typed as the tester's terminal input.
 func runAsRootTyping(t *testing.T, p plan.Plan, phys, typed string) labRun {
 	t.Helper()
 	return runAsRootWith(t, p, phys, func(*runner) io.Reader { return strings.NewReader(typed) })
 }
 
-// runAsRootWith runs p with input's reader as the owner's terminal input.
+// runAsRootWith runs p with input's reader as the tester's terminal input.
 func runAsRootWith(t *testing.T, p plan.Plan, phys string, input func(*runner) io.Reader) labRun {
 	t.Helper()
 	self, err := os.Executable()
@@ -153,10 +153,10 @@ func TestAWholeRunRecordsItsEvidenceAndRestoresClean(t *testing.T) {
 	}
 }
 
-// An ask prints its prompt after the time, waits for the owner's line and
+// An ask prints its prompt after the time, waits for the tester's line and
 // keeps it: in the step's folder with when it was asked and answered, in
 // notes.md and in the transcript.
-func TestAnAskWaitsForTheOwnerAndKeepsTheNote(t *testing.T) {
+func TestAnAskWaitsForTheTesterAndKeepsTheNote(t *testing.T) {
 	iface := labInterface(t)
 	p := plan.Plan{Ticket: "TP-902", Title: "an ask", Budget: 2 * time.Minute,
 		Steps: []plan.Step{{Name: "by-hand", Ops: []plan.Op{

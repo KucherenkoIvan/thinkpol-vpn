@@ -456,8 +456,7 @@ func harness(t *testing.T, tr *Transport, s transport.Shaping) transporttest.Har
 var systemRootsLogged atomic.Bool
 
 // logSystemRootsRead logs, once per process, how long Listen's first read
-// of the system roots took: the read TP-253 moved out of Listen's bounds,
-// which is ruled out as the cause if Delivery's "didn't complete" recurs.
+// of the system roots took: a slow one delays the first Listen, outside its bounds.
 func logSystemRootsRead(t *testing.T) {
 	select {
 	case <-systemRoots.done:

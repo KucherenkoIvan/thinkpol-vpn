@@ -132,8 +132,8 @@
 // admission, so its connection closes instead of becoming a link.
 //
 // An authenticated connection's TLS handshake is REALITY's server
-// (github.com/xtls/reality, an unmodified MPL-2.0 module dependency, see
-// TP-087's Notes), given the ClientHello again and the target connection
+// (github.com/xtls/reality, an unmodified MPL-2.0 module dependency),
+// given the ClientHello again and the target connection
 // dialled at accept, which has all of the hello but its last byte
 // (REALITY forwards the hello again; all of it but that byte is dropped):
 // it imitates the target's ServerHello
@@ -276,8 +276,8 @@
 // third of the rate times the path's own round trip one way, a half both
 // ways, or up to a third under it, and adds that much to a packet's
 // wait; below about 0.5 Mbit/s at a 100 ms round trip the 16 KiB floor holds more. A
-// fixed size either held too much at 2 Mbit/s or cost goodput at
-// 100 Mbit/s and 100 ms (TP-305's numbers). A socket that refuses the
+// fixed size either holds too much at 2 Mbit/s or costs goodput at
+// 100 Mbit/s and 100 ms. A socket that refuses the
 // option keeps the kernel's own bound under auto: the link is made, and
 // its first view reports the refusal, which the path layer counts and
 // logs; a fixed bound refused fails the dial, or closes the accepted
@@ -331,8 +331,8 @@
 // never splits one, so its size is one a packet per record would sum to.
 // When nothing waits, or the path layer ends a record early (before a lone
 // handshake message or liveness frame), what is held
-// goes at once as a last, partial record. A frame alone is one record, as
-// before TP-304. Each record is one write on the TCP connection, which
+// goes at once as a last, partial record. A frame alone is one record.
+// Each record is one write on the TCP connection, which
 // Go's TLS does for every record anyway. The far end reads a frame only
 // once its whole record arrived: up to (record - frame) / rate later than
 // alone: at most 5 ms below about 26 Mbit/s, where the cap binds, and
@@ -369,10 +369,9 @@
 // the worst case.
 //
 // A shaping that asks for no padding pads every record to at least
-// MinRecord (512) bytes, a product default the lab set (TP-201): unpadded,
-// a rekey's two records show in the sizes of WireGuard's handshake messages,
-// and a censor that watched for them caught reality within two rekey
-// periods. The cost is up to 488 bytes on each small record (a TCP ACK
+// MinRecord (512) bytes: unpadded,
+// a rekey's two records show in the sizes of WireGuard's handshake messages.
+// The cost is up to 488 bytes on each small record (a TCP ACK
 // through the tunnel, a ping), once per record however many small frames
 // it carries; a full record is unchanged. A map that pads to buckets or at
 // random gets what it asks for instead; it can't ask for no padding at

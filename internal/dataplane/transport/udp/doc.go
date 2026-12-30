@@ -2,7 +2,7 @@
 // with keys derived from the link secret. WireGuard's headers never appear on
 // the wire (C1), but timing shows through untouched, packet sizes do unless
 // the link pads, and a link's datagrams all start with the same connection
-// id for an hour: this is the transport the censor lab is supposed to catch.
+// id for an hour: unlike reality, it isn't disguised.
 //
 // # Wire format
 //

@@ -141,7 +141,7 @@
 //     ([Padding]), a batching window, timing jitter, and idle cover
 //     traffic. Sizes are what a capture sees.
 //   - Coalescing, which is not shaping (docs/design/transports.md
-//     "Writing what is already queued", TP-304): each transport's own
+//     "Writing what is already queued"): each transport's own
 //     choice. The path layer batches only to a link whose transport
 //     implements the optional BatchWriter and has batching on in its own
 //     options (reality: coalesce, on by default); every other
@@ -159,7 +159,7 @@
 //     packets in one call (udp). The path layer's control-lane rules (handshakes
 //     and liveness frames alone until the run wrote a unit of the cap; the
 //     cut budget) speak of the transport's unit on the wire: a TLS record
-//     for reality, whatever unit a future transport packs. The transport
+//     for reality, whatever unit another transport packs. The transport
 //     picks its own unit and cap; the path layer passes frames, more and
 //     the end mark, learns only whether a write reached the cap, and is
 //     given no size.
@@ -224,9 +224,9 @@
 //
 // # Stream transports
 //
-// `reality` (package reality, TP-087) is the first stream transport, and
-// sits behind a server node's shared listener (TP-201). `tls` (TP-028)
-// comes after the MVP. What follows is the design the port's stream side
+// `reality` (package reality) is the one stream transport, and
+// sits behind a server node's shared listener. `tls` isn't
+// built. What follows is the design the port's stream side
 // ([StreamRoutable], [StreamRouter], [HandoffListener]) is shaped for.
 //
 // `tls` is TLS 1.3 with a browser fingerprint (uTLS), for node-to-node
@@ -235,7 +235,7 @@
 // proxied whole to the real site and see its certificate. The node's own
 // certificate comes from a pluggable certificate source: self-signed and
 // pinned by the client first; ACME with a real domain is optional, since
-// probes never see it (TP-052).
+// probes never see it.
 //
 // `reality` is REALITY's handshake, the disguised transport for client to
 // entry: a uTLS browser ClientHello whose session id seals the client's
@@ -244,7 +244,7 @@
 // the target and see its certificate, and there is no certificate of our
 // own. The credential is the device's short id, a shared secret; the
 // listener holds an X25519 private key. Stock VLESS clients and servers
-// are not supported (TP-064's findings).
+// are not supported.
 //
 // Both authenticate in the ClientHello, in the legacy session id via
 // uTLS. For `tls` the token is an HMAC of the credential and a coarse
@@ -274,15 +274,13 @@
 // client's clock may be off before it is locked out): a wider window means
 // fewer outages and a longer replay opportunity, a narrower one the
 // opposite. It starts at the five minutes nodes' clocks must already agree
-// within, and the lab tunes it. The `tls` replay cache holds a token only
+// within. The `tls` replay cache holds a token only
 // for the token window, and has a bound of its own that sends a
 // connection to the camouflage when reached.
 //
 // The camouflage target is chosen per node, not defaulted fleet-wide: one
 // default shared by every node is a fingerprint of the fleet, and the
 // target should be plausible for the node's address and network.
-// Provisioning (TP-038) picks it, and its documentation says the choice
-// is security-relevant.
 //
 // Server-side tells. uTLS covers the client and the camouflage site's
 // certificate covers what a probe sees, but not the server's own hello: a
@@ -301,8 +299,7 @@
 // server, which passes a hello on as it reads it, ours writes a hello to
 // the target in at least two writes, Nagle off: all but its last byte, as
 // each read returns it, then that byte once the listener decided. What it removes is a certificate of our own to
-// manage. The lab's prober measures both tells (TP-026, TP-032), for
-// `reality` too, and the matrix shows them.
+// manage.
 //
 //archcheck:ignore logic-reaches-host the socket options that several transports set are kept once, beside their port; what is under it are the transports themselves
 package transport

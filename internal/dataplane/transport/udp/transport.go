@@ -26,7 +26,7 @@ const MinSecretSize = linksettings.MinSecretSize
 // PPPoE and mobile networks commonly take.
 const DefaultLinkMTU = 1460
 
-// DefaultTiming's (docs/design/path-liveness.md, owner's decision 2).
+// DefaultTiming's (docs/design/path-liveness.md).
 const (
 	DefaultWakeupLimit  = 0
 	DefaultIdleCheckMin = 5 * time.Second

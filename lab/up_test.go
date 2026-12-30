@@ -174,7 +174,7 @@ func workerApplied(version string) string {
 	return `worker space=\S+ .*msg="map applied" .*version=` + version + ` `
 }
 
-// TestUpRunsTheM0Space brings the M0 space up with `thinkpol up` on every
+// TestUpRunsTheM0Space brings the space of lab/maps/m0.yaml up with `thinkpol up` on every
 // node (server-1 as a supervisor with a sandboxed worker, the devices in
 // mode tunnel), pings across it, moves it to a new map by file change and
 // by SIGHUP, and stops it, leaving nothing behind.

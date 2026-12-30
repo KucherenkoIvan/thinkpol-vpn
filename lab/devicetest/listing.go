@@ -29,7 +29,7 @@ func cmdPlans(args []string) error {
 	return nil
 }
 
-// listing is everything a run of p may do, in order: the owner reads it
+// listing is everything a run of p may do, in order: the tester reads it
 // before typing yes, and it is the run's plan.txt.
 func listing(p plan.Plan, phys string) string {
 	var b strings.Builder

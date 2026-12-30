@@ -1,5 +1,5 @@
-# The lab's map of what a member may pick (TP-372): device-a's internet traffic
-# leaves at server-nl, or at server-de if its member says so. server-us never
+# The lab's map of what a member may pick: device-a's internet traffic
+# leaves at server-exit2, or at server-exit1 if its member says so. server-exit3 never
 # runs: only a rule uses its chain, so no one may pick it.
 # Development tooling; the format is in `tpol-admin map spec`.
 
@@ -7,54 +7,54 @@ space:
   name: lab
 
 nodes:
-  - name: server-nl
+  - name: server-exit2
     lan: false
     tunnel: false
     endpoints:
-      - reality://${NL_IPV4}:443
-      - udp://${NL_IPV4}:4500
+      - reality://${EXIT2_IPV4}:443
+      - udp://${EXIT2_IPV4}:4500
     reality:
       target: ${CAMOUFLAGE_IPV4}:443
       server_names: [camouflage.example.net]
     ingress: true
     relay: true
     egress: true
-  - name: server-de
+  - name: server-exit1
     lan: false
     tunnel: false
     endpoints:
-      - reality://${DE_IPV4}:443
-      - udp://${DE_IPV4}:4500
+      - reality://${EXIT1_IPV4}:443
+      - udp://${EXIT1_IPV4}:4500
     reality:
       target: ${CAMOUFLAGE_IPV4}:443
       server_names: [camouflage.example.net]
     ingress: true
     egress: true
-  - name: server-us
+  - name: server-exit3
     lan: false
     tunnel: false
     endpoints:
       - udp://192.0.2.5:4500
     egress: true
   - name: device-a
-    exits: [de]
+    exits: [exit1]
 
 paths:
-  - [device-a, server-nl]
-  - [device-a, server-de]
-  - [device-a, server-nl, server-us]
+  - [device-a, server-exit2]
+  - [device-a, server-exit1]
+  - [device-a, server-exit2, server-exit3]
 
 links:
-  - {between: [device-a, server-de], transports: [reality], fallback: [udp]}
+  - {between: [device-a, server-exit1], transports: [reality], fallback: [udp]}
 
 rules:
-  - cidr:203.0.113.100/32 -> chain:us
-  - default -> chain:nl
+  - cidr:203.0.113.100/32 -> chain:exit3
+  - default -> chain:exit2
 
 chains:
-  - name: nl
-    exit_node: server-nl
-  - name: de
-    exit_node: server-de
-  - name: us
-    exit_node: server-us
+  - name: exit2
+    exit_node: server-exit2
+  - name: exit1
+    exit_node: server-exit1
+  - name: exit3
+    exit_node: server-exit3

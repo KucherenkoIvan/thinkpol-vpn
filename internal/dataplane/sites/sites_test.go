@@ -268,13 +268,13 @@ func TestAKeptAddressAfterTheRulesChange(t *testing.T) {
 	refused("not in this mode")
 }
 
-var nl = netmap.ToChain("nl")
+var exit2 = netmap.ToChain("exit2")
 
 // The rest goes direct, and one site into the tunnel: its real address goes direct as well.
 func TestASiteIntoTheTunnel(t *testing.T) {
 	a := newApp(t)
 	exit := a.exit()
-	a.rules(rules{"direct.example": netmap.Direct, "tunnel.example": nl}, "0.0.0.0/0", "::1/128")
+	a.rules(rules{"direct.example": netmap.Direct, "tunnel.example": exit2}, "0.0.0.0/0", "::1/128")
 	for _, at := range []string{"127.0.0.1", "::1"} {
 		to, got := ipstacktest.FarEnd(t, netip.AddrPortFrom(netip.MustParseAddr(at), 0).String())
 		udp, _ := ipstacktest.Echo(t, netip.AddrPortFrom(to.Addr(), 0).String(), nil)
@@ -330,7 +330,7 @@ func TestASiteIntoTheTunnel(t *testing.T) {
 // say whose they are. The first keeps it.
 func TestTwoSitesByOnePort(t *testing.T) {
 	a := newApp(t)
-	a.rules(rules{"a.example": nl, "b.example": nl})
+	a.rules(rules{"a.example": exit2, "b.example": exit2})
 	one := netip.AddrPortFrom(a.site("a.example", "192.0.2.1"), 443).String()
 	two := netip.AddrPortFrom(a.site("b.example", "192.0.2.1"), 443).String()
 	const from, real = "100.64.0.7:40000", "192.0.2.1:443"
@@ -366,7 +366,7 @@ func TestTwoSitesByOnePort(t *testing.T) {
 func TestASitesConnectionAndAChange(t *testing.T) {
 	a := newApp(t)
 	exit := a.exit()
-	a.rules(rules{"a.example": nl})
+	a.rules(rules{"a.example": exit2})
 	to, got := ipstacktest.FarEnd(t, "127.0.0.1:0")
 	site := netip.AddrPortFrom(a.site("a.example", "127.0.0.1"), to.Port())
 	says := func(near net.Conn, far *net.TCPConn) error {
@@ -385,17 +385,17 @@ func TestASitesConnectionAndAChange(t *testing.T) {
 		return near, <-got
 	}
 	near, far := open()
-	a.rules(rules{"a.example": nl}) // as with any new map
+	a.rules(rules{"a.example": exit2}) // as with any new map
 	a.d.Close()
 	var err error
-	if a.d, err = newDirect(Ways{Direct: set(t), Site: rules{"a.example": nl}.way}, a.d.sites, a.Take); err != nil {
+	if a.d, err = newDirect(Ways{Direct: set(t), Site: rules{"a.example": exit2}.way}, a.d.sites, a.Take); err != nil {
 		t.Fatal(err)
 	}
 	if err := says(near, far); err != nil {
 		t.Errorf("a new VPN ended a connection in the tunnel: %v", err)
 	}
-	for what, r := range map[string]rules{"direct": {"a.example": netmap.Direct}, "another chain": {"a.example": netmap.ToChain("de")}, "blocked": {}, "no rules by name": nil} {
-		a.rules(rules{"a.example": nl})
+	for what, r := range map[string]rules{"direct": {"a.example": netmap.Direct}, "another chain": {"a.example": netmap.ToChain("exit1")}, "blocked": {}, "no rules by name": nil} {
+		a.rules(rules{"a.example": exit2})
 		site = netip.AddrPortFrom(a.site("a.example", "127.0.0.1"), to.Port())
 		near, _ := open()
 		before := exit.count(true)
@@ -416,7 +416,7 @@ func TestASitesConnectionAndAChange(t *testing.T) {
 // to the site that it began with, and what isn't is refused.
 func TestAnAddressThatIsGivenAgain(t *testing.T) {
 	const from = "100.64.0.7:40000"
-	r := rules{"tunnel.example": nl, "direct.example": netmap.Direct, "other.example": nl}
+	r := rules{"tunnel.example": exit2, "direct.example": netmap.Direct, "other.example": exit2}
 	again := func(a *app, later *dns.Sites, at netip.Addr) {
 		t.Helper()
 		for i := 0; later.Address("other.example", netip.MustParseAddr("127.0.0.2")) != at; i++ {
@@ -483,7 +483,7 @@ func TestAPortThatWentIntoTheTunnelGoesDirect(t *testing.T) {
 		if at == direct {
 			return netmap.Direct
 		}
-		return nl
+		return exit2
 	}})
 	site := netip.AddrPortFrom(a.site("a.example", "192.0.2.1"), 443).String()
 	const from = "100.64.0.7:40000"
@@ -510,7 +510,7 @@ func TestAChecksumIsNeverNone(t *testing.T) {
 
 func TestWhatOfASiteIsDropped(t *testing.T) {
 	a := newApp(t)
-	a.rules(rules{"a.example": nl}, "0.0.0.0/0")
+	a.rules(rules{"a.example": exit2}, "0.0.0.0/0")
 	site := a.site("a.example", "192.0.2.1")
 	to := netip.AddrPortFrom(site, 443).String()
 	fragment := datagram("100.64.0.7:40000", to)

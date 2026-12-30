@@ -102,7 +102,7 @@
 // (see below) replaces the upstreams. In route-table mode the direct
 // upstream's sockets carry the links' socket mark ([Options.Control]; on
 // macOS they are bound to the physical interface instead), so they leave
-// around the tunnel (TP-018, TP-019).
+// around the tunnel.
 //
 // Tunnel-bound names go to the resolver on the chain's exit's overlay
 // address, at [Options.TunnelPort]. A device binds those sockets to the
@@ -483,7 +483,7 @@
 // order, flags and reach. A `scutil --dns` line it can't place makes the
 // listing unreadable, naming the line. The scutil parser is tested on
 // listings a Mac printed (testdata/scutil/recorded-*, sanitized), and on
-// built ones for what no device has printed. On Windows the name rules, the
+// built ones for the rest. On Windows the name rules, the
 // Group Policy ones and each adapter's servers.
 //
 // # Protection is checked, never assumed

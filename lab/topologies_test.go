@@ -8,7 +8,7 @@ import "github.com/KucherenkoIvan/thinkpol-vpn/lab"
 var (
 	// The single-tunnel tests.
 	tunnelTopology = lab.Standard().Only(lab.Router, lab.DeviceA, lab.Server1)
-	// Two devices, one server: the M0 space and the local API.
+	// Two devices, one server: the smallest space and the local API.
 	twoDeviceTopology = lab.Standard().Only(lab.Router, lab.DeviceA, lab.DeviceB, lab.Server1)
 	// Two devices, one server and the internet: DNS and a second agent.
 	internetTopology = lab.Standard().Only(lab.Router, lab.DeviceA, lab.DeviceB, lab.Server1, lab.Internet)

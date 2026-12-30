@@ -325,7 +325,7 @@ func TestKillSwitchNeedsTheHookAndPfctl(t *testing.T) {
 	if err := k.Apply(context.Background(), downRules(t)); err == nil || r.pf.anchors[KillSwitchAnchor] != nil {
 		t.Errorf("Apply without the hook: %v, anchor %v", err, r.pf.anchors[KillSwitchAnchor])
 	}
-	none := newKillSwitch(execPfctl{path: "/nonexistent-tp048/pfctl", timeout: time.Second}, r.ksStore(), ownAddrs)
+	none := newKillSwitch(execPfctl{path: "/nonexistent-thinkpol/pfctl", timeout: time.Second}, r.ksStore(), ownAddrs)
 	if err := none.Apply(context.Background(), downRules(t)); !errors.Is(err, ErrKillSwitchUnsupported) || errors.Is(err, routetable.ErrGuardUnsupported) {
 		t.Errorf("Apply with no pfctl: %v, want ErrKillSwitchUnsupported alone", err)
 	}
@@ -347,8 +347,8 @@ func TestKillSwitchRefusesAListingWithState(t *testing.T) {
 	}
 }
 
-// IPv4 ends read "addr:port" in `pfctl -s states` (built, not recorded:
-// TP-048's device checks), IPv6 ends "addr[port]"; a table lists either
+// IPv4 ends read "addr:port" in `pfctl -s states` (built, not
+// recorded), IPv6 ends "addr[port]"; a table lists either
 // family, an IPv4 host without /32.
 func TestKillSwitchReadsBothFamilies(t *testing.T) {
 	states, err := parseStatesOf([]byte(altq+"ALL tcp 192.0.2.10:50000 -> 203.0.113.7:443       ESTABLISHED:ESTABLISHED\nALL udp 2001:db8:1::10[5353] -> 2001:db8:ab::7[53]       MULTIPLE:SINGLE\n"), true)

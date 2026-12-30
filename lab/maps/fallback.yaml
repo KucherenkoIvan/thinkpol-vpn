@@ -1,4 +1,4 @@
-# The lab's fallback map (TP-300): device-a reaches server-1 over reality,
+# The lab's fallback map: device-a reaches server-1 over reality,
 # with udp as the fallback endpoint, both on server-1's IPv4 address.
 # Development tooling; the format is in `tpol-admin map spec`.
 #

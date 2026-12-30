@@ -660,7 +660,7 @@ func TestAFailedStartUndoesWhatItOpened(t *testing.T) {
 		// tableOpens: the route table opens (and must be closed);
 		// applyFails: the first Apply fails at the interface;
 		// enforceFails: the route table's first Enforce fails (its
-		// Close then removes a crashed run's routes and guard: TP-157).
+		// Close then removes a crashed run's routes and guard).
 		tableOpens, applyFails, enforceFails bool
 		wantClear                            bool
 	}{

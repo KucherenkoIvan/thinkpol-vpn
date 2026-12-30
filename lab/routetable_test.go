@@ -128,7 +128,7 @@ func TestRouteTableSendsOnlyDirectAroundTheTunnel(t *testing.T) {
 		return n
 	}
 	// tryPing pings without caring for an answer: the exit forwards IPv4
-	// (TP-014), but has no IPv6 uplink (its lab address is unique local).
+	// but has no IPv6 uplink (its lab address is unique local).
 	// Only ping's own outcome passes: a reply, none, or the sender's
 	// kernel refusing for want of a route (which sends nothing); anything
 	// else fails the test.
@@ -259,7 +259,7 @@ func TestRouteTableSendsOnlyDirectAroundTheTunnel(t *testing.T) {
 	dev.MustExec(t, "ip", "route", "del", "0.0.0.0/1")
 	dev.MustExec(t, "ip", "route", "del", "128.0.0.0/1")
 	// IPv4's unreachable default follows the link event a debounce later
-	// (TP-057: always there, it would refuse the gateways of interfaces
+	// (always there, it would refuse the gateways of interfaces
 	// added meanwhile); the status says the TUN is down.
 	dev.MustExec(t, "ip", "link", "set", "thinkpol0", "down")
 	waitStatusFor(t, dev, 30*time.Second, nil, problem("route_table_not_enforced"))

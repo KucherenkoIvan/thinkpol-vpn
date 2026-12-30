@@ -16,7 +16,7 @@ import (
 )
 
 // What a gate that stopped answering costs what goes through it: the question it leaves
-// unanswered (up to 5 s to the next, 5 s to answer it, seen with the one after), the next
+// unanswered (up to 5 s to the next, 5 s to answer it, noticed with the one after), the next
 // one's start, and the link's own way back.
 const frozenGateBound = 25 * time.Second
 

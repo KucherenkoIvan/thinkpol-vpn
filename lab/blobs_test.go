@@ -18,12 +18,12 @@ import (
 
 // listSource is a DB-IP Lite CSV in miniature: what `tpol-admin lists
 // build` makes the lab's list from.
-const listSource = "5.3.0.0,5.3.255.255,RU\n" +
-	"37.17.0.0,37.17.127.255,BY\n" +
-	"77.88.8.0,77.88.8.255,RU\n" +
-	"2a02:6b8::,2a02:6b8:ffff:ffff:ffff:ffff:ffff:ffff,RU\n"
+const listSource = "192.0.2.0,192.0.2.255,DM\n" +
+	"198.51.100.0,198.51.100.255,AG\n" +
+	"203.0.113.0,203.0.113.255,DM\n" +
+	"2001:db8::,2001:db8:ffff:ffff:ffff:ffff:ffff:ffff,DM\n"
 
-// TestBlobDistribution is TP-017's acceptance: device-a's map names a GeoIP
+// TestBlobDistribution: device-a's map names a GeoIP
 // list it doesn't have. It asks server-2 first, which sends a tampered copy
 // (a stand-in that answers every request with junk of the right size): the
 // device rejects it and fetches the list from server-1, whose worker holds
@@ -42,9 +42,9 @@ func TestBlobDistribution(t *testing.T) {
 	builder.MustExec(t, "sh", "-ec", `cd /tmp/bl
 		tpol-admin space keygen -out keys >/dev/null
 		thinkpol keygen -out keys server-1 server-2 device-a >/dev/null
-		tpol-admin lists build -only ru -out lists dbip-country-lite.csv >/dev/null`)
+		tpol-admin lists build -only dm -out lists dbip-country-lite.csv >/dev/null`)
 	out := builder.MustExec(t, "env", "SERVER_1_IPV4="+server1.IPv4(lab.NetServers).String(),
-		"SERVER_2_IPV4="+server2.IPv4(lab.NetServers).String(), "RU_LIST=/tmp/bl/lists/ru.geoip",
+		"SERVER_2_IPV4="+server2.IPv4(lab.NetServers).String(), "DM_LIST=/tmp/bl/lists/dm.geoip",
 		"sh", "-ec", "cd /tmp/bl && tpol-admin map build -keys keys -out map.bin /src/lab/maps/blobs.yaml")
 	version := regexp.MustCompile(`map version (\d+)`).FindStringSubmatch(out)
 	if version == nil {
@@ -58,7 +58,7 @@ func TestBlobDistribution(t *testing.T) {
 		}
 		return b
 	}
-	list := file("lists/ru.geoip")
+	list := file("lists/dm.geoip")
 	sum := sha256.Sum256(list)
 	nodeID := func(name string) string {
 		m := regexp.MustCompile(`node-id: "tpnid:([0-9a-f]+)"`).FindSubmatch(file("keys/" + name + ".pub"))
@@ -102,8 +102,8 @@ EOF`)
 	})
 
 	upA := startUp(t, devA)
-	waitLog(t, upA, `msg="blob rejected: the peer sent something else; trying another peer" .*blob=\S+ kind=geoip name=ru peer=`+server2ID)
-	waitLog(t, upA, `msg="blob fetched" .*blob=\S+ kind=geoip name=ru size=\d+ peer=`+server1ID)
+	waitLog(t, upA, `msg="blob rejected: the peer sent something else; trying another peer" .*blob=\S+ kind=geoip name=dm peer=`+server2ID)
+	waitLog(t, upA, `msg="blob fetched" .*blob=\S+ kind=geoip name=dm size=\d+ peer=`+server1ID)
 	<-tampering.Done()
 	if got := devA.MustExec(t, "sha256sum", blobFile); !strings.HasPrefix(got, hash) {
 		t.Fatalf("device-a keeps %q", got)
@@ -125,8 +125,8 @@ EOF`)
 	}
 	devA.MustExec(t, "sh", "-ec", `printf 'Z' | dd of=`+blobFile+` bs=1 seek=8 conv=notrunc status=none`)
 	upA = startUp(t, devA)
-	waitLog(t, upA, `msg="stored blob rejected: it doesn't match the map; fetching it again" .*blob=\S+ kind=geoip name=ru`)
-	waitLog(t, upA, `msg="blob fetched" .*blob=\S+ kind=geoip name=ru`)
+	waitLog(t, upA, `msg="stored blob rejected: it doesn't match the map; fetching it again" .*blob=\S+ kind=geoip name=dm`)
+	waitLog(t, upA, `msg="blob fetched" .*blob=\S+ kind=geoip name=dm`)
 	if got := devA.MustExec(t, "sha256sum", blobFile); !strings.HasPrefix(got, hash) {
 		t.Fatalf("device-a keeps %q after fetching it again", got)
 	}

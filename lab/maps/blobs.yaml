@@ -1,23 +1,23 @@
-# The blob distribution lab map (TP-017): device-a uses a GeoIP list it
+# The blob distribution lab map: device-a uses a GeoIP list it
 # doesn't have and fetches it through the overlay from its peers, server-2
 # first (it comes first in paths), then server-1. Development tooling; the
 # format is in `tpol-admin map spec`.
 #
 # Set SERVER_1_IPV4 and SERVER_2_IPV4 to the servers' addresses on the
-# servers network, and RU_LIST to a list blob `tpol-admin lists build`
+# servers network, and DM_LIST to a list blob `tpol-admin lists build`
 # wrote:
 #
 #   tpol-admin space keygen -out keys
 #   thinkpol keygen -out keys server-1 server-2 device-a
-#   tpol-admin lists build -only ru -out lists dbip-country-lite.csv
-#   SERVER_1_IPV4=... SERVER_2_IPV4=... RU_LIST=$PWD/lists/ru.geoip \
+#   tpol-admin lists build -only dm -out lists dbip-country-lite.csv
+#   SERVER_1_IPV4=... SERVER_2_IPV4=... DM_LIST=$PWD/lists/dm.geoip \
 #     tpol-admin map build -keys keys -out map.bin lab/maps/blobs.yaml
 
 space: {ipv4: 100.64.0.0/10} # the tests know the nodes' addresses
 
 lists:
-  - name: ru
-    file: ${RU_LIST}
+  - name: dm
+    file: ${DM_LIST}
 
 nodes:
   - name: server-1
@@ -33,7 +33,7 @@ nodes:
     endpoints:
       - udp://${SERVER_2_IPV4}:4500
   - name: device-a
-    lists: [ru]
+    lists: [dm]
 
 paths:
   - [device-a, server-2]

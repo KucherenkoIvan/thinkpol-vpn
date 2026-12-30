@@ -369,8 +369,7 @@
 //
 // # Where it is proven
 //
-// No test has run on Windows: there the owner's device steps are the proof
-// (TP-331's Notes). Here a fake refuses what Windows refuses for a program that
+// No test runs on a real Windows. Here a fake refuses what Windows refuses for a program that
 // runs, and updates and rollbacks are killed before every rename, removal and
 // tool they and the install they run make.
 //
@@ -395,8 +394,7 @@
 // changes the disk. launchd is tested as files
 // and with a fake launchctl here (plutil reads a device's plist, its
 // StandardErrorPath included); the install, reboot and uninstall on a
-// Mac are the owner's device steps (TP-046's checklist), and a crash's
-// trace under launchd is TP-141's (its Notes).
+// real Mac, and a crash's trace under launchd, are checked by hand.
 //
 //archcheck:ports-only it installs the host's service (DESIGN.md "Repository layout")
 package service

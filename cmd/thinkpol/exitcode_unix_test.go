@@ -64,7 +64,7 @@ type apiCommandLine struct {
 	path, values []string
 	partials     []partial
 	// readsTheHostWhenDown: with the service down, root's reads the host
-	// itself (diag, TP-133), and anyone else's is refused for it.
+	// itself (diag), and anyone else's is refused for it.
 	readsTheHostWhenDown bool
 	// inNoSpace is where it is asked.
 	inNoSpace bool
@@ -97,7 +97,7 @@ func TestEveryCommandExitsBySysexits(t *testing.T) {
 		return counted != before
 	}
 	device := connectedDevice()
-	device.Exits = []string{"nl", "de"}
+	device.Exits = []string{"exit2", "exit1"}
 	home, twin := domain.Space{ID: netmap.SpaceID{1}, Name: "home"}, domain.Space{ID: netmap.SpaceID{2}, Name: "twin"}
 	device.Spaces = domain.Spaces{home, twin, {ID: netmap.SpaceID{3}, Name: "twin"}}
 	socket := func(st agent.Status, err error) string {
@@ -156,7 +156,7 @@ func TestEveryCommandExitsBySysexits(t *testing.T) {
 		{path: []string{"local-network"}, values: []string{"off"}, partials: []partial{serverMode, notEnforced(domain.KillSwitchApplyFailed, applyFailed)}},
 		{path: []string{"connect-on-boot"}, values: []string{"on"}, partials: []partial{serverMode}},
 		{path: []string{"exit"}},
-		{path: []string{"exit"}, values: []string{"de"}, partials: []partial{{err: fmt.Errorf("%w: laying out failed", domain.ErrSplitTunnelNotEnforced), code: "split_tunnel_not_enforced"}}},
+		{path: []string{"exit"}, values: []string{"exit1"}, partials: []partial{{err: fmt.Errorf("%w: laying out failed", domain.ErrSplitTunnelNotEnforced), code: "split_tunnel_not_enforced"}}},
 		{path: []string{"transport"}},
 		{path: []string{"split-tunnel"}, values: []string{"off"}, partials: []partial{
 			{err: domain.ErrSplitTunnelUnavailable, code: "split_tunnel_unavailable"},
@@ -376,7 +376,7 @@ func TestAFailedChangeKeepsTheStatusWriteError(t *testing.T) {
 	}
 }
 
-// diag without an agent answering exits by what it got (TP-133), run as
+// diag without an agent answering exits by what it got, run as
 // the command runs: the host's snapshot with no agent running is all
 // there is to take, 0; with one that holds the socket and doesn't answer,
 // the snapshot is still written, but short of the agent's, 69

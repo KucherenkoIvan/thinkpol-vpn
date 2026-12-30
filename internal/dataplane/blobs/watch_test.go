@@ -172,7 +172,7 @@ func ended(c net.Conn) error {
 
 func TestOpenQuestionsAreBoundedAndTakeNoTransfersPlace(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		data, ref := geoip(t, "ru", "192.0.2.0/24")
+		data, ref := geoip(t, "dm", "192.0.2.0/24")
 		limits := fast
 		limits.MaxConns, limits.MaxConnsPerPeer = 1, 1
 		tn := blobstest.New()

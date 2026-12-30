@@ -802,7 +802,7 @@ func TestReplaysCostNothing(t *testing.T) {
 // a tap's capture is still fresh, doesn't let the capture through: replayed
 // to the new gate it reaches no worker and
 // gives the worker no address to answer, while the dialer, sending on with
-// the same sender, is forwarded at once (TP-069).
+// the same sender, is forwarded at once.
 func TestReplaysAfterARestartCostNothing(t *testing.T) {
 	var ahead atomic.Int64 // the test's clock: real time, moved forward by the restart
 	now := func() time.Time { return time.Now().Add(time.Duration(ahead.Load())) }

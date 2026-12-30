@@ -59,7 +59,7 @@ func tricklingPeer(t *testing.T, tn *blobstest.Net, at netip.Addr, size int) tri
 // device's window is 0.3 s.
 func TestATricklingPeerIsAbandoned(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		data, ref := geoip(t, "ru", "192.0.2.0/24", "198.51.100.0/24", "2001:db8::/32")
+		data, ref := geoip(t, "dm", "192.0.2.0/24", "198.51.100.0/24", "2001:db8::/32")
 		tn := blobstest.New()
 		trickling := tricklingPeer(t, tn, overlay(3), len(data))
 		good := startNode(t, tn, 1, newMemStore(data), fast)
@@ -83,7 +83,7 @@ func TestATricklingPeerIsAbandoned(t *testing.T) {
 
 func TestANewMapAbandonsAStalledTransfer(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		old, oldRef := geoip(t, "ru", "192.0.2.0/24", "198.51.100.0/24", "2001:db8::/32")
+		old, oldRef := geoip(t, "dm", "192.0.2.0/24", "198.51.100.0/24", "2001:db8::/32")
 		data, ref := geoip(t, "de", "203.0.113.0/24")
 		tn := blobstest.New()
 		trickling := tricklingPeer(t, tn, overlay(3), len(old))
@@ -111,12 +111,12 @@ func TestANewMapAbandonsAStalledTransfer(t *testing.T) {
 	})
 }
 
-// Map v1 named ru = A, which the device stored; map v2 names ru = B. After
+// Map v1 named dm = A, which the device stored; map v2 names dm = B. After
 // a restart without peers, A stands in for B until B is verified.
 func TestThePreviousListSurvivesARestart(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		a, refA := geoip(t, "ru", "192.0.2.0/24")
-		b, refB := geoip(t, "ru", "198.51.100.0/24")
+		a, refA := geoip(t, "dm", "192.0.2.0/24")
+		b, refB := geoip(t, "dm", "198.51.100.0/24")
 		tn := blobstest.New()
 		store := newMemStore()
 		if err := store.Save(refA, a); err != nil {
@@ -125,8 +125,8 @@ func TestThePreviousListSurvivesARestart(t *testing.T) {
 		device := startNode(t, tn, 2, store, fast)
 		device.Update(device.plan([]netmap.BlobRef{refB}))
 		soon(t, "A standing in", func() bool { _, ok := device.Get(refA.SHA256); return ok })
-		if r, got, ok := device.Latest(netmap.BlobGeoIP, "ru"); !ok || r != refA || !bytes.Equal(got, a) {
-			t.Fatalf("Latest(geoip, ru) = %v, %v; want A", r, ok)
+		if r, got, ok := device.Latest(netmap.BlobGeoIP, "dm"); !ok || r != refA || !bytes.Equal(got, a) {
+			t.Fatalf("Latest(geoip, dm) = %v, %v; want A", r, ok)
 		}
 		if st := device.Status(); st.StandIns != 1 || st.Held != 0 {
 			t.Errorf("status %+v", st)
@@ -140,11 +140,11 @@ func TestThePreviousListSurvivesARestart(t *testing.T) {
 		server.Update(server.plan([]netmap.BlobRef{refB}))
 		device.Update(device.plan([]netmap.BlobRef{refB}, server))
 		soon(t, "B held, A gone", func() bool {
-			r, _, ok := device.Latest(netmap.BlobGeoIP, "ru")
+			r, _, ok := device.Latest(netmap.BlobGeoIP, "dm")
 			return ok && r == refB && !store.has(refA) && store.has(refB)
 		})
 		// An index entry under another name stands in for nothing.
-		_, refC := geoip(t, "by", "203.0.113.0/24")
+		_, refC := geoip(t, "ag", "203.0.113.0/24")
 		fresh := startNode(t, tn, 4, store, fast)
 		fresh.Update(fresh.plan([]netmap.BlobRef{refC}))
 		bubble.Pass(time.Second)
@@ -183,7 +183,7 @@ func TestAHeldBlobIsCheckedAgainUnderAnotherKind(t *testing.T) {
 
 func TestEverySubscriberHearsOfChanges(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		data, ref := geoip(t, "ru", "192.0.2.0/24")
+		data, ref := geoip(t, "dm", "192.0.2.0/24")
 		tn := blobstest.New()
 		n := startNode(t, tn, 2, newMemStore(data), fast)
 		a, b := n.Subscribe(), n.Subscribe()
@@ -195,7 +195,7 @@ func TestEverySubscriberHearsOfChanges(t *testing.T) {
 				t.Fatal("a subscriber missed the blob arriving")
 			}
 		}
-		n.Update(n.plan([]netmap.BlobRef{renamed(ref, "russia")}))
+		n.Update(n.plan([]netmap.BlobRef{renamed(ref, "domestic")}))
 		for _, ch := range []<-chan struct{}{a, b} {
 			select {
 			case <-ch:
@@ -203,7 +203,7 @@ func TestEverySubscriberHearsOfChanges(t *testing.T) {
 				t.Fatal("a subscriber missed the rename")
 			}
 		}
-		if r, _, ok := n.Latest(netmap.BlobGeoIP, "russia"); !ok || r.Name != "russia" {
+		if r, _, ok := n.Latest(netmap.BlobGeoIP, "domestic"); !ok || r.Name != "domestic" {
 			t.Errorf("Latest under the new name: %v %v", r, ok)
 		}
 	})
@@ -211,7 +211,7 @@ func TestEverySubscriberHearsOfChanges(t *testing.T) {
 
 func TestADeviceServesNothing(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		data, ref := geoip(t, "ru", "192.0.2.0/24")
+		data, ref := geoip(t, "dm", "192.0.2.0/24")
 		tn := blobstest.New()
 		n := startNode(t, tn, 2, newMemStore(data), fast)
 		p := n.plan([]netmap.BlobRef{ref})

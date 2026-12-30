@@ -112,7 +112,7 @@ func ncConnectFailed(res lab.Result) bool {
 
 // getentNotFound says whether a failed getent found nothing, by its own
 // account: exit 2, whether the resolver said so, refused or never
-// answered (measured in the lab). Exit 1 is a usage error, 127 no getent;
+// answered. Exit 1 is a usage error, 127 no getent;
 // those say nothing about the name.
 func getentNotFound(res lab.Result) bool { return res.ExitCode == 2 }
 

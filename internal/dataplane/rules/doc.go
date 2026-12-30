@@ -28,8 +28,8 @@
 // # Where a device's rules come from
 //
 // The space's default list lives in the signed map, in each device's
-// section, with the chains it names (name → exit; at M1 a chain is its
-// exit node) and what the presets are built from: a domestic GeoIP list and
+// section, with the chains it names (name → exit node) and what the
+// presets are built from: a domestic GeoIP list and
 // a chain (netmap.RulePresets). The map's builder requires the list to end
 // with default, so every destination has an action.
 //
@@ -55,7 +55,7 @@
 //
 // Rules don't raise the section reader (netmap.SectionReader): a node too
 // old to know them ignores them and routes nothing outside the overlay
-// into the tunnel, as on M0, and keeps following the space's maps and
+// into the tunnel, and keeps following the space's maps and
 // their revocations.
 //
 // # Compiling to prefixes
@@ -69,8 +69,8 @@
 // one another or the overlay, so a longest-prefix match (the router's)
 // finds exactly the action of the first matching rule. The rest of the
 // world around a country's list fragments into many times its prefixes, so
-// the /0 keeps the table at about the size of the list: RU's
-// "domestic-direct" is some 22 thousand routes. [Table.Direct] is the set
+// the /0 keeps the table at about the size of the list: tens of thousands
+// of routes for a large country's. [Table.Direct] is the set
 // route-table mode installs around the tunnel.
 //
 // Route-table mode matches addresses only. Rules it can't enforce are kept

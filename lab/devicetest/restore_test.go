@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-// What `devicetest restore` tells the owner: CLEAN, nothing pending,
+// What `devicetest restore` tells the tester: CLEAN, nothing pending,
 // RESET-BY-REBOOT and FORGOTTEN let the next run start, each said for
 // what it is; a verdict that keeps the run pending is an error.
 func TestTheRestoreSaysWhetherTheNextRunMayStart(t *testing.T) {
@@ -44,7 +44,7 @@ func TestTheRestoreSaysWhetherTheNextRunMayStart(t *testing.T) {
 	var w bytes.Buffer
 	_ = reportRestore(&w, []byte(`{"id":0,"ok":true,"result":{"verdict":"CLEAN","by":"x"}}`), nil, false)
 	if !strings.Contains(w.String(), `"verdict": "CLEAN"`) {
-		t.Errorf("the result isn't printed as the checklist reads it:\n%s", w.String())
+		t.Errorf("the result isn't printed as the tester reads it:\n%s", w.String())
 	}
 }
 

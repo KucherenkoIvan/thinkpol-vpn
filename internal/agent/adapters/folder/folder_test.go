@@ -123,7 +123,7 @@ func TestChoicesAreKept(t *testing.T) {
 		func(c *domain.Choices) { c.SplitTunnel = new(rules.SplitTunnelOff) },
 		func(c *domain.Choices) { c.SplitTunnel = new(rules.SplitTunnelDomesticDirect) },
 		func(c *domain.Choices) { c.SplitTunnel = new(rules.SplitTunnelSpace) },
-		func(c *domain.Choices) { c.Exit = new("nl") },
+		func(c *domain.Choices) { c.Exit = new("exit2") },
 		func(c *domain.Choices) { c.AddressRules = &list },
 		func(c *domain.Choices) { c.AddressRules = new([]netmap.Rule(nil)) },
 		func(c *domain.Choices) { c.Apps = &[]string{"org.example.a", "org.example.b"} },
@@ -169,10 +169,10 @@ func TestARewriteKeepsWhatANewerBinaryWrote(t *testing.T) {
 	f := newFolder(t)
 	newer := &preferencesv1.Preferences{SplitTunnel: preferencesv1.SplitTunnel(99).Enum()}
 	newer.ProtoReflect().SetUnknown(protowire.AppendString(protowire.AppendTag(nil, 1000, protowire.BytesType), "from later"))
-	if err := writePreferences(t, f, newer).Change(domain.Choices{Exit: new("nl")}); err != nil {
+	if err := writePreferences(t, f, newer).Change(domain.Choices{Exit: new("exit2")}); err != nil {
 		t.Fatal(err)
 	}
-	newer.Exit = new("nl")
+	newer.Exit = new("exit2")
 	if got := storedChoices(t, f).space.stored; !proto.Equal(got, newer) {
 		t.Errorf("stored %v, want %v", got, newer)
 	}

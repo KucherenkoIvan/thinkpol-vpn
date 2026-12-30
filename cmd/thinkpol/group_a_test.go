@@ -8,8 +8,7 @@ import (
 	"testing"
 )
 
-// Commands of the "t" group are registered from two files, the way two
-// tickets add `dev …` commands without touching each other.
+// Commands of the "t" group are registered from two files.
 func init() {
 	registerForTest(command{path: "t a", args: "[-n count]", summary: "test command a", run: runTA})
 	registerForTest(command{path: "t hidden", summary: "test command, hidden", hidden: true, run: runTA})

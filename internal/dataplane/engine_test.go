@@ -280,7 +280,7 @@ func sendUDP(t *testing.T, from, to *node, v6 bool) {
 	}
 }
 
-// m0 is M0's acceptance topology: device-a and device-b dial server-1,
+// m0 is the smallest space with a relay: device-a and device-b dial server-1,
 // which relays between them; every node is every other's WireGuard peer.
 func m0() (a, s, b *node) {
 	a = newSpaceNode("device-a", 1, "")
@@ -299,7 +299,7 @@ func m0() (a, s, b *node) {
 	return a, s, b
 }
 
-// M0 in process: device ↔ server directly and device ↔ device through the
+// In process: device ↔ server directly and device ↔ device through the
 // server as relay, over IPv4 and IPv6, ping and UDP, on a datagram and a
 // stream transport.
 func TestDevicesReachEachOtherDirectlyAndThroughARelay(t *testing.T) {

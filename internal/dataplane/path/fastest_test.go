@@ -82,17 +82,17 @@ func (d *delayedDialer) Dial(ctx context.Context, endpoint string, cfg transport
 
 const ms = time.Millisecond
 
-type trips [2]time.Duration // through RU1 and through RU2
+type trips [2]time.Duration // through ENTRY1 and through ENTRY2
 
-// entries is dev → RU1|RU2 → NL, or with a relay both entries share, dev →
-// RU1|RU2 → MID → NL. The device has asked for the fastest.
+// entries is dev → ENTRY1|ENTRY2 → EXIT, or with a relay both entries share, dev →
+// ENTRY1|ENTRY2 → MID → EXIT. The device has asked for the fastest.
 type entries struct {
 	*fabric
 	t        *testing.T
 	dev      string
 	shared   bool
-	d, nl    *rawBind
-	toNL     conn.Endpoint
+	d, exit  *rawBind
+	exitAt   conn.Endpoint
 	entry    string // in use
 	moves    int
 	mu       sync.Mutex
@@ -107,29 +107,29 @@ func newEntries(t *testing.T, seed uint64, dev string, shared bool, near, far tr
 	f := newFabric(t, memory.Datagram)
 	e := &entries{
 		fabric: f, t: t, dev: dev, shared: shared, rtt: map[string]time.Duration{}, jitter: jitter,
-		rng: rand.New(rand.NewPCG(seed, 4)), entry: "RU1",
+		rng: rand.New(rand.NewPCG(seed, 4)), entry: "ENTRY1",
 	}
-	f.add(dev, "RU1", "RU2", "MID", "NL")
-	next, back := "NL", r1r2Entries
+	f.add(dev, "ENTRY1", "ENTRY2", "MID", "EXIT")
+	next, back := "EXIT", r1r2Entries
 	if shared {
 		next, back = "MID", []string{"MID"}
-		e.connect("MID", "NL")
-		f.route("MID", "NL", "NL")
+		e.connect("MID", "EXIT")
+		f.route("MID", "EXIT", "EXIT")
 		mid := f.node("MID")
-		mid.table.Routes = append(mid.table.Routes, path.Route{Destination: id(dev), NextHops: []path.NodeID{id("RU1"), id("RU2")}, Follow: true})
+		mid.table.Routes = append(mid.table.Routes, path.Route{Destination: id(dev), NextHops: []path.NodeID{id("ENTRY1"), id("ENTRY2")}, Follow: true})
 		mid.Update(mid.table)
 	}
 	e.trips(near, far)
-	for _, ru := range r1r2Entries {
-		e.connect(dev, ru)
-		e.connect(ru, next)
-		f.route(ru, "NL", next)
-		f.route(ru, dev, dev)
+	for _, hop := range r1r2Entries {
+		e.connect(dev, hop)
+		e.connect(hop, next)
+		f.route(hop, "EXIT", next)
+		f.route(hop, dev, dev)
 	}
 	follower := peer(dev, back...)
 	follower.Follow = true
-	e.d, e.nl = f.bind(dev, e.toExit()), f.bind("NL", follower)
-	e.toNL = e.d.endpoint(t, "NL")
+	e.d, e.exit = f.bind(dev, e.toExit()), f.bind("EXIT", follower)
+	e.exitAt = e.d.endpoint(t, "EXIT")
 	f.setDrop(func(from, _ string, frame []byte) bool {
 		e.mu.Lock()
 		defer e.mu.Unlock()
@@ -142,11 +142,11 @@ func newEntries(t *testing.T, seed uint64, dev string, shared bool, near, far tr
 	return e
 }
 
-var r1r2Entries = []string{"RU1", "RU2"}
+var r1r2Entries = []string{"ENTRY1", "ENTRY2"}
 
 // toExit is the device's peer as the map has it.
 func (e *entries) toExit() path.Peer {
-	p := peer("NL", r1r2Entries...)
+	p := peer("EXIT", r1r2Entries...)
 	p.Fastest = true
 	return p
 }
@@ -154,8 +154,8 @@ func (e *entries) toExit() path.Peer {
 func (e *entries) trips(near, far trips) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	for i, ru := range r1r2Entries {
-		e.rtt[e.dev+">"+ru], e.rtt[ru+">MID"], e.rtt[ru+">NL"] = near[i], far[i], far[i]
+	for i, hop := range r1r2Entries {
+		e.rtt[e.dev+">"+hop], e.rtt[hop+">MID"], e.rtt[hop+">EXIT"] = near[i], far[i], far[i]
 	}
 }
 
@@ -197,12 +197,12 @@ func (e *entries) run(d time.Duration) (trip, moved time.Duration) {
 		defer close(done)
 		for {
 			select {
-			case r := <-e.nl.got:
-				_ = e.nl.Send([][]byte{r.msg}, r.ep)
+			case r := <-e.exit.got:
+				_ = e.exit.Send([][]byte{r.msg}, r.ep)
 			case r := <-e.d.got:
 				at, _ := strconv.ParseInt(tagOf(r.msg), 10, 64)
 				mu.Lock()
-				e.toNL = r.ep
+				e.exitAt = r.ep
 				took = append(took, time.Since(start)-time.Duration(at))
 				mu.Unlock()
 			case <-stop:
@@ -212,10 +212,10 @@ func (e *entries) run(d time.Duration) (trip, moved time.Duration) {
 	}()
 	during(d, func() {
 		mu.Lock()
-		to := e.toNL
+		to := e.exitAt
 		mu.Unlock()
 		_ = e.d.Send([][]byte{wgMsg(strconv.FormatInt(int64(time.Since(start)), 10))}, to)
-		if now := e.d.current("NL"); now != e.entry {
+		if now := e.d.current("EXIT"); now != e.entry {
 			e.entry, moved = now, time.Since(start)
 			e.moves++
 		}
@@ -233,12 +233,12 @@ func (e *entries) run(d time.Duration) (trip, moved time.Duration) {
 // on checks that every node that has a choice sends through entry.
 func (e *entries) on(entry string) {
 	e.t.Helper()
-	back := e.nl.current(e.dev)
+	back := e.exit.current(e.dev)
 	if e.shared {
 		hop, _, _ := e.node("MID").Route(id(e.dev))
 		back = string(trimID(hop))
 	}
-	if to := e.d.current("NL"); to != entry || back != entry {
+	if to := e.d.current("EXIT"); to != entry || back != entry {
 		e.t.Errorf("the device sends through %s and gets its answers through %s, want %s", to, back, entry)
 	}
 }
@@ -262,10 +262,10 @@ func TestADeviceStartsOnTheFastestEntry(t *testing.T) {
 			e := newEntries(t, seed, dev, shared, trips{10 * ms, 40 * ms}, trips{150 * ms, 20 * ms}, 10*ms)
 			_, moved := e.run(5 * time.Second)
 			worst = max(worst, moved)
-			e.on("RU2")
+			e.on("ENTRY2")
 			before := e.measured()
 			trip, _ := e.run(2 * time.Minute)
-			e.on("RU2")
+			e.on("ENTRY2")
 			if e.moves != 1 || trip > 80*ms {
 				t.Errorf("%d moves and %v a round trip, want one move and about 65 ms", e.moves, trip)
 			}
@@ -301,21 +301,21 @@ func TestTheEntryIsPickedAgainAfterTheNetworkChanged(t *testing.T) {
 	eachEntries(t, func(t *testing.T, dev string, shared bool) {
 		e := newEntries(t, 1, dev, shared, trips{10 * ms, 60 * ms}, trips{20 * ms, 20 * ms}, 0)
 		e.run(10 * time.Second)
-		e.on("RU1")
-		for _, ru := range r1r2Entries {
-			e.silence(dev, ru, true)
+		e.on("ENTRY1")
+		for _, hop := range r1r2Entries {
+			e.silence(dev, hop, true)
 		}
 		pass(10 * time.Second)
 		e.trips(trips{100 * ms, 20 * ms}, trips{20 * ms, 20 * ms})
-		for _, ru := range r1r2Entries {
-			e.silence(dev, ru, false)
+		for _, hop := range r1r2Entries {
+			e.silence(dev, hop, false)
 		}
-		for _, ru := range r1r2Entries {
-			e.waitUp(dev, ru)
+		for _, hop := range r1r2Entries {
+			e.waitUp(dev, hop)
 		}
 		_, moved := e.run(5 * time.Second)
 		t.Logf("moved %v after the links were up", moved)
-		e.on("RU2")
+		e.on("ENTRY2")
 	})
 }
 
@@ -325,19 +325,19 @@ func TestTheEntryIsPickedAgainAfterARestart(t *testing.T) {
 		for name, tc := range map[string]struct {
 			near trips
 			want string
-		}{"the same is fastest": {trips{100 * ms, 20 * ms}, "RU2"}, "the first is now": {trips{20 * ms, 100 * ms}, "RU1"}} {
+		}{"the same is fastest": {trips{100 * ms, 20 * ms}, "ENTRY2"}, "the first is now": {trips{20 * ms, 100 * ms}, "ENTRY1"}} {
 			for seed := range uint64(5) {
 				e := newEntries(t, seed, dev, shared, trips{100 * ms, 20 * ms}, trips{20 * ms, 20 * ms}, 0)
 				e.run(5 * time.Second)
-				e.on("RU2")
+				e.on("ENTRY2")
 				e.trips(tc.near, trips{20 * ms, 20 * ms})
 				e.d.Release()
 				_ = e.d.Close()
-				e.d, e.entry, e.moves = e.bind(dev, e.toExit()), "RU1", 0
-				e.toNL = e.d.endpoint(t, "NL")
+				e.d, e.entry, e.moves = e.bind(dev, e.toExit()), "ENTRY1", 0
+				e.exitAt = e.d.endpoint(t, "EXIT")
 				e.run(time.Minute)
 				e.on(tc.want)
-				if want := map[string]int{"RU1": 0, "RU2": 1}[tc.want]; e.moves != want {
+				if want := map[string]int{"ENTRY1": 0, "ENTRY2": 1}[tc.want]; e.moves != want {
 					t.Errorf("%s: %d moves, want %d", name, e.moves, want)
 				}
 			}
@@ -350,18 +350,18 @@ func TestTheEntryIsPickedAgainAfterARestart(t *testing.T) {
 func TestTheFastestEntryMayComeUpLast(t *testing.T) {
 	eachEntries(t, func(t *testing.T, dev string, shared bool) {
 		e := newEntries(t, 1, dev, shared, trips{20 * ms, 100 * ms}, trips{20 * ms, 20 * ms}, 0)
-		for _, ru := range r1r2Entries {
-			e.silence(dev, ru, true)
+		for _, hop := range r1r2Entries {
+			e.silence(dev, hop, true)
 		}
 		pass(10 * time.Second)
-		e.silence(dev, "RU2", false)
-		e.waitUp(dev, "RU2")
+		e.silence(dev, "ENTRY2", false)
+		e.waitUp(dev, "ENTRY2")
 		e.run(time.Second)
-		e.on("RU2")
-		e.silence(dev, "RU1", false)
-		e.waitUp(dev, "RU1")
+		e.on("ENTRY2")
+		e.silence(dev, "ENTRY1", false)
+		e.waitUp(dev, "ENTRY1")
 		e.run(4 * time.Second)
-		e.on("RU1")
+		e.on("ENTRY1")
 	})
 }
 
@@ -370,19 +370,19 @@ func TestTheFastestEntryDiesAndComesBack(t *testing.T) {
 	eachEntries(t, func(t *testing.T, dev string, shared bool) {
 		e := newEntries(t, 1, dev, shared, trips{100 * ms, 20 * ms}, trips{20 * ms, 20 * ms}, 0)
 		e.run(5 * time.Second)
-		e.on("RU2")
+		e.on("ENTRY2")
 		if err := e.d.SetPeers([]path.Peer{e.toExit()}); err != nil {
 			t.Fatal(err)
 		}
 		e.run(time.Minute)
-		e.on("RU2")
-		e.silence(dev, "RU2", true)
+		e.on("ENTRY2")
+		e.silence(dev, "ENTRY2", true)
 		_, away := e.run(10 * time.Second)
-		e.on("RU1")
+		e.on("ENTRY1")
 		e.run(time.Minute)
-		e.silence(dev, "RU2", false)
+		e.silence(dev, "ENTRY2", false)
 		_, back := e.run(2 * time.Minute)
-		e.on("RU2")
+		e.on("ENTRY2")
 		t.Logf("away after %v, back after %v", away, back)
 		if back < holdDown {
 			t.Error("back before the hold-down")
@@ -399,7 +399,7 @@ func TestTheFastestEntryDiesAndComesBack(t *testing.T) {
 			t.Fatal(err)
 		}
 		e.run(time.Minute)
-		if hop := e.d.current("NL"); hop != "RU1" {
+		if hop := e.d.current("EXIT"); hop != "ENTRY1" {
 			t.Errorf("on %s once the map no longer asks for the fastest, want the first of the list", hop)
 		}
 	})
@@ -410,7 +410,7 @@ func TestAQuietTunnelIsNotMeasured(t *testing.T) {
 		e := newEntries(t, 1, dev, shared, trips{40 * ms, 40 * ms}, trips{20 * ms, 20 * ms}, 0)
 		for range 60 {
 			pass(time.Minute)
-			_ = e.d.Send([][]byte{make([]byte, 32)}, e.toNL) // WireGuard's keepalive
+			_ = e.d.Send([][]byte{make([]byte, 32)}, e.exitAt) // WireGuard's keepalive
 		}
 		if n := e.measured(); n != 0 {
 			t.Errorf("%d probes in a quiet hour", n)

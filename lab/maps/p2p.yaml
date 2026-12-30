@@ -1,4 +1,4 @@
-# The lab's map of a server at home (TP-378): server-2 has no endpoints, being behind
+# The lab's map of a server at home: server-2 has no endpoints, being behind
 # a home router. device-a goes out through it, by a p2p link to it when one opens,
 # else through server-1.
 # Development tooling; the format is in `tpol-admin map spec`.

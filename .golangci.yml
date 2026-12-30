@@ -231,7 +231,7 @@ linters:
       - path-except: (_test\.go$|^internal/.+test/)
         linters: [forbidigo]
         text: a test waits for
-      # frozen: its files change only under a ticket of their own (its doc.go)
+      # frozen (its doc.go): a change there is made for its own sake only
       - path: ^lab/devicetest/safety/
         linters: [forbidigo]
         text: a test waits for

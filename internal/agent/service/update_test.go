@@ -776,7 +776,7 @@ func (h *updateHost) crashed(run func() error) {
 	h.t.Fatalf("the run ended (%v) before its step\n%s", err, h.out)
 }
 
-// The crash matrix (the ticket's Notes): an update or a rollback stopped
+// The crash matrix: an update or a rollback stopped
 // after each step that changes the disk leaves the node running the old
 // binary or the new, the old one's bytes kept, and the next update or
 // rollback settles it: back to as it was before, or, where the stopped

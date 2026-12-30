@@ -146,7 +146,7 @@ func redialedOnce(st nodeStatus) error {
 
 // TestASaturatedCleanUplinkDoesNotRedial: an upload as fast as TCP goes over a
 // clean link shaped to 1 and then 2 Mbit/s makes the outer TCP lose some of its
-// own segments at the router's queue (up to 1.9 % measured), below the 4 %
+// own segments at the router's queue (up to about 2 %), below the 4 %
 // threshold: device-a never opens a fresh connection, and neither end closes
 // the link.
 func TestASaturatedCleanUplinkDoesNotRedial(t *testing.T) {

@@ -20,11 +20,11 @@ import (
 )
 
 // TestKillSwitchUnderSystemd runs device-a's agent as the service and
-// checks the kill switch (TP-048, PRD D4) with real traffic, both
+// checks the kill switch (PRD D4) with real traffic, both
 // families, from unbound sockets and sockets bound to the physical
-// interface (TP-057). Each part proves one behaviour on an agent of its
+// interface. Each part proves one behaviour on an agent of its
 // own, in a lab of its own, the parts in parallel, so that no lab is held
-// for the whole sequence (TP-248): with the switch on and the tunnel down
+// for the whole sequence: with the switch on and the tunnel down
 // nothing leaves but traffic to the entries (server-1), or with the local network allowed
 // the device's own network, a deliberate disconnect keeps it, and with
 // the switch off a disconnect leaves traffic direct (down); an agent

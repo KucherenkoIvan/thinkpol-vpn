@@ -74,7 +74,7 @@ func TestAddressRulesAreChangedOneAtATimeAndListed(t *testing.T) {
 
 func TestTheExitAndTheTransportsArePickedByName(t *testing.T) {
 	st := connectedDevice()
-	st.Exits, st.Exit = []string{"nl", "de"}, "nl"
+	st.Exits, st.Exit = []string{"exit2", "exit1"}, "exit2"
 	st.EntryNodes = []agent.EntryNodeStatus{
 		{ID: netmap.NodeID{1}, Name: "entry", Transports: []agent.EntryNodeTransport{{Name: "reality"}, {Name: "udp"}, {Name: "xhttp", FallbackOnly: true}}},
 		{ID: netmap.NodeID{2}, Name: "other", Transports: []agent.EntryNodeTransport{{Name: "udp"}}},
@@ -86,9 +86,9 @@ func TestTheExitAndTheTransportsArePickedByName(t *testing.T) {
 		show string
 		want string
 	}{
-		{nil, "exit", "* nl\n  de\n"},
-		{[]string{"exit", "-socket", socket, "de"}, "exit", "  nl\n* de\n"},
-		{[]string{"exit", "-socket", socket, "-auto"}, "exit", "* nl\n  de\n"},
+		{nil, "exit", "* exit2\n  exit1\n"},
+		{[]string{"exit", "-socket", socket, "exit1"}, "exit", "  exit2\n* exit1\n"},
+		{[]string{"exit", "-socket", socket, "-auto"}, "exit", "* exit2\n  exit1\n"},
 		{[]string{"transport", "-socket", socket, "entry", "udp", "reality"}, "transport", "entry: udp, reality" + offered},
 		{[]string{"transport", "-socket", socket, "entry", "off"}, "transport", "entry: off" + offered},
 		{[]string{"transport", "-socket", socket, "entry", "automatic"}, "transport", "entry: automatic" + offered},

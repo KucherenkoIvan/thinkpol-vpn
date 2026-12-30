@@ -266,7 +266,7 @@ func lastLine(s *supervisor.Supervisor, space netmap.SpaceID, prefix string) str
 	return last
 }
 
-// TP-010's acceptance: two spaces on one server, from hand-made maps,
+// Two spaces on one server, from hand-made maps,
 // behind one public udp socket. Each worker gets only its own links, the
 // replies leave through the public socket, and nothing that fails
 // authentication reaches either worker.

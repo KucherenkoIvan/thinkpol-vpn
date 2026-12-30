@@ -198,7 +198,7 @@ func TestIPv6GuardRefusesWhatRoutingCantConfine(t *testing.T) {
 		}
 		out, err := exec.Command("ip", "netns", "exec", p.dev, "ping", "-4", "-c", "1", "-W", "2", "-I", "eth0", "192.0.2.1").CombinedOutput()
 		if err != nil {
-			t.Errorf("%s: IPv4 (the kill switch's, TP-048) refused: %v: %s", when, err, out)
+			t.Errorf("%s: IPv4 (the kill switch's) refused: %v: %s", when, err, out)
 		}
 	}
 	expect("applied")
@@ -403,12 +403,12 @@ func (p *pair) nft(t *testing.T, args ...string) string {
 	return string(out)
 }
 
-// A country-sized direct set (RU's IPv6: ~10k prefixes) goes into one
+// A country-sized direct set (~10k IPv6 prefixes) goes into one
 // transaction quickly, and the interval set matches by range.
 func TestIPv6GuardTakesACountrySizedSet(t *testing.T) {
 	p := newPair(t)
 	var b lists.Builder
-	for i := range 10088 {
+	for i := range 10000 {
 		n := uint32(0x2a000000) + uint32(i)*2 // every other /32 from 2a00::
 		_ = b.AddPrefix(netip.PrefixFrom(netip.AddrFrom16([16]byte{byte(n >> 24), byte(n >> 16), byte(n >> 8), byte(n)}), 32))
 	}

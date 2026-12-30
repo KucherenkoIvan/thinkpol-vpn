@@ -1,5 +1,5 @@
 # The lab's map of a space without a server and with two computers at home that relay,
-# device-c and device-b (TP-396). Both dial device-a, which dials nobody. Development
+# device-c and device-b. Both dial device-a, which dials nobody. Development
 # tooling; the format is in `tpol-admin map spec`.
 
 space:

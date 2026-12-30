@@ -122,8 +122,8 @@ func shapeLink(t *testing.T, router *lab.Node, ifaces []string, rate float64, rt
 		_, _ = execResult(router, 10*time.Second, "tc", "qdisc", "del", "dev", i, "root")
 		fmt.Fprintf(&b, "qdisc add dev %s root netem delay %dus rate %gmbit limit %d\n", i, (rtt / 2).Microseconds(), rate, limit)
 	}
-	router.WriteFile(t, "/tmp/tp302-netem", []byte(b.String()))
-	router.MustExec(t, "tc", "-batch", "/tmp/tp302-netem")
+	router.WriteFile(t, "/tmp/labnetem", []byte(b.String()))
+	router.MustExec(t, "tc", "-batch", "/tmp/labnetem")
 }
 
 // sendQueueCell is one measurement: a saturating upload, pings across it,

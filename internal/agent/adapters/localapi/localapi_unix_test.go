@@ -150,7 +150,7 @@ func isAnswered(t *testing.T, quit func(*Client, context.Context) error) {
 
 func TestTheCLIControlsTheNode(t *testing.T) {
 	relayID := netmap.NodeID{1}
-	s := serveMachine(t, me(), me(), agent.Status{Space: netmap.SpaceID{0xab, 1}, MapVersion: 7, Exits: []string{"nl", "de"}, Exit: "nl",
+	s := serveMachine(t, me(), me(), agent.Status{Space: netmap.SpaceID{0xab, 1}, MapVersion: 7, Exits: []string{"exit2", "exit1"}, Exit: "exit2",
 		EntryNodes: []agent.EntryNodeStatus{{ID: relayID, Name: "entry", Transports: []agent.EntryNodeTransport{{Name: "reality"}, {Name: "udp", FallbackOnly: true}}}, {ID: netmap.NodeID{2}, Transports: []agent.EntryNodeTransport{{Name: "reality"}}}}})
 	c := dial(t, s.socket)
 	ctx := context.Background()
@@ -231,10 +231,10 @@ func TestTheCLIControlsTheNode(t *testing.T) {
 	if got, err := c.AddressRules(ctx); err != nil || len(got) != len(own) {
 		t.Errorf("after the refusals: %v, %v", got, err)
 	}
-	if st, err := c.SetExit(ctx, "de"); err != nil || st.GetExit() != "de" || len(st.GetExits()) != 2 || st.GetExits()[1].GetName() != "de" {
+	if st, err := c.SetExit(ctx, "exit1"); err != nil || st.GetExit() != "exit1" || len(st.GetExits()) != 2 || st.GetExits()[1].GetName() != "exit1" {
 		t.Fatalf("exit: %v, %v", st, err)
 	}
-	if _, err := c.SetExit(ctx, "us"); RefusalIn(err).Code != "unknown_exit" {
+	if _, err := c.SetExit(ctx, "exit3"); RefusalIn(err).Code != "unknown_exit" {
 		t.Fatalf("got %v, want unknown_exit", err)
 	}
 	relay := relayID.String()
@@ -408,7 +408,7 @@ func TestAChangedAddressRuleDecides(t *testing.T) {
 // Sites are ahead of addresses, the narrower one first, and the rest is in the member's order.
 func TestSitesGoAheadOfAddresses(t *testing.T) {
 	var in []*localapiv1.AddressRule
-	for _, what := range []string{"0.0.0.0/0", "example.net", "192.0.2.0/24", "a.b.example.net", "пример.example", "b.example.net"} {
+	for _, what := range []string{"0.0.0.0/0", "example.net", "192.0.2.0/24", "a.b.example.net", "παράδειγμα.example", "b.example.net"} {
 		r := &localapiv1.AddressRule{Name: what, Action: localapiv1.AddressAction_ADDRESS_ACTION_DIRECT}
 		if _, err := parsePrefix(what); err == nil {
 			r.Prefix, r.Name = what, ""
@@ -423,7 +423,7 @@ func TestSitesGoAheadOfAddresses(t *testing.T) {
 	for _, r := range out {
 		got = append(got, r.Match.String())
 	}
-	if want := []string{"domain-suffix:a.b.example.net", "domain-suffix:b.example.net", "domain-suffix:example.net", "domain-suffix:xn--e1afmkfd.example", "cidr:0.0.0.0/0", "cidr:192.0.2.0/24"}; !slices.Equal(got, want) {
+	if want := []string{"domain-suffix:a.b.example.net", "domain-suffix:b.example.net", "domain-suffix:example.net", "domain-suffix:xn--hxajbheg2az3al.example", "cidr:0.0.0.0/0", "cidr:192.0.2.0/24"}; !slices.Equal(got, want) {
 		t.Errorf("got %v, want %v", got, want)
 	}
 }

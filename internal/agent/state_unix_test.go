@@ -48,7 +48,7 @@ func TestEveryPlaceIsChecked(t *testing.T) {
 			}
 			s := newTestSpace(t)
 			c := located(withConfig(t, s.nodeDir(t, s.b, 1), deviceSample))
-			choose(t, c, domain.Choices{KillSwitch: new(true), Exit: new("nl")})
+			choose(t, c, domain.Choices{KillSwitch: new(true), Exit: new("exit2")})
 			if err := os.MkdirAll(c.blobDir(), 0o700); err != nil {
 				t.Fatal(err)
 			}

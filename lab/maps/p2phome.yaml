@@ -1,4 +1,4 @@
-# The lab's map of a space without a server (TP-396): three computers at home, of which
+# The lab's map of a space without a server: three computers at home, of which
 # device-c lets the others in by p2p and relays between them. Development tooling; the
 # format is in `tpol-admin map spec`.
 

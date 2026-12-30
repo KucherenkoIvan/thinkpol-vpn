@@ -164,7 +164,7 @@ func (c *computer) change(t *testing.T, r rules, direct ...string) {
 // A direct site has its own TUN's address, its connections are opened from here once they may
 // leave, and with a rule that turns none goes on, or opens, until the app asks again.
 func TestADirectSiteByItsOwnTUN(t *testing.T) {
-	c := newComputer(t, rules{"direct.example": netmap.Direct, "tunnel.example": nl})
+	c := newComputer(t, rules{"direct.example": netmap.Direct, "tunnel.example": exit2})
 	real := netip.MustParseAddr("127.0.0.1")
 	to, got := ipstacktest.FarEnd(t, "127.0.0.1:0")
 	udp, _ := ipstacktest.Echo(t, to.String(), nil)
@@ -193,7 +193,7 @@ func TestADirectSiteByItsOwnTUN(t *testing.T) {
 		t.Errorf("a datagram: %q", got)
 	}
 
-	c.change(t, rules{"direct.example": nl})
+	c.change(t, rules{"direct.example": exit2})
 	if _, err := near.Read(make([]byte, 1)); err == nil || errors.Is(err, io.EOF) {
 		t.Errorf("an open connection hears %v", err)
 	}
@@ -245,7 +245,7 @@ func TestADirectSiteThatNothingLetsOut(t *testing.T) {
 // A direct site has its real address where that goes direct as well, and none of a family that
 // this computer has no way out by.
 func TestADirectSitesRealAddress(t *testing.T) {
-	c := newComputer(t, rules{"direct.example": netmap.Direct, "tunnel.example": nl}, "192.0.2.0/24")
+	c := newComputer(t, rules{"direct.example": netmap.Direct, "tunnel.example": exit2}, "192.0.2.0/24")
 	real, other, six := netip.MustParseAddr("192.0.2.1"), netip.MustParseAddr("198.51.100.1"), netip.MustParseAddr("2001:db8::1")
 	if a := c.Address("direct.example", real); a != real {
 		t.Errorf("direct by name and by address: %v", a)

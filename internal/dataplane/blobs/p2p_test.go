@@ -26,7 +26,7 @@ func TestP2PLinksAreAskedForAndAnswered(t *testing.T) {
 		want := []netip.AddrPort{netip.MustParseAddrPort("198.51.100.4:1025")}
 		var asks []netmap.NodeID
 		var refuse error
-		data, ref := geoip(t, "ru", "192.0.2.0/24")
+		data, ref := geoip(t, "dm", "192.0.2.0/24")
 		answering := node{addr: overlay(1)}
 		answering.Service = NewOnNet(Options{Store: newMemStore(data), Limits: fast, Log: slog.New(slog.DiscardHandler),
 			Answers: []Answer{AnswerP2P(func(_ context.Context, from netmap.NodeID, got P2PRequest) ([]netip.AddrPort, error) {
@@ -94,7 +94,7 @@ func TestWhatSleepsIsAskedForNothing(t *testing.T) {
 		asked := 0
 		tn.Fake(t, netip.AddrPortFrom(overlay(2), Port), func(net.Conn) { asked++ })
 		server := startMapNode(t, tn, 3, true, s.build(t, 2), 1)
-		_, ref := geoip(t, "ru", "192.0.2.0/24")
+		_, ref := geoip(t, "dm", "192.0.2.0/24")
 		device.plan.Want = []netmap.BlobRef{ref}
 		device.plan.Peers = []Peer{{ID: netmap.NodeID{2}, Addrs: []netip.Addr{overlay(2)}, Sleeps: true}, {ID: netmap.NodeID{3}, Addrs: []netip.Addr{server.addr}}}
 		device.Update(device.plan)

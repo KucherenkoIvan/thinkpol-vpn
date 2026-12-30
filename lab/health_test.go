@@ -16,7 +16,7 @@ import (
 )
 
 // TestHealthWithNoLinkUp: a device whose only server never answers says so
-// in `thinkpol status` (TP-140), whether the server drops every packet or
+// in `thinkpol status`, whether the server drops every packet or
 // every dial fails (no route to it), and health is ok again once the link
 // comes up.
 func TestHealthWithNoLinkUp(t *testing.T) {
@@ -34,12 +34,12 @@ func TestHealthWithNoLinkUp(t *testing.T) {
 	noLinkUp, healthOK := health("down", "no_link_up"), health("ok")
 
 	t.Run("the server drops every packet", func(t *testing.T) {
-		server.MustExec(t, "nft", "-f", "-", "--", `table inet tp140 {
+		server.MustExec(t, "nft", "-f", "-", "--", `table inet labblock {
 			chain input { type filter hook input priority -10; policy accept; udp dport 4500 drop; }
 		}`)
 		up := startUp(t, dev)
 		waitStatus(t, dev, noLinkUp)
-		server.MustExec(t, "nft", "delete", "table", "inet", "tp140")
+		server.MustExec(t, "nft", "delete", "table", "inet", "labblock")
 		waitStatus(t, dev, healthOK)
 		if err := up.Stop(); err != nil {
 			t.Fatal(err)
@@ -65,7 +65,7 @@ func TestHealthWithNoLinkUp(t *testing.T) {
 // device-a's chain ends at server-2, relayed by server-1. server-2 drops
 // every WireGuard handshake initiation that reaches it while its links
 // stay up, so device-a's first hop is up and its exit never answers:
-// `thinkpol status` says exit_node_no_handshake (TP-195), not no_link_up,
+// `thinkpol status` says exit_node_no_handshake, not no_link_up,
 // within exitNoHandshakeBound of the first hop coming up, and health is ok
 // again once the exit answers.
 func TestHealthWithAnExitThatNeverHandshakes(t *testing.T) {
@@ -87,7 +87,7 @@ func TestHealthWithAnExitThatNeverHandshakes(t *testing.T) {
 	// WireGuard data (32 bytes and up, in 16-byte steps) never have that
 	// length, so the links stay up.
 	initiation := 8 + udp.Overhead + path.HeaderSize + device.MessageInitiationSize
-	s2.MustExec(t, "nft", "-f", "-", "--", fmt.Sprintf(`table inet tp195 {
+	s2.MustExec(t, "nft", "-f", "-", "--", fmt.Sprintf(`table inet labblock {
 		chain input { type filter hook input priority -10; policy accept; udp dport 4500 udp length %d drop; }
 	}`, initiation))
 
@@ -118,7 +118,7 @@ func TestHealthWithAnExitThatNeverHandshakes(t *testing.T) {
 		t.Fatalf("the first hop is up: %v", err)
 	}
 
-	s2.MustExec(t, "nft", "delete", "table", "inet", "tp195")
+	s2.MustExec(t, "nft", "delete", "table", "inet", "labblock")
 	lab.Eventually(t, 60*time.Second, func() error { return status(health("ok")) })
 	for _, p := range up {
 		if err := p.Stop(); err != nil {

@@ -18,9 +18,9 @@ import (
 // member's "off" stands over the owner's "on", and an empty list is a choice.
 func TestAChoiceFallsBackToTheOwnersThenTheBuiltIn(t *testing.T) {
 	list := []netmap.Rule{{Action: netmap.Direct}}
-	owner := domain.Choices{ConnectOnBoot: new(true), Mode: new(domain.ModeLAN), SplitTunnel: new(rules.SplitTunnelOff), Exit: new("nl"), AddressRules: &list, Apps: &[]string{"org.example.a"},
+	owner := domain.Choices{ConnectOnBoot: new(true), Mode: new(domain.ModeLAN), SplitTunnel: new(rules.SplitTunnelOff), Exit: new("exit2"), AddressRules: &list, Apps: &[]string{"org.example.a"},
 		KillSwitch: new(true), AllowLocalNetwork: new(true)}
-	owners := domain.Settings{ConnectOnBoot: true, Mode: domain.ModeLAN, Rules: rules.Local{SplitTunnel: rules.SplitTunnelOff, Exit: "nl", Rules: list, Apps: []string{"org.example.a"}}, KillSwitch: true, AllowLocalNetwork: true}
+	owners := domain.Settings{ConnectOnBoot: true, Mode: domain.ModeLAN, Rules: rules.Local{SplitTunnel: rules.SplitTunnelOff, Exit: "exit2", Rules: list, Apps: []string{"org.example.a"}}, KillSwitch: true, AllowLocalNetwork: true}
 	but := func(change func(*domain.Settings)) domain.Settings {
 		s := owners
 		change(&s)
@@ -66,7 +66,7 @@ func TestTheSpacesDefaultComesLast(t *testing.T) {
 	}
 
 	fives := &netmap.IdleCheck{Min: 5 * time.Second, Max: 5 * time.Second}
-	got = domain.Settle(domain.Choices{KillSwitch: new(false), Exit: new("nl")},
+	got = domain.Settle(domain.Choices{KillSwitch: new(false), Exit: new("exit2")},
 		domain.Choices{KillSwitch: new(true), AllowLocalNetwork: new(false), DNSUpstreams: new([]netip.AddrPort(nil)), Links: map[string]netmap.LinkTiming{"udp": {IdleCheck: fives}}}, space)
 	if got.KillSwitch || got.AllowLocalNetwork || got.DNSUpstreams != nil || got.Links["udp"].IdleCheck != fives || *got.Links["udp"].WakeupLimit != 8*time.Second {
 		t.Errorf("the space's went over the member's or config.json's: %+v", got)
@@ -92,7 +92,7 @@ func TestAPickIsCheckedAgainstTheMap(t *testing.T) {
 		Peers: []netmap.Peer{{ID: device, Sleeps: true}},
 	}
 	exits := noExit
-	exits.Rules, exits.Presets.Exits = []netmap.Rule{{Match: netmap.Match{Kind: netmap.MatchDefault}, Action: netmap.ToChain("nl")}}, []string{"nl"}
+	exits.Rules, exits.Presets.Exits = []netmap.Rule{{Match: netmap.Match{Kind: netmap.MatchDefault}, Action: netmap.ToChain("exit2")}}, []string{"exit2"}
 	off, automatic := domain.TransportChoice{Off: true}, domain.TransportChoice{}
 	pick := func(c domain.TransportChoices, entry netmap.NodeID, choice domain.TransportChoice) func() (domain.Choices, bool, error) {
 		return func() (domain.Choices, bool, error) { return c.PickTransports(noExit, entry, choice) }
@@ -110,9 +110,9 @@ func TestAPickIsCheckedAgainstTheMap(t *testing.T) {
 		"the tunnel, no exit":   {other(domain.PickMode(noExit, domain.ModeTunnel)), domain.Choices{}, false, domain.ErrNoExit},
 		"lan, no exit":          {other(domain.PickMode(noExit, domain.ModeLAN)), domain.Choices{Mode: new(domain.ModeLAN)}, false, nil},
 		"no mode there is":      {other(domain.PickMode(exits, "vpn")), domain.Choices{}, false, domain.ErrUnknownMode},
-		"an exit":               {other(domain.PickExit(exits, "nl")), domain.Choices{Exit: new("nl")}, false, nil},
+		"an exit":               {other(domain.PickExit(exits, "exit2")), domain.Choices{Exit: new("exit2")}, false, nil},
 		"the space's exit":      {other(domain.PickExit(noExit, "")), domain.Choices{Exit: new("")}, false, nil},
-		"another exit":          {other(domain.PickExit(exits, "us")), domain.Choices{}, false, domain.ErrUnknownExit},
+		"another exit":          {other(domain.PickExit(exits, "exit3")), domain.Choices{}, false, domain.ErrUnknownExit},
 		"transports":            {pick(nil, first, domain.TransportChoice{Order: []string{"udp", "udp"}}), domain.Choices{Transports: domain.TransportChoices{first: {Order: []string{"udp"}}}}, false, nil},
 		"another transport":     {pick(nil, first, domain.TransportChoice{Order: []string{"reality"}}), domain.Choices{}, false, domain.ErrUnknownTransport},
 		"a fallback":            {pick(nil, first, domain.TransportChoice{Order: []string{"xhttp"}}), domain.Choices{}, false, domain.ErrFallbackOnly},

@@ -1,4 +1,4 @@
-# The lab's reality map (TP-201): device-a and device-b reach server-1
+# The lab's reality map: device-a and device-b reach server-1
 # over reality, server-1 serving it through its shared listener with the
 # lab's camouflage site (lab.StartCamouflage) as its target. Development
 # tooling; the format is in `tpol-admin map spec`.

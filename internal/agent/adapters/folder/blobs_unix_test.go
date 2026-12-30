@@ -15,10 +15,10 @@ import (
 // private, and nothing behind a symlink or in a directory others can
 // write is read or written.
 func TestTheCacheIsCheckedAsEveryPlace(t *testing.T) {
-	ru, ref := newList(t, "ru", "192.0.2.0/24")
+	dm, ref := newList(t, "dm", "192.0.2.0/24")
 	bd := filepath.Join(trusteddirtest.TempDir(t), "blobs")
 	d := Cache{Dir: bd, Log: slog.New(slog.DiscardHandler)}
-	if err := d.Save(ref, ru); err != nil {
+	if err := d.Save(ref, dm); err != nil {
 		t.Fatal(err)
 	}
 	file := filepath.Join(bd, blobFileName(ref.SHA256))
@@ -33,8 +33,8 @@ func TestTheCacheIsCheckedAsEveryPlace(t *testing.T) {
 	}
 
 	// A symlink in place of the blob is not followed.
-	elsewhere := filepath.Join(trusteddirtest.TempDir(t), "ru")
-	writeFile(t, elsewhere, ru, 0o600)
+	elsewhere := filepath.Join(trusteddirtest.TempDir(t), "dm")
+	writeFile(t, elsewhere, dm, 0o600)
 	if err := os.Remove(file); err != nil {
 		t.Fatal(err)
 	}
@@ -49,14 +49,14 @@ func TestTheCacheIsCheckedAsEveryPlace(t *testing.T) {
 	}
 
 	// A directory others can write is neither read nor written.
-	writeFile(t, file, ru, 0o600)
+	writeFile(t, file, dm, 0o600)
 	if err := os.Chmod(bd, 0o777); err != nil {
 		t.Fatal(err)
 	}
 	if got := d.Load(ref); got != nil {
 		t.Error("loaded a blob from a directory others can write")
 	}
-	if err := d.Save(ref, ru); err == nil {
+	if err := d.Save(ref, dm); err == nil {
 		t.Error("saved a blob into a directory others can write")
 	}
 }

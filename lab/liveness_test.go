@@ -322,8 +322,8 @@ func closed(t *testing.T, p *lab.Process, name string, from int, within time.Dur
 //   - dead one way (deadOneWay): a blackhole from server-1 under a
 //     one-way stream from device-a, found within the busy bound by
 //     device-a and by server-1, the receive-only end, on udp (by
-//     device-a's close notice), within the idle bound on reality (owner,
-//     2026-11-22: the notice waits behind the stalled stream there).
+//     device-a's close notice), within the idle bound on reality (the
+//     notice waits behind the stalled stream there).
 func TestLinksUnderTraffic(t *testing.T) {
 	t.Parallel()
 	for _, transport := range []string{"reality", "udp"} {

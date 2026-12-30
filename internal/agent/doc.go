@@ -2,8 +2,7 @@
 // follows its space's maps and applies each, runs the data plane, and
 // hands `thinkpol up` what runs the node next to the local API (package
 // localapi). Server-only parts live in agent/supervisor and agent/worker;
-// installing it as the host's service is agent/service's. Not yet:
-// updating itself (TP-044).
+// installing it as the host's service is agent/service's.
 //
 // # What binds what
 //

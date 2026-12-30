@@ -25,7 +25,7 @@ import (
 // read-only, or it would take the servers' new one. Last, server-1 and
 // then server-2 are restarted without their isolation: a node that isn't
 // closed off runs no section with relay, egress or listeners, so each takes no link, relays and forwards
-// nothing, and leaves its host's network alone (TP-111).
+// nothing, and leaves its host's network alone.
 func TestEgressThroughAnExit(t *testing.T) {
 	t.Parallel()
 	l := lab.Start(t, lab.Standard())
@@ -69,7 +69,7 @@ func TestEgressThroughAnExit(t *testing.T) {
 	waitLog(t, up["server-2"], `msg="map applied" .*version=`+version1+` .*egress=on `)
 	waitStatus(t, s2, mapApplied(version1), uplink(s2.Interface(lab.NetServers), true, true))
 	waitStatus(t, devA, mapApplied(version1))
-	// The device's route-table mode (TP-018) sends everything but its
+	// The device's route-table mode sends everything but its
 	// link endpoints into the TUN: its rule is "default -> chain:out".
 
 	web := inet.Capture(t, "tcp port 80")
@@ -179,7 +179,7 @@ func TestEgressThroughAnExit(t *testing.T) {
 		t.Fatalf("%d packets reached the internet with egress off, the first from %s", len(leaked), leaked[0].Src)
 	}
 
-	// No isolation (TP-111): a server restarted on the built-in defaults
+	// No isolation: a server restarted on the built-in defaults
 	// (-no-config) isn't closed off, and doesn't run what its map asks. First
 	// server-1, the relay device-a links to (the map makes server-2 the
 	// exit again), then server-2, the exit: neither listens, so no link

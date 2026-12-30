@@ -48,8 +48,7 @@ func startUpEnv(t *testing.T, n *lab.Node, env string, args ...string) *lab.Proc
 // otherwise, merged into it in turn (objects key by key, anything else
 // replaced). A server-* runs closed off, a namespace per worker, and allows
 // ingress, relay and egress; any other node starts in mode tunnel. Both have
-// every transport. Only config.json has a node run closed off, never its map
-// (TP-111).
+// every transport. Only config.json has a node run closed off, never its map.
 func configure(t *testing.T, n *lab.Node, over ...string) {
 	t.Helper()
 	base := `{"mode": "tunnel", "transports": {"reality": {}, "udp": {}, "p2p": {}}}`

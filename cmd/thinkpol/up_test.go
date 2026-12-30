@@ -49,7 +49,7 @@ func runAdmin(t *testing.T, args ...string) {
 	}
 }
 
-// m0Node makes the lab's M0 keys and map and lays out node's space under dir: its
+// m0Node makes the keys and the map of lab/maps/m0.yaml and lays out node's space under dir: its
 // own key, the space's trust, the map.
 func m0Node(t *testing.T, node string) (dir, keys string) {
 	t.Helper()

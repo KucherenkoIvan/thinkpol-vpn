@@ -50,7 +50,7 @@ func main() {
 }
 
 func dispatch(ctx context.Context, mode string, args []string) error {
-	// The owner's commands run as the owner: as root the evidence would
+	// The tester's commands run as the tester: as root the evidence would
 	// turn root's. Only devicetest-root runs as root, started with sudo.
 	if os.Geteuid() == 0 {
 		return errors.New("run devicetest as yourself, not as root: it asks for sudo itself")

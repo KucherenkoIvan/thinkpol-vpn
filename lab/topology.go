@@ -104,7 +104,7 @@ const (
 // Upstream is Standard with a camouflage target, the real site a
 // disguised entry forwards unrecognized clients to, on a network of its
 // own behind the router: an entry node's connection to it crosses the router,
-// where a censor sees it (TP-026's upstream tell), as a client's
+// where an observer sees it, as a client's
 // connection to the entry does.
 func Upstream() Topology {
 	t := Standard().WithNetworks(Network{Name: NetWorld})

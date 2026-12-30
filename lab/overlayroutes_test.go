@@ -15,7 +15,7 @@ import (
 )
 
 // otherVPN is the stand-in for another VPN's full tunnel on device-a, laid
-// out as NetBird lays out an exit node: a kernel WireGuard link to the
+// out as such programs do it: a kernel WireGuard link to the
 // router, which forwards what comes out of it; both families' defaults
 // into it in a table of its own (otherVPNTable), looked up by a rule
 // ahead of thinkpol's for every packet without its own mark, after a rule
@@ -30,7 +30,7 @@ const (
 	otherVPNMark  = "0x1bd00"
 )
 
-// otherVPNRules are NetBird's policy rules, both families.
+// otherVPNRules are the other VPN's policy rules, both families.
 var otherVPNRules = [][]string{
 	{"pref", "105", "lookup", "main", "suppress_prefixlength", "0"},
 	{"pref", "110", "not", "fwmark", otherVPNMark, "lookup", otherVPNTable},
@@ -40,7 +40,7 @@ var otherVPNRules = [][]string{
 // into the other VPN, links' packets (marked 0x7470) and those for the space's
 // network; and by the physical networks, what is neither a link's nor the other
 // VPN's own (stray).
-const sentCounters = "tp296"
+const sentCounters = "labsent"
 
 // TestOverlayRoutesLeaveTheRestToAnotherVPN runs device-a in mode
 // lan beside a stand-in for another VPN's full tunnel whose rules

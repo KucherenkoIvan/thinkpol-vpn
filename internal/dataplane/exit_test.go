@@ -32,7 +32,7 @@ func TestAnExitForwardsItsPeersInternetTraffic(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				net := memory.NewNetwork(memory.Datagram)
 				a, s, b := m0()
-				withChain(t, a, s, "default -> chain:nl")
+				withChain(t, a, s, "default -> chain:exit2")
 				exitServer(s, tc.egress)
 				s.closedOff = tc.closedOff
 				for _, nd := range []*node{s, a, b} {
@@ -89,7 +89,7 @@ func TestAnExitThatSomebodyWorksOn(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		net := memory.NewNetwork(memory.Datagram)
 		a, s, b := m0()
-		withChain(t, a, s, "default -> chain:nl")
+		withChain(t, a, s, "default -> chain:exit2")
 		exitServer(s, true)
 		o := &outlet{}
 		s.outlet = o
@@ -133,7 +133,7 @@ func TestEgressOffStopsForwarding(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		net := memory.NewNetwork(memory.Datagram)
 		a, s, _ := m0()
-		withChain(t, a, s, "default -> chain:nl")
+		withChain(t, a, s, "default -> chain:exit2")
 		exitServer(s, true)
 		s.closedOff = true
 		for _, nd := range []*node{s, a} {

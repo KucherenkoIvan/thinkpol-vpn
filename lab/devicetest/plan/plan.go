@@ -1,11 +1,11 @@
 // Package plan is what a device-test plan is written in: data, not code.
 // A plan lists its steps, and each step its operations: a root read (a
 // listing the core allows), a change (one of the core's kinds), undoing
-// the newest change now, or asking the owner to do something. The runner (lab/devicetest) does exactly what
-// the plan lists and nothing else; a plan can't run a command or reach
-// the core (depguard), so its listing is everything a run may do. A plan
-// records and never judges: what a run saw is judged afterwards, from
-// the evidence.
+// the newest change now, or asking the tester to do something. The runner
+// (lab/devicetest) does exactly what the plan lists and nothing else; a
+// plan can't run a command or reach the core (depguard), so its listing is everything
+// a run may do. A plan records and never judges: what a run saw is judged
+// afterwards, from the evidence.
 package plan
 
 import (
@@ -16,9 +16,9 @@ import (
 	"time"
 )
 
-// Plan is one ticket's device run.
+// Plan is one device run.
 type Plan struct {
-	// Ticket is the ticket's id (TP-NNN), or "selftest".
+	// Ticket is the plan's id (TP-NNN), or "selftest".
 	Ticket string
 	Title  string
 	// Budget is the run's deadline: past it the dead-man restores the
@@ -56,7 +56,7 @@ const (
 	OpDo
 	// OpUndoLast undoes the plan's newest change now, not only at the end.
 	OpUndoLast
-	// OpAsk asks the owner to do something and waits for Enter.
+	// OpAsk asks the tester to do something and waits for Enter.
 	OpAsk
 )
 
@@ -67,7 +67,7 @@ type Op struct {
 	Change Change
 	// Text is what an ask asks, one line.
 	Text string
-	// IfFailed is what the owner types if the operation fails, one line:
+	// IfFailed is what the tester types if the operation fails, one line:
 	// the run's stop prompt says it in place of "the plan doesn't say".
 	IfFailed string
 }
@@ -88,13 +88,13 @@ func Do(c Change) Op { return Op{Kind: OpDo, Change: c} }
 func UndoLast() Op { return Op{Kind: OpUndoLast} }
 
 // Ask prints text after the time on the run's one terminal, waits for
-// Enter and saves the line the owner typed before it, a note, in the
+// Enter and saves the line the tester typed before it, a note, in the
 // evidence. The dead-man's budget runs while it waits (the prompt says
 // how much is left), the run checks it still records before and after
 // the wait, and a Ctrl-C stops the run once Enter is pressed.
 func Ask(text string) Op { return Op{Kind: OpAsk, Text: text} }
 
-// IfFailed is op with what the owner types if it fails, one line.
+// IfFailed is op with what the tester types if it fails, one line.
 func IfFailed(op Op, text string) Op {
 	op.IfFailed = text
 	return op

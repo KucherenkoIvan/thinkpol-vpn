@@ -16,7 +16,7 @@ func leftFiles(t *testing.T) (f Folder, lists string) {
 	f = newFolder(t)
 	s := newSpace(t)
 	lists = filepath.Join(filepath.Dir(f.Data), "cache", "blobs")
-	if err := errors.Join(f.Save(s), storedChoices(t, f).Change(domain.Choices{Exit: new("nl")}),
+	if err := errors.Join(f.Save(s), storedChoices(t, f).Change(domain.Choices{Exit: new("exit2")}),
 		f.SaveJoinRecord(domain.JoinRecord{JoinRequest: domain.JoinRequest{Link: "a link"}, JoinKeys: domain.JoinKeys{Map: s.Keys.Map, WireGuard: s.Keys.WireGuard}})); err != nil {
 		t.Fatal(err)
 	}

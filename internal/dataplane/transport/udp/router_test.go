@@ -314,8 +314,7 @@ func TestRouterRoutesAndRejects(t *testing.T) {
 // A new Router, which a gate restart makes, refuses what its
 // predecessor routed: a tap's replay doesn't reach a worker while it could
 // still be fresh. What is sealed in the second the Router started in, or
-// later, routes as before, so the dialer carries on with the same sender
-// (TP-069).
+// later, routes as before, so the dialer carries on with the same sender.
 func TestANewRouterRefusesWhatWasSealedBeforeIt(t *testing.T) {
 	c := &clock{}
 	tr := New(Options{Now: c.now})
@@ -352,7 +351,7 @@ func TestANewRouterRefusesWhatWasSealedBeforeIt(t *testing.T) {
 // A Router takes what was sealed in the second it started in, and refuses
 // what was sealed in the second before: the sealed send time has a
 // one-second resolution, and refusing the start's own second would refuse
-// genuine traffic for up to a second after every start (TP-069).
+// genuine traffic for up to a second after every start.
 func TestARouterTakesTheSecondItStartedIn(t *testing.T) {
 	c := &clock{}
 	tr := New(Options{Now: c.now})
@@ -377,7 +376,7 @@ func TestARouterTakesTheSecondItStartedIn(t *testing.T) {
 // clock, so an NTP step after the start moves it along: a node that
 // started ahead and stepped back still takes a dialer with the right
 // time, and one that started behind and stepped forward still refuses a
-// capture sealed before it started (TP-069).
+// capture sealed before it started.
 func TestTheStartRuleFollowsAClockStep(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
@@ -410,7 +409,7 @@ func TestTheStartRuleFollowsAClockStep(t *testing.T) {
 
 // A worker's Listener, behind a Router that started before it, has no
 // start rule of its own: a worker restart costs a dialer whose clock runs
-// behind nothing, and the Router still refuses the replays (TP-069).
+// behind nothing, and the Router still refuses the replays.
 func TestAWorkerStartedAfterItsRouterTakesALaggingDialer(t *testing.T) {
 	c := &clock{}
 	tr := New(Options{Now: c.now})

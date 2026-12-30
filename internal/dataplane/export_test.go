@@ -34,7 +34,7 @@ func PutPeerOnDeviceForTest(e *Engine, peer netmap.NodeID, device string) {
 }
 
 // RouteDefaultsToOverlayForTest makes later Applies route 0.0.0.0/0 and ::/0
-// to the overlay device, as a rule would (TP-015).
+// to the overlay device, as a rule would.
 func RouteDefaultsToOverlayForTest(e *Engine) {
 	e.mu.Lock()
 	defer e.mu.Unlock()

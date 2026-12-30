@@ -326,22 +326,22 @@ func (d *device) taken(t *testing.T, e *routetable.Enforcer) {
 	await(t, e.Changed(), "a re-Apply after the changes", func() bool { return strings.Contains(d.ip(t, "rule"), "192.168.77.0/24") })
 }
 
-// countrySized is a direct set the size of RU's (TP-016: 12,895 IPv4 and
-// 10,088 IPv6 prefixes), none of them mergeable.
+// countrySized is a direct set the size of a large country's, none of its
+// prefixes mergeable.
 func countrySized(t testing.TB) *lists.Set {
 	t.Helper()
 	var b lists.Builder
-	for i := range 12895 {
+	for i := range 13000 {
 		n := uint32(0x05000000) + uint32(i)*512 // every other /24 from 5.0.0.0
 		_ = b.AddPrefix(netip.PrefixFrom(netip.AddrFrom4([4]byte{byte(n >> 24), byte(n >> 16), byte(n >> 8), 0}), 24))
 	}
-	for i := range 10088 {
+	for i := range 10000 {
 		n := uint32(0x2a000000) + uint32(i)*2 // every other /32 from 2a00::
 		_ = b.AddPrefix(netip.PrefixFrom(netip.AddrFrom16([16]byte{byte(n >> 24), byte(n >> 16), byte(n >> 8), byte(n)}), 32))
 	}
 	b.AddSet(local())
 	s, st := b.Build()
-	if st.Prefixes4+st.Prefixes6 < 22983 {
+	if st.Prefixes4+st.Prefixes6 < 23000 {
 		t.Fatalf("the set has %d prefixes", st.Prefixes4+st.Prefixes6)
 	}
 	return s
@@ -354,7 +354,7 @@ func TestCountrySizedTable(t *testing.T) {
 	before := d.state(t)
 	e := d.enforcer(t)
 	ctx := context.Background()
-	ru := routetable.Want{TUN: "thinkpol0", Direct: countrySized(t), IPv6: true,
+	domestic := routetable.Want{TUN: "thinkpol0", Direct: countrySized(t), IPv6: true,
 		Bypass: []netip.Addr{netip.MustParseAddr("203.0.113.7")}}
 	timed := func(what string, f func() error) time.Duration {
 		t.Helper()
@@ -364,20 +364,20 @@ func TestCountrySizedTable(t *testing.T) {
 		}
 		took := time.Since(start)
 		t.Logf("%s: %v", what, took.Round(time.Millisecond))
-		// Generous: a laptop does this in about a second; the bound only
+		// Generous: this takes about a second; the bound only
 		// catches something quadratic.
 		if took > 20*time.Second {
 			t.Errorf("%s took %v", what, took)
 		}
 		return took
 	}
-	timed("connect, all but domestic (first Apply)", func() error { return e.Enforce(ctx, ru) })
+	timed("connect, all but domestic (first Apply)", func() error { return e.Enforce(ctx, domestic) })
 	t.Logf("routes in the table: %d", e.Status().Routes)
 	d.expect(t, map[string]string{"5.0.2.9": "via 192.0.2.1", "5.0.1.9": "tunnel", "2a00:2::1": "via 2001:db8:1::1", "2a00:1::1": "tunnel"})
 
 	// A map that moves an endpoint: one route changes, the rest is a dump
 	// and a diff.
-	moved := ru
+	moved := domestic
 	moved.Bypass = []netip.Addr{netip.MustParseAddr("203.0.113.8")}
 	timed("re-Apply with one endpoint moved", func() error { return e.Enforce(ctx, moved) })
 
@@ -450,11 +450,11 @@ func TestHostileLocalNetworkRoutes(t *testing.T) {
 	d.expect(t, map[string]string{"fd12:3456:789a:1::9": "unreachable", "2001:db8:ab::9": "unreachable"})
 }
 
-// What the review of TP-057 asked for: gateways resolve on the physical
+// Gateways resolve on the physical
 // side wherever they are (inside the overlay's range, on an interface
 // created after Enforce), on-link doesn't override what the rules tunnel;
 // and what routing can't confine, sockets bound to an interface, the
-// IPv6 leak guard does (TP-021).
+// IPv6 leak guard does.
 func TestGatewaysOnLinksAndBoundSockets(t *testing.T) {
 	t.Parallel()
 	d := newDevice(t)
@@ -530,9 +530,9 @@ func TestGatewaysOnLinksAndBoundSockets(t *testing.T) {
 		}
 	}
 	// IPv4 bound sockets still leave by main's default: the kill
-	// switch's to confine (TP-048).
+	// switch's to confine.
 	if !d.ping(t, "8.8.8.8", "-4", "-I", "eth0") {
-		t.Error("an IPv4 ping bound to eth0 wasn't answered (documented: it leaves until TP-048)")
+		t.Error("an IPv4 ping bound to eth0 wasn't answered (documented: it leaves without the kill switch)")
 	}
 	if !strings.Contains(d.nftTables(t), firewall.GuardTable) {
 		t.Errorf("no guard table:\n%s", d.nftTables(t))

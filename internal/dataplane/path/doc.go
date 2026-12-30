@@ -125,25 +125,17 @@
 //
 // What the lanes can't reach is the outer TCP's own send buffer below the
 // writer (a reality link's unsent bytes): under a saturating upload at
-// 2–20 Mbit/s the lab measured 0.1–1.2 MB unsent with the kernel's own
-// bound, 0.4–0.8 s at the rate, whatever the link queue. So reality
+// 2–20 Mbit/s the kernel's own bound leaves 0.4–0.8 s of data unsent,
+// whatever the link queue. So reality
 // bounds it (TCP_NOTSENT_LOWAT, its unsent_limit_bytes: the reality
 // package doc), and the packets that would have waited there wait in
-// these lanes instead: with it, at 2 Mbit/s and a 100 ms round trip,
-// handshakes complete about 0.3 s after falling due rather than 7 s, and
-// the median round trip under load is 243–267 ms rather than 729–764 (3
-// runs each, TP-305); CoDel drops about half as many packets as before
-// and the WireGuard control lane never fills. At 100 Mbit/s and 100 ms
-// the default bound and the control arm (the same build with the bound
-// off, the kernel's own) measured within noise: medians of 77.8 against
-// 78.4 Mbit/s with the order balanced (16 runs each) and 78.3 against
-// 76.6 (6 each); pooled with two labs that ran the bound first every
-// time, 76.4 against 78.6 (25 each, −2.8 %, single runs 61–82). Off
-// (unsent_limit_bytes 0), at 2 Mbit/s the lanes still halve the median round
-// trip under load (0.73–0.79 s against 1.58–1.68 s with a tail-drop queue)
-// and cut the inner TCP's retransmits to a third, but handshakes wait
-// behind the outer buffer; at 5 Mbit/s goodput was about 8% lower (one
-// run per cell).
+// these lanes instead: at 2 Mbit/s and a 100 ms round trip,
+// handshakes then complete within a second of falling due rather than after 7 s,
+// the median round trip under load is about a third, and the WireGuard
+// control lane never fills. At 100 Mbit/s and 100 ms the bound costs no
+// goodput that shows. With it off (unsent_limit_bytes 0) the lanes still
+// halve the median round trip under load at 2 Mbit/s, but handshakes wait
+// behind the outer buffer.
 //
 // The bound's default size is the link's own (reality.NotSentFor), from
 // what this layer measures of it (pace.go) and hands its transport as a
@@ -192,9 +184,9 @@
 // sender knows only its candidate first hops per peer ([Peer]): adjacent
 // nodes, or the peer itself for a direct link. Each relay knows only its
 // next hops toward either end. Device-to-device through a relay is a first
-// hop whose route delivers to the other device; a chain ru-entry → nl-exit
-// is the exit node peer reached with ru-entry as its first hop, whose route leads
-// to nl-exit. First hops and next hops come in priority order.
+// hop whose route delivers to the other device; a chain entry → exit
+// is the exit node peer reached with entry as its first hop, whose route leads
+// to exit. First hops and next hops come in priority order.
 //
 // # Liveness
 //

@@ -17,7 +17,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/lab"
 )
 
-// The lab's measurements of coalescing (TP-304; docs/design/transports.md
+// The lab's measurements of coalescing (docs/design/transports.md
 // "Writing what is already queued") judge rates and round trips, which
 // depend on what else the lab's machine runs. So `make lab-test` runs only
 // TestCoalescingReachesEveryWriter, which counts records, and
@@ -307,15 +307,15 @@ func TestCoalescingThroughputFloor(t *testing.T) {
 			c := k.iperf(way.from, way.to, way.addr, d)
 			way.got[arm] = append(way.got[arm], c.mbit)
 			cpu := float64(cpuTicks(k.relay)-ticks) / d.Seconds()
-			t.Logf("TP304 %s %s: TCP %.0f Mbit/s, the relay at %.0f%% of a CPU; the sender wrote %s", arm, way.name, c.mbit, cpu, writtenBy(t, way.from).since(before))
+			t.Logf("coalescing: %s %s: TCP %.0f Mbit/s, the relay at %.0f%% of a CPU; the sender wrote %s", arm, way.name, c.mbit, cpu, writtenBy(t, way.from).since(before))
 		}
 		full := queueFull(k.devA)
 		u := k.iperf(k.devA, k.devB, k.b4, 10*time.Second, "-u", "-b", "400M", "-l", "1200")
-		t.Logf("TP304 %s UDP 400 Mbit/s offered: %.0f received, %.1f%% lost; device-a's queue_full +%d", arm, u.mbit, u.lost, queueFull(k.devA)-full)
+		t.Logf("coalescing: %s UDP 400 Mbit/s offered: %.0f received, %.1f%% lost; device-a's queue_full +%d", arm, u.mbit, u.lost, queueFull(k.devA)-full)
 	})
 	for name, got := range map[string]map[string][]float64{"a→b": ab, "b→a": ba} {
 		on, off := medianOf(got["on"]), medianOf(got["off"])
-		t.Logf("TP304 %s medians: on %.0f, off %.0f Mbit/s (%.1f×); runs on %.0f, off %.0f", name, on, off, on/off, got["on"], got["off"])
+		t.Logf("coalescing: %s medians: on %.0f, off %.0f Mbit/s (%.1f×); runs on %.0f, off %.0f", name, on, off, on/off, got["on"], got["off"])
 		if off <= 0 || on < 2*off {
 			t.Errorf("%s: coalescing carries %.0f Mbit/s against %.0f, want at least twice", name, on, off)
 		}
@@ -390,7 +390,7 @@ func TestCoalescingKeepsLightLoadLatency(t *testing.T) {
 		cell := key{arm, load}
 		p50[cell] = append(p50[cell], at(50))
 		p95[cell] = append(p95[cell], at(95))
-		t.Logf("TP304 coalesce %s, %s: ping p10 %v, p25 %v, median %v, p75 %v, p90 %v, p95 %v; device-a wrote %s", arm, load, at(10), at(25), at(50), at(75), at(90), at(95), wrote)
+		t.Logf("coalescing: %s, %s: ping p10 %v, p25 %v, median %v, p75 %v, p90 %v, p95 %v; device-a wrote %s", arm, load, at(10), at(25), at(50), at(75), at(90), at(95), wrote)
 	}
 	loaded := func(arm, load string) {
 		done := make(chan struct{})
@@ -417,7 +417,7 @@ func TestCoalescingKeepsLightLoadLatency(t *testing.T) {
 	for _, load := range []string{"idle, CPUs awake", "50 Mbit/s, CPUs awake", "idle", "50 Mbit/s"} {
 		m, m0 := medianOf(p50[key{"on", load}]), medianOf(p50[key{"off", load}])
 		q, q0 := medianOf(p95[key{"on", load}]), medianOf(p95[key{"off", load}])
-		t.Logf("TP304 %s: ping median on %v, off %v; p95 on %v, off %v", load, m, m0, q, q0)
+		t.Logf("coalescing: %s: ping median on %v, off %v; p95 on %v, off %v", load, m, m0, q, q0)
 		if load == "50 Mbit/s" {
 			for _, arm := range []string{"on", "off"} {
 				if busy, idle := medianOf(p50[key{arm, load}]), medianOf(p50[key{arm, "idle"}]); busy == 0 || busy > idle {
@@ -465,8 +465,8 @@ func TestCoalescingOnASlowLink(t *testing.T) {
 			<-done
 			sizes := recordSizes(c.Stop(), dev, relay)
 			got[arm] = append(got[arm], r.pingMedian)
-			t.Logf("TP304 coalesce %s %s", arm, r)
-			t.Logf("TP304 coalesce %s at %g Mbit/s: %s, commonest %s; rtt %v, min_rtt %v", arm, cell.rate, sizeSummary(sizes), commonest(sizes, 6), rtts, mins)
+			t.Logf("coalescing: %s %s", arm, r)
+			t.Logf("coalescing: %s at %g Mbit/s: %s, commonest %s; rtt %v, min_rtt %v", arm, cell.rate, sizeSummary(sizes), commonest(sizes, 6), rtts, mins)
 			if len(sizes) < 1000 {
 				t.Fatalf("coalesce %s at %g Mbit/s: %d records captured, want 1000 or more: the upload didn't load the link", arm, cell.rate, len(sizes))
 			}
@@ -478,7 +478,7 @@ func TestCoalescingOnASlowLink(t *testing.T) {
 			}
 		})
 		on, off := medianOf(got["on"]), medianOf(got["off"])
-		t.Logf("TP304 at %g Mbit/s: ping median under load on %v, off %v; runs on %v, off %v", cell.rate, on, off, got["on"], got["off"])
+		t.Logf("coalescing: at %g Mbit/s: ping median under load on %v, off %v; runs on %v, off %v", cell.rate, on, off, got["on"], got["off"])
 		if off == 0 || on > off+off/10 {
 			t.Errorf("at %g Mbit/s coalescing's median round trip is %v against %v, want at most 10 %% more", cell.rate, on, off)
 		}

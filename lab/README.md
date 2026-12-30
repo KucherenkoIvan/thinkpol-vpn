@@ -19,7 +19,7 @@ The tools and Chrome are pinned in `lab/Dockerfile`, run as separate programs in
 
 **Strangers.** `TestAStrangerGetsTheSitesAnswer` sends a `reality` server what someone who isn't a member could (random bytes, plain HTTP, TLS hellos, ChangeCipherSpec records after one, a member's connection replayed) and fails unless the server answers and ends the connection as the camouflage site does, over IPv4 and IPv6.
 
-**M0 acceptance** (device ↔ server and relayed device ↔ device pings, the relay proof, no WireGuard at the router) is `TestM0`; what it runs and proves is in [M0.md](M0.md).
+**The smallest space** is `TestM0`: two devices and a server ping each other over IPv4 and IPv6, the devices through the server, and nothing at the router looks like WireGuard.
 
 ## How it is built
 
@@ -110,7 +110,7 @@ The `thinkpol` the lab puts in its nodes runs WireGuard's timers sped up, by 10 
 
 The build fails if `device/constants.go`'s constants change (one missing, renamed or added), so an upgrade of wireguard-go can't run real timers there unnoticed. It checks that file only: a timer written as a literal elsewhere in wireguard-go would keep real time unnoticed.
 
-Every lab test runs with these timers, and so does product code that derives from them: at the default factor the exit handshake deadline (`dataplane.ExitHandshakeDeadline`, 3 × REKEY_TIMEOUT) is 1.5 s, WireGuard gives up a handshake after 9 s (REKEY_ATTEMPT_TIME) and drops a session after 18 s (REJECT_AFTER_TIME). The real values are proven only by a full lab at real time, `THINKPOL_LAB_WG_TIMER_SCALE=1 make lab-test`, run at milestone gates. `TestLinksStayUpAtProductionTimings` runs a second build, unscaled, in every run.
+Every lab test runs with these timers, and so does product code that derives from them: at the default factor the exit handshake deadline (`dataplane.ExitHandshakeDeadline`, 3 × REKEY_TIMEOUT) is 1.5 s, WireGuard gives up a handshake after 9 s (REKEY_ATTEMPT_TIME) and drops a session after 18 s (REJECT_AFTER_TIME). The real values are proven only by a full lab at real time, `THINKPOL_LAB_WG_TIMER_SCALE=1 make lab-test`. `TestLinksStayUpAtProductionTimings` runs a second build, unscaled, in every run.
 
 At the default factor a tunnel rekeys every 12 s.
 

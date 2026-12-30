@@ -14,8 +14,8 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/lab"
 )
 
-// TestShapingCapture is what a censor at the router sees of udp's padding
-// (TP-027): device-a sends the same WireGuard-like packets unshaped to port
+// TestShapingCapture is what an observer at the router sees of udp's
+// padding: device-a sends the same WireGuard-like packets unshaped to port
 // 4500 and padded to buckets to port 4501 (udp's TestLabSendShaped), and
 // the capture compares the datagram sizes.
 func TestShapingCapture(t *testing.T) {

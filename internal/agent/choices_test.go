@@ -152,7 +152,7 @@ func TestOnlyThePickedTransportsAreTried(t *testing.T) {
 }
 
 // gone is a relay of b's beside a that doesn't run.
-var gone = exitID("us")
+var gone = exitID("exit3")
 
 func (s *testSpace) withGone(t *testing.T, version uint64, edits ...func(*netmap.Peer)) []byte {
 	return s.buildBoth(t, version, func(_, b *netmap.Section) {
@@ -259,8 +259,8 @@ func TestAnExitBehindARelayThatIsOffDoesntAnswer(t *testing.T) {
 		_, reg := memoryRegistry(t)
 		startNode(t, reg, s.a, s.verified(t, 1))
 		b := startDevice(t, s, reg, true, deviceOpt{})
-		s.deviceChains = []netmap.Chain{{Name: "us", ExitNode: gone}}
-		s.deviceRules = []netmap.Rule{{Match: netmap.Match{Kind: netmap.MatchDefault}, Action: netmap.ToChain("us")}}
+		s.deviceChains = []netmap.Chain{{Name: "exit3", ExitNode: gone}}
+		s.deviceRules = []netmap.Rule{{Match: netmap.Match{Kind: netmap.MatchDefault}, Action: netmap.ToChain("exit3")}}
 		b.maps <- s.withGone(t, 2)
 		b.applied(t, 2)
 		if err := b.node.SetTransports(context.Background(), gone, domain.TransportChoice{Off: true}); err != nil {
@@ -349,24 +349,24 @@ func TestAPickOfTheFirstTransportIsTriedAtOnce(t *testing.T) {
 	}
 }
 
-// withExits offers b the exits; its chains are nl through a, and de and us through
+// withExits offers b the exits; its chains are exit2 through a, and exit1 and exit3 through
 // nodes behind a.
 func (s *testSpace) withExits(t *testing.T, version uint64, exits ...string) []byte {
 	return s.buildBoth(t, version, func(a, b *netmap.Section) {
 		a.Node.Egress = true
-		b.Chains = []netmap.Chain{{Name: "nl", ExitNode: s.a.ID}}
-		for i, name := range []string{"de", "us"} {
+		b.Chains = []netmap.Chain{{Name: "exit2", ExitNode: s.a.ID}}
+		for i, name := range []string{"exit1", "exit3"} {
 			id := exitID(name)
 			v4, v6 := overlay(byte(10 + i))
 			b.Peers = append(b.Peers, netmap.Peer{ID: id, WireGuardKey: netmap.GenerateWireGuardKey().Public(), Addresses: []netip.Addr{v4, v6}, Paths: []netmap.Path{{FirstHop: s.a.ID}}})
 			b.Chains = append(b.Chains, netmap.Chain{Name: name, ExitNode: id})
 		}
-		b.Rules = []netmap.Rule{{Match: netmap.Match{Kind: netmap.MatchDefault}, Action: netmap.ToChain("nl")}}
-		b.Presets = netmap.RulePresets{Chain: "nl", Exits: exits}
+		b.Rules = []netmap.Rule{{Match: netmap.Match{Kind: netmap.MatchDefault}, Action: netmap.ToChain("exit2")}}
+		b.Presets = netmap.RulePresets{Chain: "exit2", Exits: exits}
 	})
 }
 
-func exitID(chain string) netmap.NodeID { return netmap.NodeID{chain[0], chain[1]} }
+func exitID(chain string) netmap.NodeID { return netmap.NodeID{chain[0], chain[len(chain)-1]} }
 
 // A member picks among the exits the map offers and no other chain; the choice
 // waits while the map doesn't offer it.
@@ -404,19 +404,19 @@ func TestAPickedExitIsTheDevices(t *testing.T) {
 			b.maps <- s.withExits(t, version, exits...)
 			b.applied(t, version)
 		}
-		follow(2, "nl", "de")
-		uses("nl", s.a.ID, "nl", "de")
-		if err := b.node.SetExit(ctx, "us"); !errors.Is(err, domain.ErrUnknownExit) {
+		follow(2, "exit2", "exit1")
+		uses("exit2", s.a.ID, "exit2", "exit1")
+		if err := b.node.SetExit(ctx, "exit3"); !errors.Is(err, domain.ErrUnknownExit) {
 			t.Errorf("a chain not offered as an exit: %v", err)
 		}
-		if err := b.node.SetExit(ctx, "de"); err != nil {
+		if err := b.node.SetExit(ctx, "exit1"); err != nil {
 			t.Fatal(err)
 		}
-		uses("de", exitID("de"), "nl", "de")
-		follow(3, "nl")
-		uses("nl", s.a.ID, "nl")
-		follow(4, "nl", "de")
-		uses("de", exitID("de"), "nl", "de")
+		uses("exit1", exitID("exit1"), "exit2", "exit1")
+		follow(3, "exit2")
+		uses("exit2", s.a.ID, "exit2")
+		follow(4, "exit2", "exit1")
+		uses("exit1", exitID("exit1"), "exit2", "exit1")
 
 		// The router keeps the exit it had: the status doesn't call the new one
 		// enforced.
@@ -424,26 +424,26 @@ func TestAPickedExitIsTheDevices(t *testing.T) {
 		if err := b.node.SetExit(ctx, ""); !errors.Is(err, domain.ErrSplitTunnelNotEnforced) {
 			t.Errorf("got %v, want ErrSplitTunnelNotEnforced", err)
 		}
-		if st := b.node.Status(); st.Exit != "nl" || st.RulesEnforced {
+		if st := b.node.Status(); st.Exit != "exit2" || st.RulesEnforced {
 			t.Errorf("exit %q, enforced %v, while laying it out fails", st.Exit, st.RulesEnforced)
 		}
 		failing.Store(false)
 		soon(t, func() bool { return b.node.Status().RulesEnforced })
-		uses("nl", s.a.ID, "nl", "de")
+		uses("exit2", s.a.ID, "exit2", "exit1")
 
 		if err := b.node.Disconnect(ctx); err != nil {
 			t.Fatal(err)
 		}
-		if err := b.node.SetExit(ctx, "de"); err != nil {
+		if err := b.node.SetExit(ctx, "exit1"); err != nil {
 			t.Fatal(err)
 		}
-		if st := b.node.Status(); st.Exit != "de" {
+		if st := b.node.Status(); st.Exit != "exit1" {
 			t.Errorf("disconnected: exit %q", st.Exit)
 		}
 		if err := b.node.Connect(ctx); err != nil {
 			t.Fatal(err)
 		}
-		uses("de", exitID("de"), "nl", "de")
+		uses("exit1", exitID("exit1"), "exit2", "exit1")
 
 		b.maps <- s.buildWithout(t, 5, s.b)
 		b.tunnel(t, domain.ConnectionRemoved)
@@ -461,15 +461,15 @@ func TestTheExitInUseIsTheRules(t *testing.T) {
 		want                      string
 	}{
 		{"the space keeps the internet out", "space", "", netmap.Direct, ""},
-		{"picked, but the space keeps the internet out", "space", "us", netmap.Direct, ""},
-		{"everything into the tunnel", "off", "", netmap.Direct, "nl"},
-		{"picked, everything into the tunnel", "off", "us", netmap.Direct, "us"},
-		{"the space's rules name another", "space", "", netmap.ToChain("de"), "de"},
-		{"picked over the space's rules", "space", "us", netmap.ToChain("de"), "us"},
+		{"picked, but the space keeps the internet out", "space", "exit3", netmap.Direct, ""},
+		{"everything into the tunnel", "off", "", netmap.Direct, "exit2"},
+		{"picked, everything into the tunnel", "off", "exit3", netmap.Direct, "exit3"},
+		{"the space's rules name another", "space", "", netmap.ToChain("exit1"), "exit1"},
+		{"picked over the space's rules", "space", "exit3", netmap.ToChain("exit1"), "exit3"},
 	} {
 		p := report{chosen: ruleChoice{c.splitTunnel, c.picked}, section: netmap.Section{
 			Rules:   []netmap.Rule{{Match: netmap.Match{Kind: netmap.MatchDefault}, Action: c.byDefault}},
-			Presets: netmap.RulePresets{Chain: "nl", Exits: []string{"nl", "us"}},
+			Presets: netmap.RulePresets{Chain: "exit2", Exits: []string{"exit2", "exit3"}},
 		}}
 		if got := p.statusWith(nil).Exit; got != c.want {
 			t.Errorf("%s: exit %q, want %q", c.name, got, c.want)

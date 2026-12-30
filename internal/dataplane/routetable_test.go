@@ -98,8 +98,8 @@ func TestRouteTableFollowsTheRules(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		net := memory.NewNetwork(memory.Datagram)
 		a, s, _ := m0()
-		withChain(t, a, s, "local -> direct", "cidr:198.51.100.0/24 -> direct", "default -> chain:nl")
-		a.section.Presets = netmap.RulePresets{Chain: "nl"}
+		withChain(t, a, s, "local -> direct", "cidr:198.51.100.0/24 -> direct", "default -> chain:exit2")
+		a.section.Presets = netmap.RulePresets{Chain: "exit2"}
 		rt := &fakeRouteTable{}
 		a.routes = rt
 		s.start(t, net)
@@ -187,8 +187,8 @@ func TestStatusDoesNotWaitForTheRouteTable(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		net := memory.NewNetwork(memory.Datagram)
 		a, s, _ := m0()
-		withChain(t, a, s, "cidr:198.51.100.0/24 -> direct", "default -> chain:nl")
-		a.section.Presets = netmap.RulePresets{Chain: "nl"}
+		withChain(t, a, s, "cidr:198.51.100.0/24 -> direct", "default -> chain:exit2")
+		a.section.Presets = netmap.RulePresets{Chain: "exit2"}
 		rt := &fakeRouteTable{}
 		a.routes = rt
 		s.start(t, net)
@@ -226,8 +226,8 @@ func TestDirectRoutesShrinkBeforeTheRouterChangesAndGrowAfter(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		net := memory.NewNetwork(memory.Datagram)
 		a, s, _ := m0()
-		withChain(t, a, s, "local -> direct", "cidr:198.51.100.0/24 -> direct", "default -> chain:nl")
-		a.section.Presets = netmap.RulePresets{Chain: "nl"}
+		withChain(t, a, s, "local -> direct", "cidr:198.51.100.0/24 -> direct", "default -> chain:exit2")
+		a.section.Presets = netmap.RulePresets{Chain: "exit2"}
 		rt := &fakeRouteTable{}
 		a.routes = rt
 		s.start(t, net)
@@ -297,8 +297,8 @@ func TestAMixedChangeShrinksToWhatBothHold(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		net := memory.NewNetwork(memory.Datagram)
 		a, s, _ := m0()
-		withChain(t, a, s, "cidr:198.51.100.0/24 -> direct", "cidr:2001:db8:d0::/48 -> direct", "default -> chain:nl")
-		a.section.Presets = netmap.RulePresets{Chain: "nl"}
+		withChain(t, a, s, "cidr:198.51.100.0/24 -> direct", "cidr:2001:db8:d0::/48 -> direct", "default -> chain:exit2")
+		a.section.Presets = netmap.RulePresets{Chain: "exit2"}
 		rt := &fakeRouteTable{}
 		a.routes = rt
 		s.start(t, net)
@@ -309,7 +309,7 @@ func TestAMixedChangeShrinksToWhatBothHold(t *testing.T) {
 		}
 		old := calls[0].Direct
 
-		withChain(t, a, s, "cidr:198.51.100.0/24 -> direct", "cidr:2001:db8:d1::/48 -> direct", "default -> chain:nl")
+		withChain(t, a, s, "cidr:198.51.100.0/24 -> direct", "cidr:2001:db8:d1::/48 -> direct", "default -> chain:exit2")
 		if err := a.engine.Apply(context.Background(), a.section); err != nil {
 			t.Fatal(err)
 		}
@@ -379,8 +379,8 @@ func TestTheLastSetOfAChange(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		net := memory.NewNetwork(memory.Datagram)
 		a, s, _ := m0()
-		withChain(t, a, s, "cidr:198.51.100.0/24 -> direct", "default -> chain:nl")
-		a.section.Presets = netmap.RulePresets{Chain: "nl"}
+		withChain(t, a, s, "cidr:198.51.100.0/24 -> direct", "default -> chain:exit2")
+		a.section.Presets = netmap.RulePresets{Chain: "exit2"}
 		rt := &fakeRouteTable{}
 		a.routes = rt
 		s.start(t, net)

@@ -79,7 +79,7 @@ func newTestTUN(t *testing.T, r rules) (*TUN, *osTUN, *fakeKernel) {
 // The router gets what isn't for a site, the exit of its chain what is for a site there, with the
 // real address, and nobody the rest.
 func TestABatchIsSorted(t *testing.T) {
-	s, d, _ := newTestTUN(t, rules{"direct.example": netmap.Direct, "tunnel.example": nl})
+	s, d, _ := newTestTUN(t, rules{"direct.example": netmap.Direct, "tunnel.example": exit2})
 	in, direct := s.Address("tunnel.example", netip.MustParseAddr("192.0.2.1")), s.Address("direct.example", netip.MustParseAddr("192.0.2.1"))
 	const from = "100.64.0.7:40000"
 	to := func(a netip.Addr) string { return netip.AddrPortFrom(a, 443).String() }
@@ -87,7 +87,7 @@ func TestABatchIsSorted(t *testing.T) {
 	d.batch = [][]byte{datagram(from, to(in)), one, segment(from, to(direct), packet.SYN), datagram(from, to(direct)), datagram(from, "240.0.0.9:443"), two}
 	var carried [][]byte
 	s.Carry(func(p []byte, chain string) {
-		if chain != "nl" {
+		if chain != "exit2" {
 			t.Errorf("one goes to the exit of %q", chain)
 		}
 		carried = append(carried, bytes.Clone(p))
@@ -118,7 +118,7 @@ func TestABatchIsSorted(t *testing.T) {
 
 // Whoever gets a direct site's address can use it at once, and nobody gets one of no use.
 func TestTheKernelKnowsAnAddressBeforeAnybodyElse(t *testing.T) {
-	s, _, k := newTestTUN(t, rules{"direct.example": netmap.Direct, "tunnel.example": nl})
+	s, _, k := newTestTUN(t, rules{"direct.example": netmap.Direct, "tunnel.example": exit2})
 	for _, real := range []string{"192.0.2.1", "192.0.2.2", "2001:db8::1"} {
 		at := netip.MustParseAddr(real)
 		if site := s.Address("direct.example", at); !site.IsValid() || k.has[site] != at {
@@ -144,7 +144,7 @@ func TestTheKernelIsToldOfAChange(t *testing.T) {
 	s, _, k := newTestTUN(t, rules{"a.example": netmap.Direct, "b.example": netmap.Direct})
 	at := netip.MustParseAddr("192.0.2.1")
 	a, b := s.Address("a.example", at), s.Address("b.example", at)
-	if err := s.Change(Ways{Site: rules{"a.example": nl, "b.example": netmap.Direct}.way}); err != nil {
+	if err := s.Change(Ways{Site: rules{"a.example": exit2, "b.example": netmap.Direct}.way}); err != nil {
 		t.Fatal(err)
 	}
 	if k.has[a].IsValid() || k.has[b] != at {

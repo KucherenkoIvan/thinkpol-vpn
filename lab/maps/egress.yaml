@@ -1,4 +1,4 @@
-# The lab's egress map (TP-014): device-a reaches the internet through
+# The lab's egress map: device-a reaches the internet through
 # server-2, its chain's exit node, relayed by server-1 (whose worker dials
 # server-2: a dial out of its namespace with its egress off). server-3 is
 # the exit device-a's section names once server-2's egress is off (a chain

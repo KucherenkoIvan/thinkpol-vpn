@@ -133,7 +133,7 @@ func TestLeavingTheSpaceThatIsNext(t *testing.T) {
 // Before a device could be in several spaces its one file had every choice. A crash can come
 // between the two that there are now.
 func TestAnOldDevicesChoicesAreSeparated(t *testing.T) {
-	old := &preferencesv1.Preferences{ConnectOnBoot: new(false), KillSwitch: new(true), AllowLocalNetwork: new(false), Exit: new("nl"), Apps: &preferencesv1.Apps{Names: []string{"mail"}}}
+	old := &preferencesv1.Preferences{ConnectOnBoot: new(false), KillSwitch: new(true), AllowLocalNetwork: new(false), Exit: new("exit2"), Apps: &preferencesv1.Apps{Names: []string{"mail"}}}
 	later := protowire.AppendString(protowire.AppendTag(nil, 1000, protowire.BytesType), "from later")
 	old.ProtoReflect().SetUnknown(later)
 	data, err := proto.Marshal(old)
@@ -157,7 +157,7 @@ func TestAnOldDevicesChoicesAreSeparated(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if got := storedChoices(t, f).Get(); *got.Exit != "nl" || !slices.Equal(*got.Apps, []string{"mail"}) || !*got.KillSwitch || *got.ConnectOnBoot || *got.AllowLocalNetwork {
+			if got := storedChoices(t, f).Get(); *got.Exit != "exit2" || !slices.Equal(*got.Apps, []string{"mail"}) || !*got.KillSwitch || *got.ConnectOnBoot || *got.AllowLocalNetwork {
 				t.Errorf("%+v", got)
 			}
 			if kept, err := os.ReadFile(atDevice); err != nil || !bytes.Contains(kept, later) {

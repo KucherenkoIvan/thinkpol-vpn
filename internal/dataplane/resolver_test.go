@@ -62,7 +62,7 @@ func TestTheResolverFollowsTheMapAndTheRules(t *testing.T) {
 			j := slices.IndexFunc(a.section.Peers, func(p netmap.Peer) bool { return p.ID == i })
 			a.section.Peers[j].Name = name
 		}
-		withChain(t, a, s, "domain-suffix:example.ru -> direct", "local -> direct", "default -> chain:nl")
+		withChain(t, a, s, "domain-suffix:example.net -> direct", "local -> direct", "default -> chain:exit2")
 		recs := map[*node]*dnsRecorder{}
 		for _, nd := range []*node{s, a, b} {
 			recs[nd] = &dnsRecorder{}
@@ -84,7 +84,7 @@ func TestTheResolverFollowsTheMapAndTheRules(t *testing.T) {
 		if !maps.EqualFunc(c.Names, wantNames, slices.Equal) {
 			t.Errorf("names %v", c.Names)
 		}
-		if k, _ := routeKind(c, "www.example.ru"); k != dataplane.ResolveDirect {
+		if k, _ := routeKind(c, "www.example.net"); k != dataplane.ResolveDirect {
 			t.Errorf("a direct name goes %v", k)
 		}
 		if k, via := routeKind(c, "example.com"); k != dataplane.ResolveTunnel || via != s.v4 {
@@ -124,7 +124,7 @@ func TestTheResolverFollowsTheMapAndTheRules(t *testing.T) {
 		// A peer the map takes away leaves DNS with it; a chain whose exit
 		// can't carry traffic blocks rather than going direct.
 		a.section.Peers = slices.DeleteFunc(a.section.Peers, func(p netmap.Peer) bool { return p.ID == b.id })
-		a.section.Chains = []netmap.Chain{{Name: "nl", ExitNode: netmap.NodeID{9}}}
+		a.section.Chains = []netmap.Chain{{Name: "exit2", ExitNode: netmap.NodeID{9}}}
 		a.apply(t)
 		c = recs[a].config()
 		if _, ok := c.Names["device-b"]; ok {
@@ -164,7 +164,7 @@ func (r *changeRecorder) Update(c dataplane.ResolverConfig) {
 	if !c.SitesChanged {
 		return
 	}
-	const site = "www.example.ru"
+	const site = "www.example.org"
 	calls, _ := r.routes.since(0)
 	way := calls[len(calls)-1].Sites(site, netip.MustParseAddr("192.0.2.1"))
 	r.told = append(r.told, fmt.Sprint(way, " ", c.Route(site).Kind == dataplane.ResolveDirect))
@@ -178,17 +178,17 @@ func TestAChangedRuleByNameIsToldOnce(t *testing.T) {
 		a, s, b := m0()
 		s.section.Node.Egress = true
 		space := func(texts ...string) {
-			withChain(t, a, s, append(texts, "geoip:ru -> direct", "default -> chain:nl")...)
+			withChain(t, a, s, append(texts, "geoip:dm -> direct", "default -> chain:exit2")...)
 		}
 		space()
 		rt := &fakeRouteTable{}
 		rec := &changeRecorder{routes: rt}
 		a.routes, a.dns, a.sites = rt, rec, true
-		a.section.Presets = netmap.RulePresets{Chain: "nl"}
+		a.section.Presets = netmap.RulePresets{Chain: "exit2"}
 		s.start(t, net)
 		a.start(t, net)
 		began := &dnsRecorder{}
-		b.section.Rules, b.dns = []netmap.Rule{mustRule(t, "domain:www.example.ru -> direct")}, began
+		b.section.Rules, b.dns = []netmap.Rule{mustRule(t, "domain:www.example.org -> direct")}, began
 		if b.start(t, net); began.n == 0 || began.config().SitesChanged {
 			t.Error("a start with a rule by name counts as a change")
 		}
@@ -204,8 +204,8 @@ func TestAChangedRuleByNameIsToldOnce(t *testing.T) {
 			}
 		}
 		bySpace := func(texts ...string) func() { return func() { space(texts...); a.apply(t) } }
-		const suffix, name = "domain-suffix:example.ru", "domain:www.example.ru"
-		direct, tunnel, block := fmt.Sprint(netmap.Direct, " true"), fmt.Sprint(netmap.ToChain("nl"), " false"), fmt.Sprint(netmap.Block, " false")
+		const suffix, name = "domain-suffix:example.org", "domain:www.example.org"
+		direct, tunnel, block := fmt.Sprint(netmap.Direct, " true"), fmt.Sprint(netmap.ToChain("exit2"), " false"), fmt.Sprint(netmap.Block, " false")
 		for _, step := range []struct {
 			what string
 			do   func()

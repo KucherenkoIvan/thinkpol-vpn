@@ -1,8 +1,7 @@
-// Command devicetest is the device-test harness: it runs one ticket's
+// Command devicetest is the device-test harness: it runs one plan's
 // device checks on a real Mac, records what they show, and puts the Mac
-// back. Only the owner runs it (it needs a terminal's "yes" and the
-// owner's sudo); agents build it, test it in the lab, and judge the
-// evidence a run leaves. It is a lab tool like labctl and never ships.
+// back. A person runs it by hand: it needs a terminal's "yes" and
+// sudo. It is a lab tool like labctl and never ships.
 //
 //	go build -o DIR/ ./lab/devicetest ./lab/devicetest/devicetest-root
 //	devicetest plans [TICKET]        the plans, or everything one's run may do
@@ -24,7 +23,7 @@
 //     baseline and an armed dead-man; changes are typed, of the core's
 //     kinds, root reads are listings the core allows, and the tool does
 //     only what the plan lists: anything else stops the run and asks the
-//     owner (continue, or restore and end; the plan may say which, per
+//     tester (continue, or restore and end; the plan may say which, per
 //     operation, with plan.IfFailed), and a change that failed and was
 //     passed over leaves its step a NOTE.txt: what follows it there was
 //     recorded without it, and the step's undo acted on an earlier change;
@@ -35,7 +34,7 @@
 //     or REBOOT keeps the run pending until a restore closes it: CLEAN; or
 //     in a later boot, with every change of the run's undone or gone with
 //     its boot, RESET-BY-REBOOT; or, for what no restore can show, the
-//     owner's `devicetest restore -forget RUN` in a later boot, FORGOTTEN.
+//     tester's `devicetest restore -forget RUN` in a later boot, FORGOTTEN.
 //     Only CLEAN says the Mac is as it was (safety's doc.go, "Verdicts");
 //     a run whose baseline can't read what it compares doesn't start;
 //   - before any change, the self-test: one harmless change goes through
@@ -59,27 +58,27 @@
 //     decode); captures/ (the pcap, tcpdump's stderr, markers.jsonl with
 //     the markers and each step's start and end); steps/NN-name/ (each
 //     root read's .out, .err and .json with its exit status, each ask's
-//     .json with its times, the owner's note and whether the run still
+//     .json with its times, the tester's note and whether the run still
 //     recorded before and after it, and `thinkpol diag` or why there is
 //     none); recording-stopped.txt (when an ask's check found the run no
 //     longer recording, and why); snapshots/ (the baseline and after each
 //     restore, raw); actions/ (what each change ran); restore/ and
 //     journal/. Captures keep 128 bytes a packet and are never deleted:
-//     the evidence is the owner's, kept privately. Root's own state
+//     the evidence is the tester's, kept privately. Root's own state
 //     directory keeps the newest 10 runs' journals and snapshots;
 //   - nothing that acts at boot: reboot tests print a recovery sheet for
-//     the owner instead.
+//     the tester instead.
 //
 // The last line counts the steps apart from the restore's verdict: how
 // many ran of the plan's, how many made every change they list
 // (changed), listed none (read only), had an operation refused or failed
-// (a change the core refused counts here, even when the owner went on
+// (a change the core refused counts here, even when the tester went on
 // past it: what the step recorded is without it), or were cut short; then
 // the self-test, and the verdict with what the restore undid ("nothing to
 // undo" when the run changed nothing). "recorded" there means every step
 // ran and did what the plan lists and every evidence file the user side
-// wrote was written, never that anything passed: an agent judges the
-// folder against the ticket's checklist afterwards. Otherwise it says
+// wrote was written, never that anything passed: that is judged from the
+// folder afterwards. Otherwise it says
 // "INCOMPLETE (...)" with why: steps refused or failed, cut short or
 // never run, evidence files that failed (each named in harness.log). A
 // run whose steps didn't all run and do what the plan lists exits 1. The
@@ -90,14 +89,14 @@
 //
 // # How a plan is written
 //
-// A plan is data in lab/devicetest/plans: a function per ticket returning
+// A plan is data in lab/devicetest/plans: a function per plan returning
 // a plan.Plan, listed by plans.All, so nothing in it runs unless asked.
 // It is written with lab/devicetest/plan: one capture, and steps, each a
 // list of root reads (plan.Read("pfctl", "-s", "Interfaces", "-v")),
 // changes (plan.Do with one of the core's kinds, e.g.
 // plan.Do(plan.PfSkip("lo0"))), plan.UndoLast, which undoes the plan's
 // own newest change, and asks (plan.Ask("Turn Wi-Fi off.")): what the
-// owner does by hand, a timestamped prompt on the one terminal that waits
+// tester does by hand, a timestamped prompt on the one terminal that waits
 // for Enter and keeps the note typed before it. The dead-man's budget
 // runs while an ask waits, and the prompt says how much is left. Before
 // and after each wait the run checks it still records: no restore has run
@@ -108,9 +107,7 @@
 // standard packages: a plan can't run a command or reach the core, and the
 // listing is the whole run. A plan records and never judges: no counting,
 // parsing or PASS/FAIL. What a judge decides again and again becomes a Go
-// test over a recorded fixture, or a field of `thinkpol diag`. A ticket's
-// plan is never bigger than the ticket's own change; a new kind of change
-// is a change to the frozen core, in a ticket of its own. Nothing naming a
-// server goes into this repository: what will name the exit node comes
-// with its driver, from a private file outside every checkout.
+// test over a recorded fixture, or a field of `thinkpol diag`. A new kind of
+// change is a change to the frozen core. Nothing naming a
+// server goes into this repository.
 package main

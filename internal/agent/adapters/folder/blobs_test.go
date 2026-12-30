@@ -42,12 +42,12 @@ func names(t *testing.T, dir string) []string {
 }
 
 func TestCache(t *testing.T) {
-	ru, ruRef := newList(t, "ru", "192.0.2.0/24")
+	dm, dmRef := newList(t, "dm", "192.0.2.0/24")
 	de, deRef := newList(t, "de", "198.51.100.0/24")
 	bd := filepath.Join(trusteddirtest.TempDir(t), "blobs")
 	d := Cache{Dir: bd, Log: slog.New(slog.DiscardHandler)}
 
-	if got := d.Load(ruRef); got != nil {
+	if got := d.Load(dmRef); got != nil {
 		t.Fatalf("an empty store loaded %d bytes", len(got))
 	}
 	if err := d.Prune(nil); err != nil {
@@ -56,7 +56,7 @@ func TestCache(t *testing.T) {
 	for _, b := range []struct {
 		ref  netmap.BlobRef
 		data []byte
-	}{{ruRef, ru}, {deRef, de}} {
+	}{{dmRef, dm}, {deRef, de}} {
 		if err := d.Save(b.ref, b.data); err != nil {
 			t.Fatal(err)
 		}
@@ -68,15 +68,15 @@ func TestCache(t *testing.T) {
 	// Prune keeps what it is told and leaves what isn't a blob alone.
 	writeFile(t, filepath.Join(bd, "README"), []byte("x"), 0o600)
 	writeFile(t, filepath.Join(bd, "."+blobFileName(deRef.SHA256)+".new"), []byte("x"), 0o600)
-	if err := d.Prune([]netmap.BlobRef{ruRef}); err != nil {
+	if err := d.Prune([]netmap.BlobRef{dmRef}); err != nil {
 		t.Fatal(err)
 	}
-	if got := names(t, bd); !slices.Equal(got, []string{blobFileName(ruRef.SHA256), "README", blobIndexFile}) {
+	if got := names(t, bd); !slices.Equal(got, []string{blobFileName(dmRef.SHA256), "README", blobIndexFile}) {
 		t.Errorf("after pruning: %v", got)
 	}
 	// A torn index line costs that line only.
-	writeFile(t, filepath.Join(bd, blobIndexFile), append([]byte("junk\n1 bad name 00 1\n"), encodeBlobIndex([]netmap.BlobRef{ruRef})...), 0o600)
-	if got := d.Index(); len(got) != 1 || got[0] != ruRef {
+	writeFile(t, filepath.Join(bd, blobIndexFile), append([]byte("junk\n1 bad name 00 1\n"), encodeBlobIndex([]netmap.BlobRef{dmRef})...), 0o600)
+	if got := d.Index(); len(got) != 1 || got[0] != dmRef {
 		t.Fatalf("index %+v", got)
 	}
 	_ = os.Remove(filepath.Join(bd, "README"))
@@ -89,23 +89,23 @@ func TestCache(t *testing.T) {
 }
 
 func TestReadSeeds(t *testing.T) {
-	ru, ruRef := newList(t, "ru", "192.0.2.0/24")
+	dm, dmRef := newList(t, "dm", "192.0.2.0/24")
 	de, deRef := newList(t, "de", "198.51.100.0/24")
-	_, unseeded := newList(t, "by", "203.0.113.0/24")
-	header := []netmap.BlobRef{ruRef, deRef, unseeded}
+	_, unseeded := newList(t, "ag", "203.0.113.0/24")
+	header := []netmap.BlobRef{dmRef, deRef, unseeded}
 	f := newFolder(t)
 	bd := f.Seeds()
 	if got := f.ReadSeeds(header, slog.New(slog.DiscardHandler)); got != nil {
 		t.Fatalf("seeds without their directory: %d", len(got))
 	}
-	writeFile(t, filepath.Join(bd, blobFileName(ruRef.SHA256)), ru, 0o600)
+	writeFile(t, filepath.Join(bd, blobFileName(dmRef.SHA256)), dm, 0o600)
 	tampered := bytes.Clone(de)
 	tampered[len(tampered)-1] ^= 1
 	writeFile(t, filepath.Join(bd, blobFileName(deRef.SHA256)), tampered, 0o600)
 	var logs bytes.Buffer
 	got := f.ReadSeeds(header, slog.New(slog.NewTextHandler(&logs, nil)))
-	if len(got) != 1 || !bytes.Equal(got[0], ru) {
-		t.Fatalf("seeds %d; want ru alone", len(got))
+	if len(got) != 1 || !bytes.Equal(got[0], dm) {
+		t.Fatalf("seeds %d; want dm alone", len(got))
 	}
 	if !bytes.Contains(logs.Bytes(), []byte("a seeded blob doesn't match the map")) {
 		t.Errorf("no warning about the tampered seed:\n%s", &logs)

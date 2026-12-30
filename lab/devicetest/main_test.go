@@ -29,7 +29,7 @@ func TestMain(m *testing.M) {
 	os.Exit(safety.RootMain(context.Background(), os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }
 
-func TestTheTP096ListingIsEverythingTheRunMayDo(t *testing.T) {
+func TestTheGuardListingsPlanListsEverythingItsRunMayDo(t *testing.T) {
 	p, ok := plan.Lookup(allPlans(), "tp-096")
 	if !ok {
 		t.Fatal("no TP-096 plan")
@@ -97,7 +97,7 @@ func TestAChangeTheCoreRefusesIsListedWithItsReason(t *testing.T) {
 // core's allow list beside it (safety's
 // TestEveryPlansReadsAndChangesAreTheCores, over plans.All): that check
 // is unexported, and a test beside it would move FROZEN.
-func TestTheTP143ListingIsEverythingTheRunMayDo(t *testing.T) {
+func TestTheSkipListingsPlanListsEverythingItsRunMayDo(t *testing.T) {
 	p, ok := plan.Lookup(allPlans(), "tp-143")
 	if !ok {
 		t.Fatal("no TP-143 plan")
@@ -133,7 +133,7 @@ func TestTheTP143ListingIsEverythingTheRunMayDo(t *testing.T) {
 	}
 }
 
-func TestTheTP085ListingIsEverythingTheRunMayDo(t *testing.T) {
+func TestTheRealityConnectPlanListsEverythingItsRunMayDo(t *testing.T) {
 	p, ok := plan.Lookup(allPlans(), "tp-085")
 	if !ok {
 		t.Fatal("no TP-085 plan")
@@ -163,13 +163,13 @@ func TestTheTP085ListingIsEverythingTheRunMayDo(t *testing.T) {
 	}
 }
 
-// TP-294's plan skips one interface that carries nothing (never lo0,
+// The plan skips one interface that carries nothing (never lo0,
 // whose skip the kill switch exempts, a utun, thinkpol's TUN among them,
 // or the uplink), and only after a baseline of its address and routes.
 // The skip is listed, then held for a wait that ends its step, so that
 // step's `thinkpol diag` is taken while it is skipped; the undo's step
 // lists again and waits again before its own diag.
-func TestTheTP294PlanSkipsAQuietInterfaceAndWaitsBeforeEachDiag(t *testing.T) {
+func TestTheSkipNoticedPlanSkipsAQuietInterfaceAndWaitsBeforeEachDiag(t *testing.T) {
 	p, ok := plan.Lookup(allPlans(), "tp-294")
 	if !ok {
 		t.Fatal("no TP-294 plan")

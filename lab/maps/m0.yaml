@@ -1,4 +1,4 @@
-# The M0 lab map (TP-012): device-a and device-b reach server-1 directly and
+# The lab's smallest map with a relay: device-a and device-b reach server-1 directly and
 # each other through server-1, over IPv4 and IPv6. Development tooling; the
 # format is in `tpol-admin map spec`.
 #

@@ -11,7 +11,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/linksettings"
 )
 
-// DefaultTiming's (docs/design/path-liveness.md, owner's decision 2).
+// DefaultTiming's (docs/design/path-liveness.md).
 const (
 	DefaultWakeupLimit  = 0
 	DefaultIdleCheckMin = 8 * time.Second

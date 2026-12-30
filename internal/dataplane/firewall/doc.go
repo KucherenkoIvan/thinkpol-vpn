@@ -1,10 +1,9 @@
 // Package firewall keeps traffic from leaving around the tunnel where
 // routing can't: the IPv6 leak guard, an adapter for routetable's Guard
-// port that the agent composes with the route table (TP-021: nftables on
-// Linux; TP-078: a pf anchor on macOS; TP-334: the Windows Filtering
-// Platform), and the kill switch ([KillSwitch], TP-048: nftables on Linux, a
-// pf anchor on macOS; TP-076: the Windows Filtering Platform), which the
-// agent applies on its own. On Linux [PassUsers] lets the programs of
+// port that the agent composes with the route table, and the kill switch
+// ([KillSwitch]), which the agent applies on its own. Both are nftables on
+// Linux, a pf anchor on macOS and the Windows Filtering Platform on Windows.
+// On Linux [PassUsers] lets the programs of
 // transports past both, by their users, while they run, and confines the user that listens
 // for strangers ([Confined]) to its [Reach], away from the tunnel. Both are in one table,
 // replaced as a whole, which every renewal puts back. And there [Sites] takes the packets for
@@ -194,8 +193,7 @@
 // stays connected throughout, its routes in place: only interface-bound
 // IPv6 is unconfined, where waiting to connect would send everything
 // direct. Apple documents none of this: the ioctl is read from XNU's
-// source, the same from macOS 11 to 26, and hasn't run on a Mac yet
-// (TP-205).
+// source, the same from macOS 11 to 26, and is untested on a real Mac.
 //
 // With the hook there, four things still let IPv6 past the anchor, and
 // while one lasts the guard isn't enforced (`ipv6_guard_not_enforced`,
@@ -216,9 +214,9 @@
 //     packet that reaches it. An anchor a rule names that doesn't exist
 //     holds nothing, as pf runs it; but one a listing named that reads as
 //     missing is read by another name than pf's (pfctl printing a nested
-//     name otherwise than assumed, TP-096 checks), and counts as a bypass.
+//     name otherwise than assumed), and counts as a bypass.
 //     An anchor it can't name (an anonymous `anchor { ... }`, which pfctl
-//     is taken to list without a name: unverified, TP-096), a name with a
+//     is taken to list without a name: unverified), a name with a
 //     `*` in it but a trailing `/*` wildcard (pfctl's -a would take a
 //     trailing `*` off and read another anchor), one with a `"` in it
 //     (pfctl prints it as it is, so the name's end can't be found),
@@ -232,26 +230,24 @@
 //   - an interface pf skips (`set skip on`) but lo0 and the utun, which
 //     the anchor passes anyway: pf evaluates no rule for its packets, and
 //     `-s rules` doesn't show it; `pfctl -s Interfaces -v` lists it as
-//     "<name> (skip)" (a device run on macOS 26, 2026-11-29, listed a
-//     skip on lo0 so, even with pf disabled). The stdout of
-//     `pfctl -s Interfaces -v` recorded on a Mac (macOS 26) on 2026-11-30
-//     after `set skip on lo0`, unedited, is
+//     "<name> (skip)", even with pf disabled (seen on macOS 26). What it
+//     prints there after `set skip on lo0`, unedited, is
 //     testdata/pfctl/recorded-interfaces-v-lo0-skip.txt: the guard reads
 //     it as lo0 alone and allows it. The guard counts every name listed
 //     so, on purpose, as the kill switch does (below): a name no
-//     interface has included, which a Mac wasn't measured for. A skip on
-//     a group's name (`set skip on lo`) marked no interface on that Mac,
+//     interface has included, for which pfctl's answer is unknown. A skip on
+//     a group's name (`set skip on lo`) marks no interface on macOS 26,
 //     so neither sees it; whether pf still skips the group's members is
-//     unmeasured (TP-293; RESIDUAL-RISKS.md RR12). A listing without lo0,
+//     unknown (RESIDUAL-RISKS.md RR12). A listing without lo0,
 //     which every Mac lists, proves nothing and counts as unread;
 //   - an anchor under com.apple whose name sorts before the guard's
 //     (`pfctl -a com.apple -s Anchors`): pf keeps anchors sorted by path,
 //     so it runs first, and a quick pass in it ends evaluation there. Its
-//     existence alone is the bypass (TP-126's decision). Its rules are
+//     existence alone is the bypass. Its rules are
 //     walked like any earlier anchor's, within the same 16 runs: what they
 //     hold is reported too and is part of the kill's identity (below), and
 //     one the guard can't read leaves pf unreadable. A stock Mac is
-//     expected to have only Apple's two (TP-096 checks).
+//     expected to have only Apple's two.
 //
 // These are checked last in every apply, after the load and the enable,
 // so what pf does filter stays guarded meanwhile, and in every poll. The
@@ -403,7 +399,7 @@
 // goes on passing, and no second reference is taken while the guard
 // can't name the one it holds; pf stays off until `pfctl -s References`
 // names that token or no longer lists its pid, or something else turns
-// pf on (TP-160, RESIDUAL-RISKS.md RR11). A reference is released (`pfctl -X`) only while
+// pf on (RESIDUAL-RISKS.md RR11). A reference is released (`pfctl -X`) only while
 // `pfctl -s References` lists that token as taken by that pid: a token is
 // a kernel address's hash and a pid is reused in time, so a released
 // value can come back as someone else's; both matching is as close as pf
@@ -424,7 +420,7 @@
 // While pf is on, the reference the guard knows is kept without reading
 // whether pf still lists it, by the apply and the poll alike: a `pfctl
 // -d` and someone's `pfctl -e` between two polls leave pf on by theirs
-// alone, the states made meanwhile unkilled (TP-161).
+// alone, the states made meanwhile unkilled.
 //
 // `pfctl -s References` is read by the columns its header names: a line's
 // first field is the pid, and the token is the field where the header's
@@ -489,7 +485,7 @@
 // skips, the anchors before the guard's. Not what the anchors above the
 // hook hold (the main ruleset's lines name them): GuardCheck is the main
 // ruleset's verdict alone, and can say `hooked` while the guard reports a
-// pass in such an anchor (TP-151). Then the record's
+// pass in such an anchor. Then the record's
 // reference, by its pid, with whether `-s References` lists it as taken by
 // that pid; the token stays in the record. A listing with a line it can't
 // read (no rule, counters out of place, unreadable or past uint64, a rule
@@ -512,22 +508,21 @@
 // exist.` (macOS answers it for a missing anchor's table too) or `pfctl:
 // Anchor or Ruleset does not exist.`. Any other failure, an "Invalid
 // argument" of another ioctl included, is an error, never an empty anchor
-// or table. The parsers are tested on listings a Mac printed
-// (testdata/pfctl/recorded-*, sanitized), and on built ones for what no
-// device has printed.
+// or table. The parsers are tested on listings a real Mac printed
+// (testdata/pfctl/recorded-*, sanitized), and on built ones for the rest.
 //
 // # What the macOS guard doesn't do
 //
 //   - Match MLD's hop limit (above).
 //   - See a `nat pass` (or `binat pass`) that matches outgoing IPv6: pf
 //     passes what it translates without the filter rules, and `-s rules`
-//     doesn't list translation rules (TP-152).
-//   - Show in diagnostics what the anchors above the hook hold (TP-151).
+//     doesn't list translation rules.
+//   - Show in diagnostics what the anchors above the hook hold.
 //   - Undo what lets IPv6 past it (above): it reports it.
-//   - Confine IPv4: that is the kill switch's (TP-048).
+//   - Confine IPv4: that is the kill switch's.
 //
-// On a device the guard loads and passes its own check; that it blocks
-// its leak paths is not yet proven on a device (TP-096).
+// On a real Mac the guard loads and passes its own check; that it blocks
+// its leak paths there is untested.
 //
 // Its readings of pf ([ParsePfEnabled], [SkippedNames], [AnchorMissing])
 // and of its own record ([GuardReferenceHeld]: a record of another boot,
@@ -545,7 +540,7 @@
 // its filters, the first that matches winning, on every desktop OS for the
 // tests; wfp_windows.go puts them in through tailscale/wf. The kill switch
 // (below) is a second sublayer made by the same code, and a flow must pass
-// both. A list of addresses longer than 10,000, as many as a filter was seen to
+// both. A list of addresses longer than 10,000, as many as a filter is known to
 // take, is split across filters.
 //
 //	permit  loopback
@@ -762,26 +757,25 @@
 // (`kill_switch_not_enforced`) and its log names the interfaces, until
 // an Apply finds the skip gone (the agent applies again no sooner than
 // 5 s after, at worst about 15 s). It never edits pf.conf or removes a skip:
-// that is someone else's. A Mac's listing names lo0, skipped or not
-// (one recorded on a Mac lists it among its interfaces; a device run on
-// macOS 26, 2026-11-29, listed a skip on it as "lo0 (skip)", even with
-// pf disabled), so a listing without lo0 fails Apply, in place, as one
+// that is someone else's. A Mac's listing names lo0, skipped or not,
+// even with pf disabled (seen on macOS 26),
+// so a listing without lo0 fails Apply, in place, as one
 // pfctl refuses does (both [ErrKillSwitchOverridden] too, unless pf's
 // reference is still to be released or read: then [ErrKillSwitchInPlace]
 // alone, retried at once). A `pass ... quick` in the main ruleset above
 // the hook, but one for `in`, lo0 or the TUN alone, is told the same way
 // (the hook goes in after such a rule when another program's ruleset came
 // without it), and its states are killed once it is gone. A name listed skipped
-// counts whether an interface has it or not: a Mac wasn't measured for a
-// name no interface has, and counting it over-reports, the safe side. A
-// skip on a group's name (`set skip on lo`) listed nothing on that Mac,
+// counts whether an interface has it or not: what pfctl lists for a
+// name no interface has is unknown, and counting it over-reports, the safe side. A
+// skip on a group's name (`set skip on lo`) lists nothing on macOS 26,
 // so it isn't seen; whether pf still skips the group's members is
-// unmeasured (TP-293). It doesn't look into the anchors above the hook or
+// unknown. It doesn't look into the anchors above the hook or
 // before its own, nor for the other ways past its anchor (RESIDUAL-RISKS.md RR57):
 // while the guard is in place, its quick passes decide IPv6 first, and
 // what they pass is what the connected shape passes, but link-local
 // unicast and multicast, which the guard passes whole. With no pfctl at
-// all it is unsupported. The device checks are in TP-048's Notes.
+// all it is unsupported.
 //
 // On Windows it is a sublayer of its own, made, replaced and removed as the
 // guard's is ("Windows" above); [KillSwitch.Close] leaves the guard's whole,

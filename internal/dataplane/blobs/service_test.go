@@ -203,7 +203,7 @@ func soon(t *testing.T, what string, cond func() bool) {
 
 func TestADeviceFetchesItsListFromAServer(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		data, ref := geoip(t, "ru", "192.0.2.0/24", "2001:db8::/32")
+		data, ref := geoip(t, "dm", "192.0.2.0/24", "2001:db8::/32")
 		header := ref
 		header.Name = ""
 		tn := blobstest.New()
@@ -218,8 +218,8 @@ func TestADeviceFetchesItsListFromAServer(t *testing.T) {
 		if !bytes.Equal(got, data) {
 			t.Fatal("the device holds other bytes")
 		}
-		if r, b, ok := device.Latest(netmap.BlobGeoIP, "ru"); !ok || r != ref || !bytes.Equal(b, data) {
-			t.Fatalf("Latest(geoip, ru) = %v, %v", r, ok)
+		if r, b, ok := device.Latest(netmap.BlobGeoIP, "dm"); !ok || r != ref || !bytes.Equal(b, data) {
+			t.Fatalf("Latest(geoip, dm) = %v, %v", r, ok)
 		}
 		soon(t, "the list stored", func() bool { return store.has(ref) })
 		if st := device.Status(); st.Fetched != 1 || st.Held != 1 || st.Wanted != 1 || st.Rejected != 0 {
@@ -239,7 +239,7 @@ func TestADeviceFetchesItsListFromAServer(t *testing.T) {
 // that rests. Once a link is up, both go at once.
 func TestWhatIsMissingWaitsForALink(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		data, ref := geoip(t, "ru", "192.0.2.0/24")
+		data, ref := geoip(t, "dm", "192.0.2.0/24")
 		s, tn := newMapSpace(t), blobstest.New()
 		var up atomic.Bool
 		var asked atomic.Int32
@@ -300,7 +300,7 @@ func (h onRecord) WithGroup(name string) slog.Handler {
 // store right away.
 func TestAFetchedBlobIsInTheStoreWhenItsFetchIsLogged(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		data, ref := geoip(t, "ru", "192.0.2.0/24")
+		data, ref := geoip(t, "dm", "192.0.2.0/24")
 		header := ref
 		header.Name = ""
 		tn := blobstest.New()
@@ -352,7 +352,7 @@ func tamperingPeer(t *testing.T, tn *blobstest.Net, at netip.Addr, size int, ser
 
 func TestATamperedBlobIsRejectedAndFetchedFromAnotherPeer(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		data, ref := geoip(t, "ru", "192.0.2.0/24")
+		data, ref := geoip(t, "dm", "192.0.2.0/24")
 		tn := blobstest.New()
 		// The tampering peer comes first, and again in every round until the
 		// good one listens.
@@ -385,7 +385,7 @@ func TestATamperedBlobIsRejectedAndFetchedFromAnotherPeer(t *testing.T) {
 
 func TestATamperedStoredBlobIsReplaced(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		data, ref := geoip(t, "ru", "192.0.2.0/24")
+		data, ref := geoip(t, "dm", "192.0.2.0/24")
 		tampered := bytes.Clone(data)
 		tampered[len(tampered)-1] ^= 1
 		tn := blobstest.New()
@@ -405,7 +405,7 @@ func TestATamperedStoredBlobIsReplaced(t *testing.T) {
 
 func TestABlobInTheStoreNeedsNoPeer(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		data, ref := geoip(t, "ru", "192.0.2.0/24")
+		data, ref := geoip(t, "dm", "192.0.2.0/24")
 		tn := blobstest.New()
 		device := startNode(t, tn, 2, newMemStore(data), fast)
 		device.Update(device.plan([]netmap.BlobRef{ref}))
@@ -417,7 +417,7 @@ func TestABlobInTheStoreNeedsNoPeer(t *testing.T) {
 }
 
 func TestStoredListsAreThereForTheFirstRules(t *testing.T) {
-	data, ref := geoip(t, "ru", "192.0.2.0/24")
+	data, ref := geoip(t, "dm", "192.0.2.0/24")
 	former, formerRef := geoip(t, "de", "198.51.100.0/24")
 	_, newRef := geoip(t, "de", "203.0.113.0/24")
 	store := newMemStore(data)
@@ -437,8 +437,8 @@ func TestStoredListsAreThereForTheFirstRules(t *testing.T) {
 
 func TestTheFormerListServesUntilItsSuccessorIsVerified(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		v1, ref1 := geoip(t, "ru", "192.0.2.0/24")
-		v2, ref2 := geoip(t, "ru", "198.51.100.0/24")
+		v1, ref1 := geoip(t, "dm", "192.0.2.0/24")
+		v2, ref2 := geoip(t, "dm", "198.51.100.0/24")
 		tn := blobstest.New()
 		store := newMemStore(v1)
 		device := startNode(t, tn, 2, store, fast)
@@ -451,8 +451,8 @@ func TestTheFormerListServesUntilItsSuccessorIsVerified(t *testing.T) {
 		server.Update(server.plan(nil))
 		device.Update(device.plan([]netmap.BlobRef{ref2}, server))
 		bubble.Pass(time.Second) // a few failed rounds
-		if r, b, ok := device.Latest(netmap.BlobGeoIP, "ru"); !ok || r != ref1 || !bytes.Equal(b, v1) {
-			t.Fatalf("while v2 is missing, Latest(geoip, ru) = %v, %v; want v1", r, ok)
+		if r, b, ok := device.Latest(netmap.BlobGeoIP, "dm"); !ok || r != ref1 || !bytes.Equal(b, v1) {
+			t.Fatalf("while v2 is missing, Latest(geoip, dm) = %v, %v; want v1", r, ok)
 		}
 		if !store.has(ref1) {
 			t.Fatal("v1 was pruned from the store before v2 arrived")
@@ -468,8 +468,8 @@ func TestTheFormerListServesUntilItsSuccessorIsVerified(t *testing.T) {
 		}
 		server.Update(server.plan([]netmap.BlobRef{ref2}))
 		soon(t, "v2 held", func() bool { _, ok := device.Get(ref2.SHA256); return ok })
-		if r, _, ok := device.Latest(netmap.BlobGeoIP, "ru"); !ok || r != ref2 {
-			t.Fatalf("Latest(geoip, ru) = %v, %v; want v2", r, ok)
+		if r, _, ok := device.Latest(netmap.BlobGeoIP, "dm"); !ok || r != ref2 {
+			t.Fatalf("Latest(geoip, dm) = %v, %v; want v2", r, ok)
 		}
 		soon(t, "v1 dropped", func() bool { _, ok := device.Get(ref1.SHA256); return !ok && !store.has(ref1) })
 		if !store.has(ref2) {
@@ -480,13 +480,13 @@ func TestTheFormerListServesUntilItsSuccessorIsVerified(t *testing.T) {
 
 func TestAServerHoldsTheWholeAvailabilitySetAndPassesItOn(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		ru, ruRef := geoip(t, "", "192.0.2.0/24")
+		dm, dmRef := geoip(t, "", "192.0.2.0/24")
 		de, deRef := geoip(t, "", "198.51.100.0/24")
 		other := []byte("a blob of a kind this node doesn't read")
 		otherRef := refOf(netmap.BlobKind(9), "", other)
-		set := []netmap.BlobRef{ruRef, deRef, otherRef}
+		set := []netmap.BlobRef{dmRef, deRef, otherRef}
 		tn := blobstest.New()
-		seed := startNode(t, tn, 1, newMemStore(ru, de, other), fast)
+		seed := startNode(t, tn, 1, newMemStore(dm, de, other), fast)
 		seed.Update(seed.plan(set))
 		relay := startNode(t, tn, 2, nil, fast)
 		relay.Update(relay.plan(set, seed))
@@ -504,7 +504,7 @@ func TestAServerHoldsTheWholeAvailabilitySetAndPassesItOn(t *testing.T) {
 
 func TestNothingIsServedThatIsNotHeld(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		data, ref := geoip(t, "ru", "192.0.2.0/24")
+		data, ref := geoip(t, "dm", "192.0.2.0/24")
 		_, unknown := geoip(t, "de", "198.51.100.0/24")
 		tn := blobstest.New()
 		server := startNode(t, tn, 1, newMemStore(data), fast)
@@ -560,7 +560,7 @@ func TestNothingIsServedThatIsNotHeld(t *testing.T) {
 
 func TestABrokenTransferResumes(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		data, ref := geoip(t, "ru", "192.0.2.0/24", "198.51.100.0/24", "2001:db8::/32", "2001:db8:1::/48")
+		data, ref := geoip(t, "dm", "192.0.2.0/24", "198.51.100.0/24", "2001:db8::/32", "2001:db8:1::/48")
 		tn := blobstest.New()
 		var mu sync.Mutex
 		var offsets []uint64
@@ -596,7 +596,7 @@ func TestABrokenTransferResumes(t *testing.T) {
 
 func TestAPeerAnnouncingTheWrongLengthIsRejected(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		data, ref := geoip(t, "ru", "192.0.2.0/24")
+		data, ref := geoip(t, "dm", "192.0.2.0/24")
 		tn := blobstest.New()
 		tn.Fake(t, netip.AddrPortFrom(overlay(1), Port), func(c net.Conn) {
 			var b [requestSize]byte
@@ -636,7 +636,7 @@ func TestBlobsOverTheLimitsAreSkipped(t *testing.T) {
 func TestAMapNamingABadListIsNotRetried(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		junk := []byte("not a list")
-		ref := refOf(netmap.BlobGeoIP, "ru", junk)
+		ref := refOf(netmap.BlobGeoIP, "dm", junk)
 		tn := blobstest.New()
 		store := newMemStore(junk)
 		device := startNode(t, tn, 2, store, fast)
@@ -650,7 +650,7 @@ func TestAMapNamingABadListIsNotRetried(t *testing.T) {
 
 func TestBusyPastThePerPeerLimit(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		data, ref := geoip(t, "ru", "192.0.2.0/24", "198.51.100.0/24", "2001:db8::/32")
+		data, ref := geoip(t, "dm", "192.0.2.0/24", "198.51.100.0/24", "2001:db8::/32")
 		limits := fast
 		limits.MaxConnsPerPeer = 1
 		tn := blobstest.New()
@@ -707,7 +707,7 @@ func TestServingIsRateLimited(t *testing.T) {
 }
 
 func TestCheck(t *testing.T) {
-	data, ref := geoip(t, "ru", "192.0.2.0/24")
+	data, ref := geoip(t, "dm", "192.0.2.0/24")
 	if err := Check(ref, data); err != nil {
 		t.Errorf("good blob: %v", err)
 	}
@@ -729,11 +729,11 @@ func TestCheck(t *testing.T) {
 }
 
 func TestStatusQuotesNothing(t *testing.T) {
-	_, ref := geoip(t, "ru", "192.0.2.0/24")
+	_, ref := geoip(t, "dm", "192.0.2.0/24")
 	s := New(Options{})
 	s.Update(Plan{Want: []netmap.BlobRef{ref}, Local: []netip.Addr{overlay(1)}, Listen: []netip.Addr{overlay(1)}, Peers: []Peer{{Addrs: []netip.Addr{overlay(2)}}}})
 	out := fmt.Sprintf("%+v", s.Status())
-	for _, leak := range []string{"100.64", "ru", fmt.Sprintf("%x", ref.SHA256[:4])} {
+	for _, leak := range []string{"100.64", "dm", fmt.Sprintf("%x", ref.SHA256[:4])} {
 		if strings.Contains(out, leak) {
 			t.Errorf("status %s quotes %q", out, leak)
 		}
@@ -744,7 +744,7 @@ func TestStatusQuotesNothing(t *testing.T) {
 // connection from anything else gets nothing at all.
 func TestOnlyPeersAreServed(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		data, ref := geoip(t, "ru", "192.0.2.0/24")
+		data, ref := geoip(t, "dm", "192.0.2.0/24")
 		tn := blobstest.New()
 		server := startNode(t, tn, 1, newMemStore(data), fast)
 		p := server.plan([]netmap.BlobRef{ref})

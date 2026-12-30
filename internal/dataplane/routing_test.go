@@ -69,9 +69,9 @@ func mustRule(t *testing.T, text string) netmap.Rule {
 	return r
 }
 
-// withChain makes s the exit of device a's chain nl, with rules.
+// withChain makes s the exit of device a's chain exit2, with rules.
 func withChain(t *testing.T, a, s *node, ruleText ...string) {
-	a.section.Chains = []netmap.Chain{{Name: "nl", ExitNode: s.id}}
+	a.section.Chains = []netmap.Chain{{Name: "exit2", ExitNode: s.id}}
 	a.section.Rules = nil
 	for _, text := range ruleText {
 		a.section.Rules = append(a.section.Rules, mustRule(t, text))
@@ -92,7 +92,7 @@ func TestRulesRouteThroughTheChainsExit(t *testing.T) {
 			"cidr:203.0.113.0/24 -> block",
 			"cidr:2001:db8:bad::/48 -> block",
 			"cidr:100.64.0.0/10 -> block", // the overlay is decided before any rule
-			"default -> chain:nl")
+			"default -> chain:exit2")
 		for _, nd := range []*node{s, a, b} {
 			nd.start(t, net)
 		}
@@ -143,7 +143,7 @@ func TestAnExitCannotSpeakForOtherPeers(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		net := memory.NewNetwork(memory.Datagram)
 		a, s, b := m0()
-		withChain(t, a, s, "default -> chain:nl")
+		withChain(t, a, s, "default -> chain:exit2")
 		s.closedOff = true
 		for _, nd := range []*node{s, a, b} {
 			nd.start(t, net)
@@ -190,7 +190,7 @@ func receive(nd *node, src netip.AddrPort, payload []byte, timeout time.Duration
 	}
 }
 
-// blobStore is a stand-in for TP-017's store.
+// blobStore is a stand-in for the store of package blobs.
 type blobStore struct {
 	mu    sync.Mutex
 	blobs map[[32]byte][]byte
@@ -215,27 +215,27 @@ func (b *blobStore) put(sum [32]byte, data []byte) {
 func TestRulesFollowListsAndLocalChoices(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var b lists.Builder
-		for _, p := range []string{"77.88.0.0/18", "2a02:6b8::/32"} {
+		for _, p := range []string{"203.0.113.0/24", "2001:db8:77::/48"} {
 			if err := b.AddPrefix(netip.MustParsePrefix(p)); err != nil {
 				t.Fatal(err)
 			}
 		}
-		ru, _ := b.Build()
-		blob := ru.Blob()
-		ref := netmap.BlobRef{Kind: netmap.BlobGeoIP, SHA256: sha256Of(blob), Size: uint64(len(blob)), Name: "ru"}
+		set, _ := b.Build()
+		blob := set.Blob()
+		ref := netmap.BlobRef{Kind: netmap.BlobGeoIP, SHA256: sha256Of(blob), Size: uint64(len(blob)), Name: "dm"}
 		store := &blobStore{blobs: map[[32]byte][]byte{}}
 
 		net := memory.NewNetwork(memory.Datagram)
 		a, s, _ := m0()
-		withChain(t, a, s, "local -> direct", "geoip:ru -> direct", "default -> chain:nl")
+		withChain(t, a, s, "local -> direct", "geoip:dm -> direct", "default -> chain:exit2")
 		a.section.Blobs = []netmap.BlobRef{ref}
-		a.section.Presets = netmap.RulePresets{Domestic: "ru", Chain: "nl"}
+		a.section.Presets = netmap.RulePresets{Domestic: "dm", Chain: "exit2"}
 		a.blobs = store.get
 		for _, nd := range []*node{s, a} {
 			nd.start(t, net)
 		}
-		yandex, google := netip.MustParseAddr("77.88.8.8"), netip.MustParseAddr("8.8.8.8")
-		yandex6 := netip.MustParseAddr("2a02:6b8::feed:ff")
+		listed, unlisted := netip.MustParseAddr("203.0.113.200"), netip.MustParseAddr("8.8.8.8")
+		listed6 := netip.MustParseAddr("2001:db8:77::feed:ff")
 		check := func(when string, want map[netip.Addr]string, wantSkips []rules.Skip) {
 			t.Helper()
 			for dst, w := range want {
@@ -249,7 +249,7 @@ func TestRulesFollowListsAndLocalChoices(t *testing.T) {
 		}
 		noList := []rules.Skip{{Origin: rules.OriginSpace, Index: 1, Reason: rules.ReasonNoList}}
 
-		check("before the list", map[netip.Addr]string{yandex: exitOf(s), google: exitOf(s)}, noList)
+		check("before the list", map[netip.Addr]string{listed: exitOf(s), unlisted: exitOf(s)}, noList)
 
 		corrupt := slices.Clone(blob)
 		corrupt[len(corrupt)-1] ^= 1
@@ -257,13 +257,13 @@ func TestRulesFollowListsAndLocalChoices(t *testing.T) {
 		if err := a.engine.ReloadRules(); err != nil {
 			t.Fatal(err)
 		}
-		check("with a corrupt list", map[netip.Addr]string{yandex: exitOf(s)}, noList)
+		check("with a corrupt list", map[netip.Addr]string{listed: exitOf(s)}, noList)
 
 		store.put(ref.SHA256, blob)
 		if err := a.engine.ReloadRules(); err != nil {
 			t.Fatal(err)
 		}
-		check("with the list", map[netip.Addr]string{yandex: sentDirect, yandex6: sentDirect, google: exitOf(s)}, nil)
+		check("with the list", map[netip.Addr]string{listed: sentDirect, listed6: sentDirect, unlisted: exitOf(s)}, nil)
 
 		if err := a.engine.SetRules(rules.Local{SplitTunnel: rules.SplitTunnelOff}); err != nil {
 			t.Fatal(err)
@@ -271,12 +271,12 @@ func TestRulesFollowListsAndLocalChoices(t *testing.T) {
 		if st := a.engine.Status().Rules; st.SplitTunnel != rules.SplitTunnelOff || st.SplitTunnelUnavailable {
 			t.Fatalf("rule status %+v", st)
 		}
-		check("off", map[netip.Addr]string{yandex: exitOf(s), netip.MustParseAddr("192.168.0.1"): sentDirect}, nil)
+		check("off", map[netip.Addr]string{listed: exitOf(s), netip.MustParseAddr("192.168.0.1"): sentDirect}, nil)
 
 		if err := a.engine.SetRules(rules.Local{
 			SplitTunnel: rules.SplitTunnelDomesticDirect,
 			Rules: []netmap.Rule{
-				mustRule(t, "cidr:77.88.8.0/24 -> chain:nl"),
+				mustRule(t, "cidr:203.0.113.192/26 -> chain:exit2"),
 				mustRule(t, "cidr:8.8.8.0/24 -> block"),
 				mustRule(t, "domain-suffix:example.com -> direct"),
 			},
@@ -284,27 +284,27 @@ func TestRulesFollowListsAndLocalChoices(t *testing.T) {
 			t.Fatal(err)
 		}
 		check("all but domestic with local rules", map[netip.Addr]string{
-			yandex: exitOf(s), netip.MustParseAddr("77.88.0.1"): sentDirect, google: sentBlocked,
+			listed: exitOf(s), netip.MustParseAddr("203.0.113.1"): sentDirect, unlisted: sentBlocked,
 		}, []rules.Skip{{Origin: rules.OriginLocal, Index: 2, Reason: rules.ReasonByName}})
 
 		// The map drops the presets: the device's choice fails closed, never
-		// falling back to the space's rules (which send RU direct).
+		// falling back to the space's rules (which send the list direct).
 		a.section.Presets = netmap.RulePresets{}
 		a.apply(t)
 		if st := a.engine.Status().Rules; st.SplitTunnel != rules.SplitTunnelDomesticDirect || !st.SplitTunnelUnavailable {
 			t.Fatalf("rule status %+v: the preset is gone from the map", st)
 		}
 		check("a preset the map can't build", map[netip.Addr]string{
-			yandex: exitOf(s), netip.MustParseAddr("77.88.0.1"): sentBlocked, netip.MustParseAddr("1.1.1.1"): sentBlocked,
+			listed: exitOf(s), netip.MustParseAddr("203.0.113.1"): sentBlocked, netip.MustParseAddr("1.1.1.1"): sentBlocked,
 			netip.MustParseAddr("192.168.0.1"): sentDirect,
 		}, []rules.Skip{{Origin: rules.OriginLocal, Index: 2, Reason: rules.ReasonByName}})
 		if err := a.engine.SetRules(rules.Local{SplitTunnel: rules.SplitTunnelOff}); !errors.Is(err, rules.ErrSplitTunnelUnavailable) {
 			t.Fatalf("SetRules of an unavailable preset: %v", err)
 		}
-		check("everything, unavailable", map[netip.Addr]string{yandex: sentBlocked, netip.MustParseAddr("10.1.1.1"): sentDirect}, nil)
+		check("everything, unavailable", map[netip.Addr]string{listed: sentBlocked, netip.MustParseAddr("10.1.1.1"): sentDirect}, nil)
 
 		text := fmt.Sprintf("%v %+v %#v", a.engine.Status(), a.engine.Status(), a.engine.Status())
-		for _, quoted := range []string{"example.com", "77.88.", "\"ru\"", "\"nl\""} {
+		for _, quoted := range []string{"example.com", "203.0.113.", "\"dm\"", "\"exit2\""} {
 			if strings.Contains(text, quoted) {
 				t.Fatalf("status quotes %q from the rules:\n%s", quoted, text)
 			}
@@ -319,9 +319,9 @@ func TestAPickedExitReplacesTheUsualOne(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		net := memory.NewNetwork(memory.Datagram)
 		a, s, b := m0()
-		withChain(t, a, s, "cidr:198.51.100.0/24 -> chain:nl", "default -> chain:nl")
-		a.section.Chains = append(a.section.Chains, netmap.Chain{Name: "de", ExitNode: b.id})
-		a.section.Presets = netmap.RulePresets{Chain: "nl", Exits: []string{"nl", "de"}}
+		withChain(t, a, s, "cidr:198.51.100.0/24 -> chain:exit2", "default -> chain:exit2")
+		a.section.Chains = append(a.section.Chains, netmap.Chain{Name: "exit1", ExitNode: b.id})
+		a.section.Presets = netmap.RulePresets{Chain: "exit2", Exits: []string{"exit2", "exit1"}}
 		for _, nd := range []*node{s, a, b} {
 			nd.start(t, net)
 		}
@@ -342,34 +342,34 @@ func TestAPickedExitReplacesTheUsualOne(t *testing.T) {
 			}
 		}
 		check("the space's choice", exitOf(s), exitOf(s))
-		set(rules.Local{Exit: "de"})
-		check("de picked", exitOf(b), exitOf(s))
-		set(rules.Local{Exit: "de", SplitTunnel: rules.SplitTunnelOff})
-		check("de picked, everything into the tunnel", exitOf(b), exitOf(b))
+		set(rules.Local{Exit: "exit1"})
+		check("exit1 picked", exitOf(b), exitOf(s))
+		set(rules.Local{Exit: "exit1", SplitTunnel: rules.SplitTunnelOff})
+		check("exit1 picked, everything into the tunnel", exitOf(b), exitOf(b))
 
-		set(rules.Local{Exit: "de"})
-		a.section.Presets.Exits = []string{"nl"}
+		set(rules.Local{Exit: "exit1"})
+		a.section.Presets.Exits = []string{"exit2"}
 		a.apply(t)
-		check("de no longer offered", exitOf(s), exitOf(s))
-		a.section.Presets.Exits = []string{"nl", "de"}
+		check("exit1 no longer offered", exitOf(s), exitOf(s))
+		a.section.Presets.Exits = []string{"exit2", "exit1"}
 		a.apply(t)
-		check("de offered again", exitOf(b), exitOf(s))
+		check("exit1 offered again", exitOf(b), exitOf(s))
 	})
 }
 
 // The default exits are what carries each family's background route, not
-// the default rule's chain: with every address claimed for nl before it,
-// the default rule (direct) gets nothing, and nl's exit carries all.
+// the default rule's chain: with every address claimed for exit2 before it,
+// the default rule (direct) gets nothing, and exit2's exit carries all.
 func TestDefaultExitsCarryTheBackgroundRoutes(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		net := memory.NewNetwork(memory.Datagram)
 		a, s, b := m0()
-		withChain(t, a, s, "cidr:0.0.0.0/0 -> chain:nl", "cidr:::/0 -> chain:nl", "default -> direct")
+		withChain(t, a, s, "cidr:0.0.0.0/0 -> chain:exit2", "cidr:::/0 -> chain:exit2", "default -> direct")
 		for _, nd := range []*node{s, a, b} {
 			nd.start(t, net)
 		}
 		if got := a.engine.Status().Rules.DefaultExitNodes; got != [2]netmap.NodeID{s.id, s.id} {
-			t.Fatalf("default exits %v, want nl's exit %v for both families", got, s.id)
+			t.Fatalf("default exits %v, want exit2's exit %v for both families", got, s.id)
 		}
 	})
 }
@@ -381,8 +381,8 @@ func TestAChainWithoutItsExitBlocks(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		net := memory.NewNetwork(memory.Datagram)
 		a, s, b := m0()
-		withChain(t, a, s, "cidr:198.51.100.0/24 -> direct", "default -> chain:nl")
-		a.section.Chains = []netmap.Chain{{Name: "nl", ExitNode: netmap.NodeID{9, 9, 9}}}
+		withChain(t, a, s, "cidr:198.51.100.0/24 -> direct", "default -> chain:exit2")
+		a.section.Chains = []netmap.Chain{{Name: "exit2", ExitNode: netmap.NodeID{9, 9, 9}}}
 		for _, nd := range []*node{s, a, b} {
 			nd.start(t, net)
 		}
@@ -436,7 +436,7 @@ func TestExitDevicesFollowTheRules(t *testing.T) {
 			t.Fatalf("internet traffic %s", got)
 		}
 
-		if err := a.engine.SetRules(rules.Local{Rules: []netmap.Rule{mustRule(t, "cidr:192.0.2.0/24 -> chain:nl")}}); err != nil {
+		if err := a.engine.SetRules(rules.Local{Rules: []netmap.Rule{mustRule(t, "cidr:192.0.2.0/24 -> chain:exit2")}}); err != nil {
 			t.Fatal(err)
 		}
 		if d := device(); d != exitOf(s) {
@@ -458,7 +458,7 @@ func TestExitDevicesFollowTheRules(t *testing.T) {
 	})
 }
 
-// The map moves ru to a new list the node doesn't have yet: the rules keep
+// The map moves dm to a new list the node doesn't have yet: the rules keep
 // the previous one (EngineConfig.StandIn) until the new one checks out.
 func TestRulesKeepThePreviousListUntilItsSuccessorArrives(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
@@ -471,20 +471,20 @@ func TestRulesKeepThePreviousListUntilItsSuccessorArrives(t *testing.T) {
 			}
 			set, _ := b.Build()
 			blob := set.Blob()
-			return blob, netmap.BlobRef{Kind: netmap.BlobGeoIP, SHA256: sha256Of(blob), Size: uint64(len(blob)), Name: "ru"}
+			return blob, netmap.BlobRef{Kind: netmap.BlobGeoIP, SHA256: sha256Of(blob), Size: uint64(len(blob)), Name: "dm"}
 		}
-		old, oldRef := list("77.88.0.0/18")
-		next, nextRef := list("5.255.255.0/24")
+		old, oldRef := list("203.0.113.0/24")
+		next, nextRef := list("192.0.2.0/24")
 		store := &blobStore{blobs: map[[32]byte][]byte{}}
 		var standIns atomic.Int32
 		net := memory.NewNetwork(memory.Datagram)
 		a, s, _ := m0()
-		withChain(t, a, s, "geoip:ru -> direct", "default -> chain:nl")
+		withChain(t, a, s, "geoip:dm -> direct", "default -> chain:exit2")
 		a.section.Blobs = []netmap.BlobRef{nextRef}
 		a.blobs = store.get
 		a.standIn = func(kind netmap.BlobKind, name string) (netmap.BlobRef, []byte, bool) {
 			standIns.Add(1)
-			if kind == netmap.BlobGeoIP && name == "ru" {
+			if kind == netmap.BlobGeoIP && name == "dm" {
 				return oldRef, old, true
 			}
 			return netmap.BlobRef{}, nil, false
@@ -492,9 +492,9 @@ func TestRulesKeepThePreviousListUntilItsSuccessorArrives(t *testing.T) {
 		for _, nd := range []*node{s, a} {
 			nd.start(t, net)
 		}
-		yandex, newer := netip.MustParseAddr("77.88.8.8"), netip.MustParseAddr("5.255.255.5")
-		if got := routeOf(t, a, yandex); got != sentDirect {
-			t.Errorf("with the previous list standing in: %s goes %s", yandex, got)
+		listed, newer := netip.MustParseAddr("203.0.113.200"), netip.MustParseAddr("192.0.2.5")
+		if got := routeOf(t, a, listed); got != sentDirect {
+			t.Errorf("with the previous list standing in: %s goes %s", listed, got)
 		}
 		if standIns.Load() == 0 {
 			t.Fatal("the stand-in was never asked")
@@ -506,8 +506,8 @@ func TestRulesKeepThePreviousListUntilItsSuccessorArrives(t *testing.T) {
 		if got := routeOf(t, a, newer); got != sentDirect {
 			t.Errorf("with the new list: %s goes %s", newer, got)
 		}
-		if got := routeOf(t, a, yandex); got != exitOf(s) {
-			t.Errorf("with the new list: %s goes %s, want the exit", yandex, got)
+		if got := routeOf(t, a, listed); got != exitOf(s) {
+			t.Errorf("with the new list: %s goes %s, want the exit", listed, got)
 		}
 	})
 }
