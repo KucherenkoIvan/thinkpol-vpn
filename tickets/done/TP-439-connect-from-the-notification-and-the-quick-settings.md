@@ -50,3 +50,4 @@ On a phone in a space with the window closed, the notification and the tile each
 - 2026-12-29 in-progress → review — thinkpol-android 1792cbe, on its branch of the same name; two reviewers, their findings fixed or under "Won't handle"; checked on an emulator with Android 16, not on a phone. No change to the agent, no lab run
 - 2026-12-29 merged: thinkpol-android 1d96b53; stays in review until the owner's phone has it
 - 2026-12-29 the owner tried it on the phone: the button that offered the tile is out again, thinkpol-android 9755f52
+- 2026-12-30 review → done: the owner has used Connect and Disconnect from the notification and from the tile on their phone, and both work
