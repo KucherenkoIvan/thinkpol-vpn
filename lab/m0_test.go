@@ -134,7 +134,7 @@ func testM0(t *testing.T, ipv6 bool) {
 		checkNoDirect(t, complete(t, devBCap), devB, devA, serverU)
 	})
 
-	t.Run("no WireGuard on the wire at the router (C1)", func(t *testing.T) {
+	t.Run("no WireGuard on the wire at the router", func(t *testing.T) {
 		checkNoWireGuard(t, complete(t, routerCap), serverU)
 	})
 }

@@ -623,9 +623,9 @@ func TestSectionLengthHidesRole(t *testing.T) {
 	sealedSize := func(m *Map) int { return len(m.sections[0]) - box.AnonymousOverhead }
 
 	// The scale that thinkpol is for (DESIGN.md "Limits") fits the smallest bucket, servers and devices alike.
-	prd := newFixture(t, 10, 20)
-	if got := sealedSize(prd.verify(t, prd.build(t))); got != minSectionSize {
-		t.Errorf("a PRD-scale space uses %d-byte sections, want %d", got, minSectionSize)
+	usual := newFixture(t, 10, 20)
+	if got := sealedSize(usual.verify(t, usual.build(t))); got != minSectionSize {
+		t.Errorf("a space of 10 servers and 20 devices uses %d-byte sections, want %d", got, minSectionSize)
 	}
 
 	// One device section outgrowing the bucket moves every section, the
