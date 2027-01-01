@@ -49,8 +49,10 @@ type mapState struct {
 	behind bool
 	// in are the peers handing a map over.
 	in map[string]bool
-	// leftOut are HandToLeftOut's peers: each one's is closed once it has the plan's map.
+	// leftOut are HandToLeftOut's peers: each one's is closed once it has the map handed, which
+	// is the plan's only a moment later.
 	leftOut map[string]chan struct{}
+	handed  []byte
 }
 
 type mapPeer struct {
@@ -265,7 +267,7 @@ func (s *Service) HandToLeftOut(ctx context.Context, m *netmap.Map, to []netmap.
 		s.mu.Unlock()
 		return
 	}
-	s.maps.leftOut = map[string]chan struct{}{}
+	s.maps.leftOut, s.maps.handed = map[string]chan struct{}{}, m.Bytes()
 	var all []chan struct{}
 	for _, peer := range peers {
 		has := make(chan struct{})
@@ -299,7 +301,7 @@ func (s *Service) HandToLeftOut(ctx context.Context, m *netmap.Map, to []netmap.
 func (s *Service) hasMap(key string, envelope []byte) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if has := s.maps.leftOut[key]; has != nil && bytes.Equal(envelope, s.maps.envelope) {
+	if has := s.maps.leftOut[key]; has != nil && bytes.Equal(envelope, s.maps.handed) {
 		close(has)
 		delete(s.maps.leftOut, key)
 	}
