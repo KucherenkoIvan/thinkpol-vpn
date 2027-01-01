@@ -83,9 +83,9 @@ type Spaces struct {
 	After func(time.Duration) <-chan time.Time
 	Log   *slog.Logger
 
-	// leaving are the links that the latest map ended, which pass until the worker has
+	// ended are the links that the latest map ended, which pass until the worker has
 	// handed it over them.
-	leaving netmap.Section
+	ended netmap.Section
 
 	// refusedLogged is the last set of upstreams the egress refused, so
 	// they are warned about once per change: apply reruns while
@@ -122,7 +122,7 @@ func (s *Spaces) apply() error {
 		return err
 	}
 	passes := s.Commands.Member.Section()
-	passes.Links, passes.Inbound = slices.Concat(passes.Links, s.leaving.Links), slices.Concat(passes.Inbound, s.leaving.Inbound)
+	passes.Links, passes.Inbound = slices.Concat(passes.Links, s.ended.Links), slices.Concat(passes.Inbound, s.ended.Inbound)
 	inbound, _ := dataplane.AcceptedInbound(passes, s.Registry, transport.SpaceID(id))
 	// The seeds are read when the supervisor sends them (a worker's start,
 	// a new map), never held here.
@@ -199,7 +199,7 @@ func workerDials(section netmap.Section, reg *transport.Registry, egressInterfac
 func (s *Spaces) Run(ctx context.Context, maps <-chan []byte) error {
 	s.View.ShowConnection()
 	defer func() { s.Commands.Conn.End(); s.View.ShowConnection() }()
-	var retry, left <-chan time.Time
+	var retry, cut <-chan time.Time
 	if err := s.apply(); err != nil {
 		if !errors.As(err, new(errListeners)) {
 			return err
@@ -215,8 +215,8 @@ func (s *Spaces) Run(ctx context.Context, maps <-chan []byte) error {
 		case <-ctx.Done():
 			return nil
 		case <-retry:
-		case <-left:
-			s.leaving, left = netmap.Section{}, nil
+		case <-cut:
+			s.ended, cut = netmap.Section{}, nil
 		case env, ok := <-maps:
 			if !ok {
 				maps = nil
@@ -226,7 +226,7 @@ func (s *Spaces) Run(ctx context.Context, maps <-chan []byte) error {
 			if _, taken := s.Commands.Take(env); !taken { // every step is an apply here
 				continue
 			}
-			s.leaving, left = endedLinks(before, s.Commands.Member.Section()), nil
+			s.ended, cut = endedLinks(before, s.Commands.Member.Section()), nil
 		}
 		if err := s.apply(); err != nil {
 			var in time.Duration
@@ -235,8 +235,8 @@ func (s *Spaces) Run(ctx context.Context, maps <-chan []byte) error {
 		} else {
 			retry = nil
 		}
-		if left == nil && len(s.leaving.Links)+len(s.leaving.Inbound) > 0 {
-			left = s.After(blobs.HandWithin) // the worker has the map by now
+		if cut == nil && len(s.ended.Links)+len(s.ended.Inbound) > 0 {
+			cut = s.After(blobs.HandWithin) // the worker has the map by now
 		}
 	}
 }

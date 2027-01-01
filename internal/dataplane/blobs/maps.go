@@ -1,12 +1,12 @@
 package blobs
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"math/rand/v2"
 	"net"
 	"net/netip"
@@ -28,7 +28,7 @@ const (
 	// mapRetry is the least it waits before it asks again: a peer that is there tells its
 	// version more often.
 	mapRetry = 15 * time.Second
-	// HandWithin bounds HandMap.
+	// HandWithin bounds HandToLeftOut.
 	HandWithin = 3 * time.Second
 )
 
@@ -49,8 +49,8 @@ type mapState struct {
 	behind bool
 	// in are the peers handing a map over.
 	in map[string]bool
-	// leaving are HandMap's peers: each one's is closed once it has the map.
-	leaving map[string]chan struct{}
+	// leftOut are HandToLeftOut's peers: each one's is closed once it has the plan's map.
+	leftOut map[string]chan struct{}
 }
 
 type mapPeer struct {
@@ -149,6 +149,9 @@ func (s *Service) MapVersionHeard(from netmap.NodeID, version uint64) {
 	case version < m.version:
 		s.askLaterLocked(mp)
 	default:
+		if !mp.at.IsZero() && mp.wait < mapRetry {
+			mp.wait = 0 // never asked, so the next question is the first
+		}
 		mp.at = time.Time{}
 	}
 	signal(s.wakeMaps)
@@ -250,11 +253,11 @@ func (s *Service) askPeer(ctx context.Context, p Plan, peer Peer, q mapRequest, 
 	return errNoSource
 }
 
-// HandMap hands m, newer than the plan's map, to those peers of the plan that m leaves out:
+// HandToLeftOut hands m, newer than the plan's map, to those peers of the plan that m leaves out:
 // once m is applied, nothing reaches them any more. It returns when each has it, and after
 // HandWithin at the latest. The plan has m from then on, its peers still those of the map
 // before. tell has a peer hear m's version: one that doesn't listen has to ask for m.
-func (s *Service) HandMap(ctx context.Context, m *netmap.Map, to []netmap.NodeID, tell func(netmap.NodeID)) {
+func (s *Service) HandToLeftOut(ctx context.Context, m *netmap.Map, to []netmap.NodeID, tell func(netmap.NodeID)) {
 	s.mu.Lock()
 	p := s.plan
 	peers := slices.DeleteFunc(slices.Clone(p.Peers), func(peer Peer) bool { return !slices.Contains(to, peer.ID) })
@@ -262,11 +265,12 @@ func (s *Service) HandMap(ctx context.Context, m *netmap.Map, to []netmap.NodeID
 		s.mu.Unlock()
 		return
 	}
-	s.maps.leaving = map[string]chan struct{}{}
+	s.maps.leftOut = map[string]chan struct{}{}
+	var all []chan struct{}
 	for _, peer := range peers {
-		s.maps.leaving[peer.ID.String()] = make(chan struct{})
+		has := make(chan struct{})
+		s.maps.leftOut[peer.ID.String()], all = has, append(all, has)
 	}
-	leaving := maps.Clone(s.maps.leaving)
 	s.mu.Unlock()
 	p.Map, p.Skipped = m, nil // those are logged already
 	s.Update(p)
@@ -280,22 +284,24 @@ func (s *Service) HandMap(ctx context.Context, m *netmap.Map, to []netmap.NodeID
 			go func() { _ = s.askPeer(ctx, p, peer, q, m.Bytes()) }() // one that can't be asked may ask
 		}
 	}
-	for _, has := range leaving {
+	for _, has := range all {
 		select {
 		case <-has:
 		case <-ctx.Done():
-			s.log.Info("a neighbor that the new map leaves out may not know it", "within", HandWithin)
+			s.log.Info("a neighbor whose link the new map ends may not know that map", "within", HandWithin)
 			return
 		}
 	}
 }
 
-func (s *Service) hasMap(key string) {
+// hasMap: the peer and this node have exchanged envelope, or agreed on it. The exchange of
+// an older map may end only now.
+func (s *Service) hasMap(key string, envelope []byte) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if has := s.maps.leaving[key]; has != nil {
+	if has := s.maps.leftOut[key]; has != nil && bytes.Equal(envelope, s.maps.envelope) {
 		close(has)
-		delete(s.maps.leaving, key)
+		delete(s.maps.leftOut, key)
 	}
 }
 
@@ -315,7 +321,7 @@ func (s *Service) tradeMaps(ctx context.Context, conn net.Conn, addr netip.Addr,
 	case st == statusBusy:
 		return errBusy
 	case st == statusSame:
-		s.hasMap(key)
+		s.hasMap(key, envelope)
 		return nil
 	case st != statusOK:
 		return nil
@@ -421,10 +427,12 @@ func (s *Service) serveMap(ctx context.Context, asked *question) {
 			s.log.Info("map handed to a peer", "peer", key)
 			// Sent isn't arrived: the peer closes once it has all of it.
 			if _, err := c.Read(make([]byte, 1)); errors.Is(err, io.EOF) {
-				s.hasMap(key)
+				s.hasMap(key, envelope)
 			}
 		}
 		return
+	case statusSame:
+		s.hasMap(key, envelope)
 	case statusSend:
 		defer s.releaseMap(key)
 		if _, err := c.Write([]byte{byte(statusSend)}); err != nil {
@@ -453,7 +461,7 @@ func (s *Service) answerMap(key string, q mapRequest) (status, []byte) {
 	case m.version > q.have:
 		return statusOK, m.envelope
 	case q.version <= m.have || m.version == 0 || m.take == nil:
-		return statusSame, nil
+		return statusSame, m.envelope
 	case q.size > netmap.MaxEnvelopeSize:
 		return statusBadRequest, nil
 	case m.in[key] || len(m.in) >= maxMapsIn:

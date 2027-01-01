@@ -108,7 +108,7 @@ type Options struct {
 	// returns. Nil: the service takes no maps.
 	TakeMap func(envelope []byte) error
 	// Answers are the kinds of question this node answers. One that answers for
-	// blobs, a server, asks nobody for maps.
+	// blobs, a server, asks for none by itself.
 	Answers []Answer
 }
 

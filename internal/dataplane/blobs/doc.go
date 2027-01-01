@@ -101,7 +101,7 @@
 // Nodes tell their neighbors the version of the map they run in every probe
 // (path.Node.SetVersion). A difference makes a device ask: it opens the connection, to
 // the port of a server or of a device with ingress on, and whichever end has the newer map
-// sends it whole. A server asks nobody. A device that answers asks as well, since a space
+// sends it whole. A server asks only those a map leaves out (below). A device that answers asks as well, since a space
 // may have no server. The request is as long as a blob's:
 //
 // Versions here and in probes are [netmap.Header.Order], so after a recovery a
@@ -150,9 +150,9 @@
 //
 // # Those a map leaves out
 //
-// Once a node has applied a map, it accepts nothing of a neighbor that isn't in it any more.
-// So before that it hands the map to each such neighbor that it has a link to
-// ([Service.HandMap]), in the exchange above from both sides at once: it asks the neighbor,
+// Once a node has applied a map that ends its link with a neighbor, as of a removed one, it
+// accepts nothing of it. So before that it hands the map to each such neighbor, if the link is up
+// ([Service.HandToLeftOut]), in the exchange above from both sides at once: it asks the neighbor,
 // a server too, and has it hear the new version, since one that doesn't listen can only ask.
 // The map is applied when all of them have it, and [HandWithin] later at the latest:
 // whatever one sends, or doesn't, costs the others no more, and it is out then. It isn't

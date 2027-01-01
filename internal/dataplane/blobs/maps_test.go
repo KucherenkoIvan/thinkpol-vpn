@@ -614,14 +614,14 @@ func TestAMapHandedOverTwiceIsTakenOnce(t *testing.T) {
 	})
 }
 
-// hands is how long n's HandMap of m took, with each of to told as by a probe.
+// hands is how long n's HandToLeftOut of m took, with each of to told as by a probe.
 func (n *mapNode) hands(m *netmap.Map, to ...*mapNode) time.Duration {
 	var ids []netmap.NodeID
 	for _, peer := range n.plan.Peers {
 		ids = append(ids, peer.ID)
 	}
 	began := time.Now()
-	n.HandMap(context.Background(), m, ids, func(id netmap.NodeID) {
+	n.HandToLeftOut(context.Background(), m, ids, func(id netmap.NodeID) {
 		for _, other := range to {
 			if other.id() == id {
 				other.MapVersionHeard(n.id(), m.Header().Order())
@@ -631,7 +631,7 @@ func (n *mapNode) hands(m *netmap.Map, to ...*mapNode) time.Duration {
 	return time.Since(began)
 }
 
-// A peer that a map leaves out has it before HandMap returns, whichever of the two listens.
+// A peer that a map leaves out has it before HandToLeftOut returns, whichever of the two listens.
 func TestThoseAMapLeavesOutAreHandedIt(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s, tn := newMapSpace(t), blobstest.New()
@@ -651,6 +651,44 @@ func TestThoseAMapLeavesOutAreHandedIt(t *testing.T) {
 		}
 		if took := server.hands(v2, other, home, device); took != 0 {
 			t.Errorf("the same map again took %v", took)
+		}
+	})
+}
+
+// One that got the map elsewhere says so with its question, and the end of an older map's
+// exchange says nothing.
+func TestOneThatHasTheMapAlreadyIsNotWaitedFor(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s, tn := newMapSpace(t), blobstest.New()
+		v1, v2, v3 := s.build(t, 1), s.build(t, 2), s.build(t, 3)
+		server := startMapNode(t, tn, 1, true, v2, 4)
+		device := startMapNode(t, tn, 4, false, v1, 1)
+		go func() {
+			bubble.Sleep(time.Second)
+			server.hasMap(device.id().String(), v2.Bytes())
+			bubble.Sleep(time.Second)
+			if st := offer(t, tn, device.addr, server.addr, 3, v3.Bytes()); st != statusSame {
+				t.Errorf("the server answered %v", st)
+			}
+		}()
+		if took := server.hands(v3); took != 2*time.Second {
+			t.Errorf("it took %v, want the 2s until the device said that it has the map", took)
+		}
+	})
+}
+
+// A peer that caught up before it was asked is asked about the next version as soon as any.
+func TestAnUnaskedQuestionDoesntDelayTheNext(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s, tn := newMapSpace(t), blobstest.New()
+		device := startMapNode(t, tn, 3, false, s.build(t, 2), 1)
+		startMapNode(t, tn, 1, true, s.build(t, 3), 3)
+		for _, told := range []uint64{1, 2, 3} {
+			device.MapVersionHeard(netmap.NodeID{1}, told)
+		}
+		bubble.Pass(mapWait)
+		if got := device.takes(); !slices.Equal(got, []uint64{3}) {
+			t.Errorf("the device took %v within the first wait, want version 3", got)
 		}
 	})
 }
