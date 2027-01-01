@@ -12,7 +12,7 @@ A version in Go's module mirror can't be taken back, so tag nothing that hasn't 
 
 1. Merge everything, and run each repository's lint and tests, and `make lab-test` here.
 2. Point thinkpol-admin at the thinkpol-vpn checkout, for the try only: `go mod edit -replace github.com/KucherenkoIvan/thinkpol-vpn=../thinkpol-vpn`.
-3. `make release VERSION=v0.4.9-try` in each, for v0.5.0: a number below the release's, since the Mac app takes v0.5.0-try and v0.5.0 for the same version and wouldn't offer the update. Such a version needs no tag and looks like no release.
+3. `make release VERSION=v0.4.9-try` in each, for v0.5.0: a number below the release's, since the Mac app takes v0.5.0-try and v0.5.0 for the same version and wouldn't offer the update. Such a version needs no tag and looks like no release. A second try is `v0.4.10-try`, a third `v0.4.11-try`: the Mac app doesn't take the same number for an update either.
 4. Install the files on a clean Mac, Windows PC, Ubuntu PC, server and phone, by the steps of the front pages, and over the version before. Join a space with each. Download them there with a browser: the systems check such files more closely.
 5. Take the `replace` out again.
 
@@ -28,3 +28,5 @@ In this order, since each builds on the one before:
 6. Download each file from its release page and compare it: `shasum -a 256 -c SHA256SUMS`.
 
 Something is wrong after a tag is pushed: leave the tag as it is and release the next number.
+
+A fix for a released version is the next number too, v0.5.1 after v0.5.0. It is made from `master` by the same steps, in all four repositories.
