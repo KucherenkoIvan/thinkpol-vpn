@@ -328,6 +328,35 @@ func TestAMixedChangeShrinksToWhatBothHold(t *testing.T) {
 	})
 }
 
+// That the member allows the local network reaches the route table also where the
+// space's rules send it direct all along. No longer allowed, it isn't from the first call.
+func TestRouteTableLearnsThatTheLocalNetworkIsAllowed(t *testing.T) {
+	for _, local := range []string{"direct", "chain:exit2"} {
+		synctest.Test(t, func(t *testing.T) {
+			net := memory.NewNetwork(memory.Datagram)
+			a, s, _ := m0()
+			withChain(t, a, s, "cidr:192.168.0.0/16 -> "+local, "default -> chain:exit2")
+			rt := &fakeRouteTable{}
+			a.routes = rt
+			s.start(t, net)
+			a.start(t, net)
+			n := 0
+			for _, lan := range [][]netip.Prefix{nil, {netip.MustParsePrefix("192.168.1.0/24")}, nil} {
+				if err := a.engine.SetRules(rules.Local{LocalNetwork: lan}); err != nil {
+					t.Fatal(err)
+				}
+				calls, total := rt.since(n)
+				n = total
+				for i, c := range calls {
+					if c.LocalNetwork != (lan != nil) && (lan == nil || i == len(calls)-1) {
+						t.Errorf("local network %s, allowed %v: call %d of %d said %v", local, lan, i+1, len(calls), c.LocalNetwork)
+					}
+				}
+			}
+		})
+	}
+}
+
 // The route table gets the other nodes' overlay addresses from the map
 // (a device that routes the overlay alone takes those into the TUN): a
 // map update that adds a node adds its addresses, one that drops a node

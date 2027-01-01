@@ -71,6 +71,10 @@ func (k *fakeWindows) addRoute(r winRoute) error {
 	if err := k.change(); err != nil {
 		return err
 	}
+	if !slices.ContainsFunc(k.ifcs, func(i winIfc) bool { return i.index == r.index }) {
+		return errNoInterface
+	}
+	r.system = false
 	k.table[r.key()] = r
 	return nil
 }
@@ -129,7 +133,13 @@ type machine struct {
 	IPs   map[int][]netip.Prefix
 }
 
+// state doesn't tell who put a route for multicast.
 func (k *fakeWindows) state() machine {
+	table := maps.Clone(k.table)
+	for key, r := range table {
+		r.system = r.system || r.multicast()
+		table[key] = r
+	}
 	ips := map[int][]netip.Prefix{}
 	for i, ps := range k.ips {
 		if len(ps) > 0 {
@@ -138,7 +148,7 @@ func (k *fakeWindows) state() machine {
 			ips[i] = ps
 		}
 	}
-	return machine{slices.Clone(k.ifcs), maps.Clone(k.table), ips}
+	return machine{slices.Clone(k.ifcs), table, ips}
 }
 
 func tunConfig(mtu int, addrs ...string) Config {
@@ -236,14 +246,73 @@ func TestWindowsTakesOverWhatADeadAgentLeft(t *testing.T) {
 	}
 }
 
+// Windows' routes for multicast go off both of our adapters and come back as they were,
+// also where Windows itself put one again or an adapter is gone; the others' stay.
+func TestWindowsMulticastLeavesOurAdapters(t *testing.T) {
+	const sites = 10
+	k := newFakeWindows()
+	k.ifcs = append(k.ifcs, winIfc{name: "thinkpol-sites", index: sites, up: true, connected: true, ours: true})
+	for _, index := range []int{uplink, ourTUN, sites} {
+		k.has("224.0.0.0/4", "0.0.0.0", index, 256, true)
+		k.has("255.255.255.255/32", "0.0.0.0", index, 256, true)
+		k.has("ff00::/8", "::", index, 256, true)
+	}
+	before := k.state().Table
+	table := k.open(t, OwnerRouteTable)
+	routed := func(when string, by ...int) {
+		t.Helper()
+		got := map[int]int{}
+		for _, r := range k.table {
+			if r.multicast() {
+				got[r.index]++
+			}
+		}
+		want := map[int]int{}
+		for _, index := range by {
+			want[index] = 3
+		}
+		if !maps.Equal(got, want) {
+			t.Errorf("%s: routes by adapter %v, want %v", when, got, want)
+		}
+	}
+	off := nodeConfig("100.64.5.9/32")
+	off.NoMulticast = true
+	apply(t, table, off)
+	routed("off", uplink)
+	k.has("224.0.0.0/4", "0.0.0.0", ourTUN, 256, true)
+	apply(t, table, off)
+	routed("off, after Windows put one again", uplink)
+	k.has("224.0.0.0/4", "0.0.0.0", ourTUN, 256, true)
+	for range 2 {
+		apply(t, table, nodeConfig("100.64.5.9/32"))
+		routed("on", uplink, ourTUN, sites)
+		for key, r := range before {
+			if got := k.state().Table[key]; got != r {
+				t.Errorf("on: %v, was %v", got, r)
+			}
+		}
+	}
+	apply(t, table, off)
+	routed("off again", uplink)
+	apply(t, k.open(t, OwnerOverlay), tunConfig(1380, "100.64.5.1/32"))
+	routed("the overlay's owner", uplink)
+	k.ifcs = k.ifcs[:len(k.ifcs)-1]
+	apply(t, table, nodeConfig("100.64.5.9/32"))
+	routed("on, one adapter gone", uplink, ourTUN)
+}
+
 // Whichever call Windows refuses, the error says so and the machine is as it was.
 func TestWindowsUndoesAnApplyThatFails(t *testing.T) {
+	quiet := nodeConfig("100.64.5.8/32", "100.64.5.9/32")
+	quiet.NoMulticast = true
 	for _, tc := range []struct {
 		owner         Owner
 		first, second Config
 	}{
 		{OwnerOverlay, tunConfig(1380, "100.64.5.1/32"), tunConfig(1300, "100.64.5.2/32", "fd12:3456:789a::1/128")},
 		{OwnerRouteTable, nodeConfig("100.64.5.8/32", "100.64.5.9/32", "100.64.5.10/32"), nodeConfig("100.64.5.10/32", "100.64.5.11/32")},
+		{OwnerRouteTable, nodeConfig("100.64.5.10/32"), quiet},
+		{OwnerRouteTable, quiet, nodeConfig("100.64.5.10/32")},
 	} {
 		for fail := 1; ; fail++ {
 			k := newFakeWindows()

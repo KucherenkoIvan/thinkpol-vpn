@@ -604,3 +604,25 @@ func TestWindowsTunnelRoutes(t *testing.T) {
 		t.Error("IPv6 routed into a TUN that carries none")
 	}
 }
+
+// Multicast goes into the TUN only where the member keeps that network
+// out, whatever the space's rules send direct.
+func TestMulticastGoesIntoTheTUNWithoutTheLocalNetwork(t *testing.T) {
+	w := routetable.Want{TUN: "utun7", Overlay: overlay, Direct: localPlus(t)}
+	allowed, lan := w, w
+	allowed.LocalNetwork, lan.Mode = true, routetable.ModeLAN
+	if w.Equal(allowed) {
+		t.Error("allowing the local network is no change")
+	}
+	for _, goos := range []string{"windows", "darwin", "linux"} {
+		for _, c := range []struct {
+			name string
+			w    routetable.Want
+			want bool
+		}{{"tunnel", w, false}, {"tunnel, local network allowed", allowed, goos == "windows"}, {"lan", lan, goos == "windows"}} {
+			if got := routetable.LayoutOf(goos, c.w, home()).Config.NoMulticast; got != c.want {
+				t.Errorf("%s, %s: NoMulticast %v, want %v", goos, c.name, got, c.want)
+			}
+		}
+	}
+}

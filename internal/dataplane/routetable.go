@@ -30,6 +30,8 @@ type RouteTableWant struct {
 	// Direct goes around the tunnel, through the physical default route. Nil is
 	// none.
 	Direct *lists.Set
+	// LocalNetwork is whether rules.Local has any.
+	LocalNetwork bool
 	// Bypass are the link endpoints: always around the tunnel, so links never
 	// loop into it.
 	Bypass []netip.Addr
@@ -186,6 +188,7 @@ func (o *osRoutes) shrink(ctx context.Context, next RouteTableWant) error {
 	}
 	w := *o.want
 	w.Direct, w.Sites, w.Interim = old.Intersect(next.Direct), next.Sites, true
+	w.LocalNetwork = w.LocalNetwork && next.LocalNetwork
 	err := o.enforce(ctx, w)
 	if err == nil {
 		o.want = &w
@@ -240,6 +243,8 @@ func (e *Engine) routeTableWant() RouteTableWant {
 		IPv6:    e.mtu > 0 && e.ipv6Off == nil,
 		Nodes:   e.nodes,
 		Apps:    e.ownRules.Apps,
+
+		LocalNetwork: len(e.ownRules.LocalNetwork) > 0,
 	}
 	if table, names := e.ruleTable, e.nameRules; e.sites != nil {
 		w.Sites = func(name string, at netip.Addr) netmap.Action { return table.Way(names, name, at) }

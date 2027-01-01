@@ -1,6 +1,7 @@
 package dns
 
 import (
+	"context"
 	"fmt"
 	"net/netip"
 	"os"
@@ -30,7 +31,7 @@ type upstreams struct {
 	asked  []netip.AddrPort
 }
 
-func (u *upstreams) exchange(m *dns.Msg, srv netip.AddrPort, _ dialFunc, timeout time.Duration) (*dns.Msg, error) {
+func (u *upstreams) exchange(_ context.Context, m *dns.Msg, srv netip.AddrPort, _ dialFunc, timeout time.Duration) (*dns.Msg, error) {
 	u.mu.Lock()
 	u.asked = append(u.asked, srv)
 	silent, rcode := slices.Contains(u.silent, srv), u.rcodes[srv]
@@ -194,7 +195,7 @@ func TestADeviceWaitsForItsExitsThirdUpstream(t *testing.T) {
 		device := newSilentServer(nil)
 		var exitsWork sync.WaitGroup // goes on after the device gave up
 		defer exitsWork.Wait()
-		device.exchange = func(m *dns.Msg, srv netip.AddrPort, _ dialFunc, timeout time.Duration) (*dns.Msg, error) {
+		device.exchange = func(_ context.Context, m *dns.Msg, srv netip.AddrPort, _ dialFunc, timeout time.Duration) (*dns.Msg, error) {
 			if srv != netip.AddrPortFrom(exitAddr, Port) {
 				return nil, fmt.Errorf("asked %v", srv)
 			}

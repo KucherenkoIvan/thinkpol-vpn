@@ -182,7 +182,8 @@ func SetIPInterface(luid winipcfg.LUID, family winipcfg.AddressFamily, change fu
 }
 
 // watch counts every change but the routes thinkpol adds to its adapter: a host route or an
-// adapter of anyone's can take an address ahead of ours.
+// adapter of anyone's can take an address ahead of ours. Those for multicast count there
+// too, as Windows may put them back.
 func (osKernel) watch(ctx context.Context, events *watchTally) (<-chan struct{}, error) {
 	ch := make(chan struct{}, 1)
 	signal := func(e watchEvent) {
@@ -198,7 +199,7 @@ func (osKernel) watch(ctx context.Context, events *watchTally) (<-chan struct{},
 		switch {
 		case !ours:
 			signal(eventRoute)
-		case t != winipcfg.MibAddInstance:
+		case t != winipcfg.MibAddInstance || (winRoute{dst: r.DestinationPrefix.Prefix()}).multicast():
 			signal(eventOwnRoute)
 		}
 	})

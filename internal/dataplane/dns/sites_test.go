@@ -1,6 +1,7 @@
 package dns
 
 import (
+	"context"
 	"fmt"
 	"net"
 	"net/netip"
@@ -43,7 +44,7 @@ func TestWhatASiteIsAnswered(t *testing.T) {
 	} {
 		sites := &Sites{}
 		s := New(Options{Upstreams: []netip.AddrPort{netip.MustParseAddrPort("192.0.2.53:53")}, Sites: sites})
-		s.exchange = func(q *dns.Msg, _ netip.AddrPort, _ dialFunc, _ time.Duration) (*dns.Msg, error) {
+		s.exchange = func(_ context.Context, q *dns.Msg, _ netip.AddrPort, _ dialFunc, _ time.Duration) (*dns.Msg, error) {
 			m := reply(q, tc.rcode)
 			for _, text := range tc.has {
 				rr, err := dns.NewRR(text)
@@ -210,7 +211,7 @@ func TestARuleThatComesDuringALookup(t *testing.T) {
 	}
 	s := New(Options{Upstreams: []netip.AddrPort{netip.MustParseAddrPort("192.0.2.53:53")}, Sites: &Sites{}})
 	s.cfg.Store(config(false))
-	s.exchange = func(q *dns.Msg, _ netip.AddrPort, _ dialFunc, _ time.Duration) (*dns.Msg, error) {
+	s.exchange = func(_ context.Context, q *dns.Msg, _ netip.AddrPort, _ dialFunc, _ time.Duration) (*dns.Msg, error) {
 		s.cfg.Store(config(true))
 		m := reply(q, dns.RcodeSuccess)
 		rr, err := dns.NewRR("a. 300 IN A 192.0.2.1")

@@ -39,6 +39,11 @@ type winKey struct {
 
 func (r winRoute) key() winKey { return winKey{r.dst, r.gw, r.index} }
 
+// multicast counts 255.255.255.255 in. Put back by us, such a route isn't system.
+func (r winRoute) multicast() bool {
+	return r.dst.Addr().IsMulticast() || r.dst == netip.MustParsePrefix("255.255.255.255/32")
+}
+
 func (r winRoute) String() string {
 	return fmt.Sprintf("%v via %v on interface %d metric %d", r.dst, r.gw, r.index, r.metric)
 }
@@ -97,12 +102,14 @@ type windowsConfigurator struct {
 	lock   io.Closer // nil once closed
 	links  ledger
 	events watchTally
+	// multicast are the routes NoMulticast took off our adapters.
+	multicast map[winKey]winRoute
 	// adopted: what a dead agent left on our adapter is in links.
 	adopted bool
 }
 
 func newWindows(owner Owner, k winKernel, lock io.Closer) *windowsConfigurator {
-	return &windowsConfigurator{k: k, owner: owner, lock: lock, links: newLedger()}
+	return &windowsConfigurator{k: k, owner: owner, lock: lock, links: newLedger(), multicast: map[winKey]winRoute{}}
 }
 
 func (c *windowsConfigurator) check(cfg Config) error {
@@ -181,7 +188,7 @@ func (c *windowsConfigurator) view() (winView, error) {
 
 // ownRoute is whether r is this owner's.
 func (c *windowsConfigurator) ownRoute(v winView, r winRoute) bool {
-	if c.owner != OwnerRouteTable || r.system {
+	if c.owner != OwnerRouteTable || r.system || r.multicast() {
 		return false
 	}
 	l, err := v.byIndex(r.index)
@@ -200,6 +207,11 @@ func (c *windowsConfigurator) apply(ctx context.Context, cfg Config, u *undoLog)
 	kept, err := c.links.configure(ctx, ops, cfg.Interfaces, u)
 	if err != nil {
 		return err
+	}
+	if c.owner == OwnerRouteTable {
+		if err := c.routeMulticast(v, !cfg.NoMulticast, u); err != nil {
+			return err
+		}
 	}
 	p, err := planRoutes(cfg.Routes, v.routes, func(r winRoute) bool { return c.ownRoute(v, r) },
 		func(r Route) (winRoute, error) {
@@ -223,6 +235,32 @@ func (c *windowsConfigurator) apply(ctx context.Context, cfg Config, u *undoLog)
 		return err
 	}
 	return c.links.release(ops, kept, u)
+}
+
+// routeMulticast remembers what it takes off: Windows makes those routes only with an
+// adapter or an address.
+func (c *windowsConfigurator) routeMulticast(v winView, on bool, u *undoLog) error {
+	if on {
+		for k, r := range c.multicast {
+			if _, ok := v.routes[k]; ok {
+				continue
+			}
+			if err := c.addRoute(Route{Dst: r.dst}, r, u); err != nil && !gone(err) {
+				return err
+			}
+		}
+		return nil
+	}
+	for k, r := range v.routes {
+		if l, err := v.byIndex(r.index); err != nil || !l.ours || !r.multicast() {
+			continue
+		}
+		c.multicast[k] = r
+		if err := c.delRoute(r, u); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // adopt takes over, once, the addresses on an adapter of ours that outlived its

@@ -74,6 +74,9 @@ type Want struct {
 	Overlay []netip.Prefix
 	// Direct are the destinations that go around the tunnel. Nil is none.
 	Direct *lists.Set
+	// LocalNetwork: the member has the local network go direct, so Windows' multicast does
+	// too, as it does with ModeLAN. Direct may have it without.
+	LocalNetwork bool
 	// Bypass are the link endpoints: always around the tunnel, so links never
 	// loop into it, whatever marks they carry. With ModeLAN they get
 	// scoped routes on macOS, and nothing elsewhere.
@@ -109,7 +112,7 @@ type Want struct {
 
 func (w Want) Equal(o Want) bool {
 	return w.Mode == o.Mode && slices.Equal(bypass(w.Nodes), bypass(o.Nodes)) &&
-		w.TUN == o.TUN && w.SitesTUN == o.SitesTUN && w.IPv6 == o.IPv6 && w.Direct.Equal(o.Direct) &&
+		w.TUN == o.TUN && w.SitesTUN == o.SitesTUN && w.IPv6 == o.IPv6 && w.LocalNetwork == o.LocalNetwork && w.Direct.Equal(o.Direct) &&
 		slices.Equal(bypass(w.Bypass), bypass(o.Bypass)) && slices.Equal(prefixes(w.Overlay), prefixes(o.Overlay)) && slices.Equal(w.Tunnelled, o.Tunnelled) &&
 		slices.Equal(upstreams(w.Upstreams), upstreams(o.Upstreams)) && slices.Equal(w.Users, o.Users) &&
 		slices.Equal(bypass(w.Learned), bypass(o.Learned)) && slices.Equal(w.Apps, o.Apps)

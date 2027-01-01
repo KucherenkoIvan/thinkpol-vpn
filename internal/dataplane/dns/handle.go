@@ -214,7 +214,7 @@ func (s *Server) askInOrder(m *dns.Msg, ups upstreamSet) *dns.Msg {
 	var last *dns.Msg
 	var silent []netip.AddrPort
 	for _, srv := range ups.servers {
-		r, err := s.exchange(m, srv, ups.dial, ups.timeout)
+		r, err := s.exchange(s.ctx, m, srv, ups.dial, ups.timeout)
 		if err != nil {
 			silent = append(silent, srv)
 			continue

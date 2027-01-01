@@ -147,6 +147,9 @@ type Server struct {
 	n         counters
 	recent    recentQueries
 	exchange  exchangeFunc // exchangeWith, but in tests
+	// ctx ends with Close, and the lookups under way with it.
+	ctx    context.Context
+	cancel context.CancelFunc
 
 	clientsMu sync.Mutex
 	perClient map[netip.Addr]int
@@ -183,6 +186,7 @@ func New(o Options) *Server {
 	}
 	s := &Server{opts: o, cache: newCache(max(o.CacheSize, 0)), inflight: make(chan struct{}, maxInflight), exchange: exchangeWith,
 		perClient: map[netip.Addr]int{}, serving: map[netip.Addr]*listening{}, failing: map[netip.Addr]bool{}}
+	s.ctx, s.cancel = context.WithCancel(context.Background())
 	s.cfg.Store(&Config{})
 	s.SetUpstreams(o.Upstreams)
 	return s
@@ -332,6 +336,7 @@ func (s *Server) Close() error {
 		return nil
 	}
 	s.closed = true
+	s.cancel()
 	if s.retry != nil {
 		s.retry.Stop()
 	}

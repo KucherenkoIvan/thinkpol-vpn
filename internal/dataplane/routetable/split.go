@@ -28,6 +28,7 @@ func LayoutOf(goos string, w Want, s netcfg.Survey) Layout {
 	switch {
 	case goos == "windows" && lan:
 		cfg, overlayAhead := adapterRoutes(w, s)
+		cfg.NoMulticast = true
 		return Layout{Config: cfg, OverlayAhead: overlayAhead}
 	case goos == "darwin" && lan:
 		cfg, overlayAhead := nodeRoutes(w, s)
@@ -35,6 +36,7 @@ func LayoutOf(goos string, w Want, s netcfg.Survey) Layout {
 		return Layout{Config: cfg, OverlayAhead: overlayAhead}
 	case goos == "darwin" || goos == "windows":
 		cfg, ahead, overlayAhead := splitRoutes(w, s, goos == "windows")
+		cfg.NoMulticast = goos == "windows" && w.LocalNetwork
 		return Layout{Config: cfg, Ahead: ahead, OverlayAhead: overlayAhead}
 	case lan:
 		return Layout{Config: nodeRouting(w, s), Ahead: rulesAhead(s, PriorityOverlay)}

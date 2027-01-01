@@ -23,28 +23,29 @@ func dialWith(control func(network, address string, c syscall.RawConn) error) di
 	return (&net.Dialer{Control: control}).DialContext
 }
 
-type exchangeFunc func(m *dns.Msg, srv netip.AddrPort, dial dialFunc, timeout time.Duration) (*dns.Msg, error)
+type exchangeFunc func(ctx context.Context, m *dns.Msg, srv netip.AddrPort, dial dialFunc, timeout time.Duration) (*dns.Msg, error)
 
 // Each try has an ID of its own.
-func exchangeWith(m *dns.Msg, srv netip.AddrPort, dial dialFunc, timeout time.Duration) (*dns.Msg, error) {
+func exchangeWith(ctx context.Context, m *dns.Msg, srv netip.AddrPort, dial dialFunc, timeout time.Duration) (*dns.Msg, error) {
 	q := m.Copy()
 	q.Id = dns.Id()
-	r, err := exchangeUDP(q, srv, dial, timeout)
+	r, err := exchangeUDP(ctx, q, srv, dial, timeout)
 	if errors.Is(err, errNotAnAnswer) || err == nil && r.Truncated {
 		q.Id = dns.Id()
-		return exchangeTCP(q, srv, dial, timeout)
+		return exchangeTCP(ctx, q, srv, dial, timeout)
 	}
 	return r, err
 }
 
-func exchangeTCP(q *dns.Msg, srv netip.AddrPort, dial dialFunc, timeout time.Duration) (*dns.Msg, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+func exchangeTCP(ctx context.Context, q *dns.Msg, srv netip.AddrPort, dial dialFunc, timeout time.Duration) (*dns.Msg, error) {
+	dialCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	c, err := dial(ctx, "tcp", srv.String())
+	c, err := dial(dialCtx, "tcp", srv.String())
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = c.Close() }()
+	defer context.AfterFunc(ctx, func() { _ = c.Close() })()
 	r, _, err := (&dns.Client{Net: "tcp", Timeout: timeout}).ExchangeWithConn(q, &dns.Conn{Conn: c})
 	if err == nil && !isAnswerTo(r, q) {
 		err = errNotAnAnswer
@@ -55,16 +56,17 @@ func exchangeTCP(q *dns.Msg, srv netip.AddrPort, dial dialFunc, timeout time.Dur
 // A connected socket only receives what comes from srv's address and port, and its
 // source port is picked afresh for each query. Halfway through timeout the query is
 // sent once more: it or its answer may have been lost.
-func exchangeUDP(q *dns.Msg, srv netip.AddrPort, dial dialFunc, timeout time.Duration) (*dns.Msg, error) {
+func exchangeUDP(ctx context.Context, q *dns.Msg, srv netip.AddrPort, dial dialFunc, timeout time.Duration) (*dns.Msg, error) {
 	out, err := q.Pack()
 	if err != nil {
 		return nil, err
 	}
-	c, err := dial(context.Background(), "udp", srv.String())
+	c, err := dial(ctx, "udp", srv.String())
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = c.Close() }()
+	defer context.AfterFunc(ctx, func() { _ = c.Close() })()
 	send := func() error {
 		if err := c.SetDeadline(time.Now().Add(timeout / 2)); err != nil {
 			return err

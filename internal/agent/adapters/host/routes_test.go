@@ -45,7 +45,7 @@ func TestDirectUpstreamsReachTheRouteTable(t *testing.T) {
 		t.Fatalf("upstreams before the first Enforce enforced %+v", c)
 	}
 	endpoint := netip.MustParseAddr("192.0.2.7")
-	w := dataplane.RouteTableWant{TUN: "tun0", Bypass: []netip.Addr{endpoint}, IPv6: true}
+	w := dataplane.RouteTableWant{TUN: "tun0", Bypass: []netip.Addr{endpoint}, IPv6: true, LocalNetwork: true}
 	if err := rt.Enforce(ctx, w); err != nil {
 		t.Fatal(err)
 	}
@@ -57,7 +57,7 @@ func TestDirectUpstreamsReachTheRouteTable(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := calls()
-	if len(c) != 2 || !slices.Equal(c[1].Upstreams, want) || c[1].TUN != "tun0" || !c[1].IPv6 ||
+	if len(c) != 2 || !slices.Equal(c[1].Upstreams, want) || c[1].TUN != "tun0" || !c[1].IPv6 || !c[1].LocalNetwork ||
 		!slices.Equal(c[1].Bypass, []netip.Addr{endpoint}) {
 		t.Fatalf("new upstreams enforced %+v", c[1:])
 	}

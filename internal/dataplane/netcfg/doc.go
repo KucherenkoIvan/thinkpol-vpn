@@ -197,6 +197,11 @@
 // until the next start, a rollback or a restart of Windows. Nothing else on
 // another adapter is changed.
 //
+// Windows gives every adapter routes for multicast and 255.255.255.255, and
+// ours has the lowest metric. So that programs still reach the local network,
+// [Config.NoMulticast] takes them off thinkpol's adapters, and an Apply
+// without it puts them back. What is left is RR100.
+//
 // A Config with policy rules, a scoped or a reject route fails with
 // errors.ErrUnsupported: Windows has none of them.
 //
@@ -240,7 +245,8 @@
 // kernel's clones never count. A lost burst (ENOBUFS) signals too.
 //
 // On Windows (iphlpapi's notifications): an interface or an address changed, a
-// route came, went or changed, but for the adds to thinkpol's own adapter.
+// route came, went or changed, but for the adds to thinkpol's own adapter; of
+// those only Windows' routes for multicast and 255.255.255.255 count.
 //
 // The adapters count the events they signal for, by kind and before
 // coalescing ([EventCounter], [WatchEvents]: links, addresses, routes,

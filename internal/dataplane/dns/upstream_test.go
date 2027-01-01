@@ -80,7 +80,7 @@ func askUpstream(t *testing.T, u *handUpstream) []string {
 	m := new(dns.Msg)
 	m.SetQuestion("example.org.", dns.TypeA)
 	m.SetEdns0(upstreamUDPSize, false)
-	r, err := exchangeWith(m, u.srv, dialWith(nil), 2*time.Second)
+	r, err := exchangeWith(t.Context(), m, u.srv, dialWith(nil), 2*time.Second)
 	if err != nil {
 		t.Fatalf("exchange: %v", err)
 	}
@@ -252,11 +252,42 @@ func TestALinkLocalUpstreamWithANumericZoneIsAnswered(t *testing.T) {
 	srv := netip.AddrPortFrom(addr.WithZone(strconv.Itoa(ifc.Index)), pc.LocalAddr().(*net.UDPAddr).AddrPort().Port())
 	m := new(dns.Msg)
 	m.SetQuestion("example.org.", dns.TypeA)
-	r, err := exchangeWith(m, srv, dialWith(nil), 2*time.Second)
+	r, err := exchangeWith(t.Context(), m, srv, dialWith(nil), 2*time.Second)
 	if err != nil {
 		t.Fatalf("%v: %v", srv, err)
 	}
 	if got := answers(r); !slices.Equal(got, []string{"198.51.100.7"}) {
 		t.Errorf("answer %v", got)
+	}
+}
+
+// Whatever a silent upstream or exit node would still have been waited for, Close isn't.
+func TestClosingEndsTheLookupsUnderWay(t *testing.T) {
+	asked := make(chan struct{}, 1)
+	u := startHandUpstream(t, func(*net.UDPConn, netip.AddrPort, *dns.Msg) {
+		select {
+		case asked <- struct{}{}:
+		default:
+		}
+	}, "192.0.2.99")
+	port := freePort(t)
+	s := New(Options{Port: port, TunnelPort: u.srv.Port()})
+	s.Update(Config{Listen: []netip.Addr{loopback}, Clients: []netip.Prefix{netip.PrefixFrom(loopback, 32)},
+		Route: func(string) Route { return Route{Kind: RouteTunnel, Via: loopback} }})
+	answered := make(chan error, 1)
+	go func() {
+		m := new(dns.Msg)
+		m.SetQuestion("example.org.", dns.TypeA)
+		_, _, err := (&dns.Client{Timeout: 2 * exitTimeout}).Exchange(m, netip.AddrPortFrom(loopback, port).String())
+		answered <- err
+	}()
+	<-asked
+	start := time.Now()
+	_ = s.Close()
+	if took := time.Since(start); took >= exitTimeout/2 {
+		t.Errorf("closing took %v", took)
+	}
+	if err := <-answered; err != nil {
+		t.Errorf("the client heard nothing: %v", err)
 	}
 }

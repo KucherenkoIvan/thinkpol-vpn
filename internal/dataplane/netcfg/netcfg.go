@@ -88,6 +88,9 @@ type Config struct {
 	Routes     []Route
 	// Rules are policy routing rules (Linux only).
 	Rules []Rule
+	// NoMulticast takes Windows' own routes for multicast and 255.255.255.255 off
+	// thinkpol's adapters, and without it they are there (Windows only).
+	NoMulticast bool
 }
 
 // Interface is one existing interface: creating and deleting it is the owner's

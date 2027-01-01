@@ -61,6 +61,7 @@ func (s *Service) listenLoop(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-s.wakeListen:
+			clear(ls.retryAt) // what comes after an Apply has its addresses in place
 		case <-retry.C:
 		case <-ended:
 		}

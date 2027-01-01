@@ -837,3 +837,30 @@ func TestListensWhileThePortIsOpen(t *testing.T) {
 		}
 	})
 }
+
+// The plan before an Apply comes ahead of the address it listens on. The one after doesn't
+// wait for the retry.
+func TestANewPlanListensAtOnce(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		tn := blobstest.New()
+		var inPlace atomic.Bool
+		limits := fast
+		limits.ListenRetry = time.Hour
+		s := NewOnNet(Options{Store: newMemStore(), Limits: limits, Answers: serverAnswers}, Net{Dial: tn.Dial, Listen: func(a netip.AddrPort) (net.Listener, error) {
+			if !inPlace.Load() {
+				return nil, errors.New("no such address here")
+			}
+			return tn.Listen(a)
+		}})
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan struct{})
+		go func() { defer close(done); s.Run(ctx) }()
+		defer func() { cancel(); <-done }()
+		p := Plan{Local: []netip.Addr{overlay(1)}, Listen: []netip.Addr{overlay(1)}}
+		s.Update(p)
+		synctest.Wait()
+		inPlace.Store(true)
+		s.Update(p)
+		soon(t, "listens", func() bool { return s.Listens(overlay(1)) })
+	})
+}
