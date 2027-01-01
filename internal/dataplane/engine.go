@@ -703,6 +703,9 @@ func (e *Engine) TUNName() string { return e.tunName }
 // neighbors (path.Node.SetVersion).
 func (e *Engine) SetMapVersion(v uint64) { e.node.SetVersion(v) }
 
+// TellMapVersion is path.Node.TellVersion.
+func (e *Engine) TellMapVersion(to netmap.NodeID) { e.node.TellVersion(path.NodeID(to)) }
+
 // LinkUp reports whether a link to node is up. It doesn't wait for an Apply.
 func (e *Engine) LinkUp(node netmap.NodeID) bool { return e.node.LinkUp(path.NodeID(node)) }
 

@@ -28,6 +28,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/supervisor"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/worker"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/bubble"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/blobs"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/rules"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/memory"
@@ -554,6 +555,40 @@ func TestServerStopsTheSpaceWhileRemoved(t *testing.T) {
 		}
 		r.maps <- s.build(t, 3)
 		soon(t, func() bool { sp, _, _ := sup.last(); return len(sp) == 1 })
+	})
+}
+
+// The links of a node that a map leaves out, whichever end dials, pass until the worker has
+// handed it that map, or until a further one.
+func TestALeftOutNodesLinksPassAWhileLonger(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := newTestSpace(t)
+		sup := &fakeSupervisor{}
+		r := runServerSpaces(t, s, sup, func(a *netmap.Section) {
+			a.Links = []netmap.Link{{Peer: s.b.ID, Endpoints: []netmap.Endpoint{{Transport: memory.Name, Address: s.listen, Credential: s.secret}}}}
+		})
+		passes := func(when string, inbound, dials int) {
+			t.Helper()
+			synctest.Wait()
+			sp, _, _ := sup.last()
+			if in, out := len(sp[0].Inbound[memory.Name]), len(sp[0].Dials); in != inbound || out != dials {
+				t.Errorf("%s: %d links in and %d out pass, want %d and %d", when, in, out, inbound, dials)
+			}
+		}
+		passes("at first", 1, 1)
+		r.maps <- s.buildWithout(t, 2, s.b)
+		passes("without b", 1, 1)
+		bubble.Pass(blobs.HandWithin - time.Millisecond)
+		passes("just before the bound", 1, 1)
+		bubble.Pass(time.Millisecond)
+		passes("at the bound", 0, 0)
+
+		r.maps <- s.build(t, 3)
+		passes("b is back", 1, 0)
+		r.maps <- s.buildWithout(t, 4, s.b)
+		passes("without b again", 1, 0)
+		r.maps <- s.buildWithout(t, 5, s.b)
+		passes("and in the next map", 0, 0)
 	})
 }
 

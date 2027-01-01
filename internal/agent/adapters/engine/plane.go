@@ -647,6 +647,7 @@ func (r *Plane) Apply(ctx context.Context, picked netmap.NodeID) {
 	if r.engine == nil {
 		return
 	}
+	r.handMap(ctx)
 	r.followP2P(r.engine)
 	if err := r.engine.ApplyOwn(ctx, r.dialed(), dataplane.OwnSettings{Rules: r.settings.Rules,
 		Links: linkOptions(r.dp.LossRedial, r.settings.Links), RedialInterval: r.settings.RedialInterval,
@@ -672,6 +673,24 @@ func (r *Plane) Apply(ctx context.Context, picked netmap.NodeID) {
 	r.openP2PLinks(ctx)
 	r.pointSystem()
 	r.applied()
+}
+
+// handMap gives a new map to the neighbors it leaves out, over the links that it ends.
+func (r *Plane) handMap(ctx context.Context) {
+	if r.dp.Blobs == nil {
+		return
+	}
+	var left []netmap.NodeID
+	for _, n := range r.engine.Status().Neighbors {
+		if id := netmap.NodeID(n.Node); !domain.HasNeighbor(r.dp.Member.Section(), id) && r.engine.LinkUp(id) {
+			left = append(left, id)
+		}
+	}
+	m := r.dp.Member.Map()
+	r.dp.Blobs.HandMap(ctx, m, left, func(to netmap.NodeID) {
+		r.engine.SetMapVersion(m.Header().Order())
+		r.engine.TellMapVersion(to)
+	})
 }
 
 func (r *Plane) reloadRules() {

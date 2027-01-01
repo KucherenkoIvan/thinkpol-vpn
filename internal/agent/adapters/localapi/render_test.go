@@ -55,6 +55,20 @@ func TestTheStatusOfAMachineInNoSpaceShowsNoSpaceOfZeros(t *testing.T) {
 	}
 }
 
+// Whoever was removed reads what to do, and why nothing leaves the machine if that is so.
+func TestTheStatusOfARemovedMachineSaysWhatToDo(t *testing.T) {
+	for _, held := range []bool{false, true} {
+		var b strings.Builder
+		st := &localapiv1.Status{Health: &localapiv1.Health{Problems: []string{"removed_from_space"}}, KillSwitch: &localapiv1.KillSwitch{On: held, Active: held, Enforced: true}}
+		if err := WriteStatus(&b, st, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(b.String(), "`thinkpol leave`") || strings.Contains(b.String(), "`thinkpol kill-switch off`") != held {
+			t.Errorf("kill switch %v:\n%s", held, b.String())
+		}
+	}
+}
+
 func TestPluginsAreListedWithTheLinksThatUseThem(t *testing.T) {
 	links := func(up ...bool) (ls []*localapiv1.Link) {
 		for _, u := range up {

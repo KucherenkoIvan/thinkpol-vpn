@@ -614,6 +614,92 @@ func TestAMapHandedOverTwiceIsTakenOnce(t *testing.T) {
 	})
 }
 
+// hands is how long n's HandMap of m took, with each of to told as by a probe.
+func (n *mapNode) hands(m *netmap.Map, to ...*mapNode) time.Duration {
+	var ids []netmap.NodeID
+	for _, peer := range n.plan.Peers {
+		ids = append(ids, peer.ID)
+	}
+	began := time.Now()
+	n.HandMap(context.Background(), m, ids, func(id netmap.NodeID) {
+		for _, other := range to {
+			if other.id() == id {
+				other.MapVersionHeard(n.id(), m.Header().Order())
+			}
+		}
+	})
+	return time.Since(began)
+}
+
+// A peer that a map leaves out has it before HandMap returns, whichever of the two listens.
+func TestThoseAMapLeavesOutAreHandedIt(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s, tn := newMapSpace(t), blobstest.New()
+		v1, v2 := s.build(t, 1), s.build(t, 2)
+		server := startMapNode(t, tn, 1, true, v1, 2, 3, 4)
+		other := startMapNode(t, tn, 2, true, v1, 1)
+		home := startMapNodeWith(t, tn, 3, homeNode, v1, 1)
+		device := startMapNode(t, tn, 4, false, v1, 1)
+		if took := server.hands(v2, other, home, device); took > mapWait {
+			t.Errorf("it took %v", took)
+		}
+		synctest.Wait()
+		for _, n := range []*mapNode{other, home, device} {
+			if got := n.takes(); !slices.Equal(got, []uint64{2}) {
+				t.Errorf("node %v took %v before the map was applied, want version 2", n.addr, got)
+			}
+		}
+		if took := server.hands(v2, other, home, device); took != 0 {
+			t.Errorf("the same map again took %v", took)
+		}
+	})
+}
+
+// Peers that don't answer, or hold the connection, cost the bound once, all together. One that
+// stays can have the map meanwhile.
+func TestThoseThatDontTakeTheMapDontHoldItUp(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s, tn := newMapSpace(t), blobstest.New()
+		v1, v2 := s.build(t, 1), s.build(t, 2)
+		for n, slow := range map[byte]func(net.Conn){
+			10: func(c net.Conn) { _, _ = io.Copy(io.Discard, c) },
+			11: func(c net.Conn) { // asks for it and doesn't read on
+				_, _ = io.ReadFull(c, make([]byte, requestSize))
+				_, _ = c.Write([]byte{byte(statusSend)})
+				<-t.Context().Done()
+			},
+			12: func(c net.Conn) { // offers one of its own, a byte at a time
+				_, _ = io.ReadFull(c, make([]byte, requestSize))
+				_, _ = c.Write(append([]byte{byte(statusOK)}, binary.BigEndian.AppendUint64(nil, 1<<20)...))
+				for {
+					if _, err := c.Write([]byte{0}); err != nil {
+						return
+					}
+					bubble.Sleep(100 * time.Millisecond)
+				}
+			},
+			13: func(c net.Conn) { // refuses
+				_, _ = io.ReadFull(c, make([]byte, requestSize))
+				_, _ = c.Write([]byte{byte(statusBadRequest)})
+			},
+		} {
+			tn.Fake(t, netip.AddrPortFrom(overlay(n), Port), slow)
+		}
+		server := startMapNode(t, tn, 1, true, v1, 10, 11, 12, 13, 14)
+		server.plan.Peers = append(server.plan.Peers, Peer{ID: netmap.NodeID{2}, Addrs: []netip.Addr{overlay(2)}})
+		server.Update(server.plan)
+		stays := startMapNode(t, tn, 2, false, v1, 1)
+		stays.MapVersionHeard(server.id(), 2)
+		if took := server.hands(v2); took != HandWithin {
+			t.Errorf("it took %v, want %v", took, HandWithin)
+		}
+		if got := stays.takes(); !slices.Equal(got, []uint64{2}) {
+			t.Errorf("the one that stays took %v meanwhile, want version 2", got)
+		}
+		bubble.Pass(time.Second)
+	})
+}
+
 // Devices that hear of a new map at once don't ask at once.
 func TestDevicesAskAtDifferentMoments(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
@@ -636,7 +722,7 @@ func TestDevicesAskAtDifferentMoments(t *testing.T) {
 		bubble.Pass(10 * time.Second)
 		mu.Lock()
 		defer mu.Unlock()
-		if len(at) < 20 || at[0] == 0 || at[19]-at[0] < time.Second {
+		if len(at) < 20 || at[0] == 0 || at[19]-at[0] < mapWait/3 {
 			t.Errorf("the devices asked at %v", at)
 		}
 	})

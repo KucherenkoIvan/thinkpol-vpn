@@ -132,12 +132,12 @@
 //   - every peer, when a server on the way that is no peer tells a newer
 //     version: that one can't hand it over, those behind it may.
 //
-// It asks one at a time, the first time after a wait of 0.6 to 3 s, drawn, so that
+// It asks one at a time, the first time after a wait of 0.2 to 1 s, drawn, so that
 // devices that heard at once don't ask at once. The next question to a peer waits
 // 15 s, each further one twice as long as the one before, without a limit, until the device's own
 // map changes. That is the retry and the bound on a neighbor that lies about its
 // version: in a day it costs about a dozen questions. A neighbor that was away,
-// having told nothing between two failed questions, starts over at 0.6 to 3 s
+// having told nothing between two failed questions, starts over at 0.2 to 1 s
 // with the first version it tells. A server behind another tells nothing, so it
 // gets the map no later after its return than it was away; and not at all if
 // every device that knew it lacks the map restarted or reconnected meanwhile,
@@ -147,6 +147,16 @@
 // [netmap.MaxEnvelopeSize]; past that it is busy. What it sends counts against
 // [Limits].ServeRate, and both ways [Limits].MinRate and IdleTimeout end a
 // transfer that trickles or stalls.
+//
+// # Those a map leaves out
+//
+// Once a node has applied a map, it accepts nothing of a neighbor that isn't in it any more.
+// So before that it hands the map to each such neighbor that it has a link to
+// ([Service.HandMap]), in the exchange above from both sides at once: it asks the neighbor,
+// a server too, and has it hear the new version, since one that doesn't listen can only ask.
+// The map is applied when all of them have it, and [HandWithin] later at the latest:
+// whatever one sends, or doesn't, costs the others no more, and it is out then. It isn't
+// tried again. The other neighbors may take the new map meanwhile.
 //
 // # A server's news
 //

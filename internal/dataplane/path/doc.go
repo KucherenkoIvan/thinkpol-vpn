@@ -246,7 +246,7 @@
 // exchange. On a busy one, which sends no probes, packets stop putting off the
 // wait I that is standing, so one probe goes at its end; if it is lost, another
 // after the next wait. Over p2p a probe tells it at once: there may be no server that
-// everybody hears it from.
+// everybody hears it from. So does [Node.TellVersion], to a neighbor whose links the new map ends.
 //
 // Each link draws S, I and its first seq from a generator of its own
 // (math/rand/v2's ChaCha8), seeded once from crypto/rand when the link is

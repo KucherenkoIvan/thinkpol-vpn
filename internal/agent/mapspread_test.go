@@ -217,6 +217,47 @@ func TestAServerAndADeviceBringEachOtherTheNewerMap(t *testing.T) {
 	}
 }
 
+// Server a takes a map without device b, which has it before its link ends. A device that
+// takes no maps delays a's by the bound alone.
+func TestADeviceLeftOutOfAMapIsHandedIt(t *testing.T) {
+	for name, takes := range map[string]bool{"it takes maps": true, "it takes none": false} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				s := newTestSpace(t)
+				_, reg := memoryRegistry(t)
+				tn := blobstest.New()
+				a := startWorkerNode(t, s, reg, tn, 1, path.Range{}, nil)
+				b := newRunningNode()
+				dp := b.dataPlane(t, reg, s.b, s.verified(t, 1))
+				taken := make(chan []byte, 8)
+				if takes {
+					dp.Blobs = blobs.NewOnNet(blobs.Options{Log: dp.Log, Limits: fastBlobs, TakeMap: func(b []byte) error { taken <- b; return nil }},
+						blobs.Net{Listen: tn.Listen, Dial: tn.Dial})
+				}
+				b.run(t, dp)
+				b.applied(t, 1)
+				a4, _ := overlay(1)
+				b4, _ := overlay(2)
+				b.ping(t, b4, a4)
+
+				without := s.buildWithout(t, 2, s.b)
+				a.maps <- without
+				bubble.Pass(blobs.HandWithin + 100*time.Millisecond)
+				a.applied(t, 2)
+				if a.status().DataPlane == nil || len(a.status().DataPlane.Neighbors) != 0 {
+					t.Error("a still has b for a neighbor")
+				}
+				if !takes {
+					return
+				}
+				if len(taken) != 1 || !bytes.Equal(<-taken, without) {
+					t.Error("b wasn't handed the map that leaves it out")
+				}
+			})
+		})
+	}
+}
+
 // linkedFirst is an interface that takes until the node's first link is up to
 // configure.
 type linkedFirst struct {

@@ -331,6 +331,14 @@ func (n *Node) SetVersion(v uint64) {
 	}
 }
 
+// TellVersion has a probe tell a neighbor the version at once, whatever its links hide of
+// their rhythm: for one whose links are about to go.
+func (n *Node) TellVersion(to NodeID) {
+	if l := n.upLink(to); l != nil {
+		l.measure()
+	}
+}
+
 func (n *Node) heardVersion(l *link, f []byte) {
 	if n.opts.OnVersion != nil && !l.nb.place {
 		n.opts.OnVersion(l.nb.id, binary.BigEndian.Uint64(f[probeVersion:]))

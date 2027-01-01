@@ -11,6 +11,10 @@
 // serve has ended, served or retried, and the "map applied" log line
 // comes once one has served every listener. A node that isn't running
 // (stopped, or its first start failed) reads stopped.
+//
+// The links that a map ends still pass the public listeners and the worker's way out for
+// blobs.HandWithin, in which the worker hands the map over them (package blobs, "Those a map
+// leaves out"); then the map is served again without them. Nothing waits for that.
 package servers
 
 import (
@@ -29,6 +33,7 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/supervisor"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/blobs"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 	"github.com/KucherenkoIvan/thinkpol-vpn/keyfile"
@@ -78,6 +83,10 @@ type Spaces struct {
 	After func(time.Duration) <-chan time.Time
 	Log   *slog.Logger
 
+	// leaving are the links that the latest map ended, which pass until the worker has
+	// handed it over them.
+	leaving netmap.Section
+
 	// refusedLogged is the last set of upstreams the egress refused, so
 	// they are warned about once per change: apply reruns while
 	// listeners fail.
@@ -112,7 +121,9 @@ func (s *Spaces) apply() error {
 	if err != nil {
 		return err
 	}
-	inbound, _ := dataplane.AcceptedInbound(s.Commands.Member.Section(), s.Registry, transport.SpaceID(id))
+	passes := s.Commands.Member.Section()
+	passes.Links, passes.Inbound = slices.Concat(passes.Links, s.leaving.Links), slices.Concat(passes.Inbound, s.leaving.Inbound)
+	inbound, _ := dataplane.AcceptedInbound(passes, s.Registry, transport.SpaceID(id))
 	// The seeds are read when the supervisor sends them (a worker's start,
 	// a new map), never held here.
 	var seeds func() [][]byte
@@ -123,7 +134,7 @@ func (s *Spaces) apply() error {
 	space := supervisor.Space{
 		ID: id, Config: config, Inbound: inbound.Links, Seeds: seeds,
 		Networks: []netip.Prefix{s.Commands.Member.Section().Node.IPv4Network, s.Commands.Member.Section().Node.IPv6Network},
-		Egress:   supervisor.EgressGrant{IPv4: allow, IPv6: allow}, Dials: workerDials(s.Commands.Member.Section(), s.Registry, s.EgressInterface),
+		Egress:   supervisor.EgressGrant{IPv4: allow, IPv6: allow}, Dials: workerDials(passes, s.Registry, s.EgressInterface),
 	}
 	if err := s.Supervisor.SetSpaces([]supervisor.Space{space}); err != nil {
 		return fmt.Errorf("serving space %v: %w", id, err)
@@ -143,6 +154,14 @@ func (s *Spaces) apply() error {
 	attrs = append(attrs, s.egressAttrs(s.Supervisor.Egress())...)
 	s.Log.Info("map applied", append(attrs, "blobs", len(s.Commands.Member.Map().Header().Blobs))...)
 	return nil
+}
+
+// endedLinks are before's with nodes that now has no link with.
+func endedLinks(before, now netmap.Section) netmap.Section {
+	return netmap.Section{
+		Links:   slices.DeleteFunc(slices.Clone(before.Links), func(l netmap.Link) bool { return domain.HasNeighbor(now, l.Peer) }),
+		Inbound: slices.DeleteFunc(slices.Clone(before.Inbound), func(l netmap.InboundLink) bool { return domain.HasNeighbor(now, l.Peer) }),
+	}
 }
 
 // egressAttrs never name a destination.
@@ -180,7 +199,7 @@ func workerDials(section netmap.Section, reg *transport.Registry, egressInterfac
 func (s *Spaces) Run(ctx context.Context, maps <-chan []byte) error {
 	s.View.ShowConnection()
 	defer func() { s.Commands.Conn.End(); s.View.ShowConnection() }()
-	var retry <-chan time.Time
+	var retry, left <-chan time.Time
 	if err := s.apply(); err != nil {
 		if !errors.As(err, new(errListeners)) {
 			return err
@@ -196,14 +215,18 @@ func (s *Spaces) Run(ctx context.Context, maps <-chan []byte) error {
 		case <-ctx.Done():
 			return nil
 		case <-retry:
+		case <-left:
+			s.leaving, left = netmap.Section{}, nil
 		case env, ok := <-maps:
 			if !ok {
 				maps = nil
 				continue
 			}
+			before := s.Commands.Member.InUse()
 			if _, taken := s.Commands.Take(env); !taken { // every step is an apply here
 				continue
 			}
+			s.leaving, left = endedLinks(before, s.Commands.Member.Section()), nil
 		}
 		if err := s.apply(); err != nil {
 			var in time.Duration
@@ -211,6 +234,9 @@ func (s *Spaces) Run(ctx context.Context, maps <-chan []byte) error {
 			s.Log.Warn("serving the map failed, retrying", "version", s.Commands.Member.Map().Header().Version, "in", in, "err", err)
 		} else {
 			retry = nil
+		}
+		if left == nil && len(s.leaving.Links)+len(s.leaving.Inbound) > 0 {
+			left = s.After(blobs.HandWithin) // the worker has the map by now
 		}
 	}
 }

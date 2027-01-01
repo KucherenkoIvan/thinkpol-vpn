@@ -44,6 +44,12 @@ func AnswersNeighbors(s netmap.Section) bool {
 	return AnswersP2P(s) || s.Node.Ingress && len(s.Node.Listeners) > 0
 }
 
+// HasNeighbor is whether s has a link with node, whichever of the two dials.
+func HasNeighbor(s netmap.Section, node netmap.NodeID) bool {
+	return slices.ContainsFunc(s.Links, func(l netmap.Link) bool { return l.Peer == node }) ||
+		slices.ContainsFunc(s.Inbound, func(l netmap.InboundLink) bool { return l.Peer == node })
+}
+
 // OutsideOf is who outside the space this node may turn to: nobody without a p2p
 // link, and nobody at an address that a link dials by the egress interface, where all
 // packets go that way.

@@ -108,6 +108,19 @@ func TestANewVersionIsToldAtOnceWhereTheTransportSaysSo(t *testing.T) {
 	})
 }
 
+// A neighbor that a map leaves out has to hear of it while its link is there.
+func TestOneNeighborIsToldTheVersionAtOnce(t *testing.T) {
+	inBubble(t, func(t *testing.T) {
+		heard, tune := hearing(nil)
+		h := newHarness(t, tune)
+		h.link("reality", transport.Shaping{})
+		h.run(time.Second, nil)
+		h.a.SetVersion(7)
+		h.a.TellVersion(h.b.ID())
+		h.until("B heard of version 7", 100*time.Millisecond, func() bool { return heard[1].has(7) }, nil)
+	})
+}
+
 // On an idle link a new version goes in the next exchange, which comes when it
 // would have, and every message keeps its size.
 func TestAnIdleLinkTellsANewVersionWithoutAnExtraMessage(t *testing.T) {

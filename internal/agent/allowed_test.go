@@ -16,7 +16,9 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/domain"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/supervisor"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/worker"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/bubble"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/blobs"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/packettest"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport/memory"
@@ -182,6 +184,8 @@ func TestAServerRunsOnlyWhatItsConfigAllows(t *testing.T) {
 		check(n, sup, 2, 1)
 		revoked := s.buildEditing(t, 3, s.a, func(sec *netmap.Section) { asksForMore(sec); sec.Inbound, sec.Peers = nil, nil })
 		maps <- revoked
+		soon(t, func() bool { return n.Status().MapVersion == 3 })
+		bubble.Pass(blobs.HandWithin) // the device's links pass meanwhile
 		check(n, sup, 3, 0)
 
 		stop()

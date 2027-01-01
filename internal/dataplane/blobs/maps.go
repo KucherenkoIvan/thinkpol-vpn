@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math/rand/v2"
 	"net"
 	"net/netip"
+	"slices"
 	"time"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/netmap"
@@ -20,11 +22,14 @@ import (
 const maxMapsIn = 2
 
 const (
-	// mapWait is the longest a device waits before it first asks a peer.
-	mapWait = 3 * time.Second
+	// mapWait is the longest a device waits before it first asks a peer. Within HandWithin
+	// it leaves time for the answer, and for a packet lost on the way.
+	mapWait = time.Second
 	// mapRetry is the least it waits before it asks again: a peer that is there tells its
 	// version more often.
 	mapRetry = 15 * time.Second
+	// HandWithin bounds HandMap.
+	HandWithin = 3 * time.Second
 )
 
 // mapState is guarded by the service's mu. Versions in this file and in what nodes
@@ -44,6 +49,8 @@ type mapState struct {
 	behind bool
 	// in are the peers handing a map over.
 	in map[string]bool
+	// leaving are HandMap's peers: each one's is closed once it has the map.
+	leaving map[string]chan struct{}
 }
 
 type mapPeer struct {
@@ -217,16 +224,7 @@ func (s *Service) askAboutMap(ctx context.Context, peer Peer) {
 	}
 	mp.at = time.Time{} // before asking: a new map meanwhile sets it anew
 	s.mu.Unlock()
-	err := errNoSource
-	for _, addr := range peer.Addrs {
-		if local, ok := sourceFor(p.Local, addr); ok {
-			err = s.ask(ctx, p.Interface, local, netip.AddrPortFrom(addr, Port), q.encode(), netmap.MaxEnvelopeSize,
-				func(ctx context.Context, conn net.Conn, idle func()) error {
-					return s.tradeMaps(ctx, conn, addr, peer.ID.String(), envelope, idle)
-				})
-			break
-		}
-	}
+	err := s.askPeer(ctx, p, peer, q, envelope)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	// One that told another version is asked until it tells this one: it may
@@ -237,6 +235,67 @@ func (s *Service) askAboutMap(ctx context.Context, peer Peer) {
 	if err != nil {
 		mp.gone, mp.told = mp.told == 0, 0
 		s.log.Debug("map not exchanged with a peer", "peer", peer.ID, "again_in", mp.wait, "err", err)
+	}
+}
+
+func (s *Service) askPeer(ctx context.Context, p Plan, peer Peer, q mapRequest, envelope []byte) error {
+	for _, addr := range peer.Addrs {
+		if local, ok := sourceFor(p.Local, addr); ok {
+			return s.ask(ctx, p.Interface, local, netip.AddrPortFrom(addr, Port), q.encode(), netmap.MaxEnvelopeSize,
+				func(ctx context.Context, conn net.Conn, idle func()) error {
+					return s.tradeMaps(ctx, conn, addr, peer.ID.String(), envelope, idle)
+				})
+		}
+	}
+	return errNoSource
+}
+
+// HandMap hands m, newer than the plan's map, to those peers of the plan that m leaves out:
+// once m is applied, nothing reaches them any more. It returns when each has it, and after
+// HandWithin at the latest. The plan has m from then on, its peers still those of the map
+// before. tell has a peer hear m's version: one that doesn't listen has to ask for m.
+func (s *Service) HandMap(ctx context.Context, m *netmap.Map, to []netmap.NodeID, tell func(netmap.NodeID)) {
+	s.mu.Lock()
+	p := s.plan
+	peers := slices.DeleteFunc(slices.Clone(p.Peers), func(peer Peer) bool { return !slices.Contains(to, peer.ID) })
+	if len(peers) == 0 || p.Map == nil || m.Header().Order() <= p.Map.Header().Order() {
+		s.mu.Unlock()
+		return
+	}
+	s.maps.leaving = map[string]chan struct{}{}
+	for _, peer := range peers {
+		s.maps.leaving[peer.ID.String()] = make(chan struct{})
+	}
+	leaving := maps.Clone(s.maps.leaving)
+	s.mu.Unlock()
+	p.Map, p.Skipped = m, nil // those are logged already
+	s.Update(p)
+
+	ctx, cancel := context.WithTimeout(ctx, HandWithin)
+	defer cancel()
+	q := mapRequest{have: m.Header().Order(), version: m.Header().Order(), size: uint64(len(m.Bytes()))}
+	for _, peer := range peers {
+		tell(peer.ID)
+		if !peer.Sleeps {
+			go func() { _ = s.askPeer(ctx, p, peer, q, m.Bytes()) }() // one that can't be asked may ask
+		}
+	}
+	for _, has := range leaving {
+		select {
+		case <-has:
+		case <-ctx.Done():
+			s.log.Info("a neighbor that the new map leaves out may not know it", "within", HandWithin)
+			return
+		}
+	}
+}
+
+func (s *Service) hasMap(key string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if has := s.maps.leaving[key]; has != nil {
+		close(has)
+		delete(s.maps.leaving, key)
 	}
 }
 
@@ -255,6 +314,9 @@ func (s *Service) tradeMaps(ctx context.Context, conn net.Conn, addr netip.Addr,
 		return err
 	case st == statusBusy:
 		return errBusy
+	case st == statusSame:
+		s.hasMap(key)
+		return nil
 	case st != statusOK:
 		return nil
 	}
@@ -262,6 +324,8 @@ func (s *Service) tradeMaps(ctx context.Context, conn net.Conn, addr netip.Addr,
 	if err != nil {
 		return err
 	}
+	// The far end may wait for this (serveMap), and this map may end the link.
+	_ = conn.Close()
 	s.takeMap(got, key)
 	return nil
 }
@@ -355,6 +419,10 @@ func (s *Service) serveMap(ctx context.Context, asked *question) {
 	case statusOK:
 		if s.send(ctx, c, remote, key, envelope, idle) {
 			s.log.Info("map handed to a peer", "peer", key)
+			// Sent isn't arrived: the peer closes once it has all of it.
+			if _, err := c.Read(make([]byte, 1)); errors.Is(err, io.EOF) {
+				s.hasMap(key)
+			}
 		}
 		return
 	case statusSend:
