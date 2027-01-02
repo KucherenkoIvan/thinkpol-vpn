@@ -71,10 +71,7 @@ func TestASpaceOfTwoHomes(t *testing.T) {
 	url := link.named("laptop").InviteURL + link.named("laptop-2").InviteURL
 	window := friend.Start(t, "thinkpol", "join", url)
 	code := shownCode(t, window)
-	app.see(t, 90*time.Second, "the join code "+code, func(v adminView) bool {
-		return v.named("laptop").JoinCode == code || v.named("laptop-2").JoinCode == code
-	})
-	do("approve", device, code)
+	app.approve(t, device, code)
 	ends(t, window, true, "Joined.")
 	v := app.see(t, time.Minute, "both in the space", func(v adminView) bool { return v.Version == 2 && len(v.Nodes) == 2 })
 	for _, n := range v.Nodes {

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/netip"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -41,8 +42,9 @@ type adminView struct {
 }
 
 type adminNode struct {
-	ID, Name, IPv4, InviteURL, JoinCode, Wrong string
-	Health                                     struct {
+	ID, Name, IPv4, InviteURL, JoinCode, ExitNode, NoWay, Wrong string
+	AsksLAN, AsksTunnel, HasExit                                bool
+	Health                                                      struct {
 		Says     string
 		Happened []struct{ Link, Says string }
 	}
@@ -148,6 +150,21 @@ func (a *adminApp) publish(t *testing.T) {
 	a.do(t, map[string]string{"do": "publish"})
 }
 
+// approve lets the device with that join code in, with the switches that its card then has.
+func (a *adminApp) approve(t *testing.T, id, code string) {
+	t.Helper()
+	var n adminNode
+	a.see(t, 90*time.Second, "the join code "+code, func(v adminView) bool {
+		i := slices.IndexFunc(v.Nodes, func(n adminNode) bool { return n.ID == id && n.JoinCode == code })
+		if i >= 0 {
+			n = v.Nodes[i]
+		}
+		return i >= 0
+	})
+	tunnel := n.HasExit && n.NoWay == "" && (n.AsksTunnel || n.ExitNode != "")
+	a.do(t, map[string]any{"do": "approve", "on": id, "to": code, "lan": n.AsksLAN, "tunnel": tunnel})
+}
+
 // leavesBy wants the device's traffic to go through server. A path is chosen for a
 // packet, so there has to be one.
 func leavesBy(t *testing.T, device *lab.Node, server string) {
@@ -171,8 +188,7 @@ func letIn(t *testing.T, app *adminApp, machine *lab.Node, server string) {
 	})
 	window := machine.Start(t, "thinkpol", "join", v.named(machine.Name).InviteURL)
 	code := shownCode(t, window)
-	app.see(t, 90*time.Second, "the join code "+code, func(v adminView) bool { return v.named(machine.Name).JoinCode == code })
-	app.do(t, map[string]string{"do": "approve", "on": id, "to": code})
+	app.approve(t, id, code)
 	ends(t, window, true, "Joined.")
 }
 
