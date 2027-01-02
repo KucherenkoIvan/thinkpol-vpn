@@ -32,6 +32,8 @@ type RouteTableWant struct {
 	Direct *lists.Set
 	// LocalNetwork is whether rules.Local has any.
 	LocalNetwork bool
+	// Broadcasts go into the TUN, whatever else the rules say of them.
+	Broadcasts bool
 	// Bypass are the link endpoints: always around the tunnel, so links never
 	// loop into it.
 	Bypass []netip.Addr
@@ -245,6 +247,7 @@ func (e *Engine) routeTableWant() RouteTableWant {
 		Apps:    e.ownRules.Apps,
 
 		LocalNetwork: len(e.ownRules.LocalNetwork) > 0,
+		Broadcasts:   len(e.hearers) > 0,
 	}
 	if table, names := e.ruleTable, e.nameRules; e.sites != nil {
 		w.Sites = func(name string, at netip.Addr) netmap.Action { return table.Way(names, name, at) }

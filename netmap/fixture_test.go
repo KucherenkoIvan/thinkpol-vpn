@@ -214,7 +214,9 @@ func newFixture(t testing.TB, servers, devices int) *fixture {
 		}
 		for o := servers; o < n; o++ {
 			if o != d && isDevice(o) {
-				s.Peers = append(s.Peers, peer(o, viaEntries()))
+				p := peer(o, viaEntries())
+				p.Hears = true
+				s.Peers = append(s.Peers, p)
 			}
 		}
 		s.Outside = Outside{

@@ -104,6 +104,7 @@ type Network interface {
 	OpenInterface() (dataplane.InterfaceConfigurator, error)
 	OpenTUN(name string, mtu int) (wgtun.Device, error)
 	OpenRoutes() (dataplane.RouteTable, error)
+	OpenRepeater() dataplane.Repeater
 	// OpenResolver asks the OS's resolvers without upstreams, but in a worker.
 	OpenResolver(s netmap.Section, upstreams []netip.AddrPort) dataplane.Resolver
 	// KeepUpstreams and Learn have the resolver's upstreams, and the addresses of p2p
@@ -314,9 +315,10 @@ func (r *Plane) start(ctx context.Context, up func()) error {
 // startPorts are what a start opens for its engine to own; a nil one is what the
 // data plane runs without.
 type startPorts struct {
-	tun    wgtun.Device
-	ifc    dataplane.InterfaceConfigurator
-	routes dataplane.RouteTable
+	tun      wgtun.Device
+	ifc      dataplane.InterfaceConfigurator
+	routes   dataplane.RouteTable
+	repeater dataplane.Repeater
 }
 
 // openPorts pushes each port's Close onto undo. It fails with a *ports.StartError,
@@ -340,6 +342,9 @@ func (r *Plane) openPorts(undo *undoStack) (startPorts, error) {
 	if p.routes != nil {
 		undo.push(func() { _ = p.routes.Close() })
 	}
+	if p.repeater = r.dp.Network.OpenRepeater(); p.repeater != nil {
+		undo.push(func() { _ = p.repeater.Close() })
+	}
 	return p, nil
 }
 
@@ -352,6 +357,8 @@ func (r *Plane) engineConfig(p startPorts, resolver dataplane.Resolver) dataplan
 		TUN:          p.tun,
 		Interface:    p.ifc,
 		RouteTable:   p.routes,
+		Repeater:     p.repeater,
+		LAN:          r.settings.Mode == domain.ModeLAN,
 		DNS:          resolver,
 		Outlet:       r.dp.Outlet,
 		Path:         r.dp.Tuning.Path,

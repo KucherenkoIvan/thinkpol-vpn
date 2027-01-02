@@ -147,7 +147,14 @@ func (l *ledger) configureAddrs(ops linkOps, index int, ifc Interface, want map[
 		want[k] = true
 		present, other := findAddr(have, p)
 		if other.IsValid() {
-			return fmt.Errorf("%w: address %v on %s: it is there as %v", ErrConflict, p, ifc.Name, other)
+			was := addrKey{ifc.Name, other}
+			if !l.ownsAddr(was, index) {
+				return fmt.Errorf("%w: address %v on %s: it is there as %v", ErrConflict, p, ifc.Name, other)
+			}
+			if err := l.delAddr(ops, was, index, u); err != nil {
+				return err
+			}
+			l.dropOwnedAddr(was, u)
 		}
 		switch {
 		case present && l.ownsAddr(k, index):
@@ -376,8 +383,7 @@ func (l *ledger) restoreOwnedAddr(k addrKey, index int, had bool) {
 	}
 }
 
-// findAddr's other is the same address with another prefix length: a conflict,
-// as an address has only one.
+// findAddr's other is the same address with another prefix length: an address has only one.
 func findAddr(addrs []netip.Prefix, p netip.Prefix) (present bool, other netip.Prefix) {
 	for _, a := range addrs {
 		if a == p {

@@ -89,7 +89,8 @@ type Config struct {
 	// Rules are policy routing rules (Linux only).
 	Rules []Rule
 	// NoMulticast takes Windows' own routes for multicast and 255.255.255.255 off
-	// thinkpol's adapters, and without it they are there (Windows only).
+	// thinkpol's adapters, or puts them behind the others', and without it they are there
+	// (Windows only).
 	NoMulticast bool
 }
 
@@ -120,7 +121,7 @@ type Route struct {
 	// Metric 0 is the OS default: 1024 for IPv6 on Linux, so 0 and 1024 are
 	// the same route.
 	Metric int
-	// Table 0 is the main table.
+	// Table 0 is the main table. TableLocal is for an IPv6 group alone.
 	Table int
 	Type  RouteType
 	// Scope limits the route to sockets bound to this interface (macOS
@@ -311,7 +312,7 @@ func validateRoute(r Route) error {
 	if !r.Dst.IsValid() || r.Dst != r.Dst.Masked() || r.Dst.Addr().Is4In6() {
 		return fmt.Errorf("netcfg: route %v: destination must be a masked prefix", r)
 	}
-	if err := checkTable(r.Table); err != nil {
+	if err := checkTable(r.Table); err != nil && (r.Table != TableLocal || !r.Dst.Addr().Is6() || !r.Dst.Addr().IsMulticast()) {
 		return fmt.Errorf("netcfg: route %v: %w", r, err)
 	}
 	switch {
@@ -383,11 +384,13 @@ const maxRulePriority = 32765
 const (
 	tableDefault = 253
 	tableMain    = 254
-	tableLocal   = 255
+	// TableLocal is where Linux looks first, and has each interface's route for IPv6's
+	// groups, with metric 256.
+	TableLocal = 255
 )
 
 func checkTable(t int) error {
-	if t < 0 || uint64(t) > math.MaxUint32 || t == tableDefault || t == tableMain || t == tableLocal {
+	if t < 0 || uint64(t) > math.MaxUint32 || t == tableDefault || t == tableMain || t == TableLocal {
 		return fmt.Errorf("table %d is not 0 (main) or one of 1–252, 256 and up", t)
 	}
 	return nil

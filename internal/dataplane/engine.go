@@ -93,6 +93,11 @@ type EngineConfig struct {
 	// routing alone: servers' workers, tests, and platforms where the OS takes
 	// the routes with the TUN.
 	RouteTable RouteTable
+	// The engine owns Repeater once NewEngine succeeds. Nil: the node carries no broadcasts,
+	// whatever its map says.
+	Repeater Repeater
+	// LAN: the tunnel takes the overlay alone, whatever the rules say.
+	LAN bool
 	// DNS is called with the engine locked: it must not call back into the
 	// engine.
 	DNS Resolver
@@ -189,10 +194,12 @@ type Engine struct {
 	peerNames map[netmap.NodeID]string
 	// exitOnly are the addresses of the section's peers marked so (netmap.Peer.ExitOnly).
 	exitOnly []netip.Addr
+	// hearers are the peers marked so (netmap.Peer.Hears).
+	hearers []router.Hearer
 }
 
 // NewEngine's engine carries nothing until the first Apply. On error the
-// caller keeps the TUN, the Interface and the RouteTable, and closes them.
+// caller keeps the TUN, the Interface, the RouteTable and the Repeater, and closes them.
 func NewEngine(cfg EngineConfig) (*Engine, error) {
 	switch {
 	case cfg.ID.IsZero():
@@ -376,18 +383,22 @@ func (e *Engine) apply(ctx context.Context, s netmap.Section, mtu int) (Step, er
 	}
 	e.egress, e.spaceName, e.ownName = s.Node.Egress, s.SpaceName, s.Node.Name
 	e.peerNames = make(map[netmap.NodeID]string, len(s.Peers))
-	var exitOnly []netip.Addr
+	var exitOnly, hears []netip.Addr
 	for _, p := range s.Peers {
 		e.peerNames[p.ID] = p.Name
 		if p.ExitOnly {
 			exitOnly = append(exitOnly, p.Addresses...)
 		}
+		if p.Hears {
+			hears = append(hears, p.Addresses...)
+		}
 	}
-	if !slices.Equal(e.exitOnly, exitOnly) {
-		before := e.exitOnly
-		e.exitOnly = exitOnly
+	hearers := slices.DeleteFunc(slices.Clone(e.hearers), func(h router.Hearer) bool { return !slices.Contains(hears, h.V4) })
+	if !slices.Equal(e.exitOnly, exitOnly) || len(hearers) < len(e.hearers) {
+		before, heard := e.exitOnly, e.hearers
+		e.exitOnly, e.hearers = exitOnly, hearers
 		if err := e.setTable(); err != nil { // now, for a later step may fail
-			e.exitOnly = before // the next apply tries again
+			e.exitOnly, e.hearers = before, heard // the next apply tries again
 			e.tracing.mark(StepRouter, err)
 			return StepRouter, err
 		}
@@ -464,8 +475,12 @@ func (e *Engine) carry(ctx context.Context, node netmap.NodeSettings, oc Overlay
 	if err != nil {
 		return StepRemovals, err
 	}
+	var hearers []router.Hearer
+	if e.cfg.Repeater != nil {
+		hearers = oc.hearers()
+	}
 	if e.cfg.Interface != nil {
-		ifc := InterfaceConfig{Name: e.tunName, Addrs: slices.Clone(oc.Addrs), MTU: oc.MTU, Up: true}
+		ifc := InterfaceConfig{Name: e.tunName, Addrs: slices.Clone(oc.Addrs), MTU: oc.MTU, Up: true, Broadcasts: len(hearers) > 0}
 		err := e.cfg.Interface.Apply(ctx, ifc)
 		e.tracing.mark(StepInterface, err)
 		if err != nil {
@@ -473,7 +488,7 @@ func (e *Engine) carry(ctx context.Context, node netmap.NodeSettings, oc Overlay
 		}
 		e.ifc = &ifc
 	}
-	e.mtu, e.ipv6Off, e.local, e.networks = oc.MTU, oc.IPv6Off, oc.Local, oc.Networks
+	e.mtu, e.ipv6Off, e.local, e.networks, e.hearers = oc.MTU, oc.IPv6Off, oc.Local, oc.Networks, hearers
 	e.exit = node.Egress && (e.cfg.ClosedOff || e.cfg.Outlet != nil)
 	err = e.devices.add(want, e.paths, oc.MTU)
 	e.tracing.mark(StepDevices, err)
@@ -509,6 +524,7 @@ func (e *Engine) table() router.Table {
 	if e.rules != nil {
 		t.Rules = e.rules(egresses)
 	}
+	t.Broadcasts = e.broadcasts(t.Peers)
 	if e.sites != nil {
 		t.Named = e.chainEgresses(egresses)
 	}
@@ -523,6 +539,44 @@ func (e *Engine) table() router.Table {
 		t.Forward = []*router.Egress{d.egress}
 	}
 	return t
+}
+
+func (e *Engine) broadcasts(peers []router.Route) router.Broadcasts {
+	if len(e.hearers) == 0 {
+		return router.Broadcasts{}
+	}
+	b := router.Broadcasts{Hearers: e.hearers, Own: hearerOf(e.local), Address: broadcastOf(e.networks[0]), MTU: e.mtu}
+	if b.Address == b.Own.V4 || slices.ContainsFunc(peers, func(r router.Route) bool { return r.Prefix.Addr() == b.Address }) {
+		b.Address = netip.Addr{}
+	}
+	networks := e.ownRules.LocalNetwork
+	if e.cfg.LAN {
+		networks = []netip.Prefix{netip.MustParsePrefix("0.0.0.0/0")}
+	}
+	if len(networks) > 0 {
+		b.Repeat = func(p []byte) { e.cfg.Repeater.Repeat(p, networks) }
+	}
+	return b
+}
+
+func hearerOf(addresses []netip.Addr) (h router.Hearer) {
+	for _, a := range addresses {
+		if a.Is4() {
+			h.V4 = a
+		} else {
+			h.V6 = a
+		}
+	}
+	return h
+}
+
+// broadcastOf is the last address of an IPv4 network.
+func broadcastOf(n netip.Prefix) netip.Addr {
+	a := n.Masked().Addr().As4()
+	for i := n.Bits(); i < 32; i++ {
+		a[i/8] |= 0x80 >> (i % 8)
+	}
+	return netip.AddrFrom4(a)
 }
 
 func (e *Engine) debug(msg string, args ...any) {
@@ -751,6 +805,9 @@ func (e *Engine) Close() error {
 		errs = append(errs, d.wg.Close())
 	}
 	errs = append(errs, e.router.Close(), e.node.Close())
+	if e.cfg.Repeater != nil {
+		errs = append(errs, e.cfg.Repeater.Close())
+	}
 	if e.cfg.Interface != nil {
 		errs = append(errs, e.cfg.Interface.Close())
 	}

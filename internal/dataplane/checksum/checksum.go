@@ -1,8 +1,11 @@
-// Package checksum recomputes IP and transport checksums on packets the
-// router reflects back to the TUN (macOS local overlay traffic).
+// Package checksum recomputes IP and transport checksums of packets that the router changes
+// or reflects back to the TUN (macOS local overlay traffic).
 package checksum
 
-import "encoding/binary"
+import (
+	"encoding/binary"
+	"net/netip"
+)
 
 const (
 	protoICMP   = 1
@@ -30,6 +33,40 @@ func Fix(p []byte) {
 	case 6:
 		fixIPv6(p)
 	}
+}
+
+// SetSource puts src, of p's family, in as p's sender. The first piece of a long IPv4 packet,
+// whose transport checksum is over the whole of it, keeps one that is right.
+func SetSource(p []byte, src netip.Addr) {
+	var at, body []byte
+	var sum int
+	is4 := src.Is4()
+	if is4 {
+		at, body, sum = p[12:16], p[int(p[0]&15)*4:], csumAt(p[9])
+		if p[9] == protoICMP || binary.BigEndian.Uint16(p[6:])&0x1fff != 0 {
+			sum = -1 // ICMP's isn't over the addresses, and a later piece has none
+		}
+	} else if at, body, sum = p[8:24], p[40:], csumAt(p[6]); p[6] == protoICMPv6 {
+		sum = 2
+	}
+	was := ones(0, at)
+	copy(at, src.AsSlice())
+	if is4 {
+		putHeader(p[10:12], p[:len(p)-len(body)])
+	}
+	if sum < 0 || len(body) < sum+2 {
+		return
+	}
+	field := body[sum : sum+2]
+	old, isUDP := binary.BigEndian.Uint16(field), sum == csumAt(protoUDP)
+	if isUDP && old == 0 {
+		return // the sender made none
+	}
+	now := ^ones(uint32(^old)+uint32(^was)+uint32(ones(0, at)), nil)
+	if isUDP && now == 0 {
+		now = 0xffff
+	}
+	binary.BigEndian.PutUint16(field, now)
 }
 
 func fixIPv4(p []byte) {

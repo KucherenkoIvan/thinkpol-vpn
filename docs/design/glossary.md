@@ -45,6 +45,10 @@ A new business word enters this page in the commit that brings it into the code.
 | **Rule** | `match -> action`, for an address or a name. The actions are a chain, *direct* and *block* | policy |
 | **Direct** | around the space, by the ordinary internet | `p2p` |
 | **List** | a set of addresses with a name, such as a country's | geo database |
+| **Broadcast** | what a program sends to everybody on the network or to a group, by whatever protocol | |
+| **Hearer** | of a node: one whose programs get its broadcasts, as its own programs get theirs | |
+| **Copy** | a broadcast on its way to one hearer | |
+| **Repeat** | the same broadcast sent out on the sender's local network | |
 | **Site address** | an address of the device's own that stands for one site there, so that a rule by name decides a connection | fake IP |
 
 ## Between two nodes

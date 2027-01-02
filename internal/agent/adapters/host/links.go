@@ -1,12 +1,15 @@
 package host
 
 import (
+	"errors"
+	"log/slog"
 	"net/netip"
 	"runtime"
 	"syscall"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/ifbind"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/netcfg"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/repeater"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 )
 
@@ -59,6 +62,30 @@ func PhysicalInterface(a netip.Addr) string {
 		return ""
 	}
 	return r.Interface
+}
+
+// Repeater is how a repeater gets to the local network, beside the tunnel.
+func Repeater(log *slog.Logger) repeater.Options {
+	o := repeater.Options{Way: localNetwork, Log: log}
+	if LinksMarked {
+		o.Control = routetable.SocketControl()
+	}
+	return o
+}
+
+func localNetwork() (w repeater.Way, err error) {
+	r, index, err := netcfg.PhysicalDefault(netcfg.IPv4)
+	if err != nil {
+		return w, err
+	}
+	if !r.Gateway.IsValid() {
+		return w, errors.New("host: the way out isn't a local network's")
+	}
+	w.Interface = ifbind.Interface{Name: r.Interface, Index: index}
+	if w.IPv4, err = netcfg.AddressBeside(r.Gateway, index); err == nil {
+		w.LinkLocal, err = netcfg.AddressBeside(netip.MustParseAddr("fe80::"), index)
+	}
+	return w, err
 }
 
 // PhysicalNetwork is its gateway and this machine's address there; zero where there is

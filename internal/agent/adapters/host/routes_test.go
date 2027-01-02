@@ -276,3 +276,43 @@ func TestAnotherProgramHasTheSitesRange(t *testing.T) {
 		}
 	}
 }
+
+// In mode lan the TUN takes the nodes' addresses alone, and the space's IPv4 network only for
+// its broadcasts.
+func TestTheTUNHasTheSpacesNetworkForBroadcasts(t *testing.T) {
+	v4, v6 := netip.MustParsePrefix("100.64.5.1/24"), netip.MustParsePrefix("fd00:1:2::1/48")
+	host4, host6 := netip.MustParsePrefix("100.64.5.1/32"), netip.MustParsePrefix("fd00:1:2::1/128")
+	for _, c := range []struct {
+		mode       domain.Mode
+		broadcasts bool
+		want       []netip.Prefix
+	}{
+		{domain.ModeLAN, false, []netip.Prefix{host4, host6}},
+		{domain.ModeLAN, true, []netip.Prefix{v4, host6}},
+		{domain.ModeTunnel, false, []netip.Prefix{v4, v6}},
+		{domain.ModeTunnel, true, []netip.Prefix{v4, v6}},
+	} {
+		got := &configured{}
+		n := NewNetwork(NetworkOptions{Log: slog.New(slog.DiscardHandler), Namespace: Namespace{
+			NewConfigurator: func(netcfg.Owner) (netcfg.Configurator, error) { return got, nil }}})
+		n.Begin(c.mode)
+		ifc, err := n.OpenInterface()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := ifc.Apply(t.Context(), dataplane.InterfaceConfig{Name: "tun0", Addrs: []netip.Prefix{v4, v6}, Broadcasts: c.broadcasts}); err != nil {
+			t.Fatal(err)
+		}
+		if a := got.last.Interfaces[0].Addrs; !slices.Equal(a, c.want) {
+			t.Errorf("mode %v, broadcasts %v: %v, want %v", c.mode, c.broadcasts, a, c.want)
+		}
+	}
+}
+
+// configured is a configurator that keeps the last config.
+type configured struct {
+	netcfg.Configurator
+	last netcfg.Config
+}
+
+func (c *configured) Apply(_ context.Context, cfg netcfg.Config) error { c.last = cfg; return nil }

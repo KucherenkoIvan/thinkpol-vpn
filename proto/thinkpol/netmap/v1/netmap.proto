@@ -323,7 +323,14 @@ message Peer {
   // otherwise. Between them pass only thinkpol's own questions (which node has which map and lists) and names asked of
   // the exit's resolver. Only for a node with egress on.
   ExitOnly exit_only = 9;
+  // Present, the programs of this node and of the peer hear each other's broadcasts: what
+  // is sent to everybody on the network, or to a group. Only for a node with LAN on, and
+  // never beside exit_only.
+  Hears hears = 10;
 }
+
+// Hears: see Peer.
+message Hears {}
 
 // ExitOnly: see Peer.
 message ExitOnly {}

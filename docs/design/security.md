@@ -60,7 +60,7 @@ While it is on and the device isn't connected, the computer's firewall refuses e
 
 - the entry nodes, and the links' own connections;
 - DHCP, and the neighbour discovery of the local link;
-- the local network, if the member allows it: the private subnets the device is on, broadcast and local multicast, but **no DNS**. A home router would pass every name on to the provider (RR62);
+- the local network, if the member allows it: the private subnets the device is on, broadcast and local multicast, but **no DNS**. A home router would pass every name on to the provider (RR62). What thinkpol itself [repeats there](overlay.md#broadcasts) may be for any group, and no router passes it on;
 - on Linux: what a [plugin](transports.md#transport-plugins) sends, and the answers of a [public port](nodes.md#processes) and its connections to the site it imitates.
 
 It also holds what the computer routes for others, such as containers and the clients of a hotspot. It doesn't hold containers and virtual machines with a network card of their own (RR61). Refused connections fail at once instead of hanging. While connected, the tunnel and whatever the rules send direct pass too.

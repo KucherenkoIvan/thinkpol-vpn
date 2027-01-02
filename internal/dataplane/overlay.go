@@ -7,6 +7,7 @@ import (
 	"net/netip"
 
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/path"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/router"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/transport"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/wg"
 	"github.com/KucherenkoIvan/thinkpol-vpn/linksettings"
@@ -279,6 +280,8 @@ type OverlayPeer struct {
 	Key netmap.WireGuardKey
 	// Only of the families the overlay carries.
 	Addresses []netip.Addr
+	// Hears is [netmap.Peer]'s.
+	Hears bool
 }
 
 // OverlayConfigFrom skips peers that can't be configured safely: the map's
@@ -340,7 +343,7 @@ func (c *OverlayConfig) peer(p netmap.Peer, n netmap.NodeSettings, own netmap.Wi
 	case p.WireGuardKey == own:
 		return skip(ReasonOwnKey, nil)
 	}
-	op := OverlayPeer{ID: p.ID, Key: p.WireGuardKey}
+	op := OverlayPeer{ID: p.ID, Key: p.WireGuardKey, Hears: p.Hears}
 	for _, a := range p.Addresses {
 		switch {
 		case a.IsValid() && a.Is6() && !a.Is4In6() && c.IPv6Off != nil:
@@ -356,6 +359,15 @@ func (c *OverlayConfig) peer(p netmap.Peer, n netmap.NodeSettings, own netmap.Wi
 		return skip(ReasonNoAddress, nil)
 	}
 	return op, SkipDetail{}, true
+}
+
+func (c *OverlayConfig) hearers() (out []router.Hearer) {
+	for _, p := range c.Peers {
+		if h := hearerOf(p.Addresses); p.Hears && h.V4.IsValid() {
+			out = append(out, h)
+		}
+	}
+	return out
 }
 
 func (c *OverlayConfig) inOverlay(a netip.Addr) bool {

@@ -705,3 +705,44 @@ func TestStatusSaysWhatTriggeredEachReapply(t *testing.T) {
 		}
 	})
 }
+
+// Broadcasts go into the TUN whatever the rules send direct, and only while it can take them.
+func TestBroadcastsGoIntoTheTUNOnLinux(t *testing.T) {
+	everybody, groups, groups6 := "255.255.255.255/32 dev thinkpol0 table 29808", "224.0.0.0/4 dev thinkpol0 table 29808", "ff00::/8 dev thinkpol0 metric 128 table 255"
+	tunnel := routetable.Want{TUN: "thinkpol0", Overlay: overlay, Direct: set(t, "192.168.0.0/16", "224.0.0.0/4", "255.255.255.255/32", "ff00::/8", "fe80::/10"), IPv6: true}
+	for name, w := range map[string]routetable.Want{
+		"tunnel": tunnel,
+		"lan":    {Mode: routetable.ModeLAN, TUN: "thinkpol0", Nodes: []netip.Addr{netip.MustParseAddr("100.64.5.9")}, IPv6: true},
+	} {
+		on, off := w, w
+		on.Broadcasts = true
+		if on.Equal(off) {
+			t.Errorf("%s: broadcasts are no change", name)
+		}
+		has := func(w routetable.Want, s netcfg.Survey, r string) bool {
+			cfg := routetable.LayoutOf("linux", w, s).Config
+			if err := cfg.Validate(); err != nil {
+				t.Errorf("%s: %v", name, err)
+			}
+			return slices.Contains(routeStrings(cfg), r)
+		}
+		for _, r := range []string{everybody, groups, groups6} {
+			if !has(on, up(), r) || has(off, up(), r) || has(on, netcfg.Survey{}, r) {
+				t.Errorf("%s: %s is there with broadcasts %v, without %v, with the TUN down %v", name, r, has(on, up(), r), has(off, up(), r), has(on, netcfg.Survey{}, r))
+			}
+		}
+		on.IPv6 = false
+		if has(on, up(), groups6) {
+			t.Errorf("%s: IPv6 groups go into a TUN that carries none", name)
+		}
+	}
+	if !slices.Contains(routeStrings(routetable.PolicyRouting(tunnel, up())), "throw 224.0.0.0/4 table 29808") {
+		t.Error("without broadcasts a group that the rules send direct doesn't go there")
+	}
+	tunnel.Broadcasts = true
+	for _, r := range routeStrings(routetable.PolicyRouting(tunnel, up())) {
+		if r == "throw 224.0.0.0/4 table 29808" || r == "throw ff00::/8 table 29808" {
+			t.Errorf("with broadcasts there is %q", r)
+		}
+	}
+}

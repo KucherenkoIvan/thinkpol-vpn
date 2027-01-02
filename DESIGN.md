@@ -66,7 +66,8 @@ Each package's `doc.go` holds its mechanism; this table is the way in.
 | [`agent/logring`](internal/agent/logring/doc.go) | the bounded in-memory log ring |
 | [`dataplane`](internal/dataplane/doc.go) | the engine: its ports, the overlay's MTU |
 | [`dataplane/tun`](internal/dataplane/tun/doc.go) | the overlay interface |
-| [`dataplane/router`](internal/dataplane/router/doc.go) | classifying packets by destination; local reflection on macOS |
+| [`dataplane/router`](internal/dataplane/router/doc.go) | classifying packets by destination; broadcasts inside the space; local reflection on macOS |
+| [`dataplane/repeater`](internal/dataplane/repeater/doc.go) | the same broadcasts on the local network |
 | [`dataplane/wg`](internal/dataplane/wg/doc.go) | the WireGuard devices, one per egress |
 | [`dataplane/path`](internal/dataplane/path/doc.go) | destination routing, liveness, failover; [`path/decide`](internal/dataplane/path/decide/liveness.go) has the rules |
 | [`dataplane/transport`](internal/dataplane/transport/doc.go), [`shaping`](internal/shaping/doc.go) | the transport port, shaping, stream transports |

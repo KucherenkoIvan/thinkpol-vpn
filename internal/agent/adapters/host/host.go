@@ -38,7 +38,10 @@ type Device struct {
 	ClearConfig func(o netcfg.Owner) error
 	// ClearRouteTable needs the leak guard the enforcement ran with.
 	ClearRouteTable func(guard routetable.Guard) error
-	SetSystemDNS    func(c dns.SystemConfig) (dns.System, error)
+	// NewRepeater makes one with [Repeater]. Nil, or one that returns nil: the node carries
+	// no broadcasts.
+	NewRepeater  func(log *slog.Logger) dataplane.Repeater
+	SetSystemDNS func(c dns.SystemConfig) (dns.System, error)
 	// RestoreDNS puts back what a crashed run left in the OS's resolver configuration.
 	RestoreDNS func() error
 	// SystemUpstreams are the resolvers the OS used before the node pointed it at its

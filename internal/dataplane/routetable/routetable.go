@@ -77,6 +77,9 @@ type Want struct {
 	// LocalNetwork: the member has the local network go direct, so Windows' multicast does
 	// too, as it does with ModeLAN. Direct may have it without.
 	LocalNetwork bool
+	// Broadcasts: what goes to everybody on the network or to a group is the TUN's all the
+	// same, with ModeLAN too, as the node carries it.
+	Broadcasts bool
 	// Bypass are the link endpoints: always around the tunnel, so links never
 	// loop into it, whatever marks they carry. With ModeLAN they get
 	// scoped routes on macOS, and nothing elsewhere.
@@ -112,7 +115,7 @@ type Want struct {
 
 func (w Want) Equal(o Want) bool {
 	return w.Mode == o.Mode && slices.Equal(bypass(w.Nodes), bypass(o.Nodes)) &&
-		w.TUN == o.TUN && w.SitesTUN == o.SitesTUN && w.IPv6 == o.IPv6 && w.LocalNetwork == o.LocalNetwork && w.Direct.Equal(o.Direct) &&
+		w.TUN == o.TUN && w.SitesTUN == o.SitesTUN && w.IPv6 == o.IPv6 && w.LocalNetwork == o.LocalNetwork && w.Broadcasts == o.Broadcasts && w.Direct.Equal(o.Direct) &&
 		slices.Equal(bypass(w.Bypass), bypass(o.Bypass)) && slices.Equal(prefixes(w.Overlay), prefixes(o.Overlay)) && slices.Equal(w.Tunnelled, o.Tunnelled) &&
 		slices.Equal(upstreams(w.Upstreams), upstreams(o.Upstreams)) && slices.Equal(w.Users, o.Users) &&
 		slices.Equal(bypass(w.Learned), bypass(o.Learned)) && slices.Equal(w.Apps, o.Apps)
@@ -260,6 +263,10 @@ func PolicyRouting(w Want, s netcfg.Survey) netcfg.Config {
 		_ = thrown.AddPrefix(netip.PrefixFrom(a, a.BitLen())) // an IPv4-mapped endpoint was unmapped
 	}
 	set, _ := thrown.Build()
+	if w.Broadcasts {
+		cfg.Routes = append(cfg.Routes, broadcastRoutes(w, up, Table)...)
+		set = set.Minus(broadcasts)
+	}
 	throws := set.Prefixes()
 	all4 := netip.PrefixFrom(netip.IPv4Unspecified(), 0)
 	// All of IPv4 direct is a throw default instead. IPv4's unreachable
@@ -285,6 +292,40 @@ func PolicyRouting(w Want, s netcfg.Survey) netcfg.Config {
 	return cfg
 }
 
+var (
+	everybody  = netip.MustParsePrefix("255.255.255.255/32")
+	groups4    = netip.MustParsePrefix("224.0.0.0/4")
+	groups6    = netip.MustParsePrefix("ff00::/8")
+	broadcasts = setOf(everybody, groups4, groups6)
+)
+
+func setOf(ps ...netip.Prefix) *lists.Set {
+	var b lists.Builder
+	for _, p := range ps {
+		_ = b.AddPrefix(p)
+	}
+	s, _ := b.Build()
+	return s
+}
+
+// groupMetric puts the TUN's route for IPv6's groups ahead of the kernel's, which come before
+// every rule (netcfg.TableLocal).
+const groupMetric = 128
+
+// broadcastRoutes are Linux's for Want.Broadcasts, the IPv4 ones in table.
+func broadcastRoutes(w Want, up bool, table int) (out []netcfg.Route) {
+	if !up {
+		return nil
+	}
+	for _, p := range []netip.Prefix{everybody, groups4} {
+		out = append(out, netcfg.Route{Dst: p, Interface: w.TUN, Table: table})
+	}
+	if w.IPv6 {
+		out = append(out, netcfg.Route{Dst: groups6, Interface: w.TUN, Table: netcfg.TableLocal, Metric: groupMetric})
+	}
+	return out
+}
+
 // nodeRouting is a ModeLAN Want as netcfg configuration for Linux,
 // for each family:
 //
@@ -305,6 +346,9 @@ func nodeRouting(w Want, s netcfg.Survey) netcfg.Config {
 		cfg.Rules = append(cfg.Rules, netcfg.Rule{Family: f, Priority: PriorityOverlay, Table: Table})
 	}
 	up := TUNUp(w, s)
+	if w.Broadcasts {
+		cfg.Routes = broadcastRoutes(w, up, Table)
+	}
 	for _, a := range bypass(w.Nodes) {
 		p := netip.PrefixFrom(a, a.BitLen())
 		tables := []int{Table, 0}

@@ -46,6 +46,9 @@ type Router struct {
 	linkDown atomic.Bool
 
 	c counters
+
+	sending, hearing turnstile
+	cuts             uint16 // read's: names the packets that cut made pieces of
 }
 
 type Counters struct {
@@ -67,11 +70,15 @@ type Counters struct {
 	// node: IPv6 link-local (the OS's own neighbour and multicast traffic), or,
 	// with Table.LocalSourcesOnly, any but a Local address.
 	ForeignSource uint64
+	// Of Table.Broadcasts, either way. Heard are the hearers' that the programs here got.
+	Heard     uint64
+	KeptBack  uint64 // not for the space: reachOf says which, or sent from a wrong address
+	OverLimit uint64 // copies
 }
 
 type counters struct {
 	routed, delivered, forwarded, notLocal, noRoute, blocked, direct, malformed, tooLarge, queueFull, readErrors atomic.Uint64
-	reflected, reflectFailed, foreignSource                                                                      atomic.Uint64
+	reflected, reflectFailed, foreignSource, heard, keptBack, overLimit                                          atomic.Uint64
 }
 
 // New starts a router with an empty table, which drops every packet. The
@@ -142,6 +149,9 @@ func (r *Router) Counters() Counters {
 
 		ReflectFailed: r.c.reflectFailed.Load(),
 		ForeignSource: r.c.foreignSource.Load(),
+		Heard:         r.c.heard.Load(),
+		KeptBack:      r.c.keptBack.Load(),
+		OverLimit:     r.c.overLimit.Load(),
 	}
 }
 
@@ -215,6 +225,10 @@ func (r *Router) route(buf []byte) {
 		return
 	}
 	c := r.table.Load()
+	if len(c.broadcasts.Hearers) > 0 && c.broadcasts.toAll(dst) {
+		r.broadcast(c, p)
+		return
+	}
 	if !c.sendsFrom(src) {
 		r.c.foreignSource.Add(1)
 		return

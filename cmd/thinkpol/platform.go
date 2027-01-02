@@ -11,9 +11,11 @@ import (
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/adapters/host"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/learned"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/agent/service"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/dns"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/firewall"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/netcfg"
+	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/repeater"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/routetable"
 	"github.com/KucherenkoIvan/thinkpol-vpn/internal/dataplane/tun"
 )
@@ -30,6 +32,7 @@ func platform() agent.Platform {
 			Device: host.Device{
 				NewGuard:          newGuard,
 				NewRouteTable:     newRouteTable,
+				NewRepeater:       newRepeater,
 				ClearConfig:       netcfg.Clear,
 				ClearRouteTable:   routetable.Clear,
 				SetSystemDNS:      dns.SetSystem,
@@ -87,6 +90,14 @@ func labMapPoll(getenv func(string) string) (time.Duration, error) {
 
 func newRouteTable(log *slog.Logger, guard routetable.Guard) (host.RouteTable, error) {
 	return routetable.New(guard, log)
+}
+
+// newRepeater returns nil where the OS has none.
+func newRepeater(log *slog.Logger) dataplane.Repeater {
+	if !repeater.Supported {
+		return nil
+	}
+	return repeater.New(host.Repeater(log))
 }
 
 // labKillSwitchReapply shortens the re-apply period, and the direct

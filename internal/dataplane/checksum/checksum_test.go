@@ -502,3 +502,48 @@ func fold(acc uint32, b []byte) uint16 {
 	}
 	return uint16(acc)
 }
+
+// SetSource changes a packet's sender and keeps every checksum right that was, without the
+// whole packet: a long one's is in its first piece.
+func TestSetSource(t *testing.T) {
+	was4, now4 := netip.MustParseAddr("100.64.0.1"), netip.MustParseAddr("192.0.2.200")
+	was6, now6 := netip.MustParseAddr("fe80::1:2"), netip.MustParseAddr("fd00:1:2::fff0")
+	to4, to6 := netip.MustParseAddrPort("239.1.2.3:7000"), netip.MustParseAddrPort("[ff02::1234]:7000")
+	for size := range 40 { // the data makes the sum wrap now and then
+		data := bytes.Repeat([]byte{0xff, byte(size * 7)}, size)
+		for name, p := range map[string][]byte{
+			"IPv4 UDP":  packettest.UDPDatagram(netip.AddrPortFrom(was4, 4000), to4, data),
+			"IPv4 ping": packettest.Echo(was4, to4.Addr(), 1, uint16(size), data),
+			"IPv4 TCP":  tcp4(netip.AddrPortFrom(was4, 4000), to4, data),
+			"IPv6 UDP":  packettest.UDPDatagram(netip.AddrPortFrom(was6, 4000), to6, data),
+			"IPv6 ping": packettest.Echo(was6, to6.Addr(), 1, uint16(size), data),
+			"IPv6 TCP":  tcp6(netip.AddrPortFrom(was6, 4000), to6, data),
+		} {
+			checksum.Fix(p) // tcp4 and tcp6 make none
+			now := now4
+			if p[0]>>4 == 6 {
+				now = now6
+			}
+			checksum.SetSource(p, now)
+			if got, _ := packettest.Parse(p); got.Src != now || !checksumtest.OK(p) {
+				t.Errorf("%s with %d bytes: %x", name, len(data), p)
+			}
+		}
+	}
+
+	whole := packettest.UDPDatagram(netip.AddrPortFrom(was4, 4000), to4, bytes.Repeat([]byte("x"), 2000))
+	first, later := ipv4Fragment(whole, 0, true, 1480), ipv4Fragment(whole, 1480, false, len(whole)-20-1480)
+	checksum.SetSource(first, now4)
+	checksum.SetSource(later, now4)
+	want := packettest.UDPDatagram(netip.AddrPortFrom(now4, 4000), to4, bytes.Repeat([]byte("x"), 2000))
+	if !bytes.Equal(append(bytes.Clone(first[20:]), later[20:]...), want[20:]) || !checksumtest.OK(first) || !checksumtest.OK(later) {
+		t.Error("a packet in two pieces doesn't make the one of the new sender")
+	}
+
+	none := packettest.UDPDatagram(netip.AddrPortFrom(was4, 4000), to4, []byte("x"))
+	none[26], none[27] = 0, 0
+	checksum.SetSource(none, now4)
+	if none[26] != 0 || none[27] != 0 {
+		t.Error("a UDP packet without a checksum got one")
+	}
+}

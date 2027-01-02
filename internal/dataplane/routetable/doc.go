@@ -96,7 +96,7 @@
 // device beside another VPN that keeps everything else;
 // docs/design/routing.md "Mode `lan`") routes the other nodes'
 // overlay addresses alone ([Want.Nodes], from the map, following its
-// updates), never the space's whole network: another VPN's subnet inside
+// updates), not the space's whole network: another VPN's subnet inside
 // it (a mesh VPN's /16 inside 100.64.0.0/10) keeps its traffic. The
 // overlay's networks, the direct set and the upstreams
 // lay nothing out, and the TUN's own addresses are host routes (the
@@ -139,6 +139,21 @@
 // [Guard] (the agent's choice): they follow the OS's routing like everything
 // else outside the overlay, IPv6 included. The links' are bound to the physical
 // network (below).
+//
+// # Broadcasts
+//
+// With [Want].Broadcasts the node carries what programs send to everybody on the network
+// (255.255.255.255) or to a group (package router, "Broadcasts"), and every mode has the TUN
+// take it, a local network that goes direct notwithstanding.
+//
+//   - Linux: routes in [Table]; for IPv6's groups one in the kernel's own table "local", which
+//     has each interface's and comes before every rule. So a rule of another VPN's ahead of
+//     5299 that takes everything takes the IPv4 ones too.
+//   - Windows: the routes that it gives every adapter, which otherwise are taken off the TUN
+//     ([netcfg.Config].NoMulticast). The TUN's metric, the lowest, does the rest.
+//
+// In mode lan the TUN then has its address with the prefix of the overlay's network, and so the
+// OS a route for it.
 //
 // # The links' sockets
 //

@@ -106,7 +106,10 @@ type Peer struct {
 	// ExitOnly: the peer goes out to the internet through this node, and the two don't talk
 	// otherwise.
 	ExitOnly bool
-	Name     string // empty, or as [CheckLabel] wants it
+	// Hears: the two nodes' programs hear each other's broadcasts, what they send to everybody
+	// on the network or to a group.
+	Hears bool
+	Name  string // empty, or as [CheckLabel] wants it
 }
 
 // Path is a way to a peer. It is named by the neighbor it begins with, which is the peer itself
@@ -572,6 +575,9 @@ func (s *Section) validatePeers(adjacent map[NodeID]bool) error {
 		if p.ExitOnly && !n.Egress {
 			return fmt.Errorf("peer %v: comes for the exit of a node with egress off", p.ID)
 		}
+		if p.Hears && (!n.LAN || p.ExitOnly) {
+			return fmt.Errorf("peer %v: hears the broadcasts of a node that it doesn't reach", p.ID)
+		}
 		if len(p.Addresses) == 0 {
 			return fmt.Errorf("peer %v: no addresses", p.ID)
 		}
@@ -723,7 +729,8 @@ func sectionToProto(s *Section, h *Header) *netmapv1.Section {
 	}
 	for _, p := range s.Peers {
 		pp := &netmapv1.Peer{Id: idBytes(p.ID), WireguardPublicKey: p.WireGuardKey[:], Name: p.Name,
-			Fastest: presence[netmapv1.Fastest](p.Fastest), Follow: presence[netmapv1.Follow](p.Follow), Sleeps: presence[netmapv1.Sleeps](p.Sleeps), ExitOnly: presence[netmapv1.ExitOnly](p.ExitOnly)}
+			Fastest: presence[netmapv1.Fastest](p.Fastest), Follow: presence[netmapv1.Follow](p.Follow), Sleeps: presence[netmapv1.Sleeps](p.Sleeps), ExitOnly: presence[netmapv1.ExitOnly](p.ExitOnly),
+			Hears: presence[netmapv1.Hears](p.Hears)}
 		for _, a := range p.Addresses {
 			pp.Addresses = append(pp.Addresses, addrString(a))
 		}
@@ -854,7 +861,8 @@ func peersFromProto(pbs []*netmapv1.Peer) ([]Peer, error) {
 	var peers []Peer
 	var err error
 	for _, pp := range pbs {
-		p := Peer{Name: pp.GetName(), Fastest: pp.GetFastest() != nil, Follow: pp.GetFollow() != nil, Sleeps: pp.GetSleeps() != nil, ExitOnly: pp.GetExitOnly() != nil}
+		p := Peer{Name: pp.GetName(), Fastest: pp.GetFastest() != nil, Follow: pp.GetFollow() != nil, Sleeps: pp.GetSleeps() != nil, ExitOnly: pp.GetExitOnly() != nil,
+			Hears: pp.GetHears() != nil}
 		if p.ID, err = toArray[NodeID]("peer id", pp.GetId()); err != nil {
 			return nil, err
 		}

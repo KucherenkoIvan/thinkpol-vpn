@@ -157,6 +157,14 @@ func (n *Network) OpenRoutes() (dataplane.RouteTable, error) {
 	return n.routes, nil
 }
 
+// OpenRepeater returns nil where the node carries no broadcasts.
+func (n *Network) OpenRepeater() dataplane.Repeater {
+	if n.inWorker() || n.o.Device.NewRepeater == nil {
+		return nil
+	}
+	return n.o.Device.NewRepeater(n.o.Log)
+}
+
 // Clear removes what a crashed run left of its TUN's and route table's routes: they
 // outlive its data plane, and would block traffic.
 func (n *Network) Clear() {

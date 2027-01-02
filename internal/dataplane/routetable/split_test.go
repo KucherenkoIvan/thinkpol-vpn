@@ -606,7 +606,7 @@ func TestWindowsTunnelRoutes(t *testing.T) {
 }
 
 // Multicast goes into the TUN only where the member keeps that network
-// out, whatever the space's rules send direct.
+// out, whatever the space's rules send direct, or where the node carries broadcasts.
 func TestMulticastGoesIntoTheTUNWithoutTheLocalNetwork(t *testing.T) {
 	w := routetable.Want{TUN: "utun7", Overlay: overlay, Direct: localPlus(t)}
 	allowed, lan := w, w
@@ -614,12 +614,15 @@ func TestMulticastGoesIntoTheTUNWithoutTheLocalNetwork(t *testing.T) {
 	if w.Equal(allowed) {
 		t.Error("allowing the local network is no change")
 	}
+	allowedHeard, lanHeard := allowed, lan
+	allowedHeard.Broadcasts, lanHeard.Broadcasts = true, true
 	for _, goos := range []string{"windows", "darwin", "linux"} {
 		for _, c := range []struct {
 			name string
 			w    routetable.Want
 			want bool
-		}{{"tunnel", w, false}, {"tunnel, local network allowed", allowed, goos == "windows"}, {"lan", lan, goos == "windows"}} {
+		}{{"tunnel", w, false}, {"tunnel, local network allowed", allowed, goos == "windows"}, {"lan", lan, goos == "windows"},
+			{"tunnel, local network allowed, with broadcasts", allowedHeard, false}, {"lan, with broadcasts", lanHeard, false}} {
 			if got := routetable.LayoutOf(goos, c.w, home()).Config.NoMulticast; got != c.want {
 				t.Errorf("%s, %s: NoMulticast %v, want %v", goos, c.name, got, c.want)
 			}

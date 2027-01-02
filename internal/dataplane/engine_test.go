@@ -74,6 +74,8 @@ type node struct {
 	outlet    dataplane.Outlet                    // for EngineConfig.Outlet
 	suspends  bool                                // for EngineConfig.SuspendIdleLinks
 	routes    dataplane.RouteTable                // for EngineConfig.RouteTable
+	lan       bool                                // for EngineConfig.LAN
+	repeater  dataplane.Repeater                  // for EngineConfig.Repeater
 	standIn   func(netmap.BlobKind, string) (netmap.BlobRef, []byte, bool)
 	dns       dataplane.Resolver    // for EngineConfig.DNS
 	ifc       *fakeInterface        // for EngineConfig.Interface; nil: none
@@ -138,7 +140,7 @@ func (nd *node) start(t *testing.T, net *memory.Network) {
 	cfg := dataplane.EngineConfig{
 		ID: nd.id, Space: testSpace, WireGuardKey: nd.key, Registry: reg, TUN: ch.TUN(), Path: fastPaths, Blobs: nd.blobs, StandIn: nd.standIn, DNS: nd.dns,
 		ClosedOff: nd.closedOff, Outlet: nd.outlet,
-		RouteTable: nd.routes, SuspendIdleLinks: nd.suspends,
+		RouteTable: nd.routes, SuspendIdleLinks: nd.suspends, LAN: nd.lan, Repeater: nd.repeater,
 	}
 	if nd.sites {
 		cfg.TUN = &siteTUN{Device: ch.TUN(), way: nd.way}

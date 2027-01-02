@@ -3,6 +3,7 @@ package router
 import (
 	"fmt"
 	"os"
+	"slices"
 	"sync"
 	"sync/atomic"
 
@@ -179,6 +180,17 @@ func (e *Egress) Write(bufs [][]byte, offset int) (int, error) {
 	out := bufs
 	if c.outlet != nil {
 		out = e.letOut(bufs, offset, c)
+	}
+	if copied := func(b []byte) bool { return c.copied(b[offset:]) }; slices.ContainsFunc(out, copied) {
+		var rest [][]byte
+		for _, b := range out {
+			if copied(b) {
+				e.r.hear(c, b, offset)
+			} else {
+				rest = append(rest, b)
+			}
+		}
+		out = rest
 	}
 	for i, b := range out {
 		if !c.delivers(e, b[offset:]) {

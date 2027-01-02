@@ -79,6 +79,19 @@ func (k *fakeWindows) addRoute(r winRoute) error {
 	return nil
 }
 
+func (k *fakeWindows) setMetric(r winRoute, metric uint32) error {
+	if err := k.change(); err != nil {
+		return err
+	}
+	cur, ok := k.table[r.key()]
+	if !ok {
+		return errNoInterface
+	}
+	cur.metric = metric
+	k.table[r.key()] = cur
+	return nil
+}
+
 func (k *fakeWindows) delRoute(r winRoute) error {
 	if err := k.change(); err != nil {
 		return err
@@ -263,8 +276,11 @@ func TestWindowsMulticastLeavesOurAdapters(t *testing.T) {
 		t.Helper()
 		got := map[int]int{}
 		for _, r := range k.table {
-			if r.multicast() {
+			if r.multicast() && r.metric == 256 {
 				got[r.index]++
+			}
+			if r.dst.String() == "255.255.255.255/32" && !r.system {
+				t.Errorf("%s: the route for 255.255.255.255 on interface %d isn't Windows' own", when, r.index)
 			}
 		}
 		want := map[int]int{}
@@ -296,9 +312,32 @@ func TestWindowsMulticastLeavesOurAdapters(t *testing.T) {
 	routed("off again", uplink)
 	apply(t, k.open(t, OwnerOverlay), tunConfig(1380, "100.64.5.1/32"))
 	routed("the overlay's owner", uplink)
+	gone := k.ifcs[len(k.ifcs)-1].index
 	k.ifcs = k.ifcs[:len(k.ifcs)-1]
+	maps.DeleteFunc(k.table, func(_ winKey, r winRoute) bool { return r.index == gone })
 	apply(t, table, nodeConfig("100.64.5.9/32"))
 	routed("on, one adapter gone", uplink, ourTUN)
+}
+
+// An address of ours takes another prefix length, and an Apply that fails then leaves the one
+// it had.
+func TestAnAddressTakesAnotherPrefixLength(t *testing.T) {
+	k := newFakeWindows()
+	tun := k.open(t, OwnerOverlay)
+	for _, p := range []string{"100.64.5.1/32", "100.64.5.1/24", "100.64.5.1/32"} {
+		apply(t, tun, tunConfig(1380, p))
+		if got := k.ips[ourTUN]; len(got) != 1 || got[0].String() != p {
+			t.Errorf("the TUN has %v, want %s", got, p)
+		}
+	}
+	k.failAt = k.changes + 2 // the address after the one taken away
+	if err := tun.Apply(t.Context(), tunConfig(1380, "100.64.5.1/24")); err == nil {
+		t.Fatal("an address that Windows refused is no error")
+	}
+	if got := k.ips[ourTUN]; len(got) != 1 || got[0].String() != "100.64.5.1/32" {
+		t.Errorf("after an Apply that failed the TUN has %v", got)
+	}
+	apply(t, tun, tunConfig(1380, "100.64.5.1/24"))
 }
 
 // Whichever call Windows refuses, the error says so and the machine is as it was.

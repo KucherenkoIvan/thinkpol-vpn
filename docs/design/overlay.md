@@ -30,6 +30,19 @@ The network inside the network: how a packet gets from one node to another, the 
 
 Each space has IPv4 from `100.64.0.0/10`, a /24 that follows from its random id or the network its admin names, and a random IPv6 /48 (ULA, RFC 4193). Where the overlay's packet size is below IPv6's minimum of 1280, it carries IPv4 only, and the status says so.
 
+## Broadcasts
+
+Games, chats and file sharing find each other by sending to everybody on the network, or to a group. With `broadcasts` under `space` in the [spec](glossary.md#the-space), off unless set, the members' computers hear each other's: every two with LAN on that may talk to each other, on Linux and Windows. Mechanism: [`router`](../../internal/dataplane/router/doc.go), "Broadcasts".
+
+- **The sender makes the copies,** one for each hearer, and encrypts them as any packet between two nodes. A relay can't tell what they are, and no node passes one on.
+- **The destination decides, not the protocol,** so an unknown game works. One list names what isn't carried, and why: what could change a hearer's addresses, routes or names.
+- **The hearer trusts no sender.** It checks the same list, that the packet has its sender's own address, and the limit. Then only its own programs get it: never its local network, an exit or another node.
+- **The map says who hears whom,** for each pair. Phones don't, as their links would never rest, nor servers.
+- **All of a node's copies take 1 Mbit/s at most,** and so do all that it hears.
+- **The member's local network hears them too,** once, from the computer's own address there ([`repeater`](../../internal/dataplane/repeater/doc.go)), since the system gives such a packet to one interface. In mode `tunnel` only a network that the member allows gets it.
+
+What others learn by it is RR118; what doesn't work, RR119 to RR122.
+
 ## Direct links between homes
 
 The transport `p2p` ([mechanism](../../internal/dataplane/transport/p2p/doc.go)) opens a way between two nodes behind home routers, over IPv4 only. It is one more transport in a link's list, so the others remain the fallback. The space's admin turns it on for each link.

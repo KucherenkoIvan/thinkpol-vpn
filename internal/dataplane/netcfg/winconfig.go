@@ -39,9 +39,14 @@ type winKey struct {
 
 func (r winRoute) key() winKey { return winKey{r.dst, r.gw, r.index} }
 
+var everybody = netip.MustParsePrefix("255.255.255.255/32")
+
+// behind is a metric that puts a route for everybody after any other adapter's.
+const behind = 5000
+
 // multicast counts 255.255.255.255 in. Put back by us, such a route isn't system.
 func (r winRoute) multicast() bool {
-	return r.dst.Addr().IsMulticast() || r.dst == netip.MustParsePrefix("255.255.255.255/32")
+	return r.dst.Addr().IsMulticast() || r.dst == everybody
 }
 
 func (r winRoute) String() string {
@@ -77,6 +82,7 @@ type winKernel interface {
 	routes() ([]winRoute, error)
 	addRoute(winRoute) error
 	delRoute(winRoute) error
+	setMetric(r winRoute, metric uint32) error
 	// addrs leaves out link-local addresses, which are Windows' own.
 	addrs(index int) ([]netip.Prefix, error)
 	addAddr(index int, p netip.Prefix) error
@@ -238,11 +244,15 @@ func (c *windowsConfigurator) apply(ctx context.Context, cfg Config, u *undoLog)
 }
 
 // routeMulticast remembers what it takes off: Windows makes those routes only with an
-// adapter or an address.
+// adapter or an address. The one for 255.255.255.255 stays, behind the others': without
+// Windows' own, a program hears nothing sent there.
 func (c *windowsConfigurator) routeMulticast(v winView, on bool, u *undoLog) error {
 	if on {
 		for k, r := range c.multicast {
-			if _, ok := v.routes[k]; ok {
+			if cur, ok := v.routes[k]; ok {
+				if err := c.setMetric(cur, r.metric, u); err != nil {
+					return err
+				}
 				continue
 			}
 			if err := c.addRoute(Route{Dst: r.dst}, r, u); err != nil && !gone(err) {
@@ -253,6 +263,15 @@ func (c *windowsConfigurator) routeMulticast(v winView, on bool, u *undoLog) err
 	}
 	for k, r := range v.routes {
 		if l, err := v.byIndex(r.index); err != nil || !l.ours || !r.multicast() {
+			continue
+		}
+		if r.dst == everybody {
+			if r.metric != behind {
+				c.multicast[k] = r
+			}
+			if err := c.setMetric(r, behind, u); err != nil {
+				return err
+			}
 			continue
 		}
 		c.multicast[k] = r
@@ -314,6 +333,19 @@ func (c *windowsConfigurator) delRoute(cur winRoute, u *undoLog) error {
 		return fmt.Errorf("netcfg: remove route %v: %w", cur, err)
 	}
 	u.push(func() error { return c.k.addRoute(cur) })
+	return nil
+}
+
+func (c *windowsConfigurator) setMetric(cur winRoute, metric uint32, u *undoLog) error {
+	if cur.metric == metric {
+		return nil
+	}
+	if err := c.k.setMetric(cur, metric); gone(err) {
+		return nil
+	} else if err != nil {
+		return fmt.Errorf("netcfg: metric %d of route %v: %w", metric, cur, err)
+	}
+	u.push(func() error { return c.k.setMetric(cur, cur.metric) })
 	return nil
 }
 

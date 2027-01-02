@@ -199,8 +199,11 @@
 //
 // Windows gives every adapter routes for multicast and 255.255.255.255, and
 // ours has the lowest metric. So that programs still reach the local network,
-// [Config.NoMulticast] takes them off thinkpol's adapters, and an Apply
-// without it puts them back. What is left is RR100.
+// [Config.NoMulticast], for a node that carries no broadcasts, takes them off
+// thinkpol's adapters, and an Apply without it puts them back. The one for
+// 255.255.255.255 it only gives a metric after the others': Windows takes a
+// packet to there for this machine's by that route of its own, and has no call
+// to make it again. What is left is RR100.
 //
 // A Config with policy rules, a scoped or a reject route fails with
 // errors.ErrUnsupported: Windows has none of them.

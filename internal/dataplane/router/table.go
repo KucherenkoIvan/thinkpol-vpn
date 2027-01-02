@@ -57,6 +57,8 @@ type Table struct {
 	LocalSourcesOnly bool
 	// Named are the egresses that Router.Send knows.
 	Named map[string]*Egress
+	// Broadcasts without hearers are none.
+	Broadcasts Broadcasts
 }
 
 type compiled struct {
@@ -69,6 +71,7 @@ type compiled struct {
 	listens               func(netip.Addr) bool
 	reflect, localOnly    bool
 	named                 map[string]*Egress
+	broadcasts            Broadcasts
 }
 
 // sendsFrom keeps back sources WireGuard's peers would drop anyway.
@@ -129,7 +132,7 @@ func (c *compiled) delivers(e *Egress, p []byte) bool {
 }
 
 func (r *Router) compile(t Table) (*compiled, error) {
-	c := &compiled{local: make(map[netip.Addr]bool, len(t.Local)), forward: make(map[*Egress]bool, len(t.Forward)), outlet: t.Outlet, exitOnly: make(map[netip.Addr]bool, len(t.ExitOnly)), nodePort: t.NodePort, listens: t.Listens, reflect: t.ReflectLocal, localOnly: t.LocalSourcesOnly, named: t.Named}
+	c := &compiled{local: make(map[netip.Addr]bool, len(t.Local)), forward: make(map[*Egress]bool, len(t.Forward)), outlet: t.Outlet, exitOnly: make(map[netip.Addr]bool, len(t.ExitOnly)), nodePort: t.NodePort, listens: t.Listens, reflect: t.ReflectLocal, localOnly: t.LocalSourcesOnly, named: t.Named, broadcasts: t.Broadcasts}
 	for _, e := range t.Forward {
 		if e == nil || e.r != r {
 			return nil, fmt.Errorf("router: forwarding egress of another router")

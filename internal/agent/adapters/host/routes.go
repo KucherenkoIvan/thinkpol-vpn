@@ -18,7 +18,8 @@ import (
 
 // overlayInterface, with domain.ModeLAN, makes the TUN's addresses host
 // routes (/32, /128): otherwise a network of theirs is routed into it (on macOS
-// the utun's halves, on Linux the kernel's prefix route).
+// the utun's halves, on Linux the kernel's prefix route). Broadcasts need the
+// IPv4 network, from which programs work out the address that reaches everybody.
 type overlayInterface struct {
 	c netcfg.Configurator
 	n *Network
@@ -29,7 +30,9 @@ func (o overlayInterface) Apply(ctx context.Context, c dataplane.InterfaceConfig
 	if o.n.mode == domain.ModeLAN {
 		addrs = make([]netip.Prefix, len(c.Addrs))
 		for i, p := range c.Addrs {
-			addrs[i] = netip.PrefixFrom(p.Addr(), p.Addr().BitLen())
+			if addrs[i] = p; p.Addr().Is6() || !c.Broadcasts {
+				addrs[i] = netip.PrefixFrom(p.Addr(), p.Addr().BitLen())
+			}
 		}
 	}
 	cfg := netcfg.Config{Interfaces: []netcfg.Interface{{Name: c.Name, Addrs: addrs, MTU: c.MTU, Up: c.Up}}}
@@ -84,7 +87,7 @@ func (t *routeTable) Enforce(ctx context.Context, w dataplane.RouteTableWant) er
 
 func (t *routeTable) wantOf(w dataplane.RouteTableWant) routetable.Want {
 	if t.mode == domain.ModeLAN {
-		return routetable.Want{Mode: routetable.ModeLAN, TUN: w.TUN, Nodes: w.Nodes, IPv6: w.IPv6, Bypass: w.Bypass, Learned: t.learned, Apps: w.Apps}
+		return routetable.Want{Mode: routetable.ModeLAN, TUN: w.TUN, Nodes: w.Nodes, IPv6: w.IPv6, Bypass: w.Bypass, Learned: t.learned, Apps: w.Apps, Broadcasts: w.Broadcasts}
 	}
 	overlay, sitesTUN, tunnelled := w.Overlay, "", []netip.Prefix(nil)
 	if t.sites != nil {
@@ -97,7 +100,7 @@ func (t *routeTable) wantOf(w dataplane.RouteTableWant) routetable.Want {
 	return routetable.Want{
 		TUN: w.TUN, SitesTUN: sitesTUN, Tunnelled: tunnelled, Overlay: overlay, Direct: w.Direct, Bypass: w.Bypass, IPv6: w.IPv6,
 		Upstreams: t.upstreams, Users: t.users, Learned: t.learned, ListArrived: w.ListArrived, Interim: w.Interim, Apps: w.Apps, Sites: w.Sites,
-		LocalNetwork: w.LocalNetwork,
+		LocalNetwork: w.LocalNetwork, Broadcasts: w.Broadcasts,
 	}
 }
 

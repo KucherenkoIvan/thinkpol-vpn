@@ -90,6 +90,19 @@ func (osKernel) addRoute(r winRoute) error {
 	return winhost.Err("CreateIpForwardEntry2", luid.AddRoute(r.dst, r.gw, r.metric))
 }
 
+func (osKernel) setMetric(r winRoute, metric uint32) error {
+	luid, err := luidOf(r.index)
+	if err != nil {
+		return err
+	}
+	row, err := luid.Route(r.dst, r.gw)
+	if err != nil {
+		return winhost.Err("GetIpForwardEntry2", err)
+	}
+	row.Metric = metric
+	return winhost.Err("SetIpForwardEntry2", row.Set())
+}
+
 func (osKernel) delRoute(r winRoute) error {
 	luid, err := luidOf(r.index)
 	if err != nil {

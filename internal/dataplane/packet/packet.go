@@ -38,7 +38,7 @@ func FlowOf(p []byte) (f Flow, flags byte, ok bool) {
 	}
 	head, protocol := HeadOf(p), p[6]
 	if dst.Is4() {
-		if fragment(p) {
+		if Fragment(p) {
 			return Flow{}, 0, false
 		}
 		protocol = p[9]
@@ -61,8 +61,8 @@ func HeadOf(p []byte) int {
 	return 40
 }
 
-// fragment is whether an IPv4 packet is one.
-func fragment(p []byte) bool { return binary.BigEndian.Uint16(p[6:])&0x3fff != 0 }
+// Fragment is whether an IPv4 packet is a piece of a longer one.
+func Fragment(p []byte) bool { return binary.BigEndian.Uint16(p[6:])&0x3fff != 0 }
 
 // PingOf is an echo request's flow, from its identifier, or that of the request that p answers.
 func PingOf(p []byte, answer bool) (Flow, bool) {
@@ -74,7 +74,7 @@ func PingOf(p []byte, answer bool) (Flow, bool) {
 	is := p[6]
 	if dst.Is4() {
 		protocol, request, reply, is = ICMP4, 8, 0, p[9]
-		if fragment(p) {
+		if Fragment(p) {
 			return Flow{}, false
 		}
 	}

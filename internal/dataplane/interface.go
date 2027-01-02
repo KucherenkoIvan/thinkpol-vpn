@@ -16,10 +16,21 @@ type InterfaceConfigurator interface {
 	Close() error
 }
 
+// Repeater sends a program's broadcast to this machine's local network as well, used while that
+// is outside the tunnel: the rules have it go direct, or with EngineConfig.LAN.
+type Repeater interface {
+	// Repeat never waits, and keeps nothing of packet. The network has to be one of networks.
+	Repeat(packet []byte, networks []netip.Prefix)
+	Close() error
+}
+
 type InterfaceConfig struct {
 	Name string
 	// Addrs have their on-link prefix length.
 	Addrs []netip.Prefix
+	// Broadcasts: this machine's programs have hearers, and ask the interface for the address
+	// that reaches them all.
+	Broadcasts bool
 	// Zero leaves the interface's MTU alone.
 	MTU int
 	// False leaves the link's state alone.

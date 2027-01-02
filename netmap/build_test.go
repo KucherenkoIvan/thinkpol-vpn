@@ -111,6 +111,7 @@ func TestBuildRejectsInvalidContents(t *testing.T) {
 		// a hidden node: no link with a device either way, nobody passes for
 		// another, its address under no other id
 		{"a peer comes for the exit of a node with egress off", entry(func(s *Section) { s.Peers[0].ExitOnly = true })},
+		{"a peer hears a node with LAN off", entry(func(s *Section) { s.Peers[0].Hears = true })},
 		{"device links to a relay whose ingress goes off", entry(func(s *Section) { s.Node.Ingress = false })},
 		{"device dials by an egress interface", device(func(s *Section) {
 			e := s.Links[0].Endpoints[0]
